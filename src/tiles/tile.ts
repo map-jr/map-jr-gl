@@ -124,12 +124,16 @@ export interface Batch {
 export const patternKey = (id: string, k: number) => k ? id + '\0' + k : id;
 /** The most batches of one image after another that a layer with a sort key and a pattern for each feature has in a tile (#1445). */
 export const MAX_RUNS = 64;
+/** The feature of a label whose layer has a filter that reads the camera. */
+export interface CameraFeature extends Feature { /** For `within` and `distance`: the points of the feature in tile units, and the end of each ring in points (data, because a label travels between threads). */ rings?: {coords: number[]; ends: number[]} }
 export interface LabelSrc {
     x: number; y: number; text: string;
     /** The place of the feature in the layer of its tile, as `queryTile` counts it: a query finds the label's feature by it. A line made of several lines that meet (a road that comes in parts) belongs to the first of them that the tile has. */
     at: number;
     /** `symbol-sort-key`, when the layer has one. */
     key?: number;
+    /** The feature, when the filter of the layer reads the camera (`CompiledLayer.camera`): the placement evaluates the filter with it. */
+    feat?: CameraFeature;
     /** `symbol-height-offset` at a point, in meters, when it is not 0, and `symbol-height-anchor` `absolute`: the anchor is
      * that high above the ground, or above sea level (see `liftOf` of placement.ts). */
     lift?: number; liftAbs?: boolean;
@@ -354,7 +358,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             // (The icons of `IconBatch`. The layer gives them one anchor, offset, alignment and color, and no order.)
             // (`symbol-height-offset` and `symbol-height-anchor` at a point: see `LabelSrc.lift`.)
             const liftAbs = p.liftFrom.eval(zs) === 'absolute' || undefined, lifts = liftAbs || p.lift.dd || !!p.lift.eval(zs);
-            const plain = direct && batchedLayer(p, zs);
+            // (The icons of a layer whose filter reads the camera go through the placement, which evaluates it.)
+            const plain = direct && !L.camera && batchedLayer(p, zs);
             const iconNames = new Map<string, number>(), iconName: number[] = [], iconPos: number[] = [], iconRotate: number[] = [], iconSize: number[] = [], iconAlpha: number[] = [];
             let iconAvoid: boolean | undefined;
             const all = vl.features, some = L.only && all.length > 32 ? places(byValue, vl, L.only) : null;
@@ -364,7 +369,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 const at = some ? some[n] : n, whole = all[at], state = whole.id === undefined ? undefined : states?.[L.source!]?.[`${L.sourceLayer ?? ''}|${whole.id}`];
                 ctx.f = whole;
                 whole.state = state;
-                if (L.filter && !L.filter(ctx)) continue;
+                // (A filter that reads the pitch or the bearing is evaluated when the labels are placed: see `CompiledLayer.camera`.)
+                if (L.filter && !L.camera && !L.filter(ctx)) continue;
                 const parts = parted ? seedParts(whole) : null;
                 for (let j = 0, nj = parts ? parts.length : 1; j < nj; j++) {
                     const f = parts ? parts[j] : whole;
@@ -410,6 +416,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                             fit: p.iconFit.eval(zs, f), fitPad: p.iconFitPad.eval(zs, f), overlap: overlaps(p.iconOverlapMode.eval(zs, f), p.iconOverlap.eval(zs, f)), ignore: !!p.iconIgnore.eval(zs, f), padding: p.iconPadding.eval(zs, f),
                             optional: !!p.iconOptional.eval(zs, f), upright: turns(p.iconAlign.eval(zs, f)), flat: flat(p.iconPitch.eval(zs, f), p.iconAlign.eval(zs, f)), keepUpright: p.iconKeepUpright.eval(zs, f) === true, area: f.type !== 1 || undefined,
                         } : undefined,
+                        feat: L.camera ? cameraFeature(f, L.cameraGeometry ? geometry(f) : undefined) : undefined,
                     };
                     // symbol-spacing is in pixels; tiles are EXTENT units across TILE_SIZE pixels.
                     const g = geometry(f), spacing = p.symbolSpacing.eval(zs, f) * EXTENT / 512 * 2 ** (tz - z), key = sorted ? +p.sortKey.eval(zs, f) || 0 : 0;
@@ -960,6 +967,14 @@ function fractional(c: Float64Array, n: number): boolean {
  * give the end of each ring in points of `coords`, and its first ring starts at the point `p0`.
  */
 interface Geometry { coords: number[]; ringEnds: number[]; p0: number; r0: number; r1: number }
+
+/** The feature of a label with the method that gives its geometry, at the extent that `within` and `distance` ask for, to those two. */
+export const withRings = (f: CameraFeature): Feature => { const {coords, ends} = f.rings!; return {...f, geometry(extent: number, c: number[], e: number[]) { const o = c.length / 2, k = extent / EXTENT; for (const v of coords) c.push(v * k); for (const n of ends) e.push(n + o); return 0; }} as Feature; };
+
+/** A feature for the filter of a symbol layer that reads the camera, which the placement evaluates with, for `within` and `distance`, a copy of the geometry `g` (#3803). */
+function cameraFeature(f: Feature, g?: Geometry): CameraFeature {
+    return {type: f.type, id: f.id, properties: f.properties, rings: g && {coords: g.coords.slice(2 * g.p0, 2 * (g.r1 > g.r0 ? g.ringEnds[g.r1 - 1] : g.p0)), ends: g.ringEnds.slice(g.r0, g.r1).map(n => n - g.p0)}};
+}
 
 /** The first `n` numbers of `c`, rounded, as an Int16Array (in a loop: `from` with a mapping function is about 30 times slower in V8). */
 function rounded(c: Float64Array, n: number): Int16Array {

@@ -33,6 +33,8 @@ export interface TileQuery {
     proj?: string;
     /** The zoom that the filters of `sets` see, when it is not `z`: the over-zoomed zoom of a tile past the source's `maxzoom`, as in MapLibre GL JS. */
     zoom?: number;
+    /** The pitch and the bearing of the map, which the filter of a symbol layer can read: the placement shows the labels that pass it with them (#3803). */
+    pitch?: number; bearing?: number;
     /** Query position and tolerance in tile units (0..EXTENT). */
     px: number; py: number; radius: number;
     sourceLayers?: string[];
@@ -298,7 +300,7 @@ export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: 
             for (const set of mine) {
                 const named = set.at?.includes(i);
                 if (b && !named && far(b, o, set.reach)) continue;
-                if ((set.test && !set.test({zoom: q.zoom ?? q.z, f})) || (set.test2 && !set.test2({zoom: q.zoom ?? q.z, f}))) continue;
+                if ((set.test && !set.test({zoom: q.zoom ?? q.z, f, pitch: q.pitch, bearing: q.bearing})) || (set.test2 && !set.test2({zoom: q.zoom ?? q.z, f, pitch: q.pitch, bearing: q.bearing}))) continue;
                 const size = set.size, radius = size ? Math.min(Math.max(sizeOf(size.line, size.r.eval(size.zoom, f), size.w.eval(size.zoom, f)), 0), 1e4) * size.scale! : set.radius;
                 const offset = size && (f.type === 2 || set.ring) ? Math.min(Math.max(size.o.eval(size.zoom, f), -1e4), 1e4) * size.scale! : 0;
                 // (A set whose distance comes from the feature: the same test with that distance. An offset moves a line by

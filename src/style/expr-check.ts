@@ -11,7 +11,7 @@ import {parseColor} from './expr.ts';
 /** A type: its kind, or for an array, the type of its items and its length. */
 type T = string | {i: T; n?: number};
 /** A parsed expression: its type and what it depends on. `lit` marks a literal, and `v` is its value when `known`. */
-interface N { t: T; lit?: boolean; known?: boolean; v?: unknown; k: boolean; f: boolean; z: boolean; g: boolean; s: boolean }
+interface N { t: T; lit?: boolean; known?: boolean; v?: unknown; k: boolean; f: boolean; z: boolean; g: boolean; s: boolean; c: boolean }
 interface Ctx { path: number[]; want?: T; scope: Record<string, N>; errors: {key: string; error: string}[] }
 export interface ExprError { key: string; error: string }
 
@@ -46,14 +46,14 @@ const fail = (x: Ctx, error: string, ...keys: number[]): null => { x.errors.push
 const check = (x: Ctx, want: T, t: T) => { const e = subtype(want, t); if (e) fail(x, e); return e; };
 
 /** A node of the type `t` over `kids`. `o` gives what the node itself reads: f, the feature; z, the zoom; g, a global
- * value that is not constant (the zoom too); s, the feature state; x, that it is never constant; a, that it is a type annotation. */
-const node = (t: T, kids: (N | null | undefined)[], o: {f?: boolean; z?: boolean; g?: boolean; s?: boolean; x?: boolean; a?: boolean} = {}): N => {
-    const k = kids.filter(Boolean) as N[], any = (p: 'f' | 'z' | 'g' | 's') => !!o[p] || k.some(c => c[p]);
-    const n: N = {t, k: false, f: any('f'), z: any('z') || !!o.z, g: any('g') || !!o.z, s: any('s')};
+ * value that is not constant (the zoom too); s, the feature state; c, the pitch or the bearing of the camera; x, that it is never constant; a, that it is a type annotation. */
+const node = (t: T, kids: (N | null | undefined)[], o: {f?: boolean; z?: boolean; g?: boolean; s?: boolean; c?: boolean; x?: boolean; a?: boolean} = {}): N => {
+    const k = kids.filter(Boolean) as N[], any = (p: 'f' | 'z' | 'g' | 's' | 'c') => !!o[p] || k.some(c => c[p]);
+    const n: N = {t, k: false, f: any('f'), z: any('z') || !!o.z, g: any('g') || !!o.z, s: any('s'), c: any('c')};
     n.k = !o.x && (o.a ? k.every(c => c.k) : k.every(c => c.lit)) && !n.f && !n.g;
     return n;
 };
-const literal = (t: T, v: unknown): N => ({t, lit: true, known: true, v, k: true, f: false, z: false, g: false, s: false});
+const literal = (t: T, v: unknown): N => ({t, lit: true, known: true, v, k: true, f: false, z: false, g: false, s: false, c: false});
 /** An assertion (`a`) or a coercion of `kids` to `t`, folded when its values are known. The error of a fold is MapLibre's. */
 const annotate = (x: Ctx, t: T, kids: N[], a: boolean): N | null => {
     const n = node(t, kids, {a: true});
@@ -85,14 +85,14 @@ const compound: Record<string, [T, (T[] | T)[]]> = {};
 const ty = (s: string): T => { const m = /^\[([a-z]+)(\d*)\]$/.exec(s); return m ? arr(m[1], m[2] ? +m[2] : undefined) : s; };
 for (const line of ('error:error:string;typeof:string:value;to-rgba:[number4]:color;rgb:color:number,number,number;rgba:color:number,number,number,number;' +
     'has:boolean:string|string,object;get:value:string|string,object;feature-state:value:string;properties:object:;geometry-type:string:;id:value:;' +
-    'zoom heatmap-density elevation line-progress ln2 pi e:number:;accumulated:value:;+ * min max:number:*number;-:number:number,number|number;' +
+    'zoom pitch bearing heatmap-density elevation line-progress ln2 pi e:number:;accumulated:value:;+ * min max:number:*number;-:number:number,number|number;' +
     '/ % ^:number:number,number;sqrt log10 ln log2 sin cos tan asin acos atan abs round floor ceil:number:number;all any:boolean:boolean,boolean|*boolean;' +
     '!:boolean:boolean;is-supported-script:boolean:string;upcase downcase:string:string;concat:string:*value;split:[string]:string,string;' +
     'join:string:[string],string;resolved-locale:string:collator').split(';')) {
     const [names, type, sigs] = line.split(':');
     for (const name of names.split(' ')) compound[name] = [ty(type), sigs.split('|').map(s => s[0] === '*' ? ty(s.slice(1)) : s ? s.split(',').map(ty) : [])];
 }
-const feature = ['properties', 'geometry-type', 'id', 'feature-state'], globals = ['zoom', 'heatmap-density', 'elevation', 'line-progress', 'accumulated', 'is-supported-script'];
+const feature = ['properties', 'geometry-type', 'id', 'feature-state'], globals = ['zoom', 'pitch', 'bearing', 'heatmap-density', 'elevation', 'line-progress', 'accumulated', 'is-supported-script'];
 const sig = (s: T[] | T) => Array.isArray(s) ? `(${s.map(typeName).join(', ')})` : `(${typeName(s)}...)`;
 
 function parseCompound(e: any[], x: Ctx): N | null {
@@ -107,7 +107,7 @@ function parseCompound(e: any[], x: Ctx): N | null {
         args.forEach((a, i) => check(at(sx, i + 1), Array.isArray(s) ? s[i] : s, a.t));
         if (!errors.length) {
             const op = e[0], own = (op === 'get' || op === 'has') && args.length === 1 || feature.includes(op);
-            const n = node(type, args, {f: own, s: op === 'feature-state', z: op === 'zoom', g: globals.includes(op), x: op === 'error'});
+            const n = node(type, args, {f: own, s: op === 'feature-state', z: op === 'zoom', c: op === 'pitch' || op === 'bearing', g: globals.includes(op), x: op === 'error'});
             // (The one value of a compound expression that is folded: "get" from a literal object.)
             if (op === 'get' && args.length === 2 && args.every(a => a.known)) return literal(type, Object.hasOwn(args[1].v as object, args[0].v as string) ? (args[1].v as any)[args[0].v as string] ?? null : null);
             return n;
@@ -162,7 +162,7 @@ const forms: Record<string, (e: any[], x: Ctx) => N | null> = {
         const b = Object.hasOwn(x.scope, e[1]) ? x.scope[e[1]] : undefined;
         if (!b) return fail(x, `Unknown variable "${e[1]}". Make sure "${e[1]}" has been bound in an enclosing "let" expression before using it.`, 1);
         // (A variable has no children in MapLibre, so it does not make an expression depend on the feature or the zoom.)
-        return {t: b.t, k: b.k, f: false, z: false, g: false, s: false};
+        return {t: b.t, k: b.k, f: false, z: false, g: false, s: false, c: false};
     },
     let(e, x) {
         if (e.length < 4) return fail(x, `Expected at least 3 arguments, but found ${e.length - 1} instead.`);
@@ -441,10 +441,10 @@ const curve = (e: any): string => !Array.isArray(e) ? '' : e[0] === 'let' ? curv
 /**
  * MapLibre's errors for the expression `e` of a property whose type and flags are `code` (see `expressionCode` in
  * scripts/style-spec-values.mjs), as `createPropertyExpression` and `validateExpression` give them, each with the key
- * of its place in `e` ('' for the whole expression). `layout` marks a layout property (or 'filter', a filter, whose code has no type: MapLibre expects none; 'cluster', the expressions of `clusterProperties`, which take no zoom and no feature state), where "feature-state" is not
+ * of its place in `e` ('' for the whole expression). `layout` marks a layout property (or 'filter', a filter, whose code has no type: MapLibre expects none; 'symbol filter', the filter of a symbol layer, the one place of `["pitch"]` and `["bearing"]`; 'cluster', the expressions of `clusterProperties`, which take no zoom and no feature state), where "feature-state" is not
  * supported. The errors of ["zoom"] in the wrong place are not here: `zoomCurveError` of src/page/mistakes.ts has them.
  */
-export function expressionErrors(e: unknown, code: string, layout?: boolean | 'filter' | 'cluster'): ExprError[] {
+export function expressionErrors(e: unknown, code: string, layout?: boolean | 'filter' | 'symbol filter' | 'cluster'): ExprError[] {
     const [type, flags] = code.split(' ');
     const want = type[0] === 'A' ? arr(types[type[1]], type.length > 2 ? +type.slice(2) : undefined) : types[type];
     const x: Ctx = {path: [], want, scope: {}, errors: []};
@@ -456,5 +456,6 @@ export function expressionErrors(e: unknown, code: string, layout?: boolean | 'f
     if (curve(e).startsWith('interpolate') && !flags.includes('i')) return one('"interpolate" expressions cannot be used with this property');
     if (layout === 'cluster' && (n.z || n.s)) return one('"zoom" and "feature-state" expressions are not supported with cluster properties.');
     if (layout && n.s) return one(`"feature-state" data expressions are not supported with ${layout === true ? 'layout properties' : 'filters'}.`);
+    if (n.c && layout !== 'symbol filter') return one('"pitch" and "bearing" expressions are only supported in symbol layer filters.');
     return [];
 }
