@@ -234,6 +234,53 @@ try {
         }
     });
 
+    // The web fonts move nothing in the first view when they arrive (#3864): the fallback faces of app/assets/css/main.css
+    // have the widths and the line heights of the web fonts. The font files are held back until the page has hydrated
+    // and drawn with the fallback faces. Chromium reports the layout shifts (CLS); WebKit has no such report, so the check
+    // compares the boxes of the text of the first view before and after. The home page is checked in Chromium only,
+    // because its map and its demos move boxes of their own.
+    await runGroup('5 The web fonts', async () => {
+        for (const type of [chromium, webkit]) {
+            const engine = type === chromium ? browser : await launchOther(type, 'the web fonts in webkit');
+            if (!engine) continue;
+            for (const [path, width, height] of [['/guide/getting-started', 1440, 900], ['/guide/getting-started', 390, 844], ['/', 1440, 900], ['/', 390, 844]]) {
+                if (path === '/' && type !== chromium) continue;
+                const name = `the web fonts on ${path} at ${width} px in ${type.name()}`;
+                const context = await engine.newContext({viewport: {width, height}});
+                const page = await context.newPage();
+                let release;
+                const held = new Promise(done => { release = done; });
+                await page.route(/\.woff2(\?|$)/, async route => { await held; await route.continue(); });
+                await page.addInitScript(() => {
+                    window.__shift = 0;
+                    if (PerformanceObserver.supportedEntryTypes?.includes('layout-shift')) {
+                        new PerformanceObserver(list => { for (const entry of list.getEntries()) if (!entry.hadRecentInput) window.__shift += entry.value; }).observe({type: 'layout-shift', buffered: true});
+                    }
+                });
+                await page.goto(base + path, {waitUntil: 'domcontentloaded'});
+                await page.waitForFunction(() => !!document.querySelector('#__nuxt')?.__vue_app__ && document.querySelector('h1'), null, {timeout: 30000});
+                await page.waitForTimeout(500);
+                const boxes = () => [...document.querySelectorAll('h1, h2, h3, p, li, pre, td')].map(element => element.getBoundingClientRect())
+                    .filter(box => box.height && box.top < innerHeight && box.bottom > 0).map(box => [Math.round(box.top), Math.round(box.height)]);
+                const before = await page.evaluate(boxes);
+                const shiftBefore = await page.evaluate(() => window.__shift);
+                release();
+                await page.waitForFunction(() => document.fonts.check('600 16px Besley') && document.fonts.check('16px "IBM Plex Sans"'), null, {timeout: 30000});
+                await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+                const after = await page.evaluate(boxes);
+                const moved = before.filter((box, i) => !after[i] || Math.abs(box[0] - after[i][0]) > 1 || Math.abs(box[1] - after[i][1]) > 1).length;
+                if (type === chromium) {
+                    const shift = await page.evaluate(() => window.__shift) - shiftBefore;
+                    check(`${name}: the layout shift is below 0.01`, shift < 0.01, shift.toFixed(4));
+                } else {
+                    check(`${name}: no box of the text of the first view moves`, before.length > 0 && moved === 0, `${moved} of ${before.length}`);
+                }
+                await context.close();
+            }
+            if (engine !== browser) await engine.close();
+        }
+    });
+
     // The code variants (build/variants.ts): one choice for every group of the site and for the menu in the header.
     await runGroup('6 The code variants', async () => {
         {
