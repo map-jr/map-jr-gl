@@ -206,7 +206,7 @@ export function customLayers(map: Map, connect: (draw: NonNullable<GLRenderer['c
         added = now;
         for (const [id, layer] of now) if (before.get(id) !== layer) try { layer.onAdd?.(map, gl); } catch (error) { report(error); }
     };
-    const draw = (id: string, s: Scene, tile?: TileID, size?: number) => {
+    const draw = (id: string, s: Scene, tile?: TileID, size?: number, sphere?: () => void) => {
         const layer = added.get(id), drape = !!s.terrain && !!layer?.renderToTerrainTile;
         if (!layer || !gl || (tile && !drape)) return;
         if (tile) {
@@ -231,9 +231,11 @@ export function customLayers(map: Map, connect: (draw: NonNullable<GLRenderer['c
             if (layer.renderingMode === '3d') {
                 gl.enable(gl.DEPTH_TEST);
                 // The depth buffer holds the depth of the 3D terrain, or of the fill-extrusion layers below this layer.
-                // Otherwise it is cleared before the first 3D custom layer of the frame.
+                // Otherwise it is cleared before the first 3D custom layer of the frame. On the globe without 3D terrain
+                // the depth of the sphere is added then, as in MapLibre GL JS, so that the globe hides what is behind it (#3955).
                 const below = s.layers.slice(0, s.layers.findIndex(L => L.id === id));
                 if (!cleared && !s.terrain && !below.some(L => L.type === 'fill-extrusion' && L.visible && s.tr.zoom >= L.minzoom && s.tr.zoom < L.maxzoom)) gl.clear(gl.DEPTH_BUFFER_BIT);
+                if (!cleared && !s.terrain && s.globe && !s.tr.flat && sphere) { sphere(); base(gl, 4); gl.enable(gl.DEPTH_TEST); }
                 cleared = true;
             }
             layer.render(gl, args);
