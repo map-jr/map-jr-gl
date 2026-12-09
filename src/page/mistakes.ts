@@ -323,7 +323,7 @@ export function validateStyle(style: {sources?: Record<string, any>; layers?: an
             try { value(at, v); } catch { /* see above */ }
             if (g === 'layout' && k === 'text-font' && Array.isArray(v) && operators.split(' ').includes(v[0]) && !outputDefined(v) && !(e && expressionErrors(v, e, true).some(r => !r.error.startsWith('"feature-state"')))) found(at, 'Invalid data expression for "text-font". Output values must be contained as literals within the expression.');
         }
-        if (l.filter !== undefined) validateFilter(where + '.filter', l.filter, found);
+        if (l.filter !== undefined) validateFilter(where + '.filter', l.filter, found, l.type === 'symbol');
     });
 }
 /** MapLibre's `validateFunction` for the structure of the function `f` at `where` (#2554): the type, `property` and `stops`, and the order, the length and the key of each stop. `flags` are those of the property in src/style/style-spec-values.ts (d: data, z: zoom, i: interpolate). The values of the stops and `default` are left to `validateStyle`. */
@@ -401,12 +401,12 @@ const classify = (f: any): string => {
     if (op === 'any' || op === 'all') { const c = f.slice(1).map(classify); return c.includes('e') ? 'e' : c.includes('l') ? 'l' : 'n'; }
     return 'e';
 };
-/** Calls `found` with MapLibre's text for the `filter` `f` of a layer at `where`: the types of an expression, or the legacy syntax (`validateFilter`, #1748). */
-function validateFilter(where: string, f: any, found: (where: string, why: string, warning?: boolean) => void) {
+/** Calls `found` with MapLibre's text for the `filter` `f` of a layer at `where`: the types of an expression, or the legacy syntax (`validateFilter`, #1748). `symbol`: the layer is a symbol layer, whose filter can read the pitch and the bearing. */
+function validateFilter(where: string, f: any, found: (where: string, why: string, warning?: boolean) => void, symbol?: boolean) {
     if (classify(f) !== 'l') {
         const mixed = mixedLegacyFilter(f);
         if (mixed) found(where + mixed.path.map(i => `[${i}]`).join(''), mixedMessage(mixed.filter), true);
-        if (Array.isArray(f) && typeof f[0] === 'string') try { for (const r of expressionErrors(f, ' dzi', 'filter')) found(where + r.key, r.error); } catch { /* too deep for the stack */ }
+        if (Array.isArray(f) && typeof f[0] === 'string') try { for (const r of expressionErrors(f, ' dzi', symbol ? 'symbol filter' : 'filter')) found(where + r.key, r.error); } catch { /* too deep for the stack */ }
         return;
     }
     legacyFilter(where, f, found);

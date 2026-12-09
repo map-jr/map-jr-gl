@@ -1,7 +1,9 @@
 // The programs that a part adds on demand start to link before their first draw, and the engine can ask whether one
 // has linked without waiting for it (#3861): in Safari the query of LINK_STATUS waited 130 to 200 ms for the program
 // `terrain`, and the frames of a flight stopped for that time. The first frame starts the programs of the layers before
-// the others (#3880): in Safari with a cold shader cache the 14 built-in programs took 550 ms to link together.
+// the others (#3880): in Safari with a cold shader cache the 14 built-in programs took 550 ms to link together. A switch
+// to the globe waits until the globe variants of the programs have linked (#3861): on an iPhone 12 mini the first frame
+// of the globe waited about 300 ms for them.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -74,4 +76,24 @@ test('the first frame starts the programs of the layers, and the others start on
     frame('background', 'fill', 'line');
     assert.ok(names().includes('circle') && names().includes('raster'), 'the others start once the first have linked');
     assert.equal(new Set(names()).size, linked.length, 'no program links twice');
+});
+
+test('a switch to the globe starts the globe variants of the programs and waits until they have linked', async () => {
+    const {r, linked, asked, done, frame} = await renderer();
+    const {holdGlobe} = await import('../../src/geo/globe.ts');
+    frame('fill');
+    r.ready('fill');
+    const before = linked.length;
+    const code = {GLOBE_GLSL: '/*globe*/', HALO: ['void main() {}', 'void main() {}']};
+    // (An engine whose switch to the globe waits, with no tile to cut: see `holdGlobe`.)
+    let repaints = 0;
+    const engine = {globeWait: {stops: [0, 1], since: performance.now()}, tr: {globe: code}, renderer: r, style: {sources: {}}, layers: [], repaint: () => repaints++, invalidate() {}};
+    assert.equal(holdGlobe.call(engine, new Set(), 1), false, 'the map stays flat while the variants link');
+    const started = linked.slice(before);
+    assert.ok(started.some(p => p.source.includes('#define GLOBE') && p.source.includes('/*globe*/')), 'the variant of fill starts before the first frame of the globe');
+    assert.ok(repaints > 0, 'a frame comes again to ask');
+    assert.deepEqual([...new Set(asked.filter(([p]) => started.includes(p as never)).map(([, name]) => name))], [COMPLETION_STATUS], 'only COMPLETION_STATUS_KHR was asked, which does not wait');
+    for (const p of started) done.add(p);
+    assert.equal(holdGlobe.call(engine, new Set(), 2), true, 'the map switches once they have linked');
+    assert.equal(linked.length, before + started.length, 'no program links twice');
 });

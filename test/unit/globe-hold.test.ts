@@ -17,6 +17,8 @@ const engine = (since: number) => {
         layers: [{source: 's', visible: true, minzoom: 0, maxzoom: 24}], sourceSigs: new Map([['s', ['src', '[rules]globe']]]),
         request(_: string, _id: unknown, key: string) { requested.push(key); tiles.set(key, {state: 'loading', used: 1}); },
         refresh() {}, invalidate() {},
+        // (The programs of the globe have linked: see link-early.test.ts.)
+        renderer: {linkGlobe() {}, globeLinked: () => true},
     });
     return {e, tr, requested, tiles};
 };
