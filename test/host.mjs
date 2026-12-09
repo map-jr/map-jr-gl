@@ -7445,6 +7445,38 @@ for (const mode of renderers) {
     } catch (e) { check(`[${mode}] the check of a flight that switches on 3D terrain ran (#3943)`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// While 3D terrain holds the old picture (a jump, with the elevation tile under the center slow), the map draws nothing,
+// so it fires no `render` event and no `idle` event, as MapLibre GL JS fires `render` only for a frame that it drew. Before,
+// `render` came in each frame of the hold, about 60 times a second (#3946). After the hold of 3 s the map draws again.
+for (const mode of renderers) {
+    const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    try {
+        await page.goto(`${origin}/bench`);
+        await page.route(/\/dem3946\//, async route => {
+            await new Promise(r => setTimeout(r, 7000));
+            return route.fulfill({status: 200, contentType: 'image/png', body: solidPNG(256, [128, 0, 0]), headers: {'access-control-allow-origin': '*'}}).catch(() => {});
+        });
+        await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const layers = [{id: 'bg', type: 'background', paint: {'background-color': '#00f'}}];
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
+            const host = window.host3946 = lib.createMap(el, {style: {version: 8, sources: {}, layers}, initialView: {center: [8, 44], zoom: 6}, renderer, attribution: false});
+            await new Promise(r => host.listen('idle', r));
+            const events = window.events3946 = [], t0 = performance.now();
+            host.listen('render', () => events.push(['render', performance.now() - t0]));
+            host.listen('idle', () => events.push(['idle', performance.now() - t0]));
+            host.update({initialView: {center: [8, 44], zoom: 6}, renderer, attribution: false, style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [location.origin + '/dem3946/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 4}}, terrain: {source: 'dem'}, layers}});
+            host.moveTo({center: [20, 47], zoom: 6, pitch: 50});
+        }, mode);
+        // The hold starts in the first frame of the new style and lasts 3 s: the window from 0.5 to 2.5 s is inside it.
+        await page.waitForTimeout(4500);
+        const events = await page.evaluate(() => window.events3946);
+        await page.evaluate(() => window.host3946.destroy());
+        const held = events.filter(([, t]) => t > 500 && t < 2500), after = events.filter(([k, t]) => k === 'render' && t > 3200);
+        check(`[${mode}] 3D terrain: while the map keeps the old picture for a slow elevation tile, it fires no render and no idle, and it draws again after the hold (#3946)`, held.length === 0 && after.length > 0, JSON.stringify({held: held.length, kinds: [...new Set(held.map(([k]) => k))], after: after.length}));
+    } catch (e) { check(`[${mode}] the check of render during the hold of 3D terrain ran (#3946)`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // A raster tile whose reload answers 404 becomes a tile that the server does not have, as on a first load: its old image
 // goes, and a tile of a lower zoom stands in (MapLibre GL JS marks the tile `errored`, so its parent is drawn). The tiles
 // of zoom 4 are green with `max-age=2` and answer 404 from their first reload on; the tiles of lower zoom levels are red.

@@ -154,7 +154,7 @@ A heatmap is drawn over an opaque fill or background layer above it, as in MapLi
 
 ### 3D terrain
 
-While the elevation tile under the center loads, this library keeps the last picture for up to 3 s, where MapLibre GL JS draws the map at height 0 at once. An elevation tile whose request fails is requested again, and MapLibre GL JS does not request it again.
+While the elevation tile under the center loads, this library keeps the last picture for up to 3 s, where MapLibre GL JS draws the map at height 0 at once. The map fires no `render` event and no `idle` event while it keeps the picture. An elevation tile whose request fails is requested again, and MapLibre GL JS does not request it again.
 
 ### The tiles of the ground with 3D terrain
 
