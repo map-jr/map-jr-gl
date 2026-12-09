@@ -12,7 +12,7 @@ import {httpError, withCode} from '../tiles/requests.ts';
 import {defaults as loadDefaults} from '../page/loader.ts';
 import {absolute, LAYER_TYPES} from '../style/resolve.ts';
 import type {SpriteInput} from '../page/host.ts';
-import {Transform, sides, toLngLat, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
+import {Transform, sides, toLngLat, globenessAt, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
 import {LngLat, LngLatBounds} from '../geo/lnglat.ts';
 import {followClock, isTimeFrozen, now} from './clock.ts';
 import type {SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
@@ -266,7 +266,18 @@ export class Map extends CoreMap {
     calculateCameraOptionsFromTo(from: LngLatLike, altitudeFrom: number, to: LngLatLike, altitudeTo?: number) {
         altitudeTo ??= this.queryTerrainElevation(to) ?? 0;
         const P = this.tr.proj, [fl, fa] = toLngLat(from), [tl, ta] = toLngLat(to), tx = P.x(tl, ta), ty = P.y(tl, ta);
-        if (this.tr.globeness) {
+        if (this.tr.flat && this.tr.globe?.plane) {
+            // In a flat projection, on its plane: x and y in radii of the sphere (the unit of the globe below), the target at sea
+            // level, and the way from the target to the camera. The center of the map is the central meridian.
+            const R = EARTH_CIRCUMFERENCE / 2 / Math.PI, r = Math.PI / 180, f = this.tr.globe!.plane!, cm = this.tr.lng, at = (lng: number, lat: number) => f(((lng - cm + 540) % 360 - 180) * r, lat * r);
+            const [fx, fy] = at(fl, fa), [x, y] = at(tl, ta), wx = fx - x, wy = fy - y, wz = altitudeFrom / R - altitudeTo / R, d = Math.hypot(wx, wy, wz);
+            if (d < 1e-12) throw new Error("Can't calculate camera options with same From and To");
+            const zoom = Math.log2(this.tr.cameraDistance / d / (TILE_SIZE / 2 / Math.PI / Math.cos(Math.min(Math.abs(ta), 85.051129) * r)));
+            // (The plane applies at the zoom of the result, where the map will draw it, and not at the zoom of the map now.)
+            if (globenessAt(this.tr.globeStops, zoom)) return {center: new LngLat(tl, ta), elevation: altitudeTo, zoom,
+                pitch: Math.acos(Math.max(-1, Math.min(1, wz / d))) / r, bearing: Math.hypot(wx, wy) < d * 1e-9 ? this.tr.bearing : Math.atan2(-wx, -wy) / r};
+        }
+        if (this.tr.globeness && !this.tr.flat) {
             // On a globe, as MapLibre GL JS: the camera and the target on a sphere of radius 1, the target at sea level, and
             // the way from the target to the camera in the east, north and up of the target.
             const R = EARTH_CIRCUMFERENCE / 2 / Math.PI, r = Math.PI / 180, v = (lng: number, lat: number, k: number) =>
