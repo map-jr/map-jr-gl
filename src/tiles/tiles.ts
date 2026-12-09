@@ -56,6 +56,8 @@ export class TileBuilder {
     private recent = new Map<string, Uint8Array>();
     /** Downloads of tiles that are loading, by the same key, so a query about such a tile waits for it instead of fetching it again. */
     private loading = new Map<string, Promise<Uint8Array | null>>();
+    /** Tiles that a roof gather fetched for a neighbor: the load of that tile takes the download instead of requesting it again (#3828). */
+    private ahead = new Map<string, {p: Promise<Uint8Array | null>; st: TileFetchState; t: number}>();
     /** Counts the calls of `forget`: bytes that were asked for before a call are not kept after it. */
     private forgotten = 0;
     private geojson = new Map<string, PreparedSource>();
@@ -264,8 +266,15 @@ export class TileBuilder {
         try {
             const key = req.source + '|' + req.url, n = this.forgotten;
             let bytes = req.again && this.recent.get(key) || null;
-            const st: TileFetchState = {};
-            if (!bytes) {
+            let st: TileFetchState = {}, done = false;
+            const got = this.ahead.get(key);
+            this.ahead.delete(key);
+            if (!bytes && got && Date.now() - got.t < 10000) {
+                // (A download of the gather that failed or was aborted is not used: the tile requests itself.)
+                try { bytes = await got.p; st = got.st; done = true; } catch { /* requested again below */ }
+                ac.signal.throwIfAborted();
+            }
+            if (!bytes && !done) {
                 const p = fetchTile(req.url, this.fetchFn, ac.signal, st, false, this.mlt.has(req.source) ? 'application/vnd.maplibre-tile' : undefined, this.pm);
                 this.loading.set(key, p);
                 try { bytes = await p; } finally { if (this.loading.get(key) === p) this.loading.delete(key); }
@@ -298,11 +307,22 @@ export class TileBuilder {
         // (The neighbors come from the tiles that this builder keeps, or else from a request, which the cache of the
         // browser can answer. A neighbor that is missing or fails leaves the flat roof on the pieces that reach into it.)
         if (near) await R!.gatherNear(home, names, near, signal, async (url, stop, stopped) => {
-            const k = req.source + '|' + url, b = this.recent.get(k) ?? await Promise.race([stopped, this.loading.get(k) ?? fetchTile(url, this.fetchFn, stop, undefined, false, this.mlt.has(req.source) ? 'application/vnd.maplibre-tile' : undefined, this.pm)]);
+            const k = req.source + '|' + url, b = this.recent.get(k) ?? await Promise.race([stopped, this.loading.get(k) ?? this.fetchAhead(k, url, req.source, stop)]);
             return b?.length ? this.decoded(k, b, req.source, decode).layers : null;
         });
         signal.throwIfAborted();
         return req.cut ? (await part('geojson')).cutLayers(home.layers, req.cut, req.at!, R!.whole, names) : home.layers;
+    }
+
+    /** The download of a neighbor for a roof gather. The tile of that neighbor takes it from `ahead`, and a query waits for it in `loading`. */
+    private fetchAhead(key: string, url: string, source: string, stop: AbortSignal): Promise<Uint8Array | null> {
+        const st: TileFetchState = {}, n = this.forgotten, p = fetchTile(url, this.fetchFn, stop, st, false, this.mlt.has(source) ? 'application/vnd.maplibre-tile' : undefined, this.pm);
+        this.loading.set(key, p);
+        this.ahead.set(key, {p, st, t: Date.now()});
+        if (this.ahead.size > 64) this.ahead.delete(this.ahead.keys().next().value!);
+        const settle = () => { if (this.loading.get(key) === p) this.loading.delete(key); if (this.ahead.get(key)?.p === p && n !== this.forgotten) this.ahead.delete(key); };
+        p.then(settle, () => { settle(); if (this.ahead.get(key)?.p === p) this.ahead.delete(key); });
+        return p;
     }
 
     cancel(id: number) { this.aborts.get(id)?.abort(); }
@@ -315,6 +335,7 @@ export class TileBuilder {
         this.forgotten++;
         for (const key of this.loading.keys()) if (!source || key.startsWith(source + '|')) this.loading.delete(key);
         for (const key of this.recent.keys()) if (!source || key.startsWith(source + '|')) this.recent.delete(key);
+        this.ahead.clear();
         this.asked.clear();
         this.dems.clear();
     }

@@ -71,3 +71,13 @@ test('a neighbor that failed is requested again by the next build, and one that 
         assert.equal(calls, again ? 2 : 1, `status ${status}: ${calls} requests of the neighbor`);
     }
 });
+
+// A neighbor that the gather fetched is the download of that tile when its own load follows (#3828): one request each.
+test('a neighbor that the gather fetched is not requested again by the load of that tile', async () => {
+    const counts: Record<string, number> = {};
+    const b = new TileBuilder((async (url: string) => { counts[url] = (counts[url] ?? 0) + 1; return new Response((url.endsWith('/a') ? here : tile([[100, 100], [200, 100], [200, 200]])).slice()); }) as unknown as typeof fetch);
+    b.setStyle([{id: 'b', type: 'fill-extrusion', source: 's', 'source-layer': 'building', layout: {'fill-extrusion-roof-shape': 'gabled'}, paint: {'fill-extrusion-height': 10}}] as any);
+    await b.loadIR(req(1));
+    await b.loadIR({...req(2), url: 'https://example.com/b', at: [16, 2, 1], near: Array(9).fill(null)});
+    assert.deepEqual(counts, {'https://example.com/a': 1, 'https://example.com/b': 1});
+});
