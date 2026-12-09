@@ -3,7 +3,7 @@
 // of the fetch.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {TileBuilder, type TileRequest} from '../../src/tiles/tiles.ts';
+import {PortBackend, serveTiles, TileBuilder, type TileRequest} from '../../src/tiles/tiles.ts';
 import {roofs} from '../../src/tiles/tile.ts';
 import * as code from '../../src/tiles/roof-shapes.ts';
 
@@ -69,5 +69,29 @@ test('a neighbor that failed is requested again by the next build, and one that 
         await b.loadIR({...req(2), again: true}); // (a build again of the bytes that the builder keeps, as after a paint change)
         assert.equal(first, 1);
         assert.equal(calls, again ? 2 : 1, `status ${status}: ${calls} requests of the neighbor`);
+    }
+});
+
+// Two tile workers, each of which builds one of two neighbor tiles (#3828): each tile is requested once, by the worker
+// that builds it, and the other worker takes the bytes through the engine (`Hub` in tiles.ts). Before, the roofs of each
+// tile requested the other tile again.
+test('two tile workers that build two neighbor tiles request each tile once', async () => {
+    const counts: Record<string, number> = {}, real = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => {
+        counts[url] = (counts[url] ?? 0) + 1;
+        await new Promise(r => setTimeout(r, 5));
+        return new Response((url.endsWith('/a') ? here : tile([[-100, 1000], [100, 1000], [100, 1200], [-100, 1200]])).slice());
+    }) as typeof fetch;
+    const channels = [new MessageChannel(), new MessageChannel()], hub = new Map();
+    const backends = channels.map(ch => { serveTiles(ch.port1 as any); const b = new PortBackend(ch.port2 as any); b.hub = hub; return b; });
+    try {
+        for (const b of backends) b.setStyle([{id: 'b', type: 'fill-extrusion', source: 's', 'source-layer': 'building', layout: {'fill-extrusion-roof-shape': 'gabled'}, paint: {'fill-extrusion-height': 10}}] as any);
+        const nearB: (string | null)[] = Array(9).fill(null);
+        nearB[1] = 'https://example.com/a';
+        await Promise.all([backends[0].load(req(1)), backends[1].load({...req(2), url: 'https://example.com/b', at: [16, 2, 1], near: nearB})]);
+        assert.deepEqual(counts, {'https://example.com/a': 1, 'https://example.com/b': 1});
+    } finally {
+        globalThis.fetch = real;
+        for (const ch of channels) { ch.port1.close(); ch.port2.close(); }
     }
 });
