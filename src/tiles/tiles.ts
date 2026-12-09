@@ -375,8 +375,8 @@ export class TileBuilder {
         const key = q.source + '|' + url, n = this.forgotten;
         let bytes = this.recent.get(key);
         if (!bytes) {
-            // A load that is canceled or fails does not answer the query: the query then fetches the tile itself.
-            const shared = this.loading.get(key), fetched = shared && await shared.catch(() => undefined) || await fetchTile(url, this.fetchFn, undefined, undefined, undefined, undefined, this.pm);
+            // A load that is canceled or fails does not answer the query: the query then fetches the tile itself. A tile that this fetch cannot get has no features (the map reports its own load of the tile, and one failed tile does not reject a query over many: #3983).
+            const shared = this.loading.get(key), fetched = shared && await shared.catch(() => undefined) || await fetchTile(url, this.fetchFn, undefined, undefined, undefined, undefined, this.pm).catch(() => undefined);
             if (!fetched) return [];
             bytes = fetched;
             if (bytes.length) await this.imagesFirst();
