@@ -324,6 +324,71 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
         check(`maplibre-compat (${mode}): the idle after a triggerRepaint() that follows a run of them comes at most two frames of the page after its render (#3492)`,
             r.least <= 2, JSON.stringify(r));
     }
+    // With the worker renderer, `idle` does not wait for an animation frame of the worker or of the page. When those
+    // frames came late (Chromium with WebGL in software on a loaded machine: 100 to 1,500 ms), a timer of 100 ms in the
+    // worker or one in the page sent it, about 100 ms after the frame of the map (#3901). A page of its own holds, after
+    // each change, the animation frames and the timers of 50 ms or more that the worker asks for inside an animation frame,
+    // and those that the page asks for after the `render` of the change. `idle` must come while they are held, in 10 of 10
+    // changes. (Without the fix no `idle` comes until they are let go.)
+    if (mode !== 'worker' || !canWorker) skip(`maplibre-compat (${mode}): with the worker renderer, idle comes while the animation frames of the worker and of the page are held, in 10 of 10 changes (#3901)`, mode !== 'worker' ? 'the main renderer sends idle at once' : noWorkerRender);
+    else {
+        const own = await browser.newPage({viewport: {width: 1000, height: 700}});
+        try {
+            await own.addInitScript(() => {
+                const patch = `(() => { const raf = self.requestAnimationFrame, later = self.setTimeout; if (!raf) return;
+                    const bc = new BroadcastChannel('hold3901'), held = []; let hold = false, depth = 0;
+                    bc.onmessage = e => { if (typeof e.data !== 'boolean') return; hold = e.data; if (!hold) for (const f of held.splice(0)) f(); bc.postMessage('ack'); };
+                    self.requestAnimationFrame = function (cb) { if (hold && depth) { held.push(() => self.requestAnimationFrame(cb)); return 0; } return raf.call(self, t => { depth++; try { cb(t); } finally { depth--; } }); };
+                    self.setTimeout = function (cb, ms, ...a) { if (hold && depth && ms >= 50) { held.push(() => later.call(self, cb, ms, ...a)); return 0; } return later.call(self, cb, ms, ...a); }; })();`;
+                const Real = window.Worker;
+                window.Worker = function (url, opts) {
+                    const src = opts?.type === 'module' ? `${patch}\nawait import(${JSON.stringify(String(new URL(url, location.href)))});` : `${patch}\nimportScripts(${JSON.stringify(String(new URL(url, location.href)))});`;
+                    return new Real(URL.createObjectURL(new Blob([src], {type: 'text/javascript'})), opts);
+                };
+                // (The page's own functions, for the waits of the check, and the held calls of the page.)
+                const raf = window.requestAnimationFrame, later = window.setTimeout, held = [];
+                window.hold3901 = {page: false, round: false, raf, later, release() { this.page = false; for (const f of held.splice(0)) f(); }};
+                window.requestAnimationFrame = function (cb) { if (window.hold3901.page) { held.push(() => raf.call(window, cb)); return 0; } return raf.call(window, cb); };
+                window.setTimeout = function (cb, ms, ...a) { if (window.hold3901.page && ms >= 50) { held.push(() => later.call(window, cb, ms, ...a)); return 0; } return later.call(window, cb, ms, ...a); };
+            });
+            await own.goto(`${origin}/style.json`);
+            const r = await own.evaluate(async () => {
+                const H = window.hold3901, wait = ms => new Promise(res => H.later.call(window, res, ms));
+                const bc = new BroadcastChannel('hold3901');
+                let acks = 0;
+                bc.onmessage = () => acks++;
+                const setWorkers = async on => { const n = acks; bc.postMessage(on); while (acks === n) await wait(10); await wait(100); };
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:10'}));
+                const m = new mod.Map({container: el, renderer: 'worker', center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, transition: {duration: 0, delay: 0}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]}});
+                // (The `render` listener stays for the whole check: adding one sends a command to the engine.)
+                let rendered = false, idle = false;
+                m.on('render', () => { rendered = true; if (H.round) H.page = true; });
+                await new Promise(res => { m.once('load', res); H.later.call(window, res, 15000); });
+                await wait(500);
+                const rounds = [];
+                for (let i = 0; i < 10; i++) {
+                    await setWorkers(true);
+                    rendered = idle = false; H.round = true;
+                    const once = new Promise(res => m.once('idle', () => { idle = true; res(); }));
+                    m.setPaintProperty('bg', 'background-color', i % 2 ? '#abc' : '#cba');
+                    await Promise.race([once, wait(2000)]);
+                    rounds.push(rendered && idle ? 'idle' : rendered ? 'held' : 'no render');
+                    H.round = false; H.release(); await setWorkers(false);
+                    await Promise.race([once, wait(5000)]);
+                    await wait(300);
+                    // (Without the fix each change waits 2 s: one is enough to show it.)
+                    if (rounds.at(-1) !== 'idle') break;
+                }
+                const out = {renderer: m.renderer, rounds: rounds.join()};
+                m.remove(); el.remove();
+                return out;
+            });
+            check(`maplibre-compat (${mode}): with the worker renderer, idle comes while the animation frames of the worker and of the page are held, in 10 of 10 changes (#3901)`,
+                r.renderer === 'worker' && r.rounds === Array(10).fill('idle').join(), JSON.stringify(r));
+        } catch (e) { check(`maplibre-compat (${mode}): with the worker renderer, idle comes while the animation frames of the worker and of the page are held, in 10 of 10 changes (#3901)`, false, String(e.message).split('\n')[0]); }
+        await own.close();
+    }
     // #43: flyTo zooms out and back in on the way (van Wijk and Nuij, as MapLibre GL JS), and without `duration` it takes
     // the time that follows from the distance and `speed`. `maxDuration` makes a long flight a jump.
     {

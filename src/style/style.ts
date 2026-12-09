@@ -156,7 +156,7 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
         maxAngle: ['text-max-angle', 'number', 45],
         keepUpright: ['text-keep-upright', 'raw', true],
         iconKeepUpright: ['icon-keep-upright', 'raw', false],
-        radial: ['text-radial-offset', 'number', 0],
+        radial: ['text-radial-offset', 'number', NaN],
         writing: ['text-writing-mode', 'raw', null],
         ignore: ['text-ignore-placement', 'raw', false],
         color: ['text-color', 'color', '#000'],
