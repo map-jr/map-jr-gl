@@ -189,6 +189,52 @@ export default async function compatWarnings({page, mode, canWorker}) {
         check('[main] maplibre-compat: on the globe a \'3d\' custom layer and a fill-extrusion layer below it hide each other (#1431)',
             !r[3000]?.error && hidden?.[0] > 100 && hidden[1] < 50 && shown?.[1] > 200 && shown[0] < 50, JSON.stringify(r));
     }
+    // #3955: on the globe without 3D terrain the sphere hides a '3d' custom layer behind it, as in MapLibre GL JS, which
+    // writes the depth of the tiles before its 3D layers. A quad 100 km above the antipode of the center is behind the
+    // globe and does not show; the same quad above the center shows. (The quad is small, because a large flat quad sinks
+    // into the sphere between its corners.)
+    if (mode === 'main') {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+            const out = {};
+            for (const [side, x0] of [['far', 8160], ['near', 4064]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:200px;height:150px'}));
+                const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 1, canvasContextAttributes: {preserveDrawingBuffer: true},
+                    style: {version: 8, projection: {type: 'globe'}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#00f'}}]}});
+                let program, buffer, pixel = null, error = null;
+                const layer = {id: 'c', type: 'custom', renderingMode: '3d', onAdd(map, gl) { buffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([x0, 4064, x0 + 64, 4064, x0, 4128, x0 + 64, 4128]), gl.STATIC_DRAW); },
+                    render(gl, args) {
+                        if (args.shaderData.variantName !== 'globe') return;
+                        const t = args.getProjectionData({tileID: {canonical: {x: 0, y: 0, z: 0}, wrap: 0}, applyGlobeMatrix: true});
+                        if (!program) {
+                            const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) error = gl.getShaderInfoLog(s); return s; };
+                            program = gl.createProgram();
+                            gl.attachShader(program, sh(gl.VERTEX_SHADER, `#version 300 es\n${args.shaderData.define}\n${args.shaderData.vertexShaderPrelude}\nin vec2 a_pos; void main() { gl_Position = projectTileFor3D(a_pos, 100000.0); }`));
+                            gl.attachShader(program, sh(gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float; out vec4 c; void main() { c = vec4(0.0, 1.0, 0.0, 1.0); }'));
+                            gl.bindAttribLocation(program, 0, 'a_pos'); gl.linkProgram(program);
+                        }
+                        gl.useProgram(program);
+                        const u = n => gl.getUniformLocation(program, n);
+                        gl.uniformMatrix4fv(u('u_projection_matrix'), false, t.mainMatrix); gl.uniformMatrix4fv(u('u_projection_fallback_matrix'), false, t.fallbackMatrix);
+                        gl.uniform4f(u('u_projection_tile_mercator_coords'), ...t.tileMercatorCoords); gl.uniform4f(u('u_projection_clipping_plane'), ...t.clippingPlane);
+                        gl.uniform1f(u('u_projection_transition'), t.projectionTransition);
+                        gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+                        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+                        const px = new Uint8Array(4); gl.readPixels(gl.drawingBufferWidth >> 1, gl.drawingBufferHeight >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); pixel = Array.from(px);
+                    }};
+                try {
+                    await new Promise(r => m.once('load', r));
+                    m.addLayer(layer);
+                    await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "maplibre-compat: on the globe the sphere hides"')), 30000); }); m.triggerRepaint(); await wait(300);
+                    out[side] = {pixel, error};
+                } finally { m.remove(); el.remove(); }
+            }
+            return out;
+        });
+        const far = r.far?.pixel, near = r.near?.pixel;
+        check('[main] maplibre-compat: on the globe the sphere hides a \'3d\' custom layer behind it, and a layer in front of it shows (#3955)',
+            !r.far?.error && far?.[2] > 200 && far[1] < 50 && near?.[1] > 200 && near[2] < 50, JSON.stringify(r));
+    }
     // Custom layers (#45): with renderer: 'main' they draw in their place; with the worker renderer they are an error.
     if (mode === 'main') await checkCustomLayers(page, check, '[main]', {workerCan: canWorker, skip});
     // #1431: on the globe a custom layer draws with the projection data of the globe, as in MapLibre GL JS 6.17, and

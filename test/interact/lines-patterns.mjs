@@ -781,6 +781,31 @@ export default async function linesPatterns({page, mode, decodes}) {
         check(`[${mode}] compat: 500 × updateImage in one task send the pixels once and draw the last ones (#979)`,
             (mode !== 'worker' || r.bytes <= 2 * 64 * 64 * 4) && r.px?.[2] > 200 && r.px[0] < 60, JSON.stringify(r));
     }
+    // #1739: a raster image (a PNG file, a canvas) is stored at its own size, as in MapLibre GL JS, also when its pixel
+    // ratio is not the map's. Drawn first at the size of the screen (20 × 20 here), it was filtered twice and drew
+    // blurred (line-pattern/3x-on-2x-add-image). SVG is still drawn at the size of the screen.
+    if (mode === 'worker') {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: 'worker', pixelRatio: 2, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: []}});
+            await new Promise(res => m.once('load', res));
+            const sizes = {};
+            const posts = [Worker.prototype.postMessage, MessagePort.prototype.postMessage];
+            for (const C of [Worker, MessagePort]) { const p = C.prototype.postMessage; C.prototype.postMessage = function (msg, t) { for (const c of [msg].flat()) if (c?.type === 'image') sizes[c.name] = [c.w, c.h]; return p.call(this, msg, t); }; }
+            try {
+                const canvas = Object.assign(document.createElement('canvas'), {width: 30, height: 30});
+                canvas.getContext('2d').fillRect(0, 0, 30, 30);
+                await m.addImage('canvas', canvas, {pixelRatio: 3});
+                await m.addImage('png', canvas.toDataURL('image/png'), {pixelRatio: 3});
+                await m.addImage('svg', '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>');
+            } finally { [Worker.prototype.postMessage, MessagePort.prototype.postMessage] = posts; }
+            m.remove(); el.remove();
+            return sizes;
+        });
+        check('compat: addImage stores a PNG file and a canvas at their own size, and SVG at the size of the screen (#1739)',
+            String(r.canvas) === '30,30' && String(r.png) === '30,30' && String(r.svg) === '20,20', JSON.stringify(r));
+    }
     // `coalesce` with images: the icon is the first image that the map has. The map has only the second image (blue)
     // when the layer is added, and it gets the first image (red) after that.
     // The map asks for no image (`styleimagemissing`), because one of the two is there.
