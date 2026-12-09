@@ -600,7 +600,7 @@ void main() {
  * the atmosphere of the globe, which the renderer adds from the part of the globe (see `render`), or one of the
  * layer types that the part `layers` adds (see layers-more.ts).
  */
-type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'terrain' | 'halo' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
+type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'sphere' | 'terrain' | 'halo' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
 /**
  * The second order of a frame on the globe (see `groundFrame` in placement.ts) at the point (u, v) of a symbol: for
  * x on the screen with k = 0, for y with k = 1. Without it (Mercator, a frame of four numbers, no frame) it is 0.
@@ -616,6 +616,9 @@ export const SHADERS: Partial<Record<ProgramName, string[]>> & typeof BUILTIN = 
 SHADERS.lineStep = [SHADERS.line[0], '#define STEPS\n' + SHADERS.line[1]];
 // (A line layer with a line-pattern has its own program, so that a plain line does not pay for the pattern in software GL.)
 SHADERS.linePattern = [SHADERS.line[0], '#define PATTERN\n' + SHADERS.line[1]];
+// (The depth of the sphere of the globe for the '3d' custom layers, at the depth of the buildings: see `sphereDepth`.)
+SHADERS.sphere = [`${VS_COMMON}
+layout(location=0) in vec2 a_pos; void main() { gl_Position = toClip3D(a_pos, 0.0); }`, `out vec4 o; void main() { o = vec4(0.0); }`];
 
 /** `u` is empty until the program is first used: see `link`. */
 /**
@@ -682,7 +685,7 @@ const nthBatch = (it: RenderItem<GLTile>, id: string, key1: string, k: number): 
 
 interface Program { prog: WebGLProgram; u: Record<string, WebGLUniformLocation>; shaders?: WebGLShader[]; /** The globe variant: the frame whose globe it has. */ frame?: number }
 /** The programs that have a globe variant (see `GLOBE_GLSL`). */
-const GLOBE_PROGRAMS = new Set(['fill', 'pattern', 'edge', 'line', 'lineStep', 'linePattern', 'circle', 'heat', 'raster', 'hillshade', 'color-relief', 'icon', 'extrusion', 'terrain']);
+const GLOBE_PROGRAMS = new Set(['sphere', 'fill', 'pattern', 'edge', 'line', 'lineStep', 'linePattern', 'circle', 'heat', 'raster', 'hillshade', 'color-relief', 'icon', 'extrusion', 'terrain']);
 /** Floats for one corner of an icon: see `a_v` and `a_d` of the `icon` program. */
 const ICON_VERTEX = 7;
 interface IconBuffers {
@@ -954,7 +957,7 @@ export class GLRenderer {
         }
         // (0x91B1 is COMPLETION_STATUS_KHR, which does not wait for the compile.)
         this.linkedAll ||= !this.parallel || Object.values(this.programs).every(p => !p.shaders || this.gl.getProgramParameter(p.prog, 0x91B1));
-        for (const n in SHADERS) if ((this.linkedAll || !(n in BUILTIN)) && n !== 'lineStep' && n !== 'linePattern') this.start(n as ProgramName);
+        for (const n in SHADERS) if ((this.linkedAll || !(n in BUILTIN)) && !['lineStep', 'linePattern', 'sphere'].includes(n)) this.start(n as ProgramName);
         // (A map whose style has the globe and that shows Mercator at this zoom: the variants are linked when it zooms out.)
         if (this.linkedAll && s.tr.globe) this.linkGlobe(s.tr.globe);
     }
@@ -1425,7 +1428,7 @@ export class GLRenderer {
      * it). With `tile`, it draws into the picture of that ground tile, which is bound with the size `size`. `revision`
      * changes when the pictures of the ground tiles must be drawn again for the custom layers.
      */
-    custom?: ((id: string, s: Scene, tile?: TileID, size?: number) => void) & {revision?: () => string};
+    custom?: ((id: string, s: Scene, tile?: TileID, size?: number, sphere?: () => void) => void) & {revision?: () => string};
 
     /** Draws the layers other than symbol layers, or only `only`, or the layers `from` to `to` (not `to` itself). */
     private drawLayers(s: Scene, tr: Transform, bySource: Map<string, RenderItem<GLTile>[]>, target: [number, number], pass: 'all' | 'ground' | 'buildings', only?: CompiledLayer, from = 0, to = s.layers.length) {
@@ -1542,7 +1545,7 @@ export class GLRenderer {
             // (A custom layer draws on the screen, also with 3D terrain and on the globe. On the globe it gets the matrices
             // of the globe, #1431. With 3D terrain, a layer that has `renderToTerrainTile` draws into the pictures of the
             // ground tiles instead, as in MapLibre GL JS; custom-layers.ts decides, #1787.)
-            if (L.type === 'custom') { this.custom?.(L.id, s, pass === 'ground' ? this.groundTile : undefined, target[0]); this.current = null; continue; }
+            if (L.type === 'custom') { this.custom?.(L.id, s, pass === 'ground' ? this.groundTile : undefined, target[0], () => this.sphereDepth(tr)); this.current = null; continue; }
             // (The code of the layer types heatmap, hillshade and color-relief loads on demand: until it is there, they are not drawn.)
             // (With 3D terrain a heatmap is drawn on the screen with the buildings, and not into the ground pictures, as in
             // MapLibre GL JS: see drawHeatmap.)
@@ -1950,6 +1953,22 @@ export class GLRenderer {
             const n = 2 ** id.z, d = 1 / n / EXTENT;
             this.gl.uniform4f(u.u_tileMerc, id.x / n + id.w + (shift?.[0] ?? 0) * d, id.y / n + (shift?.[1] ?? 0) * d, d, d);
         }
+    }
+
+    /**
+     * Writes the depth of the sphere of the globe, as `_renderTilesDepthBuffer` of MapLibre GL JS does before the 3D
+     * layers of a globe without 3D terrain, so that the sphere hides a '3d' custom layer behind it (#3955). The depth is
+     * that of the buildings (toClip3D), which the custom layers get too (see `inputs` in custom-layers.ts).
+     */
+    private sphereDepth(tr: Transform) {
+        const g = this.globe, gl = this.gl;
+        if (!g) return;
+        const u = this.use('sphere', tr), keys = new Set(g.tiles.map(t => `${t.z}/${t.x}/${t.y}`));
+        gl.colorMask(false, false, false, false);
+        gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
+        gl.bindVertexArray(this.globeGrid().vao);
+        for (const id of g.tiles) { this.placeTile(u, id, tr.tileMatrix4(id)); this.globeCode!.drawGrid.call(this, id, keys, true, true); }
+        gl.colorMask(true, true, true, true);
     }
 
     /** The grid of the globe (`globeMesh` in globe.ts), made at its first use. */
