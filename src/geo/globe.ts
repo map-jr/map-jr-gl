@@ -530,14 +530,16 @@ export function seams({z, x, y}: TileID, keys: Set<string>): number[] {
 }
 
 /**
- * While a switch to the globe waits: asks for the tiles that the globe will draw, with the cut, and switches when
- * they are there (or after a second, so that a slow or failed tile does not keep the map flat). Returns whether the
- * map has switched. It runs as a method of the engine (src/engine/engine.ts), as the functions of the queries do
+ * While a switch to the globe waits: asks for the tiles that the globe will draw, with the cut, and starts the link of
+ * the globe variants of the programs. The map switches when the tiles are there (or after a second, so that a slow or
+ * failed tile does not keep the map flat) and the programs have linked (or after 4 seconds). Returns whether the map
+ * has switched. It runs as a method of the engine (src/engine/engine.ts), as the functions of the queries do
  * (src/engine/engine-query.ts): the engine calls it once this part has loaded (#2596).
  */
 export function holdGlobe(this: any, wanted: Set<string>, frameNo: number) {
     const wait = this.globeWait!, tr = this.tr;
     if (!tr.globe) return false;
+    this.renderer.linkGlobe(tr.globe);
     const g = Object.assign(new Transform(), tr, {globeStops: wait.stops});
     let ready = true;
     for (const source in this.style.sources) {
@@ -553,7 +555,12 @@ export function holdGlobe(this: any, wanted: Set<string>, frameNo: number) {
             if (t.state === 'loading' || t.rebuilding || t.stale && t.state === 'ok') ready = false;
         }
     }
-    if (!ready && performance.now() - wait.since < 1000) return false;
+    // The first frame of the globe would wait for the links on this thread, so the map waits for them longer than for
+    // the tiles: in Safari on an iPhone 12 mini they took 400 to 900 ms, and the frame that started them waited about
+    // 300 ms (#3861). (A program that links has no event: a frame comes again to ask.)
+    const t = performance.now() - wait.since;
+    if (!this.renderer.globeLinked() && t < 4000) return this.repaint(), false;
+    if (!ready && t < 1000) return false;
     tr.globeStops = wait.stops;
     this.globeWait = null;
     this.invalidate();
