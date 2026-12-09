@@ -34,8 +34,8 @@ export async function checkCustomLayers(page, check, label = '[main]', {workerCa
     check(`${label} maplibre-compat: a query of rendered features that the worker engine has not answered when a custom layer moves the map to the main thread gets the features from the new engine (#1998)`,
         !r.pendingQuery.error && r.pendingQuery.ids === 'top' && r.pendingQuery.renderer === 'main' && !r.pendingQuery.errors.length, JSON.stringify(r.pendingQuery));
     const f = r.flatProjection;
-    check(`${label} maplibre-compat: in Equal Earth a custom layer that projects with the prelude of shaderData lands within 2 px of project(), and calculateCameraOptionsFromTo gives a camera that looks at its target (#2777)`,
-        f.points.every(p => p.found && p.d <= 2) && f.variant === 'globe' && f.plane && f.camera.every(c => c.d <= 2 && c.pitch > 0 && c.pitch < 90 && c.zoom > 0), JSON.stringify(f));
+    check(`${label} maplibre-compat: in Equal Earth a custom layer that projects with the prelude of shaderData lands within 2 px of project(), and calculateCameraOptionsFromTo gives a camera that looks at its target, from any zoom of the map (#2777)`,
+        f.points.every(p => p.found && p.d <= 2) && f.variant === 'globe' && f.plane && f.camera.every(c => c.d <= 2 && c.pitch > 0 && c.pitch < 90 && c.zoom > 0) && f.sameCamera, JSON.stringify(f));
     const m = r.mercator;
     check(`${label} maplibre-compat: MercatorCoordinate gives the values of MapLibre GL JS`,
         near(m.origin[0], 0.5) && near(m.origin[1], 0.5) && m.origin[2] === 0 && near(m.ny[0], 0.29444444444444445) && near(m.ny[1], 0.3760277015186852) && near(m.ny[2], 3.295078460614361e-6)
@@ -310,7 +310,14 @@ async function run(workerCan) {
             camera.push({d: Math.hypot(q.x - 150, q.y - 100), pitch: o.pitch, zoom: o.zoom});
             t.remove(); box.remove();
         }
-        out.flatProjection = {points, variant: shown.variant, plane: shown.log === '' && used > 0, camera, log: shown.log + shown.shader};
+        // The camera for a view that lies in the zoom of Mercator is the same from a map at zoom 1 and from a map at zoom 11, where the plane does not apply.
+        const deep = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:300px;height:200px'}));
+        const z = new mod.Map({container: deep, renderer: 'main', center: [10, 50], zoom: 11, attributionControl: false, style: plain});
+        await new Promise(r => z.once('load', r));
+        const a1 = e.calculateCameraOptionsFromTo([10.02, 50], 3000, [10, 50.01], 0), a2 = z.calculateCameraOptionsFromTo([10.02, 50], 3000, [10, 50.01], 0);
+        const sameCamera = Math.abs(a1.bearing - a2.bearing) < 1e-6 && Math.abs(a1.pitch - a2.pitch) < 1e-6 && Math.abs(a1.zoom - a2.zoom) < 1e-6;
+        z.remove(); deep.remove();
+        out.flatProjection = {sameCamera, points, variant: shown.variant, plane: shown.log === '' && used > 0, camera, log: shown.log + shown.shader};
         e.remove(); el.remove();
     }
     const c = mod.MercatorCoordinate.fromLngLat([-74, 40.7], 100);
