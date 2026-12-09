@@ -241,13 +241,15 @@ export function validateStyle(style: {sources?: Record<string, any>; layers?: an
     const types = layerTypes.split(' '), sourceTypes = ['vector', 'raster', 'raster-dem', 'geojson', 'video', 'image'];
     const sourceCodes: Record<string, string> = {};
     for (const e of sourceValues.split('|')) { const [type, k, c] = e.split(' '); sourceCodes[`${type} ${k}`] = c; }
+    // (A `contour` source is an extension of this library, so the specification has no codes for it: see `SourceInfo` in src/style/resolve.ts.)
+    for (const e of 'source !S|thresholds -|multiplier !n,|overzoom !n,|maxzoom !n,|contourLayer !S|elevationKey !S|levelKey !S'.split('|')) { const [k, c] = e.split(' '); sourceCodes['contour ' + k] = c; }
     for (const [id, s] of Object.entries(style?.sources ?? {})) {
         if (!s || typeof s !== 'object') continue;
         const where = 'sources.' + id;
         const t = s.type, dem = t === 'raster-dem', custom = s.encoding === 'custom';
         if (!t) { found(where, '"type" is required'); continue; }
         if (t === 'canvas') { found(where, 'Please use runtime APIs to add canvas sources, rather than including them in stylesheets.'); continue; }
-        if (!sourceTypes.includes(t)) { checkValue(where + '.type', t, '!e' + sourceTypes.join(), found); continue; }
+        if (t !== 'contour' && !sourceTypes.includes(t)) { checkValue(where + '.type', t, '!e' + sourceTypes.join(), found); continue; }
         if (t === 'geojson') {
             need(where, s, 'data');
             // (MapLibre checks the map and the reduce expression of each property of `clusterProperties` of a clustered source. A property that is not a list is left out here, where MapLibre throws.)
