@@ -384,10 +384,12 @@ Where the design is:
   `survey` (the primary color), the fonts, the values of the semantic colors of Nuxt UI for the light and the dark
   mode with their contrast, and the classes for the contour lines and the contents list.
 - `website/app/app.config.ts` gives the scales to Nuxt UI and sets the classes of its components.
-- The web fonts are in `fonts` of `website/nuxt.config.ts`, and their fallback faces are in `main.css`. Each fallback
-  face has a `size-adjust` measured against the web font, so the text does not move when the web font arrives. When a
-  font, a weight or the text of the pages changes much, measure the faces again as the comment above them says.
-  `pnpm check` holds the font files back and fails when the first view moves (#3864).
+- The body text uses the fonts of the system. The two web fonts, Besley for the headings and IBM Plex Mono for the
+  code, are in `fonts` of `website/nuxt.config.ts`. The page hides their text until the file arrives, for at most 3 s
+  (`font-display: block`). Their fallback faces in `main.css` each have a `size-adjust` measured against the web
+  font, so the text does not move when the web font arrives. When a font, a weight or the text of the pages changes
+  much, measure the faces again as the comment above them says. `pnpm check` holds the font files back for 1 s and
+  3.5 s and fails when the first view moves or the height of the page changes (#3864, #3875).
 - A component uses the semantic classes of Nuxt UI (`text-muted`, `bg-elevated`, `text-primary`), and not a shade of
   a scale.
 - `pnpm contours` draws `website/public/contours.svg` again (`website/scripts/contours.mjs`). Commit the result.

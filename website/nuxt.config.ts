@@ -115,20 +115,19 @@ export default defineNuxtConfig({
             'The package has the same pages as markdown in node_modules/@map-jr/map-jr-gl/docs/, and AGENTS.md for agents.',
         ],
     },
-    // The fonts of the site, served from the site (#3864).
-    // - `fallbacks: []`: the module writes no fallback faces. app/assets/css/main.css has its own, with the widths measured
-    //   against each local font, because the module guesses the width of a font that its data does not have (Iowan Old
-    //   Style, SF Mono, Menlo) and the line breaks then change when the web font arrives.
-    // - `display: 'fallback'`: the text stays hidden for at most 100 ms, which a preloaded file usually beats, so the
-    //   first paint has the web font. A file that comes later replaces the fallback face within 3 s, and the lines keep
-    //   their breaks because the widths match; after 3 s the page keeps the fallback face.
-    // - `preload`: the latin files of the first view (Besley 600, 18.9 KB, and IBM Plex Sans, a variable file of 40.2 KB
-    //   for every weight). IBM Plex Mono and the italic load when a page uses them.
+    // The web fonts of the site, served from the site (#3864): Besley for the headings and IBM Plex Mono for the code. The
+    // body text uses the fonts of the system (`--font-sans` in app/assets/css/main.css), so it has no web font.
+    // - `display: 'block'`: the text in these fonts stays hidden until its file arrives, for at most 3 s, so the page
+    //   does not show one font and then another. After 3 s it shows the fallback face.
+    // - `fallbacks: []`: the module writes no fallback faces. main.css has its own, with the widths measured against each
+    //   local font, so the lines break in the same places in the hidden fallback, in the web font, and in the fallback
+    //   that shows after 3 s.
+    // - `preload`: the latin files of the first view of every page: Besley 600 (18.9 KB), and IBM Plex Mono 400 and 500
+    //   (10.0 KB each; the "GL" of the name in the header and the code in the text).
     fonts: {
         families: [
-            {name: 'Besley', provider: 'google', weights: [600], styles: ['normal'], display: 'fallback', fallbacks: [], preload: {subsets: ['latin']}},
-            {name: 'IBM Plex Sans', provider: 'google', weights: [400, 500, 600], styles: ['normal', 'italic'], display: 'fallback', fallbacks: [], preload: {subsets: ['latin'], styles: ['normal'], weights: [400]}},
-            {name: 'IBM Plex Mono', provider: 'google', weights: [400, 500], styles: ['normal'], display: 'fallback', fallbacks: []},
+            {name: 'Besley', provider: 'google', weights: [600], styles: ['normal'], display: 'block', fallbacks: [], preload: {subsets: ['latin']}},
+            {name: 'IBM Plex Mono', provider: 'google', weights: [400, 500], styles: ['normal'], display: 'block', fallbacks: [], preload: {subsets: ['latin']}},
         ],
     },
     icon: {clientBundle: {scan: true}},

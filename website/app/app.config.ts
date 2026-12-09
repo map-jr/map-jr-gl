@@ -33,6 +33,9 @@ export default defineAppConfig({
             slots: {
                 trigger: 'label-text font-medium text-muted',
                 listWithChildren: 'ms-0 border-s-0',
+                // A long title takes a second line instead of a cut: the width of the fonts of the system differs from
+                // one system to another (#1530, #3875).
+                linkTitle: 'whitespace-normal',
             },
         },
         contentToc: {
