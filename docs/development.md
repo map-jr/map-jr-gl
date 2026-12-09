@@ -438,6 +438,7 @@ part of the library that they belong to (#104):
 | `src/server.ts` | The server functions (`@map-jr/map-jr-gl/server`) |
 | `src/worker.ts` | The worker file, and what the parts that load on demand take from it |
 | `src/page/host.ts` | The main API: a map from one description (`MapDescription`), changed by `update` |
+| `src/page/vue-host.ts` | What the adapter for Vue loads with `import()`, so that the main entry loads no helper of the bundler up front |
 | `src/page/store.ts` | The state store, a value that code can read and watch |
 | `src/page/map.ts` | The core map class, which the two entries use. It sends commands to the engine. |
 | `src/page/map-events.ts` | The events of `listen` that the Vue component and `<map-jr>` pass on |
