@@ -5,7 +5,9 @@
 // renderer, one after the other on one page of the demo, and then the areas of `after` once. An error that stops an area
 // prints one FAIL and the next area goes on, on a new page, and so does a check that hangs (the watchdog closes the
 // pages after CHECK_TIMEOUT).
-// `--area=globe,queries` runs only the areas that it names; without it the run has the floor of `tally` below.
+// `--area=globe,queries` runs only the areas that it names, and `--except=globe,queries` runs all areas but those (CI
+// splits the slow areas into a job of their own with these two, #3115); without either the run has the floor of `tally` below.
+// When an option is given more than once, the last one counts (the rerun of CI adds `--area=` for the failed areas).
 import {browser, check, shared, tally, only, renderers, openDemo} from './interact/setup.mjs';
 import {inWorker, workerRenders} from './launch.mjs';
 
@@ -17,13 +19,16 @@ const areas = ['drawing', 'globe', 'camera-events', 'demo-map', 'images', 'gestu
 // The areas that run once after the renderers, with RENDERER=main or without RENDERER. Their checks open pages of their own.
 const after = ['pages-compat', 'pages-terrain', 'pages-restart'];
 
-const chosen = process.argv.find(a => a.startsWith('--area='))?.slice('--area='.length).split(',');
-const unknown = chosen?.filter(name => !areas.includes(name) && !after.includes(name));
-if (unknown?.length) {
-    console.log(`FAIL  --area: there is no area "${unknown.join('", "')}". Write one or more of ${[...areas, ...after].join(', ')}, separated by commas.`);
-    process.exit(1);
+const option = prefix => process.argv.findLast(a => a.startsWith(prefix))?.slice(prefix.length).split(',');
+const chosen = option('--area='), except = option('--except=');
+for (const [flag, list] of [['--area', chosen], ['--except', except]]) {
+    const unknown = list?.filter(name => !areas.includes(name) && !after.includes(name));
+    if (unknown?.length) {
+        console.log(`FAIL  ${flag}: there is no area "${unknown.join('", "')}". Write one or more of ${[...areas, ...after].join(', ')}, separated by commas.`);
+        process.exit(1);
+    }
 }
-const runs = name => !chosen || chosen.includes(name);
+const runs = name => (!chosen || chosen.includes(name)) && !except?.includes(name);
 // The areas that printed a FAIL, for the second run of CI (#3053). A failure that no area owns (the floor, the page errors)
 // makes the list "all".
 const failedAreas = new Set();
@@ -85,8 +90,8 @@ if (only !== 'worker') {
 }
 
 // (Chromium on 2026-11-19 printed 218 results with RENDERER=main and 160 with RENDERER=worker. A run of some areas
-// with --area has no floor.)
-tally(chosen ? 0 : (renderers.includes('main') ? 197 : 0) + (renderers.includes('worker') ? 146 : 0));
+// with --area or --except has no floor.)
+tally(chosen || except ? 0 : (renderers.includes('main') ? 197 : 0) + (renderers.includes('worker') ? 146 : 0));
 await browser.close();
 // The last line for the CI rerun: the areas with a failure, or "all" when a failure belongs to no area.
 if (shared.failed) console.log(`AREAS-FAILED: ${shared.failed > owned ? 'all' : [...failedAreas].join(',')}`);
