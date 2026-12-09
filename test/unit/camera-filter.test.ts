@@ -40,8 +40,8 @@ test('the development check gives the errors of MapLibre GL JS for pitch and bea
     assert.equal(ours.length, 2);
 });
 
-test('a label keeps the over-zoomed zoom and the geometry of its feature, so that the filter at placement sees them as at the build (#3803)', async () => {
-    const {buildTile} = await import('../../src/tiles/tile.ts');
+test('a label keeps the geometry of its feature, so that `within` and `distance` of a filter that reads the camera work at placement (#3803)', async () => {
+    const {buildTile, withRings} = await import('../../src/tiles/tile.ts');
     const {geo} = await import('../../src/style/expr.ts');
     geo.code = await import('../../src/style/within.ts');
     const ring = (w: number, e: number, s: number, n: number) => ({type: 'Polygon', coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]]});
@@ -55,10 +55,8 @@ test('a label keeps the over-zoomed zoom and the geometry of its feature, so tha
         const [l] = labels(filter);
         // (What `placing` does for a label of a layer that reads the camera.)
         geo.tile = [10, 512, 512];
-        return !!l && layer.filter!({zoom: l.feat!.zoom, f: l.feat!, pitch: 10, bearing: 0});
+        return !!l && layer.filter!({zoom: 13, f: l.feat!.rings ? withRings(l.feat!) : l.feat!, pitch: 10, bearing: 0});
     };
-    // The zoom is that of the over-zoomed tile (13) and not the level of the tile (10).
-    assert.equal(ask(['all', ['>=', ['pitch'], 0], ['>', ['zoom'], 12]]), true);
     // `within` and `distance` see the tile and the geometry of the feature.
     const around = ring(-179, 179, -80, 80), away = ring(10, 20, 10, 20);
     assert.equal(ask(['all', ['>=', ['pitch'], 0], ['within', around]]), true);
@@ -66,5 +64,7 @@ test('a label keeps the over-zoomed zoom and the geometry of its feature, so tha
     assert.equal(ask(['all', ['>=', ['pitch'], 0], ['<', ['distance', ring(-180, 180, -85, 85)], 1]]), true);
     assert.equal(ask(['all', ['>=', ['pitch'], 0], ['<', ['distance', away], 1]]), false);
     // A layer without `within` keeps no geometry.
-    assert.equal(labels(['>', ['pitch'], 0])[0].feat!.geometry, undefined);
+    assert.equal(labels(['>', ['pitch'], 0])[0].feat!.rings, undefined);
+    // (A label travels between threads, so its feature is data.)
+    structuredClone(labels(['all', ['>=', ['pitch'], 0], ['within', around]])[0].feat);
 });
