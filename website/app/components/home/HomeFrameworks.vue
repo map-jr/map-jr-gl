@@ -97,8 +97,8 @@ const formCode = computed(() => forms.find(item => item.id === form.value)!.code
   <div class="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-14">
     <div>
       <h2 id="home-frameworks" class="home-title">One description, in your framework</h2>
-      <p class="mt-5 max-w-xl text-lg text-pretty text-toned">A map is one description, and the library applies what a new description changes. The state of the map is a store that your code watches. The package has components for Vue, Nuxt, React and Svelte, and the element <code class="font-mono text-[0.9em]">&lt;map-jr&gt;</code> for a page with no framework.</p>
-      <UButton to="/guide/which-entry" variant="link" trailing-icon="i-lucide-arrow-right" class="mt-3 px-0">Which entry to use</UButton>
+      <p class="mt-4 home-lead">A map is one description, and the library applies what a new description changes. The state of the map is a store that your code watches. The package has components for Vue, Nuxt, React and Svelte, and the element <code class="font-mono text-[0.9em]">&lt;map-jr&gt;</code> for a page with no framework.</p>
+      <UButton to="/guide/which-entry" variant="link" trailing-icon="i-lucide-arrow-right" class="mt-4 px-0">Which entry to use</UButton>
     </div>
     <div class="home-card">
       <div class="flex overflow-x-auto border-b border-accented bg-(--site-sheet)" role="tablist" aria-label="Form of the code">
