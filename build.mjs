@@ -466,6 +466,9 @@ if (process.env.COMPILE_HINTS === 'page') {
 // main API (src/controls/glass-css.ts, #2596).
 for (const f of withStaticImports('map-jr-gl-maplibre-compat.js', fromDist)) if (fromDist(f).includes(':where(.map-jr-glass)')) throw new Error(`build.mjs: dist/${f}, which the compat entry loads up front, has the style sheet of src/controls/glass-css.ts. Only src/page/host.ts and src/server/server-controls.ts may import it.`);
 const upfront =[...withStaticImports('map-jr-gl.js', fromDist)];
+// The main entry loads no chunk of the bundler's helpers up front: a module that is loaded with `import()` and that the
+// files up front contain makes one, and costs a request (src/page/vue-host.ts, #2861).
+for (const f of upfront) if (f.includes('rolldown-runtime')) throw new Error(`build.mjs: the main entry loads dist/${f} up front. A file of src/ loads a module of map-jr-gl.js with import(): load it through a module of its own, as src/vue.ts loads src/page/vue-host.ts.`);
 report('page script, up front (' + upfront.join(' + ') + ')', Buffer.concat(upfront.map(f => readFileSync('dist/' + f))));
 const upfrontDev = [...withStaticImports('map-jr-gl.dev.js', fromDist)];
 report('the same in the development build (' + upfrontDev.join(' + ') + ')', Buffer.concat(upfrontDev.map(f => readFileSync('dist/' + f))));
