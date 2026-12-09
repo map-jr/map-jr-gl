@@ -519,16 +519,17 @@ export default async function labelQueries({page, mode}) {
             lineText.icon[0] === 'V' && lineText.icon[1] === '' && lineText.cross === 'A long label along the line' && lineText.pitch[0] < -5 && Math.abs(lineText.pitch[0] + lineText.pitch[1]) <= 2, JSON.stringify(lineText));
         // A road that comes as three lines that meet end to end has one label, and the label belongs to one of the lines, as in
         // MapLibre GL JS (#2460). A query of the whole view finds that line once, and a query on a glyph finds it where the glyph is,
-        // also over the part of the road that is another line. (The lines lie in one tile, and the label spans all three.)
+        // also over the part of the road that is another line. (The lines lie in one tile, and the label spans all three. The glyphs are the
+        // Open Sans Semibold file of the repository, so that the result does not depend on the fonts of the machine.)
         const roadParts = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const line = (a, b) => ({type: 'Feature', properties: {name: 'A long label along the line'}, geometry: {type: 'LineString', coordinates: [a, b]}});
             const out = {};
             for (const renderer of ['main', 'worker']) {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
-                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
                     sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [line([-40, 0], [-13, 0]), line([-13, 0], [13, 0]), line([13, 0], [40, 0])]}}},
-                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-size': 16}}]}});
+                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], 'text-size': 16}}]}});
                 await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
                 // (The row through the road is scanned from end to end, because the text is found on its circles, which leave a gap
                 // between them and end inside its first and last glyph. `found` counts the hits in each of the three lines, and each line must have one.)
