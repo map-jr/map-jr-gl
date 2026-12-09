@@ -1003,12 +1003,13 @@ export class Map {
             // (A report from before the last command: the engine sends another after that command.)
             // (While a style of `setStyle` loads, the map is not idle: its `idle` comes after that style; #1167.)
             if (e.seq !== this.seq || this.restyled !== this.restyles || this.resolved?.waiting || this.styleLoading || this.holdIdle()) return;
-            // An engine in a worker sends `idle` once its frame has gone to the page (see `frame` in engine.ts), and the
-            // page shows that frame when it next paints (#555). Wait for the page's next frame; a hidden page runs none,
-            // so a timer ends the wait too. The canvas of the page takes the size of a resized frame only when that frame
-            // arrives, which can be several frames after the resize (#950): the wait also lasts until the canvas has the
-            // size of the drawing buffer after the last resize, until a second after that resize. (The engine reports that size: the
-            // browser clamps a large canvas.)
+            // An engine in a worker sends `idle` in a task after the one that sent its frame to the page (see `frame` in
+            // engine.ts; #555). The page does not wait for its own next frame: those frames can come 100 to 1,500 ms late
+            // (WebGL in software on a loaded machine), and a timer of 100 ms then fired `idle` (#3901). The canvas of the page
+            // takes the size of a resized frame only when that frame arrives, which can be several frames after the resize
+            // (#950): `idle` waits until the canvas has the size of the drawing buffer after the last resize, until a second
+            // after that resize, and checks it in each frame of the page and with a timer, as a hidden page runs no frames.
+            // (The engine reports that size: the browser clamps a large canvas.)
             if (this.renderer === 'worker' && this.shown !== e) {
                 if (!this.tilesLoaded) this.firstRead();
                 let done = false;
@@ -1021,7 +1022,7 @@ export class Map {
                     done = true; this.shown = e; this.onEngineEvent(e);
                 };
                 const frame = () => { go(); if (!done) requestAnimationFrame(frame); }, timer = () => { go(); if (!done) setTimeout(timer, 100); };
-                requestAnimationFrame(frame); setTimeout(timer, 100);
+                go(); if (!done) { requestAnimationFrame(frame); setTimeout(timer, 100); }
                 return;
             }
             this.tilesLoaded = true;
