@@ -141,7 +141,10 @@ jobs:
             mkdir -p .cache/shots
             # $suite is a script and its arguments, so it is split on purpose.
             # shellcheck disable=SC2086
-            if ! node $suite > out.txt 2>&1 || grep -q "^FAIL" out.txt; then
+            rc=0; node $suite > out.txt 2>&1 || rc=$?
+            # The TIME lines (minutes of each area, #3123) go into the log, also when the suite fails (#3115).
+            grep "^TIME" out.txt || true
+            if [ $rc -ne 0 ] || grep -q "^FAIL" out.txt; then
               echo "::warning::$suite failed one time; running it again"; grep "^FAIL" out.txt || tail -5 out.txt
               # test/interact.mjs ends with "AREAS-FAILED: a,b" when it failed: the second run has only those areas, which
               # keeps the job inside its time limit (#3053). With "all", or with no such line (a crash), the whole suite runs again.
@@ -149,7 +152,9 @@ jobs:
               areas=$(sed -n 's/^AREAS-FAILED: //p' out.txt | tail -1)
               case "$suite" in test/interact.mjs*) if [ -n "$areas" ] && [ "$areas" != all ]; then again="$suite --area=$areas"; echo "running only the areas $areas"; fi;; esac
               # shellcheck disable=SC2086
-              if ! node $again > out.txt 2>&1 || grep -q "^FAIL" out.txt; then grep "^FAIL" out.txt || tail -20 out.txt; echo "::error::$suite failed"; status=1; fi
+              rc=0; node $again > out.txt 2>&1 || rc=$?
+              grep "^TIME" out.txt || true
+              if [ $rc -ne 0 ] || grep -q "^FAIL" out.txt; then grep "^FAIL" out.txt || tail -20 out.txt; echo "::error::$suite failed"; status=1; fi
             fi
             echo "$suite: $(grep -c '^PASS' out.txt) passed, $(grep -c '^FAIL' out.txt) failed" | tee -a "$GITHUB_STEP_SUMMARY"
           done
