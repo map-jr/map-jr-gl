@@ -3,7 +3,7 @@ import {protocolListeners, protocols, toBytes} from './protocols.ts';
 import {LngLat, LngLatBounds, type LngLatBoundsInput} from '../geo/lnglat.ts';
 import type {FilterSpecification} from '../compat/compat-types.ts';
 import {projectionWait} from './projection-stubs.ts';
-import {MAX_PITCH, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, flats, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from '../geo/geo.ts';
+import {MAX_PITCH, aboveSeaLevel, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, flats, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from '../geo/geo.ts';
 import type {PreparedSource} from '../tiles/geojson.ts';
 import {DEFAULT_FONT, absolute, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
 import {layerRules} from '../engine/rules.ts';
@@ -19,7 +19,12 @@ import {AttributionControl, CONTROL_CSS, LAST_CSS, adoptClasses, cls, type Contr
 // The warnings of the engine workers, each once on the page, as each thread warns once (expr.ts, #1141).
 // The layers with `ref` of a style take the keys of the layer that they name, after `transformStyle` as in MapLibre GL JS,
 // and not only when the style is resolved: a later `setLayoutProperty` of such a layer changes its own layout (#1814).
-const deref = (style: any) => { if (Array.isArray(style?.layers)) style.layers = derefLayers(style.layers); return style; };
+// (The sources of the style are found by their id, which can be "constructor" or "__proto__": their object has no prototype, #3577.)
+const deref = (style: any) => {
+    if (Array.isArray(style?.layers)) style.layers = derefLayers(style.layers);
+    if (Object.getPrototypeOf(style?.sources ?? 0) === Object.prototype) style.sources = Object.assign(Object.create(null), style.sources);
+    return style;
+};
 const pageWarned = new Set<string>();
 const pageWarn = (msg: string) => {
     if (pageWarned.size > 200 || pageWarned.has(msg)) return;
@@ -219,6 +224,14 @@ export class Map {
     private workers: Worker[] = [];
     protected resolved!: ResolvedStyle;
     protected rawStyle: any;
+    /**
+     * The fade of the raster tiles of each source, as MapLibre GL JS 6.20 keeps it on the tile manager of the source (#3535).
+     * A style that loads gives each source the `raster-fade-duration` of its last raster layer (`rasterFade()` when the
+     * layer gives none), and `setPaintProperty` of `raster-fade-duration` gives the source of the layer the new value. A
+     * source that `addSource` or the diff of `setStyle` adds has none: the tiles of a raster layer added after the style
+     * loaded show at once until its `raster-fade-duration` is set again. A source whose fade is not above 0 is in `noFade`.
+     */
+    private sourceFade?: Record<string, unknown>;
     private dpr = 1;
     private isLoaded = false;
     private moving = false;
@@ -314,8 +327,8 @@ export class Map {
     private heights = new globalThis.Map<string, Float32Array>();
     private pending = new globalThis.Map<number, {resolve(v: any): void; reject(e: Error): void; result?: Promise<unknown>; sent?: Command}>();
     private nextQuery = 1;
-    /** Only in this library: the thread that draws the map, `'worker'` or `'main'`. */
-    renderer: 'worker' | 'main' = 'main';
+    /** Only in this library: the thread that draws the map, `'worker'` or `'main'`, or `undefined` until the map has chosen it. */
+    renderer: 'worker' | 'main' | undefined;
     /** The page asked for `renderer: 'worker'` by name. Only then does a fall back to the main thread warn (#792). */
     private askedWorker: boolean;
 
@@ -451,6 +464,8 @@ export class Map {
         // (The map can be removed during each `await` of this method. What this start acquired is then given back.)
         if (this.removed) { giveBack(); return; }
         this.rawStyle = deref(this.firstChange?.(undefined, raw) ?? raw);
+        // (A restart of the engine starts from the style as it is then, and keeps the fades of its sources.)
+        this.sourceFade ??= this.loadedFades(this.rawStyle);
         // The parts of the worker that the style needs load now, while the worker file loads (#79).
         prefetchParts(o, this.rawStyle, !!engine);
         // (With the engine on this thread, 3D terrain loads its chunk now, in parallel with the chunk of the engine: #1849.)
@@ -489,7 +504,7 @@ export class Map {
         this.checkProjection();
         const tr = this.tr;
         const engineOptions = {
-            style: {...this.resolved, rasterFade: this.rasterFade(), flat: flatSpec(this.resolved.projection?.type)}, width: tr.width, height: tr.height, dpr: this.dpr, fontFamily: o.fontFamily ?? DEFAULT_FONT, fonts: fontFaces(o.fonts, document.baseURI),
+            style: {...this.resolved, ...this.fades(), flat: flatSpec(this.resolved.projection?.type)}, width: tr.width, height: tr.height, dpr: this.dpr, fontFamily: o.fontFamily ?? DEFAULT_FONT, fonts: fontFaces(o.fonts, document.baseURI),
             center: [tr.lng, tr.lat] as [number, number], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll,
             minZoom: tr.minZoom, maxZoom: tr.maxZoom, maxPitch: tr.maxPitch, worldCopies: tr.worldCopies, antialias: o.antialias,
             // (A new engine, after a fall back or a restart too, gets the rules with the style: otherwise its first tiles
@@ -524,14 +539,17 @@ export class Map {
                 // The commands that the page sent so far went to the worker, which does not answer them. Until the new
                 // engine runs, commands wait. It then gets the style as it is now, and what `resend` sends.
                 this.ready = false;
+                // (The queries that the worker did not answer go to the new engine; as a move for a custom layer does, #1998, #3805.)
+                const asked = [...this.pending.values()];
                 this.watchTurn++; // (the watch of the worker must not count while the engine chunk loads; #146)
                 w.terminate();
                 // (The ports went to the worker and end with it. New ones keep the tiles in the tile workers; #812.)
-                this.startMainEngine(fresh, {...engineOptions, style: {...this.resolved, rasterFade: this.rasterFade()}, center: [this.tr.lng, this.tr.lat], zoom: this.tr.zoom, bearing: this.tr.bearing, pitch: this.tr.pitch, roll: this.tr.roll}, this.tilePool?.connect() ?? []).then(() => {
+                this.startMainEngine(fresh, {...engineOptions, style: {...this.resolved, ...this.fades()}, center: [this.tr.lng, this.tr.lat], zoom: this.tr.zoom, bearing: this.tr.bearing, pitch: this.tr.pitch, roll: this.tr.roll}, this.tilePool?.connect() ?? []).then(() => {
                     if (this.removed) return;
                     this.ready = true;
                     for (const [c, t] of this.queue.splice(0)) this.deliver(c, t);
                     this.resend();
+                    for (const p of asked) if (p.sent && [...this.pending.values()].includes(p)) this.post(p.sent);
                     // (The data of GeoJSON sources and changes of the style since the start. It is also a numbered command:
                     // the new engine reports `idle` with the number that the page waits for. It sends the style that the
                     // map has resolved, so a source that failed is not fetched and reported again; #777.)
@@ -635,10 +653,13 @@ export class Map {
             this.templates.clear(); // (as after a fall back; #882)
             for (const [name, [source, options]] of this.imageInputs) await this.putImage(name, source, options);
             for (const p of asked) if (p.sent && [...this.pending.values()].includes(p)) this.post(p.sent);
-            if (!quiet) this.fire('webglcontextrestored');
+            if (!quiet) this.contextRestored();
             if (__DEV__) this.note('restart() ended', {renderer: this.renderer, drew: this.drew});
         } catch (error) { if (__DEV__) this.note('restart() failed', String(error)); if (quiet) this.drop('could not move to the main thread'); this.fire('error', {error}); } finally { this.restarting = false; }
     }
+
+    /** @internal Fires `webglcontextrestored` when a restart for a lost context has ended. The compat entry resizes first, as MapLibre GL JS does (#3159). */
+    protected contextRestored() { this.fire('webglcontextrestored'); }
 
     /**
      * @internal Moves the engine of a map that draws in a worker to this thread, as `restart` does after a lost context
@@ -674,6 +695,8 @@ export class Map {
     /** The number of the last `ping` that the engine has answered. */
     private pong = 0;
     private lostAt = 0;
+    /** The engine reported that a part of the worker did not load (E31846): it can draw nothing, and that error is the reason (#2026). */
+    private partFailed = false;
     private watchTurn = 0;
     /**
      * Watches a new engine. With `limit`, the engine must show for that many seconds that it draws: it reports its first
@@ -729,7 +752,8 @@ export class Map {
         this.lostAt = now;
         if (__DEV__) this.note('decision', drew || worker || !this.retried ? toMain ? 'restart on the main thread' : 'restart with the same renderer' : 'error, no restart');
         if (drew || worker || !this.retried) {
-            if (toMain) this.fellBack('the WebGL context was lost');
+            if (toMain && !this.partFailed) this.fellBack(silent ? 'the worker did not draw or answer within 5 seconds' : 'the WebGL context was lost');
+            this.partFailed = false;
             this.restart(toMain);
         } else {
             this.watchTurn++;
@@ -890,7 +914,7 @@ export class Map {
             // With 3D terrain, positions on this thread follow the ground too (clicks, project/unproject, DOM markers).
             const k = e.exaggeration;
             this.tr.groundRange = e.groundRange;
-            this.tr.heightAt = k > 0 ? (mx, my) => groundHeight(this.heights, mx, my, 15, 0, e.elevation / k) * k : undefined;
+            this.tr.heightAt = k > 0 ? (mx, my) => groundHeight(this.heights, mx, my, e.dem, 0, e.elevation / k) * k : undefined;
             // (During a drag the engine's report can be older than the last pointer move that the page has already applied.)
             const h = this.held;
             if (h && e.grab && e.grab[2] >= h.from) h.at = [e.grab[0], e.grab[1]];
@@ -1019,6 +1043,8 @@ export class Map {
             this.pending.delete(e.id);
             if (e.error) p?.reject(withCode(new Error(e.error))); else p?.resolve(e.value);
         } else if (e.type === 'imagemissing') {
+            // A name that the engine asked for under an earlier style, or while a new style is on its way, is not asked for again: the new style asks for its own names (#3290).
+            if (e.turn !== this.engineTurn || this.reloadPending) return;
             // A variant of an SVG template: the name has the values of the slots (see `buildTile`).
             // (Such a name is not a name of the style: the page hears nothing of it, also when the template is gone.)
             const [image, ...values] = e.name.split(VARIANT), template = this.templates.get(image);
@@ -1031,6 +1057,7 @@ export class Map {
         }
         else if (e.type === 'error' && e.flat) { flats.delete(e.flat); this.projectionWarned.add('name'); void this.globeReady(); this.restyle(false); this.fire('error', {error: new Error(e.message)}); }
         else if (e.type === 'error') {
+            if (e.message.includes('E31846')) this.partFailed = true;
             const error = Object.assign(new Error(e.message), e.status == null ? {} : {status: e.status, url: e.url});
             if (e.glyphs) this.glyphsFailed(error); else this.fire('error', {error, ...e.source && {sourceId: e.source}});
         }
@@ -1111,6 +1138,8 @@ export class Map {
     /** The `mouseenter` and `mouseleave` listeners whose layers are under the pointer. */
     private hovered = new WeakSet<object>();
     private hoverBusy = false;
+    /** Counts the times that the pointer left the canvas: a hover query sent before the last time fires nothing. */
+    private leftCount = 0;
 
     private async dispatchLayerEvents(kind: 'click' | 'mousemove', data: Record<string, unknown>) {
         const point = data.point as {x: number; y: number};
@@ -1118,9 +1147,12 @@ export class Map {
         const listening = this.layerListeners.filter(l => wanted.includes(l.type)), layers = [...new Set(listening.flatMap(l => l.layers))];
         if (!layers.length || (kind === 'mousemove' && this.hoverBusy)) return;
         this.hoverBusy = kind === 'mousemove';
+        const left = this.leftCount;
         try {
             // One query for all the layers that have listeners. The features have the form of queryRenderedFeatures.
             const found = await this.queryLayers(point, {layers});
+            // (The pointer left the canvas while the query ran: its layers were left, and are not entered again; #3670.)
+            if (kind === 'mousemove' && left !== this.leftCount) return;
             // A listener hears the features of any of its layers (as in MapLibre GL JS, which takes an array of ids too).
             for (const l of listening) {
                 if (!this.layerListeners.includes(l)) continue; // (removed by a listener before it)
@@ -1155,7 +1187,10 @@ export class Map {
         // (A query that the removal of the map or the loss of the context rejects is not an error of the map.)
         if ((type === 'click' || type === 'mousemove') && this.layerListeners.length && data.point) this.dispatchLayerEvents(type, data).catch(error => this.removed || this.restarting || this.fire('error', {error}));
         // As in MapLibre GL JS, the pointer that leaves the canvas leaves the layers that it was over.
-        if (type === 'mouseout') for (const l of [...this.layerListeners]) if ((l.type === 'mouseleave' || l.type === 'mouseenter') && this.hovered.delete(l) && l.type === 'mouseleave') l.fn({type: 'mouseleave', target: this, ...data, features: []});
+        if (type === 'mouseout') {
+            this.leftCount++;
+            for (const l of [...this.layerListeners]) if ((l.type === 'mouseleave' || l.type === 'mouseenter') && this.hovered.delete(l) && l.type === 'mouseleave') l.fn({type: 'mouseleave', target: this, ...data, features: []});
+        }
     }
 
     // ---- camera ----
@@ -1419,6 +1454,8 @@ export class Map {
         if (meters === undefined) return undefined;
         this.centreHeld = meters !== null;
         if (meters !== null || !this.tr.heightAt) this.tr.elevation = meters ?? 0;
+        // Without terrain a center below sea level lifts the camera now, as in the engine (#3602) and in MapLibre GL JS (#3615).
+        if (meters != null && !this.tr.heightAt && !((this.rawStyle?.terrain?.exaggeration ?? (this.rawStyle?.terrain ? 1 : 0)) > 0) && !this.tr.globeness) aboveSeaLevel(this.tr);
         return meters;
     }
     /**
@@ -1540,10 +1577,28 @@ export class Map {
     protected reportTiles() { if (!this.wantsTiles) { this.wantsTiles = true; this.post({type: 'tileLoads', on: true}); } }
     /** Called when the style has changed, before it is resolved (for a class that extends this one). */
     protected styleChanged() {}
+    /** True when the engine changes the camera of each frame (`setTransformCameraUpdate` of the compat entry): the release of a drag then keeps the camera that the engine drew, #3154. */
+    protected adjusted() { return false; }
     /** The buffer of a GeoJSON source that gives none, in pixels; `undefined` keeps the default of the tiles (16). */
     protected geojsonBuffer(): number | undefined { return undefined; }
     /** The `raster-fade-duration` of a raster layer that gives none, in ms: 0 here, so that a tile shows at once. */
     protected rasterFade() { return 0; }
+    private fades() { return {rasterFade: this.rasterFade(), noFade: Object.keys(this.rawStyle?.sources ?? {}).filter(id => !(+(this.sourceFade?.[id] as number) > 0))}; }
+    /**
+     * The fades of the sources of a style that loads (see `sourceFade`). With the diff of `setStyle` (`was`, the style
+     * before), a source that stays keeps its fade, and a layer that stays with a new `raster-fade-duration` sets it.
+     */
+    private loadedFades(style: any, was?: any) {
+        const out: Record<string, unknown> = Object.create(null), fade = (l: any) => l?.paint?.['raster-fade-duration'];
+        if (was) for (const id in style.sources) if (style.sources[id] === was.sources?.[id]) out[id] = this.sourceFade?.[id];
+        for (const l of style.layers ?? []) {
+            if (l?.type !== 'raster' || typeof l.source !== 'string' || !style.sources?.[l.source]) continue;
+            const w = was?.layers.find((x: any) => x?.id === l.id);
+            if (!was) out[l.source] = fade(l) ?? this.rasterFade();
+            else if (w?.type === 'raster' && w.source === l.source && l.source in out && !equal(fade(w), fade(l))) out[l.source] = fade(l);
+        }
+        return out;
+    }
     /** Whether tiles stay when they expire (see `refreshExpiredTiles` of the compat entry). */
     protected noExpiry() { return false; }
     /** The labels of each source collide only with labels of the same source (`crossSourceCollisions: false` of the compat entry). */
@@ -1551,6 +1606,8 @@ export class Map {
     /** Terrain tiles have no skirts (`terrainSkirtLength: "none"` of the compat entry). */
     declare protected noSkirt?: boolean;
     private reloadPending = false;
+    /** The change that sent the style that the engine has (a whole style, with `reload`). */
+    private engineTurn?: number;
     /** The next resolve of the style uses `resolved` as it is, without requests (see `restyle`). */
     private reuse = false;
     /** The layer types of the style that were last reported as unsupported, joined, so that each new set warns one time (#1594). */
@@ -1584,7 +1641,7 @@ export class Map {
     private resolveRestyle() {
         const turn = this.restyles;
         // A source whose rules changed is not loaded until the engine says so. The other sources keep their state.
-        const texts: Record<string, string> = {}, was = this.sourceRules, versions: Record<string, number> = {};
+        const texts: Record<string, string> = Object.create(null), was = this.sourceRules, versions: Record<string, number> = Object.create(null);
         for (const l of this.rawStyle.layers ?? []) if (l.source) texts[l.source] = (texts[l.source] ?? '') + JSON.stringify(layerRules(l, this.toggled.has(l.id)));
         this.sourceRules = new globalThis.Map();
         for (const [id, src] of Object.entries<any>(this.rawStyle.sources ?? {})) {
@@ -1601,9 +1658,10 @@ export class Map {
             this.warnUnsupported(style.unsupported);
             const reload = this.reloadPending;
             this.reloadPending = false;
+            if (reload) this.engineTurn = turn;
             if (Object.keys(this.globalState).length) style.state = {...style.state, ...this.globalState};
             // The data of a GeoJSON source goes to the engine only when it, or the options of the source, changed (#8).
-            const sent = this.geoSent ??= geoOf(this.resolved), data: Record<string, unknown> = {}, sources: typeof style.sources = {};
+            const sent = this.geoSent ??= geoOf(this.resolved), data: Record<string, unknown> = Object.create(null), sources: typeof style.sources = Object.create(null);
             for (const name of [...sent.keys()]) if (style.sources[name]?.type !== 'geojson') sent.delete(name);
             for (const [name, src] of Object.entries(style.sources)) {
                 if (src.type !== 'geojson') { sources[name] = src; continue; }
@@ -1621,11 +1679,11 @@ export class Map {
             this.restyled = turn;
             this.checkProjection();
             if (this.toggled.size) style.layers = style.layers.map(l => this.toggled.has(l.id) ? {...l, keep: true} : l);
-            this.post({type: 'style', style: {...style, sources, rasterFade: this.rasterFade(), flat: flatSpec(style.projection?.type)}, reload, versions, data, instant: this.newStyle && this.instant});
+            this.post({type: 'style', style: {...style, sources, ...this.fades(), flat: flatSpec(style.projection?.type)}, reload, versions, data, instant: this.newStyle && this.instant, turn});
             this.sendGeo();
             this.styleEvents(this.newStyle);
             this.newStyle = false;
-        }, err => { this.fire('error', {error: err}); if (turn === this.restyles) { this.restyled = turn; this.sendGeo(); this.post({type: 'repaint'}); } });
+        }, err => { this.fire('error', {error: err}); if (turn === this.restyles) { this.reloadPending = false; this.restyled = turn; this.sendGeo(); this.post({type: 'repaint'}); } });
     }
     /** The style resolved for the engine. A projection of `addProjection` comes first: its code loads on demand (projection-stubs.ts). */
     private resolveNow(partial?: Parameters<typeof resolveStyle>[3]) {
@@ -1728,7 +1786,7 @@ export class Map {
     }
     getStyle() { return this.rawStyle ? plain(this.rawStyle) : undefined; }
     // ---- feature state ----
-    protected featureStates: Record<string, Record<string, Record<string, unknown>>> = {};
+    protected featureStates: Record<string, Record<string, Record<string, unknown>>> = Object.create(null);
     private warnedTextId = false;
     /** Sends the states of the features in `keys` that changed; `null` for a feature that has no state any more. */
     private sendFeatureState(source: string, keys: string[]) {
@@ -1833,14 +1891,19 @@ export class Map {
         // (An `idle` of the engine was dropped while the style loaded, and a style that changes nothing below sends no command: a repaint brings `idle` again.)
         this.styleLoading = false; this.post({type: 'repaint'});
         this.styleBase = typeof style === 'string' ? new URL(style, location.href).href : location.href;
-        next = deref(options?.transformStyle?.(this.rawStyle, next) ?? next);
+        // (The style before is a copy whose `sources` is an ordinary object, as MapLibre GL JS gives a copy: the map keeps
+        // its sources in an object without a prototype, see `deref`.)
+        next = deref(options?.transformStyle?.({...this.rawStyle, sources: {...this.rawStyle.sources}}, next) ?? next);
         // (With `diff`, as in MapLibre GL JS 6.17: a style that differs from this one only in the camera changes nothing
         // and fires no event. Any other style fires `style.load`.)
         if (options?.diff && sameStyle(this.rawStyle, next)) return;
         // (With `diff`, a source that is equal to the one before keeps its object, so that its data, or the failure of its
         // request, is not fetched again, as in MapLibre (#809).)
         if (options?.diff) for (const [id, src] of Object.entries<any>(next.sources ?? {})) { const old = this.rawStyle.sources?.[id]; if (old && equal(old, src)) next.sources[id] = old; }
+        this.sourceFade = this.loadedFades(next, options?.diff ? this.rawStyle : undefined);
         this.rawStyle = next;
+        // (The parts that the new style needs reach the tile workers before they get its sources, so that each does not fetch them itself: #1856.)
+        if (this.tilePool) { prefetchParts(this.options, next, false); this.tilePool.parts(); }
         this.newStyle = true;
         this.instant = !options?.diff;
         this.restyle(true);
@@ -1995,8 +2058,8 @@ export class Map {
     private geoTurns = new globalThis.Map<string, number>();
     // (A copy of the description: the map keeps the network result of a source by this object, and another map that is
     // given the same object must have its own. The data of a GeoJSON source is not copied.)
-    addSource(id: string, source: object) { return this.editStyle(s => { s.sources[id] = {...source}; }); }
-    removeSource(id: string) { return this.editStyle(s => { delete s.sources[id]; }); }
+    addSource(id: string, source: object) { return this.editStyle(s => { s.sources[id] = {...source}; delete this.sourceFade?.[id]; }); }
+    removeSource(id: string) { return this.editStyle(s => { delete s.sources[id]; delete this.sourceFade?.[id]; }); }
     addLayer(layer: {id: string}, beforeId?: string) {
         return this.editStyle(s => { s.layers.splice(beforeId ? this.layerIndex(s, beforeId) : s.layers.length, 0, layer); });
     }
@@ -2012,7 +2075,12 @@ export class Map {
 
     private setProp(group: 'paint' | 'layout', layerId: string, name: string, value: unknown) {
         // (The engine works out whether this needs tiles rebuilt: per-feature values are baked into their buffers.)
-        return this.editStyle(s => { (s.layers[this.layerIndex(s, layerId)][group] ??= {})[name] = value; });
+        return this.editStyle(s => {
+            const l = s.layers[this.layerIndex(s, layerId)];
+            // (As in MapLibre GL JS, a new `raster-fade-duration` becomes the fade of the source of the layer: see `sourceFade`.)
+            if (name === 'raster-fade-duration' && l.type === 'raster' && this.sourceFade && !equal(l.paint?.[name], value)) this.sourceFade[l.source] = value;
+            (l[group] ??= {})[name] = value;
+        });
     }
     /** Sets the value of a paint property of a style layer. */
     setPaintProperty(layerId: string, name: string, value: unknown) { return this.setProp('paint', layerId, name, value); }
@@ -2552,7 +2620,7 @@ export class Map {
         // Touch gestures, matching MapLibre's set: one-finger pan, pinch to zoom and (past a threshold) rotate,
         // two fingers moving vertically together to tilt, double-tap to zoom in, two-finger tap to zoom out, and
         // double-tap-then-drag to zoom with one hand.
-        let gesture: {mode: 'undecided' | 'pinch' | 'pitch'; dist: number; angle: number; startAngle: number; rotating: boolean; mid: {x: number; y: number}; sum: {x: number; y: number}; panning?: boolean; start: {x: number; y: number}[]; t0: number; travel: number; three?: boolean} | null = null;
+        let gesture: {mode: 'undecided' | 'pinch' | 'pitch'; dist: number; angle: number; startAngle: number; rotating: boolean; mid: {x: number; y: number}; sum: {x: number; y: number}; panning?: boolean; zooming?: boolean; startDist?: number; minDist?: number; seen?: Set<number>; moveDist?: number; moveAngle?: number; lastDist?: number; lastAngle?: number; tm?: number[]; start: {x: number; y: number}[]; t0: number; travel: number; three?: boolean} | null = null;
         let lastTap = {t: 0, x: 0, y: 0}, tapDrag: {x: number; y: number; zoomed: boolean} | null = null, suppressClick = false, lastPointerType = 'mouse';
         // With `cooperativeGestures`, a touch that stays one finger is blocked and reported (the hint). The report waits
         // 150 ms from the first finger, because a hand puts its two fingers down one after the other (iOS, #1687), and a
@@ -2578,7 +2646,26 @@ export class Map {
             const {cx, cy} = this.tr, y = b.y - cy, x0 = a.x - cx, x1 = b.x - cx;
             return Math.abs(cy - a.y) > 100 ? Math.atan2(y * (x1 - x0), x1 * x0 + y * y) * 180 / Math.PI : (x1 - x0) * (y < 0 ? -.8 : .8);
         };
-        listen('pointerdown', e => {
+        // With `cooperativeGestures`, a finger on a control counts toward the two fingers that move the map (#3849): it joins
+        // the gesture, and the canvas captures it, once a finger on the canvas is down too. A finger alone on a control stays
+        // with the control, so a tap works and a drag does not pan.
+        const aside = new globalThis.Map<number, PointerEvent>(), c = this.container;
+        const onControl = (t: EventTarget | null) => Object.values(this.corners).some(k => k!.contains(t as Node));
+        const join = () => { for (const [id, ev] of aside) { aside.delete(id); down(ev); } };
+        // (The end of a finger is heard on the window, in the capture phase: a control that is removed under the finger, or
+        // that stops the propagation of `pointerup`, would otherwise leave the finger aside, and the next finger on the canvas
+        // would join a finger that is not there.)
+        const near = (type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel', fn: (e: PointerEvent) => void, on: EventTarget = c) => {
+            on.addEventListener(type, fn as EventListener, on !== c);
+            this.inputCleanup.push(() => on.removeEventListener(type, fn as EventListener, on !== c));
+        };
+        near('pointerdown', e => { if (e.pointerType === 'touch' && this.gated && onControl(e.target)) { aside.set(e.pointerId, e); if (pointers.size) join(); } });
+        near('pointermove', e => { if (aside.has(e.pointerId)) aside.set(e.pointerId, e); });
+        near('pointerup', e => aside.delete(e.pointerId), window);
+        near('pointercancel', e => aside.delete(e.pointerId), window);
+        this.inputCleanup.push(() => aside.clear());
+        listen('pointerdown', e => { if (e.pointerType === 'touch') join(); down(e); });
+        const down = (e: PointerEvent) => {
             this.flushRelease();
             try { el.setPointerCapture(e.pointerId); } catch { /* synthetic events have no capturable pointer */ }
             const p = pos(e), now = performance.now();
@@ -2619,7 +2706,7 @@ export class Map {
                 pinchFrom = undefined; pinchMoved.clear(); pinchSamples = []; samples = []; rest();
                 gesture = {mode: 'undecided', dist: f.dist, angle: f.angle, startAngle: f.angle, rotating: false, mid: f.mid, sum: {x: 0, y: 0}, start: [{...f.a}, {...f.b}], t0: now, travel: 0, three: true};
             } else if (gesture) gesture.three = true; // (a tap of three fingers does not zoom out, as in MapLibre GL JS)
-        });
+        };
         listen('pointermove', e => {
             // A mouse button released where we could not see it (outside the window, over a native dialog) leaves a
             // pointer we still think is down. No buttons pressed means the drag is over.
@@ -2648,6 +2735,10 @@ export class Map {
             if (gesture && (pointers.size === 2 || (pointers.size === 3 && gesture.three && this.gated))) {
                 const g = gesture, f = twoFingers();
                 g.travel += Math.abs(dx) + Math.abs(dy);
+                // (The move that crosses a threshold applies the change of the whole touch move, which arrives as one event for
+                // each finger here: `moveDist` and `moveAngle` are where the fingers were before the first of those events.)
+                if ((g.seen ??= new Set()).has(e.pointerId) || !g.seen.size) { g.seen.clear(); g.moveDist = g.lastDist ?? g.dist; g.moveAngle = g.lastAngle ?? g.angle; g.tm = [1, 0, 0, 0, 0, 0]; }
+                g.seen.add(e.pointerId);
                 // Decide what the gesture is once both fingers have moved (events arrive one finger at a time).
                 const moved2 = (k: 0 | 1) => Math.hypot((k ? f.b : f.a).x - g.start[k].x, (k ? f.b : f.a).y - g.start[k].y);
                 if (g.mode === 'undecided' && g.travel > 8 && ((moved2(0) > 3 && moved2(1) > 3) || g.travel > 40)) {
@@ -2684,19 +2775,38 @@ export class Map {
                     // move of the second finger brings the center back (#2810).
                     this.touchZoomRotate.active = true; this.dragPan.active = this.dragPan.isEnabled();
                     g.sum.x += f.mid.x - g.mid.x; g.sum.y += f.mid.y - g.mid.y;
-                    if (g.panning ||= Math.hypot(g.sum.x, g.sum.y) >= 3) this.post({type: 'pan', dx: f.mid.x - g.mid.x, dy: f.mid.y - g.mid.y, x: f.mid.x, y: f.mid.y});
-                    if (f.dist > 0 && g.dist > 0) { const delta = Math.log2(f.dist / g.dist); pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta)); this.post({type: 'zoom', delta, x: f.mid.x, y: f.mid.y}); }
-                    let turn = f.angle - g.angle;
+                    // (MapLibre GL JS applies a touch move once, around the center of both fingers where they are now. Here the
+                    // fingers of one touch move arrive one at a time, and the zoom and the turn of the first go around a center
+                    // that only one finger has moved. `tm` is the change of the screen that the events of this touch move have
+                    // applied so far (x → A·x + B, with A and B complex, and the pan that MapLibre GL JS would apply): the pan of
+                    // each event puts the point that MapLibre GL JS keeps under the center of the fingers, so that a pinch or a
+                    // turn around the center of the map does not move it; #3547.)
+                    const t = g.tm!, zoomed = pinchZ;
+                    if (g.panning ||= Math.hypot(g.sum.x, g.sum.y) >= 3) { t[4] += f.mid.x - g.mid.x; t[5] += f.mid.y - g.mid.y; }
+                    const ax = f.mid.x - t[4], ay = f.mid.y - t[5], dx = f.mid.x - (t[0] * ax - t[1] * ay + t[2]), dy = f.mid.y - (t[1] * ax + t[0] * ay + t[3]);
+                    if (g.panning || Math.abs(dx) + Math.abs(dy) > 1e-6) this.post({type: 'pan', dx, dy, x: f.mid.x, y: f.mid.y});
+                    // (As in MapLibre GL JS, each axis starts once its own threshold is crossed, measured from the start of the
+                    // gesture: 0.1 zoom levels for the zoom, and 25 px of arc at the smallest distance of the fingers for the turn.
+                    // The move that crosses the threshold applies its own change, and the moves before it apply none; #2679, #2680.)
+                    g.startDist ??= g.dist; g.minDist = Math.min(g.minDist ?? g.startDist, f.dist);
+                    const zoomFrom = g.zooming ? g.dist : g.moveDist!;
+                    if (!g.zooming && f.dist > 0 && g.startDist > 0) g.zooming = Math.abs(Math.log2(f.dist / g.startDist)) >= 0.1;
+                    if (g.zooming && f.dist > 0 && zoomFrom > 0) { const delta = Math.log2(f.dist / zoomFrom); pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta)); this.post({type: 'zoom', delta, x: f.mid.x, y: f.mid.y}); }
+                    let turn = f.angle - (g.rotating ? g.angle : g.moveAngle!);
                     turn = Math.atan2(Math.sin(turn), Math.cos(turn));
                     if (!g.rotating) {
-                        // Ignore small twists, which every pinch has: rotation starts once the fingers have swept about 25px of arc.
                         let total = f.angle - g.startAngle;
                         total = Math.atan2(Math.sin(total), Math.cos(total));
-                        g.rotating = Math.abs(total) * f.dist / 2 > 25;
-                    } else if (this.touchZoomRotate.rotation) { const c = {type: 'rotate' as const, delta: -turn * 180 / Math.PI, x: f.mid.x, y: f.mid.y}; pinchB += c.delta; this.post(c); this.turned = (c as {seq?: number}).seq!; }
+                        g.rotating = Math.abs(total) * g.minDist / 2 >= 25;
+                    }
+                    if (g.rotating && this.touchZoomRotate.rotation) { const c = {type: 'rotate' as const, delta: -turn * 180 / Math.PI, x: f.mid.x, y: f.mid.y}; pinchB += c.delta; this.post(c); this.turned = (c as {seq?: number}).seq!; } else turn = 0;
+                    // (A' = k·A and B' = mid + k·(B + pan − mid), with k the zoom and the turn of this event as a complex factor.)
+                    const s = 2 ** (pinchZ - zoomed), kr = s * Math.cos(turn), ki = s * Math.sin(turn), bx = t[2] + dx - f.mid.x, by = t[3] + dy - f.mid.y;
+                    [t[0], t[1], t[2], t[3]] = [kr * t[0] - ki * t[1], ki * t[0] + kr * t[1], f.mid.x + kr * bx - ki * by, f.mid.y + ki * bx + kr * by];
                 }
                 // Until the gesture is decided, keep measuring from where it began so no movement is lost.
                 if (g.mode !== 'undecided') { g.dist = f.dist; g.angle = f.angle; g.mid = f.mid; }
+                g.lastDist = f.dist; g.lastAngle = f.angle;
             } else if (tapDrag && pointers.size === 1) {
                 // Second tap held and dragged: down zooms in, up zooms out, around where the taps landed.
                 if (moved > 6) { tapDrag.zoomed = this.touchZoomRotate.active = true; this.post({type: 'zoom', delta: dy * 0.01, x: tapDrag.x, y: tapDrag.y}); }
@@ -2761,7 +2871,7 @@ export class Map {
             // older reports of the engine do not move it back: the inertia then starts from there (#2151).
             // (Before the first report of the engine, the point under the pointer is the one where the drag began.)
             const h = this.held, at = pointers.get(e.pointerId), grab = h?.at ?? h?.start;
-            if (grab && at && !this.tr.heightAt && !this.tr.globeness) {
+            if (grab && at && !this.tr.heightAt && !this.tr.globeness && !this.adjusted()) {
                 this.tr.setLocationAt(grab[0], grab[1], at.x, at.y);
                 this.jumped = this.seq;
                 for (const place of this.overlays) place();
@@ -2809,7 +2919,7 @@ export class Map {
             // whose `around` then leaves out the pan inertia: a pinch without them goes on with the pan inertia of a drag.
             // (The zoom goes on from the zoom that the engine has when the ease starts, not from the sum of the page, which differs on
             // the globe and in a flat projection, and which the engine may not have reached yet, #2812.)
-            const mid = lastMid, endB = pinchB, inertiaAt = (t: number) => { const flung = pinchInertia(zs, samples, t); return flung && (() => { this.inertial = true; try { this.easeTo({zoom: flung.zoom ? this.tr.zoom + flung.zoom : undefined, zoomBy: flung.zoom || undefined, bearing: flung.bearing ? this.spinBearing(endB + flung.bearing) : undefined, aroundPoint: [mid.x, mid.y], duration: flung.duration, easing: bezier(0, 0, 0.3, 1)}); } finally { this.inertial = false; } }); };
+            const mid = lastMid, endB = pinchB, inertiaAt = (t: number) => { const flung = pinchInertia(zs, samples, t); return flung && (() => { this.inertial = true; try { this.easeTo({zoom: flung.zoom ? this.tr.zoom + flung.zoom : undefined, zoomBy: flung.zoom || undefined, bearing: flung.bearing ? this.spinBearing(endB + flung.bearing) : undefined, aroundPoint: [mid.x, mid.y], duration: flung.duration, easing: flung.easing ?? bezier(0, 0, 0.3, 1)}); } finally { this.inertial = false; } }); };
             pinched = false;
             this.dragging = false;
             // (A move that the engine has not reported yet gets its `move` here, so that `drag` follows a `move`, #2157.)
@@ -2833,7 +2943,7 @@ export class Map {
             // that the drag asked for, because the view of a worker renderer can be a frame behind.
             const spin = rotating && this.dragRotate.isEnabled() && turnInertia(samples, now);
             if (rotating) samples = [];
-            if (spin) this.easeTo({bearing: this.spinBearing(last.x + spin.bearing), pitch: last.y + spin.pitch, duration: spin.duration, easing: bezier(0, 0, 0.3, 1)});
+            if (spin) this.easeTo({bearing: this.spinBearing(last.x + spin.bearing), pitch: last.y + spin.pitch, duration: spin.duration, easing: spin.easing ?? bezier(0, 0, 0.3, 1)});
             // A rotate drag released after a pause ends here; one released while the engine still turns ends at its next report.
             else if (rotating && this.moving && !this.engineMoving && !this.dragging && !this.turnPending()) this.settle();
             if (wasDragging && !rotating && !this.easedDuringDrag) {
@@ -2862,9 +2972,10 @@ export class Map {
         // While `cooperativeGestures` is on, the canvas has `touch-action: pan-x pan-y` so that one finger scrolls the
         // page. A move of two fingers that started on the canvas cancels its default, as MapLibre GL JS does, so that
         // the browser does not take the gesture and end it with `pointercancel` (iOS Safari, #1286).
-        const hold = (e: TouchEvent) => { if (e.targetTouches.length > 1 && e.cancelable) e.preventDefault(); };
-        (this.holdTouch = () => { el.removeEventListener('touchmove', hold); if (this.gated) el.addEventListener('touchmove', hold, {passive: false}); })();
-        this.inputCleanup.push(() => { el.removeEventListener('touchmove', hold); this.holdTouch = undefined; });
+        // (A finger on a control counts too, #3849: the listener is on the container, where the moves of both arrive.)
+        const hold = (e: TouchEvent) => { if ([...e.touches].filter(t => t.target === el || onControl(t.target)).length > 1 && e.cancelable) e.preventDefault(); };
+        (this.holdTouch = () => { c.removeEventListener('touchmove', hold); if (this.gated) c.addEventListener('touchmove', hold, {passive: false}); })();
+        this.inputCleanup.push(() => { c.removeEventListener('touchmove', hold); this.holdTouch = undefined; });
         listen('pointerup', up);
         // (The pointers that stay down after `stop()` move nothing until they lift, as a gesture that a listener took.)
         this.dropGesture = () => { inert = pointers.size > 0; gesture = tapDrag = movePan = pendingPan = null; rotating = false; samples = []; this.held = null; this.dragMove = undefined; cancelAnimationFrame(panFrame); panFrame = 0; rest(); };

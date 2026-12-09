@@ -112,6 +112,67 @@ export default async function cooperativeGestures({page, mode}) {
         }
     }
     if (mode === 'main' && browserName !== 'chromium') skip('[main] cooperativeGestures: a two-finger drag over a control and out of the container (#1286)', noCDP);
+    // #3849: with cooperativeGestures, a finger that lands on a control counts toward the two fingers: two fingers, one on
+    // the zoom-in button, move the map, and their touchmove is defaultPrevented. One finger that starts on the button
+    // does not move the map, and a tap on the button still zooms in. A finger whose control is removed under it is forgotten.
+    const onControl = '[main] cooperativeGestures: two fingers, one of them on the zoom-in button, move the map; one finger on the button does not, a tap on it zooms in, and a finger whose control is removed is forgotten (#3849)';
+    if (mode === 'main' && browserName !== 'chromium') skip(onControl, noCDP);
+    if (mode === 'main' && browserName === 'chromium') {
+        for (const entry of ['host', 'compat']) {
+            await page.evaluate(async entry => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:100px;top:100px;width:600px;height:400px;z-index:1000'}));
+                const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]};
+                if (entry === 'host') {
+                    const {createMap} = await import('/dist/map-jr-gl.js'), {navigation} = await import('/dist/controls.js');
+                    const m = createMap(el, {renderer: 'main', style, initialView: {center: [0, 0], zoom: 3}, cooperativeGestures: true, controls: [navigation()]});
+                    await new Promise(r => { const stop = m.state.subscribe(s => { if (s.loaded) { queueMicrotask(() => stop()); r(); } }); });
+                    window.coopCtrl = {el, view: () => ({lng: m.state.get().view.center[0], zoom: m.state.get().view.zoom}), remove: () => { m.destroy(); el.remove(); }};
+                } else {
+                    const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                    const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, style, center: [0, 0], zoom: 3, cooperativeGestures: true});
+                    m.addControl(new mod.NavigationControl(), 'top-right');
+                    await new Promise(r => m.once('load', r));
+                    window.coopCtrl = {el, view: () => ({lng: m.getCenter().lng, zoom: m.getZoom()}), remove: () => { m.remove(); el.remove(); }};
+                }
+                window.coopCtrl.moves = [];
+                window.coopCtrl.record = e => window.coopCtrl.moves.push(e.touches.length + ':' + e.defaultPrevented);
+                document.addEventListener('touchmove', window.coopCtrl.record);
+                while (!el.querySelector('.map-jr-cooperative-gesture-screen')) await new Promise(r => setTimeout(r, 20));
+            }, entry);
+            const cdp = await page.context().newCDPSession(page);
+            const touch = (type, touchPoints = []) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints});
+            const btn = await page.evaluate(() => { const r = window.coopCtrl.el.querySelector('.map-jr-ctrl-zoom-in').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; });
+            const view = () => page.evaluate(() => window.coopCtrl.view());
+            const drag = async fingers => {
+                const before = await view(), at = i => fingers.map((p, id) => ({id, x: p.x - i * 15, y: p.y + i * 10}));
+                await touch('touchStart', at(0));
+                for (let i = 1; i <= 10; i++) { await touch('touchMove', at(i)); await page.waitForTimeout(16); }
+                await touch('touchEnd');
+                await page.waitForTimeout(400);
+                const after = await view();
+                return +Math.abs(after.lng - before.lng).toFixed(2);
+            };
+            const out = {};
+            out.one = await drag([btn]);
+            out.two = await drag([btn, {x: btn.x - 120, y: btn.y + 60}]);
+            out.moves = [...new Set(await page.evaluate(() => window.coopCtrl.moves.splice(0)))].join();
+            const z = (await view()).zoom;
+            await touch('touchStart', [{id: 0, ...btn}]); await touch('touchEnd');
+            await page.waitForFunction(z => window.coopCtrl.view().zoom > z + 0.999, z, {timeout: 5000}).catch(() => {});
+            out.tap = +((await view()).zoom - z).toFixed(2);
+            // A finger on a control that is removed under it, and that lifts outside the container, leaves nothing behind:
+            // two fingers on the canvas then pan and do not zoom (the finger stayed aside and joined them as a third).
+            await touch('touchStart', [{id: 0, ...btn}]);
+            await page.evaluate(() => window.coopCtrl.el.querySelector('.map-jr-ctrl-zoom-in').closest('.map-jr-ctrl').remove());
+            await touch('touchMove', [{id: 0, x: btn.x, y: 50}]); await touch('touchEnd');
+            const z2 = (await view()).zoom;
+            out.removed = await drag([{x: btn.x - 300, y: btn.y + 150}, {x: btn.x - 200, y: btn.y + 150}]);
+            out.removedZoom = +Math.abs((await view()).zoom - z2).toFixed(2);
+            await cdp.detach();
+            await page.evaluate(() => { document.removeEventListener('touchmove', window.coopCtrl.record); window.coopCtrl.remove(); window.coopCtrl = undefined; });
+            check(`${onControl} [${entry === 'host' ? 'createMap' : 'maplibre-compat'}]`, out.one === 0 && out.two > 5 && /^(1:false,)*2:true$/.test(out.moves) && Math.abs(out.tap - 1) < 0.01 && out.removed > 5 && out.removedZoom < 0.05, JSON.stringify(out));
+        }
+    }
     // #1687: with cooperativeGestures, two fingers that move up in parallel move the map and do not tilt it (MapLibre GL JS
     // tilts with three fingers there), and a hand that puts one finger down a moment before the other, and lifts one
     // before the other, sees no hint and fires no cooperativegestureprevented.
@@ -125,7 +186,7 @@ export default async function cooperativeGestures({page, mode}) {
             await new Promise(r => m.once('load', r));
             // (The hint comes with the code of cooperativeGestures, which loads on demand.)
             while (!el.querySelector('.map-jr-cooperative-gesture-screen')) await new Promise(r => setTimeout(r, 20));
-            const hint = el.querySelector('.map-jr-cooperative-gesture-screen'), c = window.coopTouch = {shown: 0, prevented: 0, view: () => ({lat: m.getCenter().lat, pitch: m.getPitch()}), remove: () => { m.remove(); el.remove(); }};
+            const hint = el.querySelector('.map-jr-cooperative-gesture-screen'), c = window.coopTouch = {shown: 0, prevented: 0, canvas: m.getCanvas(), view: () => ({lat: m.getCenter().lat, pitch: m.getPitch()}), remove: () => { m.remove(); el.remove(); }};
             m.on('cooperativegestureprevented', () => c.prevented++);
             new MutationObserver(() => { if (hint.style.opacity === '1') c.shown++; }).observe(hint, {attributes: true});
             const r = el.getBoundingClientRect();
@@ -140,16 +201,23 @@ export default async function cooperativeGestures({page, mode}) {
         await touch('touchEnd');
         await page.waitForTimeout(500);
         const parallel = await page.evaluate(() => window.coopTouch.view());
-        // One finger first, which moves 5 pixels before the second comes; the second lifts first, and the first moves on.
-        await touch('touchStart', [{id: 0, x: at.x + 250, y: at.y + 300}]);
-        await touch('touchMove', [{id: 0, x: at.x + 250, y: at.y + 295}]);
-        await touch('touchStart', [{id: 0, x: at.x + 250, y: at.y + 295}, two(0)[1]]);
-        for (let i = 1; i <= 10; i++) { await touch('touchMove', two(i)); await page.waitForTimeout(16); }
-        await touch('touchMove', [two(10)[0]]);
-        for (let i = 1; i <= 3; i++) { await touch('touchMove', [{...two(10)[0], y: two(10)[0].y - i * 5}]); await page.waitForTimeout(16); }
-        await touch('touchEnd');
-        await page.waitForTimeout(500);
         await cdp.detach();
+        // One finger first, which moves 5 pixels before the second comes; the second lifts first, and the first moves on.
+        // (The map waits 150 ms from the first finger for a second one, by the clock of the page. Through CDP the first
+        // three events took three round trips, which on a loaded runner were more than 150 ms, and then the hint was right
+        // (#1844, #3017). The fingers are touch pointers of the page here: the first three events come in one task, and
+        // each later move in an animation frame.)
+        await page.evaluate(async at => {
+            const c = window.coopTouch.canvas, frame = () => new Promise(r => requestAnimationFrame(r));
+            const two = i => [{id: 0, x: at.x + 250, y: at.y + 300 - i * 6}, {id: 1, x: at.x + 350, y: at.y + 310 - i * 6}];
+            const send = (type, p) => c.dispatchEvent(new PointerEvent(type, {pointerId: 50 + p.id, pointerType: 'touch', isPrimary: p.id === 0, clientX: p.x, clientY: p.y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true}));
+            send('pointerdown', two(0)[0]); send('pointermove', {...two(0)[0], y: at.y + 295}); send('pointerdown', two(0)[1]);
+            for (let i = 1; i <= 10; i++) { await frame(); for (const p of two(i)) send('pointermove', p); }
+            send('pointerup', two(10)[1]);
+            for (let i = 1; i <= 3; i++) { await frame(); send('pointermove', {...two(10)[0], y: two(10)[0].y - i * 5}); }
+            send('pointerup', {...two(10)[0], y: two(10)[0].y - 15});
+        }, at);
+        await page.waitForTimeout(500);
         const after = await page.evaluate(() => { const c = window.coopTouch, v = c.view(); c.remove(); window.coopTouch = undefined; return {...v, shown: c.shown, prevented: c.prevented}; });
         check(coopTouch, parallel.lat < -1 && Math.abs(parallel.pitch - 30) < 0.5 && after.lat < parallel.lat - 1 && Math.abs(after.pitch - 30) < 0.5 && after.shown === 0 && after.prevented === 0, JSON.stringify({parallel, after}));
     }

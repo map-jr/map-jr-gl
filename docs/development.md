@@ -18,8 +18,10 @@ pnpm install
 | `pnpm test` | Runs the unit tests, the MapLibre expression tests and the API check |
 | `pnpm test:browser` | Drives the map in a browser. Start `pnpm demo` first. Both commands read the port from the environment variable `PORT` (default 8080), so two checkouts can run their tests at the same time. |
 | `pnpm test:loading` | Checks each method of loading the library. Start `pnpm demo` first. |
+| `pnpm test:jsc` | Runs the deopt checks of `test/unit/*-deopt.test.ts` in JavaScriptCore, the engine of Safari, as well as V8 (#3481). Each case of `test/unit/jsc/` is bundled with esbuild and run in the `jsc` shell of macOS (`/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc`; the variable `JSC` names another). A case fails when JavaScriptCore throws away the optimized code of the function that it checks (`reoptimizationRetryCount`) or never compiles it. `KNOWN` in `test/unit/jsc/run.mjs` lists the checks that fail on `main`, each with its issue, and a listed check that passes fails the run. `--verbose` also prints each speculation failure with its function, bytecode offset and reason. On a machine without the shell it says so and exits with 0. CI does not run it. |
 | `pnpm test:cloudflare` | Runs the server renderer in the Cloudflare runtime. Start `pnpm demo` first. |
 | `pnpm test:render` | Runs the MapLibre render tests. This takes about 10 minutes. |
+| `pnpm test:render-server` | Compares the server render with the map for each render-test fixture that is a first view. This takes about 3 minutes. See [The server render against the map](#the-server-render-against-the-map). |
 | `pnpm test:size` | Prints the bytes (gzip) of each built file, and how far the page script and the worker file together are from their target, a third of what MapLibre GL JS downloads (#2596). The target of `@map-jr/map-jr-gl/maplibre-compat` is that third plus 9.5 KB for the page script that only the compat entry loads (#3166). Fails if they are more than 40% of it, or if another built file is larger than its ceiling in `scripts/size-check.mjs`. Run `pnpm build` first. |
 | `pnpm test:package` | Packs the tarball with `pnpm pack` into `.cache/package` and runs `publint` and `arethetypeswrong` (profile `esm-only`) on it. Then it unpacks the tarball into `node_modules` of a copy of the application in `test/consumer`, which imports `@map-jr/map-jr-gl`, `@map-jr/map-jr-gl/controls` and `@map-jr/map-jr-gl/maplibre-compat`, and builds that application with Vite in production mode. This step needs no network. Fails if the build of the application fails, if a file that `package.json` names is not in the tarball, if a source map points at the wrong lines of `src/`, if an image is in the tarball, or if `README.md` shows an image by a relative path (npm shows the README without the images of the repository, so the README uses `https://raw.githubusercontent.com/map-jr/map-jr-gl/main/docs/images/...`). Run `pnpm build` first. |
 | `node test/conformance/ecosystem.mjs --write` | Reads the plugins and frameworks for MapLibre GL JS of the catalog of Make with MapLibre, and the packages of `EXTRA` in the script, from npm and writes which parts of the MapLibre API they use that the entry `@map-jr/map-jr-gl/maplibre-compat` does not have, or accepts with no effect (`docs/ecosystem.md`). It reads that entry with `test/conformance/compat-surface.mjs`. |
@@ -29,7 +31,7 @@ pnpm install
 | `node test/conformance/styles.mjs --write` | Draws the free styles of the catalog of Make with MapLibre and those of `EXTRA` in the script with MapLibre GL JS and with the library, side by side, and writes how much each pair of images differs into `docs/ecosystem.md`. Start `pnpm demo` first. |
 | `pnpm status` | Writes the test results, the sizes and the speed into the README, and the same figures to `docs/status.json`, which the docs site can read. The package on npm does not have that file. Run it two times after a change of `scripts/status-tables.mjs`, because a unit test compares the README with the file. |
 | `pnpm screenshots` | Takes the screenshots in `docs/images` from the harness page of the examples. Start `pnpm demo` first. |
-| `pnpm bench` | Measures the library in the common uses of a web map (load, first visit, pan, zoom, turn and tilt, a flight, mouse drag, wheel, data layers, `setData` in each frame, hover with feature state, restyle, filter, queries, resize, two maps, make and remove), against MapLibre GL JS, with both renderers. It starts its own demo servers and needs `pnpm build`. `--base=<folder>` adds another build of the library (a copy of `dist/` of the commit to compare with) and the change from it; `--gl=software` is WebGL without a GPU, `--gl=gpu` the GPU of the machine with the frame rate not held to the screen's; `--only=<regex>` chooses scenarios, `--runs=<n>` the runs (3), `--profile=<folder>` records CPU profiles. The libraries take turns within each run, because the speed of a machine drifts: compare the columns of one table. The head of `test/bench/compare.mjs` has every option. |
+| `pnpm bench` | Measures the library in the common uses of a web map (load, first visit, pan, zoom, turn and tilt, a flight, mouse drag, wheel, data layers, `setData` in each frame, hover with feature state, restyle, filter, queries, resize, two maps, make and remove), against MapLibre GL JS, with both renderers. It starts its own demo servers and needs `pnpm build`. `--base=<folder>` adds another build of the library (a copy of `dist/` of the commit to compare with) and the change from it; `--gl=software` is WebGL without a GPU, `--gl=gpu` the GPU of the machine with the frame rate not held to the screen's; `--only=<regex>` chooses scenarios, `--runs=<n>` the runs (3), `--profile=<folder>` records CPU profiles. Each camera move has a line "worst time between frames" next to the 95th percentile, because one long frame in a move does not change the percentile. The scenario `setdata` counts the frames that show a tile of the new data, and sends the next one without waiting for a frame of the page, because Chromium holds a frame that draws nothing when the frame rate is unlimited. The libraries take turns within each run, because the speed of a machine drifts: compare the columns of one table. The head of `test/bench/compare.mjs` has every option. |
 | `BROWSER=webkit node test/bench/browsers.mjs out` | Runs the benchmark page and a short check in one browser (`chromium`, `firefox` or `webkit`). Start `pnpm demo` first. Every tool that starts a browser through `test/launch.mjs` reads `BROWSER` this way; any other value, such as the `BROWSER=open` of macOS, uses `chromium` and prints one line that says so. |
 | `COMPILE_HINTS=page pnpm demo` | Builds with the explicit compile hint of V8 (`//# allFunctionsCalledOnLoad`) as the first line of each file that the page loads up front, for both entries (not the worker file), and starts the demo server. Chromium then compiles the functions of those files on a background thread when the file loads. The published files do not have the hint. To compare, open `/bench` once on a build without the variable and once on a build with it, on the same device, and compare the time to idle of the scenarios ([issue 1688](https://github.com/map-jr/map-jr-gl/issues/1688)). Other browsers ignore the comment. `node build.mjs` and `pnpm build` read the variable too. |
 | `PW_CHROMIUM=/path/to/chrome` | Names the Chromium executable that the tests, the benchmarks and `website/scripts/check.mjs` start (through `chromiumOptions()` in `test/launch.mjs`). Without it they use the build that Playwright pins (`pnpm exec playwright install chromium`, as CI does). When that build is missing and `/opt/pw-browsers/chromium` exists, as on the image of the cloud VM, they use that file. Firefox and WebKit are not affected. |
@@ -144,17 +146,21 @@ test one status:
 
 | Status | Meaning |
 |---|---|
-| `match` | 1% of the pixels or less are different from the expected image. |
-| `near` | More than 1% and at most 5% of the pixels are different. |
+| `match` | 1% of the pixels or less are different from the expected image, and no solid area of 200 pixels or more is different. |
+| `near` | At most 5% of the pixels are different, and the test is not a `match`. |
 | `differ` | More than 5% of the pixels are different. |
-| `error` | The test did not end in 8 seconds plus the time of its own waits, or the test threw an error. A method of an operation that the map does not have is such an error. |
+| `error` | The test did not end in 8 seconds (20 seconds for a test with 3D terrain) plus the time of its own waits, or the test threw an error. A method of an operation that the map does not have is such an error. |
 | `skipped` | The run cannot do the test, and does not draw it. The test has the operation `pauseTiles`, or it compares a part of the canvas only (`reportWidth` or `reportHeight`), or its `setStyle` loads a style with tiles of the package `@mapbox/mvt-fixtures` and the run could not download that package. |
 
 A test can script the map: `metadata.test.operations` of its style is a list of operations, and each operation is
 the name of a method of the map with its arguments, or one of the words in the table below. The run applies them
 after the first `idle` event, in the order and with the arguments of the test harness of MapLibre GL JS
 (`applyOperations` in `test/integration/render/render.test.ts` of the checkout in `.cache/maplibre-gl-js`). It then
-lets the map draw two frames and takes the image.
+lets the map draw two frames, draws one more frame, and reads the pixels of that frame with `gl.readPixels` in its
+`render` event (#3130). MapLibre's harness also reads with `gl.readPixels`, but it reads once after the operations,
+from a canvas with `preserveDrawingBuffer`. This library does not take that option, and the browser can clear the
+drawing buffer once a frame is shown, so the run reads in the `render` event, which comes in the same task as the
+frame.
 
 | Operation | What the run does |
 |---|---|
@@ -168,7 +174,23 @@ lets the map draw two frames and takes the image.
 
 A test with `metadata.test.pixelRatio` runs in a page that has this device pixel ratio, and the map gets the option
 `pixelRatio`. The run compares at the size of the expected image, which is the size of the test times the pixel
-ratio.
+ratio. A test with `metadata.test.antialias` gets that value in `canvasContextAttributes.antialias`.
+
+The run measures the pixels in three ways (`test/conformance/render-compare.mjs`):
+
+| Measure | How it counts |
+|---|---|
+| The status | The image and the expected image lie on white, and each pixel whose color differs noticeably counts (the color distance of pixelmatch at 0.1285). The share of those pixels gives `match`, `near` or `differ`. |
+| The solid area | Of the pixels that differ for the status, the run keeps those whose eight neighbors differ too, and counts the largest connected group of them. A feature that is drawn one pixel off differs along its edges and leaves almost none, and a missing symbol leaves about its area. A test with a solid area of 200 pixels or more is not a `match`, even when 1% of the pixels or less differ (#3530). |
+| MapLibre's criterion | pixelmatch 8 compares the colors with their alpha at the test's `threshold` (0.1285 by default) and does not count anti-aliased pixels. The test passes when the share of pixels that it counts is at most the test's `allowed` (0.00025 by default), as in MapLibre's harness. |
+
+The run prints the count of the tests that pass by MapLibre's criterion in a line that starts with
+`By MapLibre's criterion`. With `--list`, each line also has the share by MapLibre's criterion, and the size of the
+solid area when it is 200 pixels or more. A run with
+`--maplibre` draws the same tests with MapLibre GL JS (the version in `node_modules`, 6.21) in the same harness. The
+tests come from the same checkout (MapLibre GL JS 6.17.0, the commit `a5b3ed02` of `maplibre-checkout.mjs`). It runs with the
+map options of MapLibre's harness and the glyph files of the tests, and prints its count by the same criterion. That
+run does not compare with `render-tests.json` and does not write it.
 
 The run prints the count of the skipped tests for each reason in a line that starts with `Skipped, by reason:`.
 
@@ -193,6 +215,7 @@ line from `near` to `differ` that moves by at most 0.5 points, is in "Branches, 
 | File | Content |
 |---|---|
 | `render-tests.json` | The status of each test, sorted by id and without percentages, one line for each test. Its diff shows the tests that changed. `pnpm status` computes the totals from it and from the labels: the row "the same" of the table in the README is the count of `match`, the row "the same or near" counts `match` and `near`, and the total is the count of the tests that ran. `docs/status.json` has the other counts (`renderTests`). |
+| `render-pass.json` | Whether each test passes by MapLibre's criterion (`pass`, `fail`, `error` or `skipped`), in the column `map-jr-gl` for this library and `maplibre-gl` for MapLibre GL JS. Only a full run with `--write` on the Chromium that Playwright pins writes it, and it writes the column of the library that ran. No check reads it, and `pnpm status` does not count it. |
 
 Each run also prints a line that starts with `CHANGED:` for a test whose status is not the status in
 `render-tests.json`. Before it counts, the run runs each such test again alone when at most 50 tests changed, because four
@@ -231,6 +254,56 @@ differ, and the first line says how many of the tests that differ are `wontfix` 
 prints a line that starts with `STALE:` for a test that has a `wontfix` label and matches: remove that test from its file. It
 prints a line that starts with `UNUSED:` for a label that fits no test. A label does not change the status of a
 test.
+
+### The server render against the map
+
+`pnpm test:render-server` (`test/conformance/render-server.mjs`) checks that the first view of the server render looks
+like the map that replaces it (#3301). It draws each fixture of the render tests twice in Chromium, at the size, the
+camera and the pixel ratio of the fixture:
+
+- the SVG of `renderToSVG` of `dist/server.js`, which runs in Node and loads the style, the tiles and the sprite from
+  the server of the render tests (`test/conformance/render-fixtures.mjs`, which `render.mjs` uses too);
+- the map of the entry `@map-jr/map-jr-gl` (`createMap` of `dist/map-jr-gl.js`) with the same style, until `idle`.
+
+Both get the fonts of the render tests. Chromium gets a fontconfig configuration of its own (`FONTCONFIG_FILE`, written
+into `.cache/render-server-fonts`) whose only system fonts are the Latin part of Noto Sans Devanagari from the
+`@fontsource` package of the render tests and 56 slices of Noto Sans for Arabic, Simplified Chinese (with kana), Japanese (vertical forms) and
+Korean (`test/conformance/script-fonts.mjs`, 1.9 MB, from the version 5.3.0 of the `@fontsource` packages, each file
+checked against a SHA-256 and cached in `.cache/render-server-fonts/woff`), so that text does not fall back to the
+fonts of the machine and the scores are the same on each Linux machine. A character that the web fonts and these fonts
+do not have is drawn as the missing glyph. Chromium loads no web font when fontconfig has no TrueType or OpenType font, so the run
+converts the WOFF file of the package to TrueType. On macOS and Windows the configuration has no effect. The score of a fixture is the percent of pixels whose color differs noticeably
+between the two screenshots, by the measure of the status of the render tests (`shareDifferent` of
+`render-compare.mjs`). It does not compare with the expected images of MapLibre GL JS. A fixture whose server render or
+map fails has the score `error`. The run needs `pnpm build` and the checkout of the render tests, which the first run of
+either script downloads. It takes about 3.5 minutes for the 982 fixtures that it draws.
+
+The run leaves out two kinds of fixtures, and prints the count for each reason in a line that starts with
+`Left out, by reason:`. `test/conformance/render-server-rules.mjs` has both lists:
+
+| List | What it leaves out |
+|---|---|
+| `notDrawn` | A fixture with a feature of the table "What the server renderer does not draw" of `docs/reference/server.md`. Each rule has the text of the first cell of its row. The run and a unit test stop when a rule names a row that the table does not have, or when a row has no rule and is not in `unruled`. |
+| `notFirstView` | A fixture with operations, a debug view (`debug`, `collisionDebug`, `showOverdrawInspector`, `showPadding`), a canvas of the harness (`addFakeCanvas`) or `reportWidth`. |
+
+`test/conformance/render-server.json` has one score for each fixture, sorted by id. The run prints a line that starts
+with `WORSE:` and fails when a score is more than 0.5 points above its line, or when a fixture that has a number
+errors. It prints `BETTER:` for a score that is more than 0.5 points below its line, `NEW:` for a fixture that the file
+does not have, and `ERROR:` for each fixture that errors. In pairs of full runs on one machine, a score moved by at most 0.3 points, in at most one
+fixture of a run.
+
+| Option | What it does |
+|---|---|
+| `--filter=<regex>` | Draws only the fixtures whose id matches. |
+| `--list` | Prints the score of each fixture of the run, the worst first, with the first error of the map. |
+| `--save=<dir>` | Writes `server.png` and `map.png` of each fixture into `<dir>/<id>/`. |
+| `--write` | Writes the scores of the run into `render-server.json`, only on the Chromium that Playwright pins. A score within 0.5 points of its line keeps the line. With `--filter` it writes the lines of those fixtures and keeps the others; without it, it also removes the lines of fixtures that the run does not draw. |
+| `--lower=<id,id>` | Lets `--write` write a score that is worse than its line. A pull request that does so lowers the floor and needs the owner. |
+
+To update the floor after a change that brings the server render closer to the map, run the fixtures that the change
+moves with `--filter=<regex> --write` and commit `render-server.json`. The job `render` of CI runs the suite after the
+render tests with `--list`, so the score of each fixture on CI is in its log. A score that differs between this machine
+and CI by more than 0.5 points takes its line from the log of CI.
 
 ## The docs site
 
@@ -274,10 +347,15 @@ The home page is `website/app/pages/index.vue` with the components of `website/a
   the props of the map, and `website/app/utils/home-scenes.ts` has the props, the camera and the code of each demo.
   A demo that reads the map (the view, a query, a picture) calls the map that `HomeMap.vue` exposes.
 - `HomeCode.vue` draws the code of the page with the colors of the code blocks of the docs
-  (`website/app/utils/highlight.ts`), and `HomeShield.vue` draws a road shield from a copy of the SVG templates of
-  `map-jr/map-jr-styles`.
+  (`website/app/utils/highlight.ts`).
+- The switch "Live map | Server render" shows `HomeServerRender.vue`: the SVG of `renderToSVG` for the scene of the
+  panel, as an `<img>`. It loads the server renderer with `import()`, and `website/nuxt.config.ts` leaves that file out
+  of the prefetch of the site, so the page loads it only when a visitor uses the switch.
+  It keeps the two renders of the current scene (with and without the settings of the style for the server) in a cache.
 - The first paint of the map is a file of the repository that `pnpm first-paint` writes. Run it again when the first
   view of `home-scenes.ts` changes.
+- `HomeStyles.vue` shows pictures of a style in the light and the dark scheme. They are SVG files of the server
+  renderer in `website/public/home/`, which `pnpm style-previews` writes. Run it again when the styles change.
 - The page measures nothing. Each figure of the cards comes from `docs/status.json` through `site.home` of the app
   config (`website/nuxt.config.ts`), so `pnpm status` changes the figures of the page.
 
@@ -501,7 +579,7 @@ is computed at run time, such as `x[key]`, so do not call these methods in that 
 ## Other browsers and operating systems
 
 The workflow `Browsers` (`.github/workflows/browsers.yml`) runs on each push that changes the code. It runs the
-benchmark page and the behavior tests in Chromium, Firefox and WebKit on Linux, macOS and Windows. WebKit is the
+benchmark page and the behavior tests (`test/interact.mjs`, `test/host.mjs`, `test/vue.mjs`, `test/element.mjs`, `test/react.mjs`) in Chromium, Firefox and WebKit on Linux, macOS and Windows. WebKit is the
 engine of Safari. The benchmark (job `bench`, limit 40 minutes) and the behavior tests (job `tests`, limit 45 minutes)
 are separate jobs, so a slow benchmark does not cancel the tests.
 
@@ -560,6 +638,7 @@ GitLab.com shared runners, or CircleCI cloud, as self-hosted runners are not cur
 | Variable | Moves | Falls back to | Example value |
 |---|---|---|---|
 | `LINUX_RUNNER` | each job of `CI` and `Docs site`, the Linux rows of `Browsers`, and its job `publish` | `ubuntu-latest` | `nscloud-ubuntu-24.04-amd64-8x16` |
+| `BROWSER_RUNNER` | the job `browser-interact-main` of `CI`, the longest job (about 21 minutes) | `LINUX_RUNNER`, then `ubuntu-latest` | `nscloud-ubuntu-24.04-amd64-4x8` |
 | `MACOS_RUNNER` | the macOS rows of `Browsers` and its job `safari` | `macos-latest` | `nscloud-macos-sequoia-arm64-6x14` |
 | `WINDOWS_RUNNER` | the Windows rows of `Browsers` | `windows-latest` | `nscloud-windows-2022-amd64-4x8` |
 
@@ -643,18 +722,15 @@ and its name in `areas` or `after`.
 | `pages-terrain.mjs` | After the renderers, on pages of their own: 3D terrain (the camera over a plateau, `getBounds`, buildings on slopes, `idle` and the pictures of the ground) |
 | `pages-restart.mjs` | After the renderers, on pages of their own: a restart after a lost context, `refreshExpiredTiles`, the server-rendered SVG |
 
-The four browser jobs run only in the merge queue (`merge_group`), not on a pull request (#2902) and not on a push to
-`main` (#3213). Run the suites that your change touches locally before you push (`node scripts/agents/suite.mjs test/host.mjs`).
-A pull request runs `render` only when it needs it. The job `changes` reads the changed files:
+The four browser jobs and `render` run only in the merge queue (`merge_group`), not on a pull request (#2902, #3558)
+and not on a push to `main` (#3213). A pull request runs `changes`, `checks` and `nuxt`. Run the suites that your
+change touches locally before you push (`node scripts/agents/suite.mjs test/host.mjs`), and the render tests of the
+groups that it touches (`node test/conformance/render.mjs --filter='<regex>'`).
 
-- The browser jobs are skipped on every pull request.
-- `render` runs only when a file that the built files or the render tests are made from changed: `src/`, `build.mjs`,
-  `package.json`, `pnpm-lock.yaml`, `tsconfig*.json`, `scripts/private-names.mjs`, `test/conformance/render*` or
-  `.github/workflows/ci.yml`.
-
-A skipped job counts as passed for a required check. The job `browser` runs always and passes when the browser jobs
-were skipped. A group of the merge queue runs all of the jobs. A push to `main` runs `checks` and `nuxt` and skips the browser and render jobs, because the squash merge puts on
-`main` the tree that the merge group tested with every job.
+The jobs `browser-*`, `browser` and `render` still exist on a pull request, and the `if:` of each skips them. A
+skipped job counts as passed for a required check, so a pull request can enter the queue, and the jobs stay required.
+The queue run is the evidence for the browser and render jobs. A push to `main` runs `checks` and `nuxt` and skips
+the browser and render jobs, because the squash merge puts on `main` the tree that the merge group tested.
 
 `pnpm test:consistency` (`scripts/check-consistency.mjs`) fails when a field of the description has no Vue prop or no
 documentation, when a field, a member, an export or an event of the main API is not in its page of `docs/reference/`,
@@ -701,6 +777,12 @@ the paragraph is one block of text on the page, after the tags and before the te
 comments, so a paragraph adds no bytes. Write complete sentences, and say only what the source at that place does.
 `node scripts/messages.mjs --write` puts the paragraph in the page, and `--check` fails on a paragraph for a code that
 no message has, and on two paragraphs for one code.
+
+The page has its sections in the order of the last two digits of the code, and in the order of the code where those
+are equal. A new code is the number of its issue, so in the order of the numbers every new section would go between
+the same two sections, and two pull requests that each add a code would conflict in git (#3257). In this order two
+new codes meet only when their numbers end in the same two digits. The docs site shows the sections in the order of
+the codes (`website/build/messages.ts`), and the anchors and the links `https://map-jr.org/e/<number>` do not change.
 
 ## Where a document goes
 
@@ -768,6 +850,9 @@ following are true. Otherwise leave the pull request open and ask the owner.
 - **The license is permissive:** MIT, ISC, BSD-2-Clause, BSD-3-Clause, 0BSD, Apache-2.0, or public domain (CC0,
   Unlicense). Read the license file of the project at the version that you use. Do not copy from GPL, LGPL, AGPL,
   MPL or CC BY-SA sources (CC BY-SA includes answers on Stack Overflow), or from code that has no license.
+- **A font for the test suite may be under the SIL Open Font License 1.1** (the owner allows it, decision on #3315,
+  2026-12-06), when the suite downloads it with a checksum into `.cache` and it is neither committed nor part of the
+  built files or of the package. `ACKNOWLEDGEMENTS.md` names it and says that the suite alone uses it.
 - **`ACKNOWLEDGEMENTS.md` names it.** The line names the project, its license and what follows it (the method, the
   texts, the CSS), and says whether the code in this library is new or copied.
 - **Copied text keeps its notice.** When code, texts or CSS are copied or closely translated, and not only the method
@@ -856,7 +941,8 @@ the tag `v<version>`, and makes the release on GitHub. Nobody pushes a tag or ma
    `https://map-jr.org/` when a pull request merges, so the pages must describe the version before it is released.
    For each entry of the new section of [CHANGELOG.md](../CHANGELOG.md), read the pages of `docs/guide/`,
    `docs/reference/` and `docs/migrate/` that describe its subject, and change each page that still describes the
-   behavior before the release. A breaking change also needs the step in `docs/migrate/` that a user follows.
+   behavior before the release. Each breaking entry of the changelog says what to write instead. `docs/migrate/`
+   changes only when a page there describes the changed API.
 4. **Consider the recipes.** For each new feature, decide whether a user would copy it from a recipe, and add a
    recipe with its example in `examples/` when one would. For each change of behavior, read the recipes and the
    examples that use the changed option or method, and update them. A pull request for these pages names the

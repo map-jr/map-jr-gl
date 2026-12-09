@@ -4,7 +4,7 @@
 import {browser, check, skip} from './setup.mjs';
 import {browserName} from '../launch.mjs';
 
-export default async function linesPatterns({page, mode}) {
+export default async function linesPatterns({page, mode, decodes}) {
     // #1698: line-gradient on a GeoJSON source is drawn whether `lineMetrics` is true, false or missing (the library
     // measures the line for each source that a gradient uses). MapLibre GL JS rejects the style without `lineMetrics: true`.
     if (mode === 'main') {
@@ -32,6 +32,29 @@ export default async function linesPatterns({page, mode}) {
         const grad = ([a, b]) => a[0] > a[2] + 100 && b[2] > b[0] + 100;
         check('[main] compat: line-gradient on a GeoJSON source is drawn along the line with lineMetrics true, false and missing (#1698)',
             grad(r.true) && grad(r.false) && grad(r.undefined), JSON.stringify(r));
+    }
+    // #3242: a line-opacity from a property on a layer with line-gradient draws each line with its own opacity, as the
+    // lineGradient shader of MapLibre GL JS does. A red line of opacity 0.2 on white leaves green near 204.
+    if (mode === 'main') {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:100px'}));
+            const line = (o, y) => ({type: 'Feature', properties: {o}, geometry: {type: 'LineString', coordinates: [[-20, y], [20, y]]}});
+            const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8,
+                sources: {l: {type: 'geojson', lineMetrics: true, data: {type: 'FeatureCollection', features: [line(0.2, 10), line(1, -10)]}}}, layers: [
+                    {id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                    {id: 'g', type: 'line', source: 'l', paint: {'line-width': 8, 'line-opacity': ['get', 'o'], 'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, '#f00', 1, '#f00']}}]}});
+            await new Promise(res => { m.once('idle', res); setTimeout(res, 10000); });
+            const cv = m.getCanvas(), k = cv.height / 100, c = Object.assign(document.createElement('canvas'), {width: cv.width, height: cv.height}).getContext('2d');
+            await new Promise(res => { m.once('render', () => { c.drawImage(cv, 0, 0); res(); }); m.triggerRepaint(); });
+            // (The middle of each line: 10 degrees of latitude is 28.6 px from the equator at zoom 1, in a world of 1024 px.)
+            const px = y => [...c.getImageData(cv.width >> 1, Math.round(y * k), 1, 1).data.slice(0, 3)];
+            const out = {faint: px(50 - 28.6), solid: px(50 + 28.6)};
+            m.remove(); el.remove();
+            return out;
+        });
+        check('[main] compat: line-gradient draws a line-opacity from a property, 0.2 and 1, for each line (#3242)',
+            r.faint[0] > 240 && Math.abs(r.faint[1] - 204) < 20 && r.solid[0] > 240 && r.solid[1] < 20, JSON.stringify(r));
     }
     // #1949: with line-gap-width and line-blur, the inner edge of the gap fades as the outer edge does, as in MapLibre
     // GL JS. A gap of 10 px, a width of 6 px and a blur of 4 px fade the inner edge from 0.5 px to 5.5 px from the middle.
@@ -229,8 +252,88 @@ export default async function linesPatterns({page, mode}) {
         check('[main] compat: on a pitched map a fill and a fill-pattern across a tile edge have each pixel drawn once, with no hole and no pixel drawn twice (#2464)',
             r.every(v => v.inside > 10000 && !v.holes && !v.twice), JSON.stringify(r));
     }
+    // #2470: the same for a raster layer. The tiles are black at
+    // raster-opacity 0.5 on white, at zoom 4 and DPR 2. Before the fix the four views had 13 to 32 holes (white pixels).
+    if (mode === 'main') {
+        const pg = await browser.newPage({viewport: {width: 600, height: 400}, deviceScaleFactor: 2});
+        await pg.goto(page.url());
+        const r = await pg.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = [];
+            const tile = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), t = tile.getContext('2d');
+            t.fillRect(0, 0, 256, 256);
+            const url = tile.toDataURL('image/png');
+            for (const [pitch, bearing] of [[50, 300], [58, 100], [60, -40], [60, 250]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:600px;height:400px'}));
+                const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [3, 2], zoom: 4, pitch, bearing, style: {version: 8,
+                    sources: {r: {type: 'raster', tiles: [url], tileSize: 256}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 'r', type: 'raster', source: 'r', paint: {'raster-opacity': 0.5, 'raster-fade-duration': 0}}]}});
+                await new Promise(res => { m.once('idle', res); setTimeout(res, 10000); });
+                const bmp = await createImageBitmap(await m.toBlob()), w = bmp.width, h = bmp.height;
+                const c = Object.assign(document.createElement('canvas'), {width: w, height: h}).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                const d = c.getImageData(0, 0, w, h).data, g = (x, y) => d[(y * w + x) * 4 + 1], near = v => Math.abs(v - 128) <= 2;
+                let holes = 0, twice = 0, inside = 0;
+                for (let y = 3; y < h - 3; y++) for (let x = 3; x < w - 3; x++) {
+                    if (!(near(g(x - 3, y)) && near(g(x + 3, y)) && near(g(x, y - 3)) && near(g(x, y + 3)))) continue;
+                    inside++;
+                    if (g(x, y) > 148) holes++; else if (g(x, y) < 108) twice++;
+                }
+                out.push({pitch, bearing, w, inside, holes, twice});
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        await pg.close();
+        check('[main] compat: on a pitched map each pixel at the edge of two raster tiles is drawn once, with no hole and no pixel drawn twice (#2470)',
+            r.every(v => v.w === 1200 && v.inside > 100000 && !v.holes && !v.twice), JSON.stringify(r));
+    }
+    // #3580: the same for a hillshade and a color-relief layer, which draw half-black on white over a flat elevation tile
+    // (terrarium, elevation 0). Before the fix SwiftShader (CI, or SWIFTSHADER=1 on macOS) gave 13 to 32 holes in each view;
+    // the GPU of a Mac gives 0 or 1, so the check shows the fault only in software GL.
+    // (The tile workers decode elevation tiles with OffscreenCanvas; WebKit on Windows has none, #2875.)
+    const demEdgeName = '[main] compat: on a pitched map each pixel at the edge of two hillshade or color-relief tiles is drawn once, with no hole and no pixel drawn twice (#3580)';
+    if (mode === 'main' && !decodes) skip(demEdgeName, 'no OffscreenCanvas in workers');
+    else if (mode === 'main') {
+        const pg = await browser.newPage({viewport: {width: 600, height: 400}, deviceScaleFactor: 2});
+        await pg.goto(page.url());
+        const r = await pg.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = [];
+            const tile = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), t = tile.getContext('2d');
+            t.fillStyle = 'rgb(128,0,0)'; t.fillRect(0, 0, 256, 256);
+            const url = tile.toDataURL('image/png'), half = 'rgba(0,0,0,0.5)';
+            const layers = {
+                hillshade: {'hillshade-method': 'basic', 'hillshade-illumination-altitude': 90, 'hillshade-highlight-color': half, 'hillshade-shadow-color': half},
+                'color-relief': {'color-relief-color': ['interpolate', ['linear'], ['elevation'], -100, '#000', 100, '#000'], 'color-relief-opacity': 0.5}};
+            for (const [type, paint] of Object.entries(layers)) for (const [pitch, bearing] of [[50, 300], [55, 20], [58, 100], [60, -40], [60, 250]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:600px;height:400px'}));
+                const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [3, 2], zoom: 4, pitch, bearing, style: {version: 8,
+                    sources: {r: {type: 'raster-dem', tiles: [url], tileSize: 256, encoding: 'terrarium', maxzoom: 14}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'r', type, source: 'r', paint}]}});
+                await new Promise(res => { m.once('idle', res); setTimeout(res, 10000); });
+                // (The canvas is read in the render event, where the frame is still in it.)
+                const c = await new Promise(res => { m.once('render', () => {
+                    const cv = m.getCanvas(), c = Object.assign(document.createElement('canvas'), {width: cv.width, height: cv.height}).getContext('2d', {willReadFrequently: true});
+                    c.drawImage(cv, 0, 0); res(c);
+                }); m.triggerRepaint(); });
+                const w = c.canvas.width, h = c.canvas.height;
+                const d = c.getImageData(0, 0, w, h).data, g = (x, y) => d[(y * w + x) * 4 + 1], near = v => Math.abs(v - 128) <= 2;
+                let holes = 0, twice = 0, inside = 0;
+                for (let y = 3; y < h - 3; y++) for (let x = 3; x < w - 3; x++) {
+                    if (!(near(g(x - 3, y)) && near(g(x + 3, y)) && near(g(x, y - 3)) && near(g(x, y + 3)))) continue;
+                    inside++;
+                    if (g(x, y) > 148) holes++; else if (g(x, y) < 108) twice++;
+                }
+                out.push({type, pitch, bearing, w, inside, holes, twice});
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        await pg.close();
+        check(demEdgeName,
+            r.length === 10 && r.every(v => v.w === 1200 && v.inside > 100000 && !v.holes && !v.twice), JSON.stringify(r));
+    }
     // #1450: a removed image source frees its picture and its texture. The probe counts live textures that hold a 3x5
-    // image (only the pictures of this check do), on the main thread.
+    // image (only the pictures of this check do), on the main thread. The last sources have ids that every object has (#3577).
     if (mode === 'main') {
         const r = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
@@ -246,11 +349,12 @@ export default async function linesPatterns({page, mode}) {
                 const idle = () => new Promise(res => { m.once('idle', res); m.triggerRepaint(); setTimeout(res, 10000); });
                 await idle();
                 let most = 0;
-                for (let i = 0; i < 20; i++) {
-                    m.addSource(`pic${i}`, {type: 'image', url: `${url}#${i}`, coordinates: [[-10, 10], [10, 10], [10, -10], [-10, -10]]});
-                    m.addLayer({id: `pic${i}`, type: 'raster', source: `pic${i}`});
+                const ids = [...Array.from({length: 20}, (_, i) => `pic${i}`), 'toString', 'constructor', '__proto__'];
+                for (const [i, id] of ids.entries()) {
+                    m.addSource(id, {type: 'image', url: `${url}#${i}`, coordinates: [[-10, 10], [10, 10], [10, -10], [-10, -10]]});
+                    m.addLayer({id, type: 'raster', source: id});
                     await idle(); most = Math.max(most, live.size);
-                    m.removeLayer(`pic${i}`); m.removeSource(`pic${i}`);
+                    m.removeLayer(id); m.removeSource(id);
                     await idle();
                 }
                 const out = {renderer: m.renderer, most, left: live.size};
@@ -258,7 +362,7 @@ export default async function linesPatterns({page, mode}) {
                 return out;
             } finally { Object.assign(P, {bindTexture: bind, texImage2D: img, deleteTexture: del}); }
         });
-        check('[main] a removed image source frees its picture and its texture: 20 sources added and removed leave no texture (#1450)',
+        check('[main] a removed image source frees its picture and its texture: 23 sources added and removed, the last "toString", "constructor" and "__proto__", leave no texture (#1450, #3577)',
             r.renderer === 'main' && r.most === 1 && r.left === 0, JSON.stringify(r));
     }
     // #46: an image added with `sdf: true` is a signed distance field, and `icon-color` recolours it, as in MapLibre GL JS.
@@ -283,6 +387,33 @@ export default async function linesPatterns({page, mode}) {
             return {px, sdf: meta?.sdf};
         }, mode);
         check(`[${mode}] compat: addImage with sdf: true is recoloured by icon-color (#46)`, r.px?.[0] > 200 && r.px[1] < 60 && r.px[2] < 60 && r.sdf === true, JSON.stringify(r));
+    }
+    // #3222: the halo of an SDF icon stops where its fill starts, as in MapLibre GL JS, so a red icon with a blue halo
+    // and icon-opacity 0.5 is pink at its center, with no blue under the fill ([191, 64, 128] before the fix).
+    {
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+            await new Promise(res => m.once('load', res));
+            const n = 32, data = new Uint8Array(n * n * 4);
+            for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const i = (y * n + x) * 4, d = Math.hypot(x + 0.5 - n / 2, y + 0.5 - n / 2); data.fill(255, i, i + 3); data[i + 3] = Math.max(0, Math.min(255, 255 - d * 8)); }
+            await m.addImage('dot', {width: n, height: n, data}, {sdf: true});
+            m.addSource('p', {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}});
+            m.addLayer({id: 'p', type: 'symbol', source: 'p', layout: {'icon-image': 'dot'}, paint: {'icon-color': '#f00', 'icon-halo-color': '#00f', 'icon-halo-width': 2, 'icon-opacity': 0.5}});
+            let px = null;
+            for (const t0 = performance.now(); performance.now() - t0 < 30000;) {
+                const bmp = await createImageBitmap(await m.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                px = Array.from(g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data);
+                if (px[0] < 250 || px[1] < 250) break;
+                await new Promise(res => setTimeout(res, 100));
+            }
+            m.remove(); el.remove();
+            return {px};
+        }, mode);
+        check(`[${mode}] compat: the halo of an SDF icon is not drawn under its fill, so icon-opacity 0.5 shows no halo color (#3222)`,
+            r.px?.[0] > 240 && Math.abs(r.px[1] - 127) < 20 && Math.abs(r.px[2] - r.px[1]) < 12, JSON.stringify(r));
     }
     // #1433: a distance-field image as fill-pattern is drawn in fill-color, also a fill-color for each feature, as in
     // MapLibre GL JS (its shader fillPattern with u_sdf_pattern). The image is inside its outline everywhere.

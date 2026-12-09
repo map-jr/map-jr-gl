@@ -2,7 +2,8 @@
 // is an iframe with the sandbox "allow-scripts", so its origin is opaque and this script reaches the page only through
 // messages. It reports the errors of the code, the errors and warnings that the code or the library writes to the
 // console, and the height of the document. In the form "description", it makes the map from the default export of the
-// code that the page sends, and it changes the map when the code changes.
+// code that the page sends, and it changes the map when the code changes. Code that makes its own map instead is run
+// as it is, and the page runs the next code in a new frame.
 //
 // The page puts this file into the document as text, so it is plain JavaScript with no imports.
 // eslint-disable-next-line no-unused-vars
@@ -66,13 +67,16 @@ function mapFrame(config) {
 
     async function describe(code) {
         const id = ++latest;
+        // Each run shows only its own messages, so the page drops the messages of the earlier runs first.
+        post('clear', {});
+        const container = document.getElementById('map');
+        const before = container.childElementCount;
         const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
         let value;
         try {
             value = (await import(url)).default;
         } catch (error) {
             if (id === latest) {
-                post('clear', {source: 'code'});
                 const line = String(error?.stack ?? '').split(url + ':')[1]?.match(/^(\d+)/)?.[1] ?? error?.lineNumber;
                 report('error', text(error), line ? Number(line) : undefined, 'code');
             }
@@ -82,8 +86,17 @@ function mapFrame(config) {
         }
         const {createMap} = await library;
         if (id !== latest) return;
-        post('clear', {source: 'code'});
         if (!value || typeof value !== 'object') {
+            // A module that makes its own map (`createMap` into `#map`) has no description to follow. It ran when it was
+            // imported, so the map is there already; the page runs the next code in a new frame (`own`) instead of here.
+            if (container.childElementCount > before) {
+                map?.destroy();
+                map = made = undefined;
+                // (The library warned that the container had a map, E97, when the code made its own.)
+                post('clear', {match: 'E97'});
+                post('own', {});
+                return;
+            }
             report('error', 'The code exports no description. Write the description as "export default {style: …}".', undefined, 'code');
             return;
         }

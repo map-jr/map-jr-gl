@@ -29,7 +29,7 @@ export interface Glyph {
     /** An image in the text rather than a character: its name and height (in the same units as `advance`, which is its width). */
     image?: string; imageHeight?: number;
     /** Rich text: the size of this glyph relative to the text size, and its own color. */
-    scale?: number; color?: number[];
+    scale?: number; color?: number[]; font?: string;
     /** Rich text: "vertical-align" as in MapLibre (top 0, center 0.5, bottom 1), and the shift down that it gives in the line. */
     align?: number; dy?: number;
     /** The glyph comes from a glyph file of the style, not from a local font. */
@@ -44,12 +44,22 @@ const STYLE_CHAR = 0xE800, STYLE_CHARS = /[\uE800-\uEFFF]/g;
 interface TextStyle { scale: number; font?: string; color?: number[]; align?: number }
 export interface ShapedLine {
     text: string; width: number; glyphs?: Glyph[];
+    /** The paragraph of the line is right-to-left (the shaper of the server sets it, for the direction of the SVG text). */
+    rtl?: boolean;
     /** The line split into the units that are positioned individually, with each one's advance. */
     chars: string[]; advances: number[];
     /** Rich text: the largest glyph scale in the line. The line is that much taller. Absent for plain text. */
     scale?: number;
     /** The distance from the top of the text to the top of the text of this line (below the excess of a tall image). Absent for plain text, where lines are equal. */
     top?: number;
+    /** The server has the advance of each glyph of the line from the glyph file that the map draws it with (`EstimateShaper`). */
+    exact?: boolean;
+    /**
+     * For each glyph of the line, how far (at EM) the map draws it below where a CJK font of the browser draws it, when its
+     * glyph file places CJK glyphs otherwise (`EstimateShaper.drop`; #3674, and #3762 in a horizontal line). Absent when no glyph
+     * of the line has a distance.
+     */
+    drops?: number[];
 }
 /** All measurements are in pixels at a font size of EM. */
 export interface Shaped { lines: ShapedLine[]; width: number; height: number; lineHeight: number; /** A glyph file of the text is on its way: the text is not drawn yet. */ wait?: boolean; /** The names of the images inside the text, by placeholder character from U+E100. */ images?: string[];
@@ -73,11 +83,17 @@ export interface Shaper {
     vertical?(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number): Shaped | null }
 
 const COMPLEX = /[֐-ࣿऀ-႟ក-៿יִ-﷿ﹰ-﻿]/;
-const IDEOGRAPH = /[⺀-鿿가-힯豈-﫿＀-￯]/;
+// The characters that take 1 em: ideographs, kana, Hangul, fullwidth forms and the vertical forms of CJK punctuation (U+FE10
+// to U+FE1F, U+FE30 to U+FE4F), which vertical text puts in place of the horizontal ones (#3463).
+const IDEOGRAPH = /[\uFE10-\uFE1F\uFE30-\uFE4F⺀-鿿가-힯豈-﫿＀-￯]/;
 const segmenter = typeof Intl !== 'undefined' && (Intl as any).Segmenter ? new (Intl as any).Segmenter(undefined, {granularity: 'grapheme'}) : null;
 
+// A character that can join the one before or after it in a grapheme: CR (with LF), marks (Extend, SpacingMark), format
+// characters (ZWJ, ZWNJ, Prepend), the Thai and Lao SARA AM, halfwidth voiced marks, Hangul jamo, and every character
+// outside the BMP (emoji, modifiers, regional indicators). A string without one splits into code points.
+const JOINS = /[\r\p{M}\p{Cf}\p{Cs}\p{Cn}\u0D4E\u0E33\u0EB3\uFF9E\uFF9F\u1100-\u11FF\uA960-\uA97F\uD7B0-\uD7FF\u{10000}-\u{10FFFF}]/u;
 export function graphemes(s: string): string[] {
-    return segmenter ? Array.from(segmenter.segment(s), (x: any) => x.segment) : Array.from(s);
+    return segmenter && JOINS.test(s) ? Array.from(segmenter.segment(s), (x: any) => x.segment) : Array.from(s);
 }
 
 // Vertical writing (`text-writing-mode`), as in MapLibre GL JS. UPRIGHT has the characters that stand upright in a
@@ -117,6 +133,53 @@ function splitWords(para: string): string[] {
     return words.filter(w => w.length);
 }
 
+/** A letter of a script that is written from left to right. */
+const LTR_LETTER = /[^\P{L}֐-ࣿיִ-﷿ﹰ-﻿]/u;
+/**
+ * The paragraph without the text of its isolates (U+2066 to U+2068, up to the matching U+2069 or the end), which the
+ * direction of a paragraph does not read in the bidirectional algorithm (rule P2), as in MapLibre GL JS (#3466).
+ */
+function outsideIsolates(para: string): string {
+    for (let s = ''; s !== para;) [s, para] = [para, para.replace(/[⁦-⁨][^⁦-⁩]*⁩/g, '')];
+    return para.replace(/[⁦-⁨][^]*/, '');
+}
+/**
+ * A line of rich text that the browser shapes, as parts in the order of the screen. Each run of one style is one part
+ * after its style character, so that it keeps its own "font-scale" and "text-font", as in MapLibre GL JS (#3466); a run
+ * that the browser does not need to shape is one part for each grapheme. The runs are ordered by the levels of the
+ * bidirectional algorithm, with a run as the unit: a run with a right-to-left letter (and no letter of the other
+ * direction, in a left-to-right paragraph) has level 1, a run with other letters level 0, or 2 in a right-to-left
+ * paragraph, and a run without letters takes the direction of the runs about it when both have one, else that of the
+ * paragraph. A run of level 1 is drawn from right to left (RLM, see `glyph`) in a right-to-left paragraph, or when it has
+ * a character of another direction.
+ */
+function styleRuns(text: string, rtl: boolean): string[] {
+    const runs: {mark: string; text: string}[] = [];
+    let mark = '';
+    for (const g of graphemes(text)) {
+        if (g.length === 1 && g >= '' && g <= '') { mark = g; continue; }
+        const last = runs[runs.length - 1];
+        if (last?.mark === mark) last.text += g; else runs.push({mark, text: g});
+        mark = '';
+    }
+    // (1: right-to-left, 0: left-to-right, -1: no letter.)
+    const dir = runs.map(r => RTL.test(r.text) && (rtl || !LTR_LETTER.test(r.text)) ? 1 : LTR_LETTER.test(r.text) ? 0 : -1);
+    const strong = (i: number, step: number) => { while (dir[i] === -1) i += step; return dir[i] ?? +rtl; };
+    const levels = dir.map((d, i) => (d < 0 ? strong(i - 1, -1) === strong(i + 1, 1) ? strong(i - 1, -1) : +rtl : d) || (rtl ? 2 : 0));
+    // Each sequence of runs at a level or above it is reversed, from the highest level down to 1 (rule L2).
+    const order = runs.map((_, i) => i);
+    for (let lv = Math.max(...levels); lv > 0; lv--) for (let i = 0; i < order.length; i++) {
+        if (levels[order[i]] < lv) continue;
+        let j = i;
+        while (j < order.length && levels[order[j]] >= lv) j++;
+        order.splice(i, j - i, ...order.slice(i, j).reverse()); i = j;
+    }
+    return order.flatMap(i => {
+        const {mark, text: t} = runs[i], m = mark ? [mark] : [];
+        return levels[i] === 1 ? [...m, (rtl || MIXED.test(t) ? RLM : '') + t] : COMPLEX.test(t) ? [...m, t] : graphemes(t).flatMap(g => [...m, g]);
+    });
+}
+
 /**
  * Breaks text into lines the way MapLibre does: not by filling each line, but by choosing the breaks that leave the
  * lines closest to one even width (so a label is a balanced block rather than a long line and a stub). A short last
@@ -142,8 +205,8 @@ function wrap(text: string, maxWidth: number, measure: (s: string) => number, rt
     for (let pi = 0; pi < paras.length; pi++) {
         const para = paras[pi];
         const words = splitWords(para);
-        // A paragraph has the direction of its first letter, as in the bidirectional algorithm of MapLibre GL JS (#1795).
-        const dirs = (bidi ? para.split(PS) : [para]).map(p => RTL.test(p.match(/\p{L}/u)?.[0] ?? ''));
+        // A paragraph has the direction of its first letter outside its isolates, as in the bidirectional algorithm of MapLibre GL JS (#1795).
+        const dirs = (bidi ? para.split(PS) : [para]).map(p => RTL.test(outsideIsolates(p).match(/\p{L}/u)?.[0] ?? ''));
         // (The number of lines comes from the full width, spaces included; the break positions from widths without them.)
         const widths = words.map(w => measure(w.trim()));
         if (!words.length) { lines.push(''); rtl.push(dirs[0]); continue; }
@@ -360,7 +423,7 @@ abstract class BaseShaper implements Shaper {
             if (st) { style = st; continue; }
             if (p.charCodeAt(0) >= STYLE_CHAR && p.charCodeAt(0) < 0xF000 && p.length === 1) continue; // a style that is not known
             const g = glyph(p, style?.font);
-            glyphs.push(style ? {...g, advance: g.advance * style.scale, imageHeight: g.imageHeight, scale: style.scale, color: style.color, align: style.align} : g);
+            glyphs.push(style ? {...g, advance: g.advance * style.scale, imageHeight: g.imageHeight, scale: style.scale, color: style.color, font: style.font, align: style.align} : g);
             chars.push(p);
             style = undefined;
         }
@@ -378,23 +441,87 @@ abstract class BaseShaper implements Shaper {
     reset() { this.cache.clear(); this.generation++; }
 }
 
+/**
+ * The advances of the characters from " " to "~" at 24 px (EM), each as its char code minus 60: the widths of Open Sans
+ * at weight 400 (the font of most styles), as Chromium measures them (#3339).
+ */
+const ADVANCES = 'BBFLJPMACCIJBDBEJJJJJJJJJJBBJJJFRKLKMIHMNCBKIRNOJOKIINJRJIJDEDJGCIKHKIDIKBBIBRKJKKFGEKHOIHGEIEJ';
+/**
+ * The same for the family `system-ui` at weight 400: 99.5% of the mean of San Francisco (macOS), Segoe UI (Windows) and
+ * Roboto, as Chromium measures them at 24 px. Weight 500 and 600 take these widths times 1.03, and weight 700 and more
+ * times 1.05. The map measures every label at 24 px (`GlyphAtlas`), and San Francisco is wider in em at a smaller size
+ * (about 5% at 16 px and 9% at 12 px), so the table is of 24 px. On 20 place and street names, a label is on average
+ * within 2% of each of the three fonts at 24 px at each weight, and at worst within 5% (#3687).
+ */
+const SYSTEM_ADVANCES = 'BCEJJOMADDFKAEBEJHIJJIJIJJBAJKJGRKJLLIIMMBGKHQMMJMKJJLKRKJJCECJGEHJHJIDJIBBHBPIJJJDGDIHNGHGDBDL';
+
+/**
+ * The Arabic letters that have a width by form (`arabicAdvance`) and, for each, four characters: the width in 0.025 em, plus 35, of its
+ * isolated, final, initial and medial form. They are the widths of Noto Sans Arabic at 400 as Chromium shapes them, fitted on 4000 random
+ * words (a mean error of 0.01 em per word; #3475). Semibold has the same widths.
+ */
+const ARABIC = 'دغۓنعگؤتأسآھژلظیچوىکذبمفضشكرقجإخپئطثزهةہےحۀاصي';
+const ARABIC_FORMS = '6/557/@8I055>7717/@8EA<75-55JE82,&55RLKE,&55=2C71)55>77/B;G?A782=6D=5-55A771E@<76/55JE7160A:IE>7VOPIRLKEF><71)55A:>7<4D=-&55<4D<JE82A771B;G?IE821)553-C73.553-75I055<4D=3-55-&55VPPIA782';
+/** The letters of Arabic that join only the letter before them (and the ones that do not join the next), as `ARABIC` has them. */
+const ARABIC_RIGHT = /[آأؤإاةدذرزژوۀےۓ]/;
+/**
+ * The advance (in em) of the Arabic letter at `i` in `chars`, from the form that its neighbors give it, or undefined for a character that
+ * `ARABIC` does not have. Vowel marks and style characters do not count as neighbors.
+ */
+function arabicAdvance(chars: string[], i: number): number | undefined {
+    const k = ARABIC.indexOf(chars[i]);
+    if (k < 0) return undefined;
+    let p = i, q = i;
+    while (--p >= 0 && /[\u064b-\u065f\u0670\uE800-\uEFFF]/.test(chars[p]));
+    while (++q < chars.length && /[\u064b-\u065f\u0670\uE800-\uEFFF]/.test(chars[q]));
+    const joinsPrev = p >= 0 && ARABIC.includes(chars[p]) && !ARABIC_RIGHT.test(chars[p]),
+        joinsNext = !ARABIC_RIGHT.test(chars[i]) && q < chars.length && ARABIC.includes(chars[q]);
+    return (ARABIC_FORMS.charCodeAt(k * 4 + (joinsPrev ? 1 : 0) + (joinsNext ? 2 : 0)) - 35) / 40;
+}
+
 /** Server-side shaper: no font access, so widths are estimated. Good enough for collision; the browser draws the actual text. */
 export class EstimateShaper extends BaseShaper {
-    protected line(text: string, font: string, spacing: number): ShapedLine {
-        let w = 0, n = 0;
-        const bold = /[6-9]00/.test(font) ? 1.06 : 1, chars: string[] = [], advances: number[] = [], glyphs: Glyph[] = [];
-        let scale = 1, largest = 0;
-        for (const ch of text) {
+    /** The advance (at EM) of a character in the glyph file of its font, when the server has that file (#3689). */
+    exact(_ch: string, _font: string): number | undefined { return undefined; }
+    /** How far (at EM) the map draws a CJK character of a glyph file below the place of a CJK font of the browser (#3674, #3762). */
+    drop(_ch: string, _font: string) { return 0; }
+    protected line(text: string, font: string, spacing: number, rtl?: boolean): ShapedLine {
+        // The map draws a line that the browser must shape with the canvas, not with the glyph files (see `GlyphAtlas`).
+        // Such a line asks for no glyph file, unless it is one character, which the map takes from its file (`fromFile`; #3695).
+        const simple = !COMPLEX.test(text), files = simple || [...text.replace(STYLE_CHARS, '')].length < 2;
+        let w = 0, n = 0, exact = simple;
+        // Each glyph of Open Sans is about 1 px (at 24 px) wider in bold than in regular. Semibold keeps the widths of regular:
+        // the glyph files of "Open Sans Semibold" that the render tests of MapLibre GL JS use have them, and the map draws
+        // with those files (#3339). The family `system-ui` has a table of its own, which a heavier weight scales (#3687).
+        const heavy = /[7-9]00/.test(font), system = /\|system-ui(\||$)/i.test(font), table = system ? SYSTEM_ADVANCES : ADVANCES;
+        const k = !system ? 1 : heavy ? 1.05 : /[56]00/.test(font) ? 1.03 : 1;
+        const bold = heavy && !system ? EM / 24 : 0, chars: string[] = [], advances: number[] = [], glyphs: Glyph[] = [];
+        let scale = 1, largest = 0, own: TextStyle | undefined, drops: number[] | undefined;
+        // In a column of a paragraph that starts with a right-to-left letter, the runs go in the order that the map gives them (`runs`; #3465).
+        const source = [...(this.upright && this.rtl ? columnsCode!.runs(text, true).join('') : text)];
+        for (let i = 0; i < source.length; i++) {
+            const ch = source[i];
             const style = this.styleOf(ch);
-            if (style) { scale = style.scale; continue; }
+            if (style) { scale = style.scale; own = style; continue; }
             n++;
-            const a = scale * (this.imageGlyph(ch)?.advance ?? (IDEOGRAPH.test(ch) ? EM : /[iljtfr.,:;'|! ]/.test(ch) ? EM * 0.3 : /[mwMW@]/.test(ch) ? EM * 0.85 : /[A-Z0-9]/.test(ch) ? EM * 0.66 : EM * 0.54));
+            // An accented letter takes the advance of its base letter. A combining accent of Latin (U+0300 to U+036F), a vowel mark of Arabic
+            // (U+064B to U+065F, U+0670) and a bidi control (U+200B to U+200F, U+202A to U+202E, U+2066 to U+2069) take none; a mark of another
+            // script, such as a vowel sign of Devanagari, keeps its width (font-faces/complex-scripts). An Arabic letter that joins only the
+            // letter before it (alef, dal, reh, waw and their forms, teh marbuta) or none (hamza) takes 0.3 em, about its width in Noto Sans
+            // Arabic (#3463). An Arabic letter that `ARABIC` has takes the width of its form, which its neighbors decide (#3475). Any other
+            // character takes 0.54 em.
+            const c = ch.normalize('NFD').charCodeAt(0) - 32, image = this.imageGlyph(ch), file = image || !files ? undefined : this.exact(ch, own?.font ?? font), known = simple && file != null;
+            exact &&= known;
+            const drop = known && this.drop(ch, own?.font ?? font);
+            if (drop) (drops ??= Array(chars.length).fill(0))[chars.length] = drop;
+            const a = scale * (image?.advance ?? (known ? file! : IDEOGRAPH.test(ch) ? EM : /^[\u0300-\u036f\u064b-\u065f\u0670\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(ch) ? 0 : c >= 0 && c < 95 ? (table.charCodeAt(c) - 60) * EM / 24 * k : EM * (arabicAdvance(source, i) ?? (/[\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2-\u06d5]/.test(ch) ? 0.3 : 0.54))));
+            const wide = a && !image && !known ? a + scale * bold : a;
             // A column of vertical text reads the scale of each glyph (`vertical`).
-            glyphs.push(this.imageGlyph(ch) ?? {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: a, scale});
-            largest = Math.max(largest, scale); scale = 1;
-            w += a; chars.push(ch); advances.push(a * bold);
+            glyphs.push(image ?? {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: a, scale, color: own?.color, font: own?.font, file: known});
+            largest = Math.max(largest, scale); scale = 1; own = undefined;
+            w += wide; chars.push(ch); advances.push(wide);
         }
-        return {text, width: w * bold + spacing * Math.max(0, n - 1), chars, advances, glyphs: this.styles.length ? glyphs : undefined, scale: this.styles.length ? largest || 1 : undefined};
+        return {text, width: w + spacing * Math.max(0, n - 1), chars, advances, glyphs: this.styles.length ? glyphs : undefined, scale: this.styles.length ? largest || 1 : undefined, rtl, exact, ...drops && {drops: chars.map((_, i) => drops![i] ?? 0)}};
     }
 }
 
@@ -466,11 +593,11 @@ export class GlyphAtlas extends BaseShaper {
     }
 
     protected line(text: string, font: string, spacing: number, rtl = false): ShapedLine {
-        // One atlas entry per grapheme, or per whole line when the browser must shape it.
-        // (Text that the browser shapes as a whole line has one style. A line of a right-to-left paragraph that has a
-        // character of another direction starts with RLM, which the canvas draws from right to left; see `glyph`.)
+        // One atlas entry per grapheme, or per whole line when the browser must shape it, or per run of one style when
+        // that line has styles (`styleRuns`). (A line of a right-to-left paragraph that has a character of another
+        // direction starts with RLM, which the canvas draws from right to left; see `glyph`.)
         const whole = text.replace(STYLE_CHARS, ''), mixed = rtl && MIXED.test(whole);
-        const parts = !COMPLEX.test(text) ? graphemes(text) : this.upright ? columnsCode!.runs(text, this.rtl) : [mixed ? RLM + whole : whole];
+        const parts = !COMPLEX.test(text) ? graphemes(text) : this.upright ? columnsCode!.runs(text, this.rtl) : text !== whole ? styleRuns(text, rtl) : [mixed ? RLM + whole : whole];
         const {glyphs, chars} = this.styled(parts, (p, own) => this.imageGlyph(p) ?? this.glyph(p, own ?? font));
         let width = spacing * Math.max(0, glyphs.length - 1);
         for (const g of glyphs) width += g.advance;
@@ -677,8 +804,11 @@ export class GlyphAtlas extends BaseShaper {
     }
 }
 
-/** Reads a glyph file: for each glyph a record of its fields by number (1 id, 3 width, 4 height, 5 left, 6 top, 7 advance) and its bitmap. */
-export function readGlyphs(bytes: Uint8Array) {
+/**
+ * Reads a glyph file: for each glyph a record of its fields by number (1 id, 3 width, 4 height, 5 left, 6 top, 7 advance) and its bitmap.
+ * With `whole`, a file that is empty, does not start with a font stack or ends inside a message throws (the server render, #3689).
+ */
+export function readGlyphs(bytes: Uint8Array, whole?: boolean) {
     const out = new Map<number, {bitmap?: Uint8Array; [field: number]: number}>(), file = new Pbf(bytes);
     while (file.pos < file.end) {
         const tag = file.varint();
@@ -697,5 +827,6 @@ export function readGlyphs(bytes: Uint8Array) {
             out.set(glyph[1], glyph);
         }
     }
+    if (whole && (bytes[0] !== 10 || file.pos > file.end)) throw Error('the file is empty, cut short or no glyph file');
     return out;
 }

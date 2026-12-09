@@ -1,6 +1,6 @@
 {
   "name": "@map-jr/map-jr-gl",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "A small vector map renderer for the web with worker rendering, server rendering and canvas markers; reads MapLibre styles.",
   "scripts": {
     "test": "pnpm test:unit && pnpm test:expressions && pnpm test:api && pnpm test:spec && pnpm test:size && pnpm test:examples && pnpm test:consistency",
@@ -15,6 +15,7 @@
     "status": "node scripts/status.mjs",
     "test:cloudflare": "node test/cloudflare/run.mjs",
     "test:unit": "node --experimental-transform-types --no-warnings --test test/unit/*.test.ts",
+    "test:jsc": "node test/unit/jsc/run.mjs",
     "test:expressions": "node test/conformance/expressions.mjs --min=424 --min-dev=158",
     "test:api": "node test/conformance/api.mjs --min=122",
     "test:spec": "node test/conformance/spec.mjs --min=237",
@@ -25,7 +26,8 @@
     "test:react": "node test/react.mjs",
     "test:nuxt": "node test/nuxt.mjs",
     "test:element": "node test/element.mjs",
-    "test:render": "node test/conformance/render.mjs"
+    "test:render": "node test/conformance/render.mjs",
+    "test:render-server": "node test/conformance/render-server.mjs"
   },
   "keywords": [
     "map",
@@ -62,9 +64,11 @@
     "earcut": "^3.2.4",
     "esbuild": "^0.28.2",
     "magic-string": "^1.4.5",
-    "maplibre-gl": "^6.20.0",
+    "maplibre-gl": "^6.21.0",
     "miniflare": "^4.20260730.0",
+    "pixelmatch": "^8.0.0",
     "playwright": "1.65.1",
+    "pngjs": "^7.0.0",
     "publint": "^0.3.25",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -77,12 +81,20 @@
   },
   "peerDependencies": {
     "@nuxt/kit": "^3.0.0 || ^4.0.0",
+    "@takumi-rs/core": "^2.20.0",
+    "@takumi-rs/wasm": "^2.20.0",
     "react": "^18.0.0 || ^19.0.0",
     "react-dom": "^18.0.0 || ^19.0.0",
     "vue": "^3.5.0"
   },
   "peerDependenciesMeta": {
     "@nuxt/kit": {
+      "optional": true
+    },
+    "@takumi-rs/core": {
+      "optional": true
+    },
+    "@takumi-rs/wasm": {
       "optional": true
     },
     "react": {
@@ -100,11 +112,15 @@
     "node": ">=22"
   },
   "pnpm": {
+    "overrides": {
+      "@maplibre/maplibre-gl-style-spec": "27.1.0"
+    },
     "onlyBuiltDependencies": [
       "esbuild"
     ],
     "patchedDependencies": {
-      "@maplibre/mlt": "patches/@maplibre__mlt.patch"
+      "@maplibre/mlt": "patches/@maplibre__mlt.patch",
+      "earcut": "patches/earcut.patch"
     }
   },
   "packageManager": "pnpm@10.28.0",
@@ -150,6 +166,12 @@
       "development": "./dist/nuxt.dev.js",
       "import": "./dist/nuxt.js",
       "default": "./dist/nuxt.js"
+    },
+    "./nuxt-image": {
+      "types": "./dist/types/nuxt-image.d.ts",
+      "development": "./dist/nuxt-image.dev.js",
+      "import": "./dist/nuxt-image.js",
+      "default": "./dist/nuxt-image.js"
     },
     "./vue": {
       "types": "./dist/types/vue.d.ts",
@@ -203,6 +225,9 @@
       ],
       "nuxt": [
         "dist/types/nuxt.d.ts"
+      ],
+      "nuxt-image": [
+        "dist/types/nuxt-image.d.ts"
       ],
       "vue": [
         "dist/types/vue.d.ts"

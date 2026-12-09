@@ -1,7 +1,8 @@
 # The checks that a change must pass before it is merged. Runs for each pull request, for each group of the merge
 # queue of main (#2579), and for each push to main. A merge group runs every job. A push to main runs "checks" and "nuxt" and skips the browser and render jobs
 # (#3213): the squash merge from the queue puts on main the tree that its merge group tested with every job, so a
-# push would repeat the browser and render jobs on the same tree. A pull request runs "checks" and, when needed, "render".
+# push would repeat the browser and render jobs on the same tree. A pull request runs "checks" and "nuxt" (#3558);
+# the merge queue is the evidence for the browser jobs and "render".
 # (The workflow "Browsers" measures and tests in three browsers on three systems after a merge; it does not gate.)
 name: CI
 on:
@@ -17,10 +18,9 @@ concurrency:
 jobs:
   # Which of the slow jobs the event needs. A group of the merge queue runs all of them. A push to main runs none of
   # them (#3213), because the group that produced the commit tested the same tree with every job.
-  # A pull request never runs the four browser-* jobs (#2902): they run in the merge queue, so "browser"
-  # passes on a pull request because they are skipped. A pull request that changes nothing that the built files or the
-  # render tests read also skips "render". A skipped job counts as passed for a required check, so these jobs can
-  # stay required.
+  # A pull request never runs the four browser-* jobs (#2902) or "render" (#3558): they run in the merge queue, so
+  # "browser" and "render" pass on a pull request because they are skipped by their "if:" (the jobs exist, and a skipped
+  # job counts as passed for a required check, so they stay required and a pull request can enter the queue).
   changes:
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
@@ -43,17 +43,8 @@ jobs:
           # scripts/ci-paths.mjs; "checks" runs its --check, which fails when a browser job reads a skipped file).
           # (This value is only reported: the browser jobs of a pull request are skipped, #2902.)
           browser=$(node scripts/ci-paths.mjs <<< "$files" | sed 's/^browser=//')
-          render=false
-          while read -r f; do
-            [ -z "$f" ] && continue
-            echo "$f"
-            # What the built files and the render tests are made from.
-            case "$f" in
-              src/*|build.mjs|package.json|pnpm-lock.yaml|tsconfig*.json|scripts/private-names.mjs|scripts/src-files.mjs|scripts/minify-shaders.mjs|scripts/gl-constants.mjs|test/conformance/render*|.github/workflows/ci.yml) render=true ;;
-            esac
-          done <<< "$files"
-          echo "browser=false" >> "$GITHUB_OUTPUT"; echo "render=$render" >> "$GITHUB_OUTPUT"
-          echo "browser: false (they run in the merge queue; the files would have needed them: $browser), render: $render" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "browser=false" >> "$GITHUB_OUTPUT"; echo "render=false" >> "$GITHUB_OUTPUT"
+          echo "browser: false, render: false (they run in the merge queue, #3558; the files would have needed the browser jobs: $browser)" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Types, build, unit tests, conformance floors, size budgets, examples, and the agreement of code and documents.
   checks:
@@ -98,7 +89,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.browser == 'true'
     name: browser-${{ matrix.part }}
-    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    # BROWSER_RUNNER moves only the longest part, interact-main, to another runner, so that it does not hold one of the
+    # places of the account on GitHub for 21 minutes (see "The runners of the workflows" in docs/development.md).
+    runs-on: ${{ (matrix.part == 'interact-main' && vars.BROWSER_RUNNER) || vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
@@ -238,11 +231,33 @@ jobs:
         with:
           path: .cache/mvt-fixtures-*
           key: mvt-fixtures-${{ hashFiles('test/conformance/mvt-fixtures.mjs') }}
+      # The slices of the fonts for Arabic and CJK of the server-vs-map suite (#3315): a download of 1.9 MB that changes only
+      # with the list in the module.
+      - uses: actions/cache@v6
+        with:
+          path: .cache/render-server-fonts/woff
+          key: render-server-fonts-${{ hashFiles('test/conformance/script-fonts.mjs') }}
       - run: node build.mjs
       # (`shell: bash` sets pipefail, so a failing run fails the step and not only `tee`; #1481.)
       - run: pnpm test:render | tee render.txt
         shell: bash
       - run: (head -2 render.txt; grep -E '^(WORSE|BETTER|FAIL):' render.txt || true) >> "$GITHUB_STEP_SUMMARY"
+        if: always()
+      # The actual, expected and diff images of each WORSE test (#3063); the folder exists only when a test is WORSE.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: render-worse
+          path: .cache/render-worse
+          if-no-files-found: ignore
+          retention-days: 3
+      # The server render against the map, fixture by fixture (#3301): about 3.5 minutes for 982 fixtures. It runs also when
+      # the render tests fail, and `--list` puts the score of each fixture in the log, from which render-server.json can
+      # be taken.
+      - run: pnpm test:render-server --list | tee render-server.txt
+        if: success() || failure()
+        shell: bash
+      - run: (head -1 render-server.txt; grep -E '^(WORSE|BETTER|FAIL|ERROR):' render-server.txt || true) >> "$GITHUB_STEP_SUMMARY"
         if: always()
 
   # A Nuxt application with the module `@map-jr/map-jr-gl/nuxt` (#700): test/nuxt.mjs installs the packed package and

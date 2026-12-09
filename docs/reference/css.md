@@ -8,6 +8,9 @@ The rules of the library that style a button, a link or an icon inside a control
 
 All other rules of the library (the container of the map, the control groups, the attribution, the scale, the icons and the dark and glass looks) have no specificity, so a rule of the page with one class wins. Prefer the custom properties.
 
+The style sheet of a first view from the server (`@map-jr/map-jr-gl/server`) has the same rules with the specificity
+of one more element (`div`). A rule of the page with one class still overrides them.
+
 ```css
 #map {
   height: 400px;

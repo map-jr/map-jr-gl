@@ -1,4 +1,4 @@
-// #2650: the inertia after a pinch agrees with HandlerInertia._onMoveEnd of MapLibre GL JS 6.17 on the same recorded
+// #2650, #3650: the inertia after a pinch agrees with HandlerInertia._onMoveEnd of MapLibre GL JS 6.21 on the same recorded
 // samples: the zoom and the bearing go on in one ease around the center of the fingers, which leaves out the pan, and
 // the ease lasts as long as the longest axis would, the pan included.
 import test from 'node:test';
@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import {pinchInertia} from '../../src/geo/geo.ts';
 
 type Entry = {t: number; z: number; b: number; x: number; y: number};
-// MapLibre GL JS: calculateEasing with linearity 0.3 for each axis; the duration of the ease is the longest (extendDuration).
+// MapLibre GL JS: calculateEasing with linearity 0.3 for the pan and the zoom, calculateFriction for the bearing (half-life
+// 140 ms, 60 to 1200 degrees per second); the duration of the ease is the longest (extendDuration).
 function maplibre(entries: Entry[], now: number) {
     let i = Math.max(0, entries.length - 2);
     while (i > 0 && entries[i - 1].t >= now - 60) i--;
@@ -15,7 +16,13 @@ function maplibre(entries: Entry[], now: number) {
         const speed = Math.min(max, Math.max(-max, amount * 0.3 / (ms / 1000))), s = Math.abs(speed) / (deceleration * 0.3);
         return {duration: s * 1000, amount: speed * s / 2};
     };
-    const pan = ease(Math.hypot(sum('x'), sum('y')), 1400, 2500), z = ease(sum('z'), 1400, 20), b = ease(sum('b'), 360, 1000);
+    const friction = (amount: number) => {
+        const speed = Math.min(1200, Math.max(-1200, amount / (ms / 1000)));
+        if (Math.abs(speed) < 60) return {duration: 0, amount: 0};
+        const duration = 140 * Math.log2(Math.abs(speed));
+        return {duration, amount: speed * 0.14 / Math.LN2 * (1 - Math.pow(2, -duration / 140))};
+    };
+    const pan = ease(Math.hypot(sum('x'), sum('y')), 1400, 2500), z = ease(sum('z'), 1400, 20), b = friction(sum('b'));
     return {zoom: z.amount, bearing: Math.min(179, Math.max(-179, b.amount)), duration: Math.max(pan.duration, z.amount ? z.duration : 0, b.amount ? b.duration : 0)};
 }
 

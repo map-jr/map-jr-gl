@@ -172,9 +172,8 @@ A ref on `MapJr` receives the map, a [`MapInstance`](map.md#mapinstance) of the 
 and `moveTo`. It is not the `Map` of `@map-jr/map-jr-gl/maplibre-compat`: to animate the camera, call
 `moveTo({...view, duration: 500})` in place of `flyTo`.
 
-The component creates the map in an effect and sets the ref in the render after that. The ref is therefore `null`
-during the first render, and also in the effects of the parent that run when it mounts. Read it in an event handler
-or in `onLoad`, or call [`useMap`](#usemap) in a child component.
+The ref is `null` during the first render and in the effects of the parent that run when it mounts. Read it in an
+event handler or in `onLoad`, or call [`useMap`](#usemap) in a child component.
 
 ```jsx
 import {useRef} from 'react';
@@ -240,6 +239,13 @@ export default async function Page() {
 ```
 
 See [Show the first view before the script runs](../guide/server-rendering.md#show-the-first-view-before-the-script-runs) for the size of the render and how the page shows it.
+
+To render the first view flat while the map keeps its 3D terrain, pass `terrain: null` in the second argument:
+`firstViewOptions({style, initialView, terrain}, {terrain: null})`. Without it, the first view takes the `terrain` of the
+description.
+
+Pass the same `colorScheme` and [`darkModeSelector`](description.md#darkmodeselector) to `firstViewOptions` and to
+`MapJr`. On a page that is dark by a class, the first view and the map then show the same scheme.
 
 ## `MapOverlay`
 
@@ -407,10 +413,8 @@ The component renders again when the result of `select` changes. `select` can re
 (`state.hover`, `state.view`), a number or a string, or a new plain object or array that combines several parts, such
 as `state => ({zoom: state.view.zoom, pitch: state.view.pitch})`.
 
-The hook compares a new result with the last one one
-level deep: when both are plain objects or arrays with the same keys and identical members (`Object.is`), it returns
-the last result and the component does not render. A deeper object that `select` makes again at each call, such as
-`{view: {zoom}}`, is not equal to the last one, so the component renders at each change of the state.
+The hook compares a new result with the last one one level deep, with `Object.is` for each member. A nested object
+that `select` creates at each call, such as `{view: {zoom}}`, renders the component at each change of the state.
 
 ```jsx
 import {MapJr, useMap, useMapState} from '@map-jr/map-jr-gl/react';

@@ -513,12 +513,68 @@ export default async function popupsMarkers({page, mode}) {
         };
         let r = await compass(undefined, false);
         check('[main] compat: without visualizePitch, dragging the compass only rotates, the needle shows no pitch, and a click resets only the bearing', Math.abs(r.dragged.bearing) > 1 && Math.abs(r.dragged.pitch - 20) < 0.01 && !r.dragged.panned && r.dragged.needle.startsWith('rotateX(0deg)') && Math.abs(r.clicked.bearing) < 0.01 && Math.abs(r.clicked.pitch - 20) < 0.01, JSON.stringify(r));
+        const r1 = r;
         r = await compass(true, false);
+        const r0 = r;
         check('[main] compat: with visualizePitch, dragging the compass rotates and pitches the map, and a click resets both', Math.abs(r.dragged.bearing) > 1 && r.dragged.pitch > 21 && !r.dragged.panned && Math.abs(r.clicked.bearing) < 0.01 && r.clicked.pitch < 0.01, JSON.stringify(r));
         if (browserName === 'chromium') {
             r = await compass(true, true);
             check('[main] compat: a touch drag on the compass rotates and pitches the map without panning it', Math.abs(r.dragged.bearing) > 1 && r.dragged.pitch > 21 && !r.dragged.panned, JSON.stringify(r));
         } else skip('[main] compat: a touch drag on the compass rotates and pitches the map without panning it', noCDP);
+        // #3639: with visualizePitch, the compass also scales by 1 / sqrt(cos(pitch)), as in MapLibre GL JS; without it, no scale.
+        const grown = +(/^scale\(([\d.]+)\)/.exec(r0.dragged.needle) ?? [])[1];
+        check('[main] compat: with visualizePitch, the compass scales by 1 / sqrt(cos(pitch)), and without it has no scale', Math.abs(grown - 1 / Math.cos(r0.dragged.pitch * Math.PI / 180) ** .5) < 1e-3 && grown > 1 && !r1.dragged.needle.includes('scale'), r0.dragged.needle + ' | ' + r1.dragged.needle);
+        // #3548: the compass turns by the bearing plus the roll unless visualizeRoll is false, as in MapLibre GL JS
+        // (navigation_control.ts: `rotate(${-bearing - roll}deg)`, and with visualizePitch the roll outside the tilt). The
+        // control of navigation() in the main API is the same class.
+        const rolled = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), lib = await import('/dist/map-jr-gl.js'), {navigation} = await import('/dist/controls.js');
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, out = {};
+            for (const [name, options] of [['default', {}], ['off', {visualizeRoll: false}], ['pitch', {visualizePitch: true}]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:300px;z-index:9'}));
+                const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 2, bearing: 20, pitch: 10, roll: 30, style});
+                m.addControl(new mod.NavigationControl(options), 'top-right');
+                await new Promise(r => m.once('load', r));
+                out[name] = el.querySelector('.maplibregl-ctrl-compass svg').style.transform;
+                m.setRoll(40); out[name + 'After'] = el.querySelector('.maplibregl-ctrl-compass svg').style.transform;
+                m.remove(); el.remove();
+            }
+            for (const [name, options] of [['main', {}], ['mainOff', {visualizeRoll: false}]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:300px;z-index:9'}));
+                const host = lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 2, bearing: 20, roll: 30}, controls: [navigation(options)], attribution: false});
+                await new Promise(r => host.state.subscribe(s => s.loaded, v => v && r()));
+                for (let i = 0; i < 50 && !el.querySelector('.maplibregl-ctrl-compass svg g'); i++) await new Promise(r => setTimeout(r, 100));
+                out[name] = el.querySelector('.maplibregl-ctrl-compass svg g')?.style.transform;
+                host.destroy(); el.remove();
+            }
+            return out;
+        });
+        check('[main] NavigationControl: the compass turns by the bearing plus the roll, visualizeRoll: false turns it by the bearing only, and with visualizePitch the roll turns it outside the tilt, in both entries (#3548)',
+            rolled.default === 'rotateX(0deg) rotate(-50deg)' && rolled.defaultAfter === 'rotateX(0deg) rotate(-60deg)' && rolled.off === 'rotateX(0deg) rotate(-20deg)' && rolled.offAfter === rolled.off
+            && rolled.pitch.replace(/^scale\(1\.0076\d*\) /, '') === 'rotate(-30deg) rotateX(10deg) rotate(-20deg)' && rolled.main === 'rotateX(0deg) rotate(-50deg)' && rolled.mainOff === 'rotateX(0deg) rotate(-20deg)', JSON.stringify(rolled));
+        // #3548: with visualizePitch, a click on the compass also resets the roll (resetNorthPitch of MapLibre GL JS);
+        // without it, the roll stays (resetNorth). Both libraries run the same click (MapLibre GL JS is served at /ml/).
+        const clicked = await page.evaluate(async () => {
+            const out = {};
+            for (const lib of ['ml', 'mjr']) for (const visualizePitch of [false, true]) {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:300px;z-index:9'}));
+                const m = new mod.Map({container: el, attributionControl: false, center: [0, 0], zoom: 2, bearing: 20, pitch: 10, roll: 30, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                m.addControl(new mod.NavigationControl({visualizePitch}), 'top-right');
+                await new Promise(r => m.once('load', r));
+                el.querySelector('.maplibregl-ctrl-compass').click();
+                await new Promise(r => setTimeout(r, 1500));
+                out[`${lib} ${visualizePitch ? 'pitch' : 'plain'}`] = {bearing: +m.getBearing().toFixed(3), pitch: +m.getPitch().toFixed(3), roll: +m.getRoll().toFixed(3),
+                    needle: el.querySelector(lib === 'ml' ? '.maplibregl-ctrl-compass .maplibregl-ctrl-icon' : '.maplibregl-ctrl-compass svg').style.transform};
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        const same = k => ['bearing', 'pitch', 'roll'].every(p => clicked[`ml ${k}`][p] === clicked[`mjr ${k}`][p]);
+        check('[main] compat: a click on the compass with visualizePitch resets the bearing, the pitch and the roll, and without it only the bearing, as in MapLibre GL JS (#3548)',
+            same('plain') && same('pitch') && clicked['mjr plain'].roll === 30 && clicked['mjr pitch'].roll === 0
+            && clicked['mjr plain'].needle === 'rotateX(0deg) rotate(-30deg)' && clicked['mjr pitch'].needle === 'scale(1) rotateX(0deg) rotate(0deg)', JSON.stringify(clicked));
     }
     // #557: a rotate drag (the right mouse button, or Ctrl with the left one) turns the map of the compat entry as it
     // turns MapLibre GL JS (served at /ml/): the same way and by the same angle, at five heights of the map. Two fingers

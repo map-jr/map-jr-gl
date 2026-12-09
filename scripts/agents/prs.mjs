@@ -2,13 +2,18 @@
 //   node scripts/agents/prs.mjs           one line for each open pull request and one for main, then exits
 //   node scripts/agents/prs.mjs --watch   the same lines once, and then one line each time the CI run of a head (or
 //                                          the CI run of a push to main) finishes; it runs until it is stopped
-// A head is green only when the latest run of the workflow `CI` for it has the jobs that gate a merge (`checks`,
-// `render` and the `browser-*` jobs, or their skip) and each of its jobs has passed or was skipped. The summary job
+// A head is green only when the latest run of the workflow `CI` for it has the jobs that a pull request runs (`checks`
+// and `nuxt`; the `browser-*` jobs and `render` run in the merge queue, #3558) and each of its jobs has passed or was skipped. The summary job
 // `browser` does not count (#1602), and other workflows (`Docs site`) never make a head green (#2052).
 // A line reads "#525 ci/519-browser-jobs 1a2b3c4d green", "... failed: browser-host-main", "... CI pending (3 of 6
 // jobs done)" or "... CI pending (no run yet)". In --watch, a head that still has no CI run after 5 minutes gets one
 // line "... CI missing": GitHub can skip the event of a pull request, and closing and opening the pull request again
 // starts CI.
+// A pull request that is green, has auto-merge on and has not been in the merge queue for 30 minutes since it turned
+// green (or since auto-merge or its last drop from the queue, whichever is later) gets a line "... green with
+// auto-merge on, out of the queue for 42 min: turn auto-merge off and on again": GitHub sometimes never adds such a
+// pull request to the queue (#3287 waited 7 hours on 2026-12-05), and turning auto-merge off and on adds it. The line
+// comes in both modes, and --watch prints it once for each head.
 // --repo owner/name selects another repository; --every <seconds> sets the interval of --watch (default 60).
 // It needs `gh` with access to the repository, and uses only its REST calls, so it also runs in a cloud session.
 import {execFileSync} from 'node:child_process';
@@ -28,8 +33,9 @@ const api = path => {
     }
 };
 const ok = new Set(['success', 'skipped', 'neutral']), summary = 'browser';
-// The jobs of CI that gate a merge (CLAUDE.md, "Branches, pull requests and merging"); `browser-` is a prefix.
-const gates = ['checks', 'browser-', 'render'];
+// The jobs that a pull request runs (#3558). The browser jobs and `render` run in the merge queue, where a pull
+// request that is green here is tested again with every job.
+const gates = ['checks', 'nuxt'];
 
 /**
  * The state of the CI run of a pull request head: pending, green or failed (with the names of the jobs). `api(path)`
@@ -50,11 +56,45 @@ export function headState(sha, api) {
     return {done: true, empty: false, text: bad.length ? `failed: ${bad.join(', ')}` : 'green'};
 }
 
+const queueEvents = new Set(['added_to_merge_queue', 'removed_from_merge_queue', 'auto_merge_enabled', 'auto_squash_enabled']);
+
+/**
+ * The minutes that a green pull request has waited outside the merge queue, or 0 when it is in the queue or has not
+ * waited 30 minutes. `events` are its timeline events of the queue and of auto-merge, oldest first ({event,
+ * created_at}); `greenAt` is when its CI run finished (an ISO time); `now` is in milliseconds. With `autoMerge` false
+ * (the queue turns auto-merge off when it removes a pull request, #3377) only a last event of
+ * `removed_from_merge_queue` counts: a pull request that never entered the queue is a draft or waits for the owner.
+ */
+export function outOfQueue(events, greenAt, now, autoMerge = true) {
+    const last = events.filter(e => queueEvents.has(e.event)).at(-1);
+    if (last?.event === 'added_to_merge_queue') return 0;
+    if (!autoMerge && last?.event !== 'removed_from_merge_queue') return 0;
+    const since = Math.max(Date.parse(greenAt), last ? Date.parse(last.created_at) : 0);
+    const minutes = Math.floor((now - since) / 60_000);
+    return minutes >= 30 ? minutes : 0;
+}
+
+function timeline(number) {
+    const all = [];
+    for (let page = 1; ; page++) {
+        const part = api(`issues/${number}/timeline?per_page=100&page=${page}`);
+        all.push(...part);
+        if (part.length < 100) return all;
+    }
+}
+
 function read() {
     const lines = new Map();
     for (const pr of api('pulls?state=open&per_page=100')) {
         const sha = pr.head.sha, head = `#${pr.number} ${pr.head.ref} ${sha.slice(0, 8)}`, s = headState(sha, api);
         lines.set(`#${pr.number} ${sha}`, {...s, head, line: `${head} ${s.text}`});
+        if (s.text === 'green' && !pr.draft) {
+            const [run] = api(`actions/workflows/ci.yml/runs?event=pull_request&head_sha=${sha}&per_page=1`).workflow_runs;
+            const minutes = outOfQueue(timeline(pr.number), run.updated_at, Date.now(), !!pr.auto_merge);
+            if (minutes) lines.set(`#${pr.number} ${sha} stuck`, {done: true, stuck: true, empty: false, head, line: pr.auto_merge
+                ? `${head} green with auto-merge on, out of the queue for ${minutes} min: turn auto-merge off and on again`
+                : `${head} green and removed from the queue ${minutes} min ago, auto-merge is off: turn auto-merge on again`});
+        }
     }
     const [run] = api('actions/workflows/ci.yml/runs?branch=main&event=push&per_page=1').workflow_runs;
     if (run) {
@@ -82,6 +122,7 @@ async function main() {
             for (const [key, s] of now) {
                 const before = seen.get(key);
                 if (!first.has(key)) first.set(key, Date.now());
+                if (s.stuck) { if (!before) console.log(`${stamp()} ${s.line}`); continue; }
                 if (s.done && !before?.done) console.log(`${stamp()} ${s.line}`);
                 else if (!before) console.log(`${stamp()} ${s.line} (new head)`);
                 if (s.empty && !warned.has(key) && Date.now() - first.get(key) > 5 * 60_000) {

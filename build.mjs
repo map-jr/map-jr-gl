@@ -164,12 +164,13 @@ const allInOne = {
 const partImport = /(?<=\(\) => )import\('((?:\.\.?\/)+(?:[\w-]+\/)*)([\w-]+)\.ts'\)/g;
 // The modules that only a part imports are in the file of that part, and not read from `MapJrWorker`: the part `dem`
 // is the contour lines and 3D terrain (src/engine/dem.ts, #1849), the part `query` has the queries of the tiles (src/tiles/query.ts, #2342),
-// the part `crs` has the projection of a CRS of `addProjection` (src/geo/crs.ts, #1729), and the part `reproject` has `flatOf` (src/geo/flat-of.ts, which the page also loads on its own).
+// the part `crs` has the projection of a CRS of `addProjection` (src/geo/crs.ts, #1729), the part `layers` has the lights of
+// a hillshade layer (src/style/hillshade-lights.ts, which the server renderer also imports, #3210), and the part `reproject` has `flatOf` (src/geo/flat-of.ts, which the page also loads on its own).
 // A package is in the file of the part that imports it: the decoder of MapLibre Tiles (`@maplibre/mlt`) is in the part `mlt` (#1436).
 // The small functions of src/tiles/requests.ts that a part uses (`withCode`, which the plugin `errorCodes` adds to each coded
 // `new Error`, and the functions of the messages) are copied into the part too: the worker file need not export them,
 // and the module has no state that two copies could split (#2596).
-const partOwn = /(^\.\.?|\/src)\/(?:(?:\.\.|[\w-]+)\/)*(contour|terrain|query|crs|requests|flat-of)\.ts$|^@maplibre\/mlt\b|[\\/]node_modules[\\/]/;
+const partOwn = /(^\.\.?|\/src)\/(?:(?:\.\.|[\w-]+)\/)*(contour|terrain|query|crs|requests|flat-of|hillshade-lights)\.ts$|^@maplibre\/mlt\b|[\\/]node_modules[\\/]/;
 const partsFile = 'src/' + srcPath('parts.ts');
 const workerParts = [...readFileSync(partsFile, 'utf8').matchAll(/^ {4}(\w+): \(\) => import\('((?:\.\.?\/)+(?:[\w-]+\/)*[\w-]+\.ts)'\),$/gm)]
     .map(m => ({name: m[1], entry: path.posix.join(path.posix.dirname(partsFile), m[2])}));
@@ -212,7 +213,7 @@ const splitParts = {
 const keepEnv = {
     name: 'keep-import-meta-env',
     enforce: 'pre',
-    transform: (code, id) => srcBase(id) === 'vue.ts' ? {code: code.replaceAll('import.meta.env', '__IMPORT_META__'), map: null} : null,
+    transform: (code, id) => ['vue.ts', 'nuxt-image.ts'].includes(srcBase(id)) ? {code: code.replaceAll('import.meta.env', '__IMPORT_META__'), map: null} : null,
     renderChunk: code => code.includes('__IMPORT_META__') ? {code: code.replaceAll('__IMPORT_META__', 'import.meta.env'), map: null} : null,
 };
 const noPreload = {
@@ -242,7 +243,8 @@ const hoistImports = {
     name: 'hoist-transitive-imports',
     generateBundle(_, bundle) {
         const all = (name, seen = new Set()) => {
-            for (const dep of bundle[name]?.imports ?? []) if (!seen.has(dep) && bundle[dep]) { seen.add(dep); all(dep, seen); }
+            // (Only an import that the code still has: no-preload-helper removes the import of the helper after Rolldown listed it.)
+            for (const dep of bundle[name]?.imports ?? []) if (!seen.has(dep) && bundle[dep] && bundle[name].code.includes('./' + dep)) { seen.add(dep); all(dep, seen); }
             return seen;
         };
         for (const chunk of Object.values(bundle)) {
@@ -302,14 +304,16 @@ for (const {name, entry} of workerParts) {
 // The default build. The page loads map-jr-gl.js, which is small; it finds map-jr-gl-worker.js beside itself, and the
 // engine for main-thread rendering is a separate chunk that is only fetched if that path is taken.
 const esm = (input, extra = {}) => ({
-    rollupOptions: {input, external: ['vue', 'react', 'react-dom', '@nuxt/kit', '@map-jr/map-jr-gl/server'], preserveEntrySignatures: 'strict', output: {format: 'es', entryFileNames: '[name].js', chunkFileNames: 'map-jr-gl-[name]-[hash].js',
+    rollupOptions: {input, external: ['vue', '@map-jr/map-jr-gl/vue', 'react', 'react-dom', '@nuxt/kit', '@map-jr/map-jr-gl/server', /^node:/, /^@takumi-rs\//, /^#/], preserveEntrySignatures: 'strict', output: {format: 'es', entryFileNames: '[name].js',
+        // (A chunk of the files of the module for Nuxt, such as the hash of <MapJrImage>, keeps the prefix `nuxt-`, which the ceiling of scripts/size-check.mjs covers.)
+        chunkFileNames: chunk => chunk.name.startsWith('nuxt-') ? '[name]-[hash].js' : 'map-jr-gl-[name]-[hash].js',
         // (The map and the styles of its controls are always loaded together: one file is smaller after gzip than two.)
         ...(extra.codeSplitting === false ? {} : {manualChunks: id => /^(map|controls|lnglat|markers|overlays)\.ts$/.test(srcBase(id)) ? 'map' : undefined}), ...extra}},
 });
 // Two entries in one build, so that they share their chunks: the main entry (the new API) and the entry that is a
 // replacement for MapLibre GL JS.
 // (The adapters for the frameworks are entries of the same build: they use the main entry's files. The framework itself is not in them.)
-const entries = {'map-jr-gl': 'src/index.ts', 'map-jr-gl-maplibre-compat': 'src/maplibre-compat.ts', vue: 'src/vue.ts', react: 'src/react.ts', svelte: 'src/svelte.ts', element: 'src/element.ts', nuxt: 'src/nuxt.ts', controls: 'src/control-specs.ts'};
+const entries = {'map-jr-gl': 'src/index.ts', 'map-jr-gl-maplibre-compat': 'src/maplibre-compat.ts', vue: 'src/vue.ts', react: 'src/react.ts', svelte: 'src/svelte.ts', element: 'src/element.ts', nuxt: 'src/nuxt.ts', 'nuxt-rasteriser-node': 'src/nuxt-rasteriser-node.ts', 'nuxt-rasteriser-wasm': 'src/nuxt-rasteriser-wasm.ts', 'nuxt-cache': 'src/nuxt-cache.ts', 'nuxt-image': 'src/nuxt-image.ts', 'nuxt-image-server': 'src/nuxt-image-server.ts', 'nuxt-image-route': 'src/nuxt-image-route.ts', controls: 'src/control-specs.ts'};
 // (The production files keep the code of each message and its link, and not its text: scripts/message-codes.mjs, #2148.)
 await run(esm(entries), undefined, [messageCodes, controlCss, noColorsOnPage]);
 // The development build of the same entries (`<name>.dev.js`, the `development` condition of package.json). It differs
@@ -346,7 +350,7 @@ for (const f of ['map-jr-gl-standalone', 'map-jr-gl-maplibre-compat-standalone']
 }
 // The server renderer (Node, Cloudflare Workers and other runtimes without a DOM). It draws without WebGL, so of the
 // part `dem` it takes the contour lines and not 3D terrain, which would bring the renderer of WebGL with it (#1849).
-// The parts `globe`, `subdivide`, `layers`, `query` and `debug` are for the WebGL engine and its tiles only, and the server renderer does not contain them (#2006, #2075, #2215, #2342, #3075).
+// The parts `globe`, `subdivide`, `layers`, `query` and `debug` are for the WebGL engine and its tiles only, and the server renderer does not contain them (#2006, #2075, #2215, #2342, #3075). The part `roofs` is for the roofs of the WebGL engine: the server renderer draws the footprint of a building, so its part loads as nothing, and the code is not in the file (#3814).
 const contourOnly = {
     name: 'server-dem',
     enforce: 'pre',
@@ -355,7 +359,7 @@ const contourOnly = {
         const edited = new MagicString(code);
         // (The import of src/tiles/contour.ts is written from the folder of src/engine/parts.ts, which can be another folder, #104.)
         const contour = path.posix.relative(path.posix.dirname(partsFile), 'src/' + srcPath('contour.ts')).replace(/^(?!\.)/, './');
-        for (const [part, file, to] of [['dem', 'dem.ts', `import('${contour}')`], ['globe', 'globe.ts'], ['reproject', 'reproject.ts'], ['subdivide', 'subdivide.ts'], ['layers', 'layers-more.ts'], ['query', 'engine-query.ts'], ['debug', 'debug-draw.ts']]) {
+        for (const [part, file, to] of [['dem', 'dem.ts', `import('${contour}')`], ['globe', 'globe.ts'], ['reproject', 'reproject.ts'], ['subdivide', 'subdivide.ts'], ['layers', 'layers-more.ts'], ['query', 'engine-query.ts'], ['debug', 'debug-draw.ts'], ['roofs', 'roof-shapes.ts', 'Promise.resolve()']]) {
             const from = new RegExp(`${part}: \\(\\) => import\\('(?:\\.\\.?/)+(?:[\\w-]+/)*${file.replace('.', '\\.')}'\\)`).exec(code);
             if (!from) throw new Error(`build.mjs: ${partsFile} has no line "${part}: () => import('./${file}')".`);
             edited.overwrite(from.index, from.index + from[0].length, `${part}: () => ${to ?? `Promise.reject(Error('${part}'))`}`);
@@ -373,7 +377,7 @@ const contourOnly = {
 // with a default), and it has no browser that could decode an image or an `ImageBitmap` to decode.
 const serverDrops = {
     'geo.ts': {Transform: ['perspectiveAt', 'mercToScreen', 'screenToGround', 'fogRange', 'project', 'unproject', 'panned', 'unprojectFlat', 'recenterOnGround', 'setLocationAt']},
-    'tiles.ts': {TileBuilder: ['loadElevation', 'loadImage', 'find', 'query']},
+    'tiles.ts': {TileBuilder: ['loadImage', 'find', 'query']},
     'geojson.ts': {ClusterIndex: ['expansionZoom']},
 };
 const browserOnly = () => {

@@ -69,8 +69,9 @@ export function isPinnedBuild(executablePath, revision, env = process.env) {
 export function launch() {
     const type = require('playwright')[browserName];
     // A Linux machine without a GPU needs Chromium's software renderer for WebGL. On macOS and Windows the browser
-    // uses the GPU of the machine, if there is one.
-    const args = browserName !== 'chromium' ? [] : os.platform() === 'linux'
+    // uses the GPU of the machine, if there is one; SWIFTSHADER=1 takes the software renderer there too, as CI draws
+    // (a check of pixels at the edges of tiles can pass on a GPU and fail in software GL, #3580).
+    const args = browserName !== 'chromium' ? [] : os.platform() === 'linux' || process.env.SWIFTSHADER
         ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] : ['--ignore-gpu-blocklist', '--enable-gpu'];
     // Firefox without a GPU refuses WebGL unless it is told to use its software renderer.
     const firefoxUserPrefs = {'webgl.force-enabled': true, 'webgl.disable-fail-if-major-performance-caveat': true, 'webgl.enable-webgl2': true, 'gfx.webrender.software': true};
@@ -100,8 +101,7 @@ export const noWorkerRender = 'this browser cannot render in a worker';
 // checks that need it can be seen in Chromium (#2875).
 const noWorkerWebGL = 'const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); };';
 const noOffscreenCanvas = 'delete self.OffscreenCanvas;';
-function withWorkerPatch(browser, patch, inPage) {
-    const script = ([patch, inPage]) => {
+const workerPatchScript = ([patch, inPage]) => {
         if (inPage) delete self.OffscreenCanvas;
         // (A function with the prototype of Worker, not a subclass: checks read the properties of Worker.prototype.)
         const W = self.Worker;
@@ -118,7 +118,11 @@ function withWorkerPatch(browser, patch, inPage) {
             return new W(make(URL.createObjectURL(new Blob([`${patch}\n${here}\n${body}`], {type: 'text/javascript'}))), options);
         };
         self.Worker.prototype = W.prototype;
-    };
+};
+// Makes each worker that the page starts unable to get WebGL, as NO_WORKER_WEBGL=1 does, for one page (#3805).
+export const noWorkerWebGLOn = page => page.addInitScript(workerPatchScript, [noWorkerWebGL, false]);
+function withWorkerPatch(browser, patch, inPage) {
+    const script = workerPatchScript;
     const newContext = browser.newContext.bind(browser);
     browser.newContext = async options => { const context = await newContext(options); await context.addInitScript(script, [patch, inPage]); return context; };
     browser.newPage = async options => { const context = await browser.newContext(options), page = await context.newPage(); page.once('close', () => context.close().catch(() => {})); return page; };

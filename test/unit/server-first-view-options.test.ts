@@ -7,8 +7,8 @@ import {navigation} from '../../src/control-specs.ts';
 const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
 
 test('the options have the fields of the description, and the size defaults to 800 by 500', () => {
-    const o = firstViewOptions({style, initialView: {center: [5, 6], zoom: 3, bearing: 20}, colorScheme: 'dark', minZoom: 2, nonce: 'n', locale: {'Map.Title': 'Hotels'}, controls: [navigation()]} as any);
-    assert.deepEqual([o.center, o.zoom, o.bearing, o.width, o.height, o.colorScheme, o.minZoom, o.nonce, o.label], [[5, 6], 3, 20, 800, 500, 'dark', 2, 'n', 'Hotels']);
+    const o = firstViewOptions({style, initialView: {center: [5, 6], zoom: 3, bearing: 20}, colorScheme: 'dark', darkModeSelector: '.dark', minZoom: 2, nonce: 'n', locale: {'Map.Title': 'Hotels'}, controls: [navigation()]} as any);
+    assert.deepEqual([o.center, o.zoom, o.bearing, o.width, o.height, o.colorScheme, o.darkModeSelector, o.minZoom, o.nonce, o.label], [[5, 6], 3, 20, 800, 500, 'dark', '.dark', 2, 'n', 'Hotels']);
     assert.equal(o.style, style);
     assert.equal(o.controls?.length, 1);
     assert.equal(o.bounds, undefined);
@@ -49,12 +49,44 @@ test('a description with no style is reported by renderFirstView', async () => {
     await assert.rejects(renderFirstView(firstViewOptions({} as any)), {message: /^\[map-jr-gl\] E/});
 });
 
+// The first view without the 3D terrain of the description, while the map keeps it (#3569).
+test('terrain: null of the options renders the first view flat, for firstViewOptions and renderElement, and no option keeps the terrain of the description', async () => {
+    const description = {style, sources: {dem: {type: 'raster-dem', tiles: ['https://dem.test/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 14}}, terrain: {source: 'dem', exaggeration: 1}, initialView: {center: [10, 46] as [number, number], zoom: 12, pitch: 50}} as any;
+    const requested: string[] = [];
+    const fetched = (async (input: RequestInfo | URL) => { requested.push(String(input)); return new Response('no', {status: 404}); }) as typeof fetch;
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+        assert.equal(firstViewOptions(description).terrain, description.terrain);
+        assert.equal(firstViewOptions(description, {terrain: null}).terrain, null);
+        await renderFirstView(firstViewOptions(description, {width: 200, height: 150, fetch: fetched}));
+        const withTerrain = requested.length;
+        await renderFirstView(firstViewOptions(description, {width: 200, height: 150, fetch: fetched, terrain: null}));
+        const flat = requested.length - withTerrain;
+        await renderElement(description, {width: 200, height: 150, fetch: fetched, terrain: null});
+        const element = requested.length - withTerrain - flat;
+        assert.ok(withTerrain > 0, 'the description terrain requests elevation tiles');
+        assert.deepEqual([flat, element], [0, 0], 'terrain: null requests none');
+    } finally { console.warn = warn; }
+});
+
 test('renderFirstView returns the HTML and the URLs of the tiles that renderToSVG returns (#1201)', async () => {
     const tiled = {version: 8, sources: {v: {type: 'vector', tiles: ['https://tiles.example.com/{z}/{x}/{y}.pbf']}}, layers: [{id: 'w', type: 'fill', source: 'v', 'source-layer': 'water', paint: {'fill-color': '#0af'}}]};
     const o = {style: tiled, center: [0, 0] as [number, number], zoom: 1, width: 256, height: 256, fetch: async () => new Response(new Uint8Array())} as any;
     const first = await renderFirstView(o);
-    assert.deepEqual(Object.keys(first).sort(), ['css', 'html', 'markup', 'tiles']);
+    assert.deepEqual(Object.keys(first).sort(), ['css', 'html', 'markup', 'resources', 'tiles']);
     assert.match(first.html, /^<div data-map-jr-ssr=""/);
     assert.ok(first.tiles.length > 0 && first.tiles.every(t => t.startsWith('https://tiles.example.com/1/')), first.tiles.join());
     assert.deepEqual(first.tiles, (await renderToSVG(o)).tiles);
+});
+
+test('renderFirstView draws the projection of the description, not that of the style, for identity and Mercator (#3278)', async () => {
+    const square = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-10, -10], [10, -10], [10, 10], [-10, 10], [-10, -10]]]}};
+    const make = (projection?: object) => ({version: 8, ...(projection ? {projection} : {}), sources: {s: {type: 'geojson', data: square}}, layers: [{id: 'f', type: 'fill', source: 's', paint: {'fill-color': '#f00'}}]});
+    const path = async (styleProjection?: object, projection?: object) => ((await renderFirstView({style: make(styleProjection) as any, center: [0, 0], zoom: 3, width: 400, height: 300, projection} as any)).html.match(/<path[^>]* d="([^"]+)"/) ?? [])[1];
+    const mercator = await path(), identity = await path({type: 'identity'});
+    assert.ok(mercator && identity && mercator !== identity);
+    assert.equal(await path(undefined, {type: 'identity'}), identity);
+    assert.equal(await path({type: 'identity'}, {type: 'mercator'}), mercator);
+    assert.equal(await path({type: 'identity'}), identity);
 });

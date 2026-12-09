@@ -32,6 +32,13 @@ The SVG links to raster tiles and to the sprite. Set [`inlineImages: true`](../r
 embed them as data instead, for an SVG that is opened as a file or shown with an `<img>` element.
 [`renderToImage`](#create-an-image) always embeds them and has no `inlineImages`.
 
+A browser cannot load a `pmtiles://` URL, so the SVG cannot link to the raster tiles of a PMTiles archive.
+`renderToSVG` and `renderToImage` always embed them. `renderFirstView` and `renderElement` leave a raster layer of an
+archive out with the warning `E2434`, and the map draws the layer when it takes over.
+
+With `inlineImages: true`, `renderFirstView` and `renderElement` embed the tiles of the archive too, as base64 text that
+gzip does not make smaller, so the HTML of the page grows by the size of every tile of the view.
+
 ## Show the first view before the script runs
 
 [`renderFirstView`](../reference/server.md#renderfirstview) returns an object. Its `html` is HTML for the element of the
@@ -49,7 +56,7 @@ import {renderFirstView} from '@map-jr/map-jr-gl/server';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 const view = {center: [-74.0065, 40.7085], zoom: 13.6};
-const lib = 'https://unpkg.com/@map-jr/map-jr-gl@0.12.0/dist/map-jr-gl.js';
+const lib = 'https://unpkg.com/@map-jr/map-jr-gl@0.13.0/dist/map-jr-gl.js';
 
 // Your server sends the string that page() returns as the HTML of the page.
 export async function page() {
@@ -105,7 +112,7 @@ import {MapJr} from '@map-jr/map-jr-gl/vue';
 <!-- page.html. The server writes the element in place of the last line. -->
 <script
   type="module"
-  src="https://unpkg.com/@map-jr/map-jr-gl@0.12.0/dist/element.js"
+  src="https://unpkg.com/@map-jr/map-jr-gl@0.13.0/dist/element.js"
 ></script>
 MAP
 ```
@@ -178,7 +185,8 @@ Two things go wrong most often:
 - The server and the map have different styles or views. The page then shows one map and replaces it with
   another. Pass the server the same `style`, `sources`, `layers`, `data`, `images`, `colorScheme` and `globalState` as the map. Pass
   `center`, `zoom` and `bearing` of `initialView` as options of the same names, and its `bounds`, `fitPadding` and
-  `fitMaxZoom` as `bounds`, `padding` and `fitMaxZoom`. The Vue component
+  `fitMaxZoom` as `bounds`, `padding` and `fitMaxZoom`. Pass `padding`, `renderWorldCopies`, `maxBounds` and
+  `centerElevation` of the description as `viewPadding`, `renderWorldCopies`, `maxBounds` and `centerElevation`. The Vue component
   and `renderElement` pass all of them themselves, and `firstViewOptions(description)` does the same for a page that
   calls `renderFirstView` (see [Show the first view before the script runs](#show-the-first-view-before-the-script-runs)).
 - The element of the map has no `position`. The first view is positioned at `inset: 0`, so the element needs
@@ -208,8 +216,8 @@ live map shows. A render that is larger than the element costs bytes for the par
 With `colorScheme: 'auto'`, the first view has the light and the dark scheme of the style in one SVG, and the browser
 shows the one that fits its color scheme from the first paint. The schemes are the two styles of a pair
 `{light, dark}`, or one style that reads the global state `color-scheme`
-(see [Color scheme](color-scheme.md)). The Vue component and `renderElement` pass the `colorScheme` of the
-description, and no option is needed.
+(see [Color scheme](color-scheme.md)). The Vue component and `renderElement` pass the `colorScheme` and the
+`darkModeSelector` of the description, and no option is needed.
 
 **Map Jr**
 
@@ -227,22 +235,16 @@ const {html} = await renderFirstView({
 });
 ```
 
-What both schemes share is in the SVG once, so the dark scheme costs little when the two differ only in colors. The
-table has the size of the first view of four pairs at 1280 by 800 pixels (the view above), in bytes after gzip.
-
-| The two schemes | Light scheme only | Both schemes |
-|---|---|---|
-| One style whose colors read `color-scheme` (`elevation-zero`) | 26,735 | 27,104 |
-| The same style, with a dark form that also drops four layers, adds one, and changes a line width and a dash pattern | 26,735 | 30,384 |
-| Two styles with the same layers (`positron` and `dark` of OpenFreeMap) | 143,759 | 146,995 |
-| Two styles with different layers (`liberty` and `dark` of OpenFreeMap) | 130,254 | 205,619 |
-
-The server renders the view twice. The second render uses the responses of the first, and it added 20 to 65 ms for
-these four pairs on one laptop.
+What both schemes share is in the SVG once. The dark scheme adds a few percent to the first view (gzip) when the two
+schemes differ only in colors, as `elevation-zero` and the pair `positron` and `dark` of OpenFreeMap do, and more than
+half for two styles with different layers. The server renders the view twice, and the second render uses the
+responses of the first.
 
 - A page that sets its scheme with a class, and not from the browser, passes the selector of its dark state:
   `darkModeSelector: '.dark'` shows the dark scheme of the picture, the attribution and the controls inside an element
-  with the class `dark`.
+  with the class `dark`. Set it as [`darkModeSelector`](../reference/description.md#darkmodeselector) of the
+  description: `firstViewOptions`, `renderElement` and the Vue component pass it to the first view, and the map in the
+  browser follows the same selector.
 - A page that writes its styles into the head or into a style sheet uses `css` and `markup` of the result in place of
   `html` (see [`css` and `markup`](../reference/server.md#css-and-markup)). The rules belong to this render: they
   change when the style or the view changes.
@@ -276,19 +278,19 @@ and `attribution` of the description, and no option is needed. With React or Sve
 description is `attribution: false` of the options, and its other `attribution` options are `attributionOptions`).
 Without the helper, pass these fields to `renderFirstView` by hand.
 
-- The scale has the length that it has at the center of the first view. The compass shows the bearing of the view.
+- The scale has the length that it has at the center of the first view. The compass shows the bearing of the view and, as the live control does, the roll (unless `visualizeRoll` is `false`) and, with `visualizePitch: true`, the pitch.
 - A button of the first view does nothing until the map takes over. When the map never takes over (the style does not
   load, or the script does not run), the markup stays, its buttons stay without effect, and the buttons of the map stay
   hidden. The map fires `error` for a style that does not load, and the page can listen for it and remove the markup. A control from `custom()` is left out, because
   the server cannot draw an element that the page makes.
-- The server cannot know the width of the element, so it folds the attribution to a button when `width` is 640 or
-  less, as the map does for an element of that size. When the element has another width, the map replaces the
-  attribution at the take-over.
+- The attribution has the form that the map shows at the width of the element, whatever `width` the server renders
+  at: folded to a button in an element narrower than 640.5 CSS pixels, and in full in a wider one. The reference of
+  [`renderFirstView`](../reference/server.md#renderfirstview) has the exact rule.
 - With `colorScheme: 'auto'`, the style sheet follows the color scheme of the browser, or `darkModeSelector` when the
   options have it, and the control `colorScheme()` has both icons, of which the browser shows one. The picture has
   both schemes (see [Follow the color scheme of the browser](#follow-the-color-scheme-of-the-browser)). The map in the
-  browser follows the color scheme of the browser for `'auto'`, so on a page whose class and browser differ, the
-  controls change their colors when the map takes over.
+  browser follows the same [`darkModeSelector`](../reference/description.md#darkmodeselector) of the description, so
+  on a page whose class and browser differ, the scheme does not change when the map takes over.
 - With a [Content Security Policy](loading.md#content-security-policy), pass the `nonce` of the description. The
   position and size of the picture and of the credits are rules of a style sheet that has the nonce. Without a `nonce`,
   they are `style` attributes, which a policy with `style-src` and no `'unsafe-inline'` blocks. The element
@@ -303,8 +305,9 @@ the controls of a map of that entry.
 ## Load the tiles while the script loads
 
 The `tiles` of the result of `renderFirstView` and of `renderToSVG` are the vector tile URLs that the live map requests
-for the same view. Write a preload link for each one into the head of the page, and the browser loads the tiles at the
-same time as the script:
+for the same view. They leave out the tiles of a PMTiles archive, which the map reads with range requests of the
+archive. Write a preload link for each one into the head of the page, and the browser loads the tiles at the same time
+as the script:
 
 ```js
 import {renderFirstView} from '@map-jr/map-jr-gl/server';
@@ -327,9 +330,10 @@ them itself.
 ## Handle a render that fails
 
 `renderToSVG`, `renderFirstView` and `renderToImage` reject when the style, a TileJSON file, a tile or the sprite
-cannot be loaded. A tile with the status 404 or 204 is an empty tile, and the render continues. The renderer never
-returns a part of a map. Catch the error and send the page without the first view: the map then draws in the browser
-as it does without a server.
+cannot be loaded. A tile with the status 404 or 204 is an empty tile, and the render continues. With
+`inlineImages`, an `image` source whose image has the status 404 or 204 is left out with the warning E3203. In other
+cases the renderer returns no part of a map. Catch the error and send the page without the first view: the map then
+draws in the browser as it does without a server.
 
 The Vue component and `renderElement` do this themselves. They write the error to the console of the server, and
 the Vue component also emits it as `error` when it has a listener for `error`.
@@ -378,9 +382,54 @@ const {svg} = await renderToSVG({
 });
 ```
 
-The render rejects when a limit is reached, with a message that names the option. `allowHosts` must name every host
+The render rejects when a limit is reached, with a message that names the option. `maxTiles` (default 1000) limits the
+tiles that the view needs from one source, and `width` and `height` are at most 16384 pixels
+([Options](../reference/server.md#renderoptions)). `allowHosts` must name every host
 of the style: the host of the style, of its TileJSON files, of its tiles and of its sprite. See
 [Limits for requests](../reference/server.md#limits-for-requests) for what each limit measures.
+
+### Cache the requests of the server in a Vue or Nuxt page
+
+The `ssr` prop of `<MapJr>` (`@map-jr/map-jr-gl/vue`) takes the same limits and a `fetch` function, which the render
+uses for each request. A page can pass a `fetch` that caches the style, the tiles and the glyphs. In Nuxt, write the
+function under `import.meta.server`, so that the client build drops it:
+
+```vue
+<script setup>
+import {MapJr} from '@map-jr/map-jr-gl/vue';
+
+const cache = new Map();
+// The client build replaces `import.meta.server` with `false` and drops the
+// function.
+const ssr = import.meta.server
+  ? {
+      width: 800,
+      height: 500,
+      fetch: (url, init) => {
+        const key = String(url);
+        if (!cache.has(key)) cache.set(key, fetch(url, init));
+        return cache.get(key).then(response => response.clone());
+      },
+    }
+  : true;
+</script>
+
+<template>
+  <MapJr
+    map-style="https://styles.map-jr.org/1/elevation-zero.json"
+    :initial-view="{center: [-74.0065, 40.7085], zoom: 14.3}"
+    :ssr="ssr"
+  />
+</template>
+```
+
+In Nuxt, the option [`cache`](../reference/nuxt.md#cache-the-requests-of-the-server-render) of the module
+`@map-jr/map-jr-gl/nuxt` does this for every `<MapJr ssr>` of the application, with the storage of Nitro, and the
+page passes no `fetch`.
+
+The browser renders the SVG that came from the server and does not read `ssr` again. A key of `ssr` that the page
+does not list in [The `ssr` prop of `<MapJr>`](../reference/server.md#the-ssr-prop-of-mapjr) gets a warning with the
+code E3303 from the server render.
 
 ## Make the server render smaller
 
@@ -388,6 +437,15 @@ The server render does not need all the detail of the live map, because the map 
 style sets changes for the server render in the metadata of a layer, under the key `map-jr:ssr`. MapLibre GL JS
 ignores this key. The styles of `https://styles.map-jr.org/1/` already hide the road labels, the points of interest,
 the buildings and the casings of the roads in the server render.
+
+`renderFirstView` (and so `renderElement` and the `ssr` prop) also draws coarser shapes than `renderToSVG` for any
+style: fill and fill-extrusion layers get `simplify: 3` and `minSize: 8`, and line layers get `simplify: 2`. On
+OpenFreeMap Liberty at 1024 by 768 pixels, this makes the first view 27% to 44% smaller after gzip (see
+[Size and speed](size-and-speed.md#download-size)). For more detail in a first view, set `simplify` and `minSize` of
+the layer lower, for example `overrides: {water: {simplify: 0.6, minSize: 0.8}}`.
+
+A style sets `simplify`, `minSize`, `precision` and `tileZoomOffset` for all its layers in `metadata["map-jr:ssr"]` at its root (see
+[Defaults of the style](../reference/server.md#defaults-of-the-style)).
 
 For a style that you do not write yourself, pass the same changes as `overrides`, by the id of the layer. The ids
 and the `map-jr:ssr` entries are in the `layers` of the style JSON, which the URL of the style returns. A value of
@@ -408,6 +466,11 @@ const {svg} = await renderToSVG({
 
 `overrides: false` renders the style with no server change, with every layer and label of the live map. See
 [`overrides`](../reference/server.md#overrides) for each key.
+
+The page [Tune the first view](https://map-jr.org/ssr) of the site renders the first view of a style in your browser
+and gives the bytes of each layer, at several kinds of places and zooms. It suggests changes for the layers of the
+style, and you copy the result as the `ssr` prop of `MapJr`, as the options of `renderFirstView` or as `map-jr:ssr`
+for the layers of the style.
 
 `tileZoomOffset: 2` builds the render from vector tiles of two zoom levels lower. The server then loads fewer tiles,
 and the render has coarser shapes and fewer labels. Use it for a first view, not for an image that must look like the
@@ -440,6 +503,12 @@ const {image} = await renderToImage({
 });
 await writeFile('manhattan.webp', image);
 ```
+
+The result also has `attribution`, the credits of the sources as a list of HTML strings, as `renderToSVG` returns it.
+The image does not draw them, so show them next to the image in the page or the email.
+
+In Nuxt, the component [`MapJrImage`](../reference/nuxt.md#static-images-mapjrimage) of the module puts such an image
+into a page with its attribution, and the server renders and keeps the image.
 
 On Cloudflare Workers, use the WebAssembly build `@takumi-rs/wasm`, and initialize it once for each instance of the
 Worker. Wrangler imports a `.wasm` file as a `WebAssembly.Module` with its default rules:
@@ -474,8 +543,30 @@ export default {
 With the WebAssembly build, use `format: 'jpeg'` or `'png'`. That build writes a WebP image only as a lossless image,
 which is larger than its JPEG. One render takes a few hundred milliseconds of CPU time, so keep the image in a cache.
 
+In Nuxt, the module `@map-jr/map-jr-gl/nuxt` chooses the build of Takumi for the Nitro preset and initializes it:
+import `getRasteriser` from [`#map-jr-gl/rasteriser`](../reference/nuxt.md#images-on-the-server-map-jr-glrasteriser).
+
 An SVG is sharp at each size, but its size grows with the detail of the map. An image has a size that changes little
 with the detail, and its sharpness is set by `pixelRatio`.
+
+## Memory
+
+A Node.js server that renders images needs a few hundred MB. On Linux with glibc, 4 vCPUs and the Liberty style of
+OpenFreeMap at 1280 × 800 pixels, these are the orders of magnitude:
+
+- An idle process with the library loaded uses about 55 MB of resident memory, and one render peaks at about 180 MB.
+- Each render that runs at the same time as another adds about 60 MB for an image and 40 MB for an SVG.
+- After many image renders in a row, the resident memory reaches about 400 MB, and more with parallel renders. The
+  JavaScript heap returns to about 10 MB after each render, so a render keeps no tiles, style or result.
+
+Limit the number of renders that run at once. The resident memory of image renders grows because the threads of Takumi
+each keep their own glibc memory arena. On Linux with glibc, set the environment variable `MALLOC_ARENA_MAX` before the
+process starts to bound it: `2` kept 60 image renders in a row near 330 MB, and `1` lower still. Check the time of your
+renders with the setting.
+
+```sh
+MALLOC_ARENA_MAX=2 node server.js
+```
 
 ## Export an SVG in the browser
 
@@ -507,20 +598,89 @@ document.querySelector('#export').addEventListener('click', async () => {
 The style, the tiles and the sprite must allow requests from the page (CORS), as for the live map. To export the view
 that a map shows, pass its `center`, `zoom` and `bearing`.
 
+## Markers in the render
+
+The server renderer draws the markers that a symbol layer draws. A marker of that kind is a point of `data` that a
+layer with `icon-image` shows, with an SVG in [`images`](../reference/description.md#images). The server renderer
+accepts `images`, `data` and `layers` with the same values as the map, and it fills the slots of an image that is a
+template from the properties of each point. Every render function draws these markers, `renderToImage` included.
+This example belongs to `@map-jr/map-jr-gl/server`.
+
+```js
+import {renderToSVG} from '@map-jr/map-jr-gl/server';
+
+const pin =
+  '<svg viewBox="0 0 24 31"><path fill="{{color}}" stroke="#fff" d="M12 30C12 30 2 17 2 11a10 10 0 0 1 20 0c0 6-10 19-10 19z"/></svg>';
+const point = (color, lng, lat) => ({
+  type: 'Feature',
+  properties: {color},
+  geometry: {type: 'Point', coordinates: [lng, lat]},
+});
+
+const {svg} = await renderToSVG({
+  style: {version: 8, sources: {}, layers: []},
+  center: [-74, 40.7],
+  zoom: 11,
+  width: 400,
+  height: 300,
+  images: {pin},
+  data: {
+    places: {
+      type: 'FeatureCollection',
+      features: [
+        point('#d6453d', -74.006, 40.7128),
+        point('#2f7fd1', -73.9857, 40.7484),
+      ],
+    },
+  },
+  layers: [
+    {
+      id: 'places',
+      type: 'symbol',
+      source: 'places',
+      layout: {'icon-image': 'pin', 'icon-anchor': 'bottom'},
+    },
+  ],
+});
+console.log(svg.includes('#d6453d'), svg.includes('#2f7fd1'));
+```
+
+The render applies the collision rules of the layer. Without `icon-allow-overlap: true`, a marker that overlaps one
+that is already placed is left out, so two points that are a few pixels apart give one marker.
+
+The server renderer does not draw these, because they are elements of the page and not layers:
+
+- The elements that [`map.overlay`](../reference/map.md#overlay) places, and the `Marker` and `Popup` of
+  `@map-jr/map-jr-gl/maplibre-compat`. The renderer has no option for them.
+- Anything else that the page script adds to the page, because the render has only what the style, `layers` and
+  `data` describe.
+
+The first view of the page shows the markers of the symbol layers. When the map takes over, it removes the first view
+once it has loaded the tiles of its first view, and its own layers draw the same markers. The map adds the elements of
+`overlay`, `Marker` and `Popup` when the code that creates them runs, so they appear after the first view and not with
+it. To have a marker in the first view, draw it with a symbol layer.
+
 ## What the server renderer does not draw
 
-The server renderer leaves out hillshade, color relief, heatmap layers, hollow lines, image patterns, video and
-canvas sources, image sources in a view with pitch, and 3D terrain. It writes one warning for each layer that it leaves out. The live map draws them when it takes over. [What the server renderer does not draw](../reference/server.md#what-the-server-renderer-does-not-draw)
-lists each case and what the render shows instead.
+The server renderer leaves out color relief and heatmap layers, `line-pattern`, and video and canvas sources. It
+writes one warning for each layer that it leaves out, and the live map draws them when it takes over.
+[What the server renderer does not draw](../reference/server.md#what-the-server-renderer-does-not-draw) lists each
+case and what the render shows instead.
 
-A view with `pitch` is drawn with the projection of the map, up to a pitch of 60. In the render, lines keep their
-width over their whole length, where the map draws them thinner farther from the camera.
+A view with `pitch` is drawn with the projection of the map, up to `maxPitch`. In a first view, a solid line has one
+width over its whole length, where the map draws it thinner farther from the camera.
 [A view with pitch](../reference/server.md#a-view-with-pitch) lists each difference.
 
-The SVG uses the fonts of the page that shows it. Set `fontFamily` to the font of the live map. The server estimates
-the width of each label, so where labels are close together it can show a different label than the live map shows.
-For an image, register the font files with `renderer.registerFont(bytes)` of Takumi before the render. Text in a
-script that is not Latin needs this.
+The first view of `renderFirstView` writes an `@font-face` rule for each web font of `font-faces` of the style and of
+`fonts` of the description, so that it shows the labels in those fonts before the map loads
+([Web fonts](../reference/server.md#web-fonts)). The SVG of `renderToSVG` has no `@font-face` and uses the fonts of the
+page that shows it. Set `fontFamily` to the font of the live map.
+
+When the style has `glyphs`, the server measures labels with the advances of its glyph files, as the map does. Where it
+has no glyph file, it estimates the widths, so where labels are close together it can show a different label than the
+live map shows. For an image, register the font files with `renderer.registerFont(bytes)` of Takumi before the
+render. Text in a script that is not Latin needs this. In Nuxt, the option
+[`image.fonts`](../reference/nuxt.md#fonts-of-the-labels-imagefonts) of the module registers fonts for `MapJrImage`.
 
 ## See also
 

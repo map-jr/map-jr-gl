@@ -32,7 +32,11 @@ for (const mode of ['worker', 'main']) {
             await new Promise(r => { if (m.areTilesLoaded()) r(); else m.once('idle', r); setTimeout(r, 20000); });
             const features = await m.queryRenderedFeatures(m.project(m.getCenter()));
             m.setTerrain?.({source: 'dem', exaggeration: 1.5}); m.easeTo({pitch: 55, duration: 500});
-            await wait(4000);
+            // The height is read when the map is idle with terrain and the height is there, not after a fixed time: a slow
+            // runner read 0 m 4 s after setTerrain, before the tiles of elevation came (#1224). The limits only end a
+            // wait that would not end; a height of 0 m after them is a result.
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 30000); });
+            for (let t = 0; t < 40 && m.getCenterElevation && !m.getCenterElevation(); t++) await wait(250);
             return {loaded: true, renderer: m.renderer, zoom: +m.getZoom().toFixed(2), features: features.length, terrain: !!m.getTerrain(), elevation: Math.round(m.getCenterElevation?.() ?? NaN), ms: Math.round(performance.now() - t0)};
         }));
         // Is anything drawn? A screenshot that is one flat colour means that the canvas is empty.

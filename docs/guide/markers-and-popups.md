@@ -878,10 +878,8 @@ reports and pass it back, as the examples do. With Svelte and with the custom el
 
 ## Keep many markers fast
 
-A frame takes the same time for 100 markers and for 100,000 when the symbol layer has no text, has
-`symbol-placement: 'point'` (the default) and has `icon-allow-overlap: true`. The layers of this page are such
-layers. The map then draws the icons from a buffer on the GPU, without a place among the labels. All of these must
-be true:
+A frame takes about the same time for 100 markers and for 100,000 when the map does not place the icons among the
+labels. The layers of this page are such layers. The map draws an icon without placement when all of these are true:
 
 - The feature has no text.
 - `symbol-placement` is `point` (the default).
@@ -894,8 +892,8 @@ be true:
 - `icon-ignore-placement` has the same value for every feature of the tile.
 - A halo counts only when it is not transparent: `icon-halo-width` above 0 with an `icon-halo-color` that has alpha.
 
-The map places other icons among the labels, and their cost grows with their number. An icon from a buffer differs
-from a placed icon in these points:
+The map places every other icon among the labels, and that cost grows with the number of icons. An icon without
+placement differs from a placed icon in these points:
 
 - With 3D terrain it stands on the ground, and ground in front of it does not hide it. (MapLibre GL JS and a placed
   icon are hidden.)
@@ -904,20 +902,11 @@ from a placed icon in these points:
   are drawn below all labels and below all placed icons.
 - The map asks for the image of each icon of a tile (`styleimagemissing`), also for an icon outside the view.
 
-One cost still grows with the number of markers in view. Without `icon-ignore-placement: true`, the labels of the
-map avoid each marker, and the map does that work each time that it places the labels. So set
-`icon-ignore-placement: true` for very many markers.
+Without `icon-ignore-placement: true`, the labels of the map avoid each marker in view, and the time to place the
+labels grows with the number of markers. Set `icon-ignore-placement: true` for very many markers.
 
-With software WebGL (headless Chromium, the main-thread renderer, 500 different images), the script time of one frame
-while the map moves is as follows. No GPU was used.
-
-| Icons | Always shown, labels do not keep away | Always shown, labels keep away |
-|---|---|---|
-| 10,000 | 6 ms | 6 ms |
-| 100,000 | 5 to 8 ms | 14 to 20 ms on average; the frames that place the labels took more than 100 ms each |
-
-The data of a GeoJSON source is cut into tiles when it is given. With 100,000 points the map is ready 2 to 3 seconds
-after that in the same setup, and with 200,000 points after 7 seconds or more.
+The map cuts the data of a GeoJSON source into tiles when it receives the data. With 100,000 points or more, the map
+needs several seconds before it is ready.
 
 This example draws 50,000 markers and opens a popup at the marker that the user clicks. Past zoom 12, 500 of the
 markers change from a dot to a pin.
@@ -1566,7 +1555,7 @@ export default function Markers() {
   and `some` has 500.
 - The layer `dots` draws `rest` at every zoom. The 500 points of `some` are drawn by `dots-below-pins` below zoom 12
   (`maxzoom: 12`) and by `pins` from zoom 12 (`minzoom: 12`).
-- The dots have `icon-allow-overlap` and `icon-ignore-placement`, so every dot is drawn from the buffer. The pins have
+- The dots have `icon-allow-overlap` and `icon-ignore-placement`, so the map draws every dot without placement. The pins have
   neither, so a pin that overlaps another pin or a label of the map is hidden.
 - In the compat entry, the code adds the sources and the layers with `addSource` and `addLayer` on `load`, and opens a
   `Popup` of MapLibre GL JS.
@@ -1581,4 +1570,4 @@ To show groups in place of single markers, see [Group points into clusters](data
 - [Elements of the page on the map](../reference/map.md#overlay) for every option of `overlay`.
 - [An image that is a template](../reference/description.md#an-image-that-is-a-template) for slots that an expression fills.
 - [Query what is at a position](../recipes/query.md) to find features that are not markers.
-- [Server rendering](server-rendering.md) for markers in an image that a server renders.
+- [Server rendering](server-rendering.md#markers-in-the-render) for markers in an image that a server renders.

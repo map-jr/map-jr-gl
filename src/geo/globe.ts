@@ -87,8 +87,17 @@ export function side(tr: Transform, mx: number, my: number, h = frame(tr).horizo
     return dot(sphere(mx, my), h) + h[3];
 }
 
-/** Whether the horizon hides a Mercator position (with a margin of `slack` radii). */
-export const hidden = (tr: Transform, mx: number, my: number, slack = 0) => side(tr, mx, my) < -slack;
+/**
+ * Whether the horizon hides a Mercator position (with a margin of `slack` radii), or the point `lift` m above 0 there
+ * (a label that `symbol-height-offset` lifts): the sphere hides that point when the line from the camera to it passes
+ * through the sphere, as MapLibre GL JS tests it (`isLineOfSightBlocked`).
+ */
+export const hidden = (tr: Transform, mx: number, my: number, slack = 0, lift = 0) => {
+    if (lift <= 0) return side(tr, mx, my) < -slack;
+    const c = frame(tr).cam, s = sphere(mx, my), k = 1 + lift / EARTH, d = [s[0] * k - c[0], s[1] * k - c[1], s[2] * k - c[2]];
+    const t = Math.min(1, Math.max(0, -dot(c, d) / dot(d, d)));
+    return Math.hypot(c[0] + t * d[0], c[1] + t * d[1], c[2] + t * d[2]) < 1;
+};
 
 /**
  * The bounds of what the globe shows [west, south, east, north], as MapLibre GL JS gives them: points along the
@@ -342,7 +351,7 @@ export const tileMerc = (id: TileID): [number, number, number, number] => {
  * loads on demand, and the renderer puts it in the place of `GLOBE_GLSL` in `VS_COMMON` (gl.ts) when it links a program
  * for the globe.
  */
-export const GLOBE_GLSL: string = `uniform mat4 u_globe; uniform vec4 u_horizon; uniform float u_globeness; uniform vec4 u_tileMerc; uniform float u_cosLat;
+export const GLOBE_GLSL: string = `uniform mat4 u_globe; uniform vec4 u_horizon; uniform float u_globeness; uniform vec4 u_tileMerc; uniform float u_cosLat; uniform vec3 u_globeLng;
 const float GLOBE_PI = 3.141592653589793;
 bool isPole(vec2 t) { return t.y < -32767.5 || t.y > 32766.5; }
 // A pole vertex on the border of its tile (for the clip test, and for the Mercator position in the change to the globe).
@@ -350,10 +359,14 @@ vec2 unpole(vec2 t) { return vec2(t.x, t.y < -32767.5 ? 0.0 : t.y > 32766.5 ? ${
 vec3 toSphere(vec2 t) {
   if (t.y < -32767.5) return vec3(0.0, 1.0, 0.0);
   if (t.y > 32766.5) return vec3(0.0, -1.0, 0.0);
-  vec2 m = u_tileMerc.xy + u_tileMerc.zw * t;
   // (exp and rational arithmetic, not atan and sin: as precise near the equator as MapLibre's formula.)
-  float e = exp(GLOBE_PI - m.y * 2.0 * GLOBE_PI), a = (m.x - 0.5) * 2.0 * GLOBE_PI, c = 2.0 * e / (e * e + 1.0);
-  return vec3(sin(a) * c, (e * e - 1.0) / (e * e + 1.0), cos(a) * c);
+  float e = exp(GLOBE_PI - (u_tileMerc.y + u_tileMerc.w * t.y) * 2.0 * GLOBE_PI), c = 2.0 * e / (e * e + 1.0);
+  // The longitude is the angle d from the center (u_globeLng: its Mercator x, sin and cos), with cos(d) as
+  // 1 - 2 sin²(d/2), as MapLibre's projectToSphereOffset does: sin and cos of the absolute longitude are not precise
+  // on every GPU (SwiftShader moved a line at 8° E by 12 px at zoom 10), and sin of a small angle is (#3455).
+  float x = u_tileMerc.x - u_globeLng.x;
+  float d = (x - floor(x + 0.5) + u_tileMerc.z * t.x) * 2.0 * GLOBE_PI, s = sin(d), h = sin(0.5 * d), k = 1.0 - 2.0 * h * h;
+  return vec3((u_globeLng.y * k + u_globeLng.z * s) * c, (e * e - 1.0) / (e * e + 1.0), (u_globeLng.z * k - u_globeLng.y * s) * c);
 }
 // f is the Mercator position in clip space, s the point on the sphere (a radius of 1 is the ground).
 vec4 mixClip(vec4 f, vec3 s, bool pole) {

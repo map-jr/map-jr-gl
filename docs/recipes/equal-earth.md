@@ -270,10 +270,10 @@ export default function EqualEarth() {
 - The map draws the Mercator tiles of the style, so the sources need no change. The code for the projection loads on
   demand, as the file `map-jr-gl-worker-reproject.js`, only for a map that uses one of the names.
 - The map turns into Mercator between zoom 4 and 8. A style or a description changes the range with
-  `{type: ['interpolate', ['linear'], ['zoom'], 2, 'equal-earth', 6, 'mercator']}`.
-- The central meridian is the longitude of the center of the view.
-- The event `projectiontransition` fires when the projection is applied.
-- `fitBounds` and `initialView.bounds` fit the box as the map draws it, in the middle of the area inside the padding.
+  `{type: ['interpolate', ['linear'], ['zoom'], 2, 'equal-earth', 6, 'mercator']}`. The event `projectiontransition`
+  fires when the projection is applied.
+- The central meridian is the longitude of the center of the view. `fitBounds` and `initialView.bounds` fit the box as
+  the map draws it, in the middle of the area inside the padding.
 - Text and icons on the ground, and text along a line, keep their shape and their size on the sphere, as on the globe.
 
 ## Limits

@@ -43,7 +43,8 @@ export interface LoadOptions {
     createWorker?: () => Worker;
     /**
      * The number of workers that parse tiles, shared by all maps of the page. A change has no effect while a map of the
-     * page uses workers of the same `workerUrl` or `createWorker`.
+     * page uses workers of the same `workerUrl` or `createWorker`. A value that is not a positive integer warns in the
+     * development build, and the map uses the default.
      * @default the number of CPU cores less 2, from 1 to 4
      */
     tileWorkers?: number;
@@ -65,11 +66,18 @@ export function configure(options: LoadOptions) {
     Object.assign(defaults, options);
     // (A new workerUrl or createWorker makes the next map start a new pool, which takes the new count.)
     const n = options.tileWorkers;
+    if (__DEV__ && n !== undefined && !validCount(n)) badCount(n, 'configure()');
     // (A pool that no map uses and that waits to end is ended by the next map that asks for another count.)
     if (__DEV__ && n !== undefined && pool && !pool.end && pool.key === poolKey({}) && pool.count !== n && !warnedCount) {
         warnedCount = true;
         console.warn(`[map-jr-gl] E1630 configure(): tileWorkers: ${n} has no effect while a map uses the ${pool.count} tile workers that exist. Call configure() before the first map is created, or destroy every map first.`);
     }
+}
+
+const validCount = (n: unknown) => Number.isInteger(n) && (n as number) > 0;
+/** Warns (development build) that `tileWorkers` is not a positive integer. The map then uses the default count. */
+function badCount(written: unknown, call: string) {
+    if (__DEV__) console.warn(`[map-jr-gl] E3064 ${call}: tileWorkers: ${written} is not a positive integer, so the map uses the default number of tile workers. Write a whole number from 1 up, for example tileWorkers: 2, or leave it out.`);
 }
 
 /** The worker file's URL, or nothing when a `createWorker` function or the standalone build makes the worker. */
@@ -112,6 +120,7 @@ export function partUrls(o: LoadOptions): Record<string, string> | undefined {
         crs: at('crs', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-crs.js?no-inline', import.meta.url)),
         debug: at('debug', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-debug.js?no-inline', import.meta.url)),
         corners: at('corners', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-corners.js?no-inline', import.meta.url)),
+        roofs: at('roofs', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-roofs.js?no-inline', import.meta.url)),
         vertical: at('vertical', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-vertical.js?no-inline', import.meta.url)),
     };
     if (!out.geojson && !warnedParts) {
@@ -300,7 +309,9 @@ function endPool(p: Pool) {
     for (const w of p.ws ?? []) w.terminate();
 }
 export async function acquireTileWorkers(o: LoadOptions): Promise<{connect(): MessagePort[]; wake(): void; parts(): void; release(): void}> {
-    const key = poolKey(o), count = o.tileWorkers ?? defaults.tileWorkers ?? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2));
+    const asked = o.tileWorkers ?? defaults.tileWorkers;
+    if (asked !== undefined && !validCount(asked) && o.tileWorkers !== undefined) badCount(asked, 'createMap()');
+    const key = poolKey(o), count = validCount(asked) ? asked! : Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2));
     // A pool that no map uses waits to end (`end`): a map with another worker URL or count ends it at once.
     if (pool?.end && (pool.key !== key || pool.count !== count)) endPool(pool);
     if (!pool || pool.key !== key) {

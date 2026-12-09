@@ -18,6 +18,8 @@ writing); this brief has the steps.
    `pnpm test` fails in `comment-reflow.test.ts` and `pnpm test:consistency` checks less than CI does (#1296).
 3. Make the smallest change that resolves the issue, with a test that fails without it. Do the parts that your
    prompt names, and leave out a part that is large or needs the owner.
+   For a bundle of small fixes (up to four, each of a line or two), make one commit and one test for each issue,
+   run the new tests without the fixes, and write `Fixes #N` for each issue in the body of the pull request.
 4. Run the new test against the code without the fix, and give both results in the report:
    `node scripts/agents/without-fix.mjs -- <command>`. It runs the command in a temporary copy where `src/`,
    `build.mjs` and `scripts/private-names.mjs` are as on `main` (`--paths` changes the list), builds the copy first
@@ -29,6 +31,9 @@ writing); this brief has the steps.
    the `FAIL` lines, and stops the server. When Playwright is missing, it prints the command that installs it.
    At most two suites run at once on one machine, over all worktrees. A suite that must wait prints
    `suite.mjs: waiting for a free slot` and starts when a slot is free.
+   The suite has no limit of time. When it stops (a signal, SIGKILL), its output so far is in `.cache/agents/`, and a
+   signal also prints the counts. `SUITE_LIMIT=<seconds>` stops it with that summary (exit code 124); set it only when you
+   run the suite in the foreground under a Bash timeout.
    A demo server that you start yourself (`PORT=… node demo/serve.mjs`) gets a port of its own, and you stop it by
    its process id. Do not use `pkill -f demo/serve.mjs` or a similar pattern: it also stops the servers of the suites
    of other workers on the machine.
@@ -99,10 +104,11 @@ writing); this brief has the steps.
   `git fetch origin main && git show origin/main:scripts/agents/merge-main.mjs | MERGE_MAIN_RUN=1 node --input-type=module -`.
   After a merge, a rebase or a
   force-push, check that `git diff origin/main...HEAD -- src` has only your lines.
-- Three switches help to reproduce faults in Chromium: `CPU_THROTTLE=<rate>` (in `test/host.mjs` and
+- Four switches help to reproduce faults in Chromium: `CPU_THROTTLE=<rate>` (in `test/host.mjs` and
   `test/interact/setup.mjs`) slows the page as a loaded CI runner does, `NO_WORKER_WEBGL=1` (in `test/launch.mjs`)
   takes WebGL away from workers, as in WebKit on Linux and Windows, and `NO_OFFSCREENCANVAS=1` (in `test/launch.mjs`)
-  removes `OffscreenCanvas` from the page and the workers, as in WebKit on Windows.
+  removes `OffscreenCanvas` from the page and the workers, as in WebKit on Windows, and `SWIFTSHADER=1` (in
+  `test/launch.mjs`) draws WebGL in software on macOS and Windows, as CI does on Linux.
 - `node test/conformance/render.mjs --help` prints its options. An argument that it does not know, or `--list`
   without `--filter`, stops it with that text.
 - `gh pr edit` fails on this repository; change the body of your pull request with
@@ -135,6 +141,13 @@ writing); this brief has the steps.
   background and go on with what does not need its result.
 - Headless Chromium draws WebGL in software. Playwright's WebKit draws on the GPU.
 - An iOS Simulator can open a page of your server: `xcrun simctl openurl booted http://localhost:<port>/…`.
+- The scores of `pnpm test:render-server` for text differ on macOS from CI's, because Chromium on macOS ignores the
+  `fonts.conf` of the suite. When your change can move the score of a fixture with text, or the job `render` of the
+  merge queue printed `WORSE:` for one, score it with `scripts/agents/render-server-linux.sh '<filter>'` (`--ref=<commit>`,
+  `--save=<dir>`, `--write`; `--help` prints them). It runs the suite in a container like the job `render` of CI
+  (Ubuntu 26.04, 4 CPUs) and gives CI's scores; start OrbStack first with `open -a OrbStack`. The first run builds the
+  image once (a few minutes), and a later run of 29 fixtures took 21 s. On 2026-12-07 it gave CI's score of each of
+  those fixtures to 0.1 points, so a line that it writes with `--write` is CI's line.
 
 ## Report (your final message; at most 12 lines, no preamble)
 

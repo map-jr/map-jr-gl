@@ -11,6 +11,10 @@
 // 4. It runs the suite with BROWSER=chromium when BROWSER is not a browser of Playwright (the Mac sets BROWSER=open).
 //    For Chromium it uses the pinned build in .cache-pw when installed, and prints one line that names the build.
 // 5. It prints the PASS, FAIL and SKIP counts and each FAIL line, and keeps the complete output in .cache/agents/.
+//    The file grows while the suite runs, so a suite that is stopped (a signal, the limit of time, SIGKILL) leaves what it
+//    printed. On SIGINT, SIGTERM, SIGHUP and at the limit of time it prints the counts and the FAIL lines of what ran so far.
+//    There is no limit of time unless SUITE_LIMIT is set: SUITE_LIMIT=<seconds> counts from the start of this script, and
+//    is for a caller that runs the suite in the foreground under a Bash timeout (use a value just under it, such as 570).
 // 6. It stops the server in every case. The server and the suite also end by themselves when this script ends,
 //    even when it is killed, because each of them exits when its standard input closes.
 //
@@ -20,11 +24,12 @@ import {spawn, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {createServer} from 'node:net';
 import {createRequire} from 'node:module';
-import {existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync} from 'node:fs';
+import {appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
+const startedAt = Date.now();
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const args = process.argv.slice(2), noBuild = args[0] === '--no-build';
 if (noBuild) args.shift();
@@ -131,7 +136,10 @@ const start = (cmdArgs, env, out) => {
     return child;
 };
 const stop = () => { for (const c of children) c.kill('SIGTERM'); };
-for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { stop(); console.error(`suite.mjs: stopped by ${sig}; the server is stopped.`); process.exit(130); });
+// What the run has printed so far; set once the suite starts (see below).
+let report = null;
+const stopWith = (why, code) => { stop(); console.error(`suite.mjs: ${why}; the server is stopped.`); report?.(null, true); process.exit(code); };
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => stopWith(`stopped by ${sig}`, 130));
 process.on('exit', stop);
 
 const env = {};
@@ -158,13 +166,18 @@ const name = path.basename(suite, '.mjs'), outDir = path.join(root, '.cache/agen
 mkdirSync(outDir, {recursive: true});
 const outFile = path.join(outDir, `${name}-${env.PORT ?? process.pid}.txt`);
 let output = '';
+report = (code, unfinished) => {
+    const lines = output.split('\n'), fails = lines.filter(l => l.startsWith('FAIL'));
+    console.log(`${suite}: ${lines.filter(l => l.startsWith('PASS')).length} passed, ${fails.length} failed, ${lines.filter(l => l.startsWith('SKIP')).length} skipped, ${unfinished ? 'not finished' : `exit code ${code}`}`);
+    for (const l of fails) console.log(l);
+    if (unfinished || (code !== 0 && !fails.length)) console.log(lines.slice(-15).join('\n'));
+    console.log(`suite.mjs: the complete output is in ${path.relative(root, outFile)}`);
+    return code === 0 && !fails.length;
+};
+writeFileSync(outFile, '');
 console.log(`suite.mjs: running ${[suite, ...suiteArgs].join(' ')}${env.BROWSER ? ' with BROWSER=chromium' : ''}`);
-const code = await new Promise(resolve => start([suite, ...suiteArgs], env, d => { output += d; }).on('exit', c => resolve(c ?? 1)));
+const limit = Number(process.env.SUITE_LIMIT) || 0;
+if (limit > 0) setTimeout(() => stopWith(`the limit of ${limit} s (SUITE_LIMIT) passed`, 124), Math.max(0, limit * 1000 - (Date.now() - startedAt)));
+const code = await new Promise(resolve => start([suite, ...suiteArgs], env, d => { output += d; appendFileSync(outFile, d); }).on('exit', c => resolve(c ?? 1)));
 stop();
-writeFileSync(outFile, output);
-const lines = output.split('\n'), fails = lines.filter(l => l.startsWith('FAIL'));
-console.log(`${suite}: ${lines.filter(l => l.startsWith('PASS')).length} passed, ${fails.length} failed, ${lines.filter(l => l.startsWith('SKIP')).length} skipped, exit code ${code}`);
-for (const l of fails) console.log(l);
-if (code !== 0 && !fails.length) console.log(lines.slice(-15).join('\n'));
-console.log(`suite.mjs: the complete output is in ${path.relative(root, outFile)}`);
-process.exit(code === 0 && !fails.length ? 0 : 1);
+process.exit(report(code, false) ? 0 : 1);

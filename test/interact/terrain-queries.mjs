@@ -1,6 +1,6 @@
 // The checks of 3D terrain with circles and fills, the globe with terrain, and the queries of a pitched map.
 // test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
-import {check, skip} from './setup.mjs';
+import {check, skip, origin, browser} from './setup.mjs';
 
 export default async function terrainQueries({page, mode, decodes}) {
     // #1430: with 3D terrain a circle stands on the ground, and the ground in front of its centre hides it, as in MapLibre
@@ -44,6 +44,83 @@ export default async function terrainQueries({page, mode, decodes}) {
             return {behind: await red([0.02, 0], {zoom: 14, pitch: 80}, 'none'), front: await red([0, 0], {zoom: 13, pitch: 60}, 'whole')};
         }, mode);
         check(`[${mode}] 3D terrain: a circle behind a ridge is hidden, and a circle in front of it is whole (#1430)`, r.behind === 0 && r.front > 1100, JSON.stringify(r));
+    }
+    // #2946, #2952: the camera, the queries and the first elevation requests use the level that the mesh of the ground draws
+    // from (one level above the ground tile). The terrain has ridges of about 2 pixels of a tile of level 11, so that each level
+    // has other heights. At zoom 12.5 and pitch 60, the height at the center is that of the bilinear read of the tile of level 11
+    // (not of a deeper level), the center has that height when the map is idle and not 0 (the elevation tiles of level 11 and the levels above it (coarser ones) come 800 ms late), and no elevation tile of a level above 12 is requested: the nearest ground tiles are of level 13 and read level 12, and the tiles of the level of the view (13 there) that `demFirst` asked for before are not read.
+    if (!decodes) skip(`[${mode}] 3D terrain: the height at the center and the requested tiles are those of the level that the mesh reads (#2946, #2952)`, 'no OffscreenCanvas in the page or in workers');
+    else {
+        // The code of 3D terrain arrives 1.5 s late, so that the requests that the map makes before it has it (`demFirst`) are the same in each run.
+        const late = async route => { await new Promise(r => setTimeout(r, 1500)); await route.continue().catch(() => {}); };
+        // (A new page: a page that has loaded the code of 3D terrain once does not ask for it again.)
+        const fresh = await browser.newPage();
+        await fresh.goto(origin + '/dist/map-jr-gl-worker-vertical.js'); // (a page of the demo without a map)
+        await fresh.route(/map-jr-gl-(worker-)?dem[-.]/, late);
+        const r = await fresh.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), proto = 'level' + renderer;
+            const f = (lng, lat) => 800 + 600 * Math.sin(lng * 40) * Math.cos(lat * 37) + 150 * Math.sin(lng * 4000) * Math.cos(lat * 1300);
+            const lngAt = (z, x, i) => (x + i / 256) / 2 ** z * 360 - 180, latAt = (z, y, j) => Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + j / 256) / 2 ** z))) * 180 / Math.PI;
+            const asked = new Map();
+            mod.addProtocol(proto, async p => {
+                const [z, x, y] = p.url.split('://')[1].split('/').map(Number), c = new OffscreenCanvas(256, 256), g = c.getContext('2d'), img = g.createImageData(256, 256);
+                asked.set(z, (asked.get(z) ?? 0) + 1);
+                // The tiles that the mesh reads come after the deeper ones, so that the center must wait for them (#820, #3056, #2946).
+                if (z <= 11) await new Promise(r => setTimeout(r, 800));
+                for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) {
+                    const q = Math.round((f(lngAt(z, x, i + 0.5), latAt(z, y, j + 0.5)) + 32768) * 256), k = (j * 256 + i) * 4;
+                    img.data[k] = q >> 16; img.data[k + 1] = (q >> 8) & 255; img.data[k + 2] = q & 255; img.data[k + 3] = 255;
+                }
+                g.putImageData(img, 0, 0);
+                return {data: await (await c.convertToBlob({type: 'image/png'})).arrayBuffer()};
+            });
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:700px;z-index:60'}));
+            const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: [proto + '://{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, maxzoom: 14}}, terrain: {source: 'dem'},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}]};
+            const center = [8.3, 46.8], map = new mod.Map({container: el, style, center, zoom: 12.5, pitch: 60, renderer, attributionControl: false});
+            try {
+                await new Promise((r, j) => { map.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "3D terrain: the height at the center and the requested tiles are those of the level that the mesh reads"')), 30000); });
+                const atIdle = map.getCenterElevation();
+                // The bilinear read of the tile of level 11 at the center, as the mesh reads it.
+                const n = 2 ** 11, mx = (center[0] + 180) / 360, my = (1 - Math.log(Math.tan(Math.PI / 4 + center[1] * Math.PI / 360)) / Math.PI) / 2;
+                const tx = Math.floor(mx * n), ty = Math.floor(my * n), fx = (mx * n - tx) * 256 - 0.5, fy = (my * n - ty) * 256 - 0.5, x0 = Math.floor(fx), y0 = Math.floor(fy), ax = fx - x0, ay = fy - y0;
+                const cl = v => Math.min(255, Math.max(0, v)), H = (i, j) => f(lngAt(11, tx, cl(i) + 0.5), latAt(11, ty, cl(j) + 0.5)); // (a read past the edge of the tile takes the sample on the edge)
+                const want = (H(x0, y0) * (1 - ax) + H(x0 + 1, y0) * ax) * (1 - ay) + (H(x0, y0 + 1) * (1 - ax) + H(x0 + 1, y0 + 1) * ax) * ay;
+                // The height reaches the value that is wanted (the elevation tile of level 11 is loaded) for up to 10 s.
+                let got = null;
+                for (let t = 0; t < 50; t++) { got = map.queryTerrainElevation(center); if (got !== null && Math.abs(got - want) < 0.05) break; await new Promise(r => setTimeout(r, 200)); }
+                return {got, want, atIdle, requests: [...asked.values()].reduce((a, b) => a + b, 0), levels: Object.fromEntries([...asked].sort((a, b) => a[0] - b[0]))};
+            } finally { map.remove(); el.remove(); }
+        }, mode);
+        await fresh.close();
+        check(`[${mode}] 3D terrain: the height at the center and the requested tiles are those of the level that the mesh reads (#2946, #2952)`,
+            r.got !== null && Math.abs(r.got - r.want) < 0.05 && Math.abs(r.atIdle - r.want) < 0.5 && Math.max(...Object.keys(r.levels)) <= 12, JSON.stringify(r));
+    }
+    // #2954: below the `minzoom` of the terrain source (zoom 3, minzoom 5) no elevation tile is requested and the ground is
+    // flat, so the map is idle as soon as its other tiles are drawn. Before, it waited 3 s for a center height that never came.
+    // The time to idle of the map with terrain is compared with that of the same map without terrain, made just before it.
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), asked = [];
+            mod.addProtocol('below' + renderer, async p => { asked.push(p.url); return {data: new ArrayBuffer(0)}; });
+            const idleAfter = async terrain => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:500px;z-index:60'}));
+                const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: ['below' + renderer + '://{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, minzoom: 5, maxzoom: 12},
+                    p: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-20, -20], [20, -20], [20, 20], [-20, 20], [-20, -20]]]}}}, ...terrain ? {terrain: {source: 'dem'}} : {},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'f', type: 'fill', source: 'p', paint: {'fill-color': '#0a0'}}]};
+                const t0 = performance.now(), map = new mod.Map({container: el, style, center: [0, 0], zoom: 3, pitch: 40, renderer, attributionControl: false});
+                try {
+                    await new Promise((r, j) => { map.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "3D terrain below the minzoom of its source: idle comes as soon as without terrain"')), 30000); });
+                    return {ms: Math.round(performance.now() - t0), elevation: map.getCenterElevation()};
+                } finally { map.remove(); el.remove(); }
+            };
+            // (The first map with terrain loads the code of 3D terrain, which this check does not measure.)
+            await idleAfter(true);
+            const flat = await idleAfter(false), withTerrain = await idleAfter(true);
+            return {flat: flat.ms, terrain: withTerrain.ms, elevation: withTerrain.elevation, asked: asked.length};
+        }, mode);
+        check(`[${mode}] 3D terrain below the minzoom of its source: idle comes as soon as without terrain, and the center is at sea level (#2954)`,
+            r.terrain < r.flat + 1500 && r.elevation === 0 && r.asked === 0, JSON.stringify(r));
     }
     // #1430: on the globe with 3D terrain, project() gives the place where a circle is drawn, and queryRenderedFeatures
     // finds it there. The ground is 3000 m everywhere (before, project() took the place at sea level, 15 px off).

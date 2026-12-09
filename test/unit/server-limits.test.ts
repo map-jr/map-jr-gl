@@ -95,6 +95,34 @@ test('server limits: each render of one style object fetches its GeoJSON again, 
     assert.deepEqual(requested, ['https://data.test/points.geojson', 'https://data.test/points.geojson', 'https://data.test/points.geojson']);
 });
 
+test('server limits: a data: URL passes allowHosts and counts for maxBytes, a blob: or file: URL gets a message (#3204)', async () => {
+    const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
+    const dataURL = 'data:image/png;base64,' + btoa(String.fromCharCode(...png));
+    const requested: string[] = [];
+    const fetch = (url: string, init?: RequestInit) => { requested.push(url); return /^(data|blob):/.test(url) ? globalThis.fetch(url, init) : Promise.resolve(new Response(bytes)); };
+    const picture = (url: string) => ({...style(), sources: {...style().sources, i: {type: 'image', url, coordinates: [[center[0] - 0.001, center[1] + 0.001], [center[0] + 0.001, center[1] + 0.001], [center[0] + 0.001, center[1] - 0.001], [center[0] - 0.001, center[1] - 0.001]]}},
+        layers: [...style().layers, {id: 'i', type: 'raster', source: 'i'}]});
+    const {svg} = await render(fetch, {allowHosts: ['tiles.test'], inlineImages: true}, picture(dataURL));
+    assert.ok(svg.includes(`href="${dataURL}"`), 'the image of the data: URL is embedded');
+    await assert.rejects(render(fetch, {allowHosts: ['tiles.test'], inlineImages: true, maxBytes: png.length - 1}, picture(dataURL)), /is larger than "maxBytes"/);
+    // A blob that the process of the server made is not read by a style under allowHosts, and without allowHosts it is.
+    const blobURL = URL.createObjectURL(new Blob([png], {type: 'image/png'}));
+    requested.length = 0;
+    await assert.rejects(render(fetch, {allowHosts: ['tiles.test'], inlineImages: true}, picture(blobURL)),
+        new RegExp(`^Error: \\[map-jr-gl\\] E3204 server render: "allowHosts" refuses ${blobURL.replace(/[.:-]/g, '\\$&')}, because only an http: or https: URL`));
+    assert.ok(!requested.includes(blobURL), 'the blob: URL is not requested');
+    assert.ok((await render(fetch, {inlineImages: true}, picture(blobURL))).svg.includes(`href="${dataURL}"`));
+    URL.revokeObjectURL(blobURL);
+    requested.length = 0;
+    await assert.rejects(render(fetch, {allowHosts: ['tiles.test']}, style('file:///etc/{z}/{x}/{y}.pbf')),
+        /^Error: \[map-jr-gl\] E3204 server render: "allowHosts" refuses file:\/\/\/etc\/14\/4823\/6160\.pbf, because only an http: or https: URL of a listed host, or a data: URL, passes\. Write an http: or https: URL/);
+    assert.deepEqual(requested, []);
+    // A scheme with a host is refused too, although its host is in the list (#3221).
+    for (const url of ['file://tiles.test/etc/hosts', 'ftp://tiles.test/tile.pbf'])
+        await assert.rejects(render(fetch, {allowHosts: ['tiles.test']}, style(url)), /E3204 server render: "allowHosts" refuses (file|ftp):\/\/tiles\.test\//);
+    assert.deepEqual(requested, []);
+});
+
 test('server limits: a redirect is followed only to a host in allowHosts', async () => {
     const requested: string[] = [], modes: unknown[] = [];
     const to = (location: string) => async (url: string, init?: RequestInit) => {
@@ -109,6 +137,14 @@ test('server limits: a redirect is followed only to a host in allowHosts', async
     const {tiles} = await render(to('//mirror.test/tile.pbf'), {allowHosts: ['tiles.test', 'mirror.test']});
     assert.deepEqual(requested, ['https://tiles.test/14/4823/6160.pbf', 'https://mirror.test/tile.pbf']);
     assert.equal(tiles.length, 1);
+    // A redirect to a file: URL has no host (#3204); a redirect to a data: URL reaches no host and passes.
+    requested.length = 0;
+    await assert.rejects(render(to('file:///etc/passwd'), {allowHosts: ['tiles.test']}), /E3204 server render: "allowHosts" refuses file:\/\/\/etc\/passwd, because only an http: or https: URL/);
+    assert.deepEqual(requested, ['https://tiles.test/14/4823/6160.pbf']);
+    await assert.rejects(render(to('ftp://tiles.test/tile.pbf'), {allowHosts: ['tiles.test']}), /E3204 server render: "allowHosts" refuses ftp:\/\/tiles\.test\/tile\.pbf/);
+    const tile = 'data:application/x-protobuf;base64,' + Buffer.from(bytes).toString('base64');
+    const viaData = await render(async (url, init) => url.startsWith('data:') ? globalThis.fetch(url, init) : to(tile)(url, init), {allowHosts: ['tiles.test']});
+    assert.match(viaData.svg, /<path fill="#00aaff"/);
     // A redirect that does not end.
     await assert.rejects(render(async () => new Response(null, {status: 302, headers: {location: '/again'}}), {allowHosts: ['tiles.test']}), /was redirected more than 5 times/);
     // A fetch that follows the redirect itself: the response says where it came from.
@@ -127,4 +163,16 @@ test('server limits: a wrong value of an option gets a message', async () => {
     await assert.rejects(render(fetch, {maxBytes: '1MB'}), /"maxBytes" is 1MB/);
     await assert.rejects(render(fetch, {allowHosts: ['https://tiles.test']}), /"allowHosts" is \["https:\/\/tiles\.test"\]\. Pass a list of host names without a scheme/);
     await assert.rejects(render(fetch, {allowHosts: 'tiles.test'}), /"allowHosts" is "tiles\.test"/);
+});
+
+test('server limits: a view that needs more than maxTiles tiles rejects fast, by size, by pitch and by maxTiles', async () => {
+    const never = async () => new Response(null, {status: 204});
+    for (const more of [{zoom: 14, width: 16384, height: 16384}, {zoom: 14, width: 16000, height: 16000, pitch: 60}, {zoom: 14, width: 3000, height: 3000, maxTiles: 10}]) {
+        const start = Date.now();
+        await assert.rejects(render(never, more), /^Error: \[map-jr-gl\] E3243 server render: the view needs more than the "maxTiles" of \d+ tiles from the source "s"\. /);
+        assert.ok(Date.now() - start < 1000);
+    }
+    // A high pitch at a low zoom stays within the default.
+    const {tiles} = await render(async () => new Response(null, {status: 204}), {zoom: 2, pitch: 85, maxPitch: 85, width: 800, height: 600});
+    assert.ok(tiles.length > 0 && tiles.length < 1000);
 });

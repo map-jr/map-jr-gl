@@ -4,7 +4,7 @@ import {browser, origin, check} from './setup.mjs';
 import {browserName} from '../launch.mjs';
 import {readFileSync} from 'node:fs';
 
-export default async function globe({page, mode}) {
+export default async function globe({page, mode, workerCan}) {
     // The globe (#463): a map with the projection globe draws a sphere (the corners of the canvas stay empty), places
     // a point where `project` says, turns under a drag as in MapLibre GL JS, and turns into Mercator at zoom 12.
     // A second map on the page with Mercator is not affected.
@@ -199,6 +199,28 @@ export default async function globe({page, mode}) {
         check(`[${mode}] the globe: a line north of 85.05° N or south of 85.05° S has the width of MapLibre GL JS within 2%, and Mercator clips it at the edge of the world (#2307)`,
             ['globe 88', 'globe -88', 'globe 84', 'mercator 88'].every(k => poleInk['ml ' + k] > 200 && Math.abs(poleInk['ours ' + k] - poleInk['ml ' + k]) <= poleInk['ml ' + k] * 0.02)
             && poleInk['ml globe 88'] > poleInk['ml mercator 88'] * 2, JSON.stringify(poleInk));
+        // The shader of the globe takes the longitude relative to the center, so that an imprecise cos on the GPU does
+        // not move features near the center: a line at the latitude of the center at lat 47, lng 8, zoom 10 is drawn at
+        // y 200. Before, SwiftShader (the WebGL of CI on Linux) drew it at y 188.8, because its cos(8°) is off by -1.87e-4
+        // (#3455). A GPU with a precise cos drew it at y 199.9 before and after.
+        const middle = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:60'}));
+            const style = {version: 8, projection: {type: 'globe'}, sources: {s: {type: 'geojson', data: {type: 'LineString', coordinates: [[7.9, 47], [8.1, 47]]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}}, {id: 'l', type: 'line', source: 's', paint: {'line-color': '#fff', 'line-width': 2}}]};
+            const map = new mod.Map({container: el, style, center: [8, 47], zoom: 10, renderer, attributionControl: false});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+            const bmp = await createImageBitmap(await map.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+            c.drawImage(bmp, 0, 0);
+            const k = bmp.width / 400, d = c.getImageData(Math.round(190 * k), 0, Math.round(20 * k), bmp.height).data;
+            let sy = 0, sw = 0;
+            for (let i = 0; i < d.length; i += 4) { const w = d[i] / 255; sy += w * (Math.floor(i / 4 / Math.round(20 * k)) + 0.5); sw += w; }
+            const p = map.project([8, 47]);
+            map.remove(); el.remove();
+            return {drawn: sw ? +(sy / sw / k).toFixed(2) : null, projected: [p.x, p.y].map(v => +v.toFixed(2))};
+        }, mode);
+        check(`[${mode}] the globe: a line at the latitude of the center at lat 47, lng 8, zoom 10 is drawn within 1 px of the middle (#3455)`,
+            middle.drawn !== null && Math.abs(middle.drawn - 200) <= 1 && Math.abs(middle.projected[1] - 200) <= 0.01, JSON.stringify(middle));
         // On a pitched Mercator map icon-translate moves the point in tile units, as in MapLibre GL JS: [0, 60] at pitch 60
         // moves the icon about 27 pixels down the screen, not 60 (#2021). The anchor `viewport` does the same.
         const pitched = await page.evaluate(async renderer => {
@@ -520,10 +542,13 @@ export default async function globe({page, mode}) {
                 return out;
             }, [mode, mollweide, handler]).catch(e => ({error: String(e)}));
             await own.close();
-            const moved = (name, why) => flat.moves?.some(([n, renderer, dx]) => n === name && renderer === 'main' && Math.abs(dx) < 0.01) && (mode === 'main' || said.some(t => t.includes('E798') && t.includes(name) && t.includes(why)));
+            // (A browser that cannot render in a worker draws the map of the worker mode on the main thread from the start,
+            // so no map moves there and none writes E798; #2875.)
+            const drawsIn = workerCan ? mode : 'main';
+            const moved = (name, why) => flat.moves?.some(([n, renderer, dx]) => n === name && renderer === 'main' && Math.abs(dx) < 0.01) && (drawsIn === 'main' || said.some(t => t.includes('E798') && t.includes(name) && t.includes(why)));
             check(`[${mode}] addProjection without a tile grid: Mollweide renders in the ${mode} mode, draws its outline and a circle where project puts it, project gives the point of forward and unproject takes it back, also after setProjection in the compat entry (#2825)`,
-                flat.renderer === mode && flat.inside?.every(v => v) && flat.outside?.every(v => !v) && flat.project.every(v => Math.abs(v) < 0.01) && flat.circle[0] && flat.circle.slice(1).every(v => v) && flat.back.flat().every(v => Math.abs(v) < 0.001)
-                && flat.compat?.renderer === mode && JSON.stringify(flat.compat.events) === JSON.stringify([fixture.MOLLWEIDE.name]) && Math.abs(flat.compat.project) < 0.01, JSON.stringify({flat, said}));
+                flat.renderer === drawsIn && flat.inside?.every(v => v) && flat.outside?.every(v => !v) && flat.project.every(v => Math.abs(v) < 0.01) && flat.circle[0] && flat.circle.slice(1).every(v => v) && flat.back.flat().every(v => Math.abs(v) < 0.001)
+                && flat.compat?.renderer === drawsIn && JSON.stringify(flat.compat.events) === JSON.stringify([fixture.MOLLWEIDE.name]) && Math.abs(flat.compat.project) < 0.01, JSON.stringify({flat, said}));
             check(`[${mode}] addProjection without a tile grid: a projection without definition, or one that the handler refuses, moves a map in a worker to the main thread with E798 (#2825)`,
                 moved('custom:no-definition', 'has no') && moved('custom:refused', 'unknown definition +proj=refused'), JSON.stringify({moves: flat.moves, said}));
             check(`[${mode}] addProjection without a tile grid: GLSL that does not compile writes E42825 once with the log of the compiler of the map, and the map draws Mercator (#2825)`,

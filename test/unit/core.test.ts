@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {Transform, bezier, mercX, mercY} from '../../src/geo/geo.ts';
+import {Transform, bezier, mercX, mercY, tileProjector} from '../../src/geo/geo.ts';
 import {compileExpr, compileFilter, compileProp, parseColor, pickImage} from '../../src/style/expr.ts';
 import {applySSROverrides, compileLayer} from '../../src/style/style.ts';
 import {LINE_VERTEX, buildTile, tessellate, type Batch} from '../../src/tiles/tile.ts';
@@ -40,6 +40,14 @@ test('transform: the GPU matrix agrees with projectTile, including height', () =
         const sx = ((m[0] * x + m[4] * y + m[8] * h + m[12]) / w + 1) / 2 * t.width, sy = (1 - (m[1] * x + m[5] * y + m[9] * h + m[13]) / w) / 2 * t.height;
         const [px, py] = t.projectTile(id, x, y, h);
         close(sx, px, 1e-2); close(sy, py, 1e-2);
+    }
+});
+
+test('transform: tileProjector gives the numbers of projectTile to the last bit on flat ground, with a roll and a raised center (#3348)', () => {
+    const id = {z: 14, x: 4823, y: 6160, w: 1, key: '14/4823/6160'}, o: [number, number, number] = [0, 0, 0];
+    for (const t of [camera(50, 25), Object.assign(camera(70, -120), {roll: 10, elevation: 300}), camera(0, 0)]) {
+        const at = tileProjector(t, id);
+        for (const [x, y] of [[0, 0], [4096, 4096], [2000.25, -1000.5], [8000, 3]]) assert.deepEqual(at(x, y, o), t.projectTile(id, x, y), `${x},${y}`);
     }
 });
 
@@ -1363,4 +1371,22 @@ test('transform: a drag through a pitch of 90 has no frame in which the ground i
     // The same with the center 10 km above the ground (setCenterElevation): the camera is in the plane of the center.
     t.elevation = 10000; t.set(undefined, undefined, undefined, 90);
     assert.ok(spread() > 1e-5, 'pitch 90 with a center above the ground');
+});
+
+test('sizedSVG accepts a comment, an XML declaration and a DOCTYPE before the svg element (#3234)', () => {
+    for (const head of ['<!-- a -->', '<?xml version="1.0"?>\n<!-- a -->\n', '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">', '<!-- <svg width="1"> -->']) {
+        assert.match(sizedSVG(head + '<svg width="9" height="9"><rect/></svg>', 18, 18), /width="18" height="18" viewBox="0 0 9 9"><rect\/><\/svg>$/);
+    }
+});
+
+test('parseSVG skips a long prolog in linear time (#3234)', () => {
+    const time = (n: number) => { const t = performance.now(); assert.throws(() => sizedSVG('<!--a-->'.repeat(n) + 'x', 1, 1)); return performance.now() - t; };
+    time(500);
+    const small = Math.max(time(2000), 1), big = time(16000);
+    assert.ok(big < small * 8 * 4, `16000 comments took ${big} ms, 2000 took ${small} ms`);
+    const open = (n: number) => { const t = performance.now(); svgSize('<!--'.repeat(n)); return performance.now() - t; };
+    open(500);
+    const so = Math.max(open(2000), 1), bo = open(16000);
+    assert.ok(bo < so * 8 * 4, `16000 unclosed comments took ${bo} ms, 2000 took ${so} ms`);
+    assert.match(sizedSVG('<!--a-->'.repeat(5000) + '<svg width="9" height="9"></svg>', 2, 2), /width="2"/);
 });

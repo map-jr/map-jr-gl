@@ -28,6 +28,18 @@ export interface TileID { z: number; x: number; y: number; w: number; key: strin
 export const tileOrder = (a: {id: TileID; tile: {z?: number}}, b: typeof a) => (b.tile.z ?? b.id.z) - (a.tile.z ?? a.id.z) || a.id.w - b.id.w || a.id.x - b.id.x || a.id.y - b.id.y;
 
 /**
+ * The level of the elevation tiles that shape a ground tile, as the TerrainTileManager of MapLibre GL JS chooses it: one
+ * level above the ground tile (its `deltaZoom`), within the zoom range of the source, also for a source whose images
+ * are wider than its `tileSize`. A ground tile then gets as many heights across as MapLibre GL JS gives it, which is half
+ * the width of the image of an elevation tile. Where the source has no tile at the level, a level above stands in.
+ * (#2725: one level deeper drew a spiky surface where MapLibre GL JS is smooth.) The camera, the queries and the first
+ * elevation requests use it too, for the ground tile at the zoom of the map (#2946, #2952).
+ */
+export function demLevel(id: {z: number}, src: {minzoom: number; maxzoom: number}) {
+    return Math.min(id.z, Math.max(src.minzoom, Math.min(id.z - 1, src.maxzoom)));
+}
+
+/**
  * With 3D terrain, heights are kept on the CPU as one square grid per elevation tile, with one sample for each pixel of
  * its image up to this many a side. A wider image gets cells that take the mean of the pixels that they cover.
  */
@@ -335,7 +347,12 @@ export class Transform {
     set(center: LngLatLike | undefined, zoom?: number, bearing?: number, pitch?: number, roll?: number) {
         if (pitch !== undefined) this.pitch = clamp(pitch, this.minPitch, Math.min(MAX_PITCH, this.maxPitch));
         const lat0 = this.lat;
-        if (center) [this.lng, this.lat] = toLngLat(center);
+        if (center) {
+            [this.lng, this.lat] = toLngLat(center);
+            // A longitude of many worlds keeps no fraction of a degree, and the tile cover would never reach its end (#3557). The
+            // same place in the first world is the same view, and a longitude within a million degrees stays as it is given.
+            if (Math.abs(this.lng) > 1e6) this.lng = ((this.lng + 180) % 360 + 360) % 360 - 180;
+        }
         // On the globe a new center without a zoom keeps the size of the globe on the screen, and the zoom changes
         // with the latitude instead, as in MapLibre GL JS. (`constrain` applies the floor of the zoom after it has kept
         // a flat world in view, which can move the center back and the zoom with it; #2816.)
@@ -445,6 +462,7 @@ export class Transform {
      * The camera model, shared by every projection below. A point (dx, dy) pixels from the center on the map plane
      * (and z pixels above the height of the ground at the center) is rotated by the bearing, tilted by the pitch, seen in perspective from
      * `cameraDistance` away, then turned by the roll about the map center on the screen. With no pitch this reduces to the plain 2D rotation.
+     * `tileProjector` repeats these steps for many points: change both together.
      */
     private view(dx: number, dy: number, z = 0, out?: [number, number, number]): [number, number, number] {
         const a = this.angle, cos = Math.cos(a), sin = Math.sin(a), p = this.pitch * Math.PI / 180, d = this.cameraDistance;
@@ -548,13 +566,16 @@ export class Transform {
         return (a + b) / 2;
     }
 
-    /** With 3D terrain: whether the ground hides a point on the surface (a label behind a ridge, say) from the camera. */
-    occluded(mx: number, my: number): boolean {
+    /**
+     * With 3D terrain: whether the ground hides a point on the surface (a label behind a ridge, say) from the camera, or
+     * the point `h` m high there (a label that `symbol-height-offset` lifts).
+     */
+    occluded(mx: number, my: number, h = this.heightAt?.(mx, my) ?? 0): boolean {
         if (!this.heightAt || this.pitch < 1 || this.globeness) return false;
         const p = this.pitch * Math.PI / 180, d = this.cameraDistance, ws = this.worldSize, ppm = this.pixelsPerMetre, a = this.angle;
         // The camera sits back from the map center along the view direction, above the ground there.
         const back = d * Math.sin(p) / ws, camX = this.mx + Math.sin(a) * back, camY = this.my + Math.cos(a) * back;
-        const camH = this.elevation + d * Math.cos(p) / ppm, h = this.heightAt(mx, my), slack = (camH - this.elevation) * 0.008;
+        const camH = this.elevation + d * Math.cos(p) / ppm, slack = (camH - this.elevation) * 0.008;
         for (let i = 1; i < 40; i++) {
             const t = i / 40 * 0.98; // stop short of the point itself
             if (this.heightAt(camX + (mx - camX) * t, camY + (my - camY) * t) > camH + (h - camH) * t + slack) return true;
@@ -722,6 +743,8 @@ export class Transform {
      */
     panned(sx: number, sy: number): [number, number] {
         if (!this.globeness) return this.unprojectFlat(this.cx + sx, this.cy + sy);
+        // A flat projection moves by the pixels of the gesture, as a drag does: the place under (cx + sx, cy + sy) comes to the center (#2976).
+        if (this.flat) { const t = Object.assign(new Transform(), this); this.globe!.drag(t, this.cx + sx, this.cy + sy, this.cx, this.cy); return [t.lng, t.lat]; }
         [sx, sy] = this.rolled(sx, sy, true);
         const a = this.angle, east = Math.cos(a) * sx + Math.sin(a) * sy, south = -Math.sin(a) * sx + Math.cos(a) * sy;
         // Degrees per pixel at the center, and the speed of longitude: 1 / cos(latitude), or with the latitude capped at
@@ -791,6 +814,9 @@ export class Transform {
             cos * ox - sin * oy + this.cx, sin * ox + cos * oy + this.cy];
     }
 
+    /** The most tiles that `tileCover` returns for one source. A cover with more throws a `RangeError` before it is built (the server render sets it). */
+    maxTiles = Infinity;
+
     /** `tileSize` shifts the zoom level chosen: 256px tiles are fetched one level deeper than 512px ones. */
     tileCover(minzoom: number, maxzoom: number, tileSize = TILE_SIZE, round = false, lod?: number[]): TileID[] {
         const all = this.cover(minzoom, maxzoom, tileSize, round, lod);
@@ -816,6 +842,7 @@ export class Transform {
         const out: TileID[] = [];
         const cx = this.mx * n, cy = this.my * n;
         const ty0 = clamp(Math.floor(y0 * n), 0, n - 1), ty1 = clamp(Math.floor(y1 * n), 0, n - 1);
+        if ((Math.floor(x1 * n) - Math.floor(x0 * n) + 1) * (ty1 - ty0 + 1) > this.maxTiles) throw new RangeError('tiles');
         for (let tx = Math.floor(x0 * n); tx <= Math.floor(x1 * n); tx++) {
             const w = Math.floor(tx / n), x = tx - w * n;
             for (let y = ty0; y <= ty1; y++) out.push({z, x, y, w, key: `${z}/${x}/${y}`});
@@ -864,7 +891,7 @@ export class Transform {
             const wanted = !this.mlRule() ? maxZ : Math.min(maxZ, (round ? Math.round : Math.floor)(lodZoom(lod ?? [9.314, 3], exact,
                 Math.hypot(clamp(cam[0], x0, x1) - cam[0], clamp(cam[1], y0, y1) - cam[1]), camZ, d / ws, this.fov)));
             // Far ground that wants a level below the source's minimum zoom has no tile, as in MapLibre (#1480).
-            if (z >= maxZ || z >= wanted) { if (z >= minZ) out.push({z, x, y, w, key: `${z}/${x}/${y}`}); return; }
+            if (z >= maxZ || z >= wanted) { if (z >= minZ) { if (out.length >= this.maxTiles) throw new RangeError('tiles'); out.push({z, x, y, w, key: `${z}/${x}/${y}`}); } return; }
             for (let i = 0; i < 4; i++) visit(z + 1, x * 2 + (i & 1), y * 2 + (i >> 1), w);
         };
         const w0 = Math.floor(Math.min(...quad.map(q => q[0]))), w1 = Math.floor(Math.max(...quad.map(q => q[0])));
@@ -872,6 +899,29 @@ export class Transform {
         const dist = (t: TileID) => { const n = 2 ** t.z; return ((t.x + 0.5) / n + t.w - cx) ** 2 + ((t.y + 0.5) / n - cy) ** 2; };
         return out.sort((a, b) => dist(a) - dist(b));
     }
+}
+
+/**
+ * `projectTile` of the ground for many points of the tile `id`: it writes into `out` and returns it. On flat ground (no 3D
+ * terrain, no globe) the constants of the view are worked out once, and each point gives the same numbers as
+ * `projectTile` (#3348); otherwise each point calls `projectTile`. (A function and not a method, so that only the server
+ * render, which uses it, contains it.)
+ */
+export function tileProjector(tr: Transform, id: TileID): (x: number, y: number, out: [number, number, number]) => [number, number, number] {
+    if (tr.heightAt || tr.globeness) return (x, y, out) => tr.projectTile(id, x, y, undefined, out);
+    const ws = tr.worldSize, n = 2 ** id.z, s = ws / n / EXTENT, ox = (id.x + id.w * n) * ws / n - tr.mx * ws, oy = id.y * ws / n - tr.my * ws;
+    // The same steps as `view`, in the same order, so that the result is the same to the last bit.
+    const a = -tr.bearing * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a), p = tr.pitch * Math.PI / 180, sp = Math.sin(p), cp = Math.cos(p), d = tr.cameraDistance;
+    const z = (0 - tr.elevation) * tr.pixelsPerMetre, zc = z * Math.cos(p), zs = z * Math.sin(p), cx = tr.cx, cy = tr.cy;
+    const r = tr.roll * Math.PI / 180, rc = Math.cos(r), rs = Math.sin(r), roll = !!tr.roll;
+    return (x, y, o) => {
+        const dx = ox + x * s, dy = oy + y * s, rx = cos * dx - sin * dy, ry = sin * dx + cos * dy;
+        const depth = d - ry * sp - zc, k = d / depth;
+        let X = rx * k, Y = (ry * cp - zs) * k;
+        if (roll) { const t = rc * X + rs * Y; Y = rc * Y - rs * X; X = t; }
+        o[0] = X + cx; o[1] = Y + cy; o[2] = depth;
+        return o;
+    };
 }
 
 /**
@@ -958,24 +1008,43 @@ export function zoomInertia(samples: {t: number; x: number}[], now: number) {
  * bearing (`y`) of the pinch once per frame, and `pan` the center of the fingers. The zoom (see `zoomInertia`) and the
  * rotation (see `turnInertia`) go on in one ease around the center of the fingers, which leaves out the movement of the
  * center, and the ease lasts as long as the longest of the three would (the pan at most 1400 px per second, decelerating
- * by 2500 px per second). Returns the zoom and the bearing still to come (0 for an axis without inertia) and the duration
- * in ms, or nothing when neither the zoom nor the bearing goes on.
+ * by 2500 px per second). Returns the zoom and the bearing still to come (0 for an axis without inertia), the duration
+ * in ms and the easing of the bearing when the bearing lasts longest, or nothing when neither the zoom nor the bearing goes on.
  */
 export function pinchInertia(samples: {t: number; x: number; y: number}[], pan: {t: number; x: number; y: number}[], now: number) {
     const z = zoomInertia(samples, now), b = turnInertia(samples.map(s => ({t: s.t, x: s.y, y: 0})), now), [from, last] = inertiaSpan(pan, now);
     const p = from && last ? Math.min(1400, Math.hypot(last.x - from.x, last.y - from.y) * 300 / Math.max(now - from.t, 1)) * 4 / 3 : 0;
-    if (z || b) return {zoom: z?.zoom ?? 0, bearing: b?.bearing ?? 0, duration: Math.max(z?.duration ?? 0, b?.duration ?? 0, p)};
+    const d = Math.max(z?.duration ?? 0, p);
+    if (z || b) return {zoom: z?.zoom ?? 0, bearing: b?.bearing ?? 0, duration: Math.max(d, b?.duration ?? 0), easing: b && b.duration > d ? b.easing : undefined};
 }
 
 /**
- * The inertia after a rotate drag, as `HandlerInertia` of MapLibre GL JS computes it: the change of the bearing (`x`)
+ * The inertia after a rotate drag, as `HandlerInertia` of MapLibre GL JS 6.21 computes it: the change of the bearing (`x`)
  * and the pitch (`y`) from the first sample of the last 60 ms (or the last but one) to the last sample, over the time
- * up to the release, gives a speed (at most 360 degrees per second for the bearing, 90 for the pitch) that decelerates
- * by 1000 degrees per second. Samples older than 160 ms count as in MapLibre GL JS: not at all. Returns the turn and the tilt still to come and the duration in ms, or nothing.
+ * up to the release, gives a speed. The pitch (at most 90 degrees per second) decelerates by 1000 degrees per second. The
+ * bearing turns on with friction (`calculateFriction`): its speed (at most 1200 degrees per second, and no inertia below
+ * 60) halves every 140 ms until it is 1 degree per second, and `easing` follows that decay when the bearing lasts longer
+ * than the pitch. Samples older than 160 ms count as in MapLibre GL JS: not at all. Returns the turn and the tilt still to
+ * come and the duration in ms, or nothing.
  */
 export function turnInertia(samples: {t: number; x: number; y: number}[], now: number) {
     const [from, last] = inertiaSpan(samples, now);
     if (!from || !last) return;
-    const speed = (d: number, max: number) => clamp(d * 300 / (now - from.t), -max, max), b = speed(last.x - from.x, 360), p = speed(last.y - from.y, 90);
-    if (b || p) return {bearing: clamp(b * Math.abs(b) / 600, -179, 179), pitch: p * Math.abs(p) / 600, duration: Math.max(Math.abs(b), Math.abs(p)) * 10 / 3};
+    const ms = now - from.t, b = clamp((last.x - from.x) * 1000 / ms, -1200, 1200), s = Math.abs(b) < 60 ? 0 : Math.abs(b), p = clamp((last.y - from.y) * 300 / ms, -90, 90);
+    const spin = s && 140 * Math.log2(s), tilt = Math.abs(p) * 10 / 3;
+    if (s || p) return {bearing: s && clamp(b * 0.14 / Math.LN2 * (1 - 1 / s), -179, 179), pitch: p * Math.abs(p) / 600, duration: Math.max(spin, tilt), easing: s && spin >= tilt ? (t: number) => (1 - s ** -clamp(t, 0, 1)) / (1 - 1 / s) : undefined};
+}
+
+/**
+ * Keeps the camera at or above sea level, as `_raiseCameraByPitchAndZoom` of MapLibre GL JS does without terrain (#1851):
+ * a camera under altitude 0 (a pitch above 90, or a center below 0) rises to it over the same point, and the pitch and
+ * the zoom are solved again with the same center. MapLibre GL JS does this on every camera update, during a gesture or
+ * an animation too.
+ */
+export function aboveSeaLevel(tr: Transform) {
+    const ppm = tr.pixelsPerMetre, d = tr.cameraDistance, p = tr.pitch * Math.PI / 180;
+    if (d * Math.cos(p) / ppm + tr.elevation >= 0) return;
+    const across = d * Math.sin(p) / ppm, up = -tr.elevation;
+    tr.pitch = Math.atan2(across, up) * 180 / Math.PI;
+    tr.zoom = Math.max(tr.minZoom, tr.zoom + Math.log2(d / ppm / Math.hypot(across, up)));
 }

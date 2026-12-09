@@ -3,10 +3,12 @@
 // package gets it.
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
+import {normalizePath} from 'vite';
+import {parse, compileScript} from 'vue/compiler-sfc';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 /** The entries of the package as the built files in dist/. */
-export const alias = [{find: '@map-jr/map-jr-gl/controls', replacement: path.join(root, '../dist/controls.js')}, {find: '@map-jr/map-jr-gl/element', replacement: path.join(root, '../dist/element.js')}, {find: '@map-jr/map-jr-gl/svelte', replacement: path.join(root, '../dist/svelte.js')}, {find: '@map-jr/map-jr-gl/maplibre-compat', replacement: path.join(root, '../dist/map-jr-gl-maplibre-compat.js')}, {find: /^@map-jr\/map-jr-gl$/, replacement: path.join(root, '../dist/map-jr-gl.js')}];
+export const alias = [{find: '@map-jr/map-jr-gl/controls', replacement: path.join(root, '../dist/controls.js')}, {find: '@map-jr/map-jr-gl/element', replacement: path.join(root, '../dist/element.js')}, {find: '@map-jr/map-jr-gl/vue', replacement: path.join(root, '../dist/vue.js')}, {find: '@map-jr/map-jr-gl/react', replacement: path.join(root, '../dist/react.js')}, {find: '@map-jr/map-jr-gl/svelte', replacement: path.join(root, '../dist/svelte.js')}, {find: '@map-jr/map-jr-gl/maplibre-compat', replacement: path.join(root, '../dist/map-jr-gl-maplibre-compat.js')}, {find: /^@map-jr\/map-jr-gl$/, replacement: path.join(root, '../dist/map-jr-gl.js')}];
 /**
  * Loads an example file (examples/<id>.js or examples/<id>.compat.js) imported with `?mount` as a module whose default
  * export is a function. An example file is the module script of a page, so an import of it would run it once; the
@@ -29,7 +31,9 @@ export const examplesAsFunctions = {
         return {code: `${imports.join('\n')}\nexport default async function () {\n${body}\nreturn map;\n}\n`, map: null};
     },
 };
-const svelteEntry = path.join(root, '../dist/svelte.js'), svelteShim = path.join(root, '../examples/harness/svelte.js');
+// (The shim's id has forward slashes, as Vite gives the import `./svelte.js` of examples/harness/mount.js: an id with
+// backslashes on Windows would be a second copy of the module, whose `made` the harness never sees; #3542.)
+const svelteEntry = path.join(root, '../dist/svelte.js'), svelteShim = normalizePath(path.join(root, '../examples/harness/svelte.js'));
 /**
  * Compiles the Svelte forms of the examples (examples/<id>.svelte) with svelte/compiler, a development dependency. An
  * import of `@map-jr/map-jr-gl/svelte` in such a file gets examples/harness/svelte.js, which keeps the map that the
@@ -45,5 +49,29 @@ export const svelteExamples = {
         if (!/\.svelte(\?mount)?$/.test(id)) return; // (not ?raw, which reads the file as text)
         const {compile} = await import('svelte/compiler');
         return {code: compile(code, {filename: id.split('?')[0], generate: 'client', css: 'injected'}).js.code, map: null};
+    },
+};
+
+const shims = {vue: [path.join(root, '../dist/vue.js'), normalizePath(path.join(root, '../examples/harness/vue.js'))], react: [path.join(root, '../dist/react.js'), normalizePath(path.join(root, '../examples/harness/react.js'))]};
+/**
+ * Compiles the Vue forms (examples/<id>.vue) with the compiler of Vue, a development dependency. The React forms
+ * (examples/<id>.jsx) need no plugin: Vite transforms their JSX. In such a file, an import of `@map-jr/map-jr-gl/vue`
+ * or `@map-jr/map-jr-gl/react` gets examples/harness/vue.js or examples/harness/react.js, which give the harness the
+ * map that the component makes (examples/harness/mount.js). The Nuxt forms (.nuxt.vue) need a Nuxt app and are not run.
+ */
+export const vueReactExamples = {
+    name: 'map-jr-vue-react-examples',
+    enforce: 'pre',
+    resolveId(source, importer) {
+        if (!importer) return;
+        const form = /\.vue(\?|$)/.test(importer) ? 'vue' : /\.jsx(\?|$)/.test(importer) ? 'react' : null;
+        if (form && (source === `@map-jr/map-jr-gl/${form}` || path.resolve(source) === shims[form][0])) return shims[form][1];
+    },
+    transform(code, id) {
+        if (!/\.vue(\?mount)?$/.test(id)) return;
+        const filename = id.split('?')[0], {descriptor, errors} = parse(code, {filename});
+        if (errors.length) throw new Error(`[map-jr-gl] examples: ${filename}: ${errors[0].message}`);
+        // (An inline template: the component is one object with its render function, and its imports stay at the top.)
+        return {code: compileScript(descriptor, {id: filename, inlineTemplate: true}).content, map: null};
     },
 };

@@ -1,11 +1,12 @@
-// `geometrySeed` of a vector source (#2967): each polygon of a feature gets a seed as a property, which the paint of a
-// `fill` or `fill-extrusion` layer reads, so that the polygons of one feature can differ.
+// `geometrySeed` of a vector source (#2967, #2989): each polygon, line and point of a feature gets a seed as a
+// property, which the paint of a layer (and the layout of a symbol layer) reads, so that the parts of one feature can differ.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {buildTile, ringSeed, type TileFeature, type TileLayers} from '../../src/tiles/tile.ts';
 import {compileLayer, geometrySeeds, resolveStyle} from '../../src/style/style.ts';
 import {TileBuilder, type TileRequest} from '../../src/tiles/tiles.ts';
 import {readFileSync} from 'node:fs';
+import {check, type Checked} from '../../src/page/mistakes.ts';
 
 type Ring = [number, number][];
 /** A square, in the direction of an outer ring (or of a hole with `hole`). */
@@ -51,8 +52,76 @@ test('a string names the property', () => {
 test('a layer whose paint does not read the property is built as before', () => {
     const b = build(merged(), layer('fill', {'fill-color': ['rgb', ['get', 'render_height'], 0, 0]}));
     assert.deepEqual(reds(b), [12]);
-    const line = build(merged(), layer('line', {'line-color': RED()}));
-    assert.equal(line.geom.featEnds.length, 1, 'a line layer reads no seed');
+    const line = build(merged(), layer('line', {'line-color': 'red'}));
+    assert.equal(line.geom.featEnds.length, 1, 'a line layer that does not read the seed draws the feature whole');
+});
+
+// (#2989) The points of a MultiPoint and the lines of a MultiLineString get a seed each.
+const P = [[200, 300]], Q = [[900, 1200]], S = [[3000, 50]], L1: Ring = [[100, 100], [400, 300], [800, 200]], L2: Ring = [[1000, 2000], [1500, 2600]];
+const points = () => tile(feature([P, Q, S] as Ring[], {kind: 'tree'}, 1));
+const lines = () => tile(feature([L1, L2], {kind: 'path'}, 2));
+const seedsOf = (rings: Ring[], line = false) => rings.map(r => ringSeed(flat(r), 0, r.length, AT, line));
+
+test('each point of a MultiPoint in a circle layer gets the color of its own seed', () => {
+    const want = seedsOf([P, Q, S] as Ring[]).map(s => s % 251);
+    assert.equal(new Set(want).size, 3);
+    const b = build(points(), layer('circle', {'circle-color': RED(), 'circle-radius': ['+', 2, ['%', ['get', '$seed'], 5]]}));
+    assert.deepEqual(reds(b), want);
+    assert.deepEqual([...b.radius], seedsOf([P, Q, S] as Ring[]).map(s => 2 + s % 5));
+    // Without the option, the points share the color of the id.
+    assert.deepEqual(reds(build(points(), layer('circle', {'circle-color': RED()}), null)), [7]);
+});
+
+test('each line of a MultiLineString in a line layer gets the color of its own seed', () => {
+    const want = seedsOf([L1, L2], true).map(s => s % 251);
+    assert.notEqual(want[0], want[1]);
+    const b = build(lines(), layer('line', {'line-color': RED(), 'line-width': ['+', 1, ['%', ['get', '$seed'], 4]]}));
+    assert.deepEqual(reds(b), want);
+    assert.deepEqual([...b.geom.featEnds], [1, 2]);
+    assert.deepEqual([...b.width], seedsOf([L1, L2], true).map(s => 1 + s % 4));
+    assert.deepEqual(reds(build(lines(), layer('line', {'line-color': RED()}), null)), [7]);
+});
+
+test('a symbol layer gives each point of a MultiPoint a layout and a paint value of its own seed', () => {
+    const L = layer('symbol', {'text-color': RED()}, {layout: {'text-field': 'T', 'text-size': ['+', 10, ['%', ['get', '$seed'], 7]], 'text-rotate': ['%', ['get', '$seed'], 360]}});
+    const labels = buildTile(points(), AT[0], [L], false, undefined, undefined, undefined, undefined, SEED).labels.b;
+    const seeds = seedsOf([P, Q, S] as Ring[]);
+    assert.deepEqual(labels.map(l => [l.x, l.y]), [P[0], Q[0], S[0]]);
+    assert.deepEqual(labels.map(l => l.size0), seeds.map(s => 10 + s % 7));
+    assert.deepEqual(labels.map(l => Math.round(l.rotate * 180 / Math.PI)), seeds.map(s => s % 360));
+    assert.deepEqual(labels.map(l => Math.round(l.color[0] * 255)), seeds.map(s => s % 251));
+    // A layer that reads the seed in neither makes one label for each point, as before, with the values of the feature.
+    const plain = buildTile(points(), AT[0], [layer('symbol', {}, {layout: {'text-field': 'T', 'text-size': ['coalesce', ['get', 'size'], 12]}})], false, undefined, undefined, undefined, undefined, SEED).labels.b;
+    assert.deepEqual(plain.map(l => l.size0), [12, 12, 12]);
+    // The filter reads the feature, which has no seed.
+    assert.equal(buildTile(points(), AT[0], [layer('symbol', {}, {filter: ['has', '$seed'], layout: {'text-field': 'T', 'text-size': ['%', ['get', '$seed'], 7]}})], false, undefined, undefined, undefined, undefined, SEED).labels.b, undefined);
+});
+
+test('a line has one seed in the two tiles on either side of an edge', () => {
+    // A wide line in the buffer of a tile is drawn into that tile, so the piece there must have the same color.
+    const E = 4096, right = [AT[0], AT[1] + 1, AT[2]], below = [AT[0], AT[1], AT[2] + 1];
+    const seed = (r: Ring, at: number[]) => ringSeed(flat(r), 0, r.length, at, true);
+    const moved = (r: Ring, dx: number, dy = 0): Ring => r.map(([x, y]) => [x + dx, y + dy]);
+    // A path that ends 6 units before the edge, within the tile: the next tile has its last two points in its buffer,
+    // clipped at 64 units past its edge.
+    const path: Ring = [[E - 300, 500], [E - 40, 520], [E - 6, 530]];
+    assert.equal(seed(path, AT), seed([[-64, 518], [-40, 520], [-6, 530]], right));
+    // A line that crosses the edge, clipped at the buffer of each tile.
+    assert.equal(seed([[3000, 500], [4080, 520], [4110, 525], [E + 64, 530]], AT), seed(moved([[E - 64, 519], [4080, 520], [4110, 525], [5000, 600]], -E), right));
+    // The same across the lower edge.
+    const turned = (r: Ring): Ring => r.map(([x, y]) => [y, x]);
+    assert.equal(seed(turned(path), AT), seed(turned([[-64, 518], [-40, 520], [-6, 530]]), below));
+    // The line layer draws the piece of each tile in the same color.
+    const red = (r: Ring, at: number[]) => (buildTile(tile(feature([r], {}, 2)), AT[0], [layer('line', {'line-width': 12, 'line-color': RED()})], false, undefined, undefined, undefined, undefined, {name: '$seed', at}).layers.b as any).color[0];
+    assert.equal(red(path, AT), red([[-64, 518], [-40, 520], [-6, 530]], right));
+    // Away from the edges, the smallest and the largest point count, so two lines from one point differ.
+    assert.notEqual(seed([[500, 500], [900, 700]], AT), seed([[500, 500], [900, 800]], AT));
+});
+
+test('a point in the buffer of a tile has the seed of its own tile', () => {
+    const E = 4096, right = [AT[0], AT[1] + 1, AT[2]];
+    assert.equal(ringSeed([E + 20, 700], 0, 1, AT), ringSeed([20, 700], 0, 1, right));
+    assert.equal(ringSeed([E - 20, -30], 0, 1, AT), ringSeed([E - 20 - E, -30], 0, 1, right));
 });
 
 test('the other paint properties of fill and fill-extrusion read the seed', () => {
@@ -155,4 +224,21 @@ test('the tile builder gives the seed to the tiles of a source that has the opti
     assert.ok(seeded.geom.featEnds.length > plain.geom.featEnds.length, `${seeded.geom.featEnds.length} polygons of ${plain.geom.featEnds.length} features`);
     assert.ok(new Set(reds(seeded)).size > 100, 'the polygons have many seeds');
     assert.deepEqual([...seeded.geom.coords], [...plain.geom.coords], 'the geometry is the same');
+});
+
+test('the development build warns for a filter, and a layout property of a layer other than symbol, that reads the seed', () => {
+    const style = {version: 8, sources: {s: {type: 'vector', url: 'https://example.com/v.json', geometrySeed: true}}, layers: [
+        {id: 'fill', type: 'fill', source: 's', 'source-layer': 'b', paint: {'fill-color': RED()}},
+        {id: 'dots', type: 'circle', source: 's', 'source-layer': 'b', paint: {'circle-color': RED()}},
+        {id: 'paths', type: 'line', source: 's', 'source-layer': 'b', paint: {'line-color': RED()}, layout: {'line-cap': ['match', ['%', ['get', '$seed'], 2], 0, 'round', 'butt']}},
+        {id: 'trees', type: 'symbol', source: 's', 'source-layer': 'b', layout: {'icon-image': 'tree', 'icon-size': ['%', ['get', '$seed'], 3]}, paint: {'icon-opacity': ['%', ['get', '$seed'], 2]}},
+        {id: 'some', type: 'symbol', source: 's', 'source-layer': 'b', filter: ['>', ['get', '$seed'], 0], layout: {'text-field': 'x'}},
+    ]};
+    const warnings: string[] = [], warn = console.warn;
+    console.warn = (m: string) => { warnings.push(m); };
+    try {
+        const map = {getStyle: () => style, getSource: () => ({}), getLayer: () => ({})};
+        check({map, warned: new Set(), name: 'createMap()', spec: () => ({}), ready: () => true} as unknown as Checked, 1);
+    } finally { console.warn = warn; }
+    assert.deepEqual(warnings.filter(w => w.includes('E12967')).map(w => w.split(':')[0]), ['[map-jr-gl] E12967 layers.paths.layout', '[map-jr-gl] E12967 layers.some.filter']);
 });

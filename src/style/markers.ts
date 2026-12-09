@@ -27,11 +27,27 @@ export const VARIANT = '\u001f';
  */
 export const variantName = (name: string, templates: Record<string, string[]> | undefined, properties: Record<string, unknown> = {}) => {
     const [image, ...given] = name.split(VARIANT), slots = templates && Object.hasOwn(templates, image) ? templates[image] : undefined;
-    return slots ? [image, ...slots.map(s => given.find(g => g.startsWith(s + '='))?.slice(s.length + 1) ?? String(properties[s] ?? '').replaceAll(VARIANT, ''))].join(VARIANT) : image;
+    return slots ? [image, ...slots.map(s => given.find(g => g.startsWith(s + '='))?.slice(s.length + 1) ?? String((Object.hasOwn(properties, s) ? properties[s] : null) ?? '').replaceAll(VARIANT, ''))].join(VARIANT) : image;
+};
+
+/** The index after a DOCTYPE that starts at `i` (with its internal subset in brackets), or 0 when it does not end. */
+const doctypeEnd = (svg: string, i: number) => {
+    const gt = svg.indexOf('>', i), open = svg.indexOf('[', i), subset = open >= 0 && open < gt;
+    const close = subset ? svg.indexOf(']', open) : -1, end = subset ? (close >= 0 ? svg.indexOf('>', close) : -1) : gt;
+    return end + 1;
 };
 
 export function parseSVG(svg: string): {viewBox: string | null; inner: string} {
-    const m = /^\s*(?:<\?xml[^>]*>\s*)?<svg\b([^>]*)>([\s\S]*)<\/svg>\s*$/.exec(svg);
+    // Skip the prolog (processing instructions, comments, a DOCTYPE) with `indexOf`, so that the time stays linear on untrusted input.
+    let i = 0;
+    for (;;) {
+        while (i < svg.length && svg.charCodeAt(i) <= 32) i++;
+        const end = svg.startsWith('<?', i) ? svg.indexOf('?>', i + 2) + 2 : svg.startsWith('<!--', i) ? svg.indexOf('-->', i + 4) + 3 : svg.startsWith('<!DOCTYPE', i) ? doctypeEnd(svg, i) : -1;
+        if (end === -1) break;
+        if (end < 3) throw new Error('Marker template must be a single <svg> element');
+        i = end;
+    }
+    const m = /^<svg\b([^>]*)>([\s\S]*)<\/svg>\s*$/.exec(svg.slice(i));
     if (!m) throw new Error('Marker template must be a single <svg> element');
     return {viewBox: /viewBox\s*=\s*["']([^"']+)["']/.exec(m[1])?.[1] ?? null, inner: m[2]};
 }
@@ -40,8 +56,21 @@ export function parseSVG(svg: string): {viewBox: string | null; inner: string} {
  * The display size of an SVG document in CSS pixels: the size of its `viewBox`, or else its `width` and `height`
  * attributes, each 24 when it is missing, is not a positive number of pixels (no unit or `px`), or is a percentage.
  */
+/** The text without its comments, in linear time. A comment that does not end drops the rest of the text. */
+const withoutComments = (svg: string) => {
+    let out = '', i = 0;
+    for (;;) {
+        const a = svg.indexOf('<!--', i);
+        if (a < 0) return out + svg.slice(i);
+        out += svg.slice(i, a);
+        const b = svg.indexOf('-->', a + 4);
+        if (b < 0) return out;
+        i = b + 3;
+    }
+};
+
 export function svgSize(svg: string): [number, number] {
-    const root = /<svg\b[^>]*>/i.exec(svg)?.[0] ?? '', box = /\sviewBox\s*=\s*["']\s*[\d.-]+[\s,]+[\d.-]+[\s,]+([\d.]+)[\s,]+([\d.]+)/.exec(root);
+    const root = /<svg\b[^>]*>/i.exec(withoutComments(svg))?.[0] ?? '', box = /\sviewBox\s*=\s*["']\s*[\d.-]+[\s,]+[\d.-]+[\s,]+([\d.]+)[\s,]+([\d.]+)/.exec(root);
     const length = (k: string) => +(new RegExp(`\\s${k}\\s*=\\s*["']?\\s*([\\d.]+)(?:px)?\\s*(?=["'\\s/>])`).exec(root)?.[1] ?? 0) || 24;
     return box ? [+box[1], +box[2]] : [length('width'), length('height')];
 }
@@ -75,6 +104,27 @@ export function withData(style: any, data: Record<string, unknown> | undefined, 
 export const isStylePair = (s: unknown): s is {light?: unknown; dark?: unknown} => !!s && typeof s === 'object' && !('layers' in s) && ('light' in s || 'dark' in s);
 /** The style for the color scheme: of a pair the value of the scheme (or the other one when it is missing), else `style` itself. */
 export const styleFor = (s: unknown, dark: boolean): unknown => isStylePair(s) ? (dark ? s.dark ?? s.light : s.light ?? s.dark) : s;
+
+// `darkModeSelector` of the description and of the first view of the server (#1425, #3232). (Here, in a file that the page
+// script, the controls and the server share, so that the two functions do not become a file of their own that the page loads.)
+const open = (text: string, a: string, b: string) => text.split(a).length !== text.split(b).length;
+/**
+ * Whether `selector` is not a selector that a style sheet can carry: it is not a string, it is empty or longer than 200
+ * characters (the first view of the server writes it many times), or it has a character that ends a rule or the element, a
+ * comment, or a quote or a bracket that is not closed.
+ */
+export const badSelector = (selector: unknown): boolean => typeof selector !== 'string' || !selector.trim() || selector.length > 200 || /[<>{}\\;@]|\/\*/.test(selector)
+    || selector.split('"').length % 2 === 0 || selector.split("'").length % 2 === 0 || open(selector, '(', ')') || open(selector, '[', ']');
+/**
+ * Whether `colorScheme: 'auto'` is dark for the element `el`: with a selector, the element or an ancestor of it matches the
+ * selector; without one, the browser prefers a dark scheme.
+ */
+export function autoDark(el: Element, selector: unknown): boolean {
+    // (A selector that `badSelector` refuses or that the browser cannot read matches nothing, as in the rule `:is(…)` of the
+    // first view of the server, so the map is light: #3232. The development build reports it.)
+    if (selector != null) try { return !badSelector(selector) && !!el.closest(selector as string); } catch { return false; }
+    return !!globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches;
+}
 export const dataTypeError = (id: string, type: string) => new Error(`[map-jr-gl] E487 data: the source "${id}" has the type "${type}", and only a GeoJSON source takes data. Use another key in "data", or another id for the source.`);
 
 /**

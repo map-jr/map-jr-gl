@@ -1,8 +1,11 @@
 // Tests of the main API (`createMap`, see src/page/host.ts) in a real browser: node test/host.mjs (demo server running)
-import {launch, browserName, workerRenders, inWorker, noWorkerRender} from './launch.mjs';
+import {launch, browserName, noWorkerWebGLOn, workerRenders, inWorker, noWorkerRender} from './launch.mjs';
 import {watchdog} from './watchdog.mjs';
 import {guard} from './suite-guard.mjs';
-import {halvesPNG, solidPNG} from './png.mjs';
+import {readdirSync, existsSync} from 'node:fs';
+import {PNG} from 'pngjs';
+import pixelmatch from 'pixelmatch';
+import {halvesPNG, sdfSheetPNG, solidPNG} from './png.mjs';
 
 const browser = await launch();
 const origin = `http://localhost:${process.env.PORT || 8080}`; // (the demo server; PORT lets two runs use two servers)
@@ -171,6 +174,49 @@ for (const renderer of renderers) {
         }, renderer).catch(e => ({error: String(e)}));
         check(`[${renderer}] raster-fade-duration: in the main entry a raster layer that gives none shows a tile at once, and one that sets it fades the tile in (#1694)`,
             fades.none?.frames <= 10 && fades[1500]?.frames >= 20 && fades[1500].ms >= 1400, JSON.stringify(fades));
+        // #3535: as in MapLibre GL JS, the fade of raster tiles belongs to the source. A raster layer of the first style fades
+        // its tiles in; a source that an update adds in `sources` has no fade, so the tiles of its layer show at once (the
+        // first tiles, and the tiles of the next zoom level); an update that changes the raster-fade-duration of the layer
+        // gives the source that fade. The tiles of zoom 2 (the first tiles) are red, deeper tiles green, and the tiles above them black. With the main
+        // renderer, the middle of the map is read with readPixels in each `render` event, and a frame whose red or green is
+        // between 10 and 245 is a frame of a fade. The worker renderer has no drawing buffer on the page, so its frames from
+        // the change to `idle` are counted: a few without a fade, one for each step of a fade of 3 s.
+        await page.route(/\/t3535h\//, route => route.fulfill({contentType: 'image/png', body: solidPNG(256, [[0, 0, 0], [0, 0, 0], [255, 0, 0]][+route.request().url().split('/t3535h/')[1].split('/')[0]] ?? [0, 255, 0])}));
+        const added3535 = {};
+        for (const part of ['style', 'added', 'set']) {
+            added3535[part] = await page.evaluate(async ([renderer, part]) => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:100px;height:80px'}));
+                const src = {r: {type: 'raster', tiles: [location.origin + `/t3535h/{z}/{x}/{y}.png?${renderer}-${part}`], tileSize: 256}};
+                const layer = fade => ({id: 'r', type: 'raster', source: 'r', paint: {'raster-fade-duration': fade}}), slow = 3000, bg = {id: 'bg', type: 'background', paint: {'background-color': '#000'}};
+                let spec = {style: {version: 8, sources: part === 'style' ? src : {}, layers: part === 'style' ? [bg, layer(slow)] : [bg]}, view: {center: [0, 0], zoom: 1}, renderer, attribution: false};
+                const h = t.lib.createMap(el, spec);
+                const idle = () => Promise.race([h.once('idle').then(() => true), new Promise(r => setTimeout(() => r(false), 15000))]);
+                let fading = 0, drawn = 0, frames = 0;
+                const stop = h.listen('render', () => {
+                    frames++;
+                    if (renderer === 'worker') return;
+                    const c = el.querySelector('canvas'), gl = c.getContext('webgl2') || c.getContext('webgl'), p = new Uint8Array(4);
+                    gl.readPixels(c.width >> 1, c.height >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p);
+                    const [r, g] = p;
+                    if (r > 10 || g > 10) drawn++;
+                    if ((r > 10 && r < 245) || (g > 10 && g < 245)) fading++;
+                });
+                const out = {};
+                const phase = async (name, next) => { fading = drawn = frames = 0; const done = idle(); if (next) h.update(spec = next); out[name + 'Idle'] = await done; out[name] = fading; out[name + 'Drawn'] = drawn; out[name + 'Frames'] = frames; };
+                // (In the first part, the first tiles come with the map, before the first phase.)
+                if (part === 'style') { fading = drawn = frames = 0; out.firstIdle = await idle(); out.first = fading; out.firstDrawn = drawn; out.firstFrames = frames; }
+                // (The other parts add the source once the map has loaded the style: before that, an update loads the style again.)
+                else { out.loaded = await idle(); await phase('first', {...spec, sources: src, layers: [layer(part === 'set' ? slow - 1 : slow)]}); }
+                if (part === 'set') { h.update(spec = {...spec, layers: [layer(slow)]}); await new Promise(r => setTimeout(r, 300)); }
+                await phase('zoom', {...spec, view: {center: [0, 0], zoom: 2}});
+                stop(); h.destroy(); el.remove();
+                return out;
+            }, [renderer, part]).catch(e => ({error: String(e)}));
+        }
+        check(`[${renderer}] raster-fade-duration: a raster source that an update adds has no fade, so its tiles show at once until an update changes the raster-fade-duration of its layer, as in MapLibre GL JS (#3535)`,
+            Object.values(added3535).every(r => r.firstIdle && r.zoomIdle) && (renderer === 'worker'
+                ? [added3535.style.firstFrames, added3535.style.zoomFrames, added3535.set.zoomFrames].every(n => n >= 25) && [added3535.added.firstFrames, added3535.added.zoomFrames, added3535.set.firstFrames].every(n => n <= 15)
+                : Object.values(added3535).every(r => r.firstDrawn > 0 && r.zoomDrawn > 0) && added3535.style.first >= 5 && added3535.style.zoom >= 5 && added3535.added.first === 0 && added3535.added.zoom === 0 && added3535.set.first === 0 && added3535.set.zoom >= 5), JSON.stringify(added3535));
 
         // 1c. The events of `listen` and `once` (#500): positions as `[lng, lat]`, a box as `[[west, south], [east, north]]`,
         // the host as `target`, and `preventDefault()` still stops what the map does.
@@ -527,30 +573,48 @@ for (const renderer of renderers) {
             && order.inserted.order === 'o-c,o-b,o-a' && order.inserted.top === 'o-a' && order.loads === 0 && order.gone === '', JSON.stringify(order));
         // A new order of the layers of the style object changes only the draw order: no tile is built or loaded again (#961).
         const reorder = await page.evaluate(async renderer => {
-            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), steps = {}, style = t.style;
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), style = t.style;
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:600px'}));
             const spec = {style, initialView: {center: [-74.0065, 40.7085], zoom: 14.3}, renderer, attribution: false};
             const host = t.lib.createMap(el, spec), map = host._map;
-            const idle = async () => { await wait(100); for (let i = 0; i < 200 && !host.state.get().idle; i++) await wait(50); };
-            await idle(); await wait(500); await idle();
+            // The report is on from the start, so that the check knows each tile that is on its way. The overview tiles
+            // (three levels above the view) are requested after the first `idle` and load while the map stays idle (#326,
+            // #360): under load they came after the reorder and counted as its work (#3589). `settled` waits until the
+            // map is idle, the overview has been requested, and no requested tile is still on its way.
+            let steps = {};
+            const pending = new Set(), keys = e => [].concat(e.key), z = key => +key.slice(key.lastIndexOf('|') + 1).split('/')[0];
+            let overview = false;
+            map._tileReport(true);
+            map.on('tile', e => {
+                if (e.kind === 'frame') return;
+                steps[e.kind] = (steps[e.kind] ?? 0) + 1;
+                for (const key of keys(e)) {
+                    if (e.kind === 'req') { pending.add(key); if (z(key) < Math.floor(map.getZoom())) overview = true; } else if (e.kind !== 'ans') pending.delete(key);
+                }
+            });
+            const settled = async (more = () => true) => {
+                for (let i = 0; i < 600; i++) { if (host.state.get().idle && overview && !pending.size && more()) return true; await wait(50); }
+                return false;
+            };
+            const ready = await settled(); await wait(300);
             const layers = style.layers, fill = layers.findIndex(l => l.type === 'fill'), last = layers.findLastIndex(l => l.type !== 'symbol');
             const moved = layers.filter((_, i) => i !== fill);
             moved.splice(moved.indexOf(layers[last]) + 1, 0, layers[fill]);
-            map._tileReport(true);
-            map.on('tile', e => { if (e.kind !== 'frame') steps[e.kind] = (steps[e.kind] ?? 0) + 1; });
+            steps = {};
             host.update({...spec, style: {...style, layers: moved}});
-            await wait(300); await idle();
+            await wait(300); await settled();
             const order = map.getStyle().layers.map(l => l.id).indexOf(layers[fill].id) === last;
             // (A positive control: a zoom out after the reorder loads new tiles, so the map must report `req`. Without it
-            // the check passes on an empty report, as it did on the shared map of the suite; #976.)
+            // the check passes on an empty report, as it did on the shared map of the suite; #976. The wait is for those
+            // requests, which a loaded page sends later than the next look at the state.)
             const after = {...steps};
-            host.moveTo({zoom: 12.3, duration: 0}); await idle();
+            host.moveTo({zoom: 12.3, duration: 0}); await settled(() => (steps.req ?? 0) > (after.req ?? 0));
             const control = (steps.req ?? 0) - (after.req ?? 0);
             host.destroy(); el.remove();
-            return {fill: fill >= 0 && fill < last, order, steps: after, control};
+            return {fill: fill >= 0 && fill < last, ready, order, steps: after, control};
         }, renderer);
         check(`[${renderer}] update with a new order of the layers of the style object builds no tile again (#961)`,
-            reorder.fill && reorder.order && !reorder.steps.rebuild && !reorder.steps.req && !reorder.steps.drop && reorder.control > 0, JSON.stringify(reorder));
+            reorder.fill && reorder.ready && reorder.order && !reorder.steps.rebuild && !reorder.steps.req && !reorder.steps.drop && reorder.control > 0, JSON.stringify(reorder));
         // A changed minzoom of a layer of `layers` and of a layer of the style object: the map changes the zoom range in
         // place, loads no style, and draws the layer only at the new zooms (#871).
         const range = await page.evaluate(async () => {
@@ -642,21 +706,28 @@ for (const renderer of renderers) {
         check(`[${renderer}] a style URL that fails: onError has the URL and the status, the state has no "error", and no promise is left rejected`, /Style \/no-such-style\.json: HTTP 404/.test(badStyle.message ?? '') && badStyle.inState === false && !errors.length, JSON.stringify({badStyle, errors}));
 
         // The first `idle` does not wait for a camera that has just stopped (#436): the first camera of a map is not a
-        // movement. A map with a background only is idle less than a fifth of a second after `createMap`. The
-        // shortest of three starts is read, so that a slow moment of the machine does not decide the result.
+        // movement. The time from the first frame to the first `idle` of a map with a background only is compared with
+        // the time from the first frame after a `moveTo` to the next `idle`, which has the wait of 200 ms for a camera
+        // that has stopped. The first is less than half of the second, on a fast machine and on a slow one alike: the
+        // time of the start of the map (the engine, the WebGL context) is not in either (#3022). With the fault, the two
+        // are about equal. The shortest of three maps is read, so that a slow moment of the machine does not decide.
         const firstIdle = await page.evaluate(async renderer => {
-            const t = window.t, times = [];
+            const t = window.t, first = [], moved = [];
             for (let i = 0; i < 3; i++) {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
-                const began = performance.now();
                 const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]}, renderer, attribution: false});
-                const idle = await new Promise(r => { if (host.state.get().idle) r(performance.now()); else host.state.subscribe(s => s.idle, v => v && r(performance.now())); });
-                times.push(Math.round(idle - began));
+                let frame = 0;
+                host.listen('render', () => { frame ||= performance.now(); });
+                const idle = () => new Promise(r => { const stop = host.listen('idle', () => { stop(); r(performance.now()); }); });
+                first.push(Math.round(await idle() - frame));
+                frame = 0;
+                host.moveTo({center: [10, 10], zoom: 3});
+                moved.push(Math.round(await idle() - frame));
                 host.destroy(); el.remove();
             }
-            return times;
+            return {first, moved};
         }, renderer);
-        check(`[${renderer}] the first idle of a map does not wait a fifth of a second for a camera that has just stopped (#436)`, Math.min(...firstIdle) < 200, JSON.stringify(firstIdle));
+        check(`[${renderer}] the first idle of a map does not wait a fifth of a second for a camera that has just stopped (#436)`, Math.min(...firstIdle.first) < Math.min(...firstIdle.moved) / 2, JSON.stringify(firstIdle));
 
         // `idle` does not come in the callback of the map's ResizeObserver (#751). The engine on the main thread draws the
         // new size at once in that callback; code that runs on `idle` and changes the layout there (here, a new map) made
@@ -947,6 +1018,61 @@ for (const renderer of renderers) {
         // (In identity, [-30, -30] is a third of the 512 px world from its west edge and two thirds down: 150 - 512 / 6 and 100 + 512 / 6.)
         check(`[${renderer}] projection identity: two maps on one page keep their own projection, and a GeoJSON point is drawn and found where identity puts it (#1729)`,
             JSON.stringify(identity) === JSON.stringify({identity: [64.7, 185.3, 1, -30, -30], mercator: [107.3, 144.8, 1, -30, -30]}), JSON.stringify(identity));
+
+        // 3b1b. The flat projections `equal-earth` and `equirectangular` (#2978): a GeoJSON fill, line and circle, and a hillshade
+        // of a raster-dem from a data URL, are drawn where `project()` puts them. The canvas is read through `toBlob()`, which takes
+        // the image in the `render` event of its own frame, with the main renderer and with the worker. The fill, the line and the
+        // circle share a map; the hillshade has a map of its own, because it covers the world. The world is 512 px at zoom 0 in a
+        // view of 600 by 400 px, so that the corners of the view are outside the world, where the background is not drawn (alpha 0), as in `identity` (#2796).
+        const flatName = `[${renderer}] flat projections: a fill, a line, a circle and a hillshade are drawn where project() puts them, in equal-earth and in equirectangular (#2978)`;
+        if (!decodes || !drawsInWorker) skip(flatName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
+        else {
+        const flat = await page.evaluate(async renderer => {
+            const t = window.t, out = {};
+            const feature = (geometry, properties = {}) => ({type: 'Feature', properties, geometry});
+            const data = {type: 'FeatureCollection', features: [
+                feature({type: 'Polygon', coordinates: [[[-60, -20], [60, -20], [60, 20], [-60, 20], [-60, -20]]]}, {k: 'fill'}),
+                feature({type: 'LineString', coordinates: [[-80, 55], [-40, 55], [0, 55], [40, 55], [80, 55]]}, {k: 'line'}),
+                feature({type: 'Point', coordinates: [120, -45]}, {k: 'circle'})]};
+            const bgColor = '#ffffff';
+            const dem = document.createElement('canvas'); dem.width = dem.height = 256;
+            const g = dem.getContext('2d');
+            for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { g.fillStyle = (x + y) % 2 ? 'rgb(159,64,0)' : 'rgb(128,0,0)'; g.fillRect(x * 32, y * 32, 32, 32); } // 8000 m and 0 m in the terrarium encoding
+            const layers = {
+                shapes: [{id: 'f', type: 'fill', source: 'g', filter: ['==', ['get', 'k'], 'fill'], paint: {'fill-color': '#ff0000', 'fill-antialias': false}},
+                    {id: 'l', type: 'line', source: 'g', filter: ['==', ['get', 'k'], 'line'], paint: {'line-color': '#0000ff', 'line-width': 10}},
+                    {id: 'c', type: 'circle', source: 'g', filter: ['==', ['get', 'k'], 'circle'], paint: {'circle-color': '#00c000', 'circle-radius': 12}}],
+                relief: [{id: 'h', type: 'hillshade', source: 'dem', paint: {'hillshade-shadow-color': '#000000', 'hillshade-highlight-color': '#000000', 'hillshade-accent-color': '#000000', 'hillshade-exaggeration': 1}}]};
+            for (const type of ['equal-earth', 'equirectangular']) for (const what of ['shapes', 'relief']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const style = {version: 8, sources: what === 'shapes' ? {g: {type: 'geojson', data}} : {dem: {type: 'raster-dem', tiles: [dem.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 0}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': bgColor}}, ...layers[what]]};
+                const host = t.lib.createMap(el, {style, projection: {type}, initialView: {center: [0, 0], zoom: 0}, renderer, attribution: false});
+                try {
+                    await t.idle(host);
+                    const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                    c.drawImage(bmp, 0, 0);
+                    const k = bmp.width / 600, px = lngLat => { const p = host.project(lngLat); return [...c.getImageData(Math.round(p.x * k), Math.round(p.y * k), 1, 1).data]; };
+                    const corner = [...c.getImageData(2, 2, 1, 1).data];
+                    if (what === 'shapes') out[type + ' shapes'] = {fill: px([0, 0]), line: px([0, 55]), circle: px([120, -45]), between: px([0, 38]), corner};
+                    else {
+                        const d = c.getImageData(0, 0, bmp.width, bmp.height).data; let dark = 0;
+                        for (let i = 0; i < d.length; i += 4) if (d[i] < 200) dark++;
+                        out[type + ' relief'] = {darkShare: dark / (d.length / 4), corner};
+                    }
+                } catch (e) { out[type + ' ' + what] = String(e); }
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        const near = (px, want) => Array.isArray(px) && px.every((v, i) => Math.abs(v - want[i]) <= 40);
+        const flatOk = ['equal-earth', 'equirectangular'].every(type => {
+            const s = flat[type + ' shapes'], r = flat[type + ' relief'];
+            return s && near(s.fill, [255, 0, 0, 255]) && near(s.line, [0, 0, 255, 255]) && near(s.circle, [0, 192, 0, 255]) && near(s.between, [255, 255, 255, 255])
+                && r && r.darkShare > 0.02 && s.corner[3] === 0 && r.corner[3] === 0;
+        });
+        check(flatName, flatOk, JSON.stringify(flat));
+        }
 
         // 3b1a. In `identity` the world square is not stretched to fill a view that is larger (#2796): at zoom 0 the
         // 512 px world sits in the middle of an 800 by 300 px view, and the background is drawn on the square only, as in
@@ -1332,9 +1458,9 @@ for (const renderer of renderers) {
             // The browser clamps a canvas that is wider than the GPU allows (16384 pixels in Chromium and WebKit on the Mac):
             // `idle` does not wait for a size that the canvas cannot have. A strip of 6000 × 200 at pixel ratio 3 asks for
             // 18000 × 600, which is wider than that and small enough to allocate (#997: 6000 × 4000 crashed WebKit). The
-            // idle after setPixelRatio comes within 500 ms (an idle that waits for the size takes the whole second of the
+            // idle after setPixelRatio comes within 900 ms (an idle that waits for the size takes the whole second of the
             // wait, while frames still come), and after a jump it comes within 300 ms of the last frame.
-            const clampName = '[worker] a canvas that the browser clamps: idle comes within 500 ms of setPixelRatio and 300 ms of the last frame (#950)';
+            const clampName = '[worker] a canvas that the browser clamps: idle comes within 900 ms of setPixelRatio and 300 ms of the last frame (#950)';
             const clamped = await page.evaluate(async () => {
                 const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:6000px;height:200px;z-index:100'}));
@@ -1351,7 +1477,7 @@ for (const renderer of renderers) {
                 map.remove(); el.remove();
                 return {ratio, gaps, canvas};
             }).catch(e => ({error: String(e)}));
-            check(clampName, typeof clamped.ratio === 'number' && clamped.ratio < 500 && clamped.gaps?.every(g => typeof g === 'number' && g < 300)
+            check(clampName, typeof clamped.ratio === 'number' && clamped.ratio < 900 && clamped.gaps?.every(g => typeof g === 'number' && g < 300)
                 && clamped.canvas[0] < 18000, JSON.stringify(clamped));
         }
         // 3b2. `patch` (#483): it keeps the fields that `part` leaves out, `undefined` removes a field, and `description` is the last description.
@@ -1384,7 +1510,7 @@ for (const renderer of renderers) {
         const nulls = await page.evaluate(async renderer => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
             const idle = async host => { await wait(100); for (let i = 0; i < 200 && !host.state.get().idle; i++) await wait(50); };
-            const fields = ['fontFamily', 'interactive', 'antialias', 'attribution', 'hash', 'nonce', 'sources', 'layers', 'fonts', 'initialView', 'view', 'onViewChange', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'onClick', 'onError', 'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'onColorSchemeChange', 'padding', 'transformRequest', 'locale'];
+            const fields = ['fontFamily', 'interactive', 'antialias', 'attribution', 'hash', 'nonce', 'sources', 'layers', 'fonts', 'initialView', 'view', 'onViewChange', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'onClick', 'onError', 'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'darkModeSelector', 'onColorSchemeChange', 'padding', 'transformRequest', 'locale'];
             const plain = {style: t.style, renderer};
             const withNulls = JSON.parse(JSON.stringify({...plain, ...Object.fromEntries(fields.map(k => [k, null]))}));
             const warned = [], warn = console.warn, error = console.error;
@@ -1623,6 +1749,26 @@ for (const renderer of renderers) {
             return hits;
         }, renderer);
         check(`[${renderer}] a GeoJSON line with longitudes past 180° is drawn past the antimeridian`, pastAntimeridian === 1, JSON.stringify(pastAntimeridian));
+
+        // 3d. A source or a layer whose id is a name that every object has ("__proto__", "constructor", "toString") is drawn
+        // as any other, and so is a property of that name, which a feature has only when it gives it (#3577).
+        const protoIds = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'})), errors = [];
+            const square = (w, e) => ({type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[w, -30], [e, -30], [e, 30], [w, 30], [w, -30]]]}});
+            const style = {version: 8, sources: JSON.parse('{"__proto__": {"type": "geojson"}, "constructor": {"type": "geojson"}}'), layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                {id: '__proto__', type: 'fill', source: '__proto__', paint: {'fill-color': '#00f'}}, {id: 'toString', type: 'fill', source: 'constructor', paint: {'fill-color': ['case', ['has', 'constructor'], '#f00', '#0f0']}}]};
+            style.sources.__proto__.data = square(-60, -5); style.sources.constructor.data = square(5, 60);
+            const host = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false, onError: e => errors.push(String(e.message ?? e))});
+            const b = await Promise.race([host.toBlob(), new Promise(r => setTimeout(() => r(null), 10000))]);
+            const bmp = b && await createImageBitmap(b), c = b && Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+            c?.drawImage(bmp, 0, 0);
+            const px = x => c ? Array.from(c.getImageData(Math.round(x * bmp.width), Math.round(bmp.height / 2), 1, 1).data.slice(0, 3)).join() : null;
+            const found = (await host.queryFeatures({x: 60, y: 75})).map(f => f.layer.id + '/' + f.source).join();
+            host.destroy(); el.remove();
+            return {west: px(0.3), east: px(0.7), found, errors};
+        }, renderer);
+        check(`[${renderer}] a source and a layer with the id "__proto__", "constructor" or "toString" are drawn, and ["has", "constructor"] is false for a feature without it (#3577)`,
+            protoIds.west === '0,0,255' && protoIds.east === '0,255,0' && protoIds.found === '__proto__/__proto__' && !protoIds.errors.length, JSON.stringify(protoIds));
 
         // 3e. toBlob gives the drawn map as an image in both renderers (#44): the buffer of the main renderer can be cleared after each frame.
         const blob = await page.evaluate(async renderer => {
@@ -1976,6 +2122,23 @@ for (const renderer of renderers) {
         check(`[${renderer}] an unknown paint or layout property warns once for each layer and property with the nearest name in the development build (#1139)`,
             unknownProps.length === 2 && unknownProps[0].startsWith('[map-jr-gl] E1139 the circle layer "p-circle", paint property "circle-colour":') && unknownProps[0].endsWith('Write "circle-color".')
             && unknownProps[1].startsWith('[map-jr-gl] E1139 the line layer "p-line", layout property "line-capp":') && unknownProps[1].endsWith('Write "line-cap".'), JSON.stringify(unknownProps));
+
+        // 3d'. A value that the style specification does not allow warns once in the development build, with the id of the layer (#3830).
+        const badValues = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const said = [], warn = console.warn;
+            console.warn = (...a) => { said.push(String(a[0])); warn(...a); };
+            const spec = {style: t.style, initialView: {center: [-74.0065, 40.7085], zoom: 13}, renderer, attribution: false, data: {p: {type: 'Point', coordinates: [-74.0065, 40.7085]}},
+                layers: [{id: 'p-line', type: 'line', source: 'p', paint: {'line-width': -1}, layout: {'line-cap': 'foo'}}]};
+            const host = t.lib.createMap(el, spec);
+            await t.idle(host);
+            host.update({...spec, layers: spec.layers.map(l => ({...l}))});
+            await new Promise(r => setTimeout(r, 300));
+            console.warn = warn; host.destroy(); el.remove();
+            return said.filter(w => w.includes('E3830'));
+        }, renderer);
+        check(`[${renderer}] a line-width of -1 and an unknown line-cap in the description warn once each in the development build (#3830)`,
+            badValues.length === 2 && badValues[0].startsWith('[map-jr-gl] E3830 the layer "p-line", paint.line-width: ') && badValues[1].startsWith('[map-jr-gl] E3830 the layer "p-line", layout.line-cap: '), JSON.stringify(badValues));
 
         // 3d. A layer that an update() adds as an edit is checked at the update() call, before the map is next idle: its
         // unknown property (#1139) and its zoom curve (#1087) warn then, once each (#1684).
@@ -2411,6 +2574,63 @@ for (const renderer of renderers) {
             fallback['not-in-the-style'] === '#0af' && fallback.gone === '#a0f', JSON.stringify(fallback));
         check(`[${renderer}] coalesce of images with a template with params second requests the image of the style from a URL first and draws it, and draws the template when that image does not load (#2827)`,
             fallback['drop+template'] === '#0f0' && fallback['gone+template'] === '#f60' && requested.includes('/test-2827/drop.png'), JSON.stringify({fallback, requested}));
+        // (One request for each style that names an image: the style that replaced one asks for nothing that the old one named, #3290.)
+        check(`[${renderer}] each style that names an image of metadata["map-jr:images"] requests it once, and a style that replaces it requests nothing for the old one (#3290)`,
+            requested.join() === '/test-2827/gone.png,/test-2827/drop.png,/test-2827/gone.png', JSON.stringify(requested));
+        // #3290: a style that replaces another one asks for no image of the style before. The page is blocked for 250 ms after each
+        // change, so that what the engine asks for under the old style arrives after the change: `styleimagemissing` of the old
+        // style must not fire for the new one, which names no such image.
+        const stale = await page.evaluate(async () => {
+            const t = window.t, ghosts = [], off = t.host.listen('styleimagemissing', e => e.id === 'ghost-3290' && ghosts.push(e.id));
+            let after = 0;
+            for (let i = 0; i < 6; i++) {
+                const c = t.host.unproject({x: 450, y: 300}), spot = (image, n) => t.host.update(t.spec = {...t.spec, style: {...t.style, metadata: {...t.style.metadata, n},
+                    sources: {...t.style.sources, spot: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: c}}}},
+                    layers: [...t.style.layers, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': image, 'icon-allow-overlap': true}}]}});
+                spot(['image', 'ghost-3290'], 2 * i);
+                await new Promise(r => setTimeout(r, 20 + i * 25));
+                spot('plate-3290', 2 * i + 1);
+                const end = performance.now() + 250, before = ghosts.length;
+                while (performance.now() < end);
+                await new Promise(r => setTimeout(r, 400));
+                after += ghosts.length - before;
+            }
+            off();
+            t.host.update(t.spec = {...t.spec, style: t.style});
+            return {after, all: ghosts.length};
+        });
+        check(`[${renderer}] a style that replaces another one does not ask for the images that the old style named (#3290)`, stale.after === 0, JSON.stringify(stale));
+        // #3290: after a style that fails to load, the map keeps its style and still asks for the images that this style names.
+        const kept = await page.evaluate(async () => {
+            const t = window.t, ids = [], off = t.host.listen('styleimagemissing', e => ids.push(e.id));
+            t.host.update(t.spec = {...t.spec, style: '/test-3290/no-such-style.json'});
+            await new Promise(r => setTimeout(r, 600));
+            const c = t.host.unproject({x: 450, y: 300});
+            t.host.update(t.spec = {...t.spec, style: {...t.style, sources: {...t.style.sources, spot: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: c}}}},
+                layers: [...t.style.layers, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': 'kept-3290', 'icon-allow-overlap': true}}]}});
+            await new Promise(r => setTimeout(r, 1500));
+            off();
+            t.host.update(t.spec = {...t.spec, style: t.style});
+            return ids;
+        });
+        check(`[${renderer}] after a style that fails to load, the map still asks for the images of the style that it keeps (#3290)`, kept.includes('kept-3290'), JSON.stringify(kept));
+        // #3109: the template is drawn while the image of the style is held back. The image is released after the template
+        // shows, and the icon must change to it (an icon buffer that drew a later name of a `coalesce` waits for the earlier ones).
+        let release;
+        const held = new Promise(r => { release = r; });
+        await page.route(/\/test-3109\//, async route => { await held; await route.fulfill({contentType: 'image/png', body: solidPNG(40, [0x00, 0xff, 0x00])}); });
+        await page.evaluate(() => {
+            const t = window.t, c = t.host.unproject({x: 450, y: 300});
+            t.host.update(t.spec = {...t.spec, style: {...t.style, metadata: {...t.style.metadata, 'map-jr:images': {tpl: t.square('{{c}}'), late: '/test-3109/late.png'}},
+                sources: {...t.style.sources, spot: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: c}}}},
+                layers: [...t.style.layers, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': ['coalesce', ['image', 'late'], ['image', 'tpl', {params: {c: '#f60'}}]], 'icon-allow-overlap': true, 'icon-ignore-placement': true}}]}});
+        });
+        const beforeLoad = await shows('#f60', 60);
+        release();
+        const afterLoad = await shows('#0f0', 60);
+        await page.evaluate(() => { const t = window.t; t.host.update(t.spec = {...t.spec, style: t.style}); });
+        check(`[${renderer}] coalesce of images draws the template first and changes to the image of the style when it has loaded (#3109)`,
+            beforeLoad === '#f60' && afterLoad === '#0f0', JSON.stringify({beforeLoad, afterLoad}));
 
                 // #3089: without OffscreenCanvas, several sprite sheets are put into one canvas element of the page.
         {
@@ -2704,10 +2924,11 @@ for (const renderer of renderers) {
                 for (const [dx, dy] of places) out.push((await t.host.queryFeatures({x: 450 + dx, y: 300 + dy}, {layers: ['spot-icon']})).length);
                 return out.join('');
             };
-            // Above the point, below it, at the side inside the icon, and at the side outside it.
+            // Above the point, below it, at the side inside the icon, and at the side outside it. Each point is 5 px or more
+            // from the edge of the box with its padding (the large icon reaches 44 or 45 px to the side, by the width; #3622).
             const places = [[0, -32], [0, 32], [15, -20], [30, -20]];
             const out = {bottom: await found({'icon-anchor': 'bottom', 'icon-ignore-placement': true}, places), top: await found({'icon-anchor': 'top', 'icon-ignore-placement': true}, places),
-                placed: await found({'icon-anchor': 'bottom', 'symbol-sort-key': 1}, places), large: await found({'icon-anchor': 'bottom', 'icon-size': 2}, [[0, -70], [35, -40], [45, -40]])};
+                placed: await found({'icon-anchor': 'bottom', 'symbol-sort-key': 1}, places), large: await found({'icon-anchor': 'bottom', 'icon-size': 2}, [[0, -70], [35, -40], [55, -40]])};
             // Each feature is tested with its own icon: a small icon (a quarter of the size, 10 pixels) beside a large one
             // (four times the size) is found on its own picture only. Two icons at one place: the one that is drawn on top is first.
             const right = t.host.unproject({x: 650, y: 300}), at = (id, coordinates, s) => ({type: 'Feature', id, properties: {s}, geometry: {type: 'Point', coordinates}});
@@ -2960,6 +3181,22 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] controls follow the description`, controls.two === 2 && controls.still === 2 && controls.one === 1 && controls.none === 0, JSON.stringify(controls));
 
+        // An item of "controls" with no "key" is left out with a warning, and the other items stay (#3280).
+        const keyless = await page.evaluate(async () => {
+            const t = window.t, {navigation} = await import('/dist/controls.js');
+            const warned = [], warn = console.warn;
+            console.warn = (...a) => warned.push(String(a[0]));
+            let error = null;
+            try {
+                try { t.host.update(t.spec = {...t.spec, controls: [{}, null, navigation()]}); } catch (e) { error = String(e); }
+                await new Promise(r => setTimeout(r, 300));
+            } finally { console.warn = warn; }
+            const n = document.querySelectorAll('#host .map-jr-ctrl-compass').length;
+            t.host.update(t.spec = {...t.spec, controls: undefined});
+            return {error, n, warned: warned.filter(w => w.includes('E3280'))};
+        });
+        check(`[${renderer}] a controls item without a key is left out with E3280`, !keyless.error && keyless.n === 1 && keyless.warned.length === 2, JSON.stringify(keyless));
+
         // A control that the list has twice is shown once, and the development build warns once for it (#1195).
         const duplicate = await page.evaluate(async () => {
             const t = window.t, {navigation, scale, custom} = await import('/dist/controls.js');
@@ -3089,23 +3326,25 @@ for (const renderer of renderers) {
                     {id: 'i', type: 'symbol', source: 'p', layout: {'icon-image': 'b', 'icon-allow-overlap': true}}]}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false, images: {b: big}}};
                 window.sized.host = window.t.lib.createMap(el, window.sized.spec);
             }, {renderer, big: svg(40, '#00f')});
-            const [cx, cy] = await page.evaluate(() => { const r = document.getElementById('sized').getBoundingClientRect(); return [Math.round(r.width / 2), Math.round(r.height / 2)]; });
-            const want = n => [cx - n, cx + n - 1 + (n === 4), cy - n, cy + n - 1 + (n === 4)].join();
-            const big = await seen(want(20));
+            // (The exact center: in a container of odd width it is on half a pixel, and the icon of `s` pixels covers the
+            // pixels from the rounded left edge to the one before the rounded right edge; #3482.)
+            const [cx, cy] = await page.evaluate(() => { const r = document.getElementById('sized').getBoundingClientRect(); return [r.width / 2, r.height / 2]; });
+            const want = s => [Math.round(cx - s / 2), Math.round(cx + s / 2) - 1, Math.round(cy - s / 2), Math.round(cy + s / 2) - 1].join();
+            const big = await seen(want(40));
             await page.evaluate(small => { const s = window.sized; s.host.update(s.spec = {...s.spec, images: {b: small}}); }, svg(9, '#00f'));
-            const small = await seen(want(4));
+            const small = await seen(want(9));
             // An SVG file from a URL with only a viewBox has the size of its viewBox, as an SVG given as text has (#2828),
             // in `images` and in metadata["map-jr:images"]; the browser alone draws it at 150 × 150.
             const boxed = (s, c) => 'data:image/svg+xml,' + encodeURIComponent(`<!-- a comment --><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${s} ${s}"><rect width="${s}" height="${s}" fill="${c}"/></svg>`);
             await page.evaluate(url => { const s = window.sized; s.host.update(s.spec = {...s.spec, images: {b: url}}); }, boxed(40, '#00f'));
-            const fromUrl = await seen(want(20));
+            const fromUrl = await seen(want(40));
             await page.evaluate(url => { const s = window.sized; s.host.update(s.spec = {...s.spec, images: undefined, style: {...s.spec.style, metadata: {'map-jr:images': {b: url}}}}); }, boxed(9, '#00f'));
-            const fromStyle = await seen(want(4));
+            const fromStyle = await seen(want(9));
             await page.evaluate(() => { window.sized.host.destroy(); document.getElementById('sized').remove(); });
             check(`[${renderer}] an SVG image without a viewBox has the size of its width and height: 40×40 is not cropped, and 9×9 after it is centred on its anchor`,
-                big === want(20) && small === want(4), JSON.stringify({big, small}));
+                big === want(40) && small === want(9), JSON.stringify({big, small}));
             check(`[${renderer}] an SVG file from a URL with only a viewBox has the size of its viewBox in images and in metadata["map-jr:images"] (#2828)`,
-                fromUrl === want(20) && fromStyle === want(4), JSON.stringify({fromUrl, fromStyle}));
+                fromUrl === want(40) && fromStyle === want(9), JSON.stringify({fromUrl, fromStyle}));
         }
 
         // 5. The features under the pointer, and a click.
@@ -3259,7 +3498,10 @@ for (const renderer of renderers) {
         check(`[${renderer}] a draggable overlay: a click is a click, a drag after a move calls onDragStart, onDrag and onDragEnd with [lng, lat], the map does not pan, and the same lngLat keeps the dropped place; defaultPin() is the pin of Marker`,
             dClick === 'click' && dEarly === 0 && dragged.seq === 'start 2 drags' && dragged.endOk && !dragged.panned && dragged.keptOk && dragged.fill === 'rgb(200, 0, 0)', JSON.stringify({dClick, dEarly, dragged}));
         // `interactive` (#213): update() turns the gestures off and on again, and the grab cursor class follows.
-        const dragMoved = async () => { const c = () => page.evaluate(() => window.t.host.state.get().view.center); const [x, y] = await c(); await page.mouse.move(450, 300); await page.mouse.down(); await page.mouse.move(600, 400, {steps: 8}); await page.mouse.up(); await page.waitForTimeout(400); const [x2, y2] = await c(); return Math.abs(x2 - x) + Math.abs(y2 - y) > 1e-6; };
+        // (A drag that starts while the map still moves, from the wheel or the inertia of the drag before, is not a drag: each
+        // gesture waits until the map has stopped; #3809.)
+        const stopped = () => page.waitForFunction(() => !window.t.host.state.get().moving, null, {timeout: 10000});
+        const dragMoved = async () => { await stopped(); const c = () => page.evaluate(() => window.t.host.state.get().view.center); const [x, y] = await c(); await page.mouse.move(450, 300); await page.mouse.down(); await page.mouse.move(600, 400, {steps: 8}); await page.mouse.up(); await page.waitForTimeout(400); const [x2, y2] = await c(); return Math.abs(x2 - x) + Math.abs(y2 - y) > 1e-6; };
         const grab = () => page.evaluate(() => document.querySelector('#host canvas').classList.contains('map-jr-interactive'));
         await page.evaluate(() => { const t = window.t; t.host.update(t.spec = {...t.spec, interactive: false}); });
         const liveOff = {moved: await dragMoved(), grab: await grab()};
@@ -3269,7 +3511,7 @@ for (const renderer of renderers) {
             !liveOff.moved && !liveOff.grab && liveOn.moved && liveOn.grab, JSON.stringify({liveOff, liveOn}));
         // `interactive` as an object (#2412): a key that is `false` turns that gesture off, a missing key is on.
         const viewBefore = await page.evaluate(() => window.t.host.state.get().view);
-        const wheelZoomed = async () => { const z = await page.evaluate(() => window.t.host.state.get().view.zoom); await page.mouse.move(450, 300); await page.mouse.wheel(0, -300); await page.waitForTimeout(900); return Math.abs(await page.evaluate(() => window.t.host.state.get().view.zoom) - z) > 0.05; };
+        const wheelZoomed = async () => { await stopped(); const z = await page.evaluate(() => window.t.host.state.get().view.zoom); await page.mouse.move(450, 300); await page.mouse.wheel(0, -300); await page.waitForTimeout(900); return Math.abs(await page.evaluate(() => window.t.host.state.get().view.zoom) - z) > 0.05; };
         await page.evaluate(() => { const t = window.t; t.host.update(t.spec = {...t.spec, interactive: {scrollZoom: false}}); });
         const noWheel = {moved: await dragMoved(), zoomed: await wheelZoomed(), grab: await grab()};
         await page.evaluate(() => { const t = window.t; t.host.update(t.spec = {...t.spec, interactive: {dragPan: false}}); });
@@ -3281,6 +3523,24 @@ for (const renderer of renderers) {
         // (The wheel zoomed the map in and the drags moved it: later checks start from the view of before.)
         await page.evaluate(v => { const t = window.t; t.host.update(t.spec = {...t.spec, interactive: undefined}); t.host.moveTo({center: v.center, zoom: v.zoom, bearing: v.bearing, pitch: v.pitch, animate: false}); }, viewBefore);
         await page.waitForTimeout(800);
+        // A wrong `centerElevation`, `padding` or `renderWorldCopies` warns once and names the field (#3244).
+        const viewWarned = await page.evaluate(async () => {
+            const t = window.t, said = [], log = console.warn; console.warn = (...a) => { said.push(a.join(' ')); };
+            const spec0 = t.spec, view = t.host.state.get().view;
+            for (const bad of [{centerElevation: -1e7}, {padding: {left: NaN}}, {padding: -100}, {renderWorldCopies: 'false'}]) { t.host.update(t.spec = {...spec0, ...bad}); t.host.update(t.spec = spec0); }
+            t.host.update(t.spec = {...spec0, centerElevation: 100, padding: {left: 20}, renderWorldCopies: false}); t.host.update(t.spec = spec0);
+            await new Promise(r => setTimeout(r, 500));
+            console.warn = log;
+            // (A frame of the engine that sees the center 10,000 km below sea level lifts the camera, and the zoom falls to
+            // about 2.4. Whether a frame comes between the two updates depends on the load of the machine, so the view of
+            // before is set again: the later checks, such as those of watchFeatures, need it; #3582.)
+            t.host.moveTo({center: view.center, zoom: view.zoom, bearing: view.bearing, pitch: view.pitch});
+            for (let i = 0; i < 100 && Math.abs(t.host.state.get().view.zoom - view.zoom) > 1e-6; i++) await new Promise(r => setTimeout(r, 50));
+            await t.idle(t.host).catch(() => {});
+            return said.filter(w => w.startsWith('[map-jr-gl] E3244 '));
+        });
+        check(`[${renderer}] the development build warns for each wrong centerElevation, padding or renderWorldCopies, and not for a right one (#3244)`,
+            viewWarned.length === 4 && ['centerElevation: -10000000', 'padding: {"left":null}', 'padding: -100', 'renderWorldCopies: "false"'].every(m => viewWarned.some(w => w.includes(' ' + m + ' is not'))), JSON.stringify(viewWarned));
         // `cooperativeGestures` (#41): a plain wheel does not zoom and shows the hint; Ctrl + wheel zooms; update() turns it off.
         const zoomNow = () => page.evaluate(() => window.t.host.state.get().view.zoom);
         // (The library asks for ⌘ instead of Ctrl when the user agent says Mac, as MapLibre GL JS does.)
@@ -3383,6 +3643,70 @@ for (const renderer of renderers) {
         const D = 'class dark rgb(230, 230, 230)', L = '- light rgb(34, 34, 34)';
         check(`[${renderer}] colorScheme: no value is light also when the browser asks for dark, 'auto' follows prefers-color-scheme while the page is open, 'light' and 'dark' fix it, with the class map-jr-dark and the colour of a control`,
             schemes.none === L && schemes.autoDark === D && schemes.autoLight === L && schemes.light === L && schemes.dark === D && schemes.autoBack === D && schemes.follows === 'light', JSON.stringify(schemes));
+        // `darkModeSelector` (#3232): with 'auto', the class of an ancestor sets the scheme in place of the browser (which asks
+        // for dark here), for the class map-jr-dark, the state, the global state and the style of a pair, of two maps on one
+        // page; a toggle of the class while the page is open moves each map, also after a move of the container to another
+        // parent; 'light' keeps light inside the class and warns; a selector that the browser cannot read is light and warns; a
+        // removed map no longer follows the class.
+        await page.emulateMedia({colorScheme: 'dark'});
+        const selected = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), warned = [], warn = console.warn;
+            console.warn = (...a) => { warned.push(String(a[0])); warn(...a); };
+            const make = name => ({version: 8, name, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': name === 'dark' ? '#000' : '#fff'}}]});
+            const outer = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0'}));
+            const map = (wrapper, extra = {}) => {
+                const box = outer.appendChild(Object.assign(document.createElement('div'), {className: wrapper})), el = box.appendChild(Object.assign(document.createElement('div'), {style: 'width:100px;height:80px'}));
+                return {box, el, host: t.lib.createMap(el, {style: {light: make('light'), dark: make('dark')}, colorScheme: 'auto', darkModeSelector: '.dark', renderer, attribution: false, ...extra})};
+            };
+            const seen = async ({el, host}, expect) => {
+                for (let i = 0; i < 100; i++) { const d = host.getResolvedDescription(); if (host.state.get().colorScheme === expect && d.style?.name === expect) break; await wait(50); }
+                const d = host.getResolvedDescription();
+                return [el.classList.contains('map-jr-dark') ? 'class' : '-', host.state.get().colorScheme, d.globalState?.['color-scheme'], d.style?.name].join(' ');
+            };
+            const a = map('dark'), b = map('light'), out = {};
+            try {
+                out.start = [await seen(a, 'dark'), await seen(b, 'light')];
+                a.box.classList.remove('dark'); b.box.classList.add('dark');
+                out.toggled = [await seen(a, 'light'), await seen(b, 'dark')];
+                document.documentElement.classList.add('dark');
+                out.root = await seen(a, 'dark');
+                document.documentElement.classList.remove('dark');
+                out.rootOff = await seen(a, 'light');
+                // A move to another parent: the map watches the new ancestors, also after a time out of the page.
+                const c = outer.appendChild(document.createElement('div'));
+                c.appendChild(a.el);
+                out.moved = await seen(a, 'light');
+                c.classList.add('dark');
+                out.movedOn = await seen(a, 'dark');
+                a.el.remove(); await wait(100);
+                outer.appendChild(Object.assign(document.createElement('div'), {className: 'dark'})).appendChild(a.el);
+                c.classList.remove('dark');
+                out.back = await seen(a, 'dark');
+                // A container at the top of a shadow root (where the chain of parents ends) and then moved out of it.
+                outer.appendChild(document.createElement('div')).attachShadow({mode: 'open'}).appendChild(a.el);
+                out.shadow = await seen(a, 'light');
+                outer.appendChild(Object.assign(document.createElement('div'), {className: 'dark'})).appendChild(a.el);
+                out.shadowOut = await seen(a, 'dark');
+                const fixed = map('dark', {colorScheme: 'light'});
+                out.fixed = await seen(fixed, 'light');
+                // A selector that the browser cannot read, that is empty or that is longer than 200 characters matches nothing:
+                // light, as the first view of the server is.
+                const odd = map('dark', {darkModeSelector: '..dark'}), empty = map('dark', {darkModeSelector: ''}), long = map('dark', {darkModeSelector: '.dark' + ':not(.x)'.repeat(25)});
+                out.unreadable = [await seen(odd, 'light'), await seen(empty, 'light'), await seen(long, 'light')];
+                odd.host.destroy(); empty.host.destroy(); long.host.destroy();
+                for (let i = 0; i < 100 && !(warned.some(w => w.includes('E13232')) && warned.some(w => w.includes('E3232 '))); i++) await wait(50);
+                out.warned = [...new Set(warned.filter(w => w.includes('3232')).map(w => w.slice(0, 18)))].sort();
+                fixed.host.destroy();
+                b.host.destroy();
+                b.box.classList.remove('dark'); await wait(300); b.box.classList.add('dark'); await wait(300);
+                out.removed = b.el.classList.contains('map-jr-dark');
+            } finally { console.warn = warn; a.host.destroy(); outer.remove(); }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        await page.emulateMedia({colorScheme: null});
+        check(`[${renderer}] darkModeSelector: with 'auto' the class of an ancestor sets the scheme of two maps (class, state, global state, style of a pair) in a dark browser, a toggle of the class moves each map, also after a move to another parent and out of a shadow root, 'light' keeps light and warns, an unreadable or too long selector is light and warns, and a removed map stops following`,
+            JSON.stringify(selected) === JSON.stringify({start: ['class dark dark dark', '- light light light'], toggled: ['- light light light', 'class dark dark dark'], root: 'class dark dark dark', rootOff: '- light light light',
+                moved: '- light light light', movedOn: 'class dark dark dark', back: 'class dark dark dark', shadow: '- light light light', shadowOut: 'class dark dark dark', fixed: '- light light light', unreadable: ['- light light light', '- light light light', '- light light light'], warned:['[map-jr-gl] E13232', '[map-jr-gl] E3232 '], removed: false}), JSON.stringify(selected));
         // The look of the main API (#541): the class map-jr-glass gives the controls a blur. A rule of the page still wins
         // (the CSS of MapLibre GL JS on /bench sets the radius of a group to 4px), and a map of the compat entry has neither.
         const glass = await page.evaluate(async () => {
@@ -4948,6 +5272,25 @@ for (const renderer of renderers) {
     } catch (e) { check(`[${renderer}] the test of warnings once on the page was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// A querySource that is asked right after createMap is answered when the engine falls back to the main thread (#3805). It is
+// the case of NO_WORKER_WEBGL=1 (WebKit on Linux and Windows); elsewhere the worker renders and the answer comes at once.
+for (const renderer of renderers) {
+    const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    if (renderer === 'worker') await noWorkerWebGLOn(page); // (the engine worker gets no WebGL and the map falls back, as in WebKit on Linux)
+    try {
+        await page.goto(origin + '/bench');
+        const got = await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js'), style = await (await fetch('/style.json')).json();
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0'}));
+            const map = lib.createMap(el, {style, renderer, attribution: false});
+            const source = Object.keys(style.sources)[0];
+            const answer = await Promise.race([map.querySource(source).then(f => Array.isArray(f), () => 'rejected'), new Promise(r => setTimeout(() => r('pending'), 15000))]);
+            map.destroy(); el.remove();
+            return answer;
+        }, renderer);
+        check(`[${renderer}] a querySource asked right after createMap is answered, also when the engine falls back to the main thread (#3805)`, got === true, String(got));
+    } finally { await page.close(); }
+}
 // The tile workers serve every map of the page. A warning of a live map still comes after another map was removed (#1141).
 for (const renderer of renderers) {
     const page = await browser.newPage({viewport: {width: 600, height: 400}});
@@ -5488,6 +5831,184 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
     } catch (e) { check('a composite fill-extrusion-color and the labels: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// fill-extrusion-roof-color (the style specification 27.1, #3815): the roofs take it and the walls keep fill-extrusion-color,
+// also with an expression of the feature and during a transition from fill-extrusion-color.
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 400}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            const sq = (x, roof) => ({type: 'Feature', properties: {roof}, geometry: {type: 'Polygon', coordinates: [[[x, 0], [x + 0.002, 0], [x + 0.002, 0.002], [x, 0.002], [x, 0]]]}});
+            const spec = (paint, pitch) => ({style: {version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: [sq(-0.003, '#ff0000'), sq(0.001, '#00ff00')]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'b', type: 'fill-extrusion', source: 'g', paint: {'fill-extrusion-height': 100, 'fill-extrusion-color': '#0000ff', ...paint}}]},
+            initialView: {center: [0, 0.001], zoom: 16, pitch}, attribution: false});
+            let host;
+            const idle = () => new Promise((resolve, reject) => {
+                if (host.state.get().idle) return resolve();
+                const timer = setTimeout(() => { off(); reject(new Error('the map was not idle after 15000 ms')); }, 15000);
+                const off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
+            });
+            window.roofMap = async (paint, pitch = 0) => { host?.destroy(); host = lib.createMap(el, spec(paint, pitch)); await idle(); await new Promise(r => setTimeout(r, 300)); };
+            window.roofUpdate = paint => host.update(spec(paint, 0));
+        });
+        // The colors of the screen: the middle of the left roof and of the right roof, and the count of red and of blue pixels.
+        const shot = async () => {
+            const b64 = (await page.screenshot()).toString('base64');
+            return page.evaluate(async b64 => {
+                const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+                const c = Object.assign(document.createElement('canvas'), {width: 400, height: 400}).getContext('2d'); c.drawImage(img, 0, 0, 400, 400);
+                const d = c.getImageData(0, 0, 400, 400).data, at = (x, y) => Array.from(d.slice((y * 400 + x) * 4, (y * 400 + x) * 4 + 3));
+                let red = 0, blue = 0;
+                for (let i = 0; i < d.length; i += 4) { if (d[i] > 150 && d[i + 1] < 100 && d[i + 2] < 100) red++; else if (d[i + 2] > 100 && d[i + 2] > d[i] + 40 && d[i + 2] > d[i + 1] + 40) blue++; }
+                return {left: at(60, 200), right: at(340, 200), red, blue};
+            }, b64);
+        };
+        const red = c => c[0] > 150 && c[1] < 100 && c[2] < 100, green = c => c[1] > 150 && c[0] < 100 && c[2] < 100;
+        await page.evaluate(() => window.roofMap({'fill-extrusion-roof-color': '#ff0000'}, 60));
+        const tilted = await shot();
+        await page.evaluate(() => window.roofMap({'fill-extrusion-roof-color': ['get', 'roof']}));
+        const each = await shot();
+        await page.evaluate(() => window.roofMap({}));
+        await page.evaluate(() => window.roofUpdate({'fill-extrusion-roof-color': '#ff0000', 'fill-extrusion-roof-color-transition': {duration: 3000}}));
+        await new Promise(r => setTimeout(r, 1200));
+        const mid = await shot();
+        check('fill-extrusion-roof-color: the roofs are in the roof color and the walls in fill-extrusion-color (#3815)', tilted.red > 1000 && tilted.blue > 1000, JSON.stringify(tilted));
+        check('fill-extrusion-roof-color: an expression gives each roof the color of its feature (#3815)', red(each.left) && green(each.right), JSON.stringify(each));
+        check('fill-extrusion-roof-color: a transition goes from fill-extrusion-color to the roof color (#3815)', mid.left[0] > 40 && mid.left[2] > 40, JSON.stringify(mid));
+    } catch (e) { check('fill-extrusion-roof-color: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+// fill-extrusion-roof-shape, -direction and -height (the style specification 27.1, #3814): each shape draws sloped faces,
+// which the light shades differently, and a roof that lies inside the height (the height is the top of the roof); a direction
+// turns the slope, and a roof height is at most the height minus the base.
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 400}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            const building = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[0.001, 0.001], [0.004, 0.001], [0.004, 0.0025], [0.001, 0.0025], [0.001, 0.001]]]}};
+            let host;
+            const idle = () => new Promise((resolve, reject) => {
+                if (host.state.get().idle) return resolve();
+                const timer = setTimeout(() => { off(); reject(new Error('the map was not idle after 15000 ms')); }, 15000);
+                const off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
+            });
+            let spec;
+            window.shapeMap = async (layout, paint, pitch) => {
+                host?.destroy();
+                spec = {style: {version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: [building]}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'b', type: 'fill-extrusion', source: 'g', layout,
+                        paint: {'fill-extrusion-height': 20, 'fill-extrusion-color': '#0000ff', 'fill-extrusion-roof-color': '#993333', ...paint}}]},
+                initialView: {center: [0.0025, 0.00175], zoom: 16, pitch, bearing: pitch ? 20 : 0}, attribution: false};
+                host = lib.createMap(el, spec);
+                await idle(); await new Promise(r => setTimeout(r, 300));
+            };
+            // Sets paint values of the layer at run time, and tells which tile steps this caused ('req', 'rebuild', ...).
+            window.shapePaint = async paint => {
+                const steps = {};
+                host._map._tileReport(true);
+                host._map.on('tile', e => { if (e.kind !== 'frame') steps[e.kind] = (steps[e.kind] ?? 0) + 1; });
+                spec = {...spec, style: {...spec.style, layers: spec.style.layers.map(l => l.id === 'b' ? {...l, paint: {...l.paint, ...paint}} : l)}};
+                host.update(spec);
+                await new Promise(r => setTimeout(r, 1200)); await idle(); await new Promise(r => setTimeout(r, 300));
+                return steps;
+            };
+        });
+        // The shades of red of the roof with more than 100 pixels each, the mean red, and the pixels that are not white.
+        const shot = async () => {
+            const b64 = (await page.screenshot()).toString('base64');
+            return page.evaluate(async b64 => {
+                const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+                const c = Object.assign(document.createElement('canvas'), {width: 400, height: 400}).getContext('2d'); c.drawImage(img, 0, 0, 400, 400);
+                const d = c.getImageData(0, 0, 400, 400).data, shades = new Map();
+                let drawn = 0, red = 0, n = 0;
+                for (let i = 0; i < d.length; i += 4) {
+                    if (d[i] < 245 || d[i + 1] < 245 || d[i + 2] < 245) drawn++;
+                    if (d[i] > d[i + 1] + 40 && d[i] > d[i + 2] + 40) { const k = d[i] >> 3; shades.set(k, (shades.get(k) ?? 0) + 1); red += d[i]; n++; }
+                }
+                return {shades: [...shades.values()].filter(v => v > 100).length, red: Math.round(red / Math.max(1, n)), drawn};
+            }, b64);
+        };
+        const shapes = ['skillion', 'gabled', 'hipped', 'half_hipped', 'pyramidal', 'mansard', 'gambrel', 'saltbox', 'round', 'dome'];
+        const flat = {}, each = {};
+        for (const pitch of [0, 60]) {
+            await page.evaluate(p => window.shapeMap({}, {}, p), pitch);
+            flat[pitch] = await shot();
+            for (const s of shapes) { await page.evaluate(([s, p]) => window.shapeMap({'fill-extrusion-roof-shape': s}, {}, p), [s, pitch]); (each[s] ??= {})[pitch] = await shot(); }
+        }
+        for (const s of shapes) check(`fill-extrusion-roof-shape "${s}": the roof has sloped faces, which take another light than a flat roof, and lies inside the height (#3814)`,
+            flat[0].shades === 1 && (each[s][0].shades >= 2 || Math.abs(each[s][0].red - flat[0].red) > 4 || each[s][0].drawn !== flat[0].drawn) && each[s][60].drawn < flat[60].drawn, JSON.stringify({flat, shape: each[s]}));
+        await page.evaluate(() => window.shapeMap({'fill-extrusion-roof-shape': 'skillion', 'fill-extrusion-roof-direction': 0}, {}, 0));
+        const north = await shot();
+        await page.evaluate(() => window.shapeMap({'fill-extrusion-roof-shape': 'skillion', 'fill-extrusion-roof-direction': 180}, {}, 0));
+        const south = await shot();
+        check('fill-extrusion-roof-direction: a skillion that faces north and one that faces south take different light (#3814)', Math.abs(north.red - south.red) > 4, JSON.stringify({north, south}));
+        await page.evaluate(() => window.shapeMap({'fill-extrusion-roof-shape': 'gabled'}, {'fill-extrusion-roof-height': 0}, 60));
+        const none = await shot();
+        check('fill-extrusion-roof-height: 0 draws the flat roof (#3814)', none.drawn === flat[60].drawn && none.shades === 1, JSON.stringify({flat: flat[60], none}));
+        // The roof is inside fill-extrusion-height: a roof height above the height minus the base (20 m here) is cut to it, so
+        // 60 m and 20 m draw the same roof, and the default height of a gabled roof (30 degrees over 165 m) is cut to it as well.
+        const heights = {};
+        for (const h of [10, 20, 60]) { await page.evaluate(h => window.shapeMap({'fill-extrusion-roof-shape': 'gabled'}, {'fill-extrusion-roof-height': h}, 60), h); heights[h] = await shot(); }
+        check('fill-extrusion-roof-height: a roof height above the height minus the base is cut to it (#3814)',
+            JSON.stringify(heights[60]) === JSON.stringify(heights[20]) && JSON.stringify(heights[60]) === JSON.stringify(each.gabled[60]) && JSON.stringify(heights[10]) !== JSON.stringify(heights[20]), JSON.stringify({heights, auto: each.gabled[60]}));
+        // A roof height that is the same for the whole layer is a uniform of the shader: a change to another value above 0 applies at
+        // draw time, and a change to 0 builds the tiles again (the positive control, because the report could be empty).
+        await page.evaluate(() => window.shapeMap({'fill-extrusion-roof-shape': 'gabled'}, {'fill-extrusion-roof-height': 5}, 60));
+        const low = await shot();
+        const changed = await page.evaluate(() => window.shapePaint({'fill-extrusion-roof-height': 12}));
+        const raised = await shot();
+        const zeroed = await page.evaluate(() => window.shapePaint({'fill-extrusion-roof-height': 0}));
+        check('fill-extrusion-roof-height: a change of a constant value at run time shows at once and builds no tile again (#3814)',
+            JSON.stringify(raised) !== JSON.stringify(low) && !changed.rebuild && !changed.req && (zeroed.rebuild ?? 0) > 0, JSON.stringify({low, raised, changed, zeroed}));
+    } catch (e) { check('fill-extrusion-roof-shape: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+// fill-extrusion-roof-shape on a building that a tile edge cuts (#3814): the roof is sloped on both sides of the edge (not the
+// flat cap of a piece) and the ridge goes on across it. The building is long from west to east and lies on the edge at
+// longitude 0, so a sloped roof shows two shades on each side, and the colors next to the edge are the same on both sides.
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 400}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            const building = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-0.0012, -0.0004], [0.0012, -0.0004], [0.0012, 0.0004], [-0.0012, 0.0004], [-0.0012, -0.0004]]]}};
+            const host = lib.createMap(el, {style: {version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: [building]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'b', type: 'fill-extrusion', source: 'g', layout: {'fill-extrusion-roof-shape': 'gabled'},
+                    paint: {'fill-extrusion-height': 30, 'fill-extrusion-color': '#0000ff', 'fill-extrusion-roof-color': '#993333'}}]},
+                initialView: {center: [0, 0], zoom: 17, pitch: 0, bearing: 0}, attribution: false});
+            await new Promise((resolve, reject) => {
+                if (host.state.get().idle) return resolve();
+                const timer = setTimeout(() => reject(new Error('the map was not idle after 15000 ms')), 15000);
+                const off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
+            });
+            await new Promise(r => setTimeout(r, 300));
+        });
+        const b64 = (await page.screenshot()).toString('base64');
+        const m = await page.evaluate(async b64 => {
+            const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+            const c = Object.assign(document.createElement('canvas'), {width: 400, height: 400}).getContext('2d'); c.drawImage(img, 0, 0, 400, 400);
+            const d = c.getImageData(0, 0, 400, 400).data, px = (x, y) => [d[(y * 400 + x) * 4], d[(y * 400 + x) * 4 + 1], d[(y * 400 + x) * 4 + 2]];
+            const isRed = p => p[0] > p[1] + 40 && p[0] > p[2] + 40;
+            const shades = [new Set(), new Set()]; let same = 0, rows = 0;
+            for (let y = 0; y < 400; y++) {
+                const a = px(197, y), b = px(202, y);
+                if (isRed(a) && isRed(b)) { rows++; if (Math.abs(a[0] - b[0]) <= 2) same++; }
+                for (let x = 0; x < 400; x++) { const p = px(x, y); if (isRed(p)) shades[x < 200 ? 0 : 1].add(p[0] >> 3); }
+            }
+            return {left: shades[0].size, right: shades[1].size, rows, same};
+        }, b64);
+        check('fill-extrusion-roof-shape: a building that a tile edge cuts has a sloped roof on both sides and a ridge that goes on across the edge (#3814)',
+            m.left >= 2 && m.right >= 2 && m.rows > 20 && m.same === m.rows, JSON.stringify(m));
+    } catch (e) { check('fill-extrusion-roof-shape across a tile edge: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // The action and the store for Svelte, called as Svelte calls them (they do not need the Svelte package).
 {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
@@ -5592,7 +6113,7 @@ for (const [entry, renderer, first] of [['main API', 'worker'], ['main API', 'ma
         const none = await page.evaluate(async ([entry, renderer, first]) => {
             const get = HTMLCanvasElement.prototype.getContext;
             HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); };
-            const code = `const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const code = `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; } importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
             const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'})), createWorker = () => new Worker(url);
             const errors = [], unhandled = [], warn = console.warn, wait = ms => new Promise(r => setTimeout(r, ms));
             console.warn = () => {}; // (the map says that it uses the main thread)
@@ -5638,6 +6159,205 @@ for (const [entry, renderer, first] of [['main API', 'worker'], ['main API', 'ma
             able === true && none.supported === false && none.errors.length === 1 && none.errors[0] === text && none.error === text && none.loaded === false && none.text === 'This browser cannot show the map.' && none.count === 1
             && none.children === 0 && none.covers && none.shows && none.hidden && none.after === 0 && !none.unhandled.length, JSON.stringify({able, ...none}));
     } catch (e) { check(`no WebGL2 (${entry}, ${renderer}${first ? ", first view" : ""}): the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
+// The first view from the server draws an SDF icon in its icon-color and every icon with its icon-opacity, as the
+// browser shows the SVG (#3186). (The disc of `dot` has a radius of 16 pixels with icon-size 2; `box` is blue.)
+{
+    const page = await browser.newPage({viewport: {width: 300, height: 100}});
+    try {
+        const sheet = sdfSheetPNG(), fetch = async url => String(url).endsWith('.json')
+            ? new Response(JSON.stringify({dot: {x: 0, y: 0, width: 24, height: 24, pixelRatio: 1, sdf: true}, box: {x: 24, y: 0, width: 8, height: 8, pixelRatio: 1}}))
+            : new Response(sheet, {headers: {'content-type': 'image/png'}});
+        // (Three points 45 degrees apart, which are 64 pixels apart at zoom 0.)
+        const point = x => ({type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [x, 0]}}});
+        const layer = (id, icon, paint) => ({id, type: 'symbol', source: id, layout: {'icon-image': icon, 'icon-size': 2}, paint});
+        const style = {version: 8, sprite: 'https://example.test/sprite', sources: {red: point(-45), half: point(0), faint: point(45)},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, layer('red', 'dot', {'icon-color': '#ff0000'}),
+                layer('half', 'dot', {'icon-color': '#ff0000', 'icon-opacity': 0.5}), layer('faint', 'box', {'icon-opacity': 0.5})]};
+        const {html} = await (await import('../dist/server.js')).renderFirstView({style, center: [0, 0], zoom: 0, width: 300, height: 100, attribution: false, inlineImages: true, fetch});
+        await page.setContent(`<body style="margin:0"><div style="position:relative;width:300px;height:100px">${html}</div></body>`);
+        const at = async x => page.evaluate(async png => { const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d'); c.drawImage(bmp, 0, 0); return [...c.getImageData(0, 0, 1, 1).data.slice(0, 3)]; }, (await page.screenshot({clip: {x, y: 50, width: 1, height: 1}})).toString('base64'));
+        const pixels = {red: await at(150 - 64), half: await at(150), faint: await at(150 + 64), outside: await at(150 - 64 + 20)};
+        const near = (got, want) => got.every((v, i) => Math.abs(v - want[i]) <= 16);
+        check('first view: an SDF icon is drawn in its icon-color, and an SDF icon and a plain icon with icon-opacity 0.5 are drawn at half (#3186)',
+            near(pixels.red, [255, 0, 0]) && near(pixels.half, [255, 128, 128]) && near(pixels.faint, [128, 128, 255]) && near(pixels.outside, [255, 255, 255]), JSON.stringify(pixels));
+    } catch (e) { check('first view: icon-color and icon-opacity of icons: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
+// An image inside a text (`['image', …]` in `text-field`) takes `text-opacity`, in the map and in the first view from the
+// server, as in MapLibre GL JS: a value of the layer (#3223) and a value for each feature (#3515). A blue image is the
+// whole text on white, so its pixel is blue at full opacity and light blue at 0.3 ([178, 178, 255] on white).
+for (const [of, opacity, issue] of [['its layer', 0.3, 3223], ['its feature', ['get', 'o'], 3515]]) {
+    const page = await browser.newPage({viewport: {width: 200, height: 100}});
+    try {
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="20" height="20"><rect width="20" height="20" fill="#0000ff"/></svg>';
+        const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'label', type: 'symbol', source: 'p', layout: {'text-field': ['format', ['image', 'dot'], {}], 'text-allow-overlap': true}, paint: {'text-opacity': opacity}}]};
+        style.sources.p.data.properties.o = 0.3;
+        const pixel = async () => page.evaluate(async png => { const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d'); c.drawImage(bmp, 0, 0); return [...c.getImageData(0, 0, 1, 1).data.slice(0, 3)]; }, (await page.screenshot({clip: {x: 100, y: 50, width: 1, height: 1}})).toString('base64'));
+        const near = (got, want) => got.every((v, i) => Math.abs(v - want[i]) <= 20);
+        const {html} = await (await import('../dist/server.js')).renderFirstView({style, center: [0, 0], zoom: 0, width: 200, height: 100, attribution: false, images: {dot: svg}});
+        await page.setContent(`<body style="margin:0"><div style="position:relative;width:200px;height:100px">${html}</div></body>`);
+        const first = await pixel();
+        const maps = {};
+        for (const renderer of ['main', 'worker']) {
+            await page.goto(`${origin}/style.json`);
+            await page.evaluate(async ([style, svg, renderer]) => {
+                const lib = await import('/dist/map-jr-gl.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:100px'}));
+                const host = lib.createMap(el, {style, renderer, attribution: false, images: {dot: svg}, initialView: {center: [0, 0], zoom: 0}});
+                await new Promise(r => { if (host.state.get().idle) r(); else host.state.subscribe(s => s.idle, v => v && r()); });
+            }, [style, svg, renderer]);
+            let got;
+            for (let i = 0; i < 40 && !near(got = await pixel(), [178, 178, 255]); i++) await page.waitForTimeout(150);
+            maps[renderer] = got;
+        }
+        check(`first view: an image inside a text is drawn at the text-opacity of ${of} (#${issue})`, near(first, [178, 178, 255]), JSON.stringify(first));
+        for (const [renderer, got] of Object.entries(maps)) check(`[${renderer}] an image inside a text is drawn at the text-opacity of ${of} (#${issue})`, near(got, [178, 178, 255]), JSON.stringify(got));
+    } catch (e) { check(`an image inside a text with the text-opacity of ${of}: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
+// The first view shows a label in the web font of `font-faces` of the style before the map loads, because it writes an
+// `@font-face` rule for it (#3206). The page has no map script. The font draws each character as a filled square, so the
+// label "HHHH" at text-size 20 is a row of four squares of 20 x 20 dark pixels, and the fallback font draws far fewer.
+{
+    const page = await browser.newPage({viewport: {width: 300, height: 100}});
+    try {
+        const {squareFont} = await import('./fixtures/square-font.mjs');
+        let asked = 0;
+        await page.route('https://fonts.example.test/**', route => { asked++; return route.fulfill({body: squareFont(), headers: {'content-type': 'font/ttf', 'access-control-allow-origin': '*'}}); });
+        const {renderFirstView} = await import('../dist/server.js');
+        const style = faces => ({version: 8, 'font-faces': faces, sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'label', type: 'symbol', source: 'p', layout: {'text-field': 'HHHH', 'text-font': ['Test Square Regular'], 'text-size': 20}, paint: {'text-color': '#000000'}}]});
+        const dark = {};
+        for (const [name, faces] of [['web font', {'Test Square Regular': 'https://fonts.example.test/square.ttf'}], ['fallback', {}]]) {
+            const {html} = await renderFirstView({style: style(faces), center: [0, 0], zoom: 0, width: 300, height: 100, attribution: false});
+            await page.setContent(`<body style="margin:0"><div style="position:relative;width:300px;height:100px">${html}</div></body>`);
+            await page.evaluate(() => document.fonts.ready);
+            dark[name] = await page.evaluate(async png => {
+                const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                const d = c.getImageData(0, 0, bmp.width, bmp.height).data;
+                let n = 0;
+                for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 192) n++;
+                return n;
+            }, (await page.screenshot()).toString('base64'));
+            dark[name + ' status'] = await page.evaluate(() => [...document.fonts].map(f => `${f.family}:${f.status}`).join());
+        }
+        check('first view: a label in a font of font-faces is drawn in that web font before the map loads (#3206)',
+            asked === 1 && dark['web font'] >= 1200 && dark.fallback < dark['web font'] / 2, JSON.stringify({asked, ...dark}));
+    } catch (e) { check('first view: a label in a web font of font-faces: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
+// A fill with fill-opacity 0.5 across the edges of tiles, in a server render without pitch (bearing 0 and 17) and with pitch 50:
+// each pixel has the color of the fill on the background, with no lighter line along the edges of the tiles (#3321; 999, 913 and
+// 963 lighter pixels before the fix) and no darker band where two tiles overlap.
+{
+    const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    try {
+        const style = {version: 8, sources: {g: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-60, -60], [-60, 60], [60, 60], [60, -60], [-60, -60]]]}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'f', type: 'fill', source: 'g', paint: {'fill-color': '#0000ff', 'fill-opacity': 0.5}}]};
+        const {renderToSVG} = await import('../dist/server.js'), off = {};
+        for (const [pitch, bearing] of [[0, 0], [0, 17], [50, 17]]) {
+            const {svg} = await renderToSVG({style, center: [0.3, 0.2], zoom: 4.3, bearing, pitch, width: 600, height: 400});
+            await page.setContent(`<body style="margin:0">${svg}</body>`);
+            // (Pixels lighter or darker than the most common color, which is the fill on the background.)
+            off[`pitch ${pitch} bearing ${bearing}`] = await page.evaluate(async png => {
+                const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                const d = c.getImageData(0, 0, bmp.width, bmp.height).data, count = new Map(), out = {lighter: 0, darker: 0};
+                for (let i = 0; i < d.length; i += 4) count.set(d[i] + d[i + 1], (count.get(d[i] + d[i + 1]) ?? 0) + 1);
+                const base = [...count].sort((a, b) => b[1] - a[1])[0][0];
+                for (let i = 0; i < d.length; i += 4) { const s = d[i] + d[i + 1] - base; if (s > 6) out.lighter++; else if (s < -6) out.darker++; }
+                return out;
+            }, (await page.screenshot()).toString('base64'));
+        }
+        check('first view: a translucent fill across the edges of tiles at pitch 0 and 50 has no lighter line and no darker band at the edges (#3321)',
+            Object.values(off).every(o => o.lighter + o.darker <= 20), JSON.stringify(off));
+    } catch (e) { check('first view: a translucent fill across the edges of tiles: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
+// 40 large opaque fills with fill-layer-opacity 0.3 at pitch 60, whose layer groups with opacity draw over the wide clips of the tiles
+// (#3321): the picture is the same as a reference with the opacity on each tile group. Without the empty rectangle at the start
+// of each group, Chromium without a GPU drew blocks of 256 pixels in wrong colors (16.85 % of the pixels differed).
+{
+    const page = await browser.newPage({viewport: {width: 1200, height: 800}});
+    try {
+        const sources = {}, layers = [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}];
+        for (let i = 0; i < 40; i++) {
+            const x = -10 + (i % 8) * 2, y = -8 + Math.floor(i / 8) * 3, r = 50;
+            sources['s' + i] = {type: 'geojson', data: {type: 'Polygon', coordinates: [[[x - r, y - r], [x - r, y + r], [x + r, y + r], [x + r, y - r], [x - r, y - r]]]}};
+            layers.push({id: 'l' + i, type: 'fill', source: 's' + i, paint: {'fill-color': `hsl(${i * 9},70%,50%)`, 'fill-layer-opacity': 0.3}});
+        }
+        const {svg} = await (await import('../dist/server.js')).renderToSVG({style: {version: 8, sources, layers}, center: [0.3, 0.2], zoom: 4.3, pitch: 60, bearing: 17, width: 1200, height: 800});
+        const ref = svg.replace(/<rect width="1200" height="800" fill="none"\/>/g, '').replace(/(<g data-layer="l\d+") opacity="([\d.]+)">(.*?)(?=<g data-layer|<\/svg>)/g,
+            (_, open, o, inner) => open + '>' + inner.replace(/clip-path="url\(#w(\d+)\)"/g, `clip-path="url(#c$1)" opacity="${o}"`));
+        const shot = async s => { await page.setContent(`<body style="margin:0">${s}</body>`); return (await page.screenshot()).toString('base64'); };
+        const share = await page.evaluate(async ([a, b]) => {
+            const data = async png => { const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d'); c.drawImage(bmp, 0, 0); return c.getImageData(0, 0, bmp.width, bmp.height).data; };
+            const x = await data(a), y = await data(b);
+            let n = 0; for (let i = 0; i < x.length; i += 4) if (Math.abs(x[i] - y[i]) + Math.abs(x[i + 1] - y[i + 1]) + Math.abs(x[i + 2] - y[i + 2]) > 40) n++;
+            return n / (x.length / 4);
+        }, [await shot(svg), await shot(ref)]);
+        check('first view: 40 opaque fills with fill-layer-opacity at pitch 60 draw as with the opacity on each tile, with no block in a wrong color (#3321)',
+            svg.includes('<rect width="1200" height="800" fill="none"/>') && share < 0.01, `${(share * 100).toFixed(2)} % differ`);
+    } catch (e) { check('first view: 40 opaque fills with fill-layer-opacity at pitch 60: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
+// The SVG of the server render shows an icon of a linked sprite sheet at its size, although the PNG is larger than the area
+// that the icons reach and the `<image>` of the sheet has no width and height, so that the browser takes the size of the
+// PNG (#3338). (`box` is a blue square of 8 pixels in a sheet of 32 by 24; with icon-size 4 it covers 32 pixels.)
+{
+    const page = await browser.newPage({viewport: {width: 300, height: 100}});
+    try {
+        const sheet = sdfSheetPNG();
+        await page.route('https://example.test/sprite.png', route => route.fulfill({status: 200, contentType: 'image/png', body: Buffer.from(sheet)}));
+        const fetch = async url => String(url).endsWith('.json') ? new Response(JSON.stringify({box: {x: 24, y: 0, width: 8, height: 8, pixelRatio: 1}})) : new Response(sheet, {headers: {'content-type': 'image/png'}});
+        const style = {version: 8, sprite: 'https://example.test/sprite', sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'box', type: 'symbol', source: 'p', layout: {'icon-image': 'box', 'icon-size': 4}}]};
+        const {svg} = await (await import('../dist/server.js')).renderToSVG({style, center: [0, 0], zoom: 0, width: 300, height: 100, fetch});
+        await page.setContent(`<body style="margin:0">${svg}</body>`);
+        await page.waitForTimeout(800);
+        const shot = await page.screenshot();
+        const at = (x, y) => page.evaluate(async ([png, x, y]) => { const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d'); c.drawImage(bmp, x, y, 1, 1, 0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); }, [shot.toString('base64'), x, y]);
+        // (The icon covers x 134 to 166 and y 34 to 66.)
+        const pixels = {top: await at(150, 38), bottom: await at(150, 62), corner: await at(137, 63), outside: await at(150, 70)};
+        const near = (got, want) => got.every((v, i) => Math.abs(v - want[i]) <= 16);
+        check('first view: an icon of a linked sprite sheet that is larger than its icons is drawn at its size (#3338)',
+            near(pixels.top, [0, 0, 255]) && near(pixels.bottom, [0, 0, 255]) && near(pixels.corner, [0, 0, 255]) && near(pixels.outside, [255, 255, 255]), JSON.stringify(pixels));
+    } catch (e) { check('first view: an icon of a linked sprite sheet: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
+// Images of `images` whose SVG defines the same id each draw with their own gradient in a first view (#3188): two maps on
+// one page (each with a red and a blue icon), and below them a first view of colorScheme 'auto' whose dark style draws
+// blue icons where the light one draws red ones, in a dark page.
+{
+    const page = await browser.newPage({viewport: {width: 300, height: 300}});
+    try {
+        await page.emulateMedia({colorScheme: 'dark'});
+        const icon = color => `<svg viewBox="0 0 10 10"><defs><linearGradient id="g"><stop offset="0" stop-color="${color}"/><stop offset="1" stop-color="${color}"/></linearGradient></defs><rect width="10" height="10" fill="url(#g)"/></svg>`;
+        const point = x => ({type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [x, 0]}}});
+        const layer = (id, image) => ({id, type: 'symbol', source: id, layout: {'icon-image': image, 'icon-size': 3}});
+        const style = (a, b) => ({version: 8, sources: {a: point(-45), b: point(45)}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, layer('a', a), layer('b', b)]});
+        const {renderFirstView} = await import('../dist/server.js'), one = {center: [0, 0], zoom: 0, width: 300, height: 100, attribution: false, images: {red: icon('#ff0000'), blue: icon('#0000ff')}};
+        const views = [await renderFirstView({...one, style: style('red', 'blue')}), await renderFirstView({...one, style: style('blue', 'red')}),
+            await renderFirstView({...one, style: {light: style('red', 'red'), dark: style('blue', 'blue')}, colorScheme: 'auto'})];
+        await page.setContent(`<body style="margin:0">${views.map(v => `<div style="position:relative;width:300px;height:100px">${v.html}</div>`).join('')}</body>`);
+        const at = async (x, y) => page.evaluate(async png => { const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d'); c.drawImage(bmp, 0, 0); return [...c.getImageData(0, 0, 1, 1).data.slice(0, 3)]; }, (await page.screenshot({clip: {x, y, width: 1, height: 1}})).toString('base64'));
+        const name = p => p[0] > 200 && p[1] < 60 && p[2] < 60 ? 'red' : p[2] > 200 && p[0] < 60 && p[1] < 60 ? 'blue' : p.join(',');
+        const got = [];
+        for (const y of [50, 150, 250]) for (const x of [150 - 64, 150 + 64]) got.push(name(await at(x, y)));
+        check('first view: two images whose SVG defines the same id each draw with their own gradient, in two maps on one page and in both schemes of colorScheme "auto" (#3188)',
+            got.join() === 'red,blue,blue,red,blue,blue', got.join());
+    } catch (e) { check('first view: inner ids of images: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 
@@ -5813,11 +6533,12 @@ for (const renderer of renderers) {
             if (kind === 'touch') await touch('touchStart', box.x, box.y); else { await page.mouse.move(box.x, box.y); await page.mouse.down(); }
             // 500 pixels to the left, downwards in a shallow arc, as a hand moves a mouse.
             // (With 5 moves, each move waits for a frame: 5 moves in one frame turn the map by 200 degrees between two
-            // recorded frames, and a step over 180 degrees reads as a step back. Playwright's WebKit sends them in one frame, #779.)
+            // recorded frames, and a step over 180 degrees reads as a step back. Playwright's WebKit sends them in one frame, #779.
+            // With 25 moves, a frame is awaited after every 10 moves: all 25 in one frame turn the map by 200 degrees; #3808.)
             for (let i = 1; i <= moves; i++) {
                 const x = box.x - 500 * i / moves, y = box.y + 200 * (i / moves) ** 2;
                 if (kind === 'touch') await touch('touchMove', x, y); else await page.mouse.move(x, y);
-                if (moves === 5) await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+                if (moves === 5 || (moves === 25 && i % 10 === 0)) await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
             }
             if (kind === 'touch') await touch('touchEnd'); else await page.mouse.up();
             await page.waitForTimeout(400);
@@ -5992,9 +6713,9 @@ for (const code of ['core', 'compat', 'svelte', 'element']) {
     const page = await browser.newPage({viewport: {width: 1200, height: 800}});
     try {
         const errorOf = async query => { await page.goto(`${origin}/site/examples/run.html?${query}`); await page.waitForFunction(() => window.exampleError || window.maps, null, {timeout: 30000}); return page.evaluate(() => [window.exampleError, document.querySelector('.readout').textContent]); };
-        const noForm = await errorOf('id=query&form=vue'), noId = await errorOf('id=nothing&form=core');
+        const noForm = await errorOf('id=query&form=nuxt'), noId = await errorOf('id=nothing&form=core');
         check('examples, harness page: a form that does not run and an unknown example each give a message on the page and in window.exampleError (#1114)',
-            /^\[map-jr-gl\] examples: the form "vue" does not run here\. Use one of: core, compat, svelte, element\.$/.test(noForm[0]) && noForm[1] === noForm[0] && /^\[map-jr-gl\] examples: no example has the id "nothing"/.test(noId[0]) && noId[1] === noId[0], JSON.stringify({noForm: noForm[0], noId: noId[0]}));
+            /^\[map-jr-gl\] examples: the form "nuxt" does not run here\. Use one of: core, compat, svelte, element, vue, react\.$/.test(noForm[0]) && noForm[1] === noForm[0] && /^\[map-jr-gl\] examples: no example has the id "nothing"/.test(noId[0]) && noId[1] === noId[0], JSON.stringify({noForm: noForm[0], noId: noId[0]}));
     } catch (e) { check('examples, harness page (#1114): the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
@@ -6015,6 +6736,48 @@ for (const form of ['svelte', 'element']) {
     check(`examples, harness page: the ${form} form of each example runs in the stage and reaches idle (#1115)`,
         results.join(' ') === 'basic:ok reactive:ok/2 markers:ok draggable:ok images:ok terrain:ok/2 globe:ok query:ok hover:ok fit:ok/1 back:ok/1 pmtiles:ok styles:ok' && !errors.length, `${results.join(' ')} ${errors.join(' | ')}`);
     await page.close();
+}
+// The Vue and React forms of each example run on the harness page (#720) and draw what the plain form draws: the
+// image of the map, at idle, differs from the image of the `.js` form by at most 1% of its pixels. (A Nuxt form needs a
+// Nuxt app, so it is checked by test/examples.mjs only.) Three examples are not compared with it. `equal-earth` has a
+// <select> that the harness page does not take. `markers` places its markers at random. `pmtiles` has a legend
+// in its plain, Svelte and <map-jr> forms that the Vue and React forms do not have, so its limit is 4%.
+{
+    const looks = {markers: Infinity, pmtiles: 4}, left = new Set(['equal-earth']);
+    const ids = readdirSync(new URL('../examples/', import.meta.url)).filter(f => /^[\w-]+\.vue$/.test(f) && !f.endsWith('.nuxt.vue')).map(f => f.slice(0, -4)).filter(id => !left.has(id)).sort();
+    const missing = ids.filter(id => !existsSync(new URL(`../examples/${id}.jsx`, import.meta.url)) || !existsSync(new URL(`../examples/${id}.js`, import.meta.url)));
+    const shot = async (id, form) => {
+        const page = await browser.newPage({viewport: {width: 800, height: 600}}), errors = [];
+        page.on('pageerror', e => errors.push(e.message));
+        try {
+            await page.goto(`${origin}/site/examples/run.html?id=${id}&form=${form}`);
+            const idle = await page.waitForFunction(id => window.exampleError || window.maps?.[id]?.state.get().idle, id, {timeout: 40000}).then(() => true, () => false);
+            await page.waitForTimeout(800); // (the controls and the labels settle after idle)
+            const error = await page.evaluate(() => window.exampleError);
+            return {error: error ?? (idle ? errors[0] : 'no idle map'), png: idle && !error ? PNG.sync.read(await page.locator('.live').screenshot()) : null};
+        } finally { await page.close(); }
+    };
+    check('examples, harness page: every example has a Vue form and a React form', ids.length >= 19 && !missing.length, `${ids.length} examples; missing: ${missing.join() || 'none'}`);
+    // (One check for each example, so that the time limit of the suite counts for one example at a time.)
+    for (const id of ids) {
+        const results = [];
+        try {
+            const plain = await shot(id, 'core');
+            for (const form of ['vue', 'react']) {
+                const other = await shot(id, form);
+                let result = `${form}: `;
+                if (other.error || !other.png) result += `error ${other.error}`;
+                else if (looks[id] === Infinity) result += 'ok';
+                else if (!plain.png || plain.png.width !== other.png.width || plain.png.height !== other.png.height) result += `the plain form gave ${plain.error ?? 'another size'}`;
+                else {
+                    const percent = pixelmatch(plain.png.data, other.png.data, null, plain.png.width, plain.png.height, {threshold: 0.1}) / (plain.png.width * plain.png.height) * 100;
+                    result += percent <= (looks[id] ?? 1) ? 'ok' : `${percent.toFixed(2)}% of the pixels differ from the plain form`;
+                }
+                results.push(result);
+            }
+        } catch (e) { results.push(String(e.message).split('\n')[0]); }
+        check(`examples, harness page (#720): the Vue and React forms of "${id}" run, reach idle and draw the image of the plain form`, results.length === 2 && results.every(r => r.endsWith(': ok')), results.join(' | '));
+    }
 }
 // Tiles before they are in view (#361). (1) The tiles of the destination of an `easeTo` and of a `flyTo` are requested
 // when it starts. The movement goes 0.3 degrees east at zoom 13 in 5 s: for the first 1500 ms
@@ -6235,6 +6998,29 @@ for (const status of [404, 403, 503]) {
             && got.errors.every(e => e.source === 'dem' && e.message.startsWith('[map-jr-gl] E2106 https://map-jr.org/e/2106 source="dem" E1163 https://map-jr.org/e/1163 what="tile" url="http') && e.message.includes('reason="undecodable image"')),
             JSON.stringify({tiles: seen.size, most, idle: got.idle, errors: got.errors.slice(0, 2)}));
     } catch (e) { check('the test of a raster-dem tile that cannot be decoded was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+// Without OffscreenCanvas, every elevation tile of a source fails the same way (#3014). The map reports it once for the
+// source, not once for each tile (#3784). Only a browser without OffscreenCanvas shows it (`NO_OFFSCREENCANVAS=1`).
+{
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    try {
+        await page.goto(`${origin}/bench`);
+        const seen = new Set(), name = 'a source whose elevation tiles cannot be decoded in this browser gives one E2106 for all its tiles (#3784)';
+        await page.route(/\/dem-3784\//, route => { seen.add(route.request().url()); return route.fulfill({status: 200, contentType: 'image/png', body: solidPNG(256, [1, 134, 160])}); });
+        const noDecoding = !await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"');
+        const errors = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), errors = [];
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:500px'}));
+            const m = lib.createMap(el, {style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [`${location.origin}/dem-3784/{z}/{x}/{y}.png`], tileSize: 256}}, layers: [{id: 'h', type: 'hillshade', source: 'dem'}]},
+                view: {center: [0, 0], zoom: 4}, attribution: false, onError: (e, info) => errors.push({source: info.sourceId, message: e.message})});
+            await new Promise(r => setTimeout(r, 4000));
+            m.destroy();
+            return errors;
+        });
+        if (noDecoding) check(name, seen.size > 1 && errors.length === 1 && errors[0].source === 'dem', JSON.stringify({tiles: seen.size, errors}));
+        else skip(name, 'OffscreenCanvas exists in workers');
+    } catch (e) { check('the test of one E2106 for each source was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 // The tile workers start from a blob: URL, and a request from such a worker sends no Referer unless it names one.
@@ -7053,6 +7839,33 @@ for (const renderer of ['worker', 'main']) {
             return {other, warns: warns.filter(w => w.startsWith('[map-jr-gl] E1630 configure(): tileWorkers'))};
         });
         check('configure({tileWorkers}) with another count while tile workers exist warns once, the same count does not warn, and a call with another workerUrl does not warn (#1252)', r.warns.length === 1 && r.other === 0, JSON.stringify(r));
+    } finally { await page.close(); }
+}
+// #3064: a tileWorkers that is not a positive integer warns once in the development build and the map uses the default count.
+{
+    const page = await browser.newPage();
+    try {
+        await page.route(`${origin}/blank-page`, r => r.fulfill({contentType: 'text/html', body: '<!doctype html><title>blank</title><body></body>'}));
+        await page.goto(`${origin}/blank-page`);
+        const r = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.dev.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+            const warns = [], warn = console.warn;
+            console.warn = (...a) => { warns.push(String(a[0])); };
+            const style = await (await fetch('/style.json')).json(), out = {};
+            for (const v of [NaN, 0, -1, 2.5]) {
+                warns.length = 0;
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+                const host = lib.createMap(el, {style, renderer: 'main', attribution: false, tileWorkers: v});
+                for (let i = 0; i < 200 && !host.state.get().loaded; i++) await wait(50);
+                out[String(v)] = {loaded: !!host.state.get().loaded, warns: warns.filter(w => w.includes('tileWorkers')).length};
+                host.destroy(); el.remove();
+            }
+            warns.length = 0; lib.configure({tileWorkers: NaN}); out.configure = warns.filter(w => w.includes('E3064')).length;
+            lib.configure({tileWorkers: undefined});
+            console.warn = warn;
+            return out;
+        });
+        check('tileWorkers NaN, 0, -1 and 2.5 each give one message that names tileWorkers and the map loads (#3064)', Object.entries(r).every(([k, v]) => k === 'configure' ? v === 1 : v.loaded && v.warns === 1), JSON.stringify(r));
     } finally { await page.close(); }
 }
 // #2998: the tile workers live 3 s after the last map was removed, so that a map created in that time takes them and

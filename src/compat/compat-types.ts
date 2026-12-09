@@ -269,7 +269,7 @@ export type ImageSource = Source & {updateImage(options: {url?: string; coordina
 
 /** The first argument of a constructor. */
 type OptionsOf<C extends abstract new (...args: any) => unknown> = NonNullable<ConstructorParameters<C>[0]>;
-/** The options of `new NavigationControl(options)`: `showZoom`, `showCompass` and `visualizePitch`. There is no `visualizeRoll`: the compass does not show the roll. */
+/** The options of `new NavigationControl(options)`: `showZoom`, `showCompass`, `visualizePitch` and `visualizeRoll`. */
 export type NavigationControlOptions = OptionsOf<typeof NavigationControl>;
 /**
  * The options of `new GeolocateControl(options)`. `zoom` is the lowest zoom that the map takes at the position. Without

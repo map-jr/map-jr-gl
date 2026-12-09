@@ -3,9 +3,8 @@
 A map of `@map-jr/map-jr-gl` fires events when it loads, moves, renders and receives input. To receive them, call
 [`map.listen(type, fn)`](map.md#listen) or [`map.once(type)`](map.md#once). For the common needs, read
 [the state](state.md) or set `onClick`, `onViewChange` and `onError` in the [description](description.md#mapdescription).
-`onError` is `(error: Error, info: MapErrorInfo) => void`, and it receives the errors of the `error` event. `info` is
-always an object: `info.sourceId` is the `sourceId` of the event, and `info` has no `sourceId` when the error belongs to
-no source.
+`onError` is `(error: Error, info: MapErrorInfo) => void`, and it receives the errors of the `error` event (see
+[`MapErrorInfo`](#maperrorinfo)).
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -82,15 +81,15 @@ A position in an event is `[lng, lat]`, and a box is `[[west, south], [east, nor
 - `load` fires once, before the first `idle`.
 - `style.load` fires each time that a new style has loaded.
 - `remove` fires during [`destroy()`](map.md#destroy), before the pending queries reject.
-- `idle` waits for the tiles of the view. A tile whose request fails with a network error or an HTTP status 5xx
+- `idle` waits for the tiles of the view. A tile whose request fails with a network error or an HTTP status 408, 429 or 5xx
   is handled as follows:
-  - It is requested again after 0.5 s, 1 s and 2 s. The first failure fires `error`, and the retries fire none. The
-    message names the source and starts, for example, with
-    `[map-jr-gl] E2106 The source "osm": E1163 the request for the tile <URL> failed: HTTP 500.`
-  - After the fourth failure, the map is idle without the tile. The tile is requested again every 15 s while the view
-    needs it. These later requests run in the background: the map stays idle while they load, a failure fires no
-    `error`, and a tile that arrives is drawn.
-  - A status 4xx other than 404, a rejection by a custom protocol, an error of `transformRequest` and a raster or
+  - It is requested again after 0.5 s, 1 s and 2 s. The first failure fires `error`, and the retries fire none.
+  - When the answer has a `Retry-After` header (a number of seconds or an HTTP date), the tile waits that long before
+    the next request, up to 60 s. `idle` waits for such a retry.
+  - After the fourth failure, the map is idle without the tile. While the view needs the tile, the map requests it
+    again every 15 s in the background: the map stays idle, a failure fires no `error`, and a tile that arrives is
+    drawn.
+  - A status 4xx other than 404, 408 and 429, a rejection by a custom protocol, an error of `transformRequest` and a raster or
     raster-dem tile whose image cannot be decoded are final: the tile is not requested again. A 404 is a tile that the server does
     not have, and it is not an error.
 - A glyph file (`glyphs` of the style) whose request fails is handled as follows:
@@ -114,7 +113,7 @@ A position in an event is `[lng, lat]`, and a box is `[[west, south], [east, nor
 - The `error` of a request that failed (a style, a TileJSON, a sprite, an image, a font file, a glyph file or a tile) has the number
   `status` (the HTTP status, or 0 when the request got no response) and the string `url` (the URL before
   `transformRequest` changes it). A timeout, a rejection by a protocol or by `transformRequest`, and a failure that is
-  not a request have neither. The main entry gives plain `Error` objects, because the class `AJAXError` exists only in
+  not a request have neither. The main entry gives plain `Error` objects; the class `AJAXError` exists only in
   `@map-jr/map-jr-gl/maplibre-compat`. A tile that answers 404 fires no `error`.
 
 ## A lost WebGL context
@@ -138,16 +137,13 @@ A map at rest fires no `movestart` and no `moveend` for the restart. An `easeTo`
 on in the new engine for the time that is left and fires one `moveend` at its end. When that time has run out before
 the restart, the camera goes to the target at once.
 
-A map with the worker renderer starts again on the main thread in these cases, and with `renderer: 'worker'` it writes
-a warning:
+A map that renders in a worker starts again on the main thread when the worker loses the context before its first
+frame or twice within 10 seconds, or renders no frame for 5 seconds after a start (it fires `webglcontextlost`
+first). With `renderer: 'worker'`, the map then warns.
 
-- the worker loses the context before its first frame;
-- the worker loses the context twice within 10 seconds;
-- the worker renders no frame in the 5 seconds after its start or a restart. It fires `webglcontextlost` first.
-
-When the main thread then loses the context before its first frame, or renders no frame in the 15 seconds after the
-restart, the map fires `error` and does not start again. The time in which the page is hidden or the map has no size
-does not count.
+When the main thread also loses the context before its first
+frame, or renders no frame for 15 seconds, the map fires `error` and does not start again. Time in which the page is
+hidden or the map has no size does not count.
 
 ## `MapEventBase`
 
@@ -223,7 +219,8 @@ The events of the data (`styledata`, `sourcedata`, `data` and the events that en
 ## `MapErrorInfo`
 
 The second argument of `onError` of the description, of the event `error` of the Vue component and of `onError` of the
-React component. The map passes an object each time, also when the error belongs to no source. The `map-error` event of `<map-jr>` puts the `sourceId` on the `Error` instead, as [element.md](element.md) describes.
+React component. The map passes an object each time, also when the error belongs to no source. The `map-error` event
+of `<map-jr>` puts the `sourceId` on the `Error` instead (see [`<map-jr>`](element.md)).
 
 | Name | Type | Default | Description |
 |---|---|---|---|

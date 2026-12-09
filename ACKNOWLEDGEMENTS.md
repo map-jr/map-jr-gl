@@ -8,7 +8,8 @@ Map Jr. GL is possible because of the work of other projects. Thank you to the p
 BSD-3-Clause.
 
 - Map Jr. GL reads the MapLibre style specification and has an API that follows the API of MapLibre GL JS.
-- Map Jr. GL contains no files of MapLibre GL JS. All the code is new, except the CSS named below.
+- Map Jr. GL contains no files of MapLibre GL JS. All the code is new, except the CSS, the tables of code points and the
+  translations that the items below name.
 - `update()` of the main API changes the layers of a new style object in place where only their `paint`, `layout` and
   `filter` differ, and moves the layers of `layers` to a new order without a new style. This follows the method of `diff` in the MapLibre style specification (BSD-3-Clause). The code is new.
 - The development build of the compat entry checks the required fields of a style, the types of its values and the types
@@ -20,11 +21,24 @@ BSD-3-Clause.
   `within.ts`, `distance.ts` and `geometry_util.ts` of the MapLibre style specification (BSD-3-Clause), and their
   distances of `cheap_ruler.ts` there, which comes from [cheap-ruler](https://github.com/mapbox/cheap-ruler) (ISC,
   Mapbox). `THIRD-PARTY-LICENSES.md` has both license texts.
-- Vertical text (`text-writing-mode`, in `src/labels/text.ts`, `src/labels/placement.ts` and `src/engine/gl.ts`) follows the shaping and the
+- Vertical text (`text-writing-mode`, in `src/labels/vertical.ts`, `src/labels/text.ts`, `src/labels/placement.ts` and `src/engine/gl.ts`) follows the shaping and the
   placement of vertical text of MapLibre GL JS 6.17 (BSD-3-Clause): the table of vertical punctuation
   (`verticalizedCharacterMap`) and the code point ranges of upright and neutral characters
   (`codePointHasUprightVerticalOrientation`, `codePointHasNeutralVerticalOrientation`) are copied from it, and the
   offsets of the glyphs in a column follow `getGlyphQuads`. `THIRD-PARTY-LICENSES.md` has its license text. The code is new.
+- The roof shapes of fill-extrusion layers (`src/tiles/roof-shapes.ts` and the extrusion program of `src/engine/gl.ts`)
+  follow the draft pull request maplibre/maplibre-gl-js#9213 of MapLibre GL JS (BSD-3-Clause): the frame of a roof,
+  the planes and the constants of each shape, the default pitches, the fallbacks, the test whether a tile holds a
+  building whole, and the scale of the roof height and of the normals in the shader. The outline of a building that
+  the edge of a tile cuts (`gather` in `src/tiles/roof-shapes.ts`, `layersOf` in `src/tiles/tiles.ts`) follows its
+  `roof_outlines.ts`: the pieces with the same feature id in the 3 by 3 tiles around, the limit of 2 by 2 tiles, the
+  points that are not on a side where a tile cut the building, and the flat roof when a tile is missing. The code is new,
+  except `reached` in `src/tiles/roof-shapes.ts`, which is a close translation of the test of 2 by 2 tiles in
+  `roof_outlines.ts`. `THIRD-PARTY-LICENSES.md` has its license text.
+- The code point ranges where a line of text may break between ideographs (`IDEO_BREAK` in `src/labels/text.ts`) and
+  the code point ranges of cursive scripts (`CURSIVE` in `src/tiles/tile.ts`) are copied from
+  `codePointAllowsIdeographicBreaking` and `codePointIsInCursiveScript` of `util/script_detection.ts` in MapLibre GL JS
+  (BSD-3-Clause). `THIRD-PARTY-LICENSES.md` has its license text.
 - The colors `oklab()` and `oklch()`, the expressions `interpolate-oklab` and `interpolate-oklch`, and the `colorSpace`
   values `oklab` and `oklch` of legacy functions (`src/style/expr.ts`) follow `parse_css_color.ts`, `color_spaces.ts` and
   `Color.interpolate` of the MapLibre style specification (BSD-3-Clause): the grammar of the two colors, the matrices
@@ -57,7 +71,7 @@ BSD-3-Clause.
 - `fill-extrusion-rounded-corner-distance` (`src/tiles/round-corners.ts`, a part of the worker) follows the method of `roundRing`,
   `appendRoundCorner`, `roundedWallNormals` and `smoothNormal` of MapLibre GL JS 6.20 (BSD-3-Clause): each corner is cut by an
   arc of at most a fifth of each side, and the light blends across the walls of the arc. The code is new.
-- The sky and the fog of the root property `sky` follow the formulas of MapLibre GL JS (BSD-3-Clause; the shaders `sky` and `terrain` and `fog` in `shaders/_prelude_fog`). The code in `src/engine/gl.ts` is new; the sky on the globe follows the blend of `u_sky_blend` in `sky.fragment.glsl` and `skyUniformValues`. The atmosphere on the globe is a close translation of `atmosphere.fragment.glsl` of MapLibre GL JS (BSD-3-Clause), changed, and follows its `drawAtmosphere`, `getSunPos` and `getAtmosphereAltitudeBlend`; the notice is in `THIRD-PARTY-LICENSES.md`.
+- The sky and the fog of the root property `sky` follow the formulas of MapLibre GL JS (BSD-3-Clause; the shaders `sky` and `terrain` and `fog` in `shaders/_prelude_fog`). The code in `src/engine/gl.ts` is new; the sky on the globe follows the blend of `u_sky_blend` in `sky.fragment.glsl` and `skyUniformValues`. The atmosphere on the globe is a close translation of `atmosphere.fragment.glsl` of MapLibre GL JS (BSD-3-Clause), changed, and follows its `drawAtmosphere`, `getSunPos` and `getAtmosphereAltitudeBlend`; the server renderer has the same shader translated into JavaScript (`scatter` in `src/server/horizon.ts`). The notice is in `THIRD-PARTY-LICENSES.md`.
 - The blend modes of `fill-layer-blend`, `line-layer-blend` and `raster-layer-blend` use the formulas of the W3C
   Compositing and Blending specification, from a copy of the colors underneath, as `draw_layer_composite.ts` of
   MapLibre GL JS 6.20 (BSD-3-Clause) does. The shader `composite` in `src/engine/gl.ts` is new.
@@ -71,6 +85,7 @@ BSD-3-Clause.
 - A paint value of a line, fill, fill-extrusion, circle or heatmap that reads the zoom and the feature follows the method of `CompositeExpressionBinder` of MapLibre GL JS 6.17 (BSD-3-Clause): the tile keeps the value of each feature at the zoom of the tile and at the next zoom, and the shader mixes the two by the factor of the zoom curve. The code in `src/tiles/tile.ts` and `src/engine/gl.ts` is new.
 - The level of detail of a pitched view (`lodZoom` in `src/geo/geo.ts`, used with 3D terrain and by `setSourceTileLodParams`) follows the formula of `createCalculateTileZoomFunction` of MapLibre GL JS 6.17 (BSD-3-Clause). The code is new.
 - The globe leaves out a tile (`covering` in `src/geo/globe.ts`) when a hull around it is more than 60 pixels outside one edge of the view, as `coveringTiles` of MapLibre GL JS 6.17 (BSD-3-Clause) leaves out a tile whose volume is outside the view. The hull and the code are new.
+- The shader of the globe (`toSphere` in `src/geo/globe.ts`) takes the longitude of a point as an angle from the center and the cosine of that angle as 1 − 2 sin²(a/2), as `projectToSphereOffset` of MapLibre GL JS 6.20 (BSD-3-Clause) does. The code is new.
 - The zoom of the scroll wheel (`src/engine/engine.ts`), and its snap to `zoomSnap` in the compat entry, follow the method of `ScrollZoomHandler` and `evaluateZoomSnap` of MapLibre GL JS 6.17 (BSD-3-Clause). The code is new.
 - glsl-atmosphere (github.com/wwwtyro/glsl-atmosphere, Unlicense): the atmosphere shader of MapLibre GL JS, which the shader of the atmosphere on the globe copies, follows its scattering method.
 - Some methods follow MapLibre GL JS, so that a map looks the same in the two libraries. Examples: the line breaks
@@ -89,8 +104,9 @@ BSD-3-Clause.
   stops around an elevation and mixes their colors. The code in `src/style/style.ts`, `src/engine/gl.ts` and `src/engine/layers-more.ts` is new.
 - The methods of `hillshade-method` (`basic`, `combined`, `igor`, `multidirectional`) and
   `hillshade-illumination-altitude` follow the formulas of MapLibre GL JS (BSD-3-Clause; the shader `hillshade` and
-  `hillshade_style_layer.ts`), which says that it bases them on `gdaldem` of GDAL (MIT). The code in `src/style/style.ts`
-  and `src/engine/layers-more.ts` is new.
+  `hillshade_style_layer.ts`), which says that it bases them on `gdaldem` of GDAL (MIT). The code in `src/style/style.ts`,
+  `src/style/hillshade-lights.ts` and `src/engine/layers-more.ts` is new. The server renderer computes the same formulas
+  and the slopes of the shader `hillshade_prepare` on the CPU, in new code in `src/server/hillshade.ts`.
 - With `cooperativeGestures`, a move of two fingers cancels the default of `touchmove` on the canvas, which has
   `touch-action: pan-x pan-y`. This follows the method of MapLibre GL JS (BSD-3-Clause; the non-passive `touchmove`
   listener of `src/ui/handler_manager.ts` and `preventDefault` in `two_fingers_touch.ts`). The code in `src/page/map.ts` is new.
@@ -157,8 +173,13 @@ BSD-3-Clause.
 - The tests of MapLibre GL JS and of the MapLibre style specification measure the compatibility of this library.
   The tests are not part of this repository. The test commands download them. `test/conformance/render.mjs` applies
   the operations of a render test in the order and with the arguments of `applyOperations` in
-  `test/integration/render/render.test.ts` of MapLibre GL JS (BSD-3-Clause). The code is new, and it is not part of
-  the built files.
+  `test/integration/render/render.test.ts` of MapLibre GL JS (BSD-3-Clause). It reads and compares the pixels as
+  `getImageFromStyle` and `compareRenderResults` in that file do (`test/conformance/render-compare.mjs`): it reads the
+  drawing buffer with `gl.readPixels`, divides each color by its alpha, and counts the differing pixels with
+  [pixelmatch](https://github.com/mapbox/pixelmatch) (ISC, Mapbox), a development dependency, at the test's
+  `threshold` and `allowed`. Two functions of `render-compare.mjs` are close translations of that file: `flipRows`
+  (the flip of the rows in `getImageFromStyle`) and `unpremultiply` (the division by alpha in `compareRenderResults`),
+  and `THIRD-PARTY-LICENSES.md` has the notice. The other code is new, and none of it is part of the built files.
 
 MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause, Mapbox).
 
@@ -189,6 +210,9 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
   order, with other names); the notice is in `THIRD-PARTY-LICENSES.md`.
 - [@mapbox/point-geometry](https://github.com/mapbox/point-geometry) (ISC, Mapbox): the `Point` class of the
   compat entry has the names and results of its methods. The code in this library is new.
+- [nuxt-og-image](https://github.com/nuxt-modules/og-image) (MIT): the idea of `<MapJrImage>` of the module for Nuxt,
+  a component whose image a route of the server renders and `nuxt generate` writes as a file. The code in this library is
+  new and copies no file of nuxt-og-image.
 - [maplibre-contour](https://github.com/onthegomap/maplibre-contour) (BSD-3-Clause): the form of the `thresholds`
   option of a contour source is the same as in this plugin. The code in this library is new.
 - Šavrič, Patterson and Jenny, "The Equal Earth map projection", International Journal of Geographical Information
@@ -212,7 +236,16 @@ These are not part of the built library.
   glyph files, copied unchanged from the test assets of
   [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) (commit a5b3ed02bf0a). Only a test in
   `test/interact/label-queries.mjs` reads it, to draw the same text in this library and in MapLibre GL JS. It is not
-  part of the package.
+  part of the package. The advance widths of the estimate of text widths in the server render (`EstimateShaper` in
+  `src/labels/text.ts`) were measured from Open Sans at weight 400 in Chromium; the numbers are new, and no font data
+  is copied.
+- [Noto Sans](https://fonts.google.com/noto) (SIL Open Font License 1.1, The Noto Project Authors), as the
+  [@fontsource](https://fontsource.org/) packages `noto-sans-arabic`, `noto-sans-sc`, `noto-sans-kr` and `noto-sans-jp` at version
+  5.3.0: 56 slices of the fonts (Arabic, Simplified Chinese with kana, Korean, and Japanese for the vertical forms of punctuation), which the suite
+  `test/conformance/render-server.mjs` downloads into `.cache/render-server-fonts` and checks against a SHA-256
+  (`test/conformance/script-fonts.mjs`), so that the server render and the map draw Arabic and CJK text with the same
+  fonts. Used by the test suite only: the files are not committed and are not part of the package or of the built
+  files. The owner allows the OFL for such test fonts (decision on #3315, 2026-12-06).
 - [Natural Earth](https://www.naturalearthdata.com/) (public domain): the countries and the states and provinces at
   1:50m, version 5.1.2, in the PMTiles file of the PMTiles example
   (`https://styles.map-jr.org/data/natural-earth-5.1.2.pmtiles`, published by map-jr-styles). The file is built by

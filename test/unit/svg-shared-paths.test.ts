@@ -13,8 +13,9 @@ test('a road and its casing write their path data once', () => {
     const item = {tile: {layers: {casing: batch, road: batch, alone}}, clip: [0, 0, EXTENT, EXTENT], matrix: [0.01, 0, 0, 0.01, 0, 0], scale: 0.01};
     const svg = renderSVG({tr, layers: [layer('casing', {'line-width': 4, 'line-color': '#000'}), layer('road', {'line-width': 2, 'line-color': '#fff'}),
         layer('alone', {'line-width': 1})], items: new Map([['s', [item as any]]]), labels: [], fontFamily: 'sans-serif'});
-    assert.equal(svg.match(/d="M0 0l2048 2048v-2048"/g)?.length, 1);
-    assert.match(svg, /<defs>.*<path id="p0" vector-effect="non-scaling-stroke" d="M0 0l2048 2048v-2048"\/>.*<\/defs>/);
+    // (A path unit is a quarter of a pixel, the default `precision` of the scene: the tile of 40.96 pixels is 164 units; #3668.)
+    assert.equal(svg.match(/d="M0 0l164 164v-164"/g)?.length, 1);
+    assert.match(svg, /<defs>.*<path id="p0" vector-effect="non-scaling-stroke" d="M0 0l164 164v-164"\/>.*<\/defs>/);
     assert.match(svg, /<use href="#p0" stroke="#000000" stroke-width="4"\/>.*<use href="#p0" stroke="#ffffff" stroke-width="2"\/>/);
-    assert.match(svg, /<path stroke="#000000" stroke-width="1" vector-effect="non-scaling-stroke" d="M0 0h2048"\/>/);
+    assert.match(svg, /<path stroke="#000000" stroke-width="1" vector-effect="non-scaling-stroke" d="M0 0h164"\/>/);
 });

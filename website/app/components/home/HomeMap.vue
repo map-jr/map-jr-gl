@@ -12,21 +12,9 @@
 import type {MapJrExposed} from '@map-jr/map-jr-gl/vue';
 import type {Camera, HomeClick, HomeView} from '~/utils/home-scenes';
 // The first paint: a render of the first scene by the server renderer, written by scripts/first-paint.mjs. It is a file of
-// the repository, so the build needs no network (#1391).
+// the repository, so the build needs no network (#1391). It is 2560 by 1600 CSS pixels at 1:1, centered on the stage, with both
+// color schemes (the dark one under the class `dark` on <html>) and the controls at the corners of the stage (#3704).
 import firstPaint from '~/assets/home-first-paint.html?raw';
-
-// Windows up to 1000 px wide and 1060 px high have a stage of at most 1000 by 1000 and take the inline SVG of 1000 by 1000. Other
-// windows take the SVG of 2560 by 1600 from public/, which starts to load with the HTML only for them (scripts/first-paint.mjs).
-const small = '(max-width: 1000px) and (max-height: 1060px)';
-// The dark pictures load only on a page with the class `dark` on <html>, which the color mode of the site sets in the head before the
-// first paint. A preload cannot read the class, so it follows `prefers-color-scheme`, which is the color mode unless the visitor has
-// stored the other one: then the picture loads when the style sheet applies, a little later.
-const wideMedia = (scheme: string) => `((width > 1000px) or (height > 1060px)) and (prefers-color-scheme: ${scheme})`;
-useHead({link: [
-    {rel: 'preload', as: 'image', href: '/home-first-paint-wide.svg', media: wideMedia('light')},
-    {rel: 'preload', as: 'image', href: '/home-first-paint-wide-dark.svg', media: wideMedia('dark')},
-    {rel: 'preload', as: 'image', href: '/home-first-paint-dark.svg', media: `${small} and (prefers-color-scheme: dark)`},
-]});
 
 const props = defineProps<{mapProps: Record<string, unknown>; camera: Camera; scheme: 'light' | 'dark'}>();
 const emit = defineEmits<{state: [string]; renderer: [string]; view: [HomeView]; click: [HomeClick]}>();
@@ -49,7 +37,8 @@ function move(camera: Camera) {
     const target = {center: camera.center, zoom: camera.zoom, bearing: camera.bearing ?? 0, pitch: camera.pitch ?? 0};
     // A cut for a reader who prefers reduced motion. (The library also jumps then.)
     how.value = reduced ? 'cut' : 'fly';
-    map.value.moveTo(reduced ? target : {...target, fly: {maxDuration: 5000}});
+    // A flight of a fixed duration: with `fly: {maxDuration}`, a long flight would jump.
+    map.value.moveTo(reduced ? target : {...target, fly: true, duration: 4000});
 }
 watch(() => props.camera, move);
 
@@ -121,25 +110,6 @@ defineExpose({instance: () => ready ? map.value : null});
       @error="state = 'error'"
     />
     <!-- eslint-disable-next-line vue/no-v-html -- a file of the repository, not input -->
-    <div v-if="showFirst" class="absolute inset-0 z-10 overflow-hidden" data-home-first>
-      <div class="home-first-wide" role="img" aria-label="Map" />
-      <div class="absolute inset-0" v-html="firstPaint" />
-    </div>
+    <div v-if="showFirst" class="absolute inset-0 z-10 overflow-hidden" data-home-first v-html="firstPaint" />
   </div>
 </template>
-
-<style>
-.home-first-wide { position: absolute; inset: 0; background: url('/home-first-paint-wide.svg') 50% 50% / 2560px 1600px no-repeat; }
-.dark .home-first-wide { background-image: url('/home-first-paint-wide-dark.svg'); }
-.home-first-small-dark { display: none; position: absolute; inset: 0; background: url('/home-first-paint-dark.svg') 50% 50% / 1000px 1000px no-repeat; }
-.dark .home-first-small-dark { display: block; }
-.dark .home-first-small { display: none; }
-@media (max-width: 1000px) and (max-height: 1060px) { .home-first-wide { display: none; } }
-@media not all and (max-width: 1000px) and (max-height: 1060px) { .home-first-small, .dark .home-first-small-dark { display: none; } }
-/* The controls come in the light and the dark colors: the rules of the dark ones sit under `.map-jr-dark` in the sheet of the file. */
-.dark .home-first-light, :root:not(.dark) .home-first-dark { display: none; }
-/* The controls and the credits of the first paint are at the corners of the stage, in the form that the map has at the width of the stage. */
-[data-home-map] { container-type: inline-size; }
-@container (max-width: 640px) { .home-first-regular { display: none; } }
-@container (min-width: 641px) { .home-first-compact { display: none; } }
-</style>

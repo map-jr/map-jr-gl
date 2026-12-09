@@ -3,7 +3,7 @@
 import {out, check} from './setup.mjs';
 import {browserName} from '../launch.mjs';
 
-export default async function geojson({page, mode}) {
+export default async function geojson({page, mode, canWorker}) {
     // GeoJSON source added at runtime, hit through a layer-scoped click, then replaced with setData.
     await page.evaluate(() => window.map.jumpTo({center: [-74.0065, 40.7085], zoom: 14.3, bearing: 0, pitch: 0}));
     const gj = await page.evaluate(async () => {
@@ -55,6 +55,20 @@ export default async function geojson({page, mode}) {
     await page.waitForFunction(() => window.leaves.length >= 3, null, {timeout: 5000}).catch(() => {});
     const leaves = await page.evaluate(() => window.leaves.join());
     check(`[${mode}] layer mouseleave fires when the pointer leaves the canvas`, atOnce === 'enter,leave:0' && leaves === 'enter,leave:0,enter', atOnce + ' / ' + leaves);
+    // A hover query that is in flight when the pointer leaves the canvas fires no mouseenter after it left (#3670).
+    await page.mouse.move(760, 90);
+    await page.waitForFunction(() => window.leaves.at(-1) === 'leave:1', null, {timeout: 5000}).catch(() => {});
+    await page.waitForTimeout(300); // (the query of the last move has answered)
+    const inFlight = await page.evaluate(async ([x, y]) => {
+        window.leaves = [];
+        const canvas = window.map.getCanvas(), r = canvas.getBoundingClientRect(), id = window.mouseId ?? 1;
+        // (In one task: the query of the move cannot answer before the pointer leaves.)
+        canvas.dispatchEvent(new PointerEvent('pointermove', {pointerId: id, pointerType: 'mouse', buttons: 0, clientX: r.left + x, clientY: r.top + y, bubbles: true}));
+        canvas.dispatchEvent(new PointerEvent('pointerleave', {pointerId: id, pointerType: 'mouse', bubbles: false}));
+        await new Promise(r => setTimeout(r, 800));
+        return window.leaves.join();
+    }, [gj.inside.x, gj.inside.y]);
+    check(`[${mode}] a hover query in flight when the pointer leaves the canvas fires no mouseenter`, inFlight === '', inFlight);
     // MapLibre's updateData: add, change and remove features of a GeoJSON source by their id.
     const diff = await page.evaluate(async () => {
         const m = window.map, source = m.getSource('zones'), point = (id, name, lng) => ({type: 'Feature', id, properties: {name}, geometry: {type: 'Point', coordinates: [lng, 40.7085]}});
@@ -192,7 +206,7 @@ export default async function geojson({page, mode}) {
     check(`[${mode}] GeoJSON source: 50 calls of setData in a loop send only the last data`, many.one > 0 && many.fifty === many.one && many.drawn.join() === 'n49', JSON.stringify(many));
     // The page sends the data of setData to an engine in a worker as the bytes of its JSON, not as a clone of its
     // objects, which the engine would read and encode again (#2981). Data that JSON refuses (a cycle, a BigInt) still
-    // gives one error each, and data after it is drawn.
+    // gives one error each, and data after it is drawn. (A browser that cannot render in a worker has no engine worker.)
     const asBytes = await page.evaluate(async () => {
         const m = window.map, source = m.getSource('zones'), wait = ms => new Promise(r => setTimeout(r, ms));
         const point = name => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [-74.008, 40.7085]}});
@@ -217,7 +231,7 @@ export default async function geojson({page, mode}) {
         } finally { Worker.prototype.postMessage = real; m.off('error', onError); }
     });
     check(`[${mode}] GeoJSON source: setData sends the bytes of its JSON to an engine worker, and data that JSON refuses gives an error (#2981)`,
-        asBytes.drawn === 'bytes' && asBytes.after === 'after' && asBytes.errors.length === 2 && (mode !== 'worker' || asBytes.sent.length > 0 && asBytes.sent.every(p => p.bytes && !p.data)), JSON.stringify(asBytes));
+        asBytes.drawn === 'bytes' && asBytes.after === 'after' && asBytes.errors.length === 2 && (mode !== 'worker' || !canWorker || asBytes.sent.length > 0 && asBytes.sent.every(p => p.bytes && !p.data)), JSON.stringify(asBytes));
     // setData in the same task as addSource and addLayer is not lost: the data arrives before the engine knows the source (#244).
     const early = await page.evaluate(async () => {
         const m = window.map, point = name => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [-74.008, 40.7085]}});

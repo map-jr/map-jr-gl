@@ -5,7 +5,7 @@
 import type {Map} from './map.ts';
 import type {FeatureOptions, MapDescription, MapInstance, SourceOptions} from './host.ts';
 import type {Given} from './unset.ts';
-import {isStylePair, templateSlots} from '../style/markers.ts';
+import {badSelector, isStylePair, templateSlots} from '../style/markers.ts';
 import {maplibreMembers} from './maplibre-members.ts';
 import {SPEC} from '../style/style.ts';
 import {parseColor} from '../style/expr.ts';
@@ -45,9 +45,12 @@ const texts: (((a: string, b: string) => string) | undefined)[] = [
 // the same issue takes that number plus 10000. Branches that run at the same time then cannot take the same number,
 // and `pnpm test:consistency` fails when a number is taken twice. The production build has none of these texts; the rejections of queryFeatures() and querySource() print their number there.
 texts[1151] = method => `<MapJr>: the template ref has no method "${method}" until the map has loaded. Call it from @load or later, or use useMapInstance() in a component inside MapJr.`;
+texts[3395] = () => '<MapJrImage>: the image has no "alt". Write what the map shows, for example alt="Map of the old town of Bern", so that a screen reader can read it.';
+texts[13395] = () => '<MapJrImage>: the server render has no registry of images, so the image has no route and no attribution. Add the module to nuxt.config.ts: modules: [\'@map-jr/map-jr-gl/nuxt\'].';
 // The methods of the map (`MapInstance`): a template ref of the Vue component has them before the map has loaded.
 type Method = {[K in keyof MapInstance]: MapInstance[K] extends Function ? K : never}[keyof MapInstance];
 const methods = {update: 1, patch: 1, getResolvedDescription: 1, destroy: 1, queryFeatures: 1, querySource: 1, watchFeatures: 1, watchSource: 1, setFeatureState: 1, removeFeatureState: 1, queryElevation: 1, toBlob: 1, clusterExpansionZoom: 1, clusterChildren: 1, clusterLeaves: 1, moveTo: 1, fitBounds: 1, project: 1, unproject: 1, overlay: 1, listen: 1, once: 1} satisfies Record<Method, 1>;
+const roofShapes = /fill-extrusion-roof-shape e([^|]*)/.exec(layoutValues)![1].split(','), shapeNames = roofShapes.join(', ');
 export const earlyMethod = (k: PropertyKey) => Object.hasOwn(methods, k);
 texts[1148] = call => `${call}: the description has both "view" and "initialView.bounds". "view" wins, so the map does not fit "initialView.bounds". Remove "view" to fit the bounds, or remove "bounds" from "initialView".`;
 texts[1144] = () => 'update(): this is the description object that the map already has, so a field that you changed in it has no effect. Write a new object for each change, for example map.update({...description, data: {...description.data, points}}), or call map.patch({...}).';
@@ -56,6 +59,7 @@ texts[1147] = (target, option) => `${target}: "${option}" is not an option of a 
 texts[1189] = sourceId => `sources: the GeoJSON source "${sourceId}" has no "data", and "data" of the description has no key "${sourceId}", so the source has no features. Give the source its own "data", or write the features as "data: {${sourceId}: geojson}".`;
 texts[30] = (layerId, sourceType) => `hoverState: a feature of the layer "${layerId}" has no id, so it gets no feature state "hover". ${sourceType === 'geojson' ? 'Give the features ids, or set "promoteId" of the source to a property that has one, or "generateId: true" for the source.' : 'Write a numeric id for each feature into the tiles when you build them, or set "promoteId" of the source to a property that has one.'}`;
 texts[2412] = (gesture, wrongValue) => `interactive: ${wrongValue ? `the value of "${gesture}" is not true or false, so the gesture stays on. Write true or false.` : `"${gesture}" is not a gesture, so it has no effect. Write one of dragPan, scrollZoom, dragRotate, doubleClickZoom, touchZoomRotate, touchPitch, keyboard or boxZoom.`}`;
+texts[3244] = (field, why) => `${field}: ${why}`;
 texts[1692] = layer => `${layer}: "symbol-avoid-edges" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.`;
 texts[1009] = (layer, why) => `${layer}: "text-writing-mode" has "vertical", and this library draws the text horizontal ${why}. See docs/reference/maplibre-differences.md.`;
 texts[645] = (layer, set) => `${layer}: "color-relief-color" ${set ? 'is not an "interpolate" expression' : 'is missing'}, so the layer draws nothing, as in MapLibre GL JS. Write ["interpolate", ["linear"], ["elevation"], elevation, color, ...].`;
@@ -66,6 +70,8 @@ texts[2867] = (where, key) => `styles(): "${key}" is not an option of ${where ==
 texts[685] = problem => `locale: ${problem}. Pass an object of strings by the keys of MapLibre GL JS, such as {"NavigationControl.ZoomIn": "Zoom avant"}.`;
 texts[2272] = (name, near) => `new Map(): "${name}" is not an option of the map, so it has no effect. Did you mean "${near}"? Check the spelling against the options of MapLibre GL JS, or remove "${name}".`;
 texts[40] = scheme => `colorScheme: ${scheme} is not a color scheme, so the map uses the light colors. Write 'auto', 'light' or 'dark'.`;
+texts[3232] = selector => `darkModeSelector: ${selector} is not a CSS selector that the map and the first view of the server can read, so it matches nothing and colorScheme 'auto' is light. Write a selector of at most 200 characters without <, >, {, }, ;, @, \\ or a comment, for example ".dark".`;
+texts[13232] = scheme => `darkModeSelector has an effect only with colorScheme: 'auto', and colorScheme is ${scheme}, so the map ignores the selector. Write colorScheme: 'auto', or remove darkModeSelector.`;
 texts[45] = () => 'style: the object is not a style, because it has no "version" and "layers", and it is not a pair {light, dark}. Give a style object, the URL of a style, or {light: style, dark: style}.';
 texts[46] = (missing, used) => `style: the pair has no "${missing}", so the map uses "${used}" in both color schemes. Give both "light" and "dark".`;
 texts[524] = field => `the description has no field "${field}", so the map ignores it. Check the spelling against MapDescription in docs/reference/description.md, or remove "${field}".`;
@@ -84,8 +90,12 @@ texts[1195] = (control, custom) => custom
 const overlayOption = (option: string) => overlayOptions.find(k => k.toLowerCase() === option.toLowerCase());
 texts[214] = call => `${call}: a marker takes "offset" as a pair, [x, y], so a number or an object with a pair for each anchor has no effect. Write a pair, or add "popup: true".`;
 texts[1647] = (option, call) => `${call}: "${option}" is not an option of an overlay, so it has no effect. ${overlayOption(option) ? `Write "${overlayOption(option)}". ` : ''}The options are ${overlayOptions.join(', ')}.`;
+texts[13814] = layer => `${layer}: "fill-extrusion-roof-shape" has no effect on the globe, which cuts each tile to the sphere, so the roofs stay flat. The roof shapes show where the map draws Mercator, from zoom 12. Remove the property, or use the projection "mercator".`;
+texts[33814] = (layer, property) => `${layer}: "${property}" ${property === 'fill-extrusion-roof-direction' ? 'is below 0 or above 360, so the map draws the roof as if the direction were not set. Write a bearing from 0 to 360 degrees' : 'is below 0, so the map draws the roof at its default height. Write a height of 0 or more'}. MapLibre GL JS rejects the style.`;
+texts[43814] = (layer, shape) => `${layer}: "fill-extrusion-roof-shape" is ${shape}, which is not a roof shape, so the map draws a flat roof. Write one of ${shapeNames}.`;
 texts[1139] = (where, near) => `${where}: a layer of this type has no such property in the style specification, so the map ignores it. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
-texts[1748] = (where, why) => `${where}: ${why}. The map draws what it can, but MapLibre GL JS rejects the style. Correct it as the style specification requires.`;
+texts[1748] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws what it can, but MapLibre GL JS rejects the style. Correct it as the style specification requires.`;
+texts[3830] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The style specification does not allow this, so the map draws what it can. Correct it as the style specification requires.`;
 texts[2555] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws the layer, and MapLibre GL JS writes a warning too. Write the whole filter in expression syntax.`;
 texts[11139] = (where, near) => `${where}: unknown property "${where.slice(where.lastIndexOf('.') + 1)}". The map draws the layer without it, but MapLibre GL JS rejects the style. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
 texts[1683] = (where, group) => `${where}: this is a ${group} property. The map reads it here all the same, but MapLibre GL JS rejects the style. Move it to "${group}".`;
@@ -103,13 +113,13 @@ export const fontsMistake = (faces: unknown): string => {
     return shown.length > 80 ? shown.slice(0, 77) + '...' : shown;
 };
 
-texts[2967] = (sourceId, written) => `sources.${sourceId}.geometrySeed: ${written} is not true, false or the name of a property, so the polygons of the source get no seed. Write "geometrySeed": true for the property "$seed", or the name of a property, such as "geometrySeed": "tone".`;
-texts[22967] = (sourceId, sourceType) => `sources.${sourceId}.geometrySeed: the source has the type "${sourceType}", and only a source of the type "vector" gives its polygons a seed, so the option has no effect. Remove it.`;
-texts[12967] = (where, property) => `${where}: ["get", "${property}"] has no value here. "${property}" is the seed that "geometrySeed" of the source gives each polygon, and only the paint properties of a "fill" or "fill-extrusion" layer read it. Move the expression to such a paint property.`;
+texts[2967] = (sourceId, written) => `sources.${sourceId}.geometrySeed: ${written} is not true, false or the name of a property, so the features of the source get no seed. Write "geometrySeed": true for the property "$seed", or the name of a property, such as "geometrySeed": "tone".`;
+texts[22967] = (sourceId, sourceType) => `sources.${sourceId}.geometrySeed: the source has the type "${sourceType}", and only a source of the type "vector" gives its polygons, lines and points a seed, so the option has no effect. Remove it.`;
+texts[12967] = (where, property) => `${where}: ["get", "${property}"] has no value here. "${property}" is the seed that "geometrySeed" of the source gives each polygon, line and point, and a filter or a layout property of a layer other than "symbol" does not read it. Move the expression to a paint property, or to a layout property of a "symbol" layer.`;
 /**
  * Calls `found` with the code of a message and its two parts for each mistake with `geometrySeed` of a source (#2967):
  * a value that is not a boolean or a name, a source that is not a vector source, and a layer that reads the property
- * where it has no value (a filter, a layout property, or a layer that is not `fill` or `fill-extrusion`).
+ * where it has no value (a filter, or a layout property of a layer that is not a symbol layer).
  */
 function seedMistakes(style: {sources?: Record<string, any>; layers?: any[]} | undefined, found: (code: number, a: string, b: string) => void) {
     for (const [id, s] of Object.entries(style?.sources ?? {})) {
@@ -120,8 +130,7 @@ function seedMistakes(style: {sources?: Record<string, any>; layers?: any[]} | u
         const name = v === true ? '$seed' : v, reads = (o: unknown) => o != null && JSON.stringify(o).includes(`["get",${JSON.stringify(name)}]`);
         for (const l of style?.layers ?? []) {
             if (l?.source !== id) continue;
-            const fill = l.type === 'fill' || l.type === 'fill-extrusion';
-            for (const g of fill ? ['filter', 'layout'] : ['filter', 'layout', 'paint']) if (reads(l[g])) found(12967, `layers.${l.id}.${g}`, name);
+            for (const g of l.type === 'symbol' ? ['filter'] : ['filter', 'layout']) if (reads(l[g])) found(12967, `layers.${l.id}.${g}`, name);
         }
     }
 }
@@ -145,7 +154,7 @@ export const warnOnce = (code: number, a = '') => { if (!pageWarned.has(code)) {
 const setupOnly = ['renderer', 'fontFamily', 'antialias', 'attribution', 'hash', 'nonce', 'initialView'] as const;
 /** The fields of `MapDescription` (and of `MapSetup`). `pnpm test:consistency` compares the list with src/page/host.ts. Other fields warn (#524). */
 const gestureNames = ['dragPan', 'scrollZoom', 'doubleClickZoom', 'dragRotate', 'touchZoomRotate', 'touchPitch', 'keyboard', 'boxZoom'];
-const descriptionFields = new Set(['renderer', 'fontFamily', 'interactive', 'antialias', 'attribution', 'hash', 'nonce', 'style', 'sources', 'layers', 'terrain', 'fonts', 'initialView', 'view', 'onViewChange', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'onClick', 'onError', 'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'onColorSchemeChange', 'padding', 'transformRequest', 'locale']);
+const descriptionFields = new Set(['renderer', 'fontFamily', 'interactive', 'antialias', 'attribution', 'hash', 'nonce', 'style', 'sources', 'layers', 'terrain', 'fonts', 'initialView', 'view', 'onViewChange', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'onClick', 'onError', 'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'darkModeSelector', 'onColorSchemeChange', 'padding', 'transformRequest', 'locale']);
 /** The options of the compat `new Map()`: those of MapLibre GL JS 6.17 (`MapOptions`) and those of this library. A name that is close to one of them warns (#2272); other names do not, because a wrapper passes its own props. */
 const mapOptions = 'hash interactive container bearingSnap zoomSnap attributionControl maplibreLogo logoPosition canvasContextAttributes refreshExpiredTiles maxBounds scrollZoom minZoom maxZoom minPitch maxPitch anisotropicFilterPitch boxZoom dragRotate dragPan keyboard doubleClickZoom touchZoomRotate touchPitch cooperativeGestures trackResize center elevation zoom bearing pitch roll renderWorldCopies maxTileCacheSize maxTileCacheZoomLevels transformRequest transformCameraUpdate transformConstrain locale fadeDuration crossSourceCollisions collectResourceTiming clickTolerance bounds fitBoundsOptions localIdeographFontFamily style pitchWithRotate rollEnabled rotateSpeed pitchSpeed reduceMotion pixelRatio validateStyle globalState transformStyle maxCanvasSize cancelPendingTileRequestsWhileZooming centerClampedToGround terrainSkirtLength zoomLevelsToOverscale aroundCenter projection glyphs renderer fontFamily fonts antialias nonce startPadding wake workerUrl createWorker tileWorkers strict'.split(' ');
 /** The warning for the option `name` of `new Map()` when it is not a known option but differs by few letters from one, or ''. Other names give no warning (react-map-gl and other wrappers pass their own props). */
@@ -280,13 +289,14 @@ export function validateStyle(style: {sources?: Record<string, any>; layers?: an
         if (l.type === undefined && l.ref === undefined) found(where, 'either "type" or "ref" is required');
         if (l.type !== undefined && l.type !== 'custom' && !types.includes(l.type)) checkValue(where + '.type', l.type, 'e' + types, found);
         if (l.type !== undefined && l.type !== 'background' && l.type !== 'custom') {
-            const s = style?.sources?.[l.source]?.type, requires = (what: string) => found(where, `layer "${l.id}" requires a ${what} source`);
+            const src = style?.sources?.[l.source], s = src?.type, requires = (what: string) => found(where, `layer "${l.id}" requires a ${what} source`);
             if (l.source === undefined) need(where, l, 'source');
             else if (s === 'vector' && l.type === 'raster') requires('raster');
             else if (s !== undefined && s !== 'raster-dem' && (l.type === 'hillshade' || l.type === 'color-relief')) requires('raster-dem');
             else if (s === 'raster' && l.type !== 'raster') requires('vector');
             else if (s === 'vector' && l['source-layer'] === undefined) found(where, `layer "${l.id}" must specify a "source-layer"`);
             else if (s === 'raster-dem' && l.type !== 'hillshade' && l.type !== 'color-relief') found(where, `raster-dem source can only be used with layer type 'hillshade' or 'color-relief'.`);
+            else if (src && l.type === 'line' && l.paint?.['line-gradient'] && (s !== 'geojson' || !src.lineMetrics)) found(where, `layer "${l.id}" specifies a line-gradient, which requires a GeoJSON source with \`lineMetrics\` enabled.`);
         }
         need(where, l, 'id');
         for (const k of ['minzoom', 'maxzoom']) if (l[k] !== undefined) checkValue(`${where}.${k}`, l[k], '!n0,24', found);
@@ -294,24 +304,73 @@ export function validateStyle(style: {sources?: Record<string, any>; layers?: an
             const v = l[g][k], c = values[`${g} ${l.type} ${k}`], e = values[`${g}= ${l.type} ${k}`], at = `${where}.${g}.${k}`;
             // (An expression of a property that takes one gets the type check of src/style/expr-check.ts, step 3 of #1748.)
             // (An expression too deep for the stack is left to the map, which reports what it cannot draw.)
-            // (A value of a property of an image, formatted text or anchor offsets is checked whatever it is, as MapLibre does: a number for `icon-image`, an array that is not an expression for `text-field`, or an odd array for `text-variable-anchor-offset`. The value of each stop of a function is checked for these three too. The rest of a function is left out.)
-            const isExpression = Array.isArray(v) && typeof v[0] === 'string' && operators.split(' ').includes(v[0]);
-            if (e && 'ifv'.includes(e[0]) && Array.isArray(v?.stops) && !Array.isArray(v)) v.stops.forEach((stop: any, j: number) => { if (Array.isArray(stop) && stop.length === 2) stopValue(`${at}.stops[${j}][1]`, stop[1], e, values['layout symbol text-anchor'], found); });
-            if (e && 'ifv'.includes(e[0]) && Array.isArray(v?.stops) && !Array.isArray(v) && v.default !== undefined && (typeof v.default !== 'object' || v.default === null)) stopValue(`${at}.default`, v.default, e, values['layout symbol text-anchor'], found);
-            if (e && e[0] === 'v' && !isExpression) { if (v !== null && (typeof v !== 'object' || Array.isArray(v))) anchorOffsets(at, v, values['layout symbol text-anchor'], found); }
-            else if (e && ('if'.includes(e[0]) ? Array.isArray(v) || (v !== null && typeof v !== 'object') : isExpression)) { try { for (const r of expressionErrors(v, e, g === 'layout')) found(at + r.key, r.error); } catch { /* see above */ } }
-            else if (c) checkValue(at, v, c, found);
+            // (A value of a property of an image, formatted text or anchor offsets is checked whatever it is, as MapLibre does: a number for `icon-image`, an array that is not an expression for `text-field`, or an odd array for `text-variable-anchor-offset`.)
+            // (A function gets the check of its structure (`functionStructure`), and the value of each stop and its `default` get the check of the property, as in MapLibre's `validateFunction` (#3551). An expression is an error in a stop and is checked in `default`, and a stop or a `default` that is an object is checked as a function.)
+            // (MapLibre checks the type of an expression in `default`, but not whether the property takes data or zoom expressions. A null is checked as a value for these three properties and in a stop or `default`, as in MapLibre.)
+            const value = (at: string, v: any, nested?: 'stop' | 'default'): void => {
+                const isExpression = Array.isArray(v) && typeof v[0] === 'string' && operators.split(' ').includes(v[0]);
+                if (nested === 'stop' && isExpression) return found(at, 'expressions are not allowed in function stops.');
+                if (e && v !== null && typeof v === 'object' && !Array.isArray(v)) {
+                    functionStructure(at, v, e.split(' ').pop()!, found);
+                    if (Array.isArray(v.stops)) v.stops.forEach((s: any, j: number) => { if (Array.isArray(s) && s.length === 2) value(`${at}.stops[${j}][1]`, s[1], 'stop'); });
+                    if (v.default !== undefined) value(at + '.default', v.default, 'default');
+                }
+                else if (e && e[0] === 'v' && !isExpression) anchorOffsets(at, v, values['layout symbol text-anchor'], found);
+                else if (e && ('if'.includes(e[0]) || isExpression)) for (const r of expressionErrors(v, nested === 'default' ? e.replace(/\S*$/, f => 'dz' + f.replace(/[^i]/g, '')) : e, g === 'layout')) found(at + r.key, r.error);
+                else if (c) checkValue(at, v, c, found);
+            };
+            try { value(at, v); } catch { /* see above */ }
             if (g === 'layout' && k === 'text-font' && Array.isArray(v) && operators.split(' ').includes(v[0]) && !outputDefined(v) && !(e && expressionErrors(v, e, true).some(r => !r.error.startsWith('"feature-state"')))) found(at, 'Invalid data expression for "text-font". Output values must be contained as literals within the expression.');
         }
         if (l.filter !== undefined) validateFilter(where + '.filter', l.filter, found);
     });
 }
-/** The value `v` of one stop of a function of `icon-image`, `text-field` or `text-variable-anchor-offset` (the code `e` of src/style/style-spec-values.ts): an expression is an error there, and the other values get the check of the property. */
-function stopValue(where: string, v: any, e: string, anchors: string, found: (where: string, why: string) => void) {
-    if (v !== null && typeof v === 'object' && !Array.isArray(v)) return;
-    if (Array.isArray(v) && typeof v[0] === 'string' && operators.split(' ').includes(v[0])) return found(where, 'expressions are not allowed in function stops.');
-    if (e[0] === 'v') anchorOffsets(where, v, anchors, found);
-    else try { for (const r of expressionErrors(v, e, true)) found(where + r.key, r.error); } catch { /* too deep for the stack */ }
+/** MapLibre's `validateFunction` for the structure of the function `f` at `where` (#2554): the type, `property` and `stops`, and the order, the length and the key of each stop. `flags` are those of the property in src/style/style-spec-values.ts (d: data, z: zoom, i: interpolate). The values of the stops and `default` are left to `validateStyle`. */
+function functionStructure(where: string, f: any, flags: string, found: (where: string, why: string) => void) {
+    const kind = (x: unknown) => x === null ? 'null' : Array.isArray(x) ? 'array' : typeof x, type = f.type, categorical = type === 'categorical', zoom = !categorical && f.property === undefined, stops = f.stops;
+    const both = kind(stops) === 'array' && kind(stops[0]) === 'array' && kind(stops[0][0]) === 'object';
+    if (type !== undefined && !['identity', 'exponential', 'interval', 'categorical'].includes(type)) found(where + '.type', `expected one of [identity, exponential, interval, categorical], ${JSON.stringify(type)} found`);
+    if (f.property !== undefined && typeof f.property !== 'string') found(where + '.property', `string expected, ${kind(f.property)} found`);
+    for (const k in f) if (!['type', 'property', 'stops', 'default', 'base', 'colorSpace'].includes(k)) found(where, `unknown property "${k}"`);
+    if (type === 'identity' && zoom) found(where, 'missing required property "property"');
+    if (type !== 'identity' && !stops) found(where, 'missing required property "stops"');
+    if (type === 'exponential' && !flags.includes('i')) found(where, 'exponential functions not supported');
+    if (!zoom && !flags.includes('d')) found(where, 'property functions not supported');
+    else if (zoom && !flags.includes('z')) found(where, 'zoom functions not supported');
+    if ((categorical || both) && f.property === undefined) found(where, '"property" property is required');
+    if (!('stops' in f)) return;
+    const at = where + '.stops';
+    if (type === 'identity') return found(at, 'identity function may not have a "stops" property');
+    if (kind(stops) !== 'array') return found(at, `array expected, ${kind(stops)} found`);
+    let keyType: string | undefined, previous: any, previousZoom: any, seen: Record<string, boolean> = {};
+    const domain = (key: string, d: any) => {
+        const t = kind(d);
+        if (!keyType) keyType = t;
+        else if (t !== keyType) return found(key, `${t} stop domain type must match previous stop domain type ${keyType}`);
+        if (t !== 'number' && t !== 'string' && t !== 'boolean') return found(key, 'stop domain value must be a number, string, or boolean');
+        if (t !== 'number' && !categorical) return found(key, `number expected, ${t} found` + (flags.includes('d') && type === undefined ? '\nIf you intended to use a categorical function, specify `"type": "categorical"`.' : ''));
+        if (categorical && t === 'number' && (!isFinite(d) || Math.floor(d) !== d)) return found(key, `integer expected, found ${d}`);
+        if (!categorical && t === 'number' && previous !== undefined && d < previous) return found(key, 'stop domain values must appear in ascending order');
+        previous = d;
+        if (categorical && d in seen) return found(key, 'stop domain values must be unique');
+        seen[d] = true;
+    };
+    stops.forEach((stop: any, i: number) => {
+        const key = `${at}[${i}]`;
+        if (kind(stop) !== 'array') return found(key, `array expected, ${kind(stop)} found`);
+        if (stop.length !== 2) return found(key, `array length 2 expected, length ${stop.length} found`);
+        if (!both) return domain(`${key}[0]`, stop[0]);
+        const z = stop[0];
+        if (kind(z) !== 'object') return found(key, `object expected, ${kind(z)} found`);
+        if (z.zoom === undefined) return found(key, 'object stop key must have zoom');
+        if (z.value === undefined) return found(key, 'object stop key must have value');
+        if (kind(z.zoom) !== 'number') return found(`${key}[0].zoom`, `number expected, ${kind(z.zoom)} found`);
+        if (previousZoom && previousZoom > z.zoom) return found(key, 'stop zoom values must appear in ascending order');
+        if (z.zoom !== previousZoom) { previousZoom = z.zoom; previous = undefined; seen = {}; }
+        for (const k in z) if (k !== 'zoom' && k !== 'value') found(`${key}[0]`, `unknown property "${k}"`);
+        domain(`${key}[0].value`, z.value);
+    });
+    if (!stops.length) found(at, 'array must have at least one stop');
 }
 /** MapLibre's `validateVariableAnchorOffsetCollection`: the value `v` of `text-variable-anchor-offset` that is not an expression is a non-empty array of an even length, with an anchor and an offset of two numbers in turn. `anchors` is the code of the enum of `text-anchor`. */
 function anchorOffsets(where: string, v: any, anchors: string, found: (where: string, why: string) => void) {
@@ -419,8 +478,8 @@ function checkValue(where: string, v: any, c: string, found: (where: string, why
 }
 const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
 /** The properties of the style specification that the map does not read (and so are not in `SPEC` of src/style/style.ts), by layer type. */
-const unread: Record<string, string> = {fill: 'fill-rounded-corner-distance', line: 'line-gradient', symbol: 'symbol-avoid-edges', heatmap: 'heatmap-color',
-    'fill-extrusion': 'fill-extrusion-layer-opacity', 'color-relief': 'color-relief-color'};
+const unread: Record<string, string> = {line: 'line-gradient', symbol: 'symbol-avoid-edges', heatmap: 'heatmap-color',
+    'color-relief': 'color-relief-color'};
 /** The paint and layout properties of the style specification for the layer type `type`, or undefined for a type that the map does not know or that has none. */
 export const layerProperties = (type: string) => Object.hasOwn(SPEC, type) && type !== 'custom'
     ? [...Object.values(SPEC[type]).map(p => p[0]).filter(n => n !== 'heatmap-no-such-property'), 'visibility', ...unread[type]?.split(' ') ?? []] : undefined;
@@ -487,7 +546,15 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         for (const l of [...layers, ...more]) { params(l.layout?.['icon-image']); params(l.layout?.['text-field']); }
     };
     /** Warns for each property of the layers that the style specification does not have for the type of the layer (#1139). */
-    const properties = (layers: unknown) => {
+    const properties = (layers: unknown, projection?: {type?: unknown}) => {
+        // (A roof direction outside 0 to 360 or a negative roof height reads as unset: #3814.)
+        for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'fill-extrusion') for (const [g, k, bad] of [['layout', 'fill-extrusion-roof-direction', (v: number) => v < 0 || v > 360], ['paint', 'fill-extrusion-roof-height', (v: number) => v < 0]] as const) {
+            const v = l[g]?.[k];
+            if (typeof v === 'number' && bad(v)) warn(33814, `the fill-extrusion layer "${l.id}"`, k);
+        }
+        for (const l of Array.isArray(layers) ? layers : []) { const v = l?.type === 'fill-extrusion' && l.layout?.['fill-extrusion-roof-shape']; if (typeof v === 'string' && !roofShapes.includes(v)) warn(43814, `the fill-extrusion layer "${l.id}"`, JSON.stringify(v.slice(0, 40))); }
+        // (The globe builds each tile cut to the sphere, and that cut keeps a roof flat: #3814.)
+        if (projection?.type === 'globe') for (const l of Array.isArray(layers) ? layers : []) { const s = l?.type === 'fill-extrusion' && l.layout?.['fill-extrusion-roof-shape']; if (s && s !== 'flat') warn(13814, `the fill-extrusion layer "${l.id}"`); }
         unknownProperties(layers, (l, g, k, near, right) => right ? warn(1683, `the ${l.type} layer "${l.id}", ${g} property "${k}"`, right) : warn(1139, `the ${l.type} layer "${l.id}", ${g} property "${k}"`, near));
         // (Accepted, and read neither here nor by MapLibre GL JS 6.17: #1692.)
         for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'symbol' && l.layout?.['symbol-avoid-edges'] != null) warn(1692, `the symbol layer "${l.id}"`);
@@ -512,7 +579,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         if (!c.ready()) return;
         const spec = c.spec();
         known(1, spec.interactiveLayers);
-        properties(map.getStyle()?.layers);
+        properties(map.getStyle()?.layers, map.getStyle()?.projection);
         seedMistakes(map.getStyle(), warn);
         for (const l of map.getStyle()?.layers ?? []) { const src = (l as {source?: unknown}).source; if (typeof src === 'string' && !map.getSource(src) && !c.warned.has(`6 ${l.id} ${src}`)) warn(2, l.id, src); }
     } else if (kind === 2) {
@@ -525,10 +592,16 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         for (const k in next) if (k !== 'glyphs' && !descriptionFields.has(k)) k === 'extend' ? warn(10524) : warn(524, k);
         if (next.controls !== before?.controls) {
             const keys = new Set<string>();
-            for (const {key} of next.controls ?? []) { if (keys.has(key)) key.startsWith('custom:') ? warn(1195, key.slice(7), 'c') : warn(1195, key.slice(0, key.indexOf('{'))); keys.add(key); }
+            for (const {key} of (next.controls ?? []).filter(c => typeof c?.key === 'string')) { if (keys.has(key)) key.startsWith('custom:') ? warn(1195, key.slice(7), 'c') : warn(1195, key.slice(0, key.indexOf('{'))); keys.add(key); }
         }
         if (next.sprite !== before?.sprite && next.sprite != null && !(Array.isArray(next.sprite) && next.sprite.every(s => typeof s?.id === 'string' && typeof s.url === 'string'))) warn(55, JSON.stringify(next.sprite));
         if (next.interactive && typeof next.interactive === 'object' && next.interactive !== before?.interactive) for (const k in next.interactive) { const v = (next.interactive as Record<string, unknown>)[k]; if (!gestureNames.includes(k)) warn(2412, k); else if (typeof v !== 'boolean') warn(2412, k, 'v'); }
+        if (next.centerElevation != null && next.centerElevation !== before?.centerElevation && !(Number.isFinite(next.centerElevation) && Math.abs(next.centerElevation) <= 100000)) warn(3244, 'centerElevation', `${JSON.stringify(next.centerElevation) ?? String(next.centerElevation)} is not a height in meters between -100000 and 100000, so the map draws nothing. Write a number of meters, or null for the ground.`);
+        if (next.padding != null && next.padding !== before?.padding) {
+            const p = next.padding as unknown, ok = (n: unknown) => typeof n === 'number' && n >= 0 && n < Infinity;
+            if (!(typeof p === 'object' ? Object.values(p!).every(ok) && Object.keys(p!).every(k => ['top', 'right', 'bottom', 'left'].includes(k)) : ok(p))) warn(3244, 'padding', `${JSON.stringify(p)} is not a number of pixels at or above 0, or an object of such numbers with the keys top, right, bottom and left. Write for example 40, or {left: 300}.`);
+        }
+        if (next.renderWorldCopies != null && next.renderWorldCopies !== before?.renderWorldCopies && typeof next.renderWorldCopies !== 'boolean') warn(3244, 'renderWorldCopies', `${JSON.stringify(next.renderWorldCopies)} is not true or false, so the map counts it as ${next.renderWorldCopies ? 'true' : 'false'}. Write true or false.`);
         if (next.fonts !== before?.fonts) { const shown = fontsMistake(next.fonts); if (shown) warn(2265, 'fonts', shown); }
         for (const name in next.globalState) if (next.globalState[name] !== before?.globalState?.[name] && !isJson(next.globalState[name])) warn(22, name);
         if (next.locale != null && next.locale !== before?.locale) {
@@ -536,6 +609,13 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             else for (const k in next.locale) if (typeof next.locale[k] !== 'string') warn(685, `the value of "${k}" is not a string`);
         }
         if (next.colorScheme != null && next.colorScheme !== before?.colorScheme && !['auto', 'light', 'dark'].includes(next.colorScheme)) warn(40, JSON.stringify(next.colorScheme));
+        // (A change of `colorScheme` alone, as the control colorScheme() makes it, does not warn: #3232.)
+        const selector = next.darkModeSelector;
+        if (selector != null && selector !== before?.darkModeSelector) {
+            let bad = badSelector(selector);
+            if (!bad) try { map.getContainer().closest(selector); } catch { bad = true; }
+            if (bad) warn(3232, String(JSON.stringify(selector)).slice(0, 80)); else if (next.colorScheme !== 'auto') warn(13232, JSON.stringify(next.colorScheme ?? 'light'));
+        }
         const st = next.style as Record<string, unknown> | undefined;
         if (st && typeof st === 'object' && differ(st, before?.style)) {
             if (isStylePair(st)) { if (!st.light !== !st.dark) warn(46, st.light ? 'dark' : 'light', st.light ? 'light' : 'dark'); }
@@ -567,7 +647,16 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
     else {
         slots(a.layers, b?.layers);
         for (const l of [...a.layers, ...b?.layers ?? []]) for (const g of ['paint', 'layout'] as const) for (const k in l[g]) { const why = zoomCurveError(l[g][k]); if (why) warn(1057, `the layer "${l.id}", ${g} property "${k}"`, why); }
-        properties([...a.layers, ...b?.layers ?? []]);
+        properties([...a.layers, ...b?.layers ?? []], a.projection);
+        // The values of the style and of `sources` and `layers` against the style specification, as the compat entry checks
+        // them (#3830). (A GeoJSON source without `data` has its own warning, 1189, in kind 2. A legacy filter is not reported here.)
+        const all = [...a.layers, ...b?.layers ?? []], allSources: Record<string, any> = {};
+        for (const [id, x] of Object.entries({...a.sources, ...b?.sources} as Record<string, any>)) allSources[id] = x?.type === 'geojson' && x.data == null ? {...x, data: {}} : x;
+        validateStyle({sources: allSources, layers: all}, (where, why, warning) => {
+            const m = /^layers\[(\d+)\]\.?/.exec(where), l = m && all[+m[1]], rest = m ? where.slice(m[0].length) : '';
+            // (`volatile` of a source has its own warning, 20648.)
+            if (!warning && !why.endsWith('unknown property "volatile"')) warn(3830, typeof l?.id === 'string' ? `the layer "${l.id}"${rest && ', ' + rest}` : where.replace(/^sources\.([^.]+)(\.)?/, (_, id, dot) => `the source "${id}"${dot ? ', ' : ''}`), why);
+        });
         // (Accepted, and read neither here nor by MapLibre GL JS 6.17: #1712.)
         if (a.centerAltitude != null) warn(1712);
         // (`volatile` of a source is read neither here nor by MapLibre GL JS 6.17: #648.)

@@ -128,7 +128,11 @@ after each change. In a component, read it with `$`: `$live.view.zoom`.
 
 The entry has no option for server rendering. [`renderFirstView`](server.md#renderfirstview) of
 `@map-jr/map-jr-gl/server` returns the HTML of a first view, [`firstViewOptions`](server.md#firstviewoptions) makes its options from the description that the page passes to `mapJr`, and [Server rendering](../guide/server-rendering.md)
-shows how a page uses it.
+shows how a page uses it. Pass the description of `mapJr` to `firstViewOptions` as it is: with `colorScheme: 'auto'`, its
+[`darkModeSelector`](description.md#darkmodeselector) then gives the first view and the map the same scheme.
+
+To render the first view flat while the map keeps its 3D terrain, pass `terrain: null` in the second argument:
+`firstViewOptions(description, {terrain: null})`. Without it, the first view takes the `terrain` of the description.
 
 ## See also
 

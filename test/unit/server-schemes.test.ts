@@ -93,7 +93,19 @@ test('the result has the rules as css and the rest as markup, and darkModeSelect
     assert.equal(controls.html.split('<style').length, 2);
     assert.ok(controls.css.includes('[data-map-jr-scheme=') && controls.css.includes('.map-jr-ssr-layer') && !controls.markup.includes('<style'));
     assert.equal(controls.html, `<style data-map-jr-ssr="">${controls.css}</style>${controls.markup}`);
-    for (const bad of ['', '.dark{}', '</style>', 5, '.dark /*', '[data-theme="dark]', ".a'", ':is(.dark', '.dark\\', '.a;b', '@media']) await assert.rejects(renderFirstView({...view, style: byState, colorScheme: 'auto', darkModeSelector: bad as string}), /^Error: \[map-jr-gl\] E1425 server render: "darkModeSelector" is .* for example darkModeSelector: "\.dark"\.$/);
+    // A value that is not a selector warns and matches nothing, so the first view is light, as the map is in the browser (#3232).
+    const warn = console.warn, warned: string[] = [];
+    console.warn = (m: string) => warned.push(m);
+    try {
+        for (const bad of ['', '.dark{}', '</style>', 5, {}, ['.dark'], '.dark /*', '[data-theme="dark]', ".a'", ':is(.dark', '.dark\\', '.a;b', '@media', '.dark' + ':not(.x)'.repeat(25)]) {
+            warned.length = 0;
+            const odd = await renderFirstView({...view, style: byState, colorScheme: 'auto', darkModeSelector: bad as string, controls: []});
+            assert.match(odd.css, /^:is\(:not\(\*\)\) \[data-map-jr-scheme="\w+"\]\{--map-jr-a:[^}]+\}/, String(bad));
+            assert.ok(!odd.html.includes('prefers-color-scheme'), String(bad));
+            assert.ok(odd.html.length < 20000, String(odd.html.length));
+            assert.deepEqual(warned.map(m => m.replace(/ is .* which /, ' is … which ')), ['[map-jr-gl] E1425 server render: "darkModeSelector" is … which is not a CSS selector of at most 200 characters without <, >, {, }, ;, @, \\ or a comment, so it matches nothing and the first view is light, as the map is. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkModeSelector: ".dark".'], String(bad));
+        }
+    } finally { console.warn = warn; }
 });
 
 test('schemes that do not differ give the light picture with no rule', async () => {
@@ -116,15 +128,39 @@ test('the two renders request each URL once and write a warning once', async () 
     try { html = (await renderFirstView({...view, style, colorScheme: 'auto', fetch: fetchOnce})).html; } finally { console.warn = warn; }
     assert.deepEqual(urls, ['https://example.com/square.geojson']);
     assert.equal(seen.filter(w => w.includes('E2434')).length, 1, seen.join('\n'));
-    assert.match(html, /<g data-layer="land">/);
+    assert.match(html, /<g data-layer="land"[ >]/);
 });
 
 test('renderElement and renderToSVG: the element has both schemes, and renderToSVG keeps the light one', async () => {
     const element = await renderElement({style: byState, colorScheme: 'auto', attribution: false, initialView: {center: [0, 0], zoom: 5}}, {width: 200, height: 200, fetch: none});
     assert.match(element, /fill="var\(--map-jr-a,#ffffff\)"/);
-    assert.match(await renderElement({style: byState, colorScheme: 'auto', attribution: false, initialView: {center: [0, 0], zoom: 5}}, {width: 200, height: 200, fetch: none, darkModeSelector: '.dark'}), /<style data-map-jr-ssr="">:is\(\.dark\) \[data-map-jr-scheme=/);
+    // (`darkModeSelector` of the description reaches the first view and the attribute of the element: #3232.)
+    const selected = await renderElement({style: byState, colorScheme: 'auto', darkModeSelector: '.dark', attribution: false, initialView: {center: [0, 0], zoom: 5}}, {width: 200, height: 200, fetch: none});
+    assert.match(selected, /<style data-map-jr-ssr="">:is\(\.dark\) \[data-map-jr-scheme=/);
+    assert.match(selected, /^<map-jr [^>]* dark-mode-selector="\.dark"/);
+    // (A wrong value of any type gives a light first view and an element whose selector matches nothing, so that the map is light too.)
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+        for (const bad of [{}, ['.dark'], 5, '.dark{}', '.dark' + ':not(.x)'.repeat(25)]) {
+            const odd = await renderElement({style: byState, colorScheme: 'auto', darkModeSelector: bad as string, attribution: false, initialView: {center: [0, 0], zoom: 5}}, {width: 200, height: 200, fetch: none});
+            assert.match(odd, /^<map-jr [^>]* dark-mode-selector=":not\(\*\)"/, String(bad));
+            assert.match(odd, /<style data-map-jr-ssr="">:is\(:not\(\*\)\) \[data-map-jr-scheme=/, String(bad));
+        }
+    } finally { console.warn = warn; }
     const {svg} = await renderToSVG({...view, style: byState, colorScheme: 'auto'});
     assert.ok(svg.includes('fill="#ffffff"') && !svg.includes('var('));
+});
+
+test('a line whose gap width differs between the schemes refers to the mask of its scheme (#3666)', async () => {
+    // (A line with a gap is drawn with a mask in <defs> whose stroke is the gap: 4 in the light scheme and 8 in the dark one.)
+    const gap = {...byState, layers: [{id: 'edge', type: 'line', source: 'g', paint: {'line-color': '#ff0000', 'line-width': 2, 'line-gap-width': scheme(8, 4)}}]};
+    const {html} = await renderFirstView({...view, style: gap, colorScheme: 'auto'});
+    const masks = new Map([...html.matchAll(/<mask id="([^"]+)".*?stroke-width="([^"]+)"\/><\/mask>/g)].map(m => [m[1], m[2]]));
+    for (const [dark, width] of [[false, '4'], [true, '8']] as const) {
+        const used = [...shown(html, dark).matchAll(/<path [^>]*mask="url\(#([^)]+)\)"[^>]*>/g)].filter(m => !m[0].includes('display="none"')).map(m => masks.get(m[1]));
+        assert.ok(used.length > 0 && used.every(w => w === width), `${dark ? 'dark' : 'light'}: the masks have the gap ${used.join(', ')}`);
+    }
 });
 
 test('mergeSchemes: definitions with one content share an id, and a definition of the dark scheme gets a new id', () => {

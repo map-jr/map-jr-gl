@@ -29,9 +29,8 @@ uses the same renderer and has its own tests in a browser.
 
 - **It is small.** A page with a map transfers the page script and the worker file, which together are about a third
   of what MapLibre GL JS transfers (page script, worker and CSS, gzip). The table of sizes in [Status](#status) has
-  the current numbers for each entry. [What is not available](docs/reference/maplibre-differences.md#what-is-not-available) lists what MapLibre GL JS has and this library does not. Custom layers are in the entry
-  `@map-jr/map-jr-gl/maplibre-compat` and draw on the main thread: a map that draws in a worker moves to the main
-  thread at its first custom layer. Their code loads with the first custom layer.
+  the current numbers for each entry. [What is not available](docs/reference/maplibre-differences.md#what-is-not-available) lists what MapLibre GL JS has and this library does not. Custom layers are only in the entry
+  `@map-jr/map-jr-gl/maplibre-compat`, and a map with a custom layer draws on the main thread.
 - **It does not block your page.** The map draws in a worker. Your page stays responsive while the map moves.
 - **It draws many markers.** A symbol layer with an SVG template as its image draws 100,000 SVG markers at 60 frames
   per second.
@@ -52,19 +51,19 @@ uses the same renderer and has its own tests in a browser.
 <!-- status:start -->
 These figures are written by `pnpm status`. They compare this library with MapLibre GL JS 6.20.0. The file [docs/status.json](docs/status.json) has the same figures.
 
-Unit tests: 936 pass and 0 fail.
+Unit tests: 1409 pass and 0 fail.
 
 Sizes, in KB (gzip). The page script of MapLibre GL JS includes its CSS. The page script of this library is the file of the entry and the files that it imports when it loads.
 
 | File | Map Jr. GL | MapLibre GL JS | Share |
 |---|---:|---:|---:|
-| Page script of `@map-jr/map-jr-gl` | 55.1 | 306.6 | 18.0% |
-| Page script of `@map-jr/map-jr-gl/maplibre-compat` | 64.2 | 306.6 | 20.9% |
-| Worker file | 99.9 | 156.6 | 63.8% |
-| Page script and worker file of `@map-jr/map-jr-gl` | 155.0 | 463.2 | 33.5% |
-| Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat` | 164.1 | 463.2 | 35.4% |
+| Page script of `@map-jr/map-jr-gl` | 57.1 | 306.6 | 18.6% |
+| Page script of `@map-jr/map-jr-gl/maplibre-compat` | 66.9 | 306.6 | 21.8% |
+| Worker file | 104.6 | 156.6 | 66.8% |
+| Page script and worker file of `@map-jr/map-jr-gl` | 161.6 | 463.2 | 34.9% |
+| Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat` | 171.5 | 463.2 | 37.0% |
 | Target for the page script and the worker file (a third of MapLibre GL JS) | 154.4 | 463.2 | 33.3% |
-| Server renderer | 94.4 |  |  |
+| Server renderer | 137.2 |  |  |
 
 Compatibility with MapLibre GL JS, tested with the entry `@map-jr/map-jr-gl/maplibre-compat`:
 
@@ -73,11 +72,12 @@ Compatibility with MapLibre GL JS, tested with the entry `@map-jr/map-jr-gl/mapl
 | MapLibre expression tests | 582 of 583 | 582 of 583 | 100.0% | [Tests against MapLibre GL JS](docs/development.md#tests-against-maplibre-gl-js) |
 | Methods of the MapLibre `Map` class | 139 of 139 | — | 100.0% | [Map methods](docs/reference/maplibre-differences.md#map-methods) |
 | Properties of the MapLibre style specification | 237 of 244 | 233 of 244 | 100.0%, 5 more than MapLibre GL JS | [Tests against MapLibre GL JS](docs/development.md#tests-against-maplibre-gl-js) |
-| MapLibre plugins, run in a browser | 17 of 17 | — | 100.0% | [Plugins that were run](docs/ecosystem.md#plugins-that-were-run) |
-| Plugins and frameworks, read from npm | 25 of 27 | — | 92.6% | [Each package](docs/ecosystem.md#each-package) |
+| MapLibre plugins, run in a browser | 27 of 29 | — | 93.1% | [Plugins that were run](docs/ecosystem.md#plugins-that-were-run) |
+| Plugins and frameworks, read from npm | 65 of 69 | — | 94.2% | [Each package](docs/ecosystem.md#each-package) |
 | Example pages of the MapLibre documentation | 138 of 142 | — | 97.2% | [Example pages](docs/ecosystem.md#the-example-pages-of-maplibre-gl-js) |
-| MapLibre render tests, the same | 1611 of 1758 | 1758 of 1758 | 91.6% | [Render tests](docs/development.md#render-tests) |
+| MapLibre render tests, the same | 1607 of 1758 | 1758 of 1758 | 91.4% | [Render tests](docs/development.md#render-tests) |
 | MapLibre render tests, the same or near | 1755 of 1758 | 1758 of 1758 | 99.8% | [Render tests](docs/development.md#render-tests) |
+| Server render compared with the map | 962 of 1174 | — | 81.9% | [Server render compared with the map](docs/reference/server.md#server-render-compared-with-the-map) |
 
 The column "Map Jr. GL / MapLibre GL JS" is the part of the items that MapLibre GL JS passes that this library also passes, and the text "N more" counts the items that this library passes and MapLibre GL JS does not. Where MapLibre GL JS has no figure, the list is measured against MapLibre GL JS already, and the column shows the share of all items. The scripts compute each figure; the style specification count follows `sdk-support` of the specification, with the exceptions that `test/conformance/spec.mjs` lists.
 
@@ -127,12 +127,11 @@ The build writes the library to the `dist` folder. Then use one of these methods
   script (or `dist/map-jr-gl-maplibre-compat.js` for the API of MapLibre GL JS).
 
 The package contains ES modules only (`"type": "module"`). It has no CommonJS build, so `require('@map-jr/map-jr-gl')` does
-not work: use `import`. The tests of the server renderer (`@map-jr/map-jr-gl/server`) run with Node.js 22, and `engines` in
-`package.json` asks for Node.js 22 or later. The module for Nuxt (`@map-jr/map-jr-gl/nuxt`) imports `@nuxt/kit`, which a Nuxt
-application has already. `package.json` names it as an optional peer dependency (version 3 or 4).
+not work: use `import`. The server renderer (`@map-jr/map-jr-gl/server`) needs Node.js 22 or later. The module for
+Nuxt (`@map-jr/map-jr-gl/nuxt`) needs `@nuxt/kit` version 3 or 4, which a Nuxt application has already.
 
-A browser must have WebGL2. [Browser support](docs/guide/browser-support.md) says what each renderer needs and in which
-browsers the library was run.
+A browser must have WebGL2. See [Browser support](docs/guide/browser-support.md) for the browsers that the library
+supports.
 
 Each built file has a source map beside it (`dist/<file>.js.map`), so that an error tracker can show the lines of the
 source for a stack trace.
@@ -182,46 +181,46 @@ Each task has a page of the guide or a recipe, with the code of each entry and a
 ## Speed
 
 <!-- speed:start -->
-Measured by the workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) on 2026-12-04 (commit 8d64c37), next to MapLibre GL JS 6.20.0. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of Map Jr. GL divided by the number of MapLibre GL JS.
+Measured by the workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) on 2026-12-08 (commit f6ce91f), next to MapLibre GL JS 6.20.0. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of Map Jr. GL divided by the number of MapLibre GL JS.
 
 Load to idle, in milliseconds. A ratio below 1 means that Map Jr. GL is faster.
 
 | System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
 |---|---:|---:|---:|
-| macOS, Chromium | 1425 | 618 | 0.43 |
-| macOS, WebKit | 1688 | 679 | 0.40 |
-| Linux, Chromium | 840 | 481 | 0.57 |
-| Linux, Firefox | 1035 | 480 | 0.46 |
-| Linux, WebKit | 1480 | 589 | 0.40 |
-| Windows, Chromium | 785 | 565 | 0.72 |
-| Windows, Firefox | 1261 | 827 | 0.66 |
-| Windows, WebKit | 1308 | 612 | 0.47 |
+| macOS, Chromium | 1142 | 492 | 0.43 |
+| macOS, WebKit | 2240 | 781 | 0.35 |
+| Linux, Chromium | 598 | 326 | 0.55 |
+| Linux, Firefox | 1482 | 469 | 0.32 |
+| Linux, WebKit | 1315 | 434 | 0.33 |
+| Windows, Chromium | 1296 | 825 | 0.64 |
+| Windows, Firefox | 1190 | 769 | 0.65 |
+| Windows, WebKit | 1634 | 694 | 0.42 |
 
 Frames per second while the map moves. A ratio above 1 means that Map Jr. GL is faster.
 
 | System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
 |---|---:|---:|---:|
-| macOS, Chromium | 34 | 30 | 0.89 |
-| macOS, WebKit | 53 | 56 | 1.07 |
-| Linux, Chromium | 6 | 6 | 1.05 |
-| Linux, Firefox | 21 | 57 | 2.71 |
-| Linux, WebKit | 14 | 14 | 1.04 |
-| Windows, Chromium | 30 | 24 | 0.80 |
-| Windows, Firefox | 22 | 15 | 0.68 |
-| Windows, WebKit | 16 | 15 | 0.95 |
+| macOS, Chromium | 24 | 34 | 1.44 |
+| macOS, WebKit | 54 | 55 | 1.02 |
+| Linux, Chromium | 8 | 8 | 0.97 |
+| Linux, Firefox | 18 | 56 | 3.21 |
+| Linux, WebKit | 16 | 15 | 0.96 |
+| Windows, Chromium | 19 | 15 | 0.78 |
+| Windows, Firefox | 22 | 11 | 0.52 |
+| Windows, WebKit | 13 | 12 | 0.94 |
 
 Frames per second while a map with 10,000 markers moves. A ratio above 1 means that Map Jr. GL is faster.
 
 | System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
 |---|---:|---:|---:|
-| macOS, Chromium | 2 | 18 | 10.55 |
-| macOS, WebKit | 3 | 55 | 21.40 |
-| Linux, Chromium | 2 | 7 | 3.32 |
-| Linux, Firefox | 6 | 45 | 7.34 |
-| Linux, WebKit | 2 | 24 | 10.03 |
-| Windows, Chromium | 4 | 40 | 11.38 |
-| Windows, Firefox | 5 | 29 | 6.14 |
-| Windows, WebKit | 3 | 23 | 7.22 |
+| macOS, Chromium | 1 | 23 | 15.78 |
+| macOS, WebKit | 2 | 55 | 24.80 |
+| Linux, Chromium | 3 | 12 | 3.72 |
+| Linux, Firefox | 6 | 43 | 7.76 |
+| Linux, WebKit | 3 | 26 | 8.61 |
+| Windows, Chromium | 2 | 34 | 19.61 |
+| Windows, Firefox | 5 | 29 | 5.75 |
+| Windows, WebKit | 2 | 20 | 8.21 |
 <!-- speed:end -->
 
 These computers are virtual machines, and those for Linux and Windows have no GPU: use the tables to compare the

@@ -172,6 +172,7 @@ async function ask(event) {
     ref="map"
     :map-style="style"
     :initial-view="{center: NYC, zoom: 16.2}"
+    :attribution="{compact: true}"
     cursor="crosshair"
     @click="ask"
   >
@@ -237,6 +238,7 @@ export default function Query() {
       ref={map}
       mapStyle={style}
       initialView={{center: NYC, zoom: 16.2}}
+      attribution={{compact: true}}
       cursor="crosshair"
       onClick={ask}
     >

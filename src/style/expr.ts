@@ -41,7 +41,10 @@ export function parseColor(input: string): RGBA | null {
     if (c !== undefined) return c;
     const s = input.trim().toLowerCase();
     c = parseColorUncached(s);
-    if (c) COLORS.add(c);
+    // Every color is an array of doubles: a literal of 0 and 1 (`#00f`, `transparent`) is an array of small integers to V8, and code that
+    // reads colors of both kinds leaves its optimized code once (#3375). Storing into an array that starts as doubles keeps that kind.
+    // (A color with channels before a clip keeps its array: `UNCLIPPED` is keyed by it, and `clip` makes arrays of doubles.)
+    if (c) { if (!UNCLIPPED.has(c)) { const d = [.5, .5, .5, .5]; for (let i = 0; i < 4; i++) d[i] = c[i]; c = d as RGBA; } COLORS.add(c); }
     // A name that this thread cannot resolve yet (a worker whose part `colors` failed) is not remembered, so that it parses once the table is there (#2449).
     else if (!table && /^[a-z]+$/.test(s) && !browserColors()) return c;
     if (colorCache.size > 4096) colorCache.clear(); // (styles and data from other parties: the cache has a limit)
@@ -109,6 +112,18 @@ function parseColorUncached(s: string): RGBA | null {
 }
 
 const GEOM = ['Unknown', 'Point', 'LineString', 'Polygon'];
+/**
+ * The value of the property `k` of `o`, or `undefined`: a name that every object has (`constructor`, `toString`,
+ * `__proto__`) is a property only when the feature has it (#3577).
+ */
+export const own = (o: any, k: any) => o != null && Object.hasOwn(o, k) ? o[k] : undefined;
+/**
+ * A name that every object has: a read of a property of this name takes `Object.hasOwn`. A read of any other name stays
+ * one lookup, because it runs for each feature (`Object.hasOwn` in each read made the expressions 25 to 35 % slower).
+ */
+const inherited = (k: unknown) => typeof k !== 'string' || k in Object.prototype;
+/** The read of the property `k` of the feature (see `inherited`). */
+const prop = (k: string): Fn => inherited(k) ? c => own(c.f?.properties, k) : c => c.f?.properties[k];
 // The set only removes repeated console messages and changes no result, so the maps of a thread share it. Its
 // messages hold style text, so it keeps at most 100 of them and then stops warning (#588).
 // A worker sends its warnings to the thread of the map instead (`relayWarnings`), so that the console has each one once
@@ -149,7 +164,7 @@ export function mergeFeatureState(f: MapStates['f'], source: string, states: Rec
     for (const k in states) { const v = states[k]; if (v) own[k] = v; else delete own[k]; }
 }
 /** The states that expressions are compiled for. An expression keeps the object, and reads it when it is evaluated. */
-let compiling: MapStates = {g: {}, f: {}};
+let compiling: MapStates = {g: {}, f: Object.create(null)};
 /** Sets the map that the expressions compiled from now on (in this turn of the thread) belong to. */
 export function compileFor(states: MapStates) { compiling = states; }
 
@@ -361,17 +376,19 @@ export function compileExpr(e: any, flags: Flags): Fn {
         }
         case 'get': {
             flags.dd = true;
-            if (typeof e[1] === 'string' && e.length === 2) { const k = e[1]; return c => c.f?.properties[k] ?? null; }
+            if (typeof e[1] === 'string' && e.length === 2) { const k = prop(e[1]); return c => k(c) ?? null; }
             const k = arg(1);
-            if (e.length === 2) return c => c.f?.properties[k(c)] ?? null;
+            if (e.length === 2) return c => own(c.f?.properties, k(c)) ?? null;
             const o = arg(2);
-            return c => o(c)?.[k(c)] ?? null;
+            return c => own(o(c), k(c)) ?? null;
         }
         case 'has': {
             const k = arg(1);
-            if (e.length > 2) { const o = arg(2); return c => { const obj = o(c); return typeof obj === 'object' && !!obj && k(c) in obj; }; } // (`in` throws for a string)
+            if (e.length > 2) { const o = arg(2); return c => { const obj = o(c); return typeof obj === 'object' && !!obj && Object.hasOwn(obj, k(c)); }; }
             flags.dd = true;
-            return c => !!c.f && k(c) in c.f.properties;
+            const key = e[1];
+            if (!inherited(key)) return c => !!c.f && key in c.f.properties;
+            return c => !!c.f && Object.hasOwn(c.f.properties, k(c));
         }
         case 'accumulated': flags.dd = true; return c => c.accumulated ?? null;
         case 'id': flags.dd = true; return c => c.f?.id ?? null;
@@ -379,14 +396,14 @@ export function compileExpr(e: any, flags: Flags): Fn {
         case 'geometry-type': flags.dd = true; return c => GEOM[c.f?.type ?? 0];
         case 'zoom': flags.zoom = true; return c => c.zoom;
         case 'heatmap-density': case 'line-progress': case 'elevation': return c => c.density ?? 0;
-        case 'feature-state': { const key = arg(1); flags.dd = true; return c => c.f?.state?.[key(c)] ?? null; }
+        case 'feature-state': { const key = arg(1), k = e[1]; flags.dd = true; return inherited(k) ? c => own(c.f?.state, key(c)) ?? null : c => c.f?.state?.[k] ?? null; }
         case 'global-state': {
             // Read when evaluated, so one compiled style follows later changes. Marked like a zoom dependency so the
             // value is never folded into a constant.
             const key = e[1];
             flags.zoom = true;
             const states = compiling;
-            return () => states.g[key] ?? null;
+            return inherited(key) ? () => own(states.g, key) ?? null : () => states.g[key] ?? null;
         }
         case '==': case '!=': case '<': case '<=': case '>': case '>=': {
             const a = arg(1), b = arg(2), f = cmp[op];
@@ -696,14 +713,18 @@ function legacyFilter(f: any): Fn {
     const op = f[0];
     if (op === 'all' || op === 'any' || op === 'none') {
         const subs: Fn[] = f.slice(1).map(legacyFilter);
-        return op === 'all' ? c => subs.every(s => s(c)) : op === 'any' ? c => subs.some(s => s(c)) : c => !subs.some(s => s(c));
+        // Plain loops: `every` and `some` with an arrow function allocate a closure for each feature (#3410).
+        const n = subs.length;
+        if (op === 'all') return c => { for (let i = 0; i < n; i++) if (!subs[i](c)) return false; return true; };
+        const hit = op === 'any';
+        return c => { for (let i = 0; i < n; i++) if (subs[i](c)) return hit; return !hit; };
     }
     const key = f[1];
-    const get: Fn = key === '$type' ? c => GEOM[c.f!.type] : key === '$id' ? c => c.f!.id : c => c.f!.properties[key];
+    const get: Fn = key === '$type' ? c => GEOM[c.f!.type] : key === '$id' ? c => c.f!.id : prop(key);
     // As in MapLibre, `$type` always exists and `$id` exists when the feature has an id (#1812).
     if (op === 'has' || op === '!has') {
         const want = op === 'has';
-        return key === '$type' ? () => want : key === '$id' ? c => (c.f!.id != null) === want : c => (key in c.f!.properties) === want;
+        return key === '$type' ? () => want : key === '$id' ? c => (c.f!.id != null) === want : inherited(key) ? c => Object.hasOwn(c.f!.properties, key) === want : c => (key in c.f!.properties) === want;
     }
     if (op === 'in' || op === '!in') {
         const set = new Set(f.slice(2)), want = op === 'in';
@@ -846,20 +867,20 @@ function legacyFunction(v: any, flags: Flags, kind: PropKind, values?: readonly 
         return interpolator(v.base ?? 1, stops.map(s => s[0]), outs, c => c.zoom, !numeric || discrete || v.type === 'interval', undefined, SPACES[v.colorSpace]);
     }
     flags.dd = true;
-    const key = v.property, def = v.default ?? null;
+    const key = v.property, def = v.default ?? null, read = prop(key);
     // An identity function gives its `default` when the feature has no value of the type of the property. Where the
     // kind does not say the type (a text, a boolean, an array), the type is the one of the `default`.
     if (v.type === 'identity') return c => {
-        const x = c.f?.properties[key];
+        const x = read(c);
         return (kind === 'number' ? typeof x === 'number' : kind === 'padding' ? !!toPadding(x) : kind.endsWith('Array') ? !!toList(x, kind) : kind === 'color' ? Array.isArray(colorize(x)) : values ? values.includes(x)
             : def === null ? x != null : typeof x === typeof def && Array.isArray(x) === Array.isArray(def)) ? x : def;
     };
     if (v.type === 'categorical' || typeof stops[0]?.[0] !== 'number') {
         const table = new Map(stops.map(s => [s[0], s[1]]));
-        return c => colorize(table.get(c.f?.properties[key]) ?? def);
+        return c => colorize(table.get(read(c)) ?? def);
     }
-    const f = interpolator(v.base ?? 1, stops.map(s => s[0]), outs, c => c.f?.properties[key], v.type === 'interval', undefined, SPACES[v.colorSpace]);
-    return c => typeof c.f?.properties[key] === 'number' ? f(c) : def;
+    const f = interpolator(v.base ?? 1, stops.map(s => s[0]), outs, read, v.type === 'interval', undefined, SPACES[v.colorSpace]);
+    return c => typeof read(c) === 'number' ? f(c) : def;
 }
 
 /**

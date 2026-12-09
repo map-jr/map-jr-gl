@@ -93,11 +93,13 @@ export default async function workerFallback({page, mode, workerCan}) {
     }
     // A worker that cannot make a WebGL2 context: the map goes to the main thread, `load` and `idle` fire, and what the
     // page sent before the fall back (the rules for requests, a change of the style) is not lost.
+    // (The workers of these checks change OffscreenCanvas only where it exists: a worker without it, as in WebKit on
+    // Windows, has no WebGL anyway, and the patch threw a ReferenceError that the page reported; #2875.)
     if (mode === 'worker') {
         const fell = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
-            const code = `const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const code = `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; } importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
             const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
             const seen = [], asked = [], warnings = [], warn = console.warn;
             console.warn = (...a) => warnings.push(a.join(' ')); // (with the default renderer 'auto' the map does not warn; #792)
@@ -121,7 +123,7 @@ export default async function workerFallback({page, mode, workerCan}) {
     if (mode === 'worker') {
         const data = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
-            const code = `const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const code = `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; } importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
             const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
             const m = new mod.Map({container: el, attributionControl: false, center: [0, 0], zoom: 2, createWorker: () => new Worker(url),
@@ -143,7 +145,7 @@ export default async function workerFallback({page, mode, workerCan}) {
         const same = {};
         for (const kind of ['main', 'fallback']) same[kind] = await page.evaluate(async kind => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
-            const code = `const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const code = `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; } importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
             const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
             const wait = ms => new Promise(r => setTimeout(r, ms)), errors = [], idles = [];
@@ -174,7 +176,7 @@ export default async function workerFallback({page, mode, workerCan}) {
         // Two maps that fall back and share one style object, with a GeoJSON source that fails: each fires its own one error.
         const pair = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
-            const code = `const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const code = `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; } importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
             const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
             const style = {version: 8, sources: {bad: {type: 'geojson', data: '/no-such-shared.geojson'}}, layers: [{id: 'b', type: 'background', paint: {'background-color': '#ccc'}}]};
             const maps = [0, 1].map(() => {
@@ -203,7 +205,7 @@ export default async function workerFallback({page, mode, workerCan}) {
         const late = await slow.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
-            const code = `const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const code = `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; } importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
             const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
             const seen = [], warnings = [], warn = console.warn;
             console.warn = (...a) => warnings.push(a.join(' '));
@@ -219,6 +221,30 @@ export default async function workerFallback({page, mode, workerCan}) {
         await slowContext.close();
         check('[worker] a worker without WebGL2, renderer \'worker\' and an engine chunk that takes 6 seconds: one engine on the main thread, one warning, and no webglcontextlost',
             late.renderer === 'main' && late.seen.includes('idle') && !late.seen.includes('webglcontextlost') && !late.seen.includes('error') && late.warnings === 1 && late.canvases === 1, JSON.stringify(late));
+    }
+    // The globe part of the worker does not load (#2026): the map fires the error that names the part, and it moves to
+    // the main thread without a second warning that names a lost WebGL context.
+    if (mode === 'worker' && !workerCan) skip('[worker] a globe part that does not load: one error that names the part, no warning about a lost context (#2026)', noWorkerRender);
+    else if (mode === 'worker') {
+        const partContext = await page.context().browser().newContext({viewport: page.viewportSize()}), partPage = await partContext.newPage();
+        await partPage.route(/map-jr-gl-worker-globe\.js/, r => r.abort());
+        await partPage.goto(page.url());
+        const part = await partPage.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const errors = [], warnings = [], warn = console.warn;
+            console.warn = (...a) => warnings.push(a.join(' '));
+            const m = new mod.Map({container: el, renderer: 'worker', style: {version: 8, projection: {type: 'globe'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [0, 0], zoom: 1, attributionControl: false});
+            m.on('error', e => errors.push(e.error.message));
+            // (The watch of a worker takes 5 seconds: the map has moved to the main thread, or not at all, after 9.)
+            await new Promise(r => setTimeout(r, 9000));
+            console.warn = warn;
+            const out = {renderer: m.renderer, errors: errors.filter(t => t.includes('E31846')).length, lost: warnings.filter(w => /E798 /.test(w) && /context was lost/.test(w)).length};
+            m.remove(); el.remove();
+            return out;
+        });
+        await partContext.close();
+        check('[worker] a globe part that does not load: one error that names the part, no warning about a lost context (#2026)', part.errors === 1 && part.lost === 0, JSON.stringify(part));
     }
     // A worker whose WebGL context is lost (#78). In each case the map must go to the main thread and warn once.
     // - `now`: each worker loses the context directly after the start, before its first frame or just after it.
@@ -271,12 +297,15 @@ export default async function workerFallback({page, mode, workerCan}) {
                 }
                 console.warn = warn;
                 delete document.hidden; // (the property of the test: the one of the browser is on the prototype)
-                const out = {step, renderer: m.renderer, lost, whileHidden, seen: [...new Set(seen)], warnings: warnings.filter(w => /^\[map-jr-gl\] E798 \S+ why="the WebGL context was lost"/.test(w)).length,
+                const out = {step, renderer: m.renderer, lost, whileHidden, seen: [...new Set(seen)], warnings: warnings.filter(w => /^\[map-jr-gl\] E798 \S+ why="(the WebGL context was lost|the worker did not draw or answer within 5 seconds)"/.test(w)).length,
+                    why: (warnings.map(w => /^\[map-jr-gl\] E798 \S+ why="([^"]*)"/.exec(w)).find(Boolean) || [])[1],
                     waited: secondLoss && firstLoss ? Math.round(secondLoss - firstLoss) : null, toMain: Math.round(toMain), loaded: m.areTilesLoaded(), layer: (await Promise.race([m.queryRenderedFeatures({layers: ['building']}), new Promise(r => setTimeout(() => r([]), 4000))])).length};
                 m.remove(); el.remove();
                 return out;
             }, kind);
-            const ok = fell.renderer === 'main' && fell.seen.includes('load') && fell.seen.includes('idle') && !fell.seen.includes('error') && fell.warnings === 1 && fell.loaded && fell.layer > 0;
+            // (E798 names the cause: a context that the browser reported lost, or a watch of 5 seconds that ran out, #3541.)
+            const cause = kind === 'now' ? 'the WebGL context was lost' : 'the worker did not draw or answer within 5 seconds';
+            const ok = fell.why === cause && fell.renderer === 'main' && fell.seen.includes('load') && fell.seen.includes('idle') && !fell.seen.includes('error') && fell.warnings === 1 && fell.loaded && fell.layer > 0;
             if (kind === 'now') check('[worker] a worker that loses its WebGL context at once: the map goes to the main thread after one or two losses, warns once, and load and idle fire', ok && fell.lost <= 2, JSON.stringify(fell));
             else if (kind === 'quiet' || kind === 'hang') check(`[worker] one loss, one restore, then a worker that ${kind === 'quiet' ? 'cannot draw' : 'stops after its first frame'}: the map goes to the main thread after 5 seconds, warns once, and load and idle fire`, ok && fell.lost === 2 && fell.waited >= 5000 && fell.waited < 9000, JSON.stringify(fell));
             else if (kind === 'first') check('[worker] a worker that stops after its first frame at its first start, with no lost context: the map goes to the main thread after 5 seconds, warns once, and load and idle fire', ok && fell.lost === 1 && fell.toMain >= 5000 && fell.toMain < 10000, JSON.stringify(fell));

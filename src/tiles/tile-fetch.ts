@@ -10,24 +10,31 @@ type Fetch = typeof fetch;
  */
 declare const __DEV__: boolean;
 export interface TileFetchState { missing?: boolean; expires?: number; etag?: string }
+/** The longest wait that a `Retry-After` header can ask for before a tile is requested again (ms): a server cannot hold a tile for longer. */
+const MAX_RETRY_AFTER = 60000;
 export const PM_PREFIX = 'pmtiles://';
 
-/** The first bytes of PMTiles archives (header and root directory) that another thread has read already, by URL. */
-export const heads = new Map<string, Uint8Array>();
+/**
+ * What one map (or one server render) keeps of its PMTiles archives: the readers by URL, and the first bytes (header and
+ * root directory) that another thread has read already. Each map has its own, so that a map with other `fetch` rules
+ * or other allowed hosts makes its own requests (#3214).
+ */
+export interface PMCache { archives: Map<string, {tile(z: number, x: number, y: number, signal?: AbortSignal, fetchFn?: typeof fetch): Promise<Uint8Array | null>}>; heads: Map<string, Uint8Array> }
+export const newPMCache = (): PMCache => ({archives: new Map(), heads: new Map()});
 
 /**
  * Fetches a tile by URL, wherever it lives: an ordinary tile URL, or `pmtiles://<archive>/{z}/{x}/{y}` for a tile
  * inside an archive (the PMTiles reader is a part, see parts.ts). Returns null for tiles that do not exist. `accept` is the
  * `Accept` header of the request (the tiles of an MLT source ask for `application/vnd.maplibre-tile`, as MapLibre GL JS does).
  */
-export async function fetchTile(url: string, fetchFn?: Fetch, signal?: AbortSignal, state?: TileFetchState, image?: false, accept?: string): Promise<Uint8Array | null>;
+export async function fetchTile(url: string, fetchFn?: Fetch, signal?: AbortSignal, state?: TileFetchState, image?: false, accept?: string, pm?: PMCache): Promise<Uint8Array | null>;
 /** With `image`, the tile is an image (`raster`, `raster-dem`): a custom protocol can return it decoded, as an `ImageBitmap`. */
-export async function fetchTile(url: string, fetchFn: Fetch | undefined, signal: AbortSignal | undefined, state: TileFetchState | undefined, image: true): Promise<Uint8Array | ImageBitmap | null>;
-export async function fetchTile(url: string, fetchFn: Fetch = (...a) => fetch(...a), signal?: AbortSignal, state?: TileFetchState, image?: boolean, accept?: string): Promise<Uint8Array | ImageBitmap | null> {
+export async function fetchTile(url: string, fetchFn: Fetch | undefined, signal: AbortSignal | undefined, state: TileFetchState | undefined, image: true, accept?: undefined, pm?: PMCache): Promise<Uint8Array | ImageBitmap | null>;
+export async function fetchTile(url: string, fetchFn: Fetch = (...a) => fetch(...a), signal?: AbortSignal, state?: TileFetchState, image?: boolean, accept?: string, pm?: PMCache): Promise<Uint8Array | ImageBitmap | null> {
     if (url.startsWith(PM_PREFIX)) {
         const m = /^pmtiles:\/\/(.+)\/(\d+)\/(\d+)\/(\d+)$/.exec(url);
         if (!m) throw new Error(`Malformed PMTiles tile address: ${url}`);
-        return (await part('pmtiles')).archive(m[1], fetchFn).tile(+m[2], +m[3], +m[4], signal, fetchFn);
+        return (await part('pmtiles')).archive(m[1], fetchFn, pm).tile(+m[2], +m[3], +m[4], signal, fetchFn);
     }
     const res: Response & {image?: ImageBitmap} = await fetchFn(url, image ? {signal, image} as RequestInit : accept ? {signal, headers: {Accept: accept}} : {signal});
     // 404: the server does not have the tile (`state.missing`). 204: the server has the tile, and the tile is empty.
@@ -37,7 +44,10 @@ export async function fetchTile(url: string, fetchFn: Fetch = (...a) => fetch(..
     // (An `ETag` of more than 256 characters counts as none: the tile reloads in full, and the page keeps no long string.)
     const etag = res.headers?.get('etag');
     if (state) state.etag = etag && etag.length <= 256 ? etag : undefined;
-    // (A status 5xx is worth another request: the engine requests a tile of the view again, see `finalFailure`.)
-    if (!res.ok) throw Object.assign(res.status < 500 ? httpError('tile', url, res.status) : requestError('tile', url, __DEV__ ? `HTTP ${res.status}. The tile server answered with an error. Check the server; the map requests a tile that the view needs again.` : `HTTP ${res.status}`, undefined, res.status), {final: res.status < 500});
+    // A status 5xx, 408 and 429 are worth another request: the engine requests a tile of the view again, see `finalFailure`. `retryAfter` is the wait that the header `Retry-After` asks for, capped (#1637).
+    if (!res.ok) {
+        const retry = res.status >= 500 || res.status === 408 || res.status === 429, ra = retry ? res.headers?.get('retry-after') : null, at = ra ? (/^\d+$/.test(ra) ? +ra * 1e3 : Date.parse(ra) - Date.now()) : NaN;
+        throw Object.assign(!retry ? httpError('tile', url, res.status) : requestError('tile', url, __DEV__ ? `HTTP ${res.status}. The tile server answered with an error. Check the server; the map requests a tile that the view needs again.` : `HTTP ${res.status}`, undefined, res.status), {final: !retry, retryAfter: at > 0 ? Math.min(at, MAX_RETRY_AFTER) : undefined});
+    }
     return res.image ?? new Uint8Array(await res.arrayBuffer());
 }

@@ -59,6 +59,7 @@ new `key`.
 | `cursor` | `string \| null` | | The CSS cursor over the map. |
 | `cooperativeGestures` | `boolean \| null` | `false` | Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers, for a map in a page that scrolls. |
 | `colorScheme` | `ColorScheme \| null` | `'light'` | The color scheme of the controls, the popup and the attribution, for `v-model:color-scheme`. |
+| `darkModeSelector` | `string \| null` | | A CSS selector that matches the map or an ancestor of it while the page is dark, for example `'.dark'`. |
 | `locale` | `Record<string, string> \| null` | | The texts of the controls by the keys of MapLibre GL JS, for example `{'NavigationControl.ZoomIn': 'Zoom avant'}`. |
 | `padding` | `PaddingInput \| null` | `0` | Space in CSS pixels at the sides of the map that the view keeps free: one number, or `{top, right, bottom, left}`. |
 | `controls` | `ControlSpec[] \| null` | | Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. |
@@ -80,7 +81,7 @@ new `key`.
 
 `mapStyle` sets the field [`style`](description.md#style) of the description. A Vue element reserves the name
 `style` for its CSS. With `{light, dark}`, the map draws the style that matches
-[`colorScheme`](description.md#colorscheme-and-oncolorschemechange): `'auto'` follows `prefers-color-scheme` of the
+[`colorScheme`](description.md#colorscheme-and-oncolorschemechange): `'auto'` follows `dark-mode-selector` or else `prefers-color-scheme` of the
 browser, and the map loads the other style when the scheme changes. The component sees a change inside a reactive style object, such as
 `style.layers[4].paint['fill-color'] = '#d6453d'`.
 
@@ -179,8 +180,8 @@ function addPlace(event) {
 </template>
 ```
 
-A reactive object (from `ref()` or `reactive()`) in `data` works, and the map sends a JSON copy of it to its
-workers. For large GeoJSON, that copy costs time: use `shallowRef` or `toRaw()`.
+A reactive object (from `ref()` or `reactive()`) in `data` works, but the map copies it, which costs time for large
+GeoJSON. Use `shallowRef` or `toRaw()`.
 
 ### `terrain`
 
@@ -226,6 +227,8 @@ has drawn its first frame. See [The `ssr` prop of `<MapJr>`](server.md#the-ssr-p
 the props that the server render uses. Without `ssr`, the server renders an empty element, and the map starts in it
 in the browser.
 
+To render the first view flat while the map keeps its [`terrain`](#terrain), set `ssr: {terrain: null}`.
+
 ### Events
 
 | Event | Value | When |
@@ -236,11 +239,15 @@ in the browser.
 | `hover` | `{point: {x, y}, lngLat: [lng, lat], features}` | When the features of `interactiveLayers` under the pointer change. `features` are the top one first. The position is that of the pointer, or its last one over the map after it has left. |
 | `load` | `MapInstance` | Once, when the style and the first tiles have loaded. The map is not yet idle then. |
 | `idle` | none | Each time the map has drawn everything and nothing moves. |
+| `tiles` | `string[]`, [`FirstViewResource[]`](server.md#firstviewresource) | On the server only, once after the render of [`ssr`](#ssr), with the URLs of the tiles of the first view and its other files. See [Preload the first view](nuxt.md#preload-the-first-view). |
 | `error` | `Error`, [`MapErrorInfo`](events.md#maperrorinfo) | At each error of the map. The second value has `sourceId` when the error belongs to a source. Without a listener for `error`, the map writes each error to the console. |
 
 The component also emits each other event of [`listen`](map.md#listen) of the main API, with the same value:
-`@moveend`, `@zoomend`, `@styleimagemissing`, `@sourcedata` and the others. The event `style.load` is `@styleload`,
-because a dot in an event name is a modifier in a template.
+`@moveend`, `@zoomend`, `@styleimagemissing`, `@sourcedata` and the others. The event `style.load` is `@styleload`.
+
+The event `tiles` has the values of `tiles` and `resources` of [`renderFirstView`](server.md#renderfirstview). In Vue
+without Nuxt, write them as preload links with the head tool of the application, as
+[`FirstViewResource`](server.md#firstviewresource) shows. The browser never emits it.
 
 The component checks for a listener of `error` and of each of these events once, when it is created. A listener
 that is added later, for example in a `v-on` object that changes, is not called. To listen later, call `map.listen`
@@ -437,7 +444,6 @@ const layers = [
   (`<text>{{ label }}</text>`). With TypeScript, a prop of the slot that is not in `params` is a type error.
 - Each feature of the layer sets the parameters: from the property of the feature with that name, or from `params`
   of an `image` expression of the layer. See [Images and fonts](../guide/images-and-fonts.md).
-- Vue renders the SVG once. The map draws it once for each different set of values.
 - When the content of the slot changes, the map receives the new image.
 - The SVG is not in the page, so a `<style>` or an `id` inside it has no effect on the page.
 - An image of `MapImage` overrides the image of the prop `images` with the same name. When two `MapImage` have
@@ -612,9 +618,8 @@ const MapJr = defineAsyncComponent({
 });
 ```
 
-The other exports of `@map-jr/map-jr-gl/vue` do not load the code of the map. `MapJr` and `useMapJr` load it with
-`import()` when the map is mounted, so `MapOverlay`, `MapImage` and `useMapInstance` bring no map code into the page.
-The `map` of `useMapJr` is `null` until that code has loaded, also in `onMounted`.
+Only `MapJr` and `useMapJr` load the code of the map, when the map is mounted. The `map` of `useMapJr` is `null` until
+that code has loaded, also in `onMounted`.
 
 ## See also
 

@@ -1,22 +1,22 @@
-// The part `corners` of the worker (see parts.ts): fill-extrusion-rounded-corner-distance, which only some styles use (#1693).
-// The method follows MapLibre GL JS 6.20 (the file round_polygon_corners.ts of its buckets, BSD-3-Clause).
+// The part `corners` of the worker (see parts.ts): fill-extrusion-rounded-corner-distance and fill-rounded-corner-distance,
+// which only some styles use (#1693, #3802). The method follows MapLibre GL JS 6.21 (the file round_polygon_corners.ts of its buckets, BSD-3-Clause).
 import {EXTENT} from '../geo/geo.ts';
 
 /** Whether the side from point i to point j of `c` lies on the edge of the tile, where the tile cut the polygon (as `isBoundaryEdge` of MapLibre GL JS). */
 const edge = (c: ArrayLike<number>, i: number, j: number) => c[i * 2] === c[j * 2] && (c[i * 2] < 0 || c[i * 2] > EXTENT) || c[i * 2 + 1] === c[j * 2 + 1] && (c[i * 2 + 1] < 0 || c[i * 2 + 1] > EXTENT);
 
 /**
- * fill-extrusion-rounded-corner-distance: pushes the ring of `c` from point `start` to `end` to `out` with each corner
- * cut by an arc of radius `r` (units of the tile), as MapLibre GL JS 6.20 does (`roundRing`). The radius is at most a
+ * fill-extrusion-rounded-corner-distance and fill-rounded-corner-distance: pushes the ring of `c` from point `start` to `end` to `out` with each corner
+ * cut by an arc of radius `r` (units of the tile), as MapLibre GL JS 6.21 does (`roundRing`). The radius is at most a
  * fifth of each side of the corner, and the arc has a point at each 30 degrees or less. A corner of less than 5 degrees or
  * of more than 175, a corner on an edge where the tile cut the polygon and a side of length 0 stay as they are. The points
- * lie on the grid of halves of a unit (the grid of MapLibre GL JS), and a point equal to the one before it is left out.
+ * lie on whole units, for a fill and an extrusion alike (`snapToIntegerGrid`), and a point equal to the one before it is left out.
  */
 export function roundRing(c: ArrayLike<number>, start: number, end: number, r: number, out: number[]) {
     const closed = c[start * 2] === c[end * 2 - 2] && c[start * 2 + 1] === c[end * 2 - 1], n = end - start - +closed;
     const at = (i: number) => start + (i + n) % n, x = (i: number) => c[at(i) * 2], y = (i: number) => c[at(i) * 2 + 1];
     const ring: number[] = [], push = (px: number, py: number) => {
-        px = Math.round(px * 2) / 2; py = Math.round(py * 2) / 2;
+        px = Math.round(px); py = Math.round(py);
         if (ring[ring.length - 2] !== px || ring[ring.length - 1] !== py) ring.push(px, py);
     };
     for (let i = 0; n > 2 && i < n; i++) {

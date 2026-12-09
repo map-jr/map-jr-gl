@@ -1,11 +1,12 @@
 import {compileLayer, type CompiledLayer, type LayerJSON} from '../style/style.ts';
 import {compileFor, geo, mergeFeatureState, warnOnce, type MapStates} from '../style/expr.ts';
-import {buildTile, corners, packLabels, toGL, unpackLabels, type GlobeBuild, type GlobeCut, type TileGL, type TileIR, type TileLayers} from './tile.ts';
+import {buildTile, corners, roofs, packLabels, toGL, unpackLabels, type GlobeBuild, type GlobeCut, type TileGL, type TileIR, type TileLayers} from './tile.ts';
+import {labelShape} from '../labels/label-shape.ts';
 import {decodeElevation, type DemEncoding} from './elevation.ts';
 import type {QueriedFeature, TileBoxes, TileQuery} from './query.ts';
 import {heightGridSize} from '../geo/geo.ts';
 import {fetchWith, requestError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from './requests.ts';
-import {fetchTile, heads, PM_PREFIX, type TileFetchState} from './tile-fetch.ts';
+import {fetchTile, newPMCache, PM_PREFIX, type TileFetchState} from './tile-fetch.ts';
 import {GEOJSON_LAYER, GEOJSON_PREFIX, type GeoJSONOptions, type PreparedSource} from './geojson.ts';
 import {decodeVectorTile} from './mvt.ts';
 import type {ContourConfig, DEM} from './contour.ts';
@@ -38,6 +39,7 @@ export interface ImageRequest { id: number; url: string }
 export interface ImageTile extends TileFetchState { image: ImageBitmap | null }
 /** `overscaled`: for a tile of the deepest level of its source, the zoom of the map that the tile is built for. */
 export interface TileRequest { id: number; source: string; url: string; z: number; overscaled: number | false; /** The tile: zoom, x and y, for `within` and `distance`. */ at?: [number, number, number]; /** `url` is that of this ancestor (zoom, x and y) of the tile `at`, whose features are cut to the tile (see `standIn` in engine.ts). */ cut?: [number, number, number]; /** Built again after a change of the style: the bytes that the builder has are good. */ again?: boolean; /** The map draws icons from buffers of the tile (see `IconBatch`). */ direct?: boolean; /** For a vector source, the `maxZoom` of the map: an over-zoomed tile cuts its lines where MapLibre GL JS cuts the tile (see `slices` in tile.ts). */ maxZoom?: number;
+    /** For a vector source with roof shapes: the URLs of the tiles around the tile of `url`, by cell (see `gather` in roof-shapes.ts), null outside the world. */ near?: (string | null)[];
     /** The map can show the globe: fills and lines are cut along a grid (see subdivide.ts). */ globe?: GlobeBuild;
     /**
      * After a change of feature state: only these layers, which read it, are built (see `rebuildState` in engine.ts). With
@@ -65,9 +67,9 @@ export class TileBuilder {
     decodeImage?: ImageDecoder;
     /** Tells the builder how each contour source derives its lines. */
     /** `ids`: the `promoteId` of each vector source that has one. `mlt`: the vector sources of MapLibre Tiles (`encoding: 'mlt'`). `seeds`: the property of `geometrySeed` of each vector source that has one. */
-    setContours(sources: Record<string, ContourConfig>, ids: Record<string, string | Record<string, string>> = {}, mlt: string[] = [], seeds: Record<string, string> = {}) { this.contours = new Map(Object.entries(sources)); this.ids = ids; this.mlt = new Set(mlt); this.seeds = seeds; this.asked.clear(); }
-    private seeds: Record<string, string> = {};
-    private ids: Record<string, string | Record<string, string>> = {};
+    setContours(sources: Record<string, ContourConfig>, ids: Record<string, string | Record<string, string>> = {}, mlt: string[] = [], seeds: Record<string, string> = {}) { this.contours = new Map(Object.entries(sources)); this.ids = Object.setPrototypeOf(ids, null); this.mlt = new Set(mlt); this.seeds = Object.setPrototypeOf(seeds, null); this.asked.clear(); }
+    private seeds: Record<string, string> = Object.create(null);
+    private ids: Record<string, string | Record<string, string>> = Object.create(null);
     private mlt = new Set<string>();
 
     /**
@@ -77,7 +79,7 @@ export class TileBuilder {
     private loadDEM = (url: string, encoding: DemEncoding, c: Parts['dem'], seen: (expires?: number) => void): Promise<DEM | null> => {
         let e = this.dems.get(url);
         if (!e || e.expires! <= Date.now()) {
-            const st: TileFetchState = {}, entry: {dem: Promise<DEM | null>; expires?: number} = {dem: fetchTile(url, this.fetchFn, undefined, st, true).then(bytes => (entry.expires = st.expires, bytes ? c.decodeDEM(bytes, encoding, this.decodeImage) : null))};
+            const st: TileFetchState = {}, entry: {dem: Promise<DEM | null>; expires?: number} = {dem: fetchTile(url, this.fetchFn, undefined, st, true, undefined, this.pm).then(bytes => (entry.expires = st.expires, bytes ? c.decodeDEM(bytes, encoding, this.decodeImage) : null))};
             e = entry;
             this.dems.delete(url);
             this.dems.set(url, e);
@@ -105,7 +107,7 @@ export class TileBuilder {
         const ac = new AbortController();
         this.aborts.set(req.id, ac);
         try {
-            const st: TileFetchState = {}, bytes = await fetchTile(req.url, this.fetchFn, ac.signal, st, true);
+            const st: TileFetchState = {}, bytes = await fetchTile(req.url, this.fetchFn, ac.signal, st, true, undefined, this.pm);
             if (!bytes) return null;
             // An image that cannot be decoded would fail again, so it is final, as for a raster tile (#2109).
             // (The error of a page without the means to decode stays as it is.)
@@ -167,7 +169,7 @@ export class TileBuilder {
         this.aborts.set(req.id, ac);
         try {
             this.images++;
-            const st: TileFetchState = {}, got = await fetchTile(req.url, this.fetchFn, ac.signal, st, true);
+            const st: TileFetchState = {}, got = await fetchTile(req.url, this.fetchFn, ac.signal, st, true, undefined, this.pm);
             const decode = got && 'length' in got ? createImageBitmap(new Blob([got as BlobPart])) : undefined;
             if (decode) { const d = decode.then(() => {}, () => {}); this.decodes.add(d); d.then(() => this.decodes.delete(d)); }
             // An image that cannot be decoded would fail again, so it is final: it is not requested again, as in MapLibre GL JS (#2099).
@@ -201,12 +203,14 @@ export class TileBuilder {
         return g.sliceGeoJSON(this.geojson.get(m[1]) ?? [], +m[2], +m[3], +m[4], metrics);
     }
     private fetchFn: typeof fetch;
+    /** The PMTiles archives of this builder, which belongs to one map or one render. */
+    readonly pm = newPMCache();
     constructor(fetchFn: typeof fetch = fetch) { this.fetchFn = withTimeout((...a) => fetchFn(...a)); }
     /** Replaces how this builder makes its requests (see requests.ts). Every request has the timeout of `withTimeout`. */
     setFetch(fetchFn: typeof fetch) { this.fetchFn = withTimeout(fetchFn); }
 
     /** The global state and the feature state of the map of this builder. */
-    private states: MapStates = {g: {}, f: {}};
+    private states: MapStates = {g: {}, f: Object.create(null)};
     setFeatureState(source: string, states: FeatureStates, replace?: boolean) { mergeFeatureState(this.states.f, source, states, replace); }
     /** The slots of each image that is an SVG template, by the name of the image. */
     private templates: Record<string, string[]> = {};
@@ -225,10 +229,13 @@ export class TileBuilder {
         // The code of `within` and `distance` starts to load with the style, and tiles and queries wait for it. A failed
         // load warns once, and the map draws on with false and NaN for the two (#1707).
         this.geo = geo.wanted ? this.loadGeo() : undefined;
-        // The code of fill-extrusion-rounded-corner-distance loads in the same way. Without it, the corners stay sharp.
-        if (!corners.code && layers.some(l => l.type === 'fill-extrusion' && (l.layout?.['fill-extrusion-rounded-corner-distance'] ?? 0) !== 0)) this.corners = part('corners').then(m => { corners.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, '')));
+        // The code of fill-extrusion-rounded-corner-distance and fill-rounded-corner-distance loads in the same way. Without it, the corners stay sharp.
+        if (!corners.code && layers.some(l => (l.type === 'fill-extrusion' ? l.layout?.['fill-extrusion-rounded-corner-distance'] : l.type === 'fill' ? l.paint?.['fill-rounded-corner-distance'] : 0))) this.corners = part('corners').then(m => { corners.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, '')));
+        // And the code of fill-extrusion-roof-shape (#3814). Without it, the roofs stay flat.
+        if (!roofs.code && layers.some(l => l.type === 'fill-extrusion' && l.layout?.['fill-extrusion-roof-shape'] != null && l.layout['fill-extrusion-roof-shape'] !== 'flat')) this.roofs = part('roofs').then(m => { roofs.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, '')));
     }
     private corners?: Promise<void>;
+    private roofs?: Promise<void>;
     private loadGeo() { return part('within').then(m => { geo.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, ''))); }
     /** The load of the code of `within` and `distance`, when the style of this map uses one of them. */
     private geo?: Promise<void>;
@@ -241,7 +248,7 @@ export class TileBuilder {
             layers = layers.filter(L => req.state!.layers.includes(L.id));
             // (The features of the tile whose state changed: none means that the tile would be built as it is.)
             const changed = req.state.changed && new Set(req.state.changed);
-            if (changed && !layers.some(L => Object.hasOwn(data, L.sourceLayer ?? GEOJSON_LAYER) && data[L.sourceLayer ?? GEOJSON_LAYER]?.features.some(f => changed.has(`${L.sourceLayer ?? ''}|${f.id}`)))) return {layers: {}, labels: {}, same: true};
+            if (changed && !layers.some(L => Object.hasOwn(data, L.sourceLayer ?? GEOJSON_LAYER) && data[L.sourceLayer ?? GEOJSON_LAYER]?.features.some(f => changed.has(`${L.sourceLayer ?? ''}|${f.id}`)))) return {layers: {}, labels: Object.create(null), same: true};
         }
         const seed = this.seeds[req.source];
         return buildTile(data, req.z, layers, req.overscaled, this.states.f, this.templates, req.direct, req.maxZoom, seed && req.at ? {name: seed, at: req.at} : undefined);
@@ -249,6 +256,7 @@ export class TileBuilder {
     async loadIR(req: TileRequest): Promise<TileIR> {
         if (this.geo) await this.geo;
         await this.corners;
+        await this.roofs;
         if (req.url.startsWith(GEOJSON_PREFIX)) return this.build(await this.slice(req.url), req);
         if (req.url.startsWith('contour://')) { const {layers, expires} = await this.contour(req.url); return {...this.build(layers, req), expires}; }
         const ac = new AbortController();
@@ -258,11 +266,11 @@ export class TileBuilder {
             let bytes = req.again && this.recent.get(key) || null;
             const st: TileFetchState = {};
             if (!bytes) {
-                const p = fetchTile(req.url, this.fetchFn, ac.signal, st, false, this.mlt.has(req.source) ? 'application/vnd.maplibre-tile' : undefined);
+                const p = fetchTile(req.url, this.fetchFn, ac.signal, st, false, this.mlt.has(req.source) ? 'application/vnd.maplibre-tile' : undefined, this.pm);
                 this.loading.set(key, p);
                 try { bytes = await p; } finally { if (this.loading.get(key) === p) this.loading.delete(key); }
             }
-            if (!bytes) return {layers: {}, labels: {}, expires: st.expires, etag: st.etag, empty: st.missing || req.url.startsWith(PM_PREFIX) || undefined};
+            if (!bytes) return {layers: {}, labels: Object.create(null), expires: st.expires, etag: st.etag, empty: st.missing || req.url.startsWith(PM_PREFIX) || undefined};
             if (bytes.length) {
                 await this.imagesFirst();
                 // (A request that was canceled in the wait is not built.)
@@ -271,10 +279,30 @@ export class TileBuilder {
             if (n === this.forgotten) this.remember(key, bytes);
             // (The decoded tile is kept for the builds and the queries that follow: a pointer over the map changes the
             // feature state again and again, and asks what is under it.)
-            return {...bytes.length ? this.build((req.cut ? await this.cutEntry(key, bytes, req.source, req.cut, req.at!) : this.decoded(key, bytes, req.source, await this.decoderFor(req.source))).layers, req) : {layers: {}, labels: {}}, expires: st.expires, etag: st.etag};
+            return {...bytes.length ? this.build(await this.layersOf(key, bytes, req, ac.signal), req) : {layers: {}, labels: Object.create(null)}, expires: st.expires, etag: st.etag};
         } finally {
             this.aborts.delete(req.id);
         }
+    }
+
+    /**
+     * The decoded layers of a tile to build. Where the style has roof shapes on the source (#3814), each piece of a
+     * building that the edge of the tile cut gets the points of the whole building (`outline`): from the tiles around
+     * (`near`), and for a tile cut from an ancestor, from the ancestor that holds the building whole.
+     */
+    private async layersOf(key: string, bytes: Uint8Array, req: TileRequest, signal: AbortSignal): Promise<TileLayers> {
+        const R = roofs.code, decode = await this.decoderFor(req.source);
+        const names = R ? [...new Set((this.bySource.get(req.source) ?? []).filter(l => l.type === 'fill-extrusion' && (l.p.roofShape.dd || l.p.roofShape.zoom || l.p.roofShape.eval(0) !== 'flat')).map(l => l.sourceLayer ?? ''))] : [];
+        if (!names.length) return (req.cut ? await this.cutEntry(key, bytes, req.source, req.cut, req.at!) : this.decoded(key, bytes, req.source, decode)).layers;
+        const home = this.decoded(key, bytes, req.source, decode), near = req.near;
+        // (The neighbors come from the tiles that this builder keeps, or else from a request, which the cache of the
+        // browser can answer. A neighbor that is missing or fails leaves the flat roof on the pieces that reach into it.)
+        if (near) await R!.gatherNear(home, names, near, signal, async (url, stop, stopped) => {
+            const k = req.source + '|' + url, b = this.recent.get(k) ?? await Promise.race([stopped, this.loading.get(k) ?? fetchTile(url, this.fetchFn, stop, undefined, false, this.mlt.has(req.source) ? 'application/vnd.maplibre-tile' : undefined, this.pm)]);
+            return b?.length ? this.decoded(k, b, req.source, decode).layers : null;
+        });
+        signal.throwIfAborted();
+        return req.cut ? (await part('geojson')).cutLayers(home.layers, req.cut, req.at!, R!.whole, names) : home.layers;
     }
 
     cancel(id: number) { this.aborts.get(id)?.abort(); }
@@ -307,7 +335,7 @@ export class TileBuilder {
      * milliseconds. A build for feature state reads them too. An entry is that of the bytes that the worker has for the tile and of the ids of the source, so a
      * tile that was loaded again, or a source with another `promoteId`, is decoded again.
      */
-    private asked = new Map<string, {bytes: Uint8Array; layers: TileLayers; boxes: TileBoxes}>();
+    private asked = new Map<string, {bytes: Uint8Array; layers: TileLayers; boxes: TileBoxes; /** The gather of the outlines of its buildings (see `layersOf`). */ near?: Promise<void>}>();
     async query(url: string, q: TileQuery): Promise<QueriedFeature[]> {
         // The code of the queries is a part that loads on demand (parts.ts): it loads while the tile is read.
         const code = part('query');
@@ -320,7 +348,7 @@ export class TileBuilder {
         let bytes = this.recent.get(key);
         if (!bytes) {
             // A load that is canceled or fails does not answer the query: the query then fetches the tile itself.
-            const shared = this.loading.get(key), fetched = shared && await shared.catch(() => undefined) || await fetchTile(url, this.fetchFn);
+            const shared = this.loading.get(key), fetched = shared && await shared.catch(() => undefined) || await fetchTile(url, this.fetchFn, undefined, undefined, undefined, undefined, this.pm);
             if (!fetched) return [];
             bytes = fetched;
             if (bytes.length) await this.imagesFirst();
@@ -361,7 +389,7 @@ export class TileBuilder {
         let entry = this.asked.get(key);
         this.asked.delete(key);
         // (An entry is for the bytes that were fetched last, and for the `promoteId` of the sources: `setContours` drops all.)
-        if (entry?.bytes !== bytes) entry = {bytes, layers: decode(bytes, this.ids[source]), boxes: {}};
+        if (entry?.bytes !== bytes) entry = {bytes, layers: decode(bytes, this.ids[source]), boxes: Object.create(null)};
         // (The entry that was asked last is the last of the map; the one asked longest ago goes.)
         this.asked.set(key, entry);
         if (this.asked.size > ASKED_TILES) this.asked.delete(this.asked.keys().next().value!);
@@ -411,9 +439,14 @@ export class LocalBackend implements TileBackend {
     setFeatureState(source: string, states: FeatureStates, replace?: boolean) { this.builder.setFeatureState(source, states, replace); }
     setTemplates(templates: Record<string, string[]>) { this.builder.setTemplates(templates); }
     setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>, mlt?: string[], seeds?: Record<string, string>) { this.builder.setContours(sources, ids, mlt, seeds); }
-    setHead(url: string, bytes: Uint8Array) { heads.set(url, bytes); }
+    setHead(url: string, bytes: Uint8Array) { this.builder.pm.heads.set(url, bytes); }
     need(names: PartName[]) { this.builder.need(names); }
-    async load(req: TileRequest) { return (await finish(await this.builder.loadIR(req), req)).tile; }
+    async load(req: TileRequest) {
+        const tile = (await finish(await this.builder.loadIR(req), req)).tile;
+        // (The build made each label with `Object.create(base)`. Placement reads one object of one shape faster, as for a tile from a worker, #3409.)
+        for (const id in tile.labels) tile.labels[id] = tile.labels[id].map(labelShape);
+        return tile;
+    }
     cancel(id: number) { this.builder.cancel(id); }
     forget(source?: string) { this.builder.forget(source); }
     query(url: string, q: TileQuery) { return this.builder.query(url, q); }
@@ -441,7 +474,7 @@ export class PortBackend implements TileBackend {
             const p = this.pending.get(e.data.id);
             if (!p) return;
             this.pending.delete(e.data.id);
-            if (e.data.error) p.reject(Object.assign(new Error(e.data.error), {final: e.data.final, status: e.data.status, url: e.data.url}));
+            if (e.data.error) p.reject(Object.assign(new Error(e.data.error), {final: e.data.final, retryAfter: e.data.retryAfter, status: e.data.status, url: e.data.url}));
             else if (e.data.tile) p.resolve({layers: e.data.tile.layers, labels: unpackLabels(e.data.tile.labels), icons: e.data.tile.icons, z: e.data.tile.z, expires: e.data.tile.expires, etag: e.data.tile.etag, empty: e.data.tile.empty, fault: e.data.tile.fault, same: e.data.tile.same});
             else p.resolve(e.data.result);
         };
@@ -505,7 +538,7 @@ export function serveTiles(port: Port) {
         else if (m.type === 'featureState') builder.setFeatureState(m.source, m.states, m.replace);
         else if (m.type === 'templates') builder.setTemplates(m.templates);
         else if (m.type === 'contours') builder.setContours(m.sources, m.ids, m.mlt, m.seeds);
-        else if (m.type === 'head') heads.set(m.url, m.bytes);
+        else if (m.type === 'head') builder.pm.heads.set(m.url, m.bytes);
         else if (m.type === 'cancel') builder.cancel(m.id);
         else if (m.type === 'forget') builder.forget(m.source);
         else if (m.type === 'close') { port.onmessage = null; (port as any).close?.(); }
@@ -513,13 +546,13 @@ export function serveTiles(port: Port) {
             builder.query(m.url, m.q).then(result => port.postMessage({id: m.id, result}), err => port.postMessage({id: m.id, error: String(err.message)}));
         } else if (m.type === 'dem' || m.type === 'image') {
             (m.type === 'dem' ? builder.loadElevation(m.req) : builder.loadImage(m.req)).then(result => port.postMessage({id: m.req.id, result}, !result ? [] : 'grid' in result ? [result.pixels.buffer, result.grid.buffer] : result.image ? [result.image] : []),
-                err => port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, status: (err as {status?: number}).status, url: (err as {url?: string}).url}));
+                err => port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, retryAfter: (err as {retryAfter?: number}).retryAfter, status: (err as {status?: number}).status, url: (err as {url?: string}).url}));
         } else if (m.type === 'load') {
             try {
                 const {tile, transfer} = await finish(await builder.loadIR(m.req), m.req);
                 port.postMessage({id: m.req.id, tile: {layers: tile.layers, labels: packLabels(tile.labels), icons: tile.icons, z: tile.z, expires: tile.expires, etag: tile.etag, empty: tile.empty, fault: tile.fault, same: tile.same}}, transfer);
             } catch (err) {
-                port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, status: (err as {status?: number}).status, url: (err as {url?: string}).url});
+                port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, retryAfter: (err as {retryAfter?: number}).retryAfter, status: (err as {status?: number}).status, url: (err as {url?: string}).url});
             }
         }
     };

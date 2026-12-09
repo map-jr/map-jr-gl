@@ -12,7 +12,7 @@ export type {FeatureOptions, FeaturePlace, SourceOptions};
 import {createStore, type Readable} from './store.ts';
 import {Marker, Popup, part, type PopupOffset} from './overlays.ts';
 export {defaultPin} from './overlays.ts';
-import {dataTypeError, extended, isStylePair, styleFor, withData, type Anchor} from '../style/markers.ts';
+import {autoDark, dataTypeError, extended, isStylePair, styleFor, withData, type Anchor} from '../style/markers.ts';
 import type {QueriedFeature} from '../tiles/query.ts';
 import {cls, LAST_CSS, type Control, type ControlPosition} from '../controls/controls.ts';
 import {GLASS_CSS} from '../controls/glass-css.ts';
@@ -377,6 +377,14 @@ export interface MapDescription extends MapSetup {
      * @default 'light'
      */
     colorScheme?: ColorScheme | null;
+    /**
+     * A CSS selector that matches the container of the map, or an ancestor of it, while the page is dark, for example
+     * `'.dark'` for `<html class="dark">`. With `colorScheme: 'auto'`, the map is dark while the selector matches and light
+     * otherwise, in place of `prefers-color-scheme`, and it follows a change of an attribute (such as `class`) of the
+     * container and its ancestors. It has no effect with `'light'` or `'dark'`. The first view of the server reads it too.
+     * A selector of more than 200 characters matches nothing.
+     */
+    darkModeSelector?: string | null;
     /**
      * Called with the new value when the control `colorScheme()` changes `colorScheme`. The map has applied the value
      * already; an application that keeps the description in its state stores it.
@@ -996,8 +1004,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const typeError = (id: string, type: string) => setTimeout(() => { if (alive) map.fire('error', {error: dataTypeError(id, type)}); });
     // `style: {light, dark}`: the scheme of the style that the map has (`colorScheme` resolved), and the last description.
     let styledDark = false, latest = spec;
-    const darkOf = (to: MapDescription['colorScheme']) => to === 'dark' || to === 'auto' && !!globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches;
-    const restyle = (next: Given) => { styled = false; styledDark = darkOf(next.colorScheme); map.setStyle(styleFor(next.style, styledDark) as MapOptions['style'], {transformStyle: (_, style) => {
+    const darkOf = (d: Given) => d.colorScheme === 'dark' || d.colorScheme === 'auto' && autoDark(box, d.darkModeSelector);
+    const restyle = (next: Given) => { styled = false; styledDark = darkOf(next); map.setStyle(styleFor(next.style, styledDark) as MapOptions['style'], {transformStyle: (_, style) => {
         styled = true;
         baseSources = style.sources ?? {};
         styleTerrain = style.terrain ?? null;
@@ -1034,22 +1042,38 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const viewOf = (): View => { const c = map.getCenter(), b = map.getBounds().toArray() as View['bounds']; return {center: [c.lng, c.lat], zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch(), roll: map.getRoll(), bounds: b}; };
     const state = createStore<MapState>({loaded: false, idle: false, moving: false, view: viewOf(), hover: [], pointer: null, renderer: undefined, colorScheme: 'light'});
     const controls = new globalThis.Map<string, ReturnType<ControlSpec['create']>>(), placed = new globalThis.Map<string, ControlSpec['position']>();
-    // `colorScheme`: the class `map-jr-dark` on the container. With `'auto'`, a listener of the media query, which `destroy()` removes.
-    let wanted: MapDescription['colorScheme'], dark: MediaQueryList | undefined;
+    // `colorScheme`: the class `map-jr-dark` on the container. With `'auto'`, a listener of the media query, and with
+    // `darkModeSelector` an observer of the attributes of the container and its ancestors (#3232), which `destroy()` removes.
+    let dark: MediaQueryList | undefined, watcher: MutationObserver | undefined;
     // The resolved scheme is also the global state property `color-scheme` (#492), unless `globalState` gives that name.
     let forced = false, schemeSent: string | undefined;
     const paint = () => {
-        const on = wanted === 'dark' || wanted === 'auto' && !!dark?.matches;
-        map.getContainer().classList.toggle('map-jr-dark', on);
+        const on = darkOf(latest);
+        box.classList.toggle('map-jr-dark', on);
         state.set({colorScheme: on ? 'dark' : 'light'});
         if (!forced && schemeSent !== (schemeSent = on ? 'dark' : 'light')) map.setGlobalStateProperty('color-scheme', schemeSent);
         if (isStylePair(latest.style) && on !== styledDark && alive) { state.set({idle: false}); sent.clear(); restyle(latest); }
     };
-    const scheme = (to: MapDescription['colorScheme']) => {
-        wanted = to;
+    const watchPage = () => {
+        watcher ??= new MutationObserver(records => { if (records.some(r => r.type === 'childList')) watchPage(); paint(); });
+        watcher.disconnect();
+        for (let e: Element | null = box; e; e = e.parentElement) watcher.observe(e, {attributes: true, childList: e !== box});
+        // (The chain of parents stops at a shadow root or a fragment, whose children are watched too.)
+        const root = box.getRootNode();
+        if (root.nodeType === 11) watcher.observe(root, {childList: true});
+        if (!box.isConnected) watcher.observe(box.ownerDocument, {childList: true, subtree: true});
+    };
+    const scheme = (d: Given) => {
         dark ??= globalThis.matchMedia?.('(prefers-color-scheme: dark)');
         dark?.removeEventListener('change', paint);
-        if (to === 'auto') dark?.addEventListener('change', paint);
+        watcher?.disconnect();
+        if (d.colorScheme === 'auto') {
+            dark?.addEventListener('change', paint);
+            // (A class or an attribute of the page changes the scheme: the observer sees the attributes of the container and of its
+            // ancestors, and the children of the ancestors, so that a move of the container to another parent observes the new
+            // ancestors, and those of a shadow root. A container out of the page waits for its return through the document.)
+            if (d.darkModeSelector != null) watchPage();
+        }
         paint();
     };
     // The images of `images` that the map has, by name. The value says what the image was made from: the text of an
@@ -1065,9 +1089,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // `hoverState`: the feature that has the state `hover` from the map.
     let lit: {source: string; sourceLayer?: string; id: number | string} | undefined;
 
-    map.on('load', () => state.set({loaded: true, renderer: map.renderer as MapState['renderer']}));
+    map.on('load', () => state.set({loaded: true, renderer: map.renderer}));
     // (The map can move from the worker to the main thread after `load`: the new engine reports `idle`; #1840.)
-    map.on('idle', () => state.set({idle: true, ...(state.get().loaded && {renderer: map.renderer as MapState['renderer']})}));
+    map.on('idle', () => state.set({idle: true, ...(state.get().loaded && {renderer: map.renderer})}));
     map.on('error', e => {
         const error = e.error instanceof Error ? e.error : new Error(String(e.error));
         // (This listener takes the place of the report of the map itself: an error must not be lost in silence.)
@@ -1161,12 +1185,12 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         // (A new order, a new layer before one that stays, or another `before`: the layers of `layers` are added again
         // in their order, with the rule of `extended()`, as the style would have them (#859).)
         const moved = ids(is, was) !== ids(was, is) || is.some((l, i) => !kept.includes(l) && i < is.indexOf(kept[kept.length - 1])) || kept.some(l => differ(l.before, was.find(x => x.id === l.id)!.before));
-        for (const id in ns) if (id in os ? differ(ns[id], os[id]) : map.getSource(id)) return false;
+        for (const id in ns) if (Object.hasOwn(os, id) ? differ(ns[id], os[id]) : map.getSource(id)) return false;
         for (const id in {...ns, ...os}) if (Object.hasOwn(baseSources, id)) return false;
         for (const l of kept) { const w = was.find(x => x.id === l.id)!; if (Object.keys({...l, ...w}).some(k => !keys.includes(k) && differ((l as Record<string, unknown>)[k], (w as Record<string, unknown>)[k]))) return false; }
         for (const w of was) if (!kept.some(l => l.id === w.id)) map.removeLayer(w.id);
-        for (const id in os) if (!(id in ns)) { sent.delete(id); map.removeSource(id); }
-        for (const id in ns) if (!(id in os)) { sent.delete(id); map.addSource(id, ns[id].type === 'geojson' && (ns[id] as {data?: unknown}).data == null && wantedData && id in wantedData ? {...ns[id], data: {type: 'FeatureCollection', features: []}} : ns[id]); }
+        for (const id in os) if (!Object.hasOwn(ns, id)) { sent.delete(id); map.removeSource(id); }
+        for (const id in ns) if (!Object.hasOwn(os, id)) { sent.delete(id); map.addSource(id, ns[id].type === 'geojson' && (ns[id] as {data?: unknown}).data == null && wantedData && Object.hasOwn(wantedData, id) ? {...ns[id], data: {type: 'FeatureCollection', features: []}} : ns[id]); }
         if (moved) for (const l of kept) map.removeLayer(l.id);
         else for (const l of kept) {
             const w = was.find(x => x.id === l.id)!;
@@ -1263,7 +1287,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (styled && before) for (const id in next.data) {
             const s = map.getSource(id) as {type?: string} | undefined;
             if (!s) { madeData.add(id); map.addSource(id, {type: 'geojson', data: {type: 'FeatureCollection', features: []}}); }
-            else if (!(id in (before.data ?? {})) && s.type !== 'geojson') typeError(id, s.type!);
+            else if (!Object.hasOwn(before.data ?? {}, id) && s.type !== 'geojson') typeError(id, s.type!);
         }
         // (After a new style the data waits for the `styledata` event: the engine must have the new style first.)
         const restyled = !!before && (map.styleFailed && !styled || differ(next.style, before.style) && !(styled && editStyle(next.style, before.style, differ)) || (['sources', 'layers', 'terrain'] as const).some(k => differ(next[k], before[k])) && !(styled && edit(parts(next), parts(before), differ)) || differ(next.sprite, before.sprite) && !styled);
@@ -1313,11 +1337,13 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         const relabel = differ(next.locale, before?.locale);
         if (relabel && before) { map.fire('_locale'); nameCanvas(next.locale); }
         if (next.controls !== before?.controls || relabel) {
+            // (An item with no string "key" is not from a function such as navigation(): the map leaves it out, as the first view of the server does; E3241.)
+            const items = (next.controls ?? []).filter(c => typeof c?.key === 'string' || (console.warn('[map-jr-gl] E3280 controls: an item has no "key", so the map leaves it out. Build each item with a function such as navigation() or custom().'), false));
             // (A control whose `position` changed is added again in its new corner; #1237. Of two items with one key, the
             // first wins, as below: the list is reversed so that the first sets the position; #1662.)
-            const wanted = new globalThis.Map(relabel ? [] : (next.controls ?? []).map(c => [c.key, c.position] as const).reverse());
+            const wanted = new globalThis.Map(relabel ? [] : items.map(c => [c.key, c.position] as const).reverse());
             for (const [key, c] of controls) if (!wanted.has(key) || wanted.get(key) !== placed.get(key)) { map.removeControl(c as any); controls.delete(key); placed.delete(key); }
-            for (const c of next.controls ?? []) if (controls.has(c.key)) (controls.get(c.key) as any).update?.(c.options); else { const made = c.create(() => host); controls.set(c.key, made); placed.set(c.key, c.position); map.addControl(made, c.position); }
+            for (const c of items) if (controls.has(c.key)) (controls.get(c.key) as any).update?.(c.options); else { const made = c.create(() => host); controls.set(c.key, made); placed.set(c.key, c.position); map.addControl(made, c.position); }
         }
         transformLast = next.transformRequest;
         if (before && !next.transformRequest !== !before.transformRequest) map.setTransformRequest(next.transformRequest ? transform : null);
@@ -1326,7 +1352,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (next.images !== before?.images) putImages();
         if (before && gestureKey(next.interactive) !== gestureKey(before.interactive)) interact(next.interactive);
         if (!next.cooperativeGestures !== !before?.cooperativeGestures) cooperate(!!next.cooperativeGestures);
-        if (next.colorScheme !== before?.colorScheme || !before) scheme(next.colorScheme);
+        if (next.colorScheme !== before?.colorScheme || next.darkModeSelector !== before?.darkModeSelector || !before) scheme(next);
         if (differ(next.interactiveLayers, before?.interactiveLayers) || !next.hoverState !== !before?.hoverState) hover();
         check(2, next, before);
         now = next;
@@ -1413,22 +1439,22 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         patch(part) {
             const next: any = {...now, ...part};
             for (const k in part) if ((part as any)[k] === undefined) delete next[k];
-            // (`data` is merged by key, and a key that is `null` is removed, #1160.)
+            // (`data` is merged by key, and a key that is `null` is removed, #1160. A spread keeps a key such as "__proto__", #3577.)
             if (part.data && typeof part.data === 'object') {
-                next.data = {...now.data};
-                for (const id in part.data) if (part.data[id] == null) delete next.data[id]; else next.data[id] = part.data[id];
+                next.data = {...now.data, ...part.data};
+                for (const id in part.data) if (part.data[id] == null) delete next.data[id];
             }
             // (`images` is merged by key in the same way, #1196.)
             if (part.images && typeof part.images === 'object') {
-                next.images = {...now.images};
-                for (const id in part.images) if (part.images[id] == null) delete next.images[id]; else next.images[id] = part.images[id];
+                next.images = {...now.images, ...part.images};
+                for (const id in part.images) if (part.images[id] == null) delete next.images[id];
             }
             complete(next, 'patch', 'Do not set "style" to undefined.');
             if (alive) apply(next, now);
         },
         get description() { return now; },
         getResolvedDescription: () => ({...now, style: map.getStyle() as StyleSpecification ?? now.style, globalState: copy(map.getGlobalState())}),
-        destroy() { if (!alive) return; alive = false; cooperate(false); box.removeEventListener('keydown', input, true); box.removeEventListener('pointerdown', input, true); dark?.removeEventListener('change', paint); map.remove(); box.classList.remove('map-jr-glass', 'map-jr-dark'); for (const drop of waiting) drop(); waiting.clear(); },
+        destroy() { if (!alive) return; alive = false; cooperate(false); box.removeEventListener('keydown', input, true); box.removeEventListener('pointerdown', input, true); dark?.removeEventListener('change', paint); watcher?.disconnect(); map.remove(); box.classList.remove('map-jr-glass', 'map-jr-dark'); for (const drop of waiting) drop(); waiting.clear(); },
         state,
         queryFeatures,
         setFeatureState(target, value) { if (alive) map.setFeatureState(target, value); },

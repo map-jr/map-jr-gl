@@ -1,0 +1,38 @@
+// Unit tests for the atmosphere of the globe in the server renderer (#3364): the map adds the light of the atmosphere
+// to the colors under it, and its light ends at an edge across the globe.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {renderToSVG} from '../../src/server.ts';
+
+const fetch = async () => new Response(null, {status: 404});
+/** The SVG of a globe with a `sky`, as the fixtures projection/globe/atmosphere/… of MapLibre GL JS have it. */
+async function globe(zoom: number, blend: unknown, light: Record<string, unknown>) {
+    const style = {version: 8, projection: {type: 'globe'}, sky: {'atmosphere-blend': blend}, light, sources: {},
+        layers: [{id: 'background', type: 'background', paint: {'background-color': 'white'}}]};
+    return (await renderToSVG({style, fetch, width: 512, height: 512, center: [0, 0], zoom} as any)).svg as string;
+}
+/** The opacity of each stop of the gradient `id`, by its offset. */
+function stops(svg: string, id: string): Map<number, number> {
+    const body = new RegExp(`<radialGradient id="[^"]*?${id}">(.*?)</radialGradient>`).exec(svg)?.[1];
+    assert.ok(body, `the SVG has the gradient ${id}`);
+    return new Map([...body.matchAll(/offset="([\d.]+)"[^>]*?(?:stop-opacity="([\d.]+)")?\/>/g)].map(m => [+m[1], m[2] ? +m[2] : 1]));
+}
+
+test('the light of the atmosphere is added to the map, above its alpha, as the map adds it', async () => {
+    // (projection/globe/atmosphere/atmosphere-blend/interpolate-to-1: the map adds about 0.55 of light at the middle of
+    // the globe and darkens the map by 0.11; one gradient drawn over the map could not add more light than its opacity.)
+    const svg = await globe(4, ['interpolate', ['linear'], ['zoom'], 0, 1, 4, 1, 6, 0], {anchor: 'map', position: [1.5, 0, 180]});
+    assert.match(svg, /fill="url\(#[^"]*atmosphere-l\)"[^>]*style="mix-blend-mode:plus-lighter"/);
+    const dark = stops(svg, 'atmosphere').get(0)!, light = stops(svg, 'atmosphere-l').get(0)!;
+    assert.ok(Math.abs(dark - 0.112) < 0.01, `the darkening at the middle is ${dark}`);
+    assert.ok(light > 0.5, `the light at the middle is ${light}`);
+});
+
+test('the atmosphere has no light on the side of the globe away from the sun, as in the map', async () => {
+    // (projection/globe/atmosphere/ligth-position-viewport: the sun is to the right, and the map has no atmosphere on the left half.)
+    const svg = await globe(1, 1, {anchor: 'viewport', position: [1.5, 90, 90]});
+    assert.equal(svg.match(/<clipPath id="[^"]*atmosphere(-b)?-c">/g)?.length, 2);
+    const sun = stops(svg, 'atmosphere-l').get(0.6)!, night = stops(svg, 'atmosphere-b-l').get(0.6)!;
+    assert.ok(sun > 0.3, `the light on the side of the sun is ${sun}`);
+    assert.ok(night < 0.01, `the light on the side away from the sun is ${night}`);
+});

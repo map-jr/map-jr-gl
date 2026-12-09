@@ -78,27 +78,56 @@ test('renderToSVG cuts a line of a tilted view at the near plane, and draws the 
     // The ground ends at the horizon, which is the camera distance times cot(pitch) above the center of the screen.
     const cot = 1 / Math.tan(view.pitch * Math.PI / 180), bottom = tr.height / 2 + 9 * tr.cameraDistance * cot + 1, horizon = tr.height / 2 - tr.cameraDistance * cot;
     for (const [x, y] of all.flat()) assert.ok(Math.abs(x) < 20 * view.height && y > horizon && y < bottom, `a point of the line at ${x}, ${y}`);
-    assert.ok(all.flat().some(([, y]) => y > bottom - 2), 'the line reaches the near plane');
+    // (The line is drawn in pieces by its width (#2570), and a piece that is wholly below the image is left out, so the line
+    // reaches past the bottom of the image and not to the near plane.)
+    assert.ok(all.flat().some(([, y]) => y > view.height), 'the line reaches past the bottom of the image');
     // The point of the line at the latitude of the center of the view is on the drawn line.
     const [cx, cy] = tr.project(0.001, 0);
     assert.ok(all.some(line => line.some((p, i) => i && distance(line[i - 1], p, [cx, cy]) < 1)), `the line goes through ${cx}, ${cy}`);
 });
 
-test('renderToSVG draws a raster tile of a tilted view in cells that meet where the map draws the corners of the tile (#395)', async () => {
+// A triangle of a raster tile of a tilted view: its map of the unit square, `t0` or `t1`, the image, and the map of the image to the unit square.
+const triangles = (svg: string) => [...svg.matchAll(/<g transform="matrix\(([^)]*)\)" clip-path="url\(#t([01])\)"><use href="#(r\d+)" transform="matrix\(([^)]*)\)"\/><\/g>/g)];
+
+test('renderToSVG draws a raster tile of a tilted view in triangles that meet where the map draws the corners of the tile (#395)', async () => {
     const raster = {version: 8, sources: {r: {type: 'raster', tiles: ['https://example.com/{z}/{x}/{y}.png'], tileSize: 512}}, layers: [{id: 'r', type: 'raster', source: 'r'}]};
     const at = {center: [10, 5] as [number, number], zoom: 2.5, bearing: 20, pitch: 50, width: 400, height: 300};
     const {svg} = await renderToSVG({style: raster, ...at, fetch});
-    // Each tile is one image in <defs>, which its cells use.
+    // Each tile is one image in <defs>, which its triangles use.
     const images = [...svg.matchAll(/<image id="(r\d+)" href="https:\/\/example\.com\/\d+\/\d+\/\d+\.png"/g)].map(m => m[1]);
-    const cells = [...svg.matchAll(/<g transform="matrix\(([^)]*)\)"><svg viewBox="([^"]*)"[^>]*><use href="#(r\d+)"\/><\/svg><\/g>/g)];
-    assert.ok(images.length >= 4 && cells.length > images.length * 8, `${images.length} images, ${cells.length} cells`);
-    assert.ok(cells.every(m => images.includes(m[3])));
-    // The corner of the tiles at 0, 0 is the corner of a cell.
+    const pieces = triangles(svg);
+    assert.ok(images.length >= 4 && pieces.length >= images.length * 2, `${images.length} images, ${pieces.length} triangles`);
+    assert.ok(pieces.every(m => images.includes(m[3])));
+    // The corner of the tiles at 0, 0 is the corner of a triangle (the first triangle of a cell starts at its corner).
     const view = new Transform();
     view.width = at.width; view.height = at.height; view.set(at.center, at.zoom, at.bearing, at.pitch);
     const [px, py] = view.project(0, 0);
-    const starts = cells.map(m => { const [a, b, c, d, e, f] = m[1].split(' ').map(Number), [x, y] = m[2].split(' ').map(Number); return [a * x + c * y + e, b * x + d * y + f]; });
-    assert.ok(starts.some(([x, y]) => Math.hypot(x - px, y - py) < 0.5), `a cell starts at ${px}, ${py}`);
+    const starts = pieces.filter(m => m[2] === '0').map(m => m[1].split(' ').map(Number).slice(4));
+    assert.ok(starts.some(([x, y]) => Math.hypot(x - px, y - py) < 0.5), `a triangle starts at ${px}, ${py}`);
+});
+
+test('renderToSVG draws a raster tile of a tilted view in as few triangles as keep the image within 4 px of its place (#3347)', async () => {
+    const raster = {version: 8, sources: {r: {type: 'raster', tiles: ['https://example.com/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r'}]};
+    const at = {center: [10, 50] as [number, number], zoom: 5, pitch: 50, width: 1280, height: 800};
+    const {svg} = await renderToSVG({style: raster, ...at, fetch});
+    const tiles = new Map([...svg.matchAll(/<image id="(r\d+)" href="https:\/\/example\.com\/(\d+)\/(\d+)\/(\d+)\.png"/g)].map(m => [m[1], {z: +m[2], x: +m[3], y: +m[4], w: 0, key: ''}]));
+    const pieces = triangles(svg);
+    // A rasterizer decodes the tile image once for each triangle: 4 by 4 cells of two triangles each were 32 for each tile.
+    assert.ok(tiles.size >= 30 && pieces.length >= tiles.size && pieces.length < tiles.size * 8, `${tiles.size} tiles, ${pieces.length} triangles`);
+    // Each point of a triangle is drawn within 4 px (and a little for the points between those that the render checks) of where the map projects it.
+    const view = new Transform();
+    view.width = at.width; view.height = at.height; view.set(at.center, at.zoom, 0, at.pitch);
+    let worst = 0;
+    for (const [, t, k, id, inner] of pieces) {
+        const [a, b, c, d, e, f] = t.split(' ').map(Number), [sx, , , sy, ox, oy] = inner.split(' ').map(Number);
+        for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8 - i; j++) {
+            const [s, r] = k === '0' ? [i / 8, j / 8] : [1 - i / 8, 1 - j / 8];
+            // The unit square of the cell back to tile units (a unit of the image in <defs> is 2 tile units).
+            const [x, y] = view.projectTile(tiles.get(id)!, (s - ox) / sx * 2, (r - oy) / sy * 2);
+            worst = Math.max(worst, Math.hypot(a * s + c * r + e - x, b * s + d * r + f - y));
+        }
+    }
+    assert.ok(worst < 5, `a point is ${worst.toFixed(2)} px from its place`);
 });
 
 test('renderToSVG draws each glyph of text along a line of a tilted view in its frame on the ground (#395)', async () => {
@@ -146,4 +175,15 @@ test('the render takes maxPitch of the description: a pitch above 60 is drawn up
     assert.ok(same(await first(75, 80), expected(75)), 'a pitch of 75 with maxPitch 80 is drawn at 75');
     assert.ok(same(await first(75, 70), expected(70)), 'a pitch of 75 with maxPitch 70 is drawn at 70');
     assert.ok(same(await first(75), expected(60)), 'without maxPitch the pitch stops at 60');
+});
+
+test('renderToSVG draws a translucent line of several pieces as one group with its opacity, so the pieces are not darker where they meet (#2570)', async () => {
+    const color = ['case', ['==', ['get', 'i'], 0], '#ff0000', '#0000ff'];
+    const lines = {version: 8, sources: {l: {type: 'geojson', data: {type: 'FeatureCollection', features: [0, 1].map(i => ({type: 'Feature', properties: {i}, geometry: {type: 'LineString', coordinates: [[0.001 * i, 2], [0.001 * i, -2]]}}))}}},
+        layers: [{id: 'l', type: 'line', source: 'l', paint: {'line-color': color, 'line-width': 12, 'line-opacity': 0.5}, layout: {'line-cap': 'round'}}]};
+    const {svg} = await renderToSVG({style: lines, ...view, fetch});
+    // (Two colors are two looks, so the opacity is not on the layer: each line is a group of its pieces with the opacity.)
+    const groups = [...svg.matchAll(/<g opacity="0\.5">((?:<path [^>]*\/>)+)<\/g>/g)].map(m => m[1]);
+    assert.ok(groups.some(g => g.split('<path').length - 1 >= 2), `a group of two or more pieces: ${svg.slice(svg.indexOf('data-layer'), svg.indexOf('data-layer') + 600)}`);
+    for (const g of groups) assert.doesNotMatch(g, /stroke-opacity/);
 });

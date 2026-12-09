@@ -3,14 +3,21 @@
 import http from 'node:http';
 import path from 'node:path';
 import {readFileSync} from 'node:fs';
+import {PNG} from 'pngjs';
 import {launch} from './launch.mjs';
+import {watchdog} from './watchdog.mjs';
 import makeStyle from '../demo/style.mjs';
-import {renderElement, renderFirstView} from '../dist/server.js';
+import {renderElement, renderFirstView, renderToSVG} from '../dist/server.js';
 import {navigation, scale, fullscreen, geolocate, globe, terrain, colorScheme} from '../dist/controls.js';
 
 const root = path.resolve(import.meta.dirname, '..');
 let failed = 0;
-const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${detail}`); if (!ok) failed++; };
+let finished = () => {};
+const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${detail}`); if (!ok) failed++; finished(name); };
+// The pixels of a screenshot, decoded here and not in the page: in Firefox a `page.evaluate` that awaits never settles in a
+// page whose scripts are off (javaScriptEnabled: false), and the suite waited for it for hours (#3230). `at(x, y)` is [r, g, b, a].
+const pixels = shot => { const {width, height, data} = PNG.sync.read(shot); return {width, height, data, at: (x, y) => [...data.subarray((y * width + x) * 4, (y * width + x) * 4 + 4)]}; };
+const hex = ([r, g, b]) => [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
 
 // The fetch is tried three times, 2 s apart: the server sometimes resets a connection, and one reset must not fail CI.
 async function fetchJSON(url, tries = 3) {
@@ -81,7 +88,21 @@ const pages = {
 };
 
 const types = {'.js': 'text/javascript', '.json': 'application/json', '.map': 'application/json'};
-let ssrPage = '', controlsPage = '';
+let ssrPage = '', controlsPage = '', darkPage = '', textPage = '';
+// Labels in the glyph file of a fixture, which the server measures and the map draws with (#3688): one in letter spacing and one in capitals.
+const textNames = [['Philadelphia'], ['Rittenhouse Square'], ['Schuylkill Expressway', {'text-letter-spacing': 0.1, 'text-max-width': 30}], ['washington', {'text-transform': 'uppercase'}], ['Zürich'], ['Reykjavík']];
+const textStyle = origin => ({version: 8, glyphs: origin + '/fonts/{fontstack}/{range}.pbf', sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f4f1ea'}},
+    ...textNames.map(([name, layout], i) => ({id: 'name' + i, type: 'symbol', source: 'names', layout: {'text-field': ['get', 'name'], 'text-font': ['Open Sans Semibold'], 'text-size': 20, 'text-padding': 0, 'text-allow-overlap': true, ...layout}, filter: ['==', ['get', 'name'], name]}))]});
+// The same labels without glyph files, in the fonts of the system at 11 and 16 px (#3691): San Francisco, `system-ui` on macOS,
+// is wider at a small size than at the 24 px at which the map draws its glyphs. Each label keeps its `text-max-width`, so that
+// "Schuylkill Expressway" stays one line in both: the server breaks lines by its table of widths and the map by the font that the
+// browser has, and with DejaVu Sans on the Linux runner of CI the map broke it at the default of 10 ems (110 px at 11 px) and the
+// first view did not, so the check compared one line with two. The server cannot know the font of the visitor: see #3834.
+const systemStyle = () => ({version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f4f1ea'}},
+    ...textNames.map(([name, layout], i) => ({id: 'name' + i, type: 'symbol', source: 'names', layout: {'text-field': ['get', 'name'], 'text-font': ['system-ui Regular', 'Segoe UI Regular', 'Roboto Regular', 'sans-serif'], 'text-size': i % 2 ? 16 : 11, 'text-padding': 0, 'text-allow-overlap': true, ...layout?.['text-max-width'] && {'text-max-width': layout['text-max-width']}}, filter: ['==', ['get', 'name'], name]}))]});
+const textData = {type: 'FeatureCollection', features: textNames.map(([name], i) => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [-60 + (i % 2) * 120, 45 - Math.floor(i / 2) * 45]}}))};
+// A style whose background reads the global state `color-scheme`, for the take-over of a page that is dark by a class (#3232).
+const schemeStyle = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': ['case', ['==', ['global-state', 'color-scheme'], 'dark'], '#101010', '#f0f0f0']}}]};
 // A map whose first view the server and the browser draw the same (one colour), so a screenshot compares the controls (#1396).
 const blank = {version: 8, sources: {credited: {type: 'geojson', data: {type: 'FeatureCollection', features: []}, attribution: '<a href="https://example.com/credits">Test credits</a> &amp; more'}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#dde8d4'}}, {id: 'edge', type: 'line', source: 'credited'}]};
 const controlList = () => [navigation(), scale(), fullscreen(), geolocate(), globe(), terrain({source: 'dem'}), colorScheme()];
@@ -100,7 +121,7 @@ const server = http.createServer((req, res) => {
   const watch = () => {
     const missing = [], at = [];
     for (const [name, selector] of Object.entries(names)) {
-      const v = [...a.querySelectorAll(selector)].filter(b => getComputedStyle(b).visibility === 'visible');
+      const v = [...a.querySelectorAll(selector)].filter(b => getComputedStyle(b).visibility === 'visible' && b.getClientRects().length);
       if (v.length !== 1) missing.push(name + ':' + v.length); else { const r = v[0].getBoundingClientRect(); at.push([name, r.x, r.y, r.width, r.height].join()); }
     }
     // The stage: the server picture and the canvas never show together (the canvas is hidden until the picture goes), and no frame has neither.
@@ -112,6 +133,47 @@ const server = http.createServer((req, res) => {
   window.idle = false;
   a.addEventListener('map-idle', () => { window.idle = true; });
   a.controls = [${controlNames}];
+  await import('/dist/element.js');
+  window.ready = true;
+</script>`, 'text/html');
+        if (url.pathname === '/scheme.json') return send(JSON.stringify(schemeStyle), 'application/json');
+        if (url.pathname === '/text.json') return send(JSON.stringify(textStyle(`http://${req.headers.host}`)), 'application/json');
+        if (url.pathname === '/system-text.json') return send(JSON.stringify(systemStyle()), 'application/json');
+        if (url.pathname.startsWith('/fonts/')) { if (!url.pathname.endsWith('/0-255.pbf')) throw 404; return send(readFileSync(path.join(root, 'test/fixtures/glyphs/open-sans-semibold-0-255.pbf')), 'application/x-protobuf'); }
+        // (The width of each line of the first view on the page, then that of the box of its label in the map, from the edges where a query finds it.
+        // The text of a label is drawn at 24 px and scaled by its transform, so the width is that in its own units times the scale; #3691.)
+        if (url.pathname === '/ssrtext') return send(`<!doctype html><meta charset="utf-8"><body style="margin:0">${textPage}<script type="module">
+  const a = document.querySelector('map-jr');
+  window.lines = [...a.querySelectorAll('[data-map-jr-ssr] text')].map(t => {
+    const n = t.getNumberOfChars(), box = t.getBoundingClientRect(), m = t.getCTM();
+    return {text: t.textContent, textLength: t.getAttribute('textLength'), x: box.x + box.width / 2, y: box.y + box.height / 2, first: Math.abs(t.getEndPositionOfChar(n - 1).x - t.getStartPositionOfChar(0).x) * Math.hypot(m.a, m.b), box: [box.x, box.y, box.width, box.height]};
+  });
+  a.data = {names: ${JSON.stringify(textData)}};
+  a.addEventListener('map-idle', async () => {
+    const at = async (x, y, name) => (await a.map.queryFeatures({x, y}, {radius: 0})).some(f => f.properties.name === name);
+    const edge = async (inside, outside, y, name) => { for (let i = 0; i < 16; i++) { const m = (inside + outside) / 2; if (await at(m, y, name)) inside = m; else outside = m; } return inside; };
+    for (const l of window.lines) {
+      const name = l.text === 'WASHINGTON' ? 'washington' : l.text;
+      l.map = await at(l.x, l.y, name) ? await edge(l.x, 900, l.y, name) - await edge(l.x, 0, l.y, name) : null;
+    }
+    window.measured = true;
+  }, {once: true});
+  await import('/dist/element.js');
+  window.ready = true;
+</script>`, 'text/html');
+        // (A page that is dark by the class of its root, whatever the scheme of the browser is. Each frame of the map records the color of the center of the canvas, read in the event of the frame: the frames while the first view is shown too, because the map removes it after its first frame and an idle map draws no more.)
+        if (url.pathname === '/ssrdark') return send(`<!doctype html><html class="dark"><meta charset="utf-8"><body style="margin:0">${darkPage}<script type="module">
+  const a = document.querySelector('map-jr');
+  window.frames = [];
+  const c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}), g = c.getContext('2d', {willReadFrequently: true});
+  a.addEventListener('map-render', () => {
+    const canvas = a.querySelector(':scope > canvas');
+    if (!canvas) return;
+    g.clearRect(0, 0, 1, 1);
+    g.drawImage(canvas, canvas.width / 2, canvas.height / 2, 1, 1, 0, 0, 1, 1);
+    const p = g.getImageData(0, 0, 1, 1).data;
+    window.frames.push(p[3] ? [...p.slice(0, 3)].map(v => v.toString(16).padStart(2, '0')).join('') : 'empty');
+  });
   await import('/dist/element.js');
   window.ready = true;
 </script>`, 'text/html');
@@ -128,6 +190,7 @@ const server = http.createServer((req, res) => {
     } catch { res.writeHead(404); res.end(); }
 }).listen(0);
 const origin = `http://localhost:${server.address().port}`, browser = await launch();
+finished = watchdog(browser, message => { console.log(`FAIL  ${message}`); failed++; });
 const open = async (p, options = {}) => {
     const page = await browser.newPage({viewport: {width: 900, height: 700}, ...options});
     page.errors = []; page.warnings = [];
@@ -264,6 +327,53 @@ try {
     check('browser: with initialView.bounds, the dot is at the same place in the first view and in the map', !!drawn && Math.hypot(drawn[0] - live[0], drawn[1] - live[1]) <= 2 && !page.errors.length, JSON.stringify({drawn, live, errors: page.errors}));
     await page.close();
 
+    // In the first view, a label from glyph files is as wide as the map draws it (`textLength`), whatever font of the system the
+    // browser draws it with (#3688). (Without it, the system fonts are 3% to 14% narrower or wider than the glyph files.)
+    textPage = await renderElement({style: origin + '/text.json', initialView: {center: [0, 10], zoom: 1.2}, data: {names: textData}, attribution: false}, {width: 900, height: 600, attributes: {style: 'width:900px;height:600px'}});
+    page = await open('/ssrtext');
+    await page.waitForFunction(() => window.measured, null, {timeout: 60000});
+    const textLines = await page.evaluate(() => window.lines.map(l => ({...l, off: l.map ? +(l.first / l.map - 1).toFixed(4) : null})));
+    check('browser: each label of the first view is within 1% of the width of the same label in the map, with letter spacing and text-transform (#3688)',
+        textLines.length === textNames.length && textLines.every(l => l.textLength && l.map && Math.abs(l.off) <= 0.01) && !page.errors.length, JSON.stringify(textLines.map(l => [l.text, l.textLength, +l.first.toFixed(1), l.map && +l.map.toFixed(1), l.off])));
+    await page.close();
+    // Without glyph files, the first view draws a label of a font of the system as wide as the map does at 11 and 16 px, because both draw
+    // its glyphs at 24 px and scale them (#3691). (Without it, `system-ui` on macOS was 5% to 11% wider in the first view; the fonts of
+    // Linux have the same width at each size, so the check shows the fault on macOS only.)
+    textPage = await renderElement({style: origin + '/system-text.json', initialView: {center: [0, 10], zoom: 1.2}, data: {names: textData}, attribution: false}, {width: 900, height: 600, attributes: {style: 'width:900px;height:600px'}});
+    page = await open('/ssrtext');
+    await page.waitForFunction(() => window.measured, null, {timeout: 60000});
+    const systemLines = await page.evaluate(() => window.lines.map(l => ({...l, off: l.map ? +(l.first / l.map - 1).toFixed(4) : null})));
+    check('browser: each label of a font of the system in the first view is within 2% of the width of the same label in the map, at 11 and 16 px (#3691)',
+        systemLines.length === textNames.length && systemLines.every(l => l.map && Math.abs(l.off) <= 0.02) && !page.errors.length, JSON.stringify(systemLines.map(l => [l.text, +l.first.toFixed(1), l.map && +l.map.toFixed(1), l.off])));
+    await page.close();
+
+    // With padding, the first view draws the center in the middle of the part that the padding leaves free, as the map does,
+    // so the dot at the center does not move when the map takes over (#3184). (Without it, the first view draws the dot 150 pixels further left.)
+    // With `maxBounds` too, the map keeps its first camera inside the box as if it had no padding, and the first view does the same.
+    // (Without that, the first view draws the dot 150 pixels further right: at 382 and not at 232.)
+    const padCases = {
+        pad: [{initialView: {center: [-74.0065, 40.7085], zoom: 14}, padding: {left: 300}}, 450],
+        'pad-bounds': [{initialView: {center: [-74.03, 40.7085], zoom: 14}, padding: {left: 300}, maxBounds: [[-74.01, 40.69], [-73.98, 40.73]]}, 232],
+    };
+    for (const [name, [fields, x]] of Object.entries(padCases)) {
+        pages['/' + name] = await renderElement({style: origin + '/blank.json', ...fields, layers: dot, data: {dot: point}, attribution: false},
+            {width: 600, height: 400, attributes: {style: 'width:600px;height:400px'}}) + `<script type="module">
+  const a = document.querySelector('map-jr');
+  a.addEventListener('map-idle', () => { window.idle = true; });
+  Object.assign(a, ${JSON.stringify(fields)}); a.layers = ${JSON.stringify(dot)}; a.data = {dot: ${JSON.stringify(point)}};
+  await import('/dist/element.js');
+  window.ready = true;
+</script>`;
+        page = await open('/' + name, {javaScriptEnabled: false});
+        const drawn = await page.evaluate(() => { const r = document.querySelector('map-jr [data-map-jr-ssr] svg [fill="#123456"]')?.getBoundingClientRect(); return r && [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]; });
+        await page.close();
+        page = await open('/' + name);
+        await page.waitForFunction(() => window.idle && !document.querySelector('map-jr [data-map-jr-ssr]'), null, {timeout: 60000});
+        const live = await page.evaluate(() => { const a = document.querySelector('map-jr'), p = a.map.project([-74.0065, 40.7085]), r = a.getBoundingClientRect(); return [Math.round(r.x + p.x), Math.round(r.y + p.y)]; });
+        check(`browser: with ${JSON.stringify(fields).slice(0, 200)}, the dot is at the same place in the first view and in the map`, !!drawn && Math.hypot(drawn[0] - live[0], drawn[1] - live[1]) <= 2 && Math.abs(live[0] - x) <= 2 && !page.errors.length, JSON.stringify({drawn, live, errors: page.errors}));
+        await page.close();
+    }
+
     // With a pitch, the first view draws the view as the map does, so that nothing moves when the map takes over (#395): the pixels of a
     // square on the ground and of a dot in a screenshot of the first view (without scripts) and of the map after its first frames.
     const tiltData = {square: {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-74.009, 40.707], [-74.004, 40.707], [-74.004, 40.71], [-74.009, 40.71], [-74.009, 40.707]]]}}, dot: point};
@@ -277,22 +387,12 @@ try {
   window.ready = true;
 </script>`;
     const masks = async page => {
-        const shot = (await page.screenshot({clip: {x: 0, y: 0, width: 600, height: 400}})).toString('base64');
-        return page.evaluate(async shot => {
-            const img = new Image();
-            img.src = 'data:image/png;base64,' + shot;
-            await img.decode();
-            const c = document.createElement('canvas');
-            c.width = img.width; c.height = img.height;
-            const g = c.getContext('2d');
-            g.drawImage(img, 0, 0);
-            const px = g.getImageData(0, 0, c.width, c.height).data, red = [], navy = [];
-            for (let i = 0; i < px.length; i += 4) {
-                if (px[i] > 200 && px[i + 1] < 60 && px[i + 2] < 60) red.push(i / 4);
-                if (Math.abs(px[i] - 0x12) < 20 && Math.abs(px[i + 1] - 0x34) < 20 && Math.abs(px[i + 2] - 0x56) < 20) navy.push(i / 4);
-            }
-            return {red, navy};
-        }, shot);
+        const px = pixels(await page.screenshot({clip: {x: 0, y: 0, width: 600, height: 400}})).data, red = [], navy = [];
+        for (let i = 0; i < px.length; i += 4) {
+            if (px[i] > 200 && px[i + 1] < 60 && px[i + 2] < 60) red.push(i / 4);
+            if (Math.abs(px[i] - 0x12) < 20 && Math.abs(px[i + 1] - 0x34) < 20 && Math.abs(px[i + 2] - 0x56) < 20) navy.push(i / 4);
+        }
+        return {red, navy};
     };
     page = await open('/tilt', {javaScriptEnabled: false});
     const firstTilt = await masks(page);
@@ -305,6 +405,130 @@ try {
     const tiltOverlap = {square: overlap(firstTilt.red, liveTilt.red), dot: overlap(firstTilt.navy, liveTilt.navy), pixels: [firstTilt.red.length, liveTilt.red.length, firstTilt.navy.length, liveTilt.navy.length]};
     check('browser: with initialView.pitch, the first view draws the square and the dot where the map draws them', tiltOverlap.square >= 0.9 && tiltOverlap.dot >= 0.8 && liveTilt.red.length > 1000 && !page.errors.length, JSON.stringify({...tiltOverlap, errors: page.errors}));
     await page.close();
+
+    // At pitch 60 the first view draws the dashes of a dashed line on the ground and a circle with circle-pitch-alignment "map"
+    // as an ellipse on the ground, and renderToSVG draws a long line thinner farther from the camera, as the map does (#2570):
+    // the share of the pixels of each that a screenshot of the render and one of the map both have. (The first view draws a
+    // line with one width, the owner's decision in #3411, so `firstLong` is only reported.)
+    {
+        // A point `f` meters forward along the bearing of 30 degrees and `r` meters to the right of the center.
+        const at = (f, r) => [-74.0065 + (f * 0.5 + r * 0.866) / 84400, 40.7085 + (f * 0.866 - r * 0.5) / 111000];
+        const feature = coordinates => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates}});
+        const data = {long: feature([at(-400, -90), at(1500, -90)]), dashed: feature([at(-400, 90), at(1500, 90)]), ground: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: at(150, 0)}}};
+        const layers = [{id: 'long', type: 'line', source: 'long', paint: {'line-color': '#ff0000', 'line-width': 16}},
+            {id: 'dashed', type: 'line', source: 'dashed', paint: {'line-color': '#00c800', 'line-width': 8, 'line-dasharray': [3, 2]}},
+            {id: 'ground', type: 'circle', source: 'ground', paint: {'circle-radius': 40, 'circle-color': '#123456', 'circle-pitch-alignment': 'map'}}];
+        pages['/tilt-shapes'] = await renderElement({style: origin + '/blank.json', initialView: {center: [-74.0065, 40.7085], zoom: 15, bearing: 30, pitch: 60}, layers, data, attribution: false},
+            {width: 600, height: 400, attributes: {style: 'width:600px;height:400px'}}) + `<script type="module">
+  const a = document.querySelector('map-jr');
+  a.addEventListener('map-idle', () => { window.idle = true; });
+  a.layers = ${JSON.stringify(layers)}; a.data = ${JSON.stringify(data)};
+  await import('/dist/element.js');
+  window.ready = true;
+</script>`;
+        const shapes = async page => {
+            const px = pixels(await page.screenshot({clip: {x: 0, y: 0, width: 600, height: 400}})).data, out = {long: [], dashed: [], ground: []};
+            for (let i = 0; i < px.length; i += 4) {
+                if (px[i] > 200 && px[i + 1] < 60 && px[i + 2] < 60) out.long.push(i / 4);
+                if (px[i] < 60 && px[i + 1] > 150 && px[i + 2] < 60) out.dashed.push(i / 4);
+                if (Math.abs(px[i] - 0x12) < 20 && Math.abs(px[i + 1] - 0x34) < 20 && Math.abs(px[i + 2] - 0x56) < 20) out.ground.push(i / 4);
+            }
+            return out;
+        };
+        page = await open('/tilt-shapes', {javaScriptEnabled: false});
+        const first = await shapes(page);
+        await page.close();
+        const svgStyle = {version: 8, sources: {long: {type: 'geojson', data: data.long}}, layers: [layers[0]]};
+        pages['/tilt-svg'] = `<div style="position:relative;width:600px;height:400px">${(await renderToSVG({style: svgStyle, center: [-74.0065, 40.7085], zoom: 15, bearing: 30, pitch: 60, width: 600, height: 400})).svg}</div>`;
+        page = await open('/tilt-svg', {javaScriptEnabled: false});
+        const svgLong = (await shapes(page)).long;
+        await page.close();
+        page = await open('/tilt-shapes');
+        await page.waitForFunction(() => window.idle && !document.querySelector('map-jr [data-map-jr-ssr]'), null, {timeout: 60000});
+        const live = await shapes(page), share = {};
+        for (const k of ['dashed', 'ground']) share[k] = [overlap(first[k], live[k]), first[k].length, live[k].length];
+        share.long = [overlap(svgLong, live.long), svgLong.length, live.long.length];
+        share.firstLong = [overlap(first.long, live.long), first.long.length];
+        check('browser: at pitch 60 renderToSVG draws a long line, and the first view a dashed line and a circle of circle-pitch-alignment "map", where and as the map draws them (#2570)',
+            share.long[0] >= 0.85 && share.dashed[0] >= 0.6 && share.ground[0] >= 0.85 && live.long.length > 1000 && !page.errors.length, JSON.stringify({share, errors: page.errors}));
+        await page.close();
+        delete pages['/tilt-shapes']; delete pages['/tilt-svg'];
+    }
+
+    // A raster layer of a view with pitch covers the screen without a line of the background between its tiles and cells (#2569):
+    // tiles of one green over a magenta background, at zoom 4 and 15 and bearing 0 and 30, at the largest pitch of the map.
+    {
+        const {rgbaPNG} = await import('./png.mjs');
+        const green = rgbaPNG(256, 256, () => [0, 200, 0, 255]);
+        const rasterStyle = {version: 8, sources: {r: {type: 'raster', tiles: ['https://example.test/{z}/{x}/{y}.png'], tileSize: 256}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ff00ff'}}, {id: 'r', type: 'raster', source: 'r'}]};
+        const gaps = {};
+        for (const [zoom, bearing] of [[4, 0], [4, 30], [15, 0], [15, 30]]) {
+            pages['/raster-tilt'] = `<div style="position:relative;width:600px;height:400px">${(await renderFirstView({style: rasterStyle, center: [-74.0065, 40.7085], zoom, bearing, pitch: 60, width: 600, height: 400, attribution: false, inlineImages: true, fetch: async () => new Response(green, {headers: {'content-type': 'image/png'}})})).html}</div>`;
+            page = await open('/raster-tilt', {javaScriptEnabled: false});
+            const px = pixels(await page.screenshot({clip: {x: 0, y: 0, width: 600, height: 400}})).data;
+            // The pixels that are not the green of the tiles (the view at pitch 60 shows no sky, so the raster covers all of it).
+            let n = 0;
+            for (let i = 0; i < px.length; i += 4) if (!(px[i] < 20 && px[i + 1] > 180 && px[i + 2] < 20)) n++;
+            gaps[`z${zoom}b${bearing}`] = n;
+            if (page.errors.length) gaps.errors = page.errors;
+            await page.close();
+        }
+        delete pages['/raster-tilt'];
+        check('browser: the first view of a raster layer at pitch 60 shows no pixel of the background between tiles or cells (#2569)', Object.values(gaps).every(n => n === 0), JSON.stringify(gaps));
+    }
+
+    // The first view turns a sprite icon by its icon-rotate in every browser (#3251): WebKit does not apply a transform on a
+    // nested <svg>, and drew the icon upright. The icon is a red bar of 8 by 32 pixels, which icon-rotate 90 lays on its side.
+    {
+        const {rgbaPNG} = await import('./png.mjs');
+        const bar = rgbaPNG(8, 32, () => [255, 0, 0, 255]);
+        const spriteFetch = async url => String(url).endsWith('.json') ? new Response(JSON.stringify({bar: {x: 0, y: 0, width: 8, height: 32, pixelRatio: 1}}))
+            : String(url).endsWith('.png') ? new Response(bar, {headers: {'content-type': 'image/png'}}) : new Response('', {status: 404});
+        const barStyle = {version: 8, sprite: 'https://example.test/sprite', sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'bar', 'icon-rotate': 90}}]};
+        pages['/rotate'] = `<div style="position:relative;width:200px;height:200px">${(await renderFirstView({style: barStyle, center: [0, 0], zoom: 2, width: 200, height: 200, attribution: false, inlineImages: true, fetch: spriteFetch})).html}</div>`;
+        page = await open('/rotate', {javaScriptEnabled: false});
+        const {at} = pixels(await page.screenshot({clip: {x: 0, y: 0, width: 200, height: 200}}));
+        // Red at 12 pixels right and left of the center, where the turned bar lies, and white at 12 pixels above and below it.
+        const red = (x, y) => { const [r, gr, b] = at(x, y); return r > 200 && gr < 60 && b < 60; };
+        const px = {right: red(112, 100), left: red(88, 100), above: red(100, 88), below: red(100, 112)};
+        check('browser: the first view draws a sprite icon of icon-rotate 90 turned (#3251)', px.right && px.left && !px.above && !px.below && !page.errors.length, JSON.stringify({...px, errors: page.errors}));
+        await page.close();
+    }
+
+    // The edge of a distance-field icon of icon-size 2 from the @2x sheet of highDensity is smooth at a device pixel ratio of 2 (#3252):
+    // WebKit cut the field on the pixels of the image, two device pixels each, and drew the edge in steps. The icon is a black disc of
+    // radius 22 pixels on white. On each row through its middle, the left edge has a gray pixel, and the place where the edge crosses
+    // the middle gray is within 0.2 device pixels of the circle. (WebKit and Safari 27.2 had 14 of 61 rows without a gray pixel, and
+    // places 0.38 pixels from the circle; Chromium has 0.07 with and without the change.)
+    {
+        const {rgbaPNG} = await import('./png.mjs');
+        const disc = rgbaPNG(64, 64, (x, y) => [255, 255, 255, Math.round(255 * Math.min(1, Math.max(0, 0.75 + (22 - Math.hypot(x + 0.5 - 32, y + 0.5 - 32)) / 8)))]);
+        const sdfFetch = async url => String(url).endsWith('.json') ? new Response(JSON.stringify({disc: {x: 0, y: 0, width: 64, height: 64, pixelRatio: 2, sdf: true}}))
+            : String(url).endsWith('.png') ? new Response(disc, {headers: {'content-type': 'image/png'}}) : new Response('', {status: 404});
+        const discStyle = {version: 8, sprite: 'https://example.test/sprite', sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'disc', 'icon-size': 2}, paint: {'icon-color': '#000000'}}]};
+        pages['/sdf-edge'] = `<div style="position:relative;width:200px;height:200px">${(await renderFirstView({style: discStyle, center: [0, 0], zoom: 2, width: 200, height: 200, attribution: false, inlineImages: true, highDensity: true, fetch: sdfFetch})).html}</div>`;
+        page = await open('/sdf-edge', {javaScriptEnabled: false, deviceScaleFactor: 2});
+        const {at} = pixels(await page.screenshot({clip: {x: 0, y: 0, width: 200, height: 200}}));
+        // (The center and the radius of the disc in device pixels, from its area of dark.)
+        let area = 0, sx = 0, sy = 0;
+        for (let y = 100; y < 300; y++) for (let x = 100; x < 300; x++) { const a = 1 - at(x, y)[0] / 255; area += a; sx += a * (x + 0.5); sy += a * (y + 0.5); }
+        const cx = sx / area, cy = sy / area, r = Math.sqrt(area / Math.PI);
+        let rows = 0, hard = 0, worst = 0;
+        for (let y = Math.ceil(cy - 0.7 * r); y <= cy + 0.7 * r; y++, rows++) {
+            let x = Math.floor(cx - r - 3);
+            while (x < cx && at(x, y)[0] > 128) x++;
+            const a = at(x - 1, y)[0], b = at(x, y)[0];
+            worst = Math.max(worst, Math.abs(x - 0.5 + (a - 128) / (a - b) - (cx - Math.sqrt(r * r - (y + 0.5 - cy) ** 2))));
+            if (![x - 2, x - 1, x, x + 1].some(q => at(q, y)[0] >= 20 && at(q, y)[0] <= 235)) hard++;
+        }
+        check('browser: the edge of a distance-field icon of icon-size 2 is smooth at a device pixel ratio of 2, with no steps of two pixels (#3252)',
+            Math.abs(r - 44) < 1 && rows > 50 && hard === 0 && worst < 0.2 && !page.errors.length, JSON.stringify({r: +r.toFixed(2), rows, hard, worst: +worst.toFixed(2), errors: page.errors}));
+        await page.close();
+        delete pages['/sdf-edge'];
+    }
 
     // The first view of colorScheme 'auto' is one SVG with both schemes: a page with a dark color scheme shows the dark one
     // with no script, and a page with a light one the light one (#1425). The pair of styles has a layer for each scheme.
@@ -321,19 +545,10 @@ try {
             const p = await browser.newPage({viewport: {width: 700, height: 500}, colorScheme: scheme, javaScriptEnabled: false});
             // (The page of the third and the sixth view is dark by its class, whatever the scheme of the browser is.)
             await p.setContent(`<body style="margin:0">${views.map((v, i) => `<div ${i % 3 === 2 ? 'class="night" ' : ''}style="position:absolute;left:${i * 100}px;top:0;width:100px;height:100px">${v}</div>`).join('')}</body>`);
-            const shot = (await p.screenshot()).toString('base64');
-            seen[scheme] = await p.evaluate(async shot => {
-                const img = new Image();
-                img.src = 'data:image/png;base64,' + shot;
-                await img.decode();
-                const c = document.createElement('canvas');
-                c.width = img.width; c.height = img.height;
-                const g = c.getContext('2d');
-                g.drawImage(img, 0, 0);
-                // The center of each view is land, and its corner is background.
-                const at = (x, y) => [...g.getImageData(x, y, 1, 1).data.slice(0, 3)].map(v => v.toString(16).padStart(2, '0')).join('');
-                return [...document.body.children].map((el, i) => at(i * 100 + 50, 50) + ' ' + at(i * 100 + 3, 3) + ' ' + el.querySelectorAll('svg').length);
-            }, shot);
+            const {at} = pixels(await p.screenshot());
+            // The center of each view is land, and its corner is background.
+            const svgs = await p.evaluate(() => [...document.body.children].map(el => el.querySelectorAll('svg').length));
+            seen[scheme] = svgs.map((n, i) => hex(at(i * 100 + 50, 50)) + ' ' + hex(at(i * 100 + 3, 3)) + ' ' + n);
             await p.close();
         }
         const light = '00cc00 f0f0f0 1', dark = '003300 101010 1';
@@ -369,6 +584,83 @@ try {
         const want = mediaTone => ['ddd', 'lll', '-d-', '-l-', '-d-', '-l-', mediaTone, 'lll', 'ddd', 'ddd', 'lll'];
         check('browser: with darkModeSelector, the controls and the attribution of the first view are dark inside an element that matches it and light outside it, whatever the scheme of the browser is, with and without controls, and next to a first view with another selector or none',
             JSON.stringify(seen.light) === JSON.stringify(want('lll')) && JSON.stringify(seen.dark) === JSON.stringify(want('ddd')), JSON.stringify(seen));
+    }
+
+    // The style sheet of the live map loads while the first view still shows, and it comes after the sheet of the first view: the
+    // dark controls of a first view of colorScheme 'auto' stay dark, by darkModeSelector and by the media query, and a rule of the
+    // page with one class still wins over both sheets (#3707).
+    {
+        const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#101010'}}]};
+        const view = async options => (await renderFirstView({style, colorScheme: 'auto', center: [0, 0], zoom: 2, width: 300, height: 120, attribution: false, controls: [navigation()], ...options})).html;
+        const boxes = [['dark', await view({darkModeSelector: '.dark'})], ['', await view({})]];
+        const seen = {};
+        for (const own of [false, true]) {
+            const p = await open('/script', {colorScheme: 'dark'});
+            // The icon of zoom in, and the line between the two buttons. (Each read waits for the value: the map adds its sheets when it starts.)
+            seen[own ? 'page' : 'map'] = await p.evaluate(async ({boxes, own}) => {
+                document.body.innerHTML = (own ? '<style>.map-jr-ctrl{color:rgb(255,0,0)}</style>' : '') + boxes.map(([c, v]) => `<div class="${c}"><div style="position:relative;width:300px;height:120px">${v}</div></div>`).join('');
+                const read = () => [...document.body.querySelectorAll(':scope > div')].map(el => getComputedStyle(el.querySelector('.map-jr-ctrl-zoom-in svg')).color + ' ' + getComputedStyle(el.querySelector('.map-jr-ctrl-zoom-out')).borderTopColor);
+                const before = read();
+                const map = Object.assign(document.createElement('map-jr'), {style: 'display:block;width:100px;height:100px'});
+                map.setAttribute('map-style', '/style.json');
+                document.body.append(map);
+                // (The two sheets of the map: the controls, and the glass look.)
+                const sheets = () => document.adoptedStyleSheets.filter(s => [...s.cssRules].some(r => r.cssText.includes('map-jr-ctrl'))).length;
+                for (let i = 0; i < 100 && sheets() < 2; i++) await new Promise(r => setTimeout(r, 50));
+                return {before, after: read(), sheets: sheets()};
+            }, {boxes, own});
+            await p.close();
+        }
+        const dark = 'rgb(230, 230, 230) rgba(255, 255, 255, 0.15)', red = 'rgb(255, 0, 0) rgba(255, 255, 255, 0.15)';
+        check('browser: the controls of a first view of colorScheme "auto" stay dark when the style sheet of the map loads, with darkModeSelector and with the media query, and a rule of the page with one class still wins',
+            seen.map.sheets === 2 && [...seen.map.before, ...seen.map.after].every(c => c === dark) && [...seen.page.before, ...seen.page.after].every(c => c === red), JSON.stringify(seen));
+    }
+
+    // The take-over from the first view of renderElement on a page that is dark by the class of its root, in a light browser
+    // (#3232): darkModeSelector of the description reaches the first view and the attribute of the element, and the first view
+    // and each frame of the map show the dark scheme, so the scheme does not change when the map takes over.
+    {
+        darkPage = await renderElement({style: origin + '/scheme.json', initialView: {center: [0, 0], zoom: 2}, colorScheme: 'auto', darkModeSelector: '.dark', attribution: false},
+            {width: 300, height: 200, attributes: {style: 'width:300px;height:200px'}});
+        const written = darkPage.slice(0, darkPage.indexOf('>'));
+        let p = await open('/ssrdark', {colorScheme: 'light', javaScriptEnabled: false});
+        const first = hex(pixels(await p.screenshot({clip: {x: 150, y: 100, width: 1, height: 1}})).at(0, 0));
+        await p.close();
+        p = await open('/ssrdark', {colorScheme: 'light'});
+        await p.waitForFunction(() => document.querySelector('map-jr').map?.state.get().idle && !document.querySelector('[data-map-jr-ssr]') && window.frames.some(f => f !== 'empty'), null, {timeout: 60000}).catch(() => {});
+        const live = await p.evaluate(() => { const a = document.querySelector('map-jr'); return {frames: [...new Set(window.frames)], scheme: a.map?.state.get().colorScheme, dark: a.classList.contains('map-jr-dark')}; });
+        const errors = p.errors;
+        await p.close();
+        const drawn = live.frames.filter(f => f !== 'empty');
+        check('browser: on a page that is dark by a class, in a light browser, the first view of renderElement with darkModeSelector is dark and every frame of the map after the take-over is dark, so the scheme does not change',
+            written.includes(' dark-mode-selector=".dark"') && first === '101010' && drawn.length > 0 && drawn.every(f => f === '101010') && live.scheme === 'dark' && live.dark && !errors.length, JSON.stringify({written: written.slice(-120), first, live, errors}));
+    }
+
+    // A later first view with controls repeats the style sheet of the controls, and its light rules must not win over the dark rules of an
+    // earlier one: each first view keeps its own scheme, in the order dark then light and selector then another selector (#3231).
+    {
+        const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f0f0f0'}}]};
+        const view = async options => (await renderFirstView({style, center: [0, 0], zoom: 2, width: 300, height: 120, attribution: false, controls: [navigation()], ...options})).html;
+        const dark = await view({colorScheme: 'dark'}), light = await view({colorScheme: 'light'}), auto = await view({colorScheme: 'auto'});
+        const a = await view({colorScheme: 'auto', darkModeSelector: '.a'}), b = await view({colorScheme: 'auto', darkModeSelector: '.b'});
+        // (Each entry is the class of the wrapper, the first view in it and the scheme that it must show.)
+        const boxes = [['', dark, 'd'], ['', light, 'l'], ['', light, 'l'], ['', dark, 'd'], ['', auto, 'AUTO'], ['', light, 'l'], ['a', a, 'd'], ['a', b, 'l'], ['b', a, 'l'], ['b', b, 'd'], ['', a, 'l'], ['', b, 'l']];
+        const seen = {};
+        for (const scheme of ['light', 'dark']) {
+            const p = await browser.newPage({viewport: {width: 400, height: 1700}, colorScheme: scheme, javaScriptEnabled: false});
+            // (The page has an unlayered reset, as Tailwind preflight and normalize.css have: it must not change which scheme a control shows.)
+            await p.setContent(`<style>button{background-color:transparent;background-image:none}*,::before,::after{border:0 solid}</style><body style="margin:0">${boxes.map(([c, v]) => `<div class="${c}"><div style="position:relative;width:300px;height:120px;margin-bottom:10px">${v}</div></div>`).join('')}</body>`);
+            // `d` for light text on a dark group of buttons, `l` for dark text on a light one, `x` for a mix.
+            seen[scheme] = await p.evaluate(() => [...document.body.children].map(el => {
+                const lum = css => { const m = css.match(/[\d.]+/g).map(Number); return (m[0] + m[1] + m[2]) / 3; };
+                const text = lum(getComputedStyle(el.querySelector('.map-jr-ctrl')).color) > 128, back = lum(getComputedStyle(el.querySelector('.map-jr-ctrl-group')).backgroundColor) < 128;
+                return text === back ? (text ? 'd' : 'l') : 'x';
+            }));
+            await p.close();
+        }
+        const want = browserTone => boxes.map(([, , w]) => w === 'AUTO' ? browserTone : w);
+        check('browser: a first view with controls keeps its own scheme after an earlier first view with another scheme or another darkModeSelector on the page (dark then light, selector then selector)',
+            JSON.stringify(seen.light) === JSON.stringify(want('l')) && JSON.stringify(seen.dark) === JSON.stringify(want('d')), JSON.stringify(seen));
     }
 
     // The first view of 200 by 200 in elements of another shape and size: drawn at 1:1 and centered, cropped by a smaller
@@ -608,8 +900,9 @@ try {
     const state = await page.evaluate(() => ({svg: !!document.querySelector('[data-map-jr-ssr]'), style: !!document.querySelector('style[data-map-jr-ssr]'), buttons: document.querySelectorAll('map-jr button').length, frames: window.frames}));
     const shotMap = await page.locator('map-jr').screenshot();
     // Compare the corners of the two screenshots: the number of pixels that differ by more than 24 in a channel.
+    // (The pixels are read with a canvas of the page, because WebKit on Windows has no OffscreenCanvas, #2875.)
     const diff = await page.evaluate(async ([a, b]) => {
-        const load = async src => { const img = new Image(); img.src = src; await img.decode(); const c = new OffscreenCanvas(img.width, img.height), x = c.getContext('2d'); x.drawImage(img, 0, 0); return x.getImageData(0, 0, img.width, img.height); };
+        const load = async src => { const img = new Image(); img.src = src; await img.decode(); const c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}), x = c.getContext('2d'); x.drawImage(img, 0, 0); return x.getImageData(0, 0, img.width, img.height); };
         const [one, two] = [await load(a), await load(b)], size = 200, out = {};
         const box = {'top-left': [0, 0], 'top-right': [one.width - size, 0], 'bottom-left': [0, one.height - size], 'bottom-right': [one.width - size, one.height - size]};
         for (const [name, [x0, y0]] of Object.entries(box)) {
@@ -635,6 +928,43 @@ try {
         await two.close();
         return widths[1] <= 283 && widths[0] > 400 ? true : (console.log(widths), false);
     })(), '');
+    // A first view rendered at 1000 pixels shows the credits in the form that the map has at the width of its element (#3646).
+    const forms = await (async () => {
+        const html = await renderElement(desc, {width: 1000, height: 300, attributes: {id: 'x', style: 'width:100%;height:300px'}});
+        const two = await browser.newPage({viewport: {width: 1000, height: 600}, javaScriptEnabled: false});
+        await two.setContent(`<body style="margin:0"><div style="width:390px">${html}</div><div style="width:1000px">${html.replace('id="x"', 'id="y"')}</div>`);
+        const seen = await two.evaluate(() => ['x', 'y'].map(id => [...document.querySelectorAll(`#${id} .map-jr-ctrl-attrib`)].filter(e => e.getClientRects().length)
+            .map(e => `${e.classList.contains('map-jr-compact') ? 'folded' : 'full'}:${Math.round(e.getBoundingClientRect().width)}`).join()));
+        await two.close();
+        return seen;
+    })();
+    check('browser: a first view rendered at 1000 pixels shows the folded credits in an element of 390 pixels, and the full credits in one of 1000 pixels (#3646)',
+        /^folded:\d+$/.test(forms[0]) && /^full:\d+$/.test(forms[1]) && +forms[0].split(':')[1] < 360, JSON.stringify(forms));
+    // From the first view to the idle map, the credits and the scale stay where they are: above 640 pixels (the map's rule of folded credits must
+    // not see the hidden folded form), at a width a fraction above 640 (the map compares the rounded width), and at 390 pixels.
+    const still = {};
+    for (const w of [1000, 640.4, 640.5, 390]) {
+        const html = await renderElement(desc, {width: 1000, height: 300, attributes: {id: 'a', style: `width:${w}px;height:300px`}});
+        pages['/credits-frames'] = `${html}<script type="module">
+  const a = document.querySelector('map-jr'), seen = window.seen = new Set();
+  const box = sel => [...a.querySelectorAll(sel)].filter(e => getComputedStyle(e).visibility === 'visible' && e.getClientRects().length).map(e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(); }).join(';');
+  const watch = () => { seen.add(box('.map-jr-ctrl-attrib') + ' | ' + box('.map-jr-ctrl-scale') + (a.querySelector('svg[data-map-jr-ssr]') ? '' : ' live')); requestAnimationFrame(watch); };
+  watch();
+  a.addEventListener('map-idle', () => { window.idle = true; });
+  const {${controlNames.replace(/\(.*?\)/g, '')}} = await import('/dist/controls.js');
+  a.controls = [${controlNames}];
+  await import('/dist/element.js');
+  window.ready = true;
+</script>`;
+        page = await open('/credits-frames');
+        await page.waitForFunction(() => window.idle, null, {timeout: 60000});
+        await page.waitForTimeout(300);
+        still[w] = await page.evaluate(() => [...new Set([...window.seen].map(s => s.replace(' live', '')))]);
+        await page.close();
+    }
+    delete pages['/credits-frames'];
+    check('browser: the credits and the scale of a first view rendered at 1000 pixels do not move when the map takes over, at 1000, 640.4, 640.5 and 390 pixels (#3646)',
+        Object.values(still).every(s => s.length === 1 && !s[0].startsWith(' |') && !s[0].includes(';')), JSON.stringify(still));
     check('browser: in every frame the server picture is shown with the canvas hidden, or the canvas is shown with no picture: the canvas never draws over the picture',
         frames.some(f => f.svg) && frames.some(f => !f.svg) && frames.every(f => f.svg ? !f.canvas || f.hidden : f.canvas && !f.hidden), JSON.stringify({svg: frames.filter(f => f.svg).length, none: frames.filter(f => !f.svg).length, bad: frames.filter(f => f.svg ? f.canvas && !f.hidden : !f.canvas || f.hidden).length}));
     check('browser: the map removes the first view with its style sheet, and its own controls remain', !state.svg && !state.style && state.buttons >= 7 && !page.errors.length, JSON.stringify({...state, frames: undefined, errors: page.errors}));

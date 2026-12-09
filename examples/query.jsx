@@ -23,7 +23,7 @@ export default function Query() {
   }
 
   return (
-    <MapJr ref={map} mapStyle={style} initialView={{center: NYC, zoom: 16.2}} cursor="crosshair" onClick={ask}>
+    <MapJr ref={map} mapStyle={style} initialView={{center: NYC, zoom: 16.2}} attribution={{compact: true}} cursor="crosshair" onClick={ask}>
       {found && (
         <div style={box}>
           {found.features?.slice(0, 8).map((f, i) => <div key={i}><b>{f.sourceLayer}</b> {f.properties.name ?? f.properties.class}</div>)}

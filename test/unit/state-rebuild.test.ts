@@ -34,7 +34,7 @@ test('state rebuild: a build of the layers that read feature state has their buf
     const part = toGL(await b.loadIR({...req, id: 2, again: true, state: {layers: ['lit', 'wide', 'tall'], changed: [`building|${building}`, `transportation|${road}`]}})).tile;
     const whole = toGL(await b.loadIR({...req, id: 3, again: true})).tile;
     assert.deepEqual(Object.keys(part.layers).sort(), ['lit', 'tall', 'wide']);
-    assert.deepEqual(part.labels, {});
+    assert.deepEqual(Object.keys(part.labels), []);
     assert.equal(part.same, undefined);
     for (const id of ['lit', 'wide', 'tall']) same(part.layers[id], whole.layers[id], id);
     // (The state shows in the buffers: the color of a building, the width of a road.)
@@ -47,7 +47,7 @@ test('state rebuild: a tile with none of the changed features is not built, and 
     await b.loadIR(req);
     b.setFeatureState('s', {'building|1': {hover: true}});
     const none = await b.loadIR({...req, id: 2, again: true, state: {layers: ['lit', 'tall'], changed: ['building|1', 'transportation|2']}});
-    assert.deepEqual(none, {layers: {}, labels: {}, same: true, expires: undefined, etag: undefined});
+    assert.deepEqual({...none, labels: {...none.labels}}, {layers: {}, labels: {}, same: true, expires: undefined, etag: undefined});
     // (The key of a feature of another source layer than those of the layers does not count.)
     assert.equal((await b.loadIR({...req, id: 3, again: true, state: {layers: ['lit'], changed: [`transportation|${road}`]}})).same, true);
     assert.equal((await b.loadIR({...req, id: 4, again: true, state: {layers: ['wide'], changed: [`transportation|${road}`]}})).same, undefined);

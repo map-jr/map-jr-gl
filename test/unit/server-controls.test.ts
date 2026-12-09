@@ -5,7 +5,7 @@ import {controlsMarkup, controlsParts, type FirstViewControls} from '../../src/s
 import {navigation, scale, fullscreen, geolocate, terrain, globe, colorScheme} from '../../src/control-specs.ts';
 import {renderFirstView, renderElement} from '../../src/server.ts';
 
-const base = (o: Partial<FirstViewControls> = {}): FirstViewControls => ({controls: [], lat: 0, zoom: 10, bearing: 0, width: 800, colorScheme: 'light', credits: false, ...o});
+const base = (o: Partial<FirstViewControls> = {}): FirstViewControls => ({controls: [], lat: 0, zoom: 10, bearing: 0, colorScheme: 'light', credits: false, ...o});
 /** The markup without the style sheet, whose rules name the classes too. */
 const layer = (html: string) => html.slice(html.indexOf('</style>'));
 const corner = (html: string, name: string) => html.match(new RegExp(`<div class="map-jr-ctrl-${name} maplibregl-ctrl-${name}">.*?(?=<div class="map-jr-ctrl-(top|bottom)|</div>$)`, 's'))?.[0] ?? '';
@@ -18,7 +18,7 @@ test('each built-in control has its markup in its corner, with the classes of th
     // The label says what a click does, with the texts of MapLibre GL JS (#1234).
     assert.match(html, /title="Disable terrain"/);
     assert.match(controlsMarkup(base({controls: [terrain({source: 'dem'})]})), /title="Enable terrain"/);
-    assert.match(html, /^<style data-map-jr-ssr="">.*<\/style><div data-map-jr-ssr="" class="map-jr-map map-jr-glass map-jr-ssr-layer">/s);
+    assert.match(html, /^<style data-map-jr-ssr="">.*<\/style><div data-map-jr-ssr="" class="map-jr-map map-jr-glass map-jr-k\w+ map-jr-ssr-layer">/s);
 });
 
 test('the scale has the value of the first view', () => {
@@ -41,19 +41,46 @@ test('the compass shows the bearing of the view, and a zoom button is disabled a
     assert.doesNotMatch(layer(controlsMarkup(base({controls: [navigation({showCompass: false})]}))), /compass/);
 });
 
-test('the attribution is the lowest control of the bottom right corner, folds on a narrow map, and is escaped', () => {
+test('the compass of the first view turns with the roll and the pitch as the live control does (#3638)', async () => {
+    // (The transforms of `NavigationControl` in src/controls/controls-more.ts at bearing 20, pitch 40 and roll 30.)
+    const turn = (o: object) => /\.map-jr-ssr-r\w+\{transform:([^}]*)\}/.exec(controlsMarkup(base({controls: [navigation(o)], bearing: 20, pitch: 40, roll: 30})))![1];
+    assert.equal(turn({}), 'rotateX(0deg) rotate(-50deg)');
+    assert.equal(turn({visualizeRoll: false}), 'rotateX(0deg) rotate(-20deg)');
+    assert.equal(turn({visualizePitch: true}), 'rotate(-30deg) rotateX(40deg) rotate(-20deg)');
+    assert.equal(turn({visualizePitch: true, visualizeRoll: false}), 'rotateX(40deg) rotate(-20deg)');
+    // (renderFirstView gives the controls the roll of the view.)
+    const first = await renderFirstView({style: {version: 8, sources: {}, layers: []}, center: [0, 0], zoom: 4, bearing: 20, roll: 30, width: 600, height: 400, controls: [navigation()]} as any);
+    assert.match(first.html, /\{transform:rotateX\(0deg\) rotate\(-50deg\)\}/);
+});
+
+test('the attribution is the lowest control of the bottom right corner, and is escaped', () => {
     const credits = ['<a href="https://example.com/c?a=1&b=2" onclick="x()">Example</a> <script>alert(1)</script>', '<a href="javascript:alert(1)">bad</a>'];
-    const html = controlsMarkup(base({controls: [fullscreen()], credits, width: 400, attribution: {customAttribution: ' Mine '}}));
+    const html = controlsMarkup(base({controls: [fullscreen()], credits, attribution: {customAttribution: ' Mine '}}));
     const right = html.slice(html.indexOf('map-jr-ctrl-bottom-right'));
     assert.ok(right.indexOf('ctrl-attrib') < right.indexOf('ctrl-fullscreen') || !right.includes('ctrl-fullscreen'));
-    assert.match(right, /map-jr-compact maplibregl-compact map-jr-compact-show maplibregl-compact-show/);
-    assert.match(right, /aria-expanded="true">i<\/button>/);
     assert.match(right, /<a href="https:\/\/example.com\/c\?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">Example<\/a>/);
     assert.doesNotMatch(html, /<script|onclick|javascript:/);
     assert.match(right, /\| Mine</);
-    assert.doesNotMatch(layer(controlsMarkup(base({credits, width: 800}))), /map-jr-compact/);
     assert.doesNotMatch(layer(controlsMarkup(base({credits: false, controls: [navigation()]}))), /ctrl-attrib/);
     assert.ok(corner(html, 'bottom-right').includes('ctrl-attrib'));
+});
+
+test('without compact, the credits have the full and the folded form, and a container query of 640 pixels picks one (#3646)', () => {
+    const html = controlsMarkup(base({credits: ['Credits']}));
+    const forms = [...layer(html).matchAll(/<div class="map-jr-ctrl maplibregl-ctrl map-jr-ctrl-attrib maplibregl-ctrl-attrib ?([^"]*)"/g)].map(m => m[1]);
+    assert.deepEqual(forms, ['map-jr-ssr-w', 'map-jr-compact maplibregl-compact map-jr-compact-show maplibregl-compact-show map-jr-ssr-n']);
+    assert.match(layer(html), /map-jr-ssr-n"><button[^>]*aria-expanded="true">i<\/button>/);
+    assert.ok(html.includes('.map-jr-ssr-n{display:none}@container (width<640.5px){.map-jr-ssr-n{display:flex}.map-jr-ssr-w{display:none}'));
+    assert.ok(html.includes('.map-jr-ssr-layer{position:absolute;inset:0;pointer-events:none;container-type:inline-size}'));
+    // The rule of the map that lifts the scale beside folded credits also sees the hidden folded form: a wider layer puts the scale back.
+    assert.ok(html.includes('@container (width>=640.5px){@supports (backdrop-filter:blur(1px)){.map-jr-ssr-layer .map-jr-ctrl-scale{margin-bottom:-10px;'));
+    // `compact` forces one form, as on the map.
+    for (const compact of [true, false]) {
+        const one = layer(controlsMarkup(base({credits: ['Credits'], attribution: {compact}})));
+        assert.equal(one.match(/map-jr-ctrl-attrib-inner/g)?.length, 1);
+        assert.equal(one.includes('map-jr-compact'), compact);
+        assert.doesNotMatch(one, /map-jr-ssr-[nw]/);
+    }
 });
 
 test('text from the description is escaped, the nonce goes on the style, and a custom control is left out', () => {
@@ -65,10 +92,11 @@ test('text from the description is escaped, the nonce goes on the style, and a c
 });
 
 test('the color scheme sets the class of the layer, and auto gets rules for the browser scheme and both icons', () => {
-    assert.match(controlsMarkup(base({controls: [colorScheme()], colorScheme: 'dark'})), /map-jr-glass map-jr-dark map-jr-ssr-layer.*Use light colors/s);
+    assert.match(controlsMarkup(base({controls: [colorScheme()], colorScheme: 'dark'})), /map-jr-glass map-jr-dark map-jr-k\w+ map-jr-ssr-layer.*Use light colors/s);
     const auto = controlsMarkup(base({controls: [colorScheme()], colorScheme: 'auto'}));
-    assert.match(auto, /map-jr-glass map-jr-auto map-jr-ssr-layer/);
-    assert.match(auto, /@media \(prefers-color-scheme:dark\)\{:where\(\.map-jr-auto\) :where\(\.map-jr-ctrl\)\{/);
+    assert.match(auto, /map-jr-glass map-jr-auto map-jr-k\w+ map-jr-ssr-layer/);
+    // (The root `div` gives the rules of the first view one element more than those of the live map, which load after them: #3707.)
+    assert.match(auto, /@media \(prefers-color-scheme:dark\)\{div:where\(\.map-jr-auto\.map-jr-k\w+\) :where\(\.map-jr-ctrl\)\{/);
     assert.match(auto, /@media \(prefers-color-scheme:dark\)\{&\.map-jr-auto\{--map-jr-o:\.45/);
     assert.ok(auto.includes('map-jr-ssr-sun') && auto.includes('map-jr-ssr-moon'));
     const style = auto.match(/<style[^>]*>(.*?)<\/style>/s)![1];
@@ -80,10 +108,10 @@ test('the color scheme sets the class of the layer, and auto gets rules for the 
 test('with darkModeSelector, the dark rules of the controls select the layer inside the selector, and each selector has its own rules (#3205)', () => {
     const one = controlsParts(base({controls: [colorScheme()], colorScheme: 'auto', darkModeSelector: ' .dark '}));
     const other = controlsParts(base({controls: [colorScheme()], colorScheme: 'auto', darkModeSelector: "[class$='night']"}));
-    const key = one.markup.match(/data-map-jr-dark="(\w+)"/)![1];
-    assert.match(one.markup, /class="map-jr-map map-jr-glass map-jr-ssr-layer"/, 'no class map-jr-auto, which the media rules of another first view select');
+    const key = one.markup.match(/data-map-jr-dark="(\w+)"/)![1], ck = one.markup.match(/map-jr-k(\w+)/)![1];
+    assert.match(one.markup, /class="map-jr-map map-jr-glass map-jr-k\w+ map-jr-ssr-layer"/, 'no class map-jr-auto, which the media rules of another first view select');
     assert.doesNotMatch(one.css, /prefers-color-scheme/);
-    assert.ok(one.css.includes(`:where(:is(.dark) [data-map-jr-dark="${key}"]) :where(.map-jr-ctrl){`));
+    assert.ok(one.css.includes(`div:where(:is(.dark) [data-map-jr-dark="${key}"].map-jr-k${ck}) :where(.map-jr-ctrl){`));
     assert.ok(one.css.includes(`:is(.dark) &[data-map-jr-dark="${key}"]{--map-jr-o:.45`));
     assert.ok(one.css.includes(`:is(.dark) [data-map-jr-dark="${key}"] .map-jr-ssr-sun,[data-map-jr-dark="${key}"]:not(:is(.dark) *) .map-jr-ssr-moon{display:none}`));
     // (The `$'` of the selector stays as it is: it is not a pattern of a replacement string.)
@@ -131,7 +159,7 @@ test('renderFirstView with a nonce has no style attribute, so that style-src \'n
     const rich = {version: 8, glyphs: 'http://localhost/{fontstack}/{range}.pbf', sources: {s: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
         layers: [{id: 'l', type: 'symbol', source: 's', layout: {'text-field': ['format', 'Big', {'font-scale': 2}], 'text-size': 16}}]};
     const text = (await renderFirstView({...view, style: rich as any})).html;
-    assert.match(text, /<text [^>]*font-size="32"/);
+    assert.match(text, /<text [^>]*font-size="48"/);
     assert.doesNotMatch(text, /\sstyle=/);
     // Without a nonce the sizes stay in style attributes, as before.
     assert.match((await renderFirstView({...view, nonce: undefined})).html, /<svg[^>]* style="position:absolute;left:50%/);
@@ -141,4 +169,15 @@ test('renderElement labels the first view with Map.Title of the locale of the de
     const d = {style, initialView: {center: [0, 0] as [number, number], zoom: 4}, locale: {'Map.Title': 'Karte'}};
     assert.match(await renderElement(d, {width: 300, height: 200}), /aria-label="Karte"/);
     assert.match(await renderElement(d, {width: 300, height: 200, label: 'Hotels'}), /aria-label="Hotels"/);
+});
+
+test('a controls item without a key is left out with a warning (#3241)', () => {
+    const warn = console.warn, seen: string[] = [];
+    console.warn = (m: string) => { seen.push(m); };
+    try {
+        const html = controlsMarkup(base({controls: [{position: 'top-right'} as any, navigation()]}));
+        assert.match(html, /map-jr-ctrl-zoom-in/);
+    } finally { console.warn = warn; }
+    assert.equal(seen.length, 1);
+    assert.match(seen[0], /^\[map-jr-gl\] E3241 first view: an item of "controls" has no "key"/);
 });

@@ -69,8 +69,13 @@ const annotate = (x: Ctx, t: T, kids: N[], a: boolean): N | null => {
         for (const v of vs) { if (v === null) return literal(t, 0); if (!isNaN(Number(v))) return literal(t, Number(v)); }
         return fail(x, `Could not convert ${JSON.stringify(last)} to number.`);
     }
-    if (t === 'color' && !vs.some(v => Array.isArray(v) || typeof v === 'string' && parseColor(v)))
-        return fail(x, `Could not parse color from value '${typeof last === 'string' ? last : JSON.stringify(last)}'`);
+    const color = (v: unknown) => typeof v === 'string' && parseColor(v);
+    // (MapLibre's `ColorArray.parse` and `VariableAnchorOffsetCollection.parse`.)
+    if (t === 'color' && !vs.some(v => Array.isArray(v) || color(v))
+        || t === 'colorArray' && !vs.some(v => color(v) || Array.isArray(v) && v.every(color))
+        || t === 'variableAnchorOffsetCollection' && !vs.some(v => Array.isArray(v) && v.length && !(v.length % 2)
+            && v.every((a, i) => i % 2 ? Array.isArray(a) && a.length === 2 && a.every(n => typeof n === 'number') : typeof a === 'string' && /^(center|left|right|top|bottom|(top|bottom)-(left|right))$/.test(a))))
+        return fail(x, `Could not parse ${t} from value '${typeof last === 'string' ? last : JSON.stringify(last)}'`);
     return {...n, lit: true};
 };
 
@@ -251,7 +256,9 @@ const forms: Record<string, (e: any[], x: Ctx) => N | null> = {
             if (!a) return null;
             out ??= a.t; kids.push(a);
         }
-        return node(x.want && kids.some(a => subtype(x.want!, a.t)) ? 'value' : out!, kids);
+        const n = node(x.want && kids.some(a => subtype(x.want!, a.t)) ? 'value' : out!, kids);
+        // (Known values fold to the first that is not null, so that a coercion after it reports a wrong value.)
+        return kids.every(a => a.known) ? {...n, known: true, v: kids.map(a => a.v).find(v => v !== null) ?? null} : n;
     },
     step(e, x) {
         if (e.length - 1 < 4) return fail(x, `Expected at least 4 arguments, but found only ${e.length - 1}.`);
@@ -310,7 +317,9 @@ const forms: Record<string, (e: any[], x: Ctx) => N | null> = {
         return node('formatted', kids);
     },
     image(e, x) {
-        if (e.length !== 2) return fail(x, 'Expected two arguments.');
+        // (The option `params` is a feature of this library: it fills the slots of an SVG template.)
+        const o = e[2];
+        if (e.length === 3 ? typeof o !== 'object' || Array.isArray(o) || o === null : e.length !== 2) return fail(x, e.length === 3 ? 'The third argument of "image" must be an object such as {params: {...}}.' : 'Expected two arguments.');
         const name = parse(e[1], at(x, 1, 'string'));
         return name ? node('resolvedImage', [name]) : fail(x, 'No image name provided.');
     },

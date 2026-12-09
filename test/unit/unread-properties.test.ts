@@ -22,7 +22,7 @@ test('unread properties: each warns once for each layer or source that sets it t
         r: {type: 'raster', tiles: ['https://example.com/{z}/{x}/{y}.png'], volatile: false},
     }, layers: [
         // (Read since #1007: no warning.)
-        {id: 'a', type: 'symbol', source: 'v', layout: {'text-field': 'A', 'symbol-height-offset': 10, 'symbol-height-anchor': 'absolute'}},
+        {id: 'a', type: 'symbol', source: 'v', 'source-layer': 'places', layout: {'text-field': 'A', 'symbol-height-offset': 10, 'symbol-height-anchor': 'absolute'}},
     ]};
     const description = {sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: []}, volatile: true}}, layers: []};
     assert.deepEqual(run(style, description), [

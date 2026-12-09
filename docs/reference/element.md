@@ -52,6 +52,7 @@ The fields with an object, a list or a function as value have no attribute: set 
 | `center` | `initialView.center` | The longitude and the latitude with a comma between them: `center="13.4,52.52"`. |
 | `zoom`, `bearing`, `pitch` | `initialView.zoom`, `.bearing`, `.pitch` | A number. |
 | `color-scheme` | `colorScheme` | `light`, `dark` or `auto`. |
+| `dark-mode-selector` | `darkModeSelector` | A CSS selector that matches the element or an ancestor of it while the page is dark: `dark-mode-selector=".dark"`. |
 | `cursor` | `cursor` | A CSS cursor. |
 | `min-zoom`, `max-zoom`, `max-pitch`, `center-elevation` | `minZoom`, `maxZoom`, `maxPitch`, `centerElevation` | A number. |
 | `padding` | `padding` | A number of CSS pixels for each side. |
@@ -167,9 +168,8 @@ Each event of the map is a `CustomEvent` that bubbles, named `map-` and the name
 
 The element writes each error to the console, unless a listener of `map-error` calls `event.preventDefault()`.
 
-The element dispatches every event of the table whenever the map fires it, also when no listener is on the element.
-A listener on the document or on an ancestor receives it, whenever the listener was added. This includes the events
-that come once per frame or per pointer move, such as `map-move`, `map-render` and `map-mousemove`.
+The element dispatches every event of the table whenever the map fires it, including `map-move`, `map-render` and
+`map-mousemove`, so a listener on the document or on an ancestor receives it.
 
 `map-ready` and `map-load` are dispatched once. A listener added later does not receive them: check `el.map`, which
 is not `null` once the map exists, and `el.state.get().loaded`. In the same way, a listener of `map-viewchange` that
@@ -232,6 +232,10 @@ the map after `map-ready`.
 [`renderElement`](server.md#renderelement) of `@map-jr/map-jr-gl/server` returns the markup of `<map-jr>` for a
 description, with the first view inside it. The map removes the first view when it has loaded the tiles of its first
 view.
+
+To render the first view flat while the element keeps its 3D terrain, pass `terrain: null` in the options of
+`renderElement`: `renderElement(description, {terrain: null})`. Without it, the first view takes the `terrain` of the
+description.
 
 ## See also
 

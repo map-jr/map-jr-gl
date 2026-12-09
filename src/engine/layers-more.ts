@@ -6,27 +6,29 @@
  * terrain.ts).
  */
 import {EXTENT, TILE_SIZE, type Transform} from '../geo/geo.ts';
-import {SHADERS, VS_COMMON, FS_CLIP, TERRAIN_GLSL, type GLTile, type Scene} from './gl.ts';
-import {SPEC, LIGHT_PROPS, type CompiledLayer} from '../style/style.ts';
-import {paintT, parseColor, warnOnce, type Prop} from '../style/expr.ts';
+import {SHADERS, VS_COMMON, FS_CLIP_SCREEN, TERRAIN_GLSL, type GLTile, type Scene} from './gl.ts';
+import type {CompiledLayer} from '../style/style.ts';
+import {paintT} from '../style/expr.ts';
+import {LIGHTS, hillshadeLights} from '../style/hillshade-lights.ts';
 import type {RenderItem} from '../labels/placement.ts';
 
-/** The most lights that a `hillshade` layer with the method `multidirectional` draws. */
-export const LIGHTS = 8;
-const HILLSHADE_METHODS = ['standard', 'combined', 'igor', 'multidirectional', 'basic'];
 /** Heatmap densities are accumulated at this fraction of the screen's resolution: the result is smooth anyway. */
 const HEAT_SCALE = 4;
 
 // The vertex shader of the layers that color an elevation tile (`hillshade`, `color-relief`).
 const VS_DEM = `${VS_COMMON}
-layout(location=0) in vec2 a_pos; out vec2 v_uv; out vec2 v_tile;
+layout(location=0) in vec2 a_pos; uniform float u_pad; out vec2 v_uv; out vec2 v_tile;
 #ifdef GLOBE
 void main() { vec2 u = unpole(a_pos); v_uv = clamp(u / ${EXTENT}.0, 0.0, 1.0); v_tile = v_uv * ${EXTENT}.0; gl_Position = toClip(isPole(a_pos) ? vec2(v_tile.x, a_pos.y) : v_tile + u - clamp(u, 0.0, ${EXTENT}.0)); }
 #else
-void main() { v_uv = a_pos; v_tile = a_pos * ${EXTENT}.0; gl_Position = toClip(v_tile); }
+// On a pitched map a tile reaches u_pad past its edges, and FS_CLIP_SCREEN gives each pixel of the edge to one tile, as
+// for a raster layer (#2470, #3580). The texture repeats its outer texels there.
+void main() { v_uv = a_pos * (1.0 + 2.0 * u_pad) - u_pad; v_tile = v_uv * ${EXTENT}.0; gl_Position = toClip(v_tile); }
 #endif`;
 
-Object.assign(SHADERS, {
+/** Adds the programs of this part to `SHADERS`. `part()` calls it once the module has loaded, so that no order of evaluation matters (#3284). */
+export function registerShaders() {
+    Object.assign(SHADERS, {
     // Heatmap, step one: every point adds a soft bump (a Gaussian, scaled by its weight) to a density picture.
     heat: [`${VS_COMMON}${TERRAIN_GLSL}
 layout(location=0) in vec2 a_corner; layout(location=2) in vec2 a_pos; layout(location=3) in float a_weight; layout(location=5) in float a_weight1; layout(location=6) in vec2 a_radius;
@@ -58,11 +60,11 @@ void main() { o = texture(u_ramp, vec2(clamp(texture(u_heat, v_uv).r, 0.0, 1.0),
     // 3 `basic` and `multidirectional`) and the number of lights; `u_sun` has the direction and the altitude of each
     // light in radians. The methods are those of MapLibre GL JS; `basic` is `multidirectional` with one light.
     hillshade: [VS_DEM, `
-uniform sampler2D u_image; uniform vec4 u_clip; uniform vec2 u_latrange; uniform vec3 u_light; uniform vec2 u_sun[${LIGHTS}];
+uniform sampler2D u_image; uniform vec4 u_clip; uniform mat3 u_screen; uniform vec2 u_latrange; uniform vec3 u_light; uniform vec2 u_sun[${LIGHTS}];
 uniform vec4 u_shadow[${LIGHTS}]; uniform vec4 u_highlight[${LIGHTS}]; uniform vec4 u_accent; in vec2 v_uv; in vec2 v_tile; out vec4 o;
 const float PI = 3.141592653589793;
 void main() {
-  ${FS_CLIP}
+  ${FS_CLIP_SCREEN}
   // Slopes are divided by cos(latitude) to undo the mercator projection's stretching.
   float scaleFactor = cos(radians((u_latrange.x - u_latrange.y) * (1.0 - v_uv.y) + u_latrange.y));
   vec2 deriv = (texture(u_image, v_uv).rg - 128.0 / 255.0) * 8.0 / scaleFactor;
@@ -96,11 +98,11 @@ void main() {
     // gives the elevation between its pixels.) Two stops of the same elevation have one color in `u_ramp`,
     // and the shader does not divide by their distance of zero. (A ramp of one stop arrives here as two stops.)
     'color-relief': [VS_DEM, `
-uniform sampler2D u_image; uniform sampler2D u_ramp; uniform highp sampler2D u_stops; uniform vec4 u_clip; uniform vec4 u_unpack; uniform float u_opacity;
+uniform sampler2D u_image; uniform sampler2D u_ramp; uniform highp sampler2D u_stops; uniform vec4 u_clip; uniform mat3 u_screen; uniform vec4 u_unpack; uniform float u_opacity;
 in vec2 v_uv; in vec2 v_tile; out vec4 o;
 float stop(int i) { return texelFetch(u_stops, ivec2(i, 0), 0).r; }
 void main() {
-  ${FS_CLIP}
+  ${FS_CLIP_SCREEN}
   // (The elevation image has a border of 2 pixels, as in MapLibre GL JS; see padDem.)
   vec2 size = vec2(textureSize(u_image, 0));
   float e = dot(texture(u_image, (v_uv * (size - 4.0) + 2.0) / size).rgb * 255.0, u_unpack.rgb) - u_unpack.a;
@@ -110,32 +112,6 @@ void main() {
   o = mix(texelFetch(u_ramp, ivec2(l, 0), 0), texelFetch(u_ramp, ivec2(r, 0), 0), d > 0.0 ? clamp((e - stop(l)) / d, 0.0, 1.0) : 0.0) * u_opacity;
 }`]
 });
-
-/**
- * The lights of a `hillshade` layer at a zoom, as the `hillshade` program takes them. `method` is 0 for `standard`,
- * 1 for `combined`, 2 for `igor` and 3 for `basic` and `multidirectional`. `sun` has the direction (with `bearing`
- * added) and the altitude of each light in radians, and `shadow` and `highlight` have a premultiplied color for each.
- * As in MapLibre GL JS, only `multidirectional` has more than one light, and a list that is shorter than the longest
- * list repeats its last value.
- */
-export function hillshadeLights(p: Record<string, Prop>, zoom: number, bearing: number): {method: number; n: number; sun: number[]; shadow: number[]; highlight: number[]} {
-    const name = p.method.eval(zoom), spec = SPEC.hillshade;
-    let method = HILLSHADE_METHODS.indexOf(name);
-    if (method < 0) { warnOnce(`E569 hillshade-method: ${JSON.stringify(name)} is not a method, and the layer uses "standard". Write "standard", "basic", "combined", "igor" or "multidirectional".`); method = 0; }
-    const [direction, altitude, shadow, highlight]: any[][] = LIGHT_PROPS.map((k, i) => {
-        const v = p[k].eval(zoom), def = spec[k][2], list: any[] = Array.isArray(v) && (i < 2 || typeof v[0] !== 'number') ? v : [v];
-        return (list.length ? list : [def]).map(x => i < 2 ? (typeof x === 'number' && !isNaN(x) ? x : def) * Math.PI / 180
-            : Array.isArray(x) && x.length === 4 && typeof x[0] === 'number' ? x : (typeof x === 'string' && parseColor(x)) || parseColor(def));
-    });
-    let n = method === 3 ? Math.max(direction.length, altitude.length, shadow.length, highlight.length) : 1;
-    if (n > LIGHTS) { warnOnce(`E10569 hillshade: a layer has ${n} lights, and the layer draws the first ${LIGHTS}. Give lists of at most ${LIGHTS} values.`); n = LIGHTS; }
-    const out = {method: Math.min(method, 3), n, sun: [] as number[], shadow: [] as number[], highlight: [] as number[]};
-    for (let i = 0; i < n; i++) {
-        const at = (a: any[]) => a[Math.min(i, a.length - 1)];
-        out.sun.push(at(direction) + bearing, at(altitude));
-        for (const [to, c] of [[out.shadow, at(shadow)], [out.highlight, at(highlight)]] as [number[], number[]][]) to.push(c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]);
-    }
-    return out;
 }
 
 /** Sets the uniforms of a `hillshade` or a `color-relief` layer (`u`: the uniforms of its program) before its tiles are drawn. */

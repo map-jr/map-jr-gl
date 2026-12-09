@@ -10,6 +10,8 @@ const PAINT: Record<string, string | undefined> = {fill: undefined, stroke: 'non
 const paintOf = / (fill|stroke|fill-opacity|stroke-opacity|opacity|stroke-width|stroke-dasharray)="([^"]*)"/g;
 /** Above this number of pairs, two lists of elements are not compared, and each element is written for its own scheme. */
 const MAX_PAIRS = 4e6;
+/** A reference to a definition in an attribute that the writer makes. */
+const REF = /( (?:clip-path|filter|fill|mask)="url\(#| href="#)([\w-]+)/g;
 
 /** An element (`tag`, and `kids` unless it closes itself) or a run of text (`open` is the text). */
 interface Node {open: string; tag?: string; kids?: Node[]; strict?: number; loose?: number}
@@ -63,15 +65,18 @@ export function mergeSchemes(light: SVGParts, dark: SVGParts): {svg: string; dar
     const idOf = / id="([^"]*)"/;
     const refs = (parts: SVGParts, own: boolean) => {
         const map = new Map<string, string>();
-        for (const def of parts.defs) {
-            const id = idOf.exec(def)![1], content = def.replace(idOf, '');
+        for (const was of parts.defs) {
+            // A definition can refer to an earlier one (the pattern of a distance-field image to the filter of its color, a pattern
+            // to a symbol or a sheet), so its references are renamed before its content is compared (#3725).
+            // (The ids inside a definition start with its id and `-` (`scopeIds`), so they are renamed with it, and they are not part of its content.)
+            const def = was.replace(REF, (_, pre: string, id: string) => pre + (map.get(id) ?? id)), id = idOf.exec(def)![1], inner = new RegExp(`(\\sid\\s*=\\s*["']?|#)${id}-`, 'g'), content = def.replace(idOf, '').replace(inner, '$1\0');
             let to = ids.get(content);
-            if (!to) { ids.set(content, to = own ? id : 'd' + defs.length); defs.push(def.replace(idOf, ` id="${to}"`)); }
+            if (!to) { ids.set(content, to = own ? id : 'd' + defs.length); defs.push(def.replace(inner, `$1${to}-`).replace(idOf, ` id="${to}"`)); }
             map.set(id, to);
         }
         const nodes = parse(parts.body);
         const rename = (n: Node) => {
-            if (n.tag) n.open = n.open.replace(/( clip-path="url\(#| href="#)([\w-]+)/g, (_, pre: string, id: string) => pre + (map.get(id) ?? id));
+            if (n.tag) n.open = n.open.replace(REF, (_, pre: string, id: string) => pre + (map.get(id) ?? id));
             n.kids?.forEach(rename);
         };
         nodes.forEach(rename);
@@ -145,12 +150,13 @@ export type Shared = Map<string, Promise<{bytes: ArrayBuffer; status: number; st
  * is kept. Requests of one URL with other headers, such as the `Range` of a PMTiles archive, are different requests.
  * @internal
  */
-export function sharedFetch(fetchFn: typeof fetch, made: Shared): typeof fetch {
-    return (input, init) => {
-        if (init?.body != null || typeof input !== 'string' && !(input instanceof URL)) return fetchFn(input, init);
+export function sharedFetch<F extends (input: Parameters<typeof fetch>[0], init?: RequestInit, cap?: number) => Promise<Response>>(fetchFn: F, made: Shared): F {
+    // (`cap` is the limit of the bytes of a request; the two renders give the same for a URL.)
+    return ((input, init, cap) => {
+        if (init?.body != null || typeof input !== 'string' && !(input instanceof URL)) return fetchFn(input, init, cap);
         const key = JSON.stringify([init?.method ?? 'GET', String(input), [...new Headers(init?.headers)].sort()]);
         let one = made.get(key);
-        if (!one) made.set(key, one = fetchFn(input, init).then(async r => ({bytes: await r.arrayBuffer(), status: r.status, statusText: r.statusText, headers: r.headers})));
+        if (!one) made.set(key, one = fetchFn(input, init, cap).then(async r => ({bytes: await r.arrayBuffer(), status: r.status, statusText: r.statusText, headers: r.headers})));
         return one.then(r => new Response([101, 204, 205, 304].includes(r.status) ? null : r.bytes, r));
-    };
+    }) as F;
 }

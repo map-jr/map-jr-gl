@@ -11,21 +11,16 @@ import {earlyMethod, mistake} from './page/mistakes.ts';
 import type {AttributionOptions, ColorScheme, Renderer, SpriteInput, ControlSpec, FeatureOptions, FeaturePlace, SourceOptions, MapInstance, MapOverlay as Overlay, OverlayOptions, MapEvents, MapPointer, MapDescription, Gestures, MapErrorInfo, MapState, View, ViewInput, InitialView} from './page/host.ts';
 import {FORWARDED, type Forwarded} from './page/map-events.ts';
 import type {SSROverrides} from './style/style.ts';
+import type {ImageDecoder} from './tiles/exact-pixels.ts';
 import type {RenderedFeature} from './page/map.ts';
 import type {QueriedFeature} from './tiles/query.ts';
+import {plain} from './plain.ts';
 
 /** A description whose fields are the objects behind Vue's reactive objects (a reactive object cannot go to a worker). */
 function unwrapped(spec: MapDescription): MapDescription {
     const out: any = {};
     for (const k in spec) { const v = (spec as any)[k]; out[k] = isProxy(v) ? toRaw(v) : v; }
     return out;
-}
-
-/** A copy of a value without reactive objects. It reads each part, so Vue knows that the caller depends on each part. */
-function plain<T>(v: T): T {
-    if (Array.isArray(v)) return v.map(plain) as T;
-    if (v && typeof v === 'object') { const o: any = {}; for (const k in v) o[k] = plain(v[k]); return o; }
-    return v;
 }
 
 /**
@@ -262,6 +257,11 @@ export const MapImage = defineComponent(<P extends string>(props: MapImageProps<
  */
 /** The options of the prop `ssr` of `MapJr`: how the server renders the first view as SVG. */
 export interface MapJrSSROptions {
+    /**
+     * 3D terrain of the first view, as `terrain` of `renderFirstView`. `null` renders the first view flat, while the map keeps the
+     * prop `terrain`. When it is absent, the first view takes the prop `terrain`.
+     */
+    terrain?: object | null;
     /** The width in CSS pixels that the map has on most screens. @default 800 */
     width?: number;
     /** The height in CSS pixels that the map has on most screens. @default 500 */
@@ -280,13 +280,27 @@ export interface MapJrSSROptions {
     allowHosts?: string[];
     /** The number of zoom levels below the zoom of the render at which the server loads vector tiles, as `tileZoomOffset` of `renderToSVG`. @default 0 */
     tileZoomOffset?: number;
+    /** The step in pixels to which the points of fills and lines are rounded, as `precision` of `renderFirstView`. @default 1 */
+    precision?: number;
     /**
      * The `aria-label` of the SVG, as `label` of `renderToSVG`. Say what the map shows, for example "Map of the hotels in Bern".
-     * @default the text `Map.Title` of the prop `locale`, as the canvas of the map has it, else `'Map'`
+     * @default `Map.Title` of the prop `locale`, else `'Map'`
      */
     label?: string;
-    /** A CSS selector that matches an ancestor of the map while the page is dark, for example `'.dark'`, as `darkModeSelector` of `renderFirstView`. It has an effect with `color-scheme="auto"`. */
-    darkModeSelector?: string;
+    /** The function that the render uses for its requests, as `fetch` of `renderToSVG`. @default globalThis.fetch */
+    fetch?: typeof fetch;
+    /** The most tiles that the view can need from one source, as `maxTiles` of `renderToSVG`. `0` sets no limit. @default 1000 */
+    maxTiles?: number;
+    /** Whether raster tiles and the images of `image` sources are embedded as data URIs, as `inlineImages` of `renderFirstView`. @default false */
+    inlineImages?: boolean;
+    /** A function that decodes images of another format than PNG and lossless WebP, such as lossy WebP, as `decodeImage` of `renderToSVG`. */
+    decodeImage?: ImageDecoder;
+    /** A function that returns an SVG icon for an image name that the sprite does not have, as `resolveImage` of `renderToSVG`. */
+    resolveImage?: (name: string) => {svg: string; width: number; height: number} | undefined;
+    /** A function that returns `false` for the ids of style layers to leave out of the render, as `layerFilter` of `renderToSVG`. */
+    layerFilter?: (layerId: string) => boolean;
+    /** Whether the render uses the high-density (@2x) icon sheet and requests raster tiles at @2x, as `highDensity` of `renderToSVG`. @default false */
+    highDensity?: boolean;
 }
 
 /**
@@ -362,6 +376,11 @@ const MapJrComponent = defineComponent({
          * @default 'light'
          */
         colorScheme: String as PropType<MapDescription['colorScheme']>,
+        /**
+         * A CSS selector that matches the map or an ancestor of it while the page is dark, for example `'.dark'`. With
+         * `color-scheme="auto"`, the map, and the first view of `ssr`, follow it in place of the scheme of the browser.
+         */
+        darkModeSelector: String as PropType<MapDescription['darkModeSelector']>,
         /** The texts of the controls by the keys of MapLibre GL JS, for example `{'NavigationControl.ZoomIn': 'Zoom avant'}`. */
         locale: Object as PropType<MapDescription['locale']>,
         /**
@@ -424,6 +443,8 @@ const MapJrComponent = defineComponent({
         /** Emitted with the map when the style and the first tiles have loaded. */
         load: (_map: MapInstance) => true,
         idle: () => true,
+        /** Emitted on the server only, after the render of `ssr`, with the URLs of the tiles of the first view and its other files (`tiles` and `resources` of `renderFirstView`). */
+        tiles: (_urls: string[], _resources: import('./server.ts').FirstViewResource[]) => true,
         error: (_error: Error, _info: MapErrorInfo) => true,
         ...forwarded,
     },
@@ -466,7 +487,7 @@ const MapJrComponent = defineComponent({
         const spec = computed<MapDescription>(() => {
             const out: MapDescription = {
                 style: style.value, sources: sources.value, layers: added.value, terrain: terrain.value, view: view.value, initialView: props.initialView && toRaw(props.initialView), images: images.value, data: data.value, interactiveLayers: layers.value, hoverState: props.hoverState, controls: controls.value,
-                minZoom: props.minZoom, maxZoom: props.maxZoom, maxPitch: props.maxPitch, renderWorldCopies: props.renderWorldCopies, centerElevation: props.centerElevation, maxBounds: props.maxBounds && toRaw(props.maxBounds), cursor: props.cursor, transformRequest: props.transformRequest, cooperativeGestures: props.cooperativeGestures, colorScheme: props.colorScheme, locale: props.locale && toRaw(props.locale), padding: props.padding && typeof props.padding === 'object' ? toRaw(props.padding) : props.padding, projection: props.projection && toRaw(props.projection), globalState: props.globalState && toRaw(props.globalState),
+                minZoom: props.minZoom, maxZoom: props.maxZoom, maxPitch: props.maxPitch, renderWorldCopies: props.renderWorldCopies, centerElevation: props.centerElevation, maxBounds: props.maxBounds && toRaw(props.maxBounds), cursor: props.cursor, transformRequest: props.transformRequest, cooperativeGestures: props.cooperativeGestures, colorScheme: props.colorScheme, darkModeSelector: props.darkModeSelector, locale: props.locale && toRaw(props.locale), padding: props.padding && typeof props.padding === 'object' ? toRaw(props.padding) : props.padding, projection: props.projection && toRaw(props.projection), globalState: props.globalState && toRaw(props.globalState),
                 fonts: props.fonts && toRaw(props.fonts), sprite: props.sprite && toRaw(props.sprite), renderer: props.renderer, fontFamily: props.fontFamily, interactive: props.interactive, antialias: props.antialias,
                 attribution: (props.attribution as unknown) === true ? undefined : props.attribution && toRaw(props.attribution), hash: props.hash, nonce: props.nonce,
                 onViewChange: view => emit('update:view', view), onColorSchemeChange: scheme => emit('update:colorScheme', scheme), onClick: event => emit('click', event),
@@ -514,10 +535,17 @@ const MapJrComponent = defineComponent({
         const first = shallowRef((getCurrentInstance()?.vnode.el as HTMLElement | null)?.firstElementChild?.innerHTML ?? '');
         // (Vite writes `false` for `import.meta.env.SSR` in a client build, which then drops this code and does not emit
         // the server renderer as a file. Without Vite, `import.meta.env` is undefined and the server render runs.)
+        // The `fetch` of the cache of the module for Nuxt (src/nuxt-cache.ts, #3393), which a plugin of the server provides
+        // for each request. A `fetch` of the prop `ssr` comes first.
+        // @ts-ignore: as below
+        const cachedFetch = !import.meta.env || import.meta.env.SSR ? inject<typeof fetch | undefined>('map-jr-gl:fetch', undefined) : undefined;
+        // The function of the module for Nuxt that writes the preload links (#3394), provided on the server by a plugin.
+        // @ts-ignore: as below
+        const preload = !import.meta.env || import.meta.env.SSR ? inject<((tiles: string[], resources: import('./server.ts').FirstViewResource[]) => void) | undefined>('map-jr-gl:preload', undefined) : undefined;
         // @ts-ignore: `import.meta.env` is Vite's, and it must stay written out in full for Vite to replace it
         if (!import.meta.env || import.meta.env.SSR) onServerPrefetch(async () => {
             if (!props.ssr) return;
-            const o = props.ssr === true ? {} : props.ssr;
+            const given = props.ssr === true ? {} : props.ssr, o = cachedFetch && !given.fetch ? {...given, fetch: cachedFetch} : given;
             // A render that fails does not fail the page (#706): the page is sent without the first view, and the map
             // draws in the browser as it does without the `ssr` prop.
             try {
@@ -526,11 +554,15 @@ const MapJrComponent = defineComponent({
             // @ts-ignore: the package refers to itself, which the type check of this project does not resolve
             const server = await import('@map-jr/map-jr-gl/server') as typeof import('./server.ts');
             // (The props are the fields of the description, with `mapStyle` for `style`.)
-            first.value = (await server.renderFirstView(server.firstViewOptions(unwrapped({
+            const view = await server.renderFirstView(server.firstViewOptions(unwrapped({
                 style: props.mapStyle, initialView: props.initialView, view: props.view, images: props.images, sources: props.sources, layers: props.layers, terrain: props.terrain, sprite: props.sprite, data: props.data,
-                fontFamily: props.fontFamily, attribution: props.attribution, colorScheme: props.colorScheme, globalState: props.globalState, controls: controls.value ?? [], locale: props.locale, nonce: props.nonce,
-                minZoom: props.minZoom, maxZoom: props.maxZoom, projection: props.projection,
-            } as MapDescription), o as import('./server.ts').DescriptionRenderOptions))).html;
+                fontFamily: props.fontFamily, fonts: props.fonts, attribution: props.attribution, colorScheme: props.colorScheme, darkModeSelector: props.darkModeSelector, globalState: props.globalState, controls: controls.value ?? [], locale: props.locale, nonce: props.nonce,
+                minZoom: props.minZoom, maxZoom: props.maxZoom, maxPitch: props.maxPitch, projection: props.projection,
+                padding: props.padding, renderWorldCopies: props.renderWorldCopies, maxBounds: props.maxBounds, centerElevation: props.centerElevation,
+            } as MapDescription), o as import('./server.ts').DescriptionRenderOptions));
+            first.value = view.html;
+            preload?.(view.tiles, view.resources);
+            emit('tiles', view.tiles, view.resources);
             } catch (cause) {
                 const error = new Error(`[map-jr-gl] E706 <MapJr>: the server render failed, and the page has no first view. The map draws in the browser. The cause: ${(cause as Error)?.message ?? cause}`, {cause});
                 console.error(error.message);

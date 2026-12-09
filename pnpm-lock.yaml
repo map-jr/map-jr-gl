@@ -4,10 +4,16 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  '@maplibre/maplibre-gl-style-spec': 27.1.0
+
 patchedDependencies:
   '@maplibre/mlt':
     hash: a2faf7b23d07e3bb28f11418cd50d2c74f563f108afd399fc487c2d9951547a9
     path: patches/@maplibre__mlt.patch
+  earcut:
+    hash: 5eb7e8852863ab979e010a66fd762eb8a7eeac0588e88c76dfd5790da1a182e6
+    path: patches/earcut.patch
 
 importers:
 
@@ -43,7 +49,7 @@ importers:
         version: 19.3.0(@types/react@19.3.0)
       earcut:
         specifier: ^3.2.4
-        version: 3.2.4
+        version: 3.2.4(patch_hash=5eb7e8852863ab979e010a66fd762eb8a7eeac0588e88c76dfd5790da1a182e6)
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
@@ -51,14 +57,20 @@ importers:
         specifier: ^1.4.5
         version: 1.4.5
       maplibre-gl:
-        specifier: ^6.20.0
-        version: 6.20.0(@types/react@19.3.0)(react@19.3.1)
+        specifier: ^6.21.0
+        version: 6.21.0(@types/react@19.3.0)(react@19.3.1)
       miniflare:
         specifier: ^4.20260730.0
         version: 4.20260730.0
+      pixelmatch:
+        specifier: ^8.0.0
+        version: 8.0.0
       playwright:
         specifier: 1.65.1
         version: 1.65.1
+      pngjs:
+        specifier: ^7.0.0
+        version: 7.0.0
       publint:
         specifier: ^0.3.25
         version: 0.3.25
@@ -505,12 +517,15 @@ packages:
   '@maplibre/geojson-vt@7.0.1':
     resolution: {integrity: sha512-xq3+TiG4hZtx9lHjq/oZginEBtJLJTJqRVmEIhPDSznlkl231z/p4foorEqASpD233EHO9+GVnnu6GNA4Pl+YQ==}
 
-  '@maplibre/maplibre-gl-style-spec@26.11.0':
-    resolution: {integrity: sha512-MQMBqOkmVm7fLLun2l/bwOv9bURkvyEVISo/OYleb9/nsnfjQ6gs29isysARt5FK/k9RFM4SmH4eMTUQGlv0Pw==}
+  '@maplibre/maplibre-gl-style-spec@27.1.0':
+    resolution: {integrity: sha512-8EkIhwOdhjhX6HdugboL0JEGQejqln7Xuve7X2sFFU35IUaCgucHRuuO0+0yWSzYEmEa/z4knkpwOYZdrF/wFA==}
     hasBin: true
 
   '@maplibre/mlt@1.3.0':
     resolution: {integrity: sha512-7M2O7ABM80Oi8XPkfkrjKB8mOBIxGoVgkA52Mu4RMWoBvvMdagQ522+WxVYujZsMpqIr3BpzrTbXrm4k8lCzCQ==}
+
+  '@maplibre/mlt@1.4.0':
+    resolution: {integrity: sha512-kDjapA8mGAkSAAZr+ZF875w38PdJg7xS79oEADD7S/QdXELmd4hNHgZR/o5WRkWLBgWjKHJdHj/yRyYmU9Inbg==}
 
   '@maplibre/vt-pbf@4.3.3':
     resolution: {integrity: sha512-dEe5XUd64RQbxNxy2OzIkJnwNDWjVmSXjCd0A7zLirm7QJ/WWbmtDFIkfsiM4yt1cplqzG6oSivRYeWx1SM1yg==}
@@ -1212,8 +1227,8 @@ packages:
   magic-string@1.4.5:
     resolution: {integrity: sha512-oLLC2+YvQUfAa+vxoufE/yc1icb87M9iXIRqAoR/2EhE/8cb3SF/+Gi0c2By1B+5Vz2e2vQtUvHiu1+63Znh+w==}
 
-  maplibre-gl@6.20.0:
-    resolution: {integrity: sha512-7manvqXeNoN0mKRzenYDopkb3VW9j7iag45RvopkOVFZ7c+La7CBWtK8eBS5bKrI6NyxqAIxPxIG1PMcotcY1w==}
+  maplibre-gl@6.21.0:
+    resolution: {integrity: sha512-mjMFzw99R1kvuWo3xj6XKcFFbVpwTPhO7g2TeyJyT5DdM1E6zKIC/uWG17WpXO6dnRFZ/3un9k44+KtDNjD2Hw==}
     engines: {node: '>=16.14.0', npm: '>=8.1.0'}
 
   marked-terminal@7.3.1:
@@ -1290,6 +1305,10 @@ packages:
     resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
     engines: {node: '>=12'}
 
+  pixelmatch@8.0.0:
+    resolution: {integrity: sha512-cIqOLfh5k52us715qf3B3+kTOxZv+WDv77HN7xokLScYQGYQHi4m/ynoDIPpvF2LvCyUJGyvzY64i0QCXtzu1g==}
+    hasBin: true
+
   playwright-core@1.65.1:
     resolution: {integrity: sha512-hqPpz7blSMPxWVdoeE1yiBSzXsKiVOd2k+kjCvmUywD2GPO2Dd9HfcWnq9NN0GHbNZDFgZ9JfBFr+X5/BLo0qw==}
     engines: {node: '>=20'}
@@ -1299,6 +1318,10 @@ packages:
     resolution: {integrity: sha512-vJ1FuoOrNwOKHUIVEvSt3jT1L+wjjDpwhwIstKtfvTh8XIG4FG4bIFuvNdMxi81LGfAhUgUZleVFaOLY4RIUUw==}
     engines: {node: '>=20'}
     hasBin: true
+
+  pngjs@7.0.0:
+    resolution: {integrity: sha512-LKWqWJRhstyYo9pGvgor/ivk2w94eSjE3RGVuzLGlr3NmD8bf7RcYGze1mNdEHRP6TRP6rMuDHk5t44hnTRyow==}
+    engines: {node: '>=14.19.0'}
 
   postcss@8.5.32:
     resolution: {integrity: sha512-LJlKCCAUFKOuZxipUdYw1NzIITEsPcgyOG9LkvRJvuKj/bRzbuRY0ARXvL0pWGpsZvn8jku+LMep2eU0seHp8g==}
@@ -1884,7 +1907,7 @@ snapshots:
     dependencies:
       kdbush: 4.1.0
 
-  '@maplibre/maplibre-gl-style-spec@26.11.0':
+  '@maplibre/maplibre-gl-style-spec@27.1.0':
     dependencies:
       '@mapbox/jsonlint-lines-primitives': 2.0.3
       '@mapbox/unitbezier': 1.0.0
@@ -1894,6 +1917,10 @@ snapshots:
       tinyqueue: 3.0.0
 
   '@maplibre/mlt@1.3.0(patch_hash=a2faf7b23d07e3bb28f11418cd50d2c74f563f108afd399fc487c2d9951547a9)':
+    dependencies:
+      '@mapbox/point-geometry': 1.1.0
+
+  '@maplibre/mlt@1.4.0(patch_hash=a2faf7b23d07e3bb28f11418cd50d2c74f563f108afd399fc487c2d9951547a9)':
     dependencies:
       '@mapbox/point-geometry': 1.1.0
 
@@ -2060,7 +2087,7 @@ snapshots:
 
   '@types/earcut@3.2.4':
     dependencies:
-      earcut: 3.2.4
+      earcut: 3.2.4(patch_hash=5eb7e8852863ab979e010a66fd762eb8a7eeac0588e88c76dfd5790da1a182e6)
 
   '@types/estree@1.0.10': {}
 
@@ -2273,7 +2300,7 @@ snapshots:
 
   devalue@5.9.4: {}
 
-  earcut@3.2.4: {}
+  earcut@3.2.4(patch_hash=5eb7e8852863ab979e010a66fd762eb8a7eeac0588e88c76dfd5790da1a182e6): {}
 
   emoji-regex@8.0.0: {}
 
@@ -2428,19 +2455,19 @@ snapshots:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  maplibre-gl@6.20.0(@types/react@19.3.0)(react@19.3.1):
+  maplibre-gl@6.21.0(@types/react@19.3.0)(react@19.3.1):
     dependencies:
       '@mapbox/point-geometry': 1.1.0
       '@mapbox/tiny-sdf': 2.3.0
       '@mapbox/unitbezier': 1.0.0
       '@mapbox/vector-tile': 3.0.0
       '@maplibre/geojson-vt': 7.0.1
-      '@maplibre/maplibre-gl-style-spec': 26.11.0
-      '@maplibre/mlt': 1.3.0(patch_hash=a2faf7b23d07e3bb28f11418cd50d2c74f563f108afd399fc487c2d9951547a9)
+      '@maplibre/maplibre-gl-style-spec': 27.1.0
+      '@maplibre/mlt': 1.4.0(patch_hash=a2faf7b23d07e3bb28f11418cd50d2c74f563f108afd399fc487c2d9951547a9)
       '@maplibre/vt-pbf': 4.3.3
       '@types/geojson': 7946.0.16
       bidi-js: 1.1.0
-      earcut: 3.2.4
+      earcut: 3.2.4(patch_hash=5eb7e8852863ab979e010a66fd762eb8a7eeac0588e88c76dfd5790da1a182e6)
       gl-matrix: 3.4.4
       kdbush: 4.1.0
       murmurhash-js: 1.0.0
@@ -2527,11 +2554,17 @@ snapshots:
 
   picomatch@4.0.7: {}
 
+  pixelmatch@8.0.0:
+    dependencies:
+      pngjs: 7.0.0
+
   playwright-core@1.65.1: {}
 
   playwright@1.65.1:
     dependencies:
       playwright-core: 1.65.1
+
+  pngjs@7.0.0: {}
 
   postcss@8.5.32:
     dependencies:

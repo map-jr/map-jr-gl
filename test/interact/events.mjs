@@ -30,10 +30,27 @@ export default async function events({page, mode}) {
     });
     check(`[${mode}] Popup offset as {x, y}, a Point or a point per anchor (#672)`, popOffset.every(([dx, dy]) => dx === 7 && dy === -5), JSON.stringify(popOffset));
 
-    // A PMTiles archive as a vector source, read by range requests.
+    // A PMTiles archive as a vector source. The page builds the archive and serves it from a blob: URL, so that the
+    // check needs no other host (#954). The archive has one tile 0/0/0 with one square over the whole tile, whose
+    // property NAME is "New York", in the layer "county_features".
     const pm = await page.evaluate(async () => {
-        const m = window.map;
-        m.addSource('admin', {type: 'vector', url: 'pmtiles://https://tiles.whatismyelevation.com/2025-state-county-zip.pmtiles'});
+        const m = window.map, text = s => [...new TextEncoder().encode(s)];
+        const varint = n => { const b = []; for (; n > 127; n = Math.floor(n / 128)) b.push(n % 128 | 128); b.push(n); return b; };
+        const field = (no, bytes) => [...varint(no * 8 + 2), ...varint(bytes.length), ...bytes];
+        // The square: MoveTo (0, 0), LineTo (4096, 0), (4096, 4096), (0, 4096), ClosePath, in zigzag deltas.
+        const geometry = [9, 0, 0, 26, ...varint(8192), 0, 0, ...varint(8192), ...varint(8191), 0, 15];
+        const feature = [...field(2, [0, 0]), 24, 3, ...field(4, geometry)];
+        const layer = [...field(1, text('county_features')), ...field(2, feature), ...field(3, text('NAME')), ...field(4, field(1, text('New York'))), 40, ...varint(4096), 120, 2];
+        const tile = field(3, layer);
+        // PMTiles version 3: the header (127 bytes), the root directory (one entry: tile 0, run 1, its length, offset 0),
+        // then the tile. Nothing is compressed, the type is MVT, and the zoom levels are 0 to 0.
+        const dir = [1, 0, 1, ...varint(tile.length), 1], file = new Uint8Array(127 + dir.length + tile.length), v = new DataView(file.buffer);
+        file.set(text('PMTiles')); file[7] = 3;
+        v.setUint32(8, 127, true); v.setUint32(16, dir.length, true); v.setUint32(56, 127 + dir.length, true); v.setUint32(64, tile.length, true);
+        file[97] = 1; file[98] = 1; file[99] = 1; file[100] = 0; file[101] = 0;
+        file.set(dir, 127); file.set(tile, 127 + dir.length);
+        window.pmURL = URL.createObjectURL(new Blob([file]));
+        m.addSource('admin', {type: 'vector', url: 'pmtiles://' + window.pmURL});
         m.addLayer({id: 'counties', type: 'line', source: 'admin', 'source-layer': 'county_features', paint: {'line-color': '#70c', 'line-width': 2}});
         // Adding the source first fetches the archive's header, so poll until the source answers queries.
         for (let i = 0; i < 40; i++) {
@@ -44,19 +61,23 @@ export default async function events({page, mode}) {
         return [];
     });
     check(`[${mode}] PMTiles archive source`, pm.includes('New York'), JSON.stringify(pm));
-    await page.evaluate(() => { window.map.removeLayer('counties'); window.map.removeSource('admin'); });
+    await page.evaluate(() => { window.map.removeLayer('counties'); window.map.removeSource('admin'); URL.revokeObjectURL(window.pmURL); });
     await idle(page);
 
     // Resizing: the canvas ends up exactly covering the container, with the map centre still in the middle.
     await idle(page); // the camera must be at rest, or the centre legitimately changes underneath the comparison
     const centreBefore = await page.evaluate(() => window.map.getCenter());
     await page.setViewportSize({width: 820, height: 560});
-    await page.waitForTimeout(500);
+    // The canvas follows the container in CSS at once, but the map reads the new size in its ResizeObserver, as MapLibre
+    // GL JS does, and that runs in the next rendering step of the page, which a loaded runner can delay past 500 ms
+    // (#3054). The check waits for project() to use the new size; a map that never reads it fails below.
+    await page.waitForFunction(() => { const m = window.map, p = m.project(m.getCenter()); return Math.abs(p.x - 410) < 0.01 && Math.abs(p.y - 280) < 0.01; }, null, {polling: 50, timeout: 10000}).catch(() => {});
     const r = await page.evaluate(() => { const c = window.map.getCanvas(), b = c.getBoundingClientRect(), m = window.map.getContainer().getBoundingClientRect();
         return {css: [b.width, b.height, b.left, b.top], box: [m.width, m.height], mid: window.map.project(window.map.getCenter()), centre: window.map.getCenter()}; });
     check(`[${mode}] resize keeps the canvas matched to its container`, r.css[0] === 820 && r.css[1] === 560 && r.css[2] === 0 && r.css[3] === 0 && Math.abs(r.mid.x - 410) < 0.01 && Math.abs(r.mid.y - 280) < 0.01 && r.centre.lng === centreBefore.lng, JSON.stringify({css: r.css, mid: r.mid, before: centreBefore, after: r.centre}));
     await page.setViewportSize({width: 1000, height: 700});
-    await page.waitForTimeout(300);
+    // (The observer must have run before the next check counts the events of `resize`.)
+    await page.waitForFunction(() => { const m = window.map, p = m.project(m.getCenter()); return Math.abs(p.x - 500) < 0.01 && Math.abs(p.y - 350) < 0.01; }, null, {polling: 50, timeout: 10000}).catch(() => {});
     // resize() for the size that the canvas has draws no frame of its own. Five calls in one task fire `resize` five
     // times, and the frame that follows them is drawn once, with `idle` after it.
     await idle(page);

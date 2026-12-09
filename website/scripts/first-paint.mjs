@@ -1,76 +1,45 @@
-// Renders the first paint of the home page and writes four files, so that the build needs no network (#1391):
-// - app/assets/home-first-paint.html: an SVG of 1000 by 1000 CSS pixels, and the controls of the map, which HomeMap.vue puts
-//   into the page. The controls (and the credits) are not part of the picture: they sit at the corners of the stage, as in the live map,
-//   so the file has them as a layer of their own, in two forms (the credits are folded up to 640 px wide, as the map folds them), each in the light and in the dark colors
-//   (a few hundred bytes more after gzip, because the two layers differ in one class). It covers a window up to 1000 px wide and 1060 px high (phones and tablets), whose stage is at most 1000 by 1000.
-// - public/home-first-paint-wide.svg: an SVG of 2560 by 1600, for wider or higher windows. The page loads it only there
-//   (a preload and a background image, both with the media query of HomeMap.vue).
-// - public/home-first-paint-dark.svg and public/home-first-paint-wide-dark.svg: the same two pictures in the dark colors. The live map
-//   follows the color mode of the site, and its style reads the global state `color-scheme`, which `colorScheme: 'dark'` sets on the
-//   server as in the map (#1426). Only a page with the class `dark` on <html> (the color mode of the
-//   site sets it in the head, before the first paint) shows and fetches them (HomeMap.vue).
-// Both have the center and the zoom of the live map's first view, and the page sets them at 1:1 CSS pixels, centered on the
-// stage, which crops them, so the first paint has the scale and the center of the live map at every size (#1393).
+// Renders the first paint of the home page into app/assets/home-first-paint.html, which HomeMap.vue puts into the page, so that the
+// build needs no network (#1391). The file is the `html` of one `renderFirstView` of 2560 by 1600 CSS pixels (#3704): its style sheet,
+// the SVG and the layer of the controls.
+// - The SVG has both color schemes (`colorScheme: 'auto'` with `darkModeSelector: '.dark'`, #3630): the light one, and a CSS rule
+//   with the dark values that applies under the class `dark`, which the color mode of the site sets on <html> in the head, before the
+//   first paint. The live map follows the color mode of the site, and its style reads the global state `color-scheme`, which the
+//   render sets for each scheme as the map does (#1426).
+// - The renderer centers the SVG on the stage at 1:1 CSS pixels, and the stage crops it, so the first paint has the scale and the
+//   center of the live map's first view at every size of the stage up to 2560 by 1600 (#1393). A larger stage scales it up.
+// - The controls (and the credits) sit at the corners of the stage, as in the live map, in the light and the dark colors. The
+//   credits are in both forms, and a container query shows the folded one on a stage of 640 px or less, as the map folds them (#3646).
+// The SVG is coarser than the default of a first view, so that the page stays small: points on a grid of 2 px (`precision`), and a
+// larger `simplify` of the fill layers. The layers of the style have their own `map-jr:ssr` values, which these replace.
 // Run it when the first view of app/utils/home-scenes.ts or the renderer changes: `pnpm --dir website first-paint` (it needs
-// `pnpm build` in the root of the repository, and the network). `--check` renders again and exits with 1 when a file differs.
+// `pnpm build` in the root of the repository, and the network). `--check` renders again and exits with 1 when the file differs.
 import {readFileSync, writeFileSync} from 'node:fs';
 import {renderFirstView} from '../../dist/server.js';
 import {navigation, scale} from '../../dist/controls.js';
 
-const small = {file: new URL('../app/assets/home-first-paint.html', import.meta.url), width: 1000, height: 1000};
-const wide = {file: new URL('../public/home-first-paint-wide.svg', import.meta.url), width: 2560, height: 1600};
-const smallDark = {file: new URL('../public/home-first-paint-dark.svg', import.meta.url), width: 1000, height: 1000};
-const wideDark = {file: new URL('../public/home-first-paint-wide-dark.svg', import.meta.url), width: 2560, height: 1600};
+const file = new URL('../app/assets/home-first-paint.html', import.meta.url);
 const styleUrl = 'https://styles.map-jr.org/1/elevation-zero.json';
-// (A render gives `markup`, the picture and the layer of controls, and `css`, the style sheet of the controls.)
-const render = async ({width, height}, controls, colorScheme = 'light') => renderFirstView({
+const style = await (await fetch(styleUrl)).json();
+// The raster layer of shaded relief is left out (#1424, #2266): its tiles would load also where the picture is hidden, and embedded
+// with `inlineImages` they add about 25 KB (gzip), for a layer at opacity 0.1 at this zoom.
+const overrides = {natural_earth: {hidden: true}};
+// A `simplify` of 10 px for the fill layers (the style has 8) and of 8 px for the water (the style has 6). At 12 px the woods turn
+// angular at 2560 px wide, and a larger `minSize` empties the north of the view of its small woods and towns (#3704).
+for (const layer of style.layers) {
+    const own = layer.metadata?.['map-jr:ssr'];
+    if (layer.type === 'fill' && own && !own.hidden) overrides[layer.id] = {simplify: layer.id === 'water' ? 8 : 10};
+}
+const made = await renderFirstView({
     // The first view (`firstCamera` of app/utils/home-scenes.ts, with the first style of the demo "styles").
-    style: styleUrl, center: [8.33, 47.03], zoom: 10.6, width, height,
-    colorScheme, timeout: 120000, requestTimeout: 30000, ...(controls && {controls: [navigation(), scale()]}),
+    style, center: [-122.33, 37.77], zoom: 10, width: 2560, height: 1600, overrides, precision: 2,
+    colorScheme: 'auto', darkModeSelector: '.dark', controls: [navigation(), scale()],
+    timeout: 120000, requestTimeout: 30000,
 });
-// The SVG and the credits that come after it. The SVG is taken out of the box that the renderer puts around it, and its root gets the
-// style `place` in place of the placement of the renderer (#1427); the lines below replace `place` with their own.
-const place = 'position:absolute;inset:0;width:100%;height:100%';
-const box = '<div data-map-jr-ssr="" style="position:absolute;inset:0;overflow:hidden">';
-const split = html => {
-    const end = html.indexOf('</svg></div>') + '</svg>'.length;
-    if (!html.startsWith(box) || !/^<svg[^>]*data-map-jr-ssr/.test(html.slice(box.length)) || end < 6) throw new Error('[map-jr-gl site] first-paint: the render has no SVG.');
-    const own = /^(<svg[^>]*?) preserveAspectRatio="xMidYMid slice" style="[^"]*"/, inner = html.slice(box.length, end);
-    if (!own.test(inner)) throw new Error('[map-jr-gl site] first-paint: the SVG of the render does not have the placement that this script replaces. Update the pattern `own` to the root of the SVG.');
-    const svg = inner.replace(own, (_, open) => `${open} style="${place}"`);
-    return {svg, credits: html.slice(end + '</div>'.length)};
-};
-
-const [a, narrow, b, aDark, narrowDark, bDark, smallPictureDark] = await Promise.all([
-    render(small, true), render({width: 390, height: small.height}, true), render(wide),
-    render(small, true, 'dark'), render({width: 390, height: small.height}, true, 'dark'), render(wide, false, 'dark'), render(smallDark, false, 'dark'),
-]);
-const inline = split(a.markup);
-if (!inline.svg.includes(`style="${place}"`)) throw new Error('[map-jr-gl site] first-paint: the style of the SVG root is not the one that this script replaces.');
-// The controls markup of a render: its style sheet and its layer. The compact form has a few more rules (the width of the credits).
-const layer = made => ({css: made.css ? made.css.split('\n') : [], html: split(made.markup).credits});
-const regular = layer(a), compact = layer(narrow), regularDark = layer(aDark), compactDark = layer(narrowDark);
-// The style sheet has the dark rules already (under `.map-jr-dark`), so the dark layers need no more rules than the light ones.
-const css = [...regular.css, ...compact.css.filter(line => !regular.css.includes(line))].join('\n');
-const sheetOf = layers => layers.flatMap(one => one.css).join('\n');
-if (sheetOf([regularDark, compactDark]) !== sheetOf([regular, compact])) throw new Error('[map-jr-gl site] first-paint: the style sheet of the dark controls differs from the light one.');
-// A picture without the root style and without the marker of the server renderer, for a background image.
-const file = made => split(made.markup).svg.replace(`style="${place}"`, '').replace(' data-map-jr-ssr=""', '');
-const centred = `position:absolute;left:50%;top:50%;width:${small.width}px;height:${small.height}px;margin:-${small.height / 2}px 0 0 -${small.width / 2}px;max-width:none`;
-const files = new Map([
-    [small.file, `<div class="home-first-small">${inline.svg.replace(`style="${place}"`, `style="${centred}"`)}</div><style>${css}</style><div class="home-first-small-dark" role="img" aria-label="Map"></div>`
-        + `<div class="home-first-compact home-first-light">${compact.html}</div><div class="home-first-compact home-first-dark">${compactDark.html}</div>`
-        + `<div class="home-first-regular home-first-light">${regular.html}</div><div class="home-first-regular home-first-dark">${regularDark.html}</div>`],
-    [wide.file, file(b)],
-    [smallDark.file, file(smallPictureDark)],
-    [wideDark.file, file(bDark)],
-]);
+if (!/<div data-map-jr-ssr="" data-map-jr-scheme="[^"]+"[^>]*><svg[^>]*width="2560" height="1600"/.test(made.html)) throw new Error('[map-jr-gl site] first-paint: the render has no SVG of 2560 by 1600 with both color schemes. Check `colorScheme` and `darkModeSelector`.');
 if (process.argv.includes('--check')) {
-    const same = [...files].every(([file, text]) => readFileSync(file, 'utf8') === text);
+    const same = readFileSync(file, 'utf8') === made.html;
     console.log(same ? 'The first paint is current.' : 'The first paint differs from a new render. Run "pnpm --dir website first-paint".');
     process.exit(same ? 0 : 1);
 }
-for (const [file, text] of files) {
-    writeFileSync(file, text);
-    console.log(`Wrote ${file.pathname}: ${Buffer.byteLength(text)} bytes`);
-}
+writeFileSync(file, made.html);
+console.log(`Wrote ${file.pathname}: ${Buffer.byteLength(made.html)} bytes`);

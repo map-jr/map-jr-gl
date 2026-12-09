@@ -38,13 +38,12 @@ The map shows the controls of the last description, and each item of `controls` 
   last in the new corner. A control that is added again starts in its initial state, so a button that was turned
   on is off again. This is also true of a built-in control whose `position` changes.
 - **A duplicate.** When the list has the same control twice, the map shows it once. For two items of
-  [`custom`](#custom) with the same `key`, it shows the first. The development build warns once for each duplicate.
+  [`custom`](#custom) with the same `key`, it shows the first. The development build warns once for each duplicate ([E1195](messages.md#e1195)).
 - **Order.** When the map is created, the first control of a corner in the list is nearest to the corner. A control
   that a later description adds goes after the controls that the corner has.
-- **Loading.** Each control except [`custom`](#custom) appears a moment after the map adds it, because the map
-  loads the code of the controls then. When that code does not load, the console shows the error
-  `[map-jr-gl] E160 The control "<name>" could not be loaded` (the production build prints the code and the name only: see [Messages](messages.md#e160)), and the map works without the control. Serve every file of
-  `dist/` of the package from the folder of the file that the page imports.
+- **Loading.** Each control except [`custom`](#custom) appears a moment after the map adds it. When the code of the
+  controls does not load, the console shows the error [E160](messages.md#e160), and the map works without the
+  control. Serve every file of `dist/` of the package from the folder of the file that the page imports.
 - **Texts.** A change of [`locale`](description.md#locale) removes every control and adds it again with the new
   texts. See [The texts of the controls](#the-texts-of-the-controls).
 
@@ -73,10 +72,13 @@ Creates buttons to zoom in and out, and a compass that turns the map to the nort
 navigation(options?: NavigationOptions): ControlSpec
 ```
 
-A click on the compass sets the bearing to 0, and with `visualizePitch: true` also the pitch. A drag sideways on the
+A click on the compass sets the bearing to 0, and with `visualizePitch: true` also the pitch and the roll. A drag sideways on the
 compass changes the bearing. With `visualizePitch: true`, the compass tilts with the pitch, and a drag up or down on
 it changes the pitch. The zoom in button is
 disabled at the largest zoom level of the map, and the zoom out button at the smallest.
+
+The compass turns with the roll of the camera as well as with the bearing, as in MapLibre GL JS. With
+`visualizeRoll: false`, it turns with the bearing only.
 
 ### `NavigationOptions`
 
@@ -86,6 +88,7 @@ disabled at the largest zoom level of the map, and the zoom out button at the sm
 | `showZoom` | `boolean` | `true` | Whether the control shows the buttons to zoom in and out. |
 | `showCompass` | `boolean` | `true` | Whether the control shows the compass. |
 | `visualizePitch` | `boolean` | `false` | Whether the compass shows and changes the pitch as well as the bearing. |
+| `visualizeRoll` | `boolean` | `true` | Whether the compass turns with the roll of the camera as well as with the bearing. |
 <!-- ref:NavigationOptions:end -->
 
 ## `scale()`
@@ -217,6 +220,9 @@ the scheme opposite to that of the system, and the next click sets `'auto'` agai
 `'light'`, `'dark'` or no value, a click switches between `'light'` and `'dark'`. See
 [Light and dark maps](../guide/color-scheme.md#let-the-user-switch-the-scheme) for an example.
 
+With [`darkModeSelector`](description.md#darkmodeselector), the scheme that the selector gives takes the place of the
+scheme of the system. The control changes the map only, and it does not change the class of the page.
+
 ## `styles()`
 
 Creates a button that opens a list of styles. Each entry shows a square picture of its style with its label below
@@ -277,27 +283,25 @@ const map = createMap('map', {
 | `style` | `(style: StyleSpecification, entry: StyleEntry) => StyleSpecification \| void` | Changes the style of a picture only. It gets a copy of the style of the entry with absolute URLs, and changes it in place or returns another style. The map keeps the style of the entry. |
 | `ssr` | `boolean` | Applies the overrides of `metadata["map-jr:ssr"]` of each layer to the pictures, before `style`: `hidden`, `filter`, `minzoom`, `maxzoom`, `paint` and `layout`. Default `true`. |
 
-For `ssr` and `style`, the control loads a style that is a URL itself, through the request path of the map: the
-protocols of [`addProtocol`](exports.md#addprotocol), the `transformRequest` of the description and its timeout. The
-map has usually loaded the style before, so the browser cache answers. The hidden maps also use the `transformRequest`
-of the description. The picture of a `{light, dark}` entry uses `light` for the button "Light" and `dark` for the
-button "Dark".
+The pictures request their styles and tiles with the protocols of [`addProtocol`](exports.md#addprotocol) and the
+`transformRequest` of the description. The picture of a `{light, dark}` entry uses `light` for the button "Light"
+and `dark` for the button "Dark".
 
-When a picture fails, its entry shows the placeholder, the control warns once for that entry, and the next picture
-starts. The warning names the label of the entry and the reason:
+When a picture fails, its entry shows the placeholder and stays usable, the control warns once for that entry, and
+the next picture starts. A picture fails when:
 
 - the style URL answers with an HTTP error, or its answer is not a style;
 - the style URL does not answer in 20 seconds;
 - `preview.style` throws, or returns a value that is not a style object with `version`, `sources` and `layers`;
-- the hidden map reports an error before the style has loaded.
+- the map of the picture reports an error before the style has loaded.
+
+A picture that takes more than 20 seconds to draw ends with no warning, and its entry shows the placeholder.
 
 A `preview` with `center` and no `zoom`, or `zoom` and no `center`, warns, and the pictures show the view of the map.
 
 In the official styles, the overrides hide most labels, the buildings and most roads at zoom 14, and the dark style
-draws as an almost even dark area. With `ssr: false`, the pictures show the full style.
-
-With the overrides, six pictures of the official styles take less time to draw: 3.8 s instead of 4.0 s at zoom 11,
-and 4.3 s instead of 5.5 s at zoom 14, on a machine without a GPU.
+draws as an almost even dark area. The overrides also make the pictures faster to draw. With `ssr: false`, the
+pictures show the full style.
 
 This example hides the labels and the icons of the pictures:
 
@@ -384,24 +388,19 @@ An application that passes `style` itself, as a component of Vue, React or Svelt
 the old style again. A new `onStyleChange` function in a later description replaces the earlier one, and the map
 keeps the control.
 
-The pictures are 80 × 80 CSS pixels. Small maps, hidden from the page, draw them one after the other with
-[`toBlob`](map.md#toblob), one map for each picture, and are then removed. They start when the map is first idle, so
-that they do not delay the map, or at the first click on the button if that comes earlier. The list opens with the
+The pictures are 80 × 80 CSS pixels. Small maps that are hidden from the page draw them one after the other. They
+start when the map is first idle, or at the first click on the button if that comes earlier. The list opens with the
 labels at once and shows each picture when it is ready.
 
 The picture of an entry shows its `terrain`, and its `globalState` over the `globalState` of the application.
 
-- **A style that fails.** An error before the style of an entry has loaded, such as a failed request or an answer that
-  is not a style, ends its picture at once. A picture that takes more than 20 seconds also ends. The entry then has no
-  picture and stays usable.
 - **What the pictures show.** Without `preview`, a picture has the center, the bearing and the pitch of the map. Its
   zoom is the zoom of the map minus log2 of the shorter side of the map divided by the side of a picture, and not below
-  the `minZoom` of the map. A 600 × 400 map with 80 px pictures lowers the zoom by 2.3 levels, so a picture shows
-  the 400 × 400 px area at the center of the map, with labels at their usual size.
+  the `minZoom` of the map. A picture therefore shows the square of the shorter side at the center of the map, with
+  labels at their usual size.
 - **A new view.** Without `preview`, the pictures follow the view of the map. They are drawn again when the map has
   been idle for 2 seconds on a new view, in a page that is visible, and when the list opens on a new view. A view is
-  new when it differs visibly from the view of the pictures, which has the lowered zoom: the center moved by a quarter
-  of a picture, the zoom by half a level, or the bearing or the pitch by 10 degrees.
+  new when its center moved by a quarter of a picture, its zoom by half a level, or its bearing or pitch by 10 degrees.
 - **Drawing again.** The old pictures stay until the new ones replace them. The drawing stops after the current
   picture when the map moves, or when the list closes if the opening started it. It starts again at the next idle or
   the next opening.
@@ -426,9 +425,8 @@ two entries one after the other, one drawn with `colorScheme: 'light'` and one w
 the label of the entry, and a sun or a moon on the picture marks the form. Their accessible names add the form, for
 example "Paper, Dark", with the texts `StylesControl.Light` and `StylesControl.Dark` of `locale`.
 
-`colorSchemes` is a field of each entry (the objects of `entries`). It is not an option of `styles()`, it is not a field of
-the description, and no field `colorScheme` exists on an entry. The development build warns about `colorScheme` on an
-entry, and about `colorScheme` or `colorSchemes` on the options of `styles()`, because the control ignores them.
+`colorSchemes` is a field of each entry (the objects of `entries`), and not an option of `styles()`. An entry has no
+field `colorScheme`. The development build warns about such a field ([E2867](messages.md#e2867)).
 
 A choice of a picture sets `style`, `terrain`, `globalState` and `colorScheme` of the description with one `patch`,
 calls `onStyleChange` when the entry changed, and calls `onColorSchemeChange` of the description when the scheme changed. A choice of the other
@@ -438,7 +436,7 @@ with `aria-pressed="true"`.
 The scheme of a choice follows the rule of [`colorScheme()`](#colorscheme):
 
 - When the description has `colorScheme: 'auto'`, or has had it while the control was on the map, a choice of the
-  form whose scheme is the scheme of the system keeps or sets `'auto'`. A choice of the other form sets `'light'` or
+  form whose scheme is the scheme of the system (or of [`darkModeSelector`](description.md#darkmodeselector)) keeps or sets `'auto'`. A choice of the other form sets `'light'` or
   `'dark'`. For example, with `'auto'` and the system in dark, the dark form keeps `'auto'`, the light form sets
   `'light'`, and the dark form then sets `'auto'` again.
 - When the description has never had `'auto'`, a choice sets `'light'` or `'dark'`, never `'auto'`.
@@ -513,7 +511,7 @@ Pass `element`, or `onAdd` with `onRemove`. When both are passed, the map uses `
 - The map adds the class `map-jr-ctrl` to `element`, and an element without it receives no clicks. An assignment to
   `className` removes the class: add your own classes with `classList.add`.
 - The map keeps the element that it received first for a `key`. To show another element, pass it with a new `key`.
-- `onAdd` receives the map on which the main API is built (`Map`), and not the object that `createMap` returns. Its
+- `onAdd` receives an internal map object (`Map`), and not the object that `createMap` returns. Its
   methods `on`, `off`, `getContainer`, `getCanvas`, `project`, `unproject`, `getZoom`, `getCenter` and `getBearing`
   work as in MapLibre GL JS. Another method can be missing or differ from MapLibre GL JS. To move the map from such a
   control, call the methods of the map that `createMap` returns, as the example below does.

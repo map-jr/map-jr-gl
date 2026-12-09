@@ -85,7 +85,9 @@ const placeholderNames = [
     ['server.ts', 'name', /renderElement\(\): "/, 'attribute name'],
     ['server.ts', 'cause?.message', null, 'cause'],
     ['vue.ts', 'cause?.message', null, 'cause'],
-    ['layers-more.ts', 'JSON.stringify(name)', /hillshade-method/, 'hillshade method'],
+    ['nuxt-image-server.ts', 'cause?.message', null, 'cause'],
+    ['nuxt-fonts.ts', 'cause?.message', null, 'cause'],
+    ['hillshade-lights.ts', 'JSON.stringify(name)', /hillshade-method/, 'hillshade method'],
     ['style-images.ts', 'name', /the image "/, 'image name'],
 ];
 /** The placeholders that say nothing about what they stand for. A piece of a message that gets one of these fails the check. */
@@ -96,6 +98,8 @@ const genericNames = new Set(['name', 'value', 'v']);
 const srcPath = new Map(srcFiles().filter(f => !f.endsWith('.d.ts')).map(f => [path.posix.basename(f), path.join(root, 'src', f)]));
 const files = [...srcPath.keys()].sort();
 const readSrc = file => readFileSync(srcPath.get(file), 'utf8');
+// The texts of src/page/mistakes.ts that a file prints with `console.error(mistake(N))`, by code: they are errors of that file (#3395).
+const errorTexts = new Map(files.flatMap(f => [...readSrc(f).matchAll(/console\.error\(mistake\((\d+)\b/g)].map(m => [+m[1], f])));
 /** An import from src/page/mistakes.ts, from a file in the same folder or in another folder of src/. */
 const mistakesImport = /import\s*\{([^}]*)\}\s*from\s*'(?:\.\.?\/)+(?:[\w-]+\/)*mistakes\.ts'/g;
 const problems = [];
@@ -206,6 +210,27 @@ for (const file of files) {
         }
         return '';
     };
+    /** `__DEV__` is true when the expression is (`__DEV__`, `__DEV__ && x`), or false when it is (`!__DEV__`, `!__DEV__ || x`). */
+    const isDev = n => n.type === 'Identifier' && n.name === '__DEV__';
+    const devTrue = n => isDev(n) || n.type === 'LogicalExpression' && n.operator === '&&' && (devTrue(n.left) || devTrue(n.right));
+    const devFalse = n => n.type === 'UnaryExpression' && n.operator === '!' && isDev(n.argument) || n.type === 'LogicalExpression' && n.operator === '||' && (devFalse(n.left) || devFalse(n.right));
+    const leaves = s => s.type === 'ReturnStatement' || s.type === 'ThrowStatement' || s.type === 'BlockStatement' && s.body.length > 0 && leaves(s.body.at(-1));
+    /**
+     * The message exists only in the development build (#3839): a `__DEV__` guard is above it (`if (__DEV__ ...)`, `__DEV__ && ...`,
+     * `__DEV__ ? message : ''` with no message in the other branch), or an earlier `if (!__DEV__ ...) return;` of the same block
+     * ends the function first. A function that only guarded callers call is not followed.
+     */
+    const devOnly = node => {
+        if (node.type === 'ConditionalExpression' && devTrue(node.test) && !text(node.alternate).includes(PREFIX)) return true;
+        for (let n = node, p = n.parent; p; n = p, p = p.parent) {
+            if ((p.type === 'IfStatement' || p.type === 'ConditionalExpression') && p.consequent === n && devTrue(p.test)) return true;
+            if ((p.type === 'IfStatement' || p.type === 'ConditionalExpression') && p.alternate === n && devFalse(p.test)) return true;
+            if (p.type === 'LogicalExpression' && p.operator === '&&' && p.right === n && devTrue(p.left)) return true;
+            if (p.type === 'BlockStatement' || p.type === 'Program')
+                for (const s of p.body) { if (s === n) break; if (s.type === 'IfStatement' && devFalse(s.test) && leaves(s.consequent)) return true; }
+        }
+        return false;
+    };
     const add = (node, message, extra = {}) => {
         if (!/[a-z]{3}/.test(bare(message))) return;
         const kind = extra.kind || kindOf(node);
@@ -216,7 +241,7 @@ for (const file of files) {
         // (The branches of one expression can give texts with codes of their own.)
         const key = file + ' ' + (extra.site ?? node).start + ' ' + code;
         let site = sites.find(x => x.key === key);
-        if (!site) sites.push(site = {key, file, kind, code: code === undefined ? undefined : +code, texts: [], alias: extra.alias});
+        if (!site) sites.push(site = {key, file, kind, code: code === undefined ? undefined : +code, texts: [], alias: extra.alias, dev: devOnly(node)});
         site.texts.push(message);
         if (code === undefined && !extra.later) problems.push(`${file}: "${message.slice(0, 70)}" has no code. Write E and the number of its issue after the prefix, for example "[map-jr-gl] E${2148} ..." (see docs/development/error-codes.md).`);
     };
@@ -305,7 +330,7 @@ for (const file of files) {
                 if (!/[a-z]{3}/.test(bare(message))) continue;
                 messages.push(PREFIX + ' ' + message);
                 let site = sites.find(x => x.key === file + ' text ' + n);
-                if (!site) sites.push(site = {key: file + ' text ' + n, file, kind: 'Warning', code: n, texts: []});
+                if (!site) sites.push(site = {key: file + ' text ' + n, file, kind: errorTexts.has(n) ? 'Error' : 'Warning', code: n, texts: []});
                 site.texts.push(`${PREFIX} E${n} ${message}`);
             }
         }
@@ -333,6 +358,8 @@ for (const site of sites) {
     if (site.code === undefined) continue;
     const owner = byCode.get(site.code);
     if (!owner) { byCode.set(site.code, {...site, texts: [...site.texts]}); continue; }
+    // (A code is for the development build only when every place that raises it is.)
+    owner.dev = owner.dev && site.dev;
     if (site.alias || owner.alias) { owner.texts.push(...site.texts.filter(t => !owner.texts.includes(t))); if (owner.alias && !site.alias) Object.assign(owner, {file: site.file, kind: site.kind, alias: false}); continue; }
     problems.push(`${site.file}: the code E${site.code} of "${site.texts[0].slice(0, 60)}" is also the code of "${owner.texts[0].slice(0, 60)}" in ${owner.file}. Give the newer message the number of its issue, or that number plus 10000.`);
 }
@@ -375,12 +402,12 @@ const compatRaised = new Set();
 for (const f of files.filter(f => /^(compat-|maplibre-compat)/.test(f)))
     for (const line of readSrc(f).split('\n'))
         if (!/^\s*(\*|\/\/|\/\*)/.test(line)) for (const m of line.matchAll(/\b(?:mistake|warnOnce|warn)\((\d+)\b/g)) compatRaised.add(+m[1]);
-const entryOf = (code, file) => file === 'server.ts' ? 'the server renderer' : file === 'host.ts' ? 'the main API' : file === 'mistakes.ts' ? (sites.some(x => x.alias && x.code === code && x.file === 'host.ts') ? 'the main API' : compatCodes.has(code) ? 'the compat entry (development build only)' : compatRaised.has(code) ? 'both entries (development build only)' : 'the main API (development build only)')
-    : /^(compat-|maplibre-compat)/.test(file) ? 'the compat entry' : file === 'vue.ts' ? 'the Vue component' : file === 'nuxt.ts' ? 'the module for Nuxt' : file === 'react.ts' ? 'the React component' : 'both entries';
+const entryOf = (code, file) => file === 'server.ts' ? 'the server renderer' : file === 'host.ts' ? 'the main API' : file === 'mistakes.ts' && /^nuxt/.test(errorTexts.get(code)) ? 'the module for Nuxt (development build only)' : file === 'mistakes.ts' ? (sites.some(x => x.alias && x.code === code && x.file === 'host.ts') ? 'the main API' : compatCodes.has(code) ? 'the compat entry (development build only)' : compatRaised.has(code) ? 'both entries (development build only)' : 'the main API (development build only)')
+    : /^(compat-|maplibre-compat)/.test(file) ? 'the compat entry' : file === 'vue.ts' ? 'the Vue component' : /^nuxt/.test(file) ? 'the module for Nuxt' : file === 'react.ts' ? 'the React component' : 'both entries';
 const plain = text => text.replace(/\n/g, ' ').replace(/^\[map-jr-gl\] E\d+ /, '').replace(/^\[map-jr-gl\] (<method>\(\): )E\d+ /, '$1').replace(/^\[map-jr-gl\] (\w+\(\): )/, '$1');
-/** The line of tags under a heading: the kind, the entry, and "Development build only". The site shows the inline code of this line as tags (website/build/markdown.ts). */
+/** The line of tags under a heading: the kind, the entry, and "Development build only". The site shows the inline code of this line as tags (website/build/messages.ts). */
 const tags = (code, x) => {
-    const entry = entryOf(code, x.file), dev = / \(development build only\)$/.test(entry);
+    const entry = entryOf(code, x.file), dev = x.dev || / \(development build only\)$/.test(entry);
     const name = entry.replace(/ \(development build only\)$/, '').replace(/^the /, '');
     return [x.kind, name[0].toUpperCase() + name.slice(1), ...dev ? ['Development build only'] : []].map(t => '`' + t + '`').join(' ');
 };
@@ -388,7 +415,7 @@ const tags = (code, x) => {
 const valueNames = new Map();
 for (const file of files) for (const [code, names] of productionNames(readSrc(file), srcPath.get(file))) valueNames.set(code, names);
 /** What the production build prints for a code, with each value as `name=…`; nothing for a message that production does not have. */
-const production = (code, x) => /development build only|server renderer/.test(entryOf(code, x.file)) ? ''
+const production = (code, x) => x.dev || /development build only|server renderer/.test(entryOf(code, x.file)) ? ''
     : `\`Production build\`\n\n\`\`\`text\n[map-jr-gl] ${x.texts.some(t => t.startsWith(`${PREFIX} <method>(): `)) ? '<method>(): ' : ''}E${code} ${LINK}${code}${(valueNames.get(code) ?? []).map(n => ` ${n}=…`).join('')}\n\`\`\`\n\n`;
 /**
  * The paragraph of a code (#2484): a comment `// E<code>: <text>` in src/, on the lines before the place that raises the code.
@@ -398,6 +425,12 @@ const production = (code, x) => /development build only|server renderer/.test(en
 const paragraphs = readParagraphs(files.map(f => [f, readSrc(f)]));
 problems.push(...paragraphProblems(paragraphs, code => byCode.has(code)));
 const paragraphOf = code => { const x = paragraphs.get(code)?.[0]; return x ? paragraphText(x) + '\n\n' : ''; };
+// The order of the sections on the page (#3257): by the last two digits of the code, and by the code where those are equal. A new
+// code takes the number of its issue, so the new codes of one batch are the highest numbers; in the order of the numbers each
+// new section would go between the same two sections, and two pull requests that each add a code would conflict in git. In
+// this order two new codes meet only when their numbers end in the same two digits. The docs site shows the sections in the
+// order of the numbers (website/build/messages.ts).
+const pageOrder = (a, b) => a % 100 - b % 100 || a - b;
 const sections = new Map();
 for (const [code, x] of byCode) sections.set(code, `## E${code}\n\n${tags(code, x)}\n\n` + paragraphOf(code) + production(code, x) + (production(code, x) ? '`Development build`\n\n' : '') + x.texts.map(t => '```text\n' + plain(t) + '\n```').join('\n\n'));
 for (const [code, section] of before) if (!byCode.has(code)) sections.set(code, isRemoved(section) ? section : section.replace(/\n\n/, `\n\nRemoved after ${pkg.version}.\n\n`));
@@ -428,7 +461,7 @@ A code stays the same in later versions. When a message is removed, its section 
 it was removed, and the code is not used again.
 
 ${START}
-${[...sections].sort((a, b) => a[0] - b[0]).map(x => x[1]).join('\n\n')}
+${[...sections].sort((a, b) => pageOrder(a[0], b[0])).map(x => x[1]).join('\n\n')}
 ${END}
 `;
 const json = JSON.stringify(Object.fromEntries([...byCode].sort((a, b) => a[0] - b[0]).map(([code, x]) => ['E' + code, {kind: x.kind.toLowerCase(), text: x.texts.map(plain)}])), null, 1) + '\n';

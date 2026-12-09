@@ -271,24 +271,21 @@ map and the frames per second.
 - `position` is `'top-right'` (the default), `'top-left'`, `'bottom-left'` or `'bottom-right'`. When the map is
   created, the first control of a corner in the list is nearest to the corner. A control that a later description
   adds goes after the controls that the corner has.
-- In the main API, a control appears a moment after the map is created, because the map loads the code of the
-  controls when it adds the first one. Importing the functions does not load that code.
+- In the main API, the controls appear a moment after the map, because their code loads when the map adds the first
+  control.
 - The attribution of the data is not in this list. The map shows it without a control: see
   [`attribution`](../reference/description.md#attribution) to change it or to turn it off. The example makes it compact.
 - In the compat entry, each control is a class of MapLibre GL JS that `addControl` adds.
-- The map renders in a worker when the browser can render there, and on the main thread otherwise.
-  [`renderer`](../reference/state.md#mapstate) of the state is `'worker'` or `'main'` once the map has loaded, and
-  `undefined` before. In the compat entry, `map.renderer` names the thread. The
-  [`stats`](../reference/events.md#mapevents) event reports the frames per second about once a second while the map
-  renders. To choose the thread, set [`renderer`](../reference/description.md#renderer) of the description to `'auto'` (the
-  default), `'worker'` or `'main'`. `'worker'` renders as `'auto'` does, and warns once when the map renders on the
-  main thread instead.
+- The line of text reads [`renderer`](../reference/state.md#mapstate) of the state (`'worker'` or `'main'`; in the
+  compat entry, `map.renderer`) and the [`stats`](../reference/events.md#mapevents) event, which reports the frames per
+  second about once a second while the map renders. See
+  [What each renderer needs](browser-support.md#what-each-renderer-needs) for the choice of the thread.
 
 These functions are available. Each one also accepts `position`.
 
 | Function | Control | Options and their defaults |
 |---|---|---|
-| `navigation()` | Buttons to zoom in and out, and a compass that turns the map to the north | `showZoom: true`, `showCompass: true`, `visualizePitch: false` |
+| `navigation()` | Buttons to zoom in and out, and a compass that turns the map to the north | `showZoom: true`, `showCompass: true`, `visualizePitch: false`, `visualizeRoll: true` |
 | `scale()` | A scale bar | `maxWidth: 100` (CSS pixels), `unit: 'metric'` (or `'imperial'`, `'nautical'`) |
 | `fullscreen()` | A button that shows the map on the full screen | |
 | `geolocate()` | A button that moves the map to the position of the user | `zoom: 14`, `positionOptions`, `trackUserLocation: false`, `showUserLocation: true` |
@@ -302,9 +299,8 @@ See [Controls](../reference/controls.md) for what each option does.
 
 ## Change or remove a control
 
-Pass a new list of controls in the description. In the main API, [`map.patch`](../reference/map.md#patch) replaces the
-fields that it is passed and keeps the other fields of the description, and `map.update` takes the complete
-description.
+Pass a new list of controls in the description, for example with [`map.patch`](../reference/map.md#patch) in the main
+API.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -378,10 +374,9 @@ const controls = [
 </template>
 ```
 
-The pictures are drawn by a small second map after the map is first idle, so they do not delay the map. A click on
-the button before that opens the list with its labels, and the pictures appear as they are ready. Without `preview`,
-each picture shows the area of the shorter side of the map around its center. The pictures follow the view of the
-map once the map has been idle for 2 seconds on a view that differs visibly.
+The pictures are drawn after the map is first idle, so they do not delay the map. Without `preview`, they show the
+area around the center of the map and follow its view. See [`StylesPreview`](../reference/controls.md#stylespreview) to
+set the view of the pictures.
 
 An entry with `colorSchemes: true` (for a style that reads the global state `color-scheme`, as the official styles
 do) or with `style: {light, dark}` shows a light and a dark picture. A choice of one sets the style and `colorScheme`,

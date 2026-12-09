@@ -18,7 +18,7 @@ const noEffect: Record<string, 1> = {};
 const accepted = (type: string, options: Record<string, unknown>, names: string[]) => {
     if (__DEV__) for (const n of names) if (options[n] !== undefined && !noEffect[n]) {
         noEffect[n] = 1;
-        console.warn(`[map-jr-gl] E11510 ${type}: the option ${n} has no effect. Remove it; see "What is different" in docs/reference/maplibre-differences.md.`);
+        console.warn(`[map-jr-gl] E11510 ${type}: the option ${n} has no effect. Remove it; see "Options and layers with no effect" in docs/reference/maplibre-differences.md.`);
     }
 };
 import {toLngLat, type LngLatLike as Where} from './geo/geo.ts';
@@ -301,22 +301,4 @@ export default {
     supported, getVersion, setWorkerUrl, getWorkerUrl, setWorkerCount, getWorkerCount, setMaxParallelImageRequests, getMaxParallelImageRequests, setRTLTextPlugin, getRTLTextPluginStatus,
 };
 export {createTileMesh, type CreateTileMeshOptions, type TileMesh, type IndicesType} from './compat/tile-mesh.ts';
-/** The time that `setNow` froze, or `null` while the time runs. */
-let frozenAt: number | null = null;
-/** The current time in milliseconds (`performance.now()`), or the time that `setNow` froze. */
-export const now = (): number => frozenAt ?? performance.now();
-/**
- * Freezes the time that `now()` returns. The animations of the map keep their own clock and do not freeze, so a frame
- * that a script captures after `setNow` is not deterministic as it is in MapLibre GL JS. It warns once.
- */
-export const setNow = (timestamp: number): void => {
-    if (__DEV__ && frozenAt === null && !noEffect.setNow) {
-        noEffect.setNow = 1;
-        console.warn('[map-jr-gl] E11561 setNow(): only now() and isTimeFrozen() follow the frozen time. The animations of the map do not freeze. See "What is different" in docs/reference/maplibre-differences.md.');
-    }
-    frozenAt = timestamp;
-};
-/** Ends the time that `setNow` froze. */
-export const restoreNow = (): void => { frozenAt = null; };
-/** Returns `true` while the time that `now()` returns is frozen by `setNow`. */
-export const isTimeFrozen = (): boolean => frozenAt !== null;
+export {now, setNow, restoreNow, isTimeFrozen} from './compat/clock.ts';

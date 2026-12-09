@@ -87,6 +87,47 @@ export default async function elevationAndHash({page, mode, decodes}) {
     }
     check('compat: without terrain the camera stays at or above sea level, with the pitch and the zoom of MapLibre GL JS',
         JSON.stringify(seaLevel.jr) === JSON.stringify(seaLevel.ml) && seaLevel.jr[0][0] === 90, JSON.stringify(seaLevel));
+    // A center below sea level that is set back in the same task lifts the camera whether or not a frame comes between
+    // the two calls, as in MapLibre GL JS, where `setCenterElevation` lifts it at once (#3602). The main API applies the
+    // `centerElevation` of the description with the same call.
+    const briefly = {};
+    for (const lib of ['ml', 'jr']) for (const frame of [false, true]) {
+        briefly[`${lib}${frame ? '+frame' : ''}`] = await page.evaluate(async ([lib, frame, mode]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const m = new mod.Map({container: el, renderer: mode, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ca8'}}]}, center: [35.38, 31.55], zoom: 14, pitch: 60, attributionControl: false});
+            await new Promise(r => m.once('load', r));
+            const idle = () => new Promise(r => { m.once('idle', r); m.triggerRepaint(); });
+            await idle();
+            m.setCenterClampedToGround(false); m.setCenterElevation(-1e7);
+            if (frame) await new Promise(r => { m.once('render', r); m.triggerRepaint(); });
+            m.setCenterElevation(0);
+            await idle();
+            const out = [m.getZoom(), m.getPitch()].map(x => Math.round(x * 100) / 100);
+            m.remove(); el.remove();
+            return out;
+        }, [lib, frame, mode]);
+    }
+    check(`[${mode}] compat: a center below sea level for a moment gives the same zoom with and without a frame between the calls, as in MapLibre GL JS (#3602)`,
+        ['jr', 'jr+frame', 'ml+frame'].every(k => JSON.stringify(briefly[k]) === JSON.stringify(briefly.ml)) && briefly.jr[0] < 10, JSON.stringify(briefly));
+    // The page lifts its own copy of the camera in the call, so the zoom and the pitch are right before the engine reports (#3615).
+    const atOnce = {};
+    for (const lib of ['ml', 'jr']) {
+        atOnce[lib] = await page.evaluate(async ([lib, mode]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const m = new mod.Map({container: el, renderer: mode, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ca8'}}]}, center: [35.38, 31.55], zoom: 14, pitch: 60, attributionControl: false});
+            await new Promise(r => m.once('load', r));
+            m.setCenterClampedToGround(false); m.setCenterElevation(-1e7);
+            const out = [m.getZoom(), m.getPitch()];
+            m.remove(); el.remove();
+            return out;
+        }, [lib, mode]);
+    }
+    check(`[${mode}] compat: getZoom() and getPitch() right after setCenterElevation(-1e7) are those of MapLibre GL JS (#3615)`,
+        atOnce.ml[0] < 10 && atOnce.jr.every((v, i) => Math.abs(v - atOnce.ml[i]) < 0.05), JSON.stringify(atOnce));
     // jumpTo({elevation}) gives the center its height as MapLibre GL JS does: it lasts after setCenterClampedToGround(false)
     // and the ground replaces it while the center is clamped. easeTo does not read `elevation` in MapLibre GL JS 6.17 (#1852).
     const camElevation = {};

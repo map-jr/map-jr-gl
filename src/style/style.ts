@@ -27,6 +27,7 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
         sortKey: ['fill-sort-key', 'number', 0],
         layerOpacity: ['fill-layer-opacity', 'number', 1],
         layerBlend: ['fill-layer-blend', 'string', 'normal'],
+        round: ['fill-rounded-corner-distance', 'number', 0],
     },
     line: {
         color: ['line-color', 'color', '#000'],
@@ -49,6 +50,8 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
     },
     'fill-extrusion': {
         color: ['fill-extrusion-color', 'color', '#000'],
+        // (Unset, it is the compiled fill-extrusion-color: see compileLayer.)
+        roof: ['fill-extrusion-roof-color', 'color', '#000'],
         opacity: ['fill-extrusion-opacity', 'number', 1],
         height: ['fill-extrusion-height', 'number', 0],
         base: ['fill-extrusion-base', 'number', 0],
@@ -57,6 +60,11 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
         translate: ['fill-extrusion-translate', 'string', [0, 0]],
         translateAnchor: ['fill-extrusion-translate-anchor', 'string', 'map'],
         round: ['fill-extrusion-rounded-corner-distance', 'number', 0],
+        // (Read in the tile worker by the part `roofs`: see roof-shapes.ts. Below 0, the direction and the height are not set.)
+        // (An unknown shape is flat: see `ROOF_SHAPES` of roof-shapes.ts.)
+        roofShape: ['fill-extrusion-roof-shape', 'string', 'flat'],
+        roofDirection: ['fill-extrusion-roof-direction', 'number', -1],
+        roofHeight: ['fill-extrusion-roof-height', 'number', -1],
     },
     circle: {
         color: ['circle-color', 'color', '#000'],
@@ -193,13 +201,29 @@ export interface SSROverrides {
     paint?: Record<string, unknown>;
     /** Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. */
     layout?: Record<string, unknown>;
-    /** Drop vertices closer together than this many pixels (default 0.6). */
+    /**
+     * How much of fills and lines to drop in pixels, or the size of a shaded pixel of a `hillshade` layer. In
+     * `renderFirstView` and `renderElement`, the default is 3 for fills and for a `hillshade` layer, and 2 for lines. With `3`,
+     * the image of a `hillshade` layer is about a seventh of the size of `1` and the relief is blurred. On fills, which include fill-extrusion layers, and on lines, a larger value drops more
+     * vertices: a vertex goes when the triangle that it makes with its two neighbors has an area under (`simplify` / 2)²
+     * square pixels, so that spikes and zigzags go and corners stay. The first and the last point of each ring and line
+     * stay. With a value of 0 or less, only a vertex that rounds to the same point as the one before it goes.
+     * @default `0.6`; `1` on a `hillshade` layer
+     */
     simplify?: number;
     /**
-     * Drop features smaller than this many pixels (default 0.8). The tiles cut a road into many short pieces, and each
+     * Drop features smaller than this many pixels. In `renderFirstView` and `renderElement`, the default is 8 for fill and
+     * fill-extrusion layers. The tiles cut a road into many short pieces, and each
      * piece is tested on its own, so a large value on a line layer leaves gaps in the roads; keep it to a few pixels there.
+     * @default 0.8
      */
     minSize?: number;
+    /**
+     * The step in pixels to which the points of the fills and lines of the layer are rounded, from 0.01 to 10, as `precision`
+     * of the render. In `overrides` it comes before the `precision` option of the render, and in `map-jr:ssr` of the layer after
+     * it. `precision` in `metadata["map-jr:ssr"]` of the style comes last.
+     */
+    precision?: number;
 }
 export const SSR_KEY = 'map-jr:ssr';
 
@@ -226,6 +250,8 @@ export interface CompiledLayer {
     paint: Record<string, string>;
     /** Fill layers: the style sets `fill-outline-color` (also to a transparent color, which draws no edges). Unset, the edges take the fill color. */
     outlined?: boolean;
+    /** Fill-extrusion layers: the style sets `fill-extrusion-roof-color`. Unset, the roofs take `fill-extrusion-color`. */
+    roofed?: boolean;
     ssr?: SSROverrides;
     /** Heatmap layers: the color for each density (see colorRamp). Line layers: the colors of `line-gradient` along the line. */
     ramp?: Uint8Array;
@@ -262,7 +288,7 @@ export const LIGHT_PROPS = ['direction', 'altitude', 'shadow', 'highlight'];
  * that it stays fixed on the screen. The globe moves the point by this many tile units before it projects it.
  */
 export function mapTranslate(t: unknown, anchor: unknown, bearing: number): [number, number] {
-    const [x = 0, y = 0] = (Array.isArray(t) ? t : []) as number[];
+    const v = Array.isArray(t) ? t as number[] : undefined, x = v?.[0] ?? 0, y = v?.[1] ?? 0;
     if (anchor !== 'viewport' || !bearing || !(x || y)) return [x, y];
     const a = bearing * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
     return [x * c - y * s, x * s + y * c];
@@ -300,6 +326,8 @@ export function compileLayer(l: LayerJSON): CompiledLayer | null {
         const [name, kind, def, values] = spec[k];
         const v = l.paint?.[name] ?? l.layout?.[name];
         // These properties of a hillshade layer take one value or a list of values, one for each light. A list is kept as it is.
+        // fill-extrusion-roof-color that the style does not set is fill-extrusion-color, so that a transition to or from it starts or ends there.
+        if (k === 'roof' && v == null) { p.roof = p.color; continue; }
         p[k] = l.type === 'hillshade' && LIGHT_PROPS.includes(k) && Array.isArray(v) ? compileProp(typeof v[0] !== 'string' || parseColor(v[0]) ? ['literal', v] : v, 'string', def) : compileProp(v, kind, def, values);
     }
     // A server-only extra filter is compiled separately, so it can be an expression even when the layer's own filter is legacy syntax.
@@ -330,6 +358,7 @@ export function compileLayer(l: LayerJSON): CompiledLayer | null {
         visible: (Array.isArray(l.layout?.visibility) ? compileProp(l.layout.visibility, 'string', 'visible').eval(0) : l.layout?.visibility) !== 'none', keep: l.keep, filter: own && extra ? c => own(c) && extra(c) : own ?? extra, p,
         paint: Object.fromEntries(Object.entries(l.paint ?? {}).map(([k, v]) => [k, JSON.stringify(v)])),
         outlined: l.type === 'fill' && l.paint?.['fill-outline-color'] != null,
+        roofed: l.type === 'fill-extrusion' && l.paint?.['fill-extrusion-roof-color'] != null,
     };
 }
 
@@ -351,8 +380,9 @@ function blend(a: any, b: any, t: number, color: boolean): any {
  * of the same layer before (`was`, compiled from `old`) goes from the old value to the new one, eased, over the
  * `duration` after the `delay` (ms) of its `*-transition`, or else of the style's `transition`, or else 300 and 0.
  * Values that a feature decides, texts, and lists of another length change at once. Gives the end of the last one (0 for none).
+ * `clock` gives the time of a frame (the time of `setNow` of the compat entry while it is frozen; #3141).
  */
-export function transition(l: CompiledLayer, json: LayerJSON, was: CompiledLayer, root: {duration?: number; delay?: number} | undefined, now: number): number {
+export function transition(l: CompiledLayer, json: LayerJSON, was: CompiledLayer, root: {duration?: number; delay?: number} | undefined, now: number, clock = () => performance.now()): number {
     let last = 0;
     if (was.type !== l.type) return last;
     for (const k in l.p) {
@@ -366,7 +396,7 @@ export function transition(l: CompiledLayer, json: LayerJSON, was: CompiledLayer
         // An outline color that the style did not set was the fill color (as in MapLibre GL JS), so it changes from that color.
         const start = k === 'outline' && l.type === 'fill' && !was.outlined && !was.p.color.dd ? was.p.color : from;
         l.p[k] = {dd: false, zoom: true, tokens: to.tokens, end, to, eval(zoom, f) {
-            const t = performance.now();
+            const t = clock();
             if (t >= end) return to.eval(zoom, f);
             const a = start.eval(zoom, f);
             return t < begin ? a : blend(a, to.eval(zoom, f), ease((t - begin) / span), kind === 'color' || kind === 'colorArray');

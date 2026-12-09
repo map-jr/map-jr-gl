@@ -24,11 +24,11 @@ export const requestError = (what: string, url: string, reason: unknown, cause?:
 /** The error of a response with an HTTP error status. */
 export const httpError = (what: string, url: string, status: number) => requestError(what, url, 'HTTP ' + status, undefined, status);
 /**
- * Whether a failed request would fail again: an HTTP status 4xx, or a rejection by a custom protocol or by
- * `transformRequest`. A network error and an HTTP status 5xx are worth another request (#652). Such an error has
+ * Whether a failed request would fail again: an HTTP status 4xx other than 408 and 429, or a rejection by a custom protocol or by
+ * `transformRequest`. A network error, an HTTP status 408, 429 and 5xx are worth another request (#652). Such an error has
  * `final: true`, also after it crossed from a tile worker. The message is read for an error that comes from elsewhere.
  */
-export const finalFailure = (err: {final?: boolean; message?: unknown}) => !!err.final || /HTTP 4\d\d\b|\bthe protocol rejected it: |\btransformRequest threw: /.test(String(err.message));
+export const finalFailure = (err: {final?: boolean; message?: unknown}) => !!err.final || /HTTP 4(?!08\b|29\b)\d\d\b|\bthe protocol rejected it: |\btransformRequest threw: /.test(String(err.message));
 const KINDS: Record<string, string> = {Tile: 'tile', RasterTile: 'tile', SpriteJSON: 'sprite', SpriteImage: 'sprite image', Glyphs: 'glyphs', Font: 'font', Image: 'image'};
 function fetchRules(rules: () => RequestRules | undefined, ask: Ask, kind: string): typeof fetch {
     return async (input, init) => {
@@ -66,9 +66,12 @@ export function withTimeout(f: typeof fetch, ms = 30000): typeof fetch {
         return Promise.race([f(input, {...init, signal: ac.signal}), new Promise<never>((_, fail) => ac.signal.addEventListener('abort', () => fail(ac.signal.reason)))]).then(res => {
             // The timer runs on until the body has been read (an abort also ends a body that never finishes), and stops then (#415).
             if (!res.body) return done(), res;
+            // While nobody reads the body, the timer does not keep a Node.js process alive for the whole timeout (#3570).
+            const idle = timer as {ref?: () => void; unref?: () => void};
+            idle.unref?.();
             for (const m of ['arrayBuffer', 'json', 'text', 'blob'] as const) {
                 const read = res[m];
-                Object.defineProperty(res, m, {value: () => read.call(res).finally(done)});
+                Object.defineProperty(res, m, {value: () => (idle.ref?.(), read.call(res).finally(done))});
             }
             return res;
         }, e => { done(); throw e; });

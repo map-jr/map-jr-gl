@@ -166,9 +166,15 @@ export default async function requests({page, mode}) {
     }
     // #1675: a range of glyphs and a font file of font-faces reach a protocol with the type `arrayBuffer`, as in MapLibre GL JS.
     {
-        const r = await page.evaluate(async () => {
+        // The font file is a valid font, because Firefox reports a font that it rejects as a page error (#2260).
+        const {squareFont} = await import('../fixtures/square-font.mjs');
+        const r = await page.evaluate(async fontBytes => {
             const m = window.map, mod = await import('/dist/map-jr-gl-maplibre-compat.js'), asked = {};
-            mod.addProtocol('gly1675', async request => { asked[request.url.endsWith('.woff2') ? 'font' : 'glyphs'] ??= request.type; return {data: new ArrayBuffer(0)}; });
+            mod.addProtocol('gly1675', async request => {
+                const isFont = request.url.endsWith('.woff2');
+                asked[isFont ? 'font' : 'glyphs'] ??= request.type;
+                return {data: isFont ? new Uint8Array(fontBytes).buffer : new ArrayBuffer(0)};
+            });
             const glyphs = m.getStyle().glyphs, faces = m.getFontFaces(), c = m.getCenter(), quiet = () => {};
             m.on('error', quiet);
             try {
@@ -180,7 +186,7 @@ export default async function requests({page, mode}) {
                 m.removeLayer('g1675'); m.removeSource('g1675');
             } finally { m.setGlyphs(glyphs ?? null); m.setFontFaces(faces); m.off('error', quiet); mod.removeProtocol('gly1675'); }
             return asked;
-        });
+        }, [...squareFont('F1675')]);
         check(`[${mode}] addProtocol: a range of glyphs and a font file have the request type arrayBuffer, as in MapLibre GL JS (#1675)`,
             r.glyphs === 'arrayBuffer' && r.font === 'arrayBuffer', JSON.stringify(r));
     }

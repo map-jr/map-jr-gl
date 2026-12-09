@@ -49,6 +49,10 @@ subagent that still runs when the session ends is lost, with its report.
 - **Hand off at the next such point** after the first compaction of your context, after a restart of the container, or
   when the session is about a day old. The best point is not measured yet: write the age of the session and what
   went wrong into the entry of the handoff, so that the next change of this rule has numbers.
+- **Hand off after about 20 merged pull requests** (the owner, 2026-12-08, an experiment that starts overnight). Count
+  the pull requests of your row that merged since your session started. After the twentieth, hand off at the next point
+  where your batch ends. You may merge a few more, up to about 25, when a worker or a pull request is close to done and
+  a handoff would lose its context. Write the count into the entry of the handoff.
 - **Write the handoff into the coordination issue,** under "Handoff": what the successor takes, each open pull request
   with what it waits for, each question to the owner that has no answer, and what you did not finish. Do not write it
   into a file: a cloud container loses `.cache/`, and "Where a document goes" of `docs/development.md` gives a
@@ -131,10 +135,11 @@ Scope: the whole issue. Triage found it open, starting at `src/engine/engine.ts:
 Keep out of: `src/compat/compat-map.ts` (another worker, #7).
 ```
 
-- **A bundle** (up to four small fixes of tests or of the agent tools, no change of `src/`; #1603) is one worker and
-  one branch. List each issue in the prompt with its own scope line; the worker makes one commit for each issue, and
-  the body of the pull request says `Fixes #N` for each. Give a bundle only issues that triage found to be a few lines
-  each, so that one slow issue does not hold the others.
+- **A bundle** (up to four small fixes of tests or of the agent tools, #1603, or up to four small fixes of `src/` of
+  a line or two each, #3559) is one worker and one branch. List each issue in the prompt with its own scope line;
+  the worker makes one commit for each issue, with its own test, and the body of the pull request says `Fixes #N`
+  for each. Give a bundle only issues that triage found to be a few lines each, so that one slow issue does not
+  hold the others. `scripts/agents/dispatch.mjs` does not plan bundles: the coordinator picks the issues.
 - **A cluster issue** (one root cause and its list "Symptoms"; #2578) is one worker and one branch. Name the cluster
   issue in the prompt, and the worker reads each symptom issue. Give a cluster only causes that triage confirmed
   (#2581), and give the clusters that change the same file to one worker after the other. The pull request closes
@@ -205,7 +210,10 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
 - **Watch the checks** with `node scripts/agents/prs.mjs --watch` in a `Monitor` (it prints one line when the checks
   of a head finish, also for CI on `main`, which sends no event), or with `subscribe_pr_activity` when the repository
   is in the session. The script uses only `gh api` REST, so it also runs in a cloud session. A Monitor
-  ends after 30 minutes; start it again.
+  ends after 30 minutes; start it again. It also reports a pull request that is green with auto-merge on and has
+  stayed out of the merge queue for 30 minutes: turn auto-merge off (`gh api -X DELETE …/ccr/auto_merge`) and on
+  again, which adds it to the queue. It also reports a green pull request that the queue removed and left with
+  auto-merge off (#3377): turn auto-merge on again.
 - **Send a CI failure, a review finding or a decision of the owner to the worker that opened the pull request**
   (`SendMessage`): the failure and the check run, not the task again. A follow-up costs 10,000 to 20,000 tokens and a
   new worker about 100,000. A worker that ended with no change has lost its worktree (it is removed when nothing
@@ -260,8 +268,10 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
 
 - **Merge through the merge queue of `main`** (since 2026-11-28, #2579). The ruleset `main` has a queue that takes
   groups of 1 to 4 pull requests, builds 3 entries at once, waits 5 minutes to fill a group, times out after 120 minutes
-  and merges with squash. The queue runs `CI` on `main` with the pull requests ahead of it, and merges a group when
-  `checks`, `browser` and `render` pass on it. A push to `main` runs `checks` and `nuxt` and skips the browser and render jobs (#3213), so the queue run is the
+  and merges with squash. A pull request runs only `changes`, `checks` and `nuxt` (#3558); `browser` and `render` are
+  skipped on it and count as passed. The queue runs `CI` on `main` with the pull requests ahead of it, and merges a
+  group when `checks`, `browser` and `render` pass on it. After #3558 merges, the owner raises `max_entries_to_build`
+  from 3 to 5. A push to `main` runs `checks` and `nuxt` and skips the browser and render jobs (#3213), so the queue run is the
   evidence for the browser and render jobs of a commit.
 - **To merge, turn on auto-merge** once the worker's last push is in and you have read the source diff at that head
   (the tool `enable_pr_auto_merge` of the GitHub MCP server; `gh` cannot, because GraphQL is blocked in a cloud
@@ -272,6 +282,11 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
 - **Keep about eight pull requests in CI at once, over all coordinators.** The account ran at most 27 jobs at the same time on 2026-11-24, and
   a pull request that changes `src/` uses about 40 runner-minutes, so 25 open pull requests made each job wait up to
   30 minutes. Start new workers as pull requests merge, not all at once.
+- **Keep the workers busy when CI has no free place** (the owner, 2026-12-08). A coordinator can tell a worker to
+  push its branch with no pull request and to write the body of the pull request into its report. The coordinator
+  opens the pull request when a place in CI is free. A coordinator can also start a worker on a branch that builds on
+  an open pull request (see "A pull request on top of an open one"), so that the count of running workers stays up
+  while the pull requests wait. The limit of eight counts open pull requests, not workers or branches.
 - **Read the source diff before you merge** (`git diff origin/main...origin/<branch> -- src | grep -E "^[+-]"`), and
   merge with the head SHA that you read.
 - **Test the merge after a worker rebased or force-pushed.** `t=$(git merge-tree --write-tree origin/main
@@ -322,7 +337,7 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
 - **`prs.mjs` can call a head green when only the check `site` has run,** right after `update-branch` and before the
   jobs of `CI` are queued (#2083 on 2026-11-25). Before a merge, list the checks of the head
   (`gh api repos/map-jr/map-jr-gl/commits/<sha>/check-runs -q '.check_runs[] | "\(.name)=\(.conclusion)"'`) and see
-  `checks`, the four `browser-*` jobs and `render` among them.
+  `checks` and `nuxt` among them (the browser jobs and `render` run in the queue, #3558).
 - **A run of merges cancels CI on `main`,** because each push cancels the run before it. The run of the merge group
   has every job and is the evidence for a commit of the queue, so no pause is needed between merges.
 - **The `Browsers` workflow keeps one waiting run for each group,** and a newer run in the group replaces the waiting
@@ -430,11 +445,13 @@ alone cannot.
 3. Read the results of the `Browsers` workflow on the last merged commit
    (`git fetch origin bench-results && git show origin/bench-results:README.md`, and `<system>-<browser>-tests.txt`
    for the names of failing checks). CI runs only Chromium.
-4. Clean the worktrees: `node scripts/agents/clean-worktrees.mjs` prints what it would remove and what it keeps, and
-   why; `--apply` removes them. It keeps a worktree that is locked by a live session, has changes, or has a commit
-   that is not merged. It also lists the worktrees of other sessions (`bridge-*`, `remote-control-*`) when their
-   commit is merged; remove only the `agent-*` worktrees of your workers unless you know that no session uses the
-   others.
+4. On the owner's Mac only, clean the worktrees. A session runs there when `uname` prints `Darwin` and the variable
+   `CLAUDE_CODE_REMOTE` is not set. A cloud session (`CLAUDE_CODE_REMOTE=true`) skips this step, because its container
+   and its worktrees are removed when the session ends. `node scripts/agents/clean-worktrees.mjs` prints what it would
+   remove and what it keeps, and why; `--apply` removes them. It keeps a worktree that is locked by a live session, has
+   changes, or has a commit that is not merged. It also lists the worktrees of other sessions (`bridge-*`,
+   `remote-control-*`) when their commit is merged; remove only the `agent-*` worktrees of your workers unless you know
+   that no session uses the others.
 5. List the files of `docs/development/design/` and read the state of the issue in each name. A design whose issue
    is closed gets an issue for its removal ("Where a document goes" in `docs/development.md`).
 

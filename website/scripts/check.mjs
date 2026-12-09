@@ -63,13 +63,24 @@ async function launchOther(type, what) {
     }
 }
 
+// The server of the styles answers 404 for a tile of the names of regions (Natural Earth) that has no region, over the sea,
+// and the map draws nothing there. A flight over the sea loads such tiles, and the browser writes each 404 to the console.
+const emptyTile = message => message.text().startsWith('Failed to load resource') && /^https:\/\/styles\.map-jr\.org\/data\/ne-regions-[\d.]+\/\d+\/\d+\/\d+\.pbf$/.test(message.location().url ?? '');
+// Waits until the map of the home page has stopped and drawn (a flight between demos takes 4 seconds).
+async function homeStopped(page) {
+    await page.waitForTimeout(300);
+    await page.waitForFunction(() => {
+        const state = document.querySelector('[data-home-map]')?.__homeMap?.state.get();
+        return !!state && !state.moving && state.idle;
+    }, null, {timeout: 30000, polling: 200}).catch(() => {});
+}
 async function open(path, {width = 1440, height = 900, scheme = 'light', reducedMotion = 'no-preference', init = ''} = {}) {
     const context = await browser.newContext({viewport: {width, height}, deviceScaleFactor: 2, colorScheme: scheme, reducedMotion});
     const page = await context.newPage();
     if (init) await page.addInitScript(init);
     const problems = [];
     page.on('pageerror', error => problems.push('error: ' + error.message.slice(0, 200)));
-    page.on('console', message => { if (message.type() === 'error') problems.push('console: ' + message.text().slice(0, 200)); });
+    page.on('console', message => { if (message.type() === 'error' && !emptyTile(message)) problems.push('console: ' + message.text().slice(0, 200)); });
     page.on('response', response => { if (response.status() >= 400 && response.url().startsWith(base)) problems.push(response.status() + ' ' + response.url().slice(base.length)); });
     // The map of the home page can load tiles for a long time, so that page does not wait for a quiet network.
     await page.goto(base + path, {waitUntil: path === '/' ? 'load' : 'networkidle'});
@@ -624,19 +635,68 @@ try {
                 const closed = await height('.live-example > div:last-child');
                 check(`${engine}: recipe: at ${width} the editor has the height of the code`, editing === code && closed === code, `code ${code}, editor ${editing}, after closing ${closed}`);
                 // The variants differ in height, and a click on a tab keeps the tab bar where it was on the screen. The
-                // place is read after the map frame has taken the height of its new document.
+                // place is read when the map frame shows the map of the code that it runs and has the height of its
+                // document, and the page has drawn twice since: the page holds the tab bar when it draws, and a loaded
+                // machine can draw no frame for seconds (#1659).
                 const bar = small.locator('.live-example [role="tablist"]').first();
+                const drawn = async () => {
+                    const frame = small.frameLocator('.live-example iframe').first();
+                    await frame.locator('canvas').first().waitFor({state: 'attached', timeout: 30000});
+                    await until(async () => {
+                        const inner = await frame.locator('html').evaluate(element => Math.ceil(element.getBoundingClientRect().height));
+                        const own = await small.locator('.live-example iframe').first().evaluate(element => Math.round(element.getBoundingClientRect().height));
+                        return own === Math.max(100, Math.min(inner, 2000));
+                    });
+                    await small.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+                };
                 await bar.evaluate(element => scrollBy(0, element.getBoundingClientRect().top - 300));
                 const top = () => bar.evaluate(element => Math.round(element.getBoundingClientRect().top));
                 const start = await top();
                 const moves = [];
                 for (const tab of await bar.getByRole('tab').all()) {
                     await tab.click();
-                    await small.waitForTimeout(1500);
+                    await drawn();
                     const panel = await height('.live-example .code-variant:visible');
                     moves.push(`${(await tab.textContent()).trim()} ${panel} px, bar ${await top() - start}`);
                 }
                 check(`${engine}: recipe: at ${width} a click on a variant tab does not move the tab bar`, moves.every(move => move.endsWith('bar 0')), moves.join('; '));
+                // The same with the arrow keys: the keydown that chooses the tab must not end the hold of the tab bar (#3657).
+                await bar.getByRole('tab').first().click();
+                await drawn();
+                const keyStart = await top();
+                const keyMoves = [];
+                for (const count = await bar.getByRole('tab').count(); keyMoves.length < count - 1;) {
+                    await small.keyboard.press('ArrowRight');
+                    await drawn();
+                    keyMoves.push(`${(await bar.getByRole('tab', {selected: true}).textContent()).trim()} bar ${await top() - keyStart}`);
+                }
+                check(`${engine}: recipe: at ${width} a variant tab chosen with an arrow key does not move the tab bar`, keyMoves.every(move => move.endsWith('bar 0')), keyMoves.join('; '));
+                // The map frame grows 120 px under its map more than 2 s after the click, as when the messages of its code
+                // come late, and then the page changes size after a scroll by a script (#1659).
+                const grow = (selector, size) => small.evaluate(async ({selector, size}) => {
+                    const extra = document.createElement('div');
+                    extra.style.height = `${size}px`;
+                    document.querySelector(selector).append(extra);
+                    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+                    return Math.round(scrollY);
+                }, {selector, size});
+                await bar.getByRole('tab').first().click();
+                await drawn();
+                const held = await top();
+                await small.waitForTimeout(2500);
+                await grow('.live-example .map-frame', 120);
+                const late = await top();
+                check(`${engine}: recipe: at ${width} the tab bar stays in place when the map frame grows 2.5 s after a click on a tab`, late === held, `${held} -> ${late}`);
+                // (The map frame runs the Map Jr code for Vue too, so this click changes no frame.)
+                await bar.getByRole('tab', {name: 'Vue', exact: true}).click();
+                await drawn();
+                const scrolled = await small.evaluate(async () => {
+                    scrollBy(0, -200);
+                    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+                    return Math.round(scrollY);
+                });
+                const after = await grow('main', 50);
+                check(`${engine}: recipe: at ${width} a scroll after a click on a tab is not undone when the page changes size`, after === scrolled, `${scrolled} -> ${after}`);
                 await sized.close();
             }
 
@@ -704,6 +764,35 @@ try {
             check(`${engine}: /play: a copied address shows the same code`, text.trim() === changed, text.slice(0, 80));
             const view = new URLSearchParams(new URL(second.url()).hash.slice(1)).get('view');
             check(`${engine}: /play: a copied address shows the same view`, view === '7/48.9/2.4/20/30', view);
+            // A module that makes its own map runs without an error (#2455), and a module with no description and no map still
+            // gets the message. Each run shows only its own errors (#3546): an error of an earlier run goes when the code changes.
+            const background = color => `{version: 8, sources: {}, layers: [{id: 'b', type: 'background', paint: {'background-color': '${color}'}}]}`;
+            const ownMap = color => `import {createMap} from '@map-jr/map-jr-gl';\n\ncreateMap(document.getElementById('map'), {style: ${background(color)}, initialView: {center: [0, 0], zoom: 1}});`;
+            const described = `export default {style: ${background('#ccc')}, initialView: {center: [0, 0], zoom: 1}};`;
+            const playLog = () => page.locator('.map-frame [role="log"]').allTextContents().then(texts => texts.join(' | ').trim());
+            // Waits until the map of the frame is there, then for the messages that the code sends right after it ran.
+            const settled = async () => { await shown(playFrame.locator('#map canvas').first()); await page.waitForTimeout(1500); };
+            await replace(playEditor, ownMap('#cc0000'));
+            await settled();
+            check(`${engine}: /play: code that makes its own map shows no error`, await playLog() === '', await playLog());
+            await replace(playEditor, ownMap('#0000cc'));
+            await settled();
+            const maps = await playFrame.locator('#map canvas').count();
+            check(`${engine}: /play: changed code that makes its own map runs in a new frame with one map and no error`, maps === 1 && await playLog() === '', `${maps} canvases, ${await playLog()}`);
+            await replace(playEditor, 'export const answer = 42;');
+            await until(async () => (await playLog()).includes('exports no description'));
+            check(`${engine}: /play: code with no description and no map gets the message`, (await playLog()).includes('exports no description'), await playLog());
+            await replace(playEditor, described);
+            await settled();
+            check(`${engine}: /play: the message of the earlier code is gone after the code is corrected`, await playLog() === '', await playLog());
+            for (const [name, broken] of [['a syntax error', 'export default {style: '], ['a thrown error', "throw new Error('boom');\nexport default {};"], ['a rejected description', 'export default {style: 5};'], ['a message on the console', `console.error('late');\n${described}`]]) {
+                await replace(playEditor, broken);
+                await until(async () => (await playLog()) !== '');
+                const shownError = await playLog();
+                await replace(playEditor, described);
+                await settled();
+                check(`${engine}: /play: after ${name} and the corrected code, no error is shown`, shownError !== '' && await playLog() === '', `${shownError.slice(0, 80)} -> ${await playLog()}`);
+            }
             // The examples are one menu, and it fits a phone (#1339). Each item puts its code into the editor.
             const examplesButton = page.getByRole('button', {name: 'Examples', exact: true});
             const menuItems = page.getByRole('menuitem');
@@ -1003,12 +1092,16 @@ try {
             const idle = await page.locator('[data-home-map][data-map-state="idle"]').waitFor({timeout: 90000}).then(() => true, () => false);
             check('home page: the map reaches idle', idle, idle ? `${Date.now() - started} ms after the load event` : await page.locator('[data-home-map]').getAttribute('data-map-state'));
             check('home page: the map has a canvas', await page.locator('[data-home-map] canvas').count() > 0);
-            // The card of the size shows the figure of docs/status.json (`pnpm status` computes it from the built files), and the page
+            // The figure of the size shows the figure of docs/status.json (`pnpm status` computes it from the built files), and the page
             // measures nothing: the page script and the worker file of the main entry, in KB (gzip).
             const status = JSON.parse(readFileSync(new URL('../../docs/status.json', import.meta.url), 'utf8'));
             const expected = (status.sizes.find(row => row.file.startsWith('Page script and worker file of `@map-jr/map-jr-gl`')).bytes / 1024).toFixed(1);
             const shown = await page.locator('[data-home-size]').textContent();
-            check('home page: the card of the size shows the page script and the worker file of docs/status.json in KB', shown === expected, `${shown} shown, ${expected} in docs/status.json`);
+            check('home page: the figure of the size shows the page script and the worker file of docs/status.json in KB', shown === expected, `${shown} shown, ${expected} in docs/status.json`);
+            // "N× smaller": the download of MapLibre GL JS divided by that of Map Jr. GL, to one decimal, from docs/status.json.
+            const mainRow = status.sizes.find(row => row.file.startsWith('Page script and worker file of `@map-jr/map-jr-gl`'));
+            const smaller = (mainRow.maplibreBytes / mainRow.bytes).toFixed(1) + '× smaller';
+            check('home page: the figure "smaller" is the download of MapLibre GL JS divided by that of the library', (await page.locator('[data-home-smaller]').textContent()) === smaller, `${await page.locator('[data-home-smaller]').textContent()}, expected ${smaller}`);
             const fetched = await page.evaluate(() => performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname));
             check('home page: no development file of the library is fetched', !fetched.some(path => /\.dev\.js$|mistakes/.test(path)), fetched.filter(path => /\.dev\.js$|mistakes/.test(path)).join(' '));
 
@@ -1053,27 +1146,104 @@ try {
             await page.locator('[data-home-slider="pitch"]').fill('20');
             const pitched = await page.waitForFunction(() => Math.round(document.querySelector('[data-home-map]').__homeMap.state.get().view.pitch) === 20, null, {timeout: 5000}).then(() => true, () => false);
             check('home page: the slider "Pitch" of the demo "Camera" sets the pitch of the map', pitched);
+            // A place of "Fly to" is a flight, also when it is far: on the way the map is between the two places.
+            await page.locator('[data-choice="place-Tokyo"]').click();
+            const flying = await page.evaluate(() => new Promise(done => {
+                const map = document.querySelector('[data-home-map]').__homeMap;
+                const start = map.state.get().view.center[0], seen = [];
+                const timer = setInterval(() => {
+                    const x = map.state.get().view.center[0];
+                    seen.push(Math.round(x));
+                    if (seen.length >= 40) { clearInterval(timer); done({between: seen.some(each => Math.abs(each - start) > 1 && Math.abs(each - 139.77) > 1), seen: seen.join(' ')}); }
+                }, 100);
+            }));
+            check('home page: "Fly to" Tokyo flies and does not jump', flying.between, flying.seen);
             // The demo "Query": a click asks the map, and the panel shows the answer.
             await page.locator('[data-demo-tab="query"]').click();
-            await page.waitForFunction(() => document.querySelector('[data-home-map]').dataset.mapState === 'idle', null, {timeout: 60000}).catch(() => {});
-            await page.waitForTimeout(500);
+            const answerHeight = () => page.locator('[data-home-answer]').evaluate(element => element.getBoundingClientRect().height);
+            const emptyHeight = await answerHeight();
+            // The click waits for the flight to the Alps, which a click would stop.
+            await homeStopped(page);
             await page.mouse.click(stageBox.x + stageBox.width / 2, stageBox.y + stageBox.height / 2);
             const answered = await page.locator('[data-home-answer]').getByText('queryFeatures:').waitFor({timeout: 15000}).then(() => true, () => false);
-            check('home page: a click in the demo "Query" shows the features and the elevation at the point', answered && /queryElevation: [\d,]+ m/.test(await page.locator('[data-home-answer]').textContent()), await page.locator('[data-home-answer]').textContent());
+            // The box of the answer has a fixed height, so the panel and the page do not move when the answer arrives.
+            check('home page: the box of the answer of the demo "Query" keeps its height', emptyHeight > 100 && Math.abs(await answerHeight() - emptyHeight) < 0.5, `${emptyHeight} -> ${await answerHeight()}`);
+            // A second click keeps the first answer until the new one is there: the text of the empty box does not flash.
+            await page.evaluate(() => {
+                const box = document.querySelector('[data-home-answer]');
+                window.__homeFlash = false;
+                new MutationObserver(() => { if (box.textContent.includes('Nothing is asked yet')) window.__homeFlash = true; }).observe(box, {childList: true, subtree: true, characterData: true});
+            });
+            await page.mouse.click(stageBox.x + stageBox.width / 2 + 40, stageBox.y + stageBox.height / 2 + 20);
+            await page.waitForTimeout(1500);
+            check('home page: a second click in the demo "Query" does not show the empty box', !await page.evaluate(() => window.__homeFlash));
+            check('home page: a click in the demo "Query" shows the features and the elevation at the point', answered && /queryElevation: -?[\d,]+ m/.test(await page.locator('[data-home-answer]').textContent()), await page.locator('[data-home-answer]').textContent());
             // The demo "Worker" names the renderer, and its button blocks the page and then says so.
             await page.locator('[data-demo-tab="worker"]').click();
             const renderer = await page.locator('[data-home-renderer]').getAttribute('data-renderer');
             check('home page: the demo "Worker" names the renderer of the map', renderer === 'worker' || renderer === 'main', renderer ?? '');
+            // The demos that need the live map have no server render, and the bar of "Worker" moves with the frames of the page.
+            check('home page: the choice "Server render" is disabled in the demo "Worker"', await page.locator('[data-choice="stage-server"]').isDisabled());
+            const framesAt = async () => Number((await page.locator('[data-home-frames]').textContent()).replace(/,/g, ''));
+            const firstFrames = await framesAt();
+            await page.waitForTimeout(500);
+            check('home page: the bar of the demo "Worker" counts the frames of the page', await framesAt() > firstFrames, `${firstFrames} -> ${await framesAt()}`);
             await page.locator('[data-home-block]').click();
-            const blockedText = await page.getByText('The page drew no frame for 2 seconds').waitFor({timeout: 15000}).then(() => true, () => false);
+            const blockedText = await page.getByText('The page was busy for 2 seconds').waitFor({timeout: 15000}).then(() => true, () => false);
             check('home page: the button of the demo "Worker" blocks the page and reports it', blockedText);
-            // The shields of the section of the styles take the template for the number of characters of the route number (2 to 4: a wider shield).
-            const shieldWidth = () => page.locator('[data-home-shields] svg').first().evaluate(element => element.getBoundingClientRect().width);
-            const narrow = await shieldWidth();
-            await page.locator('[data-home-route]').fill('1234');
-            check('home page: a road shield is wider around a longer route number', await shieldWidth() > narrow + 5, `${narrow} -> ${await shieldWidth()}`);
-            await page.locator('[data-home-route-up]').click();
-            check('home page: the button "One higher" steps the route number', await page.locator('[data-home-route]').inputValue() === '1235');
+            // The demos are seven pills that wrap inside the panel.
+            const tabs = await page.locator('[data-home-demo-tabs]').evaluate(list => {
+                const box = list.getBoundingClientRect();
+                const pills = [...list.querySelectorAll('[data-demo-tab]')].map(pill => pill.getBoundingClientRect());
+                return {count: pills.length, inside: pills.every(pill => pill.left >= box.left - 0.5 && pill.right <= box.right + 0.5)};
+            });
+            check('home page: the demos are seven pills inside the panel', tabs.count === 7 && tabs.inside, JSON.stringify(tabs));
+            // The view "Server render" loads the server renderer only when it is chosen, and shows the SVG as an image.
+            check('home page: the server renderer is not fetched before the view "Server render"', !fetched.some(path => /map-jr-gl-server/.test(path)), fetched.filter(path => /server/.test(path)).join(' '));
+            await page.locator('[data-demo-tab="buildings"]').click();
+            // The map stops first (the flight to the buildings, the turn of the demo "Worker"), so that the view, and with it the
+            // scene of the cache, stays.
+            await homeStopped(page);
+            await page.locator('[data-choice="stage-server"]').click();
+            const rendered = await page.locator('[data-home-server][data-render="done"] [data-home-server-svg]').waitFor({timeout: 60000}).then(() => true, () => false);
+            check('home page: the view "Server render" shows the SVG as an image of a blob URL', rendered && (await page.locator('[data-home-server-svg]').getAttribute('src')).startsWith('blob:'));
+            check('home page: the view "Server render" says that buildings are flat', (await page.locator('[data-home-server] p').textContent()).includes('buildings flat'));
+            // The checkbox under "Server render" renders with the settings of the style for the first view, and links to /ssr.
+            const plainSrc = await page.locator('[data-home-server-svg]').getAttribute('src');
+            await page.locator('[data-choice="stage-tuned"]').click();
+            const tuned = await page.waitForFunction(previous => {
+                const image = document.querySelector('[data-home-server][data-render="done"] [data-home-server-svg]');
+                return !!image && image.getAttribute('src') !== previous;
+            }, plainSrc, {timeout: 60000}).then(() => true, () => false);
+            check('home page: the settings of the style render again and link to /ssr', tuned && await page.locator('[data-home-server] a[href="/ssr"]').count() === 1);
+            // The two renders of the scene are in a cache: a switch back shows the first one at once.
+            await page.locator('[data-choice="stage-tuned"]').click();
+            const again = await page.evaluate(() => ({render: document.querySelector('[data-home-server]').dataset.render, src: document.querySelector('[data-home-server-svg]')?.getAttribute('src')}));
+            check('home page: the server render comes from the cache when the checkbox goes back', again.render === 'done' && again.src === plainSrc, JSON.stringify(again));
+            // Quick switches, also while a render runs, end in a drawn render: the hidden stage is never measured (E1670).
+            for (let round = 0; round < 4; round++) {
+                await page.locator('[data-choice="stage-live"]').click();
+                await page.locator('[data-choice="stage-server"]').click();
+                if (round === 1) await page.locator('[data-choice="stage-tuned"]').click();
+            }
+            const switched = await page.locator('[data-home-server][data-render="done"] [data-home-server-svg]').waitFor({timeout: 60000}).then(() => 'done', async () => page.locator('[data-home-server] p').textContent());
+            check('home page: quick switches between "Live map" and "Server render" end in a drawn render', switched === 'done', switched);
+            await page.locator('[data-choice="stage-live"]').click();
+            check('home page: the choice "Live map" hides the server render', !await page.locator('[data-home-server]').isVisible());
+            // Equal Earth is the whole world in the stage, also at the width of a phone.
+            await page.locator('[data-demo-tab="styles"]').click();
+            await page.locator('[data-choice="equal-earth"]').click();
+            const earth = await page.waitForFunction(() => (document.querySelector('[data-home-code]')?.textContent ?? '').includes('equal-earth'), null, {timeout: 5000}).then(() => page.locator('[data-home-code]').textContent(), () => '');
+            const earthZoom = Number(earth.match(/zoom: (-?[\d.]+)/)?.[1]);
+            const stageWidth = await page.locator('[data-home-map]').evaluate(element => element.getBoundingClientRect().width);
+            check('home page: the zoom of Equal Earth shows the whole width of the stage', 512 * 2 ** earthZoom <= stageWidth, `zoom ${earthZoom}, world ${Math.round(512 * 2 ** earthZoom)} px, stage ${Math.round(stageWidth)} px`);
+            // The section of the styles: a picture of the style elevation-zero in each scheme.
+            await page.locator('[data-home-style-previews]').scrollIntoViewIfNeeded();
+            const previews = await page.waitForFunction(() => {
+                const images = [...document.querySelectorAll('[data-home-style-previews] img')];
+                return images.length === 2 && images.every(image => image.complete && image.naturalWidth > 0) && images.length;
+            }, null, {timeout: 15000}).then(handle => handle.jsonValue(), () => 0);
+            check('home page: the section of the styles shows 2 pictures of the style', previews === 2, String(previews));
             check('home page: no failed request and no error', problems.length === 0, problems.join(' | '));
             await close();
         }
@@ -1084,30 +1254,24 @@ try {
             // the SVG (the page without JavaScript) are where the places of the idle map are: every label has the same horizontal
             // distance (within 3 px) to its place, so the scale and the center agree, and most labels have the same vertical
             // distance to their place, which is the offset of the label from the dot. (A label of two lines has another offset.)
-            // Windows up to 1000 by 1060 px have the inline SVG of 1000 by 1000. The others have the SVG of 2560 by 1600 from /home-first-paint-wide.svg
-            // as the background of the stage; the check puts that file where the style puts it (centered on the stage, 1:1) and measures it.
-            const wideSvg = await (await fetch(base + '/home-first-paint-wide.svg')).text();
-            for (const [width, height] of [[390, 844], [768, 1024], [1024, 768], [1440, 900]]) {
+            // The first paint is one inline SVG of 2560 by 1600 at every size (#3704): it is centered on the stage at 1:1, and the stage crops it.
+            for (const [width, height] of [[390, 844], [768, 1024], [1024, 768], [1440, 900], [2560, 1440]]) {
                 const plain = await browser.newContext({viewport: {width, height}, javaScriptEnabled: false});
                 const first = await plain.newPage();
                 await first.goto(base + '/');
-                const painted = await first.evaluate(wideSvg => {
-                    const background = getComputedStyle(document.querySelector('.home-first-wide'));
+                const painted = await first.evaluate(() => {
                     const stage = document.querySelector('[data-home-map]').getBoundingClientRect();
-                    if (background.display !== 'none') {
-                        // The style of the wide picture: centered, 2560 by 1600, no repeat.
-                        if (background.backgroundSize !== '2560px 1600px' || background.backgroundRepeat !== 'no-repeat' || background.backgroundPositionX !== '50%' || background.backgroundPositionY !== '50%') return {wrong: `${background.backgroundSize} ${background.backgroundRepeat} ${background.backgroundPosition}`};
-                        const holder = document.createElement('div');
-                        holder.style.cssText = `position:absolute;left:${stage.x + stage.width / 2 - 1280}px;top:${stage.y + stage.height / 2 - 800}px;width:2560px;height:1600px`;
-                        holder.innerHTML = wideSvg;
-                        document.body.append(holder);
-                    }
-                    return {wide: background.display !== 'none', stage: [stage.width, stage.height], left: stage.left, labels: Object.fromEntries([...document.querySelectorAll('svg text')].map(label => {
+                    const svg = document.querySelector('[data-home-first] svg[data-map-jr-ssr]')?.getBoundingClientRect();
+                    if (!svg) return {wrong: 'no SVG'};
+                    // The center of the SVG and the center of the stage agree within half a pixel, and the SVG has its own size.
+                    const off = [svg.x + svg.width / 2 - (stage.x + stage.width / 2), svg.y + svg.height / 2 - (stage.y + stage.height / 2)];
+                    return {size: [svg.width, svg.height], off, stage: [stage.width, stage.height], left: stage.left, labels: Object.fromEntries([...document.querySelectorAll('svg text')].map(label => {
                         const box = label.getBoundingClientRect();
                         return [label.textContent.trim(), [box.x + box.width / 2, box.y + box.height / 2]];
                     }))};
-                }, wideSvg);
-                check(`home page at ${width} px: the first paint is the ${painted.wide ? 'wide' : 'inline'} picture, centered at 1:1 and larger than the stage`, !painted.wrong && (painted.wide ? 2560 >= painted.stage[0] && 1600 >= painted.stage[1] : 1000 >= painted.stage[0] && 1000 >= painted.stage[1]), painted.wrong ?? `stage ${painted.stage?.map(Math.round).join(' x ')}`);
+                });
+                check(`home page at ${width} px: the first paint is the inline picture of 2560 by 1600, centered at 1:1 and larger than the stage`, !painted.wrong && painted.size[0] === 2560 && painted.size[1] === 1600 && painted.off.every(value => Math.abs(value) <= 0.5) && 2560 >= painted.stage[0] && 1600 >= painted.stage[1],
+                    painted.wrong ?? `SVG ${painted.size.join(' x ')}, center off by ${painted.off.map(value => value.toFixed(1)).join(', ')}, stage ${painted.stage.map(Math.round).join(' x ')}`);
                 await plain.close();
                 const {page, close} = await open('/', {width, height});
                 await page.locator('[data-home-map][data-map-state="idle"]').waitFor({timeout: 90000}).catch(() => {});
@@ -1120,8 +1284,6 @@ try {
                     }
                     return places;
                 });
-                const fetchedWide = await page.evaluate(() => performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/home-first-paint-wide.svg')));
-                check(`home page at ${width} px: the wide first paint is ${painted.wide ? '' : 'not '}fetched`, fetchedWide === painted.wide);
                 const matches = Object.keys(live).filter(name => painted.labels?.[name]).map(name => ({name, dx: painted.labels[name][0] - painted.left - live[name].x, dy: painted.labels[name][1] - live[name].y}));
                 const dys = matches.map(match => match.dy).sort((x, y) => x - y);
                 const median = dys[Math.floor(dys.length / 2)];
@@ -1158,10 +1320,15 @@ try {
                             const box = found?.getBoundingClientRect();
                             if (box) rects[name] = [box.x, box.y, box.width, box.height];
                         }
-                        // The scheme of the page and of the first paint (the controls layer that shows has the class of its scheme).
-                        const shown = first && [...first.querySelectorAll('.map-jr-ssr-layer')].find(element => element.getClientRects().length > 0);
+                        // The scheme of the page and of the first paint: the picture and its controls have both schemes, and the class "dark"
+                        // on <html> selects one. A dark background (of the picture) and light text (of a control) is "dark", the reverse is
+                        // "light", and the two together in another way is "mixed". The browser can draw a frame while it still parses the
+                        // HTML of the first paint, before its controls layer (#1516): that frame is "parsing" and shows only the picture.
+                        const light = color => { const [r, g, b] = color.match(/[\\d.]+/g).map(Number); return 0.2126 * r + 0.7152 * g + 0.0722 * b > 128; };
+                        const ground = first?.querySelector('svg[data-map-jr-ssr] [data-layer="background"] rect'), control = first?.querySelector('.map-jr-ssr-layer .map-jr-ctrl-zoom-in');
+                        const scheme = ground && control ? (light(getComputedStyle(ground).fill) ? (light(getComputedStyle(control).color) ? 'mixed' : 'light') : (light(getComputedStyle(control).color) ? 'dark' : 'mixed')) : '';
                         window.__frames.push({first: !!first, state: stage.dataset.mapState, live: live.length, rects, page: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
-                            paint: first ? (shown ? (shown.classList.contains('map-jr-dark') ? 'dark' : 'light') : 'none') : '',
+                            paint: first ? scheme || (!control && document.readyState === 'loading' ? 'parsing' : 'none') : '',
                             uncovered: first ? live.filter(element => element !== first && !(z(first) > z(element) || (z(first) === z(element) && order(first, element)))).length : 0});
                         if (stage.dataset.mapState === 'idle' && window.__frames.length > 5 && !first) { window.__frames.done = true; return; }
                     }
@@ -1173,7 +1340,7 @@ try {
             // the stored choice or else from `prefers-color-scheme`. `stored` is the choice in localStorage, and `system` the media query.
             const stores = value => `try { localStorage.setItem('nuxt-color-mode', '${value}'); } catch {}`;
             const cases = [
-                ...['light', 'dark'].flatMap(scheme => [[390, 844], [1024, 768], [1440, 900]].map(([width, height]) => ({scheme, width, height, system: scheme, expect: scheme}))),
+                ...['light', 'dark'].flatMap(scheme => [[390, 844], [1024, 768], [1440, 900], [2560, 1440]].map(([width, height]) => ({scheme, width, height, system: scheme, expect: scheme}))),
                 {scheme: 'dark', width: 1024, height: 768, system: 'light', stored: 'dark', expect: 'dark'},
                 {scheme: 'light', width: 1024, height: 768, system: 'dark', stored: 'light', expect: 'light'},
             ];
@@ -1183,16 +1350,12 @@ try {
                 const frames = await page.evaluate(() => window.__frames ?? []);
                 const label = `home page at ${width} px in ${expect}${stored ? ` (stored, system ${system})` : ''}`;
                 // Every frame with the first paint has the scheme of the page, and the page has the expected scheme from the first frame.
-                const wrongScheme = frames.filter(frame => frame.page !== expect || (frame.first && frame.paint !== expect));
+                const wrongScheme = frames.filter(frame => frame.page !== expect || (frame.first && frame.paint !== expect && frame.paint !== 'parsing'));
                 check(`${label}: the first paint has the colors of the page in every frame`, frames.length > 5 && wrongScheme.length === 0,
                     `${frames.length} frames, ${wrongScheme.length} wrong (${[...new Set(wrongScheme.map(frame => `page ${frame.page}, paint ${frame.paint}`))].join('; ')})`);
-                // The page fetches the pictures of its scheme only. The inline picture of the light scheme is part of the HTML.
+                // The first paint is part of the HTML and has both schemes (#3630, #3704), so the page fetches no picture file for it.
                 const fetchedPictures = (await page.evaluate(() => performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname))).filter(path => path.startsWith('/home-first-paint'));
-                const small = width <= 1000 && height <= 1060;
-                const picture = scheme => scheme === 'dark' ? [small ? '/home-first-paint-dark.svg' : '/home-first-paint-wide-dark.svg'] : small ? [] : ['/home-first-paint-wide.svg'];
-                // A stored choice that differs from the system has the preload of the system's picture too: the preload reads the media query and not the class.
-                const wanted = [...new Set([...picture(expect), ...picture(system)])].sort();
-                check(`${label}: it fetches ${wanted.join(' ') || 'no picture file'}`, [...new Set(fetchedPictures)].sort().join(' ') === wanted.join(' '), [...new Set(fetchedPictures)].join(' ') || 'none');
+                check(`${label}: it fetches no picture file for the first paint`, fetchedPictures.length === 0, fetchedPictures.join(' ') || 'none');
                 const live = frames.filter(frame => frame.live > 0).length;
                 const uncovered = frames.filter(frame => frame.first && frame.uncovered > 0).length;
                 const bare = frames.filter(frame => !frame.first && frame.state !== 'idle').length;
@@ -1228,8 +1391,8 @@ try {
             await page.waitForFunction(() => document.querySelector('[data-home-map]')?.dataset.mapState === 'error' || document.querySelector('.map-jr-unavailable'), null, {timeout: 30000}).catch(() => {});
             check('home page without WebGL 2: the SVG of the first paint stays', await page.locator('svg[data-map-jr-ssr]').count() > 0);
             check('home page without WebGL 2: the page still shows its text', await page.locator('h1').first().isVisible() && await page.getByRole('link', {name: 'Read the docs'}).first().isVisible());
-            await page.evaluate(() => document.querySelector('[data-home-section="limits"]').scrollIntoView({block: 'start'}));
-            check('home page without WebGL 2: a section still scrolls into view', await page.getByRole('heading', {name: 'What it does not do'}).isVisible());
+            await page.evaluate(() => document.querySelector('[data-home-section="features"]').scrollIntoView({block: 'start'}));
+            check('home page without WebGL 2: a section still scrolls into view', await page.getByRole('heading', {name: 'What the library has built in'}).isVisible());
             await close();
         }
     });
@@ -1242,15 +1405,30 @@ try {
             await page.locator('[data-home-demo] [data-choice="globe"]').scrollIntoViewIfNeeded();
             await page.evaluate(() => document.querySelector('[data-home-demo] [data-choice="globe"]').scrollIntoView({block: 'end'}));
             await page.waitForTimeout(300);
+            // The map is 44svh high, so the edges can fall between pixels: each comparison allows 1 px.
             const together = await page.evaluate(() => {
                 const map = document.querySelector('[data-home-map]').getBoundingClientRect(), choice = document.querySelector('[data-home-demo] [data-choice="globe"]').getBoundingClientRect();
                 const header = document.querySelector('header')?.getBoundingClientRect().bottom ?? 0;
                 const hit = document.elementFromPoint(choice.x + choice.width / 2, choice.y + choice.height / 2);
-                return {map: Math.min(map.bottom, innerHeight) - Math.max(map.top, header), choice: choice.top >= map.bottom - 1 && choice.bottom <= innerHeight && !!hit?.closest('[data-choice="globe"]')};
+                return {map: Math.min(map.bottom, innerHeight) - Math.max(map.top, header), choice: choice.top >= map.bottom - 1 && choice.bottom <= innerHeight + 1 && !!hit?.closest('[data-choice="globe"]')};
             });
             check('home page at 390 px: a choice of the panel and at least 200 px of the map are in the window together', together.choice && together.map >= 200, JSON.stringify(together));
             const wide = await overflow(page);
             check('home page at 390 px: no horizontal scroll', wide <= 0, String(wide));
+            const pills = await page.locator('[data-home-demo-tabs]').evaluate(list => {
+                const box = list.getBoundingClientRect();
+                const rects = [...list.querySelectorAll('[data-demo-tab]')].map(pill => pill.getBoundingClientRect());
+                return {count: rects.length, rows: new Set(rects.map(pill => Math.round(pill.top))).size, inside: rects.every(pill => pill.left >= box.left - 0.5 && pill.right <= box.right + 0.5)};
+            });
+            check('home page at 390 px: the seven pills of the demos are one row inside the panel', pills.count === 7 && pills.inside && pills.rows === 1, JSON.stringify(pills));
+            // The option "First view" is beside the switch of the stage, and the description of the style is one line.
+            const stageRow = await page.evaluate(() => {
+                const toggle = document.querySelector('[data-home-stage] [role="group"]').getBoundingClientRect();
+                const option = document.querySelector('[data-home-tuned]').getBoundingClientRect();
+                const text = [...document.querySelectorAll('[data-home-style-text]')].find(each => each.offsetParent);
+                return {sameRow: Math.abs((toggle.top + toggle.bottom) / 2 - (option.top + option.bottom) / 2) < 4, right: Math.round(option.right), width: innerWidth, textHeight: Math.round(text?.getBoundingClientRect().height ?? 0)};
+            });
+            check('home page at 390 px: "First view" is beside the switch of the stage, and the description of the style is one line', stageRow.sameRow && stageRow.right <= stageRow.width && stageRow.textHeight > 0 && stageRow.textHeight <= 24, JSON.stringify(stageRow));
             check('home page at 390 px: no failed request and no error', problems.length === 0, problems.join(' | '));
             await close();
         }
@@ -1338,7 +1516,199 @@ try {
         }
     });
 
-    await runGroup('28 screenshots', async () => {
+    // /ssr: after a place is picked, the live map shows the place that the page shows as chosen, also a place that the map
+    // showed before the visitor moved it (#3607). The style is a background only, from this check, so that the map needs
+    // no other host.
+    await runGroup('28 /ssr: the map follows the place', async () => {
+        const context = await browser.newContext({viewport: {width: 1440, height: 1000}});
+        await context.route('https://styles.map-jr.org/1/elevation-zero.json', route => route.fulfill({contentType: 'application/json',
+            body: JSON.stringify({version: 8, sources: {}, layers: [{id: 'background', type: 'background', paint: {'background-color': '#ddd'}}]})}));
+        const page = await context.newPage();
+        try {
+            await page.goto(base + '/ssr', {waitUntil: 'load'});
+            // The view of the live map, from the component `MapJr` in the tree of Vue that starts at the vnode of the element of
+            // the app (a production build of Vue has no other handle).
+            const mapView = () => page.evaluate(() => {
+                const find = vnode => {
+                    if (!vnode || typeof vnode !== 'object') return undefined;
+                    if (vnode.component) return vnode.component.type?.name === 'MapJr' ? vnode.component : find(vnode.component.subTree);
+                    if (vnode.suspense) return find(vnode.suspense.activeBranch);
+                    if (Array.isArray(vnode.children)) for (const child of vnode.children) { const found = find(child); if (found) return found; }
+                    return undefined;
+                };
+                const view = find(document.querySelector('#__nuxt')?._vnode)?.exposed?.state?.get?.().view;
+                return view ? {lng: view.center[0], lat: view.center[1], zoom: view.zoom} : null;
+            });
+            const pick = label => page.locator(`[role=group][aria-label=Places] button[title^="${label},"]`).click();
+            const at = (view, [lng, lat], zoom) => !!view && Math.abs(view.lng - lng) < 1e-4 && Math.abs(view.lat - lat) < 1e-4 && Math.abs(view.zoom - zoom) < 1e-3;
+            const paris = [[2.3488, 48.8534], 15], manhattan = [[-74.0065, 40.7085], 14.3];
+            await until(async () => at(await mapView(), ...manhattan), 30000);
+            check('/ssr: the live map starts at Manhattan', at(await mapView(), ...manhattan), JSON.stringify(await mapView()));
+            await pick('Paris');
+            await until(async () => at(await mapView(), ...paris));
+            check('/ssr: a pick of Paris moves the map', at(await mapView(), ...paris), JSON.stringify(await mapView()));
+            const box = await page.locator('canvas').first().boundingBox();
+            await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+            await page.mouse.down();
+            for (let step = 1; step <= 10; step++) await page.mouse.move(box.x + box.width / 2 - 30 * step, box.y + box.height / 2 + 10 * step);
+            await page.mouse.up();
+            await until(async () => !at(await mapView(), ...paris));
+            // The render follows the map 0.5 s after it stops.
+            await page.waitForTimeout(1000);
+            for (const [label, place] of [['Paris', paris], ['Manhattan', manhattan]]) {
+                await pick(label);
+                await until(async () => at(await mapView(), ...place));
+                check(`/ssr: after a drag, a pick of ${label} (shown before) moves the map there`, at(await mapView(), ...place), JSON.stringify(await mapView()));
+            }
+        } finally {
+            await context.close();
+        }
+    });
+
+    // /ssr: the setting `precision` of the render (#3712). With 2, the preview is smaller after gzip, its fills have whole path
+    // numbers under a transform of scale 2 (points on a grid of 2 px), each form of the code has `precision: 2`, and a
+    // reload of the address keeps it. The style is a grid of GeoJSON blocks at Manhattan, so that the page needs no other host.
+    await runGroup('28 /ssr: precision', async () => {
+        const features = [];
+        for (let i = 0; i < 20; i++) for (let j = 0; j < 20; j++) {
+            const x = -74.03 + i * 0.0025, y = 40.69 + j * 0.002;
+            features.push({type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[x, y], [x + 0.0013 + i % 3 * 1e-4, y + 3e-4], [x + 0.0011, y + 0.0014 + j % 5 * 1e-4], [x + 2e-4, y + 0.0011], [x, y]]]}});
+        }
+        const context = await browser.newContext({viewport: {width: 1440, height: 1000}});
+        await context.route('https://styles.map-jr.org/1/elevation-zero.json', route => route.fulfill({contentType: 'application/json', body: JSON.stringify({
+            version: 8, sources: {blocks: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+            layers: [{id: 'background', type: 'background', paint: {'background-color': '#ddd'}}, {id: 'blocks', type: 'fill', source: 'blocks', paint: {'fill-color': '#c66'}}],
+        })}));
+        const page = await context.newPage();
+        try {
+            // The preview of the first view: the bytes of its SVG after gzip, the scales of the transforms of its fills, and
+            // whether every number of their paths is whole.
+            const preview = () => page.evaluate(async () => {
+                const doc = document.querySelector('iframe[title^="The first view"]')?.srcdoc ?? '';
+                const svg = doc.match(/<svg[\s\S]*<\/svg>/)?.[0] ?? '';
+                const gzip = svg ? (await new Response(new Blob([svg]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()).byteLength : 0;
+                const group = doc.match(/<g data-layer="blocks">[\s\S]*?<\/g><\/g>/)?.[0] ?? '';
+                const scales = [...new Set([...group.matchAll(/matrix\(([^ ]+) 0 0 ([^ ]+) /g)].map(match => `${match[1]},${match[2]}`))];
+                const numbers = [...group.matchAll(/ d="([^"]*)"/g)].flatMap(match => match[1].match(/-?[\d.]+/g) ?? []);
+                return {gzip, scales, paths: numbers.length, whole: numbers.every(number => /^-?\d+$/.test(number))};
+            });
+            const radio = step => page.locator('[role=radiogroup][aria-label^="Precision"] [role=radio]').filter({hasText: `${step} px`});
+            await page.goto(base + '/ssr', {waitUntil: 'load'});
+            await until(async () => (await preview()).scales.join() === '1,1', 30000);
+            const before = await preview();
+            check('/ssr: the preview has the fills of the style at precision 1', before.paths > 0 && before.scales.join() === '1,1', JSON.stringify({...before, paths: before.paths}));
+            await radio(2).click();
+            await until(async () => (await preview()).scales.join() === '2,2', 30000);
+            const after = await preview();
+            check('/ssr: precision 2 makes the preview smaller after gzip', after.gzip > 0 && after.gzip < before.gzip, `${before.gzip} B → ${after.gzip} B`);
+            check('/ssr: precision 2 puts the points of the preview on a grid of 2 px', after.paths > 0 && after.whole && after.scales.join() === '2,2', JSON.stringify(after));
+            await page.getByRole('button', {name: 'Get the code'}).click();
+            for (const form of ['Vue', 'Server']) {
+                await page.getByRole('dialog').getByRole('button', {name: form, exact: true}).click();
+                const code = await page.getByRole('dialog').locator('pre').textContent();
+                check(`/ssr: the ${form} code has precision: 2`, /\n {2}precision: 2,\n/.test(code), code.slice(0, 300));
+            }
+            await page.keyboard.press('Escape');
+            await until(async () => new URL(page.url()).hash.includes('precision=2'));
+            const address = page.url();
+            await page.goto('about:blank');
+            await page.goto(address, {waitUntil: 'load'});
+            await until(async () => await radio(2).getAttribute('aria-checked') === 'true' && (await preview()).scales.join() === '2,2', 30000);
+            check('/ssr: a reload of the address keeps precision 2', await radio(2).getAttribute('aria-checked') === 'true' && (await preview()).scales.join() === '2,2', `${address} ${JSON.stringify(await preview())}`);
+        } finally {
+            await context.close();
+        }
+    });
+
+    // /ssr: the field "Precision" of a fill layer (#3714). A style has two fill layers, "near" and "far", with the same blocks.
+    // With 2 in "near", the paths of that layer are whole under a transform of scale 2, and those of "far" stay whole under
+    // a transform of scale 1. The code of the style form has `"precision": 2` for "near" only.
+    await runGroup('28 /ssr: precision of a layer', async () => {
+        const features = [];
+        for (let i = 0; i < 12; i++) for (let j = 0; j < 8; j++) {
+            const x = -74.03 + i * 0.0025, y = 40.69 + j * 0.002;
+            features.push({type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[x, y], [x + 0.0013 + i % 3 * 1e-4, y + 3e-4], [x + 0.0011, y + 0.0014 + j % 5 * 1e-4], [x + 2e-4, y + 0.0011], [x, y]]]}});
+        }
+        const context = await browser.newContext({viewport: {width: 1440, height: 1000}});
+        await context.route('https://styles.map-jr.org/1/elevation-zero.json', route => route.fulfill({contentType: 'application/json', body: JSON.stringify({
+            version: 8, sources: {blocks: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+            layers: [{id: 'background', type: 'background', paint: {'background-color': '#ddd'}}, {id: 'near', type: 'fill', source: 'blocks', paint: {'fill-color': '#c66'}}, {id: 'far', type: 'fill', source: 'blocks', paint: {'fill-color': '#66c', 'fill-translate': [3, 3]}}],
+        })}));
+        const page = await context.newPage();
+        try {
+            const scales = id => page.evaluate(layer => {
+                const doc = document.querySelector('iframe[title^="The first view"]')?.srcdoc ?? '';
+                const group = doc.match(new RegExp(`<g data-layer="${layer}">[\\s\\S]*?</g></g>`))?.[0] ?? '';
+                const numbers = [...group.matchAll(/ d="([^"]*)"/g)].flatMap(match => match[1].match(/-?[\d.]+/g) ?? []);
+                return {scales: [...new Set([...group.matchAll(/matrix\(([^ ]+) 0 0 ([^ ]+) /g)].map(match => `${match[1]},${match[2]}`))].join(), whole: numbers.length > 0 && numbers.every(number => /^-?\d+$/.test(number))};
+            }, id);
+            await page.goto(base + '/ssr', {waitUntil: 'load'});
+            await until(async () => (await scales('near')).scales === '1,1', 30000);
+            const row = page.locator('button[aria-expanded]').filter({hasText: 'near'}).first();
+            await until(async () => /\d B|KB/.test(await row.textContent()), 30000);
+            await row.click();
+            const field = page.locator('label').filter({hasText: 'Precision (px)'}).locator('input');
+            // The page measures the sizes of the other precisions after the first render, and its fields draw again then.
+            await until(async () => !(await page.locator('[role=radiogroup][aria-label^="Precision"]').textContent()).includes('…'), 60000);
+            await field.fill('2');
+            await field.press('Enter');
+            await until(async () => (await scales('near')).scales === '2,2', 30000);
+            const near = await scales('near'), far = await scales('far');
+            check('/ssr: precision 2 of one layer gives its paths a grid of 2 px', near.scales === '2,2' && near.whole, JSON.stringify(near));
+            check('/ssr: the other layer keeps the step of 1 px', far.scales === '1,1' && far.whole, JSON.stringify(far));
+            await page.getByRole('button', {name: 'Get the code'}).click();
+            await page.getByRole('dialog').getByRole('button', {name: 'Style', exact: true}).click();
+            const code = await page.getByRole('dialog').locator('pre').textContent();
+            check('/ssr: the code of the style has precision: 2 for "near" only', /"near"[\s\S]*"precision": 2/.test(code) && !/"far"/.test(code), code.slice(0, 300));
+        } finally {
+            await context.close();
+        }
+    });
+
+    // /ssr: a stage of 2560 by 1600 gets the suggestion of precision 2 with the bytes that it saves (#3717); a stage of 800 by
+    // 500 gets none. Apply sets precision 2: its radio is checked and the address has it.
+    await runGroup('28 /ssr: suggested precision', async () => {
+        const features = [];
+        for (let i = 0; i < 100; i++) for (let j = 0; j < 62; j++) {
+            // A block of 24 points with a pseudo-random outline of about 14 px, so that the numbers of the path do not repeat.
+            const x = -74.062 + i * 0.0014, y = 40.676 + j * 0.0013, ring = [];
+            for (let k = 0; k < 24; k++) {
+                const radius = 0.0006 + ((i * 7 + j * 13 + k * 31) % 17) * 2e-5, angle = k / 24 * 2 * Math.PI;
+                ring.push([x + radius * Math.cos(angle) * 1.3, y + radius * Math.sin(angle)]);
+            }
+            features.push({type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[...ring, ring[0]]]}});
+        }
+        const context = await browser.newContext({viewport: {width: 1440, height: 1000}});
+        await context.route('https://styles.map-jr.org/1/elevation-zero.json', route => route.fulfill({contentType: 'application/json', body: JSON.stringify({
+            version: 8, sources: {blocks: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+            layers: [{id: 'background', type: 'background', paint: {'background-color': '#ddd'}}, {id: 'blocks', type: 'fill', source: 'blocks', paint: {'fill-color': '#c66'}}],
+        })}));
+        const page = await context.newPage();
+        try {
+            const item = page.locator('li').filter({hasText: /^Precision: 2 px/});
+            const radio = step => page.locator('[role=radiogroup][aria-label^="Precision"] [role=radio]').filter({hasText: `${step} px`});
+            await page.goto(base + '/ssr#size=2560x1600', {waitUntil: 'load'});
+            await until(async () => await item.count() > 0, 60000);
+            const text = await item.count() ? await item.first().textContent() : '';
+            const sizes = text.match(/([\d.]+) (B|KB|MB) instead of ([\d.]+) (B|KB|MB)/);
+            check('/ssr: a stage of 2560 by 1600 suggests precision 2 with the bytes that it saves', !!sizes, text);
+            check('/ssr: the radio of precision 2 has the mark "Suggested"', await radio(2).getByText('Suggested').count() === 1);
+            await item.getByRole('button', {name: 'Apply'}).click();
+            await until(async () => await radio(2).getAttribute('aria-checked') === 'true');
+            check('/ssr: Apply of the suggestion sets precision 2', await radio(2).getAttribute('aria-checked') === 'true');
+            await until(async () => new URL(page.url()).hash.includes('precision=2'));
+            check('/ssr: the address has precision=2 after Apply', new URL(page.url()).hash.includes('precision=2'), page.url());
+            await page.goto('about:blank');
+            await page.goto(base + '/ssr', {waitUntil: 'load'});
+            await until(async () => await radio(2).locator('span').nth(1).textContent().then(value => /\d/.test(value)), 60000);
+            await new Promise(done => setTimeout(done, 1500));
+            check('/ssr: a stage of 800 by 500 suggests no precision', await item.count() === 0);
+        } finally {
+            await context.close();
+        }
+    });
+
+    await runGroup('29 screenshots', async () => {
         if (screenshots) {
             for (const [name, path] of [['home', '/'], ['docs', docsPage]]) {
                 for (const scheme of ['light', 'dark']) {

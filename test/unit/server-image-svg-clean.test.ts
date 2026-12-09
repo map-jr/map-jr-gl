@@ -70,12 +70,13 @@ test('renderToSVG writes an image of images and of the style without any of the 
 });
 
 test('cleaning is linear in the size of the markup on hostile input', () => {
-    const time = (part: string, n: number) => { const s = part.repeat(n), t0 = performance.now(); cleanSVG(s); return performance.now() - t0; };
+    // (The least of five runs, so that a pause of a loaded machine in one run does not count.)
+    const time = (part: string, n: number) => { const s = part.repeat(n); let best = Infinity; for (let i = 0; i < 5; i++) { const t0 = performance.now(); cleanSVG(s); best = Math.min(best, performance.now() - t0); } return best; };
     for (const part of ['<g a="', '<g ', '<!--', '<!-- -->', '< ', '<g a="1" ', '&#', '<x>', '"\'', '<rect style="url(', ' ', '<!x [>', '<![', '<?x ', '<', '<g', '<style>.a{', '<style>.a{b:c}</style><g class="a a"/>']) {
         cleanSVG(part.repeat(1000));
-        const small = time(part, 25_000), large = time(part, 100_000);
-        // (Four times the length takes about four times as long; a quadratic cost would take sixteen times.)
-        assert.ok(large < 100 || large < small * 10, `${JSON.stringify(part)}: ${small.toFixed(1)} ms and ${large.toFixed(1)} ms`);
+        const small = Math.max(time(part, 6_250), 2), large = time(part, 100_000);
+        // (Sixteen times the length takes about sixteen times as long, and a quadratic cost takes 256 times as long. The limit of 100 leaves room for the memory and the load of a busy machine, which slow the longer run by up to three times more.)
+        assert.ok(large < small * 100, `${JSON.stringify(part)}: ${small.toFixed(1)} ms and ${large.toFixed(1)} ms`);
     }
 });
 
@@ -87,4 +88,15 @@ test('renderToSVG warns once for an image of which it leaves out parts, and not 
         b: '<svg viewBox="0 0 10 10"><title>b</title><metadata>m</metadata><g inkscape:label="l" data-x="1" aria-hidden="true"><rect width="10" height="10"/></g></svg>'};
     await renderToSVG({style, images, center: [0, 0], zoom: 2, width: 300, height: 200, fetch: async () => new Response('', {status: 404})});
     assert.deepEqual(warn.mock.calls.map(c => String(c.arguments[0])), ['[map-jr-gl] E3227 server render: the image "a" is drawn without <style>, onload of its SVG, because the server render keeps only the elements and attributes that draw, and nothing that could run script or load a document in the page. The map draws the whole image in the browser. To draw the same in both, write the image with drawing elements and attributes only, for example fill="#f00" in place of a <style>.']);
+});
+
+test('renderToSVG writes well-formed XML for an image with a hostile viewBox and a control character reference (#3235)', async (t) => {
+    t.mock.method(console, 'warn', () => {});
+    const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [{type: 'Feature', geometry: {type: 'Point', coordinates: [0, 0]}, properties: {}}]}}},
+        layers: [{id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'a'}}]};
+    const images = {a: '<svg viewBox=\'0 0 <2 &x\'><text x="1" y="1" fill="&#1;red">a&#1;b&#0;&#xD800;&#x9;c</text></svg>'};
+    const svg = (await renderToSVG({style, images, center: [0, 0], zoom: 2, width: 300, height: 200, fetch: async () => new Response('', {status: 404})})).svg;
+    assert.match(svg, /<symbol [^>]*viewBox="0 0 &#60;2 &#38;x"/);
+    assert.doesNotMatch(svg, /[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff]/);
+    assert.equal(cleanSVG('<text>a&#1;b&#x9;c</text>'), '<text>ab\tc</text>');
 });

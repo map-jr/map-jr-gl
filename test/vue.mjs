@@ -64,6 +64,24 @@ const stateStyle = {version: 8, state: {tone: {default: '#111111'}}, sources: {w
     layers: [{id: 'bg', type: 'background', paint: {'background-color': ['global-state', 'tone']}}, {id: 'low', type: 'fill', source: 'wide', maxzoom: 6, paint: {'fill-color': '#abcdef'}}]};
 const stated = await renderToString(createSSRApp({render: () => h(MapJr, {mapStyle: stateStyle, globalState: {tone: '#fedcba'}, initialView: {bounds: [7.43, 46.94, 7.45, 46.96], fitMaxZoom: 5}, ssr: {width: 400, height: 300}, attribution: false})}));
 check('server: the ssr prop passes globalState and initialView.fitMaxZoom to the server renderer', stated.includes('#fedcba') && !stated.includes('#111111') && stated.includes('#abcdef'), JSON.stringify({globalState: stated.includes('#fedcba'), fitMaxZoom: stated.includes('#abcdef')}));
+// The component passes maxPitch, padding, renderWorldCopies, maxBounds and centerElevation to the server render: each one
+// moves the dots as it does in the render of renderToSVG (#3184). (Pitch 80 with maxPitch 40 is drawn at pitch 40.)
+const dotStyle = {version: 8, sources: {d: {type: 'geojson', data: {type: 'FeatureCollection', features: [[0, 0], [0, 0.005], [170, 0]].map(coordinates => ({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates}}))}}},
+    layers: [{id: 'd', type: 'circle', source: 'd', paint: {'circle-radius': 5, 'circle-color': '#f00'}}]};
+const dotsOf = html => [...html.matchAll(/<circle cx="([^"]*)" cy="([^"]*)"/g)].map(m => `${(+m[1]).toFixed(1)},${(+m[2]).toFixed(1)}`).sort().join(' ');
+const viewFields = {
+    maxPitch: [{center: [0, 0], zoom: 14, pitch: 80}, 40], padding: [{center: [0, 0], zoom: 3}, {left: 300}], renderWorldCopies: [{center: [170, 0], zoom: 1}, false],
+    maxBounds: [{center: [20, 0], zoom: 5}, [[-10, -10], [10, 10]]], centerElevation: [{center: [0, 0], zoom: 14, pitch: 60}, 2000],
+};
+const {renderToSVG, firstViewOptions} = await import('../dist/server.js');
+const unpassed = [];
+for (const [field, [initialView, value]] of Object.entries(viewFields)) {
+    const vue = dotsOf(await renderToString(createSSRApp({render: () => h(MapJr, {mapStyle: dotStyle, initialView, [field]: value, ssr: {width: 800, height: 400}, attribution: false})})));
+    const svg = async d => dotsOf((await renderToSVG(firstViewOptions({style: dotStyle, initialView, ...d}, {width: 800, height: 400}))).svg);
+    const server = await svg({[field]: value}), without = await svg({});
+    if (vue !== server || server === without) unpassed.push(`${field}: ${vue} | ${server} | without ${without}`);
+}
+check('server: the ssr prop passes maxPitch, padding, renderWorldCopies, maxBounds and centerElevation to the server renderer', !unpassed.length, unpassed.join(' || '));
 // A render that fails: the page has no first view, the console has one message, and a listener of `error` gets the error.
 const failing = async (props) => {
     const logged = [], emitted = [], thrown = [], error = console.error;
@@ -76,6 +94,24 @@ const failing = async (props) => {
 };
 const guarded = await failing({ssr: {allowHosts: ['other.example.com']}});
 check('server: the ssr prop passes allowHosts to the server renderer', guarded.logged.length === 1 && guarded.logged[0].includes('allowHosts'), (guarded.logged[0] ?? guarded.thrown[0] ?? '').slice(0, 200));
+// The `fetch` of `ssr` is the function of the render, and a key that `ssr` does not declare gets the warning E3303 of the server renderer, once (#3390).
+const fetched = [], warned = [], warn = console.warn;
+console.warn = (...args) => warned.push(args.join(' '));
+const withFetch = await renderToString(createSSRApp({render: () => h(MapJr, {mapStyle: style, initialView: view, attribution: false, ssr: {width: 800, height: 500, fetch: (url, init) => { fetched.push(String(url)); return fetch(url, init); }, fech: 1}})}));
+console.warn = warn;
+check('server: the fetch of the ssr prop is called, and an option that ssr does not declare gets one message with its name (#3390)', /<svg[^>]*data-map-jr-ssr/.test(withFetch) && fetched.length > 0 && warned.length === 1 && /^\[map-jr-gl\] E3303 .*"fech".*Did you mean "fetch"/.test(warned[0]), JSON.stringify({calls: fetched.length, svg: /<svg/.test(withFetch), warned: warned.map(w => w.slice(0, 60))}));
+// `ssr: {terrain: null}` renders the first view flat, while the prop `terrain` is the terrain of the map (#3569): the elevation tiles are requested
+// for the first view without the option and not with it.
+{
+    const demSources = {dem: {type: 'raster-dem', tiles: ['https://dem.test/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 14}}, relief = {source: 'dem', exaggeration: 1};
+    const requested = [], dem = async (url, init) => String(url).startsWith('https://dem.test/') ? (requested.push(String(url)), new Response('no', {status: 404})) : fetch(url, init);
+    const log = console.warn;
+    console.warn = () => {};
+    const render = async ssr => { requested.length = 0; await renderToString(createSSRApp({render: () => h(MapJr, {mapStyle: style, initialView: {...view, pitch: 50}, sources: demSources, terrain: relief, attribution: false, ssr: {width: 800, height: 500, fetch: dem, ...ssr}})})); return requested.length; };
+    const raised = await render({}), flat = await render({terrain: null});
+    console.warn = log;
+    check('server: ssr.terrain: null renders the first view without the terrain of the prop terrain, and no option keeps it (#3569)', raised > 0 && flat === 0, JSON.stringify({elevationRequestsWithTerrain: raised, withTerrainNull: flat}));
+}
 // (A tile server that answers 500 for each tile, and a style whose source has its tiles there.)
 const broken = http.createServer((req, res) => { res.writeHead(500); res.end(); });
 await new Promise(resolve => broken.listen(0, '127.0.0.1', resolve));
@@ -443,6 +479,26 @@ try {
         return seen.join(' ');
     });
     check('browser: v-model:color-scheme follows the control colorScheme(), and the map keeps the value', schemes === 'dark/dark light/light', schemes);
+    // The prop dark-mode-selector (#3232): with color-scheme "auto", the class of an ancestor sets the scheme and a toggle of it moves the map;
+    // the control colorScheme() sets the opposite of the class, and then "auto" again when a click lands on the scheme of the class.
+    const selected = await page.evaluate(async () => {
+        const {createApp, h, ref} = await import('vue'), {MapJr} = await import('/dist/vue.js'), {colorScheme} = await import('/dist/controls.js');
+        const scheme = ref('auto'), controls = [colorScheme()], seen = [];
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {className: 'dark', style: 'width:300px;height:200px'}));
+        const app = createApp({render: () => h(MapJr, {mapStyle: '/style.json', attribution: false, controls, colorScheme: scheme.value, darkModeSelector: '.dark', 'onUpdate:colorScheme': v => { scheme.value = v; }, style: 'height:200px'})});
+        app.mount(el);
+        const wait = ms => new Promise(r => setTimeout(r, ms));
+        for (let i = 0; i < 80 && !el.querySelector('.map-jr-ctrl-color-scheme'); i++) await wait(100);
+        const look = () => `${scheme.value}/${el.querySelector('.map-jr-map').classList.contains('map-jr-dark') ? 'dark' : 'light'}`;
+        seen.push(look());
+        el.classList.remove('dark'); await wait(100); seen.push(look());
+        for (let i = 0; i < 2; i++) { el.querySelector('.map-jr-ctrl-color-scheme').click(); await wait(100); seen.push(look()); }
+        el.classList.add('dark'); await wait(100); seen.push(look());
+        app.unmount(); el.remove();
+        return seen.join(' ');
+    });
+    check('browser: the prop dark-mode-selector with color-scheme "auto" follows the class of an ancestor, and the control colorScheme() sets the opposite of the class and then "auto" again',
+        selected === 'auto/dark auto/light dark/dark auto/light auto/dark', selected);
     // useMapFeatures gives what the style layers draw, and useMapSource the tile data of one source (#502).
     const kept = await page.evaluate(async () => {
         const {createApp, h, ref} = await import('vue'), {MapJr, useMapFeatures, useMapSource} = await import('/dist/vue.js');

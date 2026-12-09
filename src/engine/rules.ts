@@ -10,8 +10,11 @@ export function layerRules(l: any, keep: boolean = l.keep): unknown[] {
     // (The tile holds the height and the base of an extrusion together: when one has a value for each feature, it holds both.)
     const both = l.type === 'fill-extrusion' && ['height', 'base'].some(k => DATA_OPS.test(JSON.stringify(l.paint?.['fill-extrusion-' + k])));
     const paint = Object.entries(l.paint ?? {}).flatMap(([k, v]) =>
-        k === 'fill-antialias' || k.endsWith('-pattern') || DATA_OPS.test(JSON.stringify(v)) || both && /^fill-extrusion-(height|base)$/.test(k) ? [[k, v]]
-            : /^icon-halo-(width|color)$/.test(k) ? [[k, !!v]] : []);
+        k === 'fill-antialias' || k === 'fill-rounded-corner-distance' || k.endsWith('-pattern') || DATA_OPS.test(JSON.stringify(v)) || both && /^fill-extrusion-(height|base)$/.test(k) ? [[k, v]]
+            : /^icon-halo-(width|color)$/.test(k) ? [[k, !!v]]
+            // (The shader scales a roof height above 0, as `_handleOverridablePaintPropertyUpdate` of the draft of MapLibre GL JS
+            // does: a change from or to 0, or between set and unset, builds the tiles again.)
+            : k === 'fill-extrusion-roof-height' ? [[k, typeof v !== 'number' || v > 0]] : []);
     // A layer that the page hides and shows is built also while it is hidden: to hide or show it needs no new tiles.
     // A layer that is visible is built too, so the first time that the page hides it needs no new tiles either: its
     // rules are those of a layer that is kept. (A visibility that is an expression is part of the rules as it is.)

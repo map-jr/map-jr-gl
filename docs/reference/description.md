@@ -52,6 +52,7 @@ const map = createMap('map', {
 | [`cooperativeGestures`](#cooperativegestures) | `boolean \| null` | `false` | Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers, for a map in a page that scrolls. |
 | [`interactive`](#interactive) | `boolean \| Gestures \| null` | `true` | Whether the user can move the map with the mouse, touch and keyboard, while `onClick` and `state.hover` work either way. |
 | [`colorScheme`](#colorscheme-and-oncolorschemechange) | `ColorScheme \| null` | `'light'` | The color scheme of the controls, the popup and the attribution. |
+| [`darkModeSelector`](#darkmodeselector) | `string \| null` | | A CSS selector that matches the container of the map, or an ancestor of it, while the page is dark, for example `'.dark'` for `<html class="dark">`. |
 | [`onColorSchemeChange`](#colorscheme-and-oncolorschemechange) | `((colorScheme: ColorScheme) => void) \| null` | | Called with the new value when the control `colorScheme()` changes `colorScheme`. |
 | [`locale`](#locale) | `Record<string, string> \| null` | | The texts of the controls, the popup, the marker and the hint of `cooperativeGestures`, by the keys of MapLibre GL JS, for example `{'NavigationControl.ZoomIn': 'Zoom avant'}`. |
 | [`padding`](#padding) | `PaddingInput \| null` | `0` | Space in CSS pixels at the sides of the map that the view keeps free, for example under a side panel: one number for all sides, or `{top, right, bottom, left}` with 0 for a side that is left out. |
@@ -101,7 +102,12 @@ keeps the view and the other fields of the description.
 
 In the main entry (`@map-jr/map-jr-gl`), a raster layer that does not set `raster-fade-duration` shows a new tile at
 once, because the default is 0. The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) fades the tile in over 300 ms,
-as MapLibre GL JS does. See [Differences from MapLibre GL JS](maplibre-differences.md#the-fade-of-raster-tiles).
+as MapLibre GL JS does.
+
+As in MapLibre GL JS, the fade belongs to the source: when the style loads, each source takes the
+`raster-fade-duration` of its last raster layer. A raster source that is added later (in `sources`, or by a change of
+`style` that the map applies in place) has no fade, so the tiles of its layers show at once. A change of
+`raster-fade-duration` of a layer gives its source that value, and the source fades its next tiles with it.
 
 ### `StylePair`
 
@@ -130,7 +136,7 @@ The expression `['to-color', …]` and the colors of `['interpolate-oklab', …]
 
 `rgb()` and `hsl()` clamp a saturation, a lightness, a channel and an alpha that is outside its range, and they read no unit for the hue other than `deg`. They use one separator style: all commas, or spaces with an optional `/` before the alpha.
 
-A string that cannot be read is not a color, and the property uses its default value. A number that is not valid, such as `rgb(a, b, c)`, makes the string unreadable. See [Differences from MapLibre GL JS](maplibre-differences.md#color-values) for the rules of `rgb()` and `hsl()`.
+A string that cannot be read is not a color, and the property uses its default value. A number that is not valid, such as `rgb(a, b, c)`, makes the string unreadable.
 
 ## `sources`
 
@@ -145,15 +151,16 @@ To change the features of a GeoJSON source, set them in [`data`](#data). A chang
 
 ### `geometrySeed`
 
-`geometrySeed` is an option of a `vector` source that gives each polygon a number of its own, the seed. A layer reads
-the seed to draw the polygons of one feature in different colors. Use it where the tiles merge many buildings or
-fields into one feature, which has one id and one set of properties.
+`geometrySeed` is an option of a `vector` source that gives each polygon, line and point of a feature a number of its
+own, the seed. A layer reads the seed to draw the parts of one feature in different colors or sizes. Use it where the
+tiles merge many buildings or fields into one feature, which has one id and one set of properties, or where one
+`MultiPoint` feature holds many points, such as the dots of a dot-density map or the trees of a park.
 
 | Value | Result |
 |---|---|
-| `true` | Each polygon has the seed as the property `$seed`. |
-| A name, such as `'tone'` | Each polygon has the seed as the property of that name. Use a name when the features have a property `$seed` of their own. |
-| `false` or not set | The polygons have no seed. This is the default. |
+| `true` | Each polygon, line and point has the seed as the property `$seed`. |
+| A name, such as `'tone'` | Each polygon, line and point has the seed as the property of that name. Use a name when the features have a property `$seed` of their own. |
+| `false` or not set | The features have no seed. This is the default. |
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -197,19 +204,28 @@ createMap('map', {
 - **The value.** The seed is a whole number from 0 to 4294967295. The remainder of a division (`%`) selects one of a
   few values, and two different divisors give two choices that do not depend on each other, for example one for the
   color and one for the height.
-- **Where a layer can read it.** The data-driven paint properties of a `fill` or `fill-extrusion` layer read the seed:
-  `fill-color`, `fill-opacity`, `fill-outline-color`, `fill-pattern`, `fill-extrusion-color`,
-  `fill-extrusion-height`, `fill-extrusion-base` and `fill-extrusion-pattern`. In a filter, in a layout property
-  and in a layer of another type, the property has no value. The features of a query do not have it.
-- **What stays the same.** A polygon keeps its seed while the map moves, in each tile that shows a part of it, and
-  at each zoom above the `maxzoom` of the source. Below that zoom, each zoom level has tiles of its own, and a
-  polygon can have another seed at each level.
-- **Two polygons can have the same seed.** The seed is not an id. Feature state and queries work on the whole
-  feature, as without the option.
-- **A large polygon on the edge of a tile.** Each tile has its own piece of such a polygon. The pieces get different
-  seeds when the polygon has no corner within 1/64 of the width of the tile from that edge, or when it is wider than
-  a tile. A small polygon, such as a house, is not affected. The tiles need a buffer of at least 1/64 of their width
-  (64 of 4096 units), which the tiles of OpenMapTiles have.
+- **Where a layer can read it.** The parts of a feature that get a seed are the polygons of a `Polygon` or
+  `MultiPolygon`, the lines of a `LineString` or `MultiLineString`, and the points of a `Point` or `MultiPoint`.
+  These properties read the seed:
+
+  | Layer type | Properties |
+  |---|---|
+  | `fill`, `fill-extrusion`, `line`, `circle`, `heatmap` | The data-driven paint properties, such as `fill-color`, `fill-extrusion-height`, `line-color`, `line-width`, `circle-color`, `circle-radius` and `heatmap-weight`. |
+  | `symbol` | The data-driven layout and paint properties, such as `icon-image`, `icon-size`, `icon-rotate`, `text-field`, `text-size`, `symbol-sort-key`, `icon-color` and `text-color`. |
+
+  A layer that reads the seed draws each part of a feature on its own, so a `symbol` layer places a label at each
+  polygon of a `MultiPolygon`. A filter, and a layout property of the other layer types (such as `line-cap` or
+  `fill-sort-key`), read the whole feature, which has no seed. The features of a query do not have it.
+- **What stays the same.** A polygon, a line or a point keeps its seed while the map moves, in each tile that shows
+  a part of it, and at each zoom above the `maxzoom` of the source. Below that zoom, each zoom level has tiles of its
+  own, and a part can have another seed at each level. A point has the same seed in each tile that has it.
+- **Two parts can have the same seed.** The seed is not an id. Feature state and queries work on the whole feature,
+  as without the option.
+- **The edge of a tile.** A polygon or a line that crosses the edge of a tile keeps one seed when it has a corner
+  or a point within 1/64 of the width of the tile from that edge. It can have a different seed in each tile when it
+  has no such point, when it is wider than a tile, or when it comes near two edges of a tile. A small polygon, such as
+  a house, is not affected. The tiles need a buffer of at least 1/64 of their width (64 of 4096 units), which the
+  tiles of OpenMapTiles have.
 - **In MapLibre GL JS.** MapLibre GL JS accepts the option on a `vector` source and does not read it. With
   `['coalesce', ['get', '$seed'], ['id'], 0]`, as in the example, the same style draws there by the id of the
   feature.
@@ -338,8 +354,7 @@ createMap('map', {
 Two other fields can override `initialView` when the map is created:
 
 - When the description also has [`view`](#view-and-onviewchange), each member of `view` overrides the same member of
-  `initialView`, and the map ignores `bounds`. The development build warns once when the first description has both
-  `view` and `initialView.bounds`.
+  `initialView`, and the map ignores `bounds`. The development build warns once ([E1148](messages.md#e1148)).
 - With [`hash`](#hash), a view in the URL of the page overrides `center`, `zoom`, `bearing`, `pitch` and
   `bounds`. The map then does not fit `bounds`.
 
@@ -467,9 +482,9 @@ A value (`ImageInput`) is one of these:
 | An `ImageBitmap`, a canvas, an image element or `ImageData` | The pixels of the object. |
 | `{image, width, height, pixelRatio}` | One of the values above as `image`, with its size in CSS pixels. `stretchX`, `stretchY`, `content`, `textFitWidth` and `textFitHeight` work as in `addImage` of MapLibre GL JS. |
 
-An SVG file from a URL is read as text, up to 200 000 bytes, so that it has the size of an SVG document given as a
-string. A longer SVG file has the size that the browser gives it, which is 150 × 150 CSS pixels in Chromium when the
-file has no `width` and `height`.
+An SVG file from a URL of up to 200 000 bytes has the size of an SVG document given as a string. A longer SVG file
+has the size that the browser gives it, which is 150 × 150 CSS pixels in Chromium when the file has no `width` and
+`height`.
 
 An SVG document with slots (`{{name}}`) is a template: each feature fills the slots. See
 [An image that is a template](#an-image-that-is-a-template).
@@ -641,8 +656,7 @@ On a globe:
 
 In `equal-earth`, `equirectangular` and a projection of `addProjection` without a tile grid:
 
-- The map draws the Mercator tiles of the sources on the client. MapLibre GL JS 6 does not have these projections. The
-  code loads on demand when a map uses one of them, as the file `map-jr-gl-worker-reproject.js`.
+- The map draws the Mercator tiles of the sources on the client. MapLibre GL JS 6 does not have these projections.
 - The map turns into Mercator between zoom 4 and 8 by default. A style changes the range with
   `{type: ['interpolate', ['linear'], ['zoom'], a, 'equal-earth', b, 'mercator']}`, where `a` and `b` are the zooms.
 - The central meridian is the longitude of the center of the view, so north is up at the center. A pan to the east or
@@ -658,8 +672,8 @@ In `equal-earth`, `equirectangular` and a projection of `addProjection` without 
 - The style's `sky` has no effect. The world is a finite shape, and the page background shows past its edge. The sky
   draws again once the map has turned into Mercator. The library does not warn about it.
 - The edge of the world is not smoothed: the outline has no antialiasing.
-- The names `equal-earth` and `equirectangular` are names of this library. MapLibre GL JS 6.20 ships neither, and a
-  later MapLibre GL JS may use other names (the issue 1623 of the repository `maplibre/maplibre-style-spec` is open).
+- The names `equal-earth` and `equirectangular` are names of this library. MapLibre GL JS 6.21 ships neither, and a
+  later MapLibre GL JS may use other names.
 
 In `identity`:
 
@@ -826,7 +840,7 @@ createMap('map', {
 In the Vue component, write `:interactive="{scrollZoom: false}"`. A change in `update` turns the gestures on or off at
 once: `false` also turns off a gesture that a plugin had enabled alone, and `true` turns on every gesture. An object
 that has the same keys as before changes nothing. In the development build, a key that is not a gesture, or a value
-that is not `true` or `false`, logs a warning once. The element `<map-jr>` has the attribute `no-interactive` for
+that is not `true` or `false`, logs a warning once ([E2412](messages.md#e2412)). The element `<map-jr>` has the attribute `no-interactive` for
 `false`, and the property `interactive` takes an object.
 
 ### `Gestures`
@@ -849,9 +863,8 @@ on a Mac) is pressed, one finger scrolls the page, and two fingers move the map.
 map, and they do not change the pitch. Three fingers that move up or down together change the pitch, as in MapLibre GL
 JS. When the map blocks a gesture, it shows a hint.
 
-For a touch, the hint shows
-150 ms after the first finger touches the map, and not when a second finger has come by then, because a hand puts its
-two fingers down one after the other. Set the text of the hint in [`locale`](#locale).
+For a touch, the hint shows 150 ms after the first finger touches the map, and not when a second finger has come by
+then. Set the text of the hint in [`locale`](#locale).
 
 ## `colorScheme` and `onColorSchemeChange`
 
@@ -871,6 +884,40 @@ An application that keeps the description in its state must store the value ther
 passes the old value and changes the map back.
 
 See [Dark mode](../guide/color-scheme.md) for a style that follows the scheme.
+
+## `darkModeSelector`
+
+`darkModeSelector` sets the scheme of `colorScheme: 'auto'` from a class or an attribute of the page, in place of the
+scheme of the browser. It is a CSS selector, or a list of selectors, that matches an element while the page is dark.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+// The page sets <html class="dark"> for its dark mode.
+createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  colorScheme: 'auto',
+  darkModeSelector: '.dark',
+});
+```
+
+- With `colorScheme: 'auto'`, the map is dark while the selector matches the container or one of its ancestors, and
+  light otherwise. `darkModeSelector` overrides `prefers-color-scheme` of the browser.
+- The map follows a change of an attribute of the container or of an ancestor while the page is open, such as the class
+  that the dark mode toggle of a site adds to `<html>`. It also follows a move of the container to another parent, into
+  or out of a shadow root, or out of the page and back. An element that is not the container or one of its ancestors
+  does not count, and the selector does not reach outside of a shadow root.
+- With `'light'` or `'dark'`, `darkModeSelector` has no effect.
+- The selector has at most 200 characters, and it cannot have `<`, `>`, `{`, `}`, `;`, `@`, `\`, a comment, or a quote
+  or a bracket that is not closed. A value
+  that is not such a string, or a selector that the browser cannot read (such as `'..dark'`), matches nothing, so
+  `'auto'` is light on the map and in the first view of the server. The development build of the map warns for such a
+  value ([E3232](messages.md#e3232)), and the server warns for it ([E1425](messages.md#e1425)).
+- The [first view of the server](../guide/server-rendering.md) reads the same field, so the page shows the same scheme
+  before and after the map takes over.
+
+The control [`colorScheme()`](controls.md#colorscheme) changes the map only. It does not change the class of the page.
+See [Follow the dark mode of a site](../guide/color-scheme.md#follow-the-dark-mode-of-a-site) for Tailwind CSS and Nuxt.
 
 ## `locale`
 
@@ -952,7 +999,8 @@ new function as a change, so a framework can pass a new function in each render.
 | `'worker'` | As `'auto'`, and the map warns once when it draws on the main thread instead. |
 | `'main'` | On the main thread. |
 
-In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), a map with `'auto'` or `'worker'` moves to the main thread at its first custom layer, which needs the WebGL context of the page (see [Custom layers](maplibre-differences.md#custom-layers)).
+In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), a map with `'auto'` or `'worker'` moves to the main thread
+at its first custom layer (see [Custom layers](maplibre-differences.md#custom-layers)).
 
 `renderer` of [the state of the map](state.md#mapstate) is the thread that draws. See [Loading](../guide/loading.md) for the worker file and how the map loads it.
 

@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 // @ts-expect-error (a plain module of the scripts, without types)
-import {statusBlock, speedBlock, sizesBlock} from '../../scripts/status-tables.mjs';
+import {statusBlock, speedBlock, speedFigures,sizesBlock, serverFigures, serverBlock, serverRowText} from '../../scripts/status-tables.mjs';
 // @ts-expect-error (a plain module of the conformance tools, without types)
 import {apiBlock, pluginsBlock, maputnikBlock, examplesBlock} from '../../test/conformance/report.mjs';
 
@@ -53,6 +53,36 @@ test('the speed block has one table for each measure, with one number in each ce
         ['macOS, Chromium', '5', '23', '4.60'],
     ]);
     assert.match(block, /on 2026-11-19 \(commit dea6a7f\)/);
+});
+
+test('the speed figures have a row for each system and browser that bench-results has, Linux Chromium included (#3775)', () => {
+    const run = (name: string, date: string, bench: object[]) => JSON.stringify({name, date, commit: 'a254711aaaa', env: 'MapLibre GL JS 6.20.0', bench});
+    const full = [
+        {scenario: 'load', lib: 'maplibre', load: 678}, {scenario: 'load', lib: 'main', load: 500}, {scenario: 'load', lib: 'worker', load: 384},
+        {scenario: 'camera', lib: 'maplibre', panFps: 8}, {scenario: 'camera', lib: 'worker', panFps: 9},
+        {scenario: 'markers10000', lib: 'maplibre', panFps: 8}, {scenario: 'markers10000', lib: 'worker', panFps: 10},
+    ];
+    // The MapLibre GL JS load of this run is missing, and the run has no worker entry for the camera.
+    const partial = [{scenario: 'load', lib: 'worker', load: 458}, {scenario: 'camera', lib: 'maplibre', panFps: 8}, {scenario: 'camera', lib: 'main', panFps: 7}];
+    const files: Record<string, string> = {
+        'darwin-chromium.json': run('darwin-chromium', '2026-12-08T10:43:08Z', full),
+        'linux-chromium.json': run('linux-chromium', '2026-12-08T10:43:55Z', partial),
+        'linux-firefox.json': 'not json',
+    };
+    const warn = console.warn;
+    console.warn = () => {};
+    const speed = speedFigures((file: string) => files[file] ?? null);
+    console.warn = warn;
+    assert.deepEqual(speed.rows.map((r: {system: string, browser: string}) => `${r.system}, ${r.browser}`), ['macOS, Chromium', 'Linux, Chromium']);
+    assert.deepEqual(speed.rows[1].load, {maplibre: null, mapJr: 458});
+    assert.deepEqual(speed.rows[1].moving, {maplibre: 8, mapJr: 7});
+    assert.equal(speed.rows[1].markers, null);
+    assert.equal(speed.commit, 'a254711aaaa');
+    assert.equal(speed.maplibre, '6.20.0');
+    const block = speedBlock(speed, '6.20.0');
+    assert.ok(block.includes('| Linux, Chromium |  | 458 |  |'), block);
+    assert.ok(block.includes('| Linux, Chromium | 8 | 7 | 0.88 |'), block);
+    assert.equal(speedFigures(() => null), null);
 });
 
 test('the speed block names the MapLibre GL JS that the run measured, and the installed one only for a run that recorded none (#2765)', () => {
@@ -122,4 +152,17 @@ test('docs/status.json has the figures of the blocks of the README', () => {
     const f = JSON.parse(readFileSync(new URL('docs/status.json', root), 'utf8')), readme = readFileSync(new URL('README.md', root), 'utf8');
     assert.equal(between(readme, 'status'), statusBlock(f));
     assert.equal(between(readme, 'speed'), speedBlock(f.speed, f.maplibre));
+});
+
+test('the figures of the server render by area group small areas, and the generated texts have the figures (#3329)', () => {
+    const scores: Record<string, number> = {};
+    for (let i = 0; i < 10; i++) scores[`text/a${i}`] = i;
+    scores['icon-a'] = 0.5; scores['line/b'] = 7; scores['icon-b'] = 5;
+    const server = serverFigures(scores);
+    assert.deepEqual(server.areas.map((a: {area: string}) => a.area), ['text', 'Other']);
+    assert.deepEqual({total: server.total, within1: server.within1, within5: server.within5}, {total: 13, within1: 3, within5: 8});
+    assert.deepEqual(server.areas[1], {area: 'Other', total: 3, within1: 1, within5: 2, median: 5});
+    assert.match(serverBlock(server), /\| `text` \| 10 \| 2 \| 6 \| 4\.5% \|/);
+    assert.match(serverRowText(server), /^\| Server render compared with the map \| 8 of 13 \| — \| 61\.5% \| \[/);
+    assert.match(serverBlock(server), /\| All \| 13 \| 3 \| 8 \| /);
 });
