@@ -5388,7 +5388,8 @@ for (const renderer of renderers) {
         check(`[${renderer}] a drag, a wheel and a key before the chunk of the gestures arrives move the map, after it arrives, to where they move it without the wait`,
             held.asked === 1 && same(held.before, start) && !same(plain, start) && same(held, plain), JSON.stringify({plain, held}));
     } catch (e) { check(`[${renderer}] the test of input before the chunk of the gestures was completed`, false, String(e.message).split('\n')[0]); }
-    // A chunk of the gestures that does not load gives an error with its code, and the map still loads.
+    // A chunk of the gestures that does not load gives an error with its code, and the map still loads. (The production
+    // build writes the code and a link instead of the text.)
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     try {
         await page.route(/map-jr-gl-input-/, route => route.abort());
@@ -5401,7 +5402,7 @@ for (const renderer of renderers) {
             return {loaded: h.state.get().loaded, said};
         }, renderer);
         check(`[${renderer}] a chunk of the gestures that does not load gives the error E3970, and the map still loads`,
-            failed.loaded && failed.said.length === 1 && failed.said[0].startsWith('[map-jr-gl] E3970 The gestures of the map did not load'), JSON.stringify(failed));
+            failed.loaded && failed.said.length === 1 && failed.said[0].startsWith('[map-jr-gl] E3970 '), JSON.stringify(failed));
     } catch (e) { check(`[${renderer}] the test of a chunk of the gestures that does not load was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
