@@ -444,7 +444,10 @@ export class Map {
         // once the style and the workers are ready (#325). A map that cannot start the worker renderer loads the chunk as
         // soon as it knows that. (`startMainEngine` imports the same module again: the browser fetches it once.)
         const preload = () => void import('../engine/engine-entry.ts').catch(() => {});
+        // (Set once the tile workers or the engine worker failed: the map then runs on this thread.)
+        let down = false;
         const pool = acquireTileWorkers(o).catch((err: Error) => {
+            down = true;
             preload();
             console.warn(`[map-jr-gl] E22148 Workers are unavailable (${err.message}); running on the main thread. ` +
                 'If the worker file is not next to the library, pass `workerUrl` or `createWorker`, or use the standalone build.');
@@ -453,7 +456,7 @@ export class Map {
                 console.warn("[map-jr-gl] E10387 Vite's dependency cache does not contain the worker file. Add optimizeDeps: {exclude: ['@map-jr/map-jr-gl', 'maplibre-gl']} to vite.config and restart the dev server.");
         });
         const engine = want !== 'main' && 'transferControlToOffscreen' in this.canvas ? startWorker(o).catch(() => null) : null;
-        if (engine) engine.then(w => w || preload()); else preload();
+        if (engine) engine.then(w => w || (down = true, preload())); else preload();
         // (When the style fails, or the map is removed, the workers of this start are given back.)
         const giveBack = () => { pool.then(p => p?.release()); engine?.then(w => w?.terminate()); };
         let raw: any, turn: number;
@@ -514,15 +517,16 @@ export class Map {
             requests: this.rulesSent ? this.requestRules() : undefined, early, noExpiry: this.noExpiry(), bySource: this.bySource, noSkirt: this.noSkirt,
         };
 
-        // (An engine in a worker gets the GeoJSON data as JSON: the page encodes it while the workers start; #2891.)
-        let toWorker: [import('../engine/engine.ts').EngineOptions, ArrayBuffer[]] | undefined;
-        if (engine) {
+        // (An engine in a worker gets the GeoJSON data as JSON: the page encodes it while the workers start; #2891. A map
+        // that already knows that it runs on this thread does not encode it: #3903.)
+        const forWorker = (): [import('../engine/engine.ts').EngineOptions, ArrayBuffer[]] => {
             const data: Record<string, unknown> = Object.create(null), sources = {...engineOptions.style.sources};
             for (const name in sources) if (sources[name].type === 'geojson') data[name] = sources[name].data;
             const [bytes, buffers] = geoBytes(data);
             for (const name in bytes) sources[name] = {...sources[name], data: undefined};
-            toWorker = [{...engineOptions, style: {...engineOptions.style, sources}, bytes}, buffers];
-        }
+            return [{...engineOptions, style: {...engineOptions.style, sources}, bytes}, buffers];
+        };
+        const toWorker = engine && !down && !this.mainOnly() ? forWorker() : undefined;
         const tiles = await pool;
         let engineWorker = await engine;
         if (this.removed) { giveBack(); return; }
@@ -583,7 +587,7 @@ export class Map {
             // (A style with a Vue reactive proxy in it cannot be cloned: the engine then gets a JSON copy, #242.)
             // (The engine loads the part for 3D terrain, #1849: the page sends the code that it fetches, see `partsComing`.)
             const parts = partUrls(o), coming = partsComing(o, [w]);
-            const [options, buffers] = toWorker!;
+            const [options, buffers] = toWorker ?? forWorker();
             try { w.postMessage({role: 'engine', canvas: off, options, ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
             catch { w.postMessage({role: 'engine', canvas: off, options: plain(options), ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
             this.send = (c, transfer) => w.postMessage(c, transfer ?? []);
