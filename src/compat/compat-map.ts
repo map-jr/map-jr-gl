@@ -406,6 +406,8 @@ export class Map extends CoreMap {
      */
     setTransformCameraUpdate(fn?: ((tr: CameraLike) => CameraChanges | undefined) | null) {
         const had = !!this.cameraUpdate;
+        // (What another function was given and returned in the last frame says nothing about this one.)
+        if (fn !== this.cameraUpdate) this.fed = undefined;
         this.cameraUpdate = typeof fn == 'function' ? fn : undefined;
         // (`target` stays: it belongs to the pending jump, and a page that sets the function again during that jump,
         // in the function or in a listener of its events, would otherwise jump without end; #3253.)
@@ -418,7 +420,6 @@ export class Map extends CoreMap {
         if (this.cameraUpdate && !this.recent) {
             this.recent = [];
             this.on('move', () => this.checkCameraUpdate());
-            this.on('dragend', () => { this.afterDrag = true; });
             this.on('moveend', () => this.endCameraUpdate());
         }
         return this;
@@ -445,11 +446,13 @@ export class Map extends CoreMap {
         return this.cameraUpdate ? (t: typeof this.tr) => {
             const fn = this.cameraUpdate;
             if (!fn) return;
+            const given = [t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.roll, t.elevation];
             const r = this.cameraResult(() => fn({center: new LngLat(t.lng, t.lat), zoom: t.zoom, bearing: t.bearing, pitch: t.pitch, roll: t.roll, padding: this.getPadding(), elevation: t.elevation}));
+            this.fed = [given, [t.lng, t.lat, t.zoom, t.bearing, t.pitch]];
             if (!r) return;
             const c = r.center as LngLatLike | undefined;
             t.set(c ? toLngLat(c) : undefined, r.zoom, r.bearing, r.pitch, r.roll);
-            this.drawn = [t.lng, t.lat, t.zoom, t.bearing, t.pitch];
+            this.drawn = this.fed[1] = [t.lng, t.lat, t.zoom, t.bearing, t.pitch];
         } : null;
     }
     /**
@@ -473,15 +476,18 @@ export class Map extends CoreMap {
         // (A `moveend` during the jump at another camera than the one before it is the `moveend` of the jump.)
         if (this.ending !== undefined) return void (same(this.ending) || (this.ending = null));
         this.target = this.called = undefined;
-        // (With the main renderer the engine applies the function to the camera of a jump too, so a function that changes the
-        // camera on each call would jump at each `moveend` without end. Only the `moveend` of a drag reconciles: the last frame of a
-        // drag drew the old state of a controlled map, and its new state arrives after that frame, #3605.)
-        const afterDrag = this.afterDrag;
-        this.afterDrag = false;
-        if (!fn || this.ownJump || same(target) || this.onMain && !afterDrag) return;
-        const [lng0, lat0, zoom, bearing, pitch] = now;
+        if (!fn || this.ownJump || same(target)) return;
+        const [lng0, lat0, zoom, bearing, pitch] = now, fed = this.fed;
         let r: CameraChanges | undefined;
-        if (same(called)) r = called![5] as CameraChanges | undefined;
+        // (With the main renderer the engine applied the function to the camera of the last frame, and of a jump too. The
+        // function gets that camera again: a controlled map whose state changed after that frame returns its new state, and the
+        // map goes there (#3605, #3892). A function that changes the camera on each call returns the camera that the frame drew,
+        // and the map does not jump without end; nor does it after a jump, whose camera no frame drew yet (#1970, #3266).)
+        if (this.onMain) {
+            if (!fed || !same(fed[1])) return;
+            const [x, y, z, b, p, roll, elevation] = fed[0];
+            r = this.cameraResult(() => fn({center: new LngLat(x, y), zoom: z, bearing: b, pitch: p, roll, padding: this.getPadding(), elevation}));
+        } else if (same(called)) r = called![5] as CameraChanges | undefined;
         else r = this.cameraResult(() => fn({center: new LngLat(lng0, lat0), zoom, bearing, pitch, roll: this.getRoll(), padding: this.getPadding(), elevation: 0}));
         if (!r || typeof r != 'object') return;
         const [lng, lat] = r.center ? toLngLat(r.center as LngLatLike) : [lng0, lat0], far = (a: number | undefined, b: number) => typeof a == 'number' && Math.abs(a - b) > 1e-9;
@@ -503,8 +509,8 @@ export class Map extends CoreMap {
     declare private called?: unknown[];
     /** The camera that the last frame drew after the function of `setTransformCameraUpdate` changed it. */
     declare private drawn?: number[];
-    /** A drag ended and its `moveend` has not fired yet. */
-    declare private afterDrag?: boolean;
+    /** With the main renderer, the camera that the function was given in the last frame and the camera that the frame drew. */
+    declare private fed?: number[][];
     declare private cameraUpdate?: (tr: CameraLike) => CameraChanges | undefined;
     /** The last cameras of the map: a controlled map's state can be a few `move` events behind, and that is no change. */
     declare private recent?: {lng: number; lat: number; zoom: number; bearing: number; pitch: number}[];
