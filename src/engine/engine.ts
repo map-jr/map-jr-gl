@@ -1846,21 +1846,24 @@ export class Engine {
         const backend = this.backends[t.backend ?? this.nextBackend++ % this.backends.length], req = this.nextReq++, st: {expires?: number; etag?: string} = {};
         this.tapTile(key, fresh ? 'expired' : 'rebuild');
         t.rebuilding = true; // one rebuild at a time per tile; data that changes meanwhile marks it stale again
+        const wasStale = t.stale;
         if (fresh) t.stale = false;
         // A reload of new data or of an expired tile reports the tile once it is there; a rebuild for another zoom or style does not.
         const report = fresh || t.reload;
         t.reload = false;
         const missing = t.missing;
         const src = this.style.sources[source];
+        // A reload of a built tile sends its `ETag`: when the answer has the same, the tile worker builds nothing (#2238).
+        const etag = fresh && t.gl && !t.from && !wasStale && !t.stateStale ? t.etag : undefined;
         // A reload that answers 404 makes the tile one that the server does not have, as a first load does: a tile of a lower
         // zoom stands in (MapLibre GL JS marks it `errored`, #2124).
         (src.type === 'raster-dem'
             ? backend.loadElevation({id: req, url: tileURL(src, id.z, id.x, id.y, this.dpr, this.tr?.proj.c?.tileMatrixSet), encoding: src.encoding ?? 'mapbox'}).then(dem => (st.expires = dem?.expires, dem ? this.elevationTile(dem, source, id, key, t, src.encoding ?? 'mapbox') : this.demGone(source, key, t)))
             : t.band === undefined
             ? backend.loadImage({id: req, url: tileURL(src, id.z, id.x, id.y, this.dpr, this.tr?.proj.c?.tileMatrixSet)}).then(r => (st.expires = r.expires, this.tiles.get(key) === t && (t.missing = r.missing), this.imageTile(r.image, id, () => this.tiles.get(key) === t)))
-            : backend.load({...this.build(req, source, id, t, false, fresh && !!t.from), again: !fresh}).then(tile => {
+            : backend.load({...this.build(req, source, id, t, false, fresh && !!t.from), again: !fresh, etag}).then(tile => {
                 st.expires = tile.expires; st.etag = tile.etag;
-                if (this.tiles.get(key) !== t) return null;
+                if (this.tiles.get(key) !== t || tile.unchanged) return null;
                 // A tile that was cut from its ancestor asks for its own URL when it expires. When the server still does not have
                 // it, the cut stays and the old buffers stay on screen; when it has it now, the tile is its own (as in MapLibre GL JS,
                 // where the reload of the tile loads from the server first, #2936).
