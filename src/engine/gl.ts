@@ -20,6 +20,7 @@ vec4 toClip(vec2 t) { return u_matrix * vec4(t, 0.0, 1.0); }
 #define toClip3D(t, h) (u_matrix * vec4(t, h, 1.0))
 #define toClipTurn(t, o, h) (u_matrix * vec4((t) + (o), h, 1.0))
 #define horizonSide(t) 1.0
+#define horizonSide3(t, h) 1.0
 #define lineScale(t, e) 1.0
 #define unpole(t) (t)
 #define shown(c) true
@@ -455,10 +456,11 @@ void main() {
   lit = mix(1.0 - u_lightIntensity, max(1.0 - value + u_lightIntensity, 1.0), lit);
   if (!roof) lit *= (1.0 - u_gradient) + u_gradient * clamp((t + base) * sqrt(height / 150.0), mix(0.7, 0.98, 1.0 - u_lightIntensity), 1.0);
   v_color = vec4(clamp(rgb * lit * u_lightColor, mix(vec3(0.0), vec3(0.3), 1.0 - u_lightColor), vec3(1.0)), c.a);
-  v_side = horizonSide(a_v.xy);
   // On 3D terrain the whole polygon stands on the ground at its centroid, and a base of 0 reaches 10 m lower, so that
-  // the walls go into a slope (as in MapLibre GL JS).
-  gl_Position = toClip3D(a_v.xy, z + ground(a_centroid / ${EXTENT}.0) - (u_exag != 0.0 && !roof && t < 0.5 && z <= 0.0 ? 10.0 : 0.0));
+  // the walls go into a slope (as in MapLibre GL JS). On the globe the sphere hides a point behind it (horizonSide3).
+  float h = z + ground(a_centroid / ${EXTENT}.0) - (u_exag != 0.0 && !roof && t < 0.5 && z <= 0.0 ? 10.0 : 0.0);
+  v_side = horizonSide3(a_v.xy, h);
+  gl_Position = toClip3D(a_v.xy, h);
 }`, `
 uniform float u_pattern; in vec4 v_color; in vec2 v_p; in float v_side; out vec4 o; ${PATTERN_GLSL}
 // (Buildings are not cut at the edge of the tile, as in MapLibre GL JS. The piece of a building in the buffer of a tile
