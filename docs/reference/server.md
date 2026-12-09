@@ -274,6 +274,14 @@ or with a character that has no glyph file keep the width of the page font. `ren
 A label in a font of other widths than the server computed is drawn wider or narrower, and so are the
 `icon-text-fit` boxes around it.
 
+The server also breaks a label into lines by its own widths, and the map breaks it by the font that the browser uses.
+When the font of the visitor is wider than the table and a label is near its `text-max-width`, the map breaks a label
+that the first view draws as one line, and the label changes when the map takes over.
+
+For example, "Schuylkill Expressway" at 11 px is 120.8 px in DejaVu Sans, which is over the default `text-max-width`
+of 10 ems (110 px). The server cannot know the font of the visitor. For a label that must not change, give it a
+`text-max-width` that is wide enough for the widest font that it can meet.
+
 The first view draws each label at 24 px and scales it to its size, as the map does, so a font whose width changes with
 the size, such as San Francisco (`system-ui` on macOS), has the same width in the first view as in the map.
 `renderToSVG` and `renderToImage` draw each label at its size: on macOS, a label of San Francisco at 12 px is about 9%
