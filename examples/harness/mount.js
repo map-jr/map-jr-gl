@@ -110,7 +110,7 @@ export const button = (actions, label, onClick) => { const b = Object.assign(doc
 
 /**
  * Runs the form `form` of the example `id`, and resolves with its map. The map is drawn in `stage`. The line of text
- * of the example (its <p>) replaces the element `readout` and takes its classes, and its buttons go into `actions`. It
+ * of the example (its <p>) replaces the element `readout` and takes its classes, and its buttons and dropdowns go into `actions`. It
  * rejects when the form does not run here, when no example has that id, and when the example puts another element
  * after its container.
  */
@@ -124,10 +124,10 @@ export async function mount(id, form, {stage, actions, readout}) {
     for (let node = stage.nextSibling; node && node !== end;) {
         const next = node.nextSibling;
         if (node.nodeName === 'P' && readout) { node.classList.add(...readout.classList); readout.replaceWith(node); readout = null; }
-        else if (node.nodeName === 'BUTTON') actions.append(node);
+        else if (node.nodeName === 'BUTTON' || node.nodeName === 'SELECT') actions.append(node);
         // (A Svelte, Vue or React form also leaves comments and spaces there.)
         else if (node.nodeType === Node.COMMENT_NODE || (node.nodeType !== Node.ELEMENT_NODE && !node.textContent.trim())) { /* left where it is */ }
-        else throw new Error(`[map-jr-gl] examples: the example "${id}" puts a <${node.nodeName.toLowerCase()}> after its container. Put one <p> for a line of text and <button> elements there.`);
+        else throw new Error(`[map-jr-gl] examples: the example "${id}" puts a <${node.nodeName.toLowerCase()}> after its container. Put one <p> for a line of text and <button> or <select> elements there.`);
         node = next;
     }
     return await map;
