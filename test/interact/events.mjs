@@ -350,7 +350,10 @@ export default async function events({page, mode}) {
     // listener that calls `remove()` and then sends a second click inside the listener gives one click, no error of the page and
     // no `error` event. Both run on a map of their own, because the second removes its map.
     const slowPng = Buffer.from((await page.evaluate(() => { const c = Object.assign(document.createElement('canvas'), {width: 8, height: 8}), g = c.getContext('2d'); g.fillStyle = '#f00'; g.fillRect(0, 0, 8, 8); return c.toDataURL('image/png'); })).split(',')[1], 'base64');
-    await page.route('**/slow-718/**', async r => { await new Promise(t => setTimeout(t, 2000)); await r.fulfill({status: 200, contentType: 'image/png', body: slowPng}).catch(() => {}); });
+    // The route stays for the life of the page and answers at once after the checks, because `page.unroute` lets the requests that
+    // are in flight or sent later (a removed map's tiles) reach the server, which answers 404 and gives a page error in WebKit (#3916).
+    let slow718 = true;
+    await page.route('**/slow-718/**', async r => { if (slow718) await new Promise(t => setTimeout(t, 2000)); await r.fulfill({status: 200, contentType: 'image/png', body: slowPng}).catch(() => {}); });
     const make = () => page.evaluate(async renderer => {
         const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
         const el = Object.assign(document.createElement('div'), {id: 'map718'});
@@ -388,6 +391,6 @@ export default async function events({page, mode}) {
     check(`[${mode}] click: a listener that calls remove() and sends a second click gives one click and no error (#718)`,
         removed.clicks === 1 && removed.errors.length === 0, JSON.stringify(removed));
     await page.evaluate(() => document.getElementById('map718')?.remove());
-    await page.unroute('**/slow-718/**');
+    slow718 = false;
     await settle(page);
 }

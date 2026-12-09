@@ -72,6 +72,38 @@ test('a neighbor that failed is requested again by the next build, and one that 
     }
 });
 
+// A roof-shape expression that gives flat for every feature of the tile asks for no neighbor (#3829).
+test('a roof-shape expression that gives flat for every feature requests no neighbor, and one that gives gabled does', async () => {
+    for (const [shape, calls] of [[['case', ['==', ['get', 'kind'], 'x'], 'gabled', 'flat'], 0], [['case', ['==', ['get', 'kind'], 'x'], 'flat', 'gabled'], 1]] as const) {
+        let n = 0;
+        const b = new TileBuilder((async (url: string) => {
+            if (url.endsWith('/a')) return new Response(here.slice());
+            n++;
+            return new Response(null, {status: 404});
+        }) as unknown as typeof fetch);
+        b.setStyle([{id: 'b', type: 'fill-extrusion', source: 's', 'source-layer': 'building', layout: {'fill-extrusion-roof-shape': shape}, paint: {'fill-extrusion-height': 10}}] as any);
+        await b.loadIR(req(1));
+        assert.equal(n, calls, `${JSON.stringify(shape)}: ${n} requests of the neighbor`);
+    }
+});
+
+// A style change that gives a shape to buildings that were flat gathers the neighbors for the next build of the same bytes (#3829).
+test('a style change from a flat roof expression to a gabled one requests the neighbor at the next build', async () => {
+    let n = 0;
+    const b = new TileBuilder((async (url: string) => {
+        if (url.endsWith('/a')) return new Response(here.slice());
+        n++;
+        return new Response(null, {status: 404});
+    }) as unknown as typeof fetch);
+    const style = (shape: unknown) => [{id: 'b', type: 'fill-extrusion', source: 's', 'source-layer': 'building', layout: {'fill-extrusion-roof-shape': shape}, paint: {'fill-extrusion-height': 10}}] as any;
+    b.setStyle(style(['case', ['==', ['get', 'kind'], 'x'], 'gabled', 'flat']));
+    await b.loadIR(req(1));
+    assert.equal(n, 0);
+    b.setStyle(style('gabled'));
+    await b.loadIR({...req(2), again: true});
+    assert.equal(n, 1, `${n} requests of the neighbor after the style change`);
+});
+
 // Two tile workers, each of which builds one of two neighbor tiles (#3828): each tile is requested once, by the worker
 // that builds it, and the other worker takes the bytes through the engine (`Hub` in tiles.ts). Before, the roofs of each
 // tile requested the other tile again.

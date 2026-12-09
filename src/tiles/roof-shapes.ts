@@ -306,15 +306,18 @@ function reached(got: Map<number, number[][]>): number[] | null {
  * `DX`), or null when it is missing or its request fails. A building that reaches past 2 by 2 tiles, or into a tile that
  * is missing, gets no outline, and its pieces keep the flat roof of `roof`.
  */
-export async function gather(layers: Layers, names: string[], load: (cell: number) => Promise<Layers | null>): Promise<void> {
+export async function gather(layers: Layers, names: string[], load: (cell: number) => Promise<Layers | null>, shaped?: (name: string, f: Layers[string]['features'][number]) => boolean): Promise<void> {
     const tiles = new Map<number, Layers | null>([[4, layers]]), cache = new Map<string, Map<unknown, number[][]>>();
     const piecesIn = (cell: number, name: string) => {
         let m = cache.get(cell + name);
         if (!m) cache.set(cell + name, m = pieces(tiles.get(cell)?.[name]));
         return m;
     };
+    // (A building whose pieces all have the shape flat needs no outline, and so no neighbor: #3829.)
+    const shapedIds = new Map<string, Set<unknown>>();
+    if (shaped) for (const name of names) shapedIds.set(name, new Set((layers[name]?.features ?? []).filter(f => f.type === 3 && f.id != null && shaped(name, f)).map(f => f.id)));
     let pending: {name: string; id: unknown; got: Map<number, number[][]>}[] = [];
-    for (const name of names) for (const [id, rings] of piecesIn(4, name)) pending.push({name, id, got: new Map([[4, rings]])});
+    for (const name of names) for (const [id, rings] of piecesIn(4, name)) if (!shaped || shapedIds.get(name)!.has(id)) pending.push({name, id, got: new Map([[4, rings]])});
     const done: typeof pending = [];
     while (pending.length) {
         const next: [typeof pending[0], number[]][] = [];
@@ -355,11 +358,11 @@ const NEAR_WAIT = 3000;
  * and after NEAR_WAIT. A neighbor that does not answer leaves the flat roof, and does not hold the tile for the timeout of the fetch.
  */
 export async function gatherNear(home: {layers: Layers; near?: Promise<void>}, names: string[], near: (string | null)[], signal: AbortSignal,
-    load: (url: string, stop: AbortSignal, stopped: Promise<null>) => Promise<Layers | null>): Promise<void> {
+    load: (url: string, stop: AbortSignal, stopped: Promise<null>) => Promise<Layers | null>, shaped?: (name: string, f: Layers[string]['features'][number]) => boolean): Promise<void> {
     const ctl = new AbortController(), stop = () => ctl.abort(), timer = setTimeout(stop, NEAR_WAIT), stopped = new Promise<null>(done => ctl.signal.addEventListener('abort', () => done(null), {once: true}));
     signal.addEventListener('abort', stop, {once: true});
     let failed = false;
-    try { await (home.near ??= gather(home.layers, names, cell => near[cell] ? load(near[cell]!, ctl.signal, stopped).catch(e => { failed = true; throw e; }) : Promise.resolve(null))); } finally { clearTimeout(timer); signal.removeEventListener('abort', stop); }
+    try { await (home.near ??= gather(home.layers, names, cell => near[cell] ? load(near[cell]!, ctl.signal, stopped).catch(e => { failed = true; throw e; }) : Promise.resolve(null), shaped)); } finally { clearTimeout(timer); signal.removeEventListener('abort', stop); }
     // (A gather that a cancel cut short, or that lost a neighbor to an error or to the wait, is not kept: the next build of these bytes asks again.)
     if (signal.aborted || failed || ctl.signal.aborted) home.near = undefined;
 }

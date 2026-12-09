@@ -144,20 +144,25 @@ export default async function compatProjection({page, mode, workerCan}) {
                 await mod.importScriptInWorkers(URL.createObjectURL(new Blob([`self.setProjectionHandler(() => ${polar});`], {type: 'text/javascript'})));
                 try { mod.addProjection({name: 'test:polar', definition: 'polar', projection: (0, eval)(polar), tileMatrixSet: {origin: [-4194304, 4194304], extentAtZoom0: 8388608}}); } catch { /* registered by an earlier run on this page */ }
                 const data = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {name: 'Longyearbyen'}, geometry: {type: 'Point', coordinates: [15.63, 78.22]}}]};
+                // (The page encodes the GeoJSON data once, for the tile workers, and not also for an engine worker that this map does not use; #3903.)
+                const encode = TextEncoder.prototype.encode;
+                let encoded = 0;
+                TextEncoder.prototype.encode = function (s) { if (String(s).includes('Longyearbyen')) encoded++; return encode.call(this, s); };
                 const map = new mod.Map({container: el, center: [-40, 78], zoom: 1.2, attributionControl: false,
                     style: {version: 8, projection: {type: 'test:polar'}, sources: {g: {type: 'geojson', data}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'c', type: 'circle', source: 'g'}]}});
                 const marker = new mod.Marker().setLngLat([15.63, 78.22]).addTo(map);
                 await new Promise(res => map.once('load', res));
+                TextEncoder.prototype.encode = encode;
                 const p = map.project([15.63, 78.22]), [, mx, my] = /translate\(([-\d.]+)px, ?([-\d.]+)px\)/.exec(marker.getElement().style.transform).map(Number);
                 let found = [];
                 for (let i = 0; i < 50 && !found.length; i++) { found = await map.queryRenderedFeatures([[p.x - 5, p.y - 5], [p.x + 5, p.y + 5]], {layers: ['c']}); if (!found.length) await new Promise(res => setTimeout(res, 100)); }
-                const out = {renderer: map.renderer, marker: [r(mx - p.x), r(my - p.y)], found: found.map(f => f.geometry.coordinates.map(r)), back: [map.unproject(p).lng, map.unproject(p).lat].map(r)};
+                const out = {renderer: map.renderer, marker: [r(mx - p.x), r(my - p.y)], found: found.map(f => f.geometry.coordinates.map(r)), back: [map.unproject(p).lng, map.unproject(p).lat].map(r), encoded};
                 map.remove();
                 return out;
             } finally { el.remove(); }
         }).catch(e => ({error: String(e)}));
-        check('[main] maplibre-compat: a projection of addProjection draws on the main thread, moves a marker, and the tile workers cut a GeoJSON source with the handler of importScriptInWorkers (#1729)',
-            crs.renderer === 'main' && Math.abs(crs.marker?.[0]) < 1 && Math.abs(crs.marker?.[1]) < 15 && crs.found?.length === 1 && Math.abs(crs.found[0][0] - 15.63) < 0.05 && Math.abs(crs.found[0][1] - 78.22) < 0.05 && JSON.stringify(crs.back) === '[15.63,78.22]', JSON.stringify(crs));
+        check('[main] maplibre-compat: a projection of addProjection draws on the main thread, moves a marker, and the tile workers cut a GeoJSON source with the handler of importScriptInWorkers (#1729), and encodes the GeoJSON data once (#3903)',
+            crs.renderer === 'main' && Math.abs(crs.marker?.[0]) < 1 && Math.abs(crs.marker?.[1]) < 15 && crs.found?.length === 1 && Math.abs(crs.found[0][0] - 15.63) < 0.05 && Math.abs(crs.found[0][1] - 78.22) < 0.05 && JSON.stringify(crs.back) === '[15.63,78.22]' && crs.encoded === 1, JSON.stringify(crs));
         // setProjection right after addProjection, before the code of projections has loaded (a page of its own, where
         // it has not loaded yet), takes the projection: `projectiontransition` gives its name, `move` fires when the
         // code has loaded, and the center then stays inside the world square of the projection.

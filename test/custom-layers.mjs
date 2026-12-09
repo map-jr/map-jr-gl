@@ -33,6 +33,9 @@ export async function checkCustomLayers(page, check, label = '[main]', {workerCa
         !r.retry.errors.length && r.retry.events === 'webglcontextlost,webglcontextrestored' && r.retry.renderer === 'main' && r.retry.renders > 0, JSON.stringify(r.retry));
     check(`${label} maplibre-compat: a query of rendered features that the worker engine has not answered when a custom layer moves the map to the main thread gets the features from the new engine (#1998)`,
         !r.pendingQuery.error && r.pendingQuery.ids === 'top' && r.pendingQuery.renderer === 'main' && !r.pendingQuery.errors.length, JSON.stringify(r.pendingQuery));
+    const f = r.flatProjection;
+    check(`${label} maplibre-compat: in Equal Earth a custom layer that projects with the prelude of shaderData lands within 2 px of project(), and calculateCameraOptionsFromTo gives a camera that looks at its target, from any zoom of the map (#2777)`,
+        f.points.every(p => p.found && p.d <= 2) && f.variant === 'globe' && f.plane && f.camera.every(c => c.d <= 2 && c.pitch > 0 && c.pitch < 90 && c.zoom > 0) && f.sameCamera, JSON.stringify(f));
     const m = r.mercator;
     check(`${label} maplibre-compat: MercatorCoordinate gives the values of MapLibre GL JS`,
         near(m.origin[0], 0.5) && near(m.origin[1], 0.5) && m.origin[2] === 0 && near(m.ny[0], 0.29444444444444445) && near(m.ny[1], 0.3760277015186852) && near(m.ny[2], 3.295078460614361e-6)
@@ -251,6 +254,71 @@ async function run(workerCan) {
         try { ids = (await Promise.race([query, wait(15000).then(() => 'no answer')])); ids = Array.isArray(ids) ? ids.map(f => f.layer.id).join() : ids; } catch (e) { error = e.message; }
         out.pendingQuery = {ids, error, errors, renderer: w.renderer};
         w.remove(); el.remove(); URL.revokeObjectURL(slow);
+    }
+    // A custom layer in Equal Earth (#2777): a point at known places, drawn with the prelude of `shaderData`, lands where project() puts it.
+    {
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:300px;height:200px'}));
+        const places = [[40, 30], [-60, -20], [0, 0]], shown = {};
+        const plain = {version: 8, projection: {type: 'equal-earth'}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+        const e = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 1, attributionControl: false, fadeDuration: 0, style: plain});
+        let program, buffer, vao, used = 0;
+        e.on('error', () => {});
+        await new Promise(r => e.once('load', r));
+        e.addLayer({id: 'points', type: 'custom',
+            onAdd(map, gl) { buffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(places.flatMap(p => { const c = mod.MercatorCoordinate.fromLngLat(p); return [c.x, c.y]; })), gl.STATIC_DRAW); },
+            render(gl, a) {
+                if (!program) {
+                    const sh = (type, text) => { const q = gl.createShader(type); gl.shaderSource(q, text); gl.compileShader(q); shown.shader = (shown.shader ?? '') + gl.getShaderInfoLog(q); return q; };
+                    program = gl.createProgram();
+                    gl.attachShader(program, sh(gl.VERTEX_SHADER, '#version 300 es\n' + a.shaderData.vertexShaderPrelude + '\nin vec2 a_pos; void main() { gl_Position = projectTile(a_pos); gl_PointSize = 7.0; }'));
+                    gl.attachShader(program, sh(gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float; out vec4 colour; void main() { colour = vec4(1.0, 0.0, 0.0, 1.0); }'));
+                    gl.linkProgram(program);
+                    shown.log = gl.getProgramInfoLog(program);
+                    shown.variant = a.shaderData.variantName;
+                }
+                const d = a.defaultProjectionData;
+                gl.useProgram(program);
+                gl.uniformMatrix4fv(gl.getUniformLocation(program, 'u_projection_matrix'), false, d.mainMatrix);
+                gl.uniformMatrix4fv(gl.getUniformLocation(program, 'u_projection_fallback_matrix'), false, d.fallbackMatrix);
+                gl.uniform4f(gl.getUniformLocation(program, 'u_projection_tile_mercator_coords'), ...d.tileMercatorCoords);
+                gl.uniform4f(gl.getUniformLocation(program, 'u_projection_clipping_plane'), ...d.clippingPlane);
+                gl.uniform1f(gl.getUniformLocation(program, 'u_projection_transition'), d.projectionTransition);
+                gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+                const at = gl.getAttribLocation(program, 'a_pos');
+                gl.enableVertexAttribArray(at);
+                gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+                gl.drawArrays(gl.POINTS, 0, places.length);
+                used++;
+            }});
+        await colours(e, [[0, 0]]);
+        const k = e.getCanvas().width / 300, probe = Object.assign(document.createElement('canvas'), {width: 40, height: 40}).getContext('2d', {willReadFrequently: true});
+        const points = places.map(p => {
+            const q = e.project(p);
+            probe.clearRect(0, 0, 40, 40);
+            probe.drawImage(e.getCanvas(), Math.round(q.x * k) - 20, Math.round(q.y * k) - 20, 40, 40, 0, 0, 40, 40);
+            const px = probe.getImageData(0, 0, 40, 40).data;
+            let n = 0, sx = 0, sy = 0;
+            for (let i = 0; i < 1600; i++) if (px[i * 4] > 200 && px[i * 4 + 1] < 60 && px[i * 4 + 2] < 60) { n++; sx += i % 40; sy += Math.floor(i / 40); }
+            return {place: p, found: n > 0, d: n ? Math.hypot(sx / n + 0.5 - 20, sy / n + 0.5 - 20) / k : null};
+        });
+        const camera = [];
+        for (const [from, alt, to] of [[[40, 30], 5000, [10, 20]], [[-60, -20], 3000000, [0, 0]]]) {
+            const o = e.calculateCameraOptionsFromTo(from, alt, to, 0), box = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:300px;height:200px'}));
+            const t = new mod.Map({container: box, renderer: 'main', center: o.center, zoom: o.zoom, pitch: 0, bearing: o.bearing, attributionControl: false, style: plain});
+            await new Promise(r => t.once('load', r));
+            const q = t.project(to);
+            camera.push({d: Math.hypot(q.x - 150, q.y - 100), pitch: o.pitch, zoom: o.zoom});
+            t.remove(); box.remove();
+        }
+        // The camera for a view that lies in the zoom of Mercator is the same from a map at zoom 1 and from a map at zoom 11, where the plane does not apply.
+        const deep = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:300px;height:200px'}));
+        const z = new mod.Map({container: deep, renderer: 'main', center: [10, 50], zoom: 11, attributionControl: false, style: plain});
+        await new Promise(r => z.once('load', r));
+        const a1 = e.calculateCameraOptionsFromTo([10.02, 50], 3000, [10, 50.01], 0), a2 = z.calculateCameraOptionsFromTo([10.02, 50], 3000, [10, 50.01], 0);
+        const sameCamera = Math.abs(a1.bearing - a2.bearing) < 1e-6 && Math.abs(a1.pitch - a2.pitch) < 1e-6 && Math.abs(a1.zoom - a2.zoom) < 1e-6;
+        z.remove(); deep.remove();
+        out.flatProjection = {sameCamera, points, variant: shown.variant, plane: shown.log === '' && used > 0, camera, log: shown.log + shown.shader};
+        e.remove(); el.remove();
     }
     const c = mod.MercatorCoordinate.fromLngLat([-74, 40.7], 100);
     out.mercator = {origin: Object.values(mod.MercatorCoordinate.fromLngLat({lng: 0, lat: 0})), ny: [c.x, c.y, c.z], altitude: c.toAltitude(), back: c.toLngLat().toArray(), meter: c.meterInMercatorCoordinateUnits()};

@@ -36,6 +36,8 @@ export interface EngineOptions extends CameraOptions {
     bySource?: boolean;
     /** Terrain tiles have no skirts (`terrainSkirtLength: "none"` of the compat entry). */
     noSkirt?: boolean;
+    /** The data of GeoJSON sources of `style` as the bytes of its JSON, from a page whose engine is in a worker (#2891). */
+    bytes?: Record<string, Uint8Array>;
 }
 export interface FeatureQuery { radius: number; zoom?: number; sources?: string[]; sourceLayers?: string[]; filter?: unknown; geometry?: boolean }
 export type Command =
@@ -60,6 +62,7 @@ export type Command =
     | {type: 'now'; at: number | null}
     | {type: 'style'; style: ResolvedStyle; reload: boolean; /** A number for each source that changes when the page changes what its tiles are built from. */ versions?: Record<string, number>;
         /** The data of the GeoJSON sources that are new or changed since the last style (the sources in `style` carry no data). */ data?: Record<string, unknown>;
+        /** The data of some of the sources of `data` as the bytes of its JSON, from a page whose engine is in a worker (#2891). */ bytes?: Record<string, Uint8Array>;
         /** A whole new style (`setStyle` without `diff`): its paint values do not transition from the style before. */ instant?: boolean; /** The number of the change that the page resolved: `imagemissing` carries the number of the style that it asked for (#3290). */ turn?: number}
     /**
      * The images that are SVG templates: the slots of each one by name. `changed` has the names whose template is new,
@@ -498,7 +501,7 @@ export class Engine {
         const hub: Hub = new Map();
         for (const b of backends) b.hub = hub;
         this.answered = o.early;
-        this.setStyle(o.style, true);
+        this.setStyle(o.style, true, undefined, undefined, o.bytes);
         this.answered = undefined;
         if (o.fonts?.length) this.loadFonts(o.fonts);
     }
@@ -850,7 +853,7 @@ export class Engine {
     /** The `turn` of the last whole style that the page sent (see `imagemissing`). */
     private styleTurn?: number;
 
-    private setStyle(style: ResolvedStyle, reload: boolean, data?: Record<string, unknown>, instant?: boolean) {
+    private setStyle(style: ResolvedStyle, reload: boolean, data?: Record<string, unknown>, instant?: boolean, bytes?: Record<string, Uint8Array>) {
         // (A new style can have an image that the style before did not have: the engine asks the page again, #628.)
         if (reload) this.missing.clear();
         // (The record of the changes of feature state of a source goes with the source.)
@@ -947,7 +950,7 @@ export class Engine {
             const parts = partsFor(style).filter(n => !this.partsSent.has(n));
             if (parts.length) { for (const n of parts) this.partsSent.add(n); for (const b of this.backends) b.need(parts); if (parts.includes('pmtiles')) part('pmtiles').catch(() => {}); }
             // Only the GeoJSON sources whose data or options changed are indexed again (#8).
-            for (const name in data) { const src = style.sources[name]; if (src?.type === 'geojson') { const packed = packGeoJSON(data[name]); Promise.resolve(this.backends[this.geoHome(name)].setGeoJSON(name, data[name], src.options, src.maxzoom, packed)).catch(err => this.emit({type: 'error', message: String(err.message), source: name})); } }
+            for (const name in data) { const src = style.sources[name]; if (src?.type === 'geojson') { const b = bytes?.[name], packed = b ? () => b : packGeoJSON(data[name]); Promise.resolve(this.backends[this.geoHome(name)].setGeoJSON(name, data[name], src.options, src.maxzoom, packed)).catch(err => this.emit({type: 'error', message: String(err.message), source: name})); } }
             // The page has read the first bytes of each PMTiles archive: the readers of the tiles do not fetch them again.
             for (const {head} of Object.values(style.sources)) if (head && !this.pm.heads.has(head.url)) { this.pm.heads.set(head.url, head.bytes); for (const b of this.backends) b.setHead(head.url, head.bytes); }
             const contours = Object.fromEntries(Object.entries(style.sources).filter(([, s]) => s.contour).map(([name, s]) => [name, s.contour!])), ids = promoteIds(style), mlt = mltSources(style), seeds = geometrySeeds(style), text = JSON.stringify([contours, ids, mlt, seeds]);
@@ -1280,7 +1283,7 @@ export class Engine {
                 this.versions = Object.setPrototypeOf(c.versions ?? {}, null);
                 Object.setPrototypeOf(c.style.sources, null);
                 if (c.reload) this.styleTurn = c.turn;
-                this.setStyle(c.style, c.reload, c.data ?? {}, c.instant);
+                this.setStyle(c.style, c.reload, c.data ?? {}, c.instant, c.bytes);
                 // The tiles that the changed style needs are asked for now, not in the next frame: a page can show a
                 // layer for a moment only (to load one layer after another), and a frame can come later than that.
                 if (!this.exaggeration && this.tr.width) for (const source in this.style.sources) {
@@ -1854,21 +1857,24 @@ export class Engine {
         const backend = this.backends[t.backend ?? this.nextBackend++ % this.backends.length], req = this.nextReq++, st: {expires?: number; etag?: string} = {};
         this.tapTile(key, fresh ? 'expired' : 'rebuild');
         t.rebuilding = true; // one rebuild at a time per tile; data that changes meanwhile marks it stale again
+        const wasStale = t.stale;
         if (fresh) t.stale = false;
         // A reload of new data or of an expired tile reports the tile once it is there; a rebuild for another zoom or style does not.
         const report = fresh || t.reload;
         t.reload = false;
         const missing = t.missing;
         const src = this.style.sources[source];
+        // A reload of a built tile sends its `ETag`: when the answer has the same, the tile worker builds nothing (#2238). A tile that was built for another zoom than the map has now (`band`, see `buildZoom`) is built again.
+        const etag = fresh && t.gl && !t.from && !wasStale && !t.stateStale && t.band === this.buildZoom(source, id) ? t.etag : undefined;
         // A reload that answers 404 makes the tile one that the server does not have, as a first load does: a tile of a lower
         // zoom stands in (MapLibre GL JS marks it `errored`, #2124).
         (src.type === 'raster-dem'
             ? backend.loadElevation({id: req, url: tileURL(src, id.z, id.x, id.y, this.dpr, this.tr?.proj.c?.tileMatrixSet), encoding: src.encoding ?? 'mapbox'}).then(dem => (st.expires = dem?.expires, dem ? this.elevationTile(dem, source, id, key, t, src.encoding ?? 'mapbox') : this.demGone(source, key, t)))
             : t.band === undefined
             ? backend.loadImage({id: req, url: tileURL(src, id.z, id.x, id.y, this.dpr, this.tr?.proj.c?.tileMatrixSet)}).then(r => (st.expires = r.expires, this.tiles.get(key) === t && (t.missing = r.missing), this.imageTile(r.image, id, () => this.tiles.get(key) === t)))
-            : backend.load({...this.build(req, source, id, t, false, fresh && !!t.from), again: !fresh}).then(tile => {
+            : backend.load({...this.build(req, source, id, t, false, fresh && !!t.from), again: !fresh, etag}).then(tile => {
                 st.expires = tile.expires; st.etag = tile.etag;
-                if (this.tiles.get(key) !== t) return null;
+                if (this.tiles.get(key) !== t || tile.unchanged) return null;
                 // A tile that was cut from its ancestor asks for its own URL when it expires. When the server still does not have
                 // it, the cut stays and the old buffers stay on screen; when it has it now, the tile is its own (as in MapLibre GL JS,
                 // where the reload of the tile loads from the server first, #2936).
