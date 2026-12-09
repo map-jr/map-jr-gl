@@ -307,6 +307,48 @@ export default async function drawing({page, mode}) {
     }, mode).catch(e => ({error: String(e)}));
     check(`[${mode}] text along a line on the ground at pitch 85 has the soft glyph edges of MapLibre GL JS (#2668)`,
         groundEdge[0]?.ink > 300 && groundEdge[85]?.ink > 100 && groundEdge[85].ratio > 2 && groundEdge[0].ratio < 1.7, JSON.stringify(groundEdge));
+    // Text along a line on a pitched map that rotates stays along its line in each frame, as in MapLibre GL JS, which lays
+    // it along the line in each frame (#3981). The bearing goes up by 3 degrees 20 times, and each picture is read two
+    // frames later. The angle of the text (the main axis of its dark pixels) is that of the line on the screen within
+    // 1.5 degrees (0.2 measured; MapLibre GL JS 0.4), or within that of the line of the bearing before, which the canvas of the
+    // worker can still show. Before, the text turned by the turn of the map between placements,
+    // which on a map at pitch 60 is not the turn of the line on the screen: it left its line by up to 7 degrees and came
+    // back at each placement. (A picture without the text, or one that the browser has cleared, is not counted.)
+    const seeSaw = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json();
+        const font = style.layers.find(l => l.layout?.['text-font'])?.layout['text-font'];
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+        const dir = 25 * Math.PI / 180, ends = [[-Math.cos(dir) * 0.004, -Math.sin(dir) * 0.004], [Math.cos(dir) * 0.004, Math.sin(dir) * 0.004]];
+        const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 16, pitch: 60, attributionControl: false, style: {version: 8, glyphs: style.glyphs,
+            sources: {l: {type: 'geojson', data: {type: 'LineString', coordinates: ends}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                {id: 't', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line-center', 'text-field': 'MMMMMMMMMMMMMMMMMMMM', 'text-font': font, 'text-size': 16, 'text-keep-upright': false}, paint: {'text-color': '#000'}}]}});
+        await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+        const pad = document.createElement('canvas').getContext('2d', {willReadFrequently: true}), frame = () => new Promise(r => requestAnimationFrame(r));
+        const errors = [];
+        let was;
+        for (let i = 0; i < 20; i++) {
+            m.setBearing(m.getBearing() + 3);
+            await new Promise(r => { m.once('render', r); setTimeout(r, 1000); });
+            await frame(); await frame();
+            const cv = m.getCanvas();
+            pad.canvas.width = cv.width; pad.canvas.height = cv.height; pad.drawImage(cv, 0, 0);
+            const d = pad.getImageData(0, 0, cv.width, cv.height).data;
+            let n = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+            for (let y = 0; y < cv.height; y++) for (let x = 0; x < cv.width; x++) if (d[(y * cv.width + x) * 4] < 100) { n++; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y; }
+            if (n < 50 || n > 0.9 * cv.width * cv.height) continue;
+            const mx = sx / n, my = sy / n, text = 0.5 * Math.atan2(2 * (sxy / n - mx * my), sxx / n - mx * mx - (syy / n - my * my));
+            const p = m.project(ends[0]), q = m.project(ends[1]), line = Math.atan2(q.y - p.y, q.x - p.x), off = a => { const e = (text - a) * 180 / Math.PI; return ((e % 180) + 270) % 180 - 90; };
+            // (The canvas of the worker can still show the picture of the bearing before: the text is along the line of
+            // this bearing or of the one before.)
+            errors.push(+[off(line), off(was ?? line)].reduce((a, b) => Math.abs(a) < Math.abs(b) ? a : b).toFixed(2));
+            was = line;
+        }
+        m.remove(); el.remove();
+        return {frames: errors.length, most: Math.max(...errors.map(Math.abs)), errors};
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] text along a line on a pitched map stays along its line in each frame while the map rotates, as in MapLibre GL JS (#3981)`,
+        seeSaw.frames >= 14 && seeSaw.most < 1.5, JSON.stringify(seeSaw));
 
     // The array of queryRenderedFeatures that is read without `await` keeps its features after a change of the style that
     // does not change tile data (setPaintProperty, setStyle with a diff), as in MapLibre GL JS (#817).

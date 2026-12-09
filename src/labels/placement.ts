@@ -103,6 +103,10 @@ export interface Placed {
     ax: number; ay: number;
     /** The distance of the anchor from the camera when placed (see `moveLabel`). */
     depth: number;
+    /** For a label along a line: the direction of the line on the screen at the anchor when placed (see `lineDir`, `moveLabel`). */
+    line?: number;
+    /** For text that follows its line: its size without the perspective ratio, to lay it along the line again in each frame (see `moveLabel`). */
+    follow?: number;
     opacity: number;
     /**
      * The collision boxes of the text in pixels of the screen at the placement (one box, or the box of each circle of text
@@ -246,6 +250,11 @@ function translateAt(tr: Transform, id: TileID, l: LabelSrc, ax: number, ay: num
     const p = tr.projectTile(id, l.x + mx * k, l.y + my * k, liftOf(tr, id, l));
     return [p[0] - ax, p[1] - ay];
 }
+/** The direction on the screen of the line of the label `l` of the tile `id` at its anchor (ax, ay), from a point 64 units of the tile along the line. */
+const lineDir = (tr: Transform, id: TileID, l: LabelSrc, ax: number, ay: number, pt?: [number, number, number]) => {
+    const b = tr.projectTile(id, l.x + Math.cos(l.angle!) * 64, l.y + Math.sin(l.angle!) * 64, undefined, pt);
+    return Math.atan2(b[1] - ay, b[0] - ax);
+};
 /** No offset, from `translateAt` and `moved`: a label is drawn in each frame, and most have no translate. Never written. */
 const NO_MOVE: [number, number] = [0, 0];
 /**
@@ -265,35 +274,52 @@ function moved(tr: Transform, p: Placed, ax: number, ay: number, was: unknown[] 
  * On a tilted map a label that comes nearer to the camera grows and one that goes away shrinks, in each frame, as at
  * its next placement (#914): without that its size changed in a step at each placement while the map panned. A
  * glyph that lies on the ground takes the whole perspective of the ground and its size on the ground (`flatSize`).
+ * A label along a line turns on the screen as its line does there, and text that follows its line is laid along the
+ * line again with `followLine` (in the lists of `F`), as MapLibre GL JS does in each frame (`updateLineLabels`). On a
+ * tilted map a line on the screen does not turn by the turn of the map: a label turned by that turn left its line and
+ * came back to it at the next placement, which made it see-saw while the map rotated (#3981).
  * `now` has the `text-translate` and the `icon-translate` of the layer in this frame, each with its anchor (see `moved`).
  * Returns whether the copy is turned.
  */
-export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: number, depth: number, turn: number, turned: boolean, now: (unknown[] | undefined)[] = []): boolean {
+export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: number, depth: number, turn: number, turned: boolean, now: (unknown[] | undefined)[] = [], F?: LineLists): boolean {
     const grow = perspective(tr, depth) / perspective(tr, p.depth);
     const far = depth > 0 ? p.depth / depth : 1, k = p.fixedSize ? p.frame || p.ground ? far : 1
         : p.frame || p.ground ? flatGrow(tr, p.depth, depth) : grow;
     d.size = p.size * k;
+    // (`st`: the turn on the screen, which is the turn of the line for a label along a line. A frame on the ground turns
+    // by the turn of the map, `turn`.)
+    let st = turn;
+    if (p.line !== undefined) { const a = lineDir(tr, p.tile, p.src, ax, ay) - p.line; st = Math.atan2(Math.sin(a), Math.cos(a)); }
     // (The places of the glyphs of text along a line keep the ratio, also where the glyphs are drawn at another size:
     // on the ground, and in a layer with `icon-offset`. Each glyph keeps its start point near its place, a fraction
     // of a pixel off until the next placement.)
     const kc = p.curve ? p.ground ? far / grow : grow : k;
-    const rotate = !!turn && (!p.src.upright || (!p.shaped && !!p.icon && !p.src.icon!.upright));
-    const tc = rotate ? Math.cos(turn) * k : k, ts = rotate ? Math.sin(turn) * k : 0, gc = rotate ? Math.cos(turn) : 1, gs = rotate ? Math.sin(turn) : 0;
+    const rotate = !!(st || turn) && (!p.src.upright || (!p.shaped && !!p.icon && !p.src.icon!.upright));
+    const sc = rotate ? Math.cos(st) : 1, ss = rotate ? Math.sin(st) : 0, gc = rotate ? Math.cos(turn) : 1, gs = rotate ? Math.sin(turn) : 0;
+    const tc = sc * k, ts = ss * k;
     const ox = p.x - p.ax, oy = p.y - p.ay;
     const t = moved(tr, p, ax, ay, p.tt, now[0]);
-    d.x = ax + ox * tc - oy * ts + t[0]; d.y = ay + ox * ts + oy * tc + t[1]; d.angle = p.angle + (rotate ? turn : 0);
-    const curve = p.curve, ground = p.ground, dc = d.curve, dg = d.ground;
-    // (Ground text: the size above gives the length of the glyphs, and the triples of `ground` only their direction.)
-    const cc = gc * kc, cs = gs * kc;
-    if (curve && dc) for (let i = 0; i < curve.length; i += 3) { const cx = curve[i], cy = curve[i + 1]; dc[i] = cx * cc - cy * cs; dc[i + 1] = cx * cs + cy * cc; dc[i + 2] = curve[i + 2] + (rotate && !p.glyphsUp ? turn : 0); }
+    d.x = ax + ox * tc - oy * ts + t[0]; d.y = ay + ox * ts + oy * tc + t[1]; d.angle = p.angle + (rotate ? st : 0);
+    const curve = p.curve, ground = p.ground, dc = d.curve, dg = d.ground, sh = p.shaped;
+    // (Text that follows its line: its size and the shape of its glyphs as at a placement in this frame. Where the text
+    // does not fit its line in this frame, it keeps its shape of the placement, turned and scaled.)
+    const persp = perspective(tr, depth), l = p.src, flat = !!(tr.pitch || tr.globeness) && l.flat, fit = flat ? persp * (p.fixedSize ? 1 : flatSize(tr, depth)) : p.fixedSize ? 1 / persp : 1;
+    const size = (p.follow ?? 0) * persp, s = size / EM;
+    const c = p.follow && F && sh ? followLine(tr, {id: p.tile, scale: tr.tileScale(p.tile.z)} as RenderItem<unknown>, l, sh.lines[0], s, ax, ay, Math.max(0, sh.width * s), sh.height * s, flat ? s / persp / persp : 0, fit, !!p.glyphsUp, F, false) : null;
+    if (c) { d.curve = c.curve; d.ground = c.ground; d.size = (flat ? size / persp / persp : size) * fit; }
+    else {
+        // (Ground text: the size above gives the length of the glyphs, and the triples of `ground` only their direction.)
+        const cc = sc * kc, cs = ss * kc;
+        if (curve && dc) for (let i = 0; i < curve.length; i += 3) { const cx = curve[i], cy = curve[i + 1]; dc[i] = cx * cc - cy * cs; dc[i + 1] = cx * cs + cy * cc; dc[i + 2] = curve[i + 2] + (rotate && !p.glyphsUp ? st : 0); }
+        if (ground && dg && (rotate || turned)) for (let i = 0; i < ground.length; i += 3) { const cx = ground[i + 1], cy = ground[i + 2], tg = p.glyphsUp ? 0 : ss, cg = p.glyphsUp ? 1 : sc; dg[i] = ground[i]; dg[i + 1] = cx * cg - cy * tg; dg[i + 2] = cx * tg + cy * cg; }
+    }
     if (p.frame && d.frame && (rotate || turned)) turnFrame(p.frame, d.frame, gc, gs);
-    if (ground && dg && (rotate || turned)) for (let i = 0; i < ground.length; i += 3) { const cx = ground[i + 1], cy = ground[i + 2], tg = p.glyphsUp ? 0 : gs, cg = p.glyphsUp ? 1 : gc; dg[i] = ground[i]; dg[i + 1] = cx * cg - cy * tg; dg[i + 2] = cx * tg + cy * cg; }
     if (p.icon && d.icon) {
         // (The icon's offset from the anchor grows as the icon does, which is not as its text does: see `fixedSize`.)
         const ix = p.icon.x - p.ax, iy = p.icon.y - p.ay;
         const ig = p.icon.fixedSize ? p.icon.frame ? (depth > 0 ? p.depth / depth : 1) : 1 : p.icon.frame ? flatGrow(tr, p.depth, depth) : grow;
         const m = moved(tr, p, ax, ay, p.icon.tt, now[1]);
-        d.icon.x = ax + (ix * gc - iy * gs) * ig + m[0]; d.icon.y = ay + (ix * gs + iy * gc) * ig + m[1]; d.icon.angle = p.icon.angle + (rotate ? turn : 0);
+        d.icon.x = ax + (ix * sc - iy * ss) * ig + m[0]; d.icon.y = ay + (ix * ss + iy * sc) * ig + m[1]; d.icon.angle = p.icon.angle + (rotate ? st : 0);
         d.icon.w = p.icon.w * ig; d.icon.h = p.icon.h * ig;
         if (p.icon.frame && d.icon.frame && (rotate || turned)) turnFrame(p.icon.frame, d.icon.frame, gc, gs);
         // (A stretched icon: the odd entries of its pairs are screen pixels.)
@@ -1024,7 +1050,7 @@ export function* placing(
                 if (quick && shaped && outOfReach(l, ox, oy, size, tpad, north, meta, persp, shaper.generation, shaped, vshaped)) continue;
                 // Direction of the line on screen, found by projecting a second point a little way along it.
                 let lineAngle = 0;
-                if (line) { const b = tr.projectTile(it.id, l.x + Math.cos(l.angle!) * 64, l.y + Math.sin(l.angle!) * 64, undefined, pt); lineAngle = Math.atan2(b[1] - ay, b[0] - ax); }
+                if (line) lineAngle = lineDir(tr, it.id, l, ax, ay, pt);
 
                 // Where the text could go: along the line, at one of several anchors, or at its fixed anchor. The candidates are
                 // the first `nc` pairs of `cand`, as offsets from the anchor; on the ground, `ground` has them on the ground.
@@ -1056,7 +1082,7 @@ export function* placing(
                         // (Its boxes go into the grid after its icon is placed: as in MapLibre, an icon is not blocked by its own text.)
                         bentBoxes = l.ignore ? NO_CIRCLES : curved.boxes;
                         const key = labelKey(L.id, l, it.id, true);
-                        bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up || undefined, ground: curved.ground, behind: behind || undefined, key, layer: L.id, tile: it.id, ax, ay, depth, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, boxes: curved.boxes};
+                        bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up || undefined, ground: curved.ground, behind: behind || undefined, key, layer: L.id, tile: it.id, ax, ay, depth, line: lineAngle, follow: size / persp, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, boxes: curved.boxes};
                         // (No icon: the text is all. With an icon, the icon is found below, as for other text.)
                         if (!meta) { for (let i = 0; i < bentBoxes.length; i++) grid.insertBox(bentBoxes[i]); out.push(bent); continue; }
                     } else if (behind) continue;
@@ -1260,7 +1286,7 @@ export function* placing(
                 // Features with the same text at the same position keep separate keys, in their order in the tile.
                 const same = keys.get(key) ?? 0;
                 keys.set(key, same + 1);
-                out.push({x: tx, y: ty, angle: textAngle, frame, size, shaped: textBox ? shaped : null, src: l, icon, key: same ? key + '#' + same : key, layer: L.id, tile: it.id, ax, ay, depth, opacity: 1, justify, alpha, anchor, fixedSize: fixed || undefined, tt: textBox ? tt : undefined, boxes: textBox ? [textBox] : undefined, iconBox: iconBox ?? undefined});
+                out.push({x: tx, y: ty, angle: textAngle, frame, size, shaped: textBox ? shaped : null, src: l, icon, key: same ? key + '#' + same : key, layer: L.id, tile: it.id, ax, ay, depth, line: line ? lineAngle : undefined, opacity: 1, justify, alpha, anchor, fixedSize: fixed || undefined, tt: textBox ? tt : undefined, boxes: textBox ? [textBox] : undefined, iconBox: iconBox ?? undefined});
             }
         }
         if (drawByY && out.length - first > 1) {
@@ -1298,7 +1324,7 @@ export function lineCircles(mids: readonly number[], r: number, len = mids.lengt
  * The lists that `followLine` writes and reads within one call, kept from one label to the next by one run of `placing`
  * (#3380). A call reads only what it wrote (the first numbers of each list), and nothing is kept between calls.
  */
-class LineLists {
+export class LineLists {
     /** The points of the line on the screen (`xs`, `ys`) and in the tile (`us`, `vs`), and the distance along it to each (`cum`). */
     xs: number[] = []; ys: number[] = []; us: number[] = []; vs: number[] = []; cum: number[] = [];
     curve: number[] = []; ground: number[] = []; mids: number[] = []; at: number[] = []; turns: number[] = []; path: number[] = []; along: number[] = [];
@@ -1333,11 +1359,11 @@ const hiddenAt = (tr: Transform, id: TileID, u: number, v: number) => {
  * Lays one line of text along a label's path. Returns each glyph's start point (relative to the anchor) and angle, plus
  * collision circles, or null when the text does not fit or the line bends too sharply to read. `fit` scales each glyph
  * about its place on the line, for a glyph drawn at another size than the one that places it. `F` has the lists that it
- * writes into (see `LineLists`).
+ * writes into (see `LineLists`). Without `circles` the result has no circles (a frame between placements, see `moveLabel`).
  */
 function followLine(
     tr: Transform, it: RenderItem<unknown>, l: LabelSrc, line: {advances: number[]}, s: number, ax: number, ay: number, w: number, h: number, flat = 0, fit = 1, up = false,
-    F = new LineLists(),
+    F = new LineLists(), circles = true,
 ): {curve: number[]; ground?: number[]; boxes: Circle[]} | null {
     const path = l.path!, n = path.length / 2;
     // On the globe the ground has the scale of the sphere at the anchor (MapLibre GL JS's `getPitchedTextCorrection`):
@@ -1469,6 +1495,8 @@ function followLine(
     }
     // (Here `text-padding` stays in pixels of the screen, as MapLibre GL JS adds it to the radius of the circles.)
     if (!most) return null;
+    // (In a frame between placements the circles are not needed: see `moveLabel`.)
+    if (!circles) return {curve: curve.slice(0, nc), ground: k ? ground.slice(0, ng) : undefined, boxes: []};
     // As in MapLibre GL JS, the circles follow the line itself between the first and the last glyph, through its points,
     // and not the chords between the centers of the glyphs, which cut the corners of a bend (#3091). (With `text-offset`
     // across the line the centers of the glyphs stay the path.) A single glyph has a path of one point, twice.

@@ -6,7 +6,7 @@ import {layerRules} from './rules.ts';
 import {compileLayer, transition, isGeometrySource, screenTranslate, mapTranslate, loadSprite, tileURL, promoteIds, geometrySeeds, mltSources, type CompiledLayer, type FontSource, type ResolvedStyle, type Sprite, type SpriteIcon} from '../style/style.ts';
 import {AtlasSpace} from './atlas-space.ts';
 import {GLRenderer, SPRITE_ATLAS, emptyTile, type DemRef, type GLTile, type TerrainTile} from './gl.ts';
-import {boxAround, CollisionGrid, flatSize, FULL_CLIP, groundCorners, liftOf, moveLabel, padBy, perspective, placeLabels, placing, quadBox, waits, tooFar, renderItems, type Placed, type RenderItem} from '../labels/placement.ts';
+import {boxAround, CollisionGrid, flatSize, FULL_CLIP, groundCorners, liftOf, LineLists, moveLabel, padBy, perspective, placeLabels, placing, quadBox, waits, tooFar, renderItems, type Placed, type RenderItem} from '../labels/placement.ts';
 import {BASELINE, EM, GlyphAtlas, type Shaped, type Shaper} from '../labels/text.ts';
 import {fetchWith, finalFailure, httpError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from '../tiles/requests.ts';
 import {decodeElevation, type DemEncoding} from '../tiles/elevation.ts';
@@ -441,6 +441,8 @@ export class Engine {
     /** The opacity of each label (by key) when the glyph atlas was emptied, until the next placement shows it again. */
     private shownBeforeReset = new Map<string, number>();
     private placeAngle = 0;
+    /** The lists in which `moveLabel` lays text along its line in each frame. */
+    private lineLists = new LineLists();
     private placeZoom = 0;
     /** The lowest zoom of the camera since it was last at rest (see `low` of `placing`). */
     private lowZoom = 0;
@@ -2488,9 +2490,10 @@ export class Engine {
             }
             d.opacity = st.opacity;
             labels.push(d);
-            // (Text along a line, and a symbol at a point that is aligned with the map, turn with the map between
-            // placements; otherwise they would hold the old angle and then snap, which reads as rocking while the map rotates.)
-            st.turned = moveLabel(tr, p, d, q[0], q[1], q[2], turn, !!st.turned, movesOf(p.layer));
+            // (A symbol at a point that is aligned with the map turns with the map between placements, and a label along a
+            // line follows its line (see `moveLabel`); otherwise they would hold the old angle and then snap, which reads as
+            // rocking while the map rotates.)
+            st.turned = moveLabel(tr, p, d, q[0], q[1], q[2], turn, !!st.turned, movesOf(p.layer), this.lineLists);
             if (p.icon?.merc) d.icon!.corners = globeness ? groundCorners(tr, p, q[2]) : undefined;
         }
         // Labels are drawn in the order of the layers, as in MapLibre GL JS: placement puts the top layer first, and an
