@@ -2523,10 +2523,13 @@ export class Engine {
         // at the center is known the camera cannot be placed, and drawing from sea level would show the wrong view and
         // then jump. Keep what is on screen for a moment instead (but not for long, in case the data never comes).
         // (The same holds while the code of 3D terrain loads, but not while its program links: see `terrainPart`.)
+        // An animation is not held: its frames show the camera moving, and a hold would freeze the map for the first
+        // seconds of a flight that changes the style (#3943). During the animation the center does not wait for its height
+        // (the height eases to that of the destination), and the ground is drawn flat until the code of 3D terrain has loaded.
         const mx0 = tr.mx - Math.floor(tr.mx);
-        const unplaced = !!terrain && !globeness && (this.centreGiven && !this.demTile(mx0, tr.my, 30) && !this.demNone(mx0, tr.my) || !this.terrainPart && !this.terrainFailed);
+        const unplaced = !!terrain && !globeness && (this.centreGiven && !cameraAnimating && !this.demTile(mx0, tr.my, 30) && !this.demNone(mx0, tr.my) || !this.terrainPart && !this.terrainFailed);
         if (!unplaced) this.unplacedSince = 0; else if (!this.unplacedSince) this.unplacedSince = now;
-        const hold = unplaced && now - this.unplacedSince < 3000;
+        const hold = unplaced && !cameraAnimating && now - this.unplacedSince < 3000;
         // For a moment after the camera stops, a frame is drawn as for a map that moves. One more frame comes after it:
         // the frame for the map at rest (sharp images). The map is not idle before that frame.
         const settling = began - this.cameraMovedAt < 200;
