@@ -332,7 +332,8 @@ export default async function styleAndErrors({page, mode, errors}) {
             m.remove(); el.remove();
             return out;
         }, [lib, mode]);
-        const ours = await run('ours', mode), ml = mode === 'main' ? await run('ml', mode) : {same: 0, paint: 1, sprite: 1, whole: 1, listener: 2};
+        // (The two runs have a map of their own each, and they run at the same time.)
+        const [ours, ml] = await Promise.all([run('ours', mode), mode === 'main' ? run('ml', mode) : {same: 0, paint: 1, sprite: 1, whole: 1, listener: 2}]);
         check(`[${mode}] compat: the style.load events of setStyle are those of MapLibre GL JS (the same style, a paint change, another sprite, diff: false, setStyle in a listener of style.load) (#743)`,
             JSON.stringify(ours) === JSON.stringify(ml), JSON.stringify({ours, maplibre: ml}));
     }
@@ -357,7 +358,8 @@ export default async function styleAndErrors({page, mode, errors}) {
         }, [lib, mode]);
         // (MapLibre GL JS 6.17 keeps the source in the attribution after the state hides its layers again, until a
         // source changes: this library drops it, so only the first two steps are compared, see docs/reference/maplibre-differences.md.)
-        const ours = await run('ours', mode), ml = mode === 'main' ? await run('ml', mode) : [false, true, true];
+        // (The two runs have a map of their own each, and they run at the same time.)
+        const [ours, ml] = await Promise.all([run('ours', mode), mode === 'main' ? run('ml', mode) : [false, true, true]]);
         check(`[${mode}] compat: the attribution follows a visibility expression of the global state, as in MapLibre GL JS, and drops the source when the state hides it again (#1032)`,
             JSON.stringify(ours) === JSON.stringify([...ml.slice(0, 2), false]) && JSON.stringify(ml.slice(0, 2)) === '[false,true]', JSON.stringify({ours, maplibre: ml}));
     }
@@ -396,7 +398,8 @@ export default async function styleAndErrors({page, mode, errors}) {
             m.remove(); el.remove();
             return {methods, seen: [...seen].sort(), removed: removed.length, same: own > 0 && own === onMap, errors: {r: errors.r > 0, u: errors.u > 0}};
         }, [lib, mode]);
-        const ours = await run('ours', mode), ml = await run('ml', mode);
+        // (The two runs have a map of their own each, and they run at the same time.)
+        const [ours, ml] = await Promise.all([run('ours', mode), run('ml', mode)]);
         check(`[${mode}] compat: a source has on, once, off and fire, and gets its own dataloading, data and error events, as in MapLibre GL JS (#1720)`,
             JSON.stringify(ours) === JSON.stringify(ml) && ours.methods && ours.same && ours.seen.length === 2 && ours.errors.r && ours.errors.u, JSON.stringify({ours, maplibre: ml}));
     }
@@ -434,7 +437,8 @@ export default async function styleAndErrors({page, mode, errors}) {
             m.remove(); el.remove();
             return out;
         }, [lib, mode]);
-        const ours = await run('ours', mode), ml = await run('ml', mode);
+        // (The two runs have a map of their own each, and they run at the same time.)
+        const [ours, ml] = await Promise.all([run('ours', mode), run('ml', mode)]);
         check(`[${mode}] compat: a request that fails with an HTTP status gives an AJAXError with status and url, for a style, TileJSON, sprite, tile and loadImage, as in MapLibre GL JS (#1921)`,
             ['style', 'tilejson', 'tile', 'sprite', 'loadImage'].every(k => ours[k]?.ajax && ours[k].status === ml[k]?.status && (k === 'tile' ? ours[k].url.startsWith(origin) : ours[k].url === ml[k].url) && ours[k].text === 'string'), JSON.stringify({ours, maplibre: ml}));
     }
@@ -456,7 +460,8 @@ export default async function styleAndErrors({page, mode, errors}) {
             m.remove(); el.remove();
             return errors;
         }, [lib, mode]);
-        const ours = await run('ours', mode), ml = await run('ml', mode), tiles = hits['ours' + mode]?.size ?? 0, mlTiles = hits['ml' + mode]?.size ?? 0;
+        // (The two runs have a map of their own each, and they run at the same time.)
+        const [ours, ml] = await Promise.all([run('ours', mode), run('ml', mode)]), tiles = hits['ours' + mode]?.size ?? 0, mlTiles = hits['ml' + mode]?.size ?? 0;
         check(`[${mode}] compat: a tile server that answers 500 gives one error event for each tile, as in MapLibre GL JS (#2007)`,
             tiles > 4 && ours === tiles && ml === mlTiles, JSON.stringify({ours, tiles, maplibre: ml, mlTiles}));
     }
@@ -482,7 +487,8 @@ export default async function styleAndErrors({page, mode, errors}) {
             m.remove(); el.remove();
             return log.filter(l => l[1] === 'sourcedataloading' || l[2]);
         }, [lib, mode]);
-        const ours = await run('ours', mode), ml = await run('ml', mode);
+        // (The two runs have a map of their own each, and they run at the same time.)
+        const [ours, ml] = await Promise.all([run('ours', mode), run('ml', mode)]);
         check(`[${mode}] compat: after setData, sourcedata fires with sourceDataType metadata and then content, on the map and on the source, as in MapLibre GL JS (#2005)`,
             ours.length === 7 && JSON.stringify(ours) === JSON.stringify(ml), JSON.stringify({ours, maplibre: ml}));
     }
