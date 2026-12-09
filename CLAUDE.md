@@ -55,7 +55,7 @@ to protect those qualities.
 
 - **Every change goes through a pull request.** Branch from `main` (`fix/…`, `feat/…`, `docs/…`), push, open a pull
   request that says what changed and why, and names the issue (`Fixes #12`).
-- **The `CI` workflow must pass:** `checks`, the four `browser-*` jobs (or their skip, which the job `changes`
+- **The `CI` workflow must pass:** `checks`, the `browser-*` jobs (or their skip, which the job `changes`
   decides) and `render`. The summary job `browser` only checks that these passed, and it often waits ten minutes for a
   runner, so a merge does not wait for it. Do not merge on red, and do not lower a floor, commit a worse line of
   `test/conformance/render-tests.json` or skip a test to get green:
