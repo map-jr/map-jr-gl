@@ -130,6 +130,7 @@ vec4 toClipTurn(vec2 t, vec2 o, float h) {
 // the longitude, so the fragment shader cuts them at the meridian opposite the center: horizonSide is below zero past it.
 vec4 toClip3D(vec2 t, float h) { vec4 r = toClip3(t, h); r.z = r.w - u_horizon.y; return r; }
 float horizonSide(vec2 t) { return 1.0 - abs(toPlane(t).z); }
+#define horizonSide3(t, h) horizonSide(t)
 // The pixels of a tile unit along e change over the plane, and with the direction where the projection is not
 // conformal: a line is extruded by as much more or less, so that it keeps its width.
 float lineScale(vec2 t, vec2 e) {
