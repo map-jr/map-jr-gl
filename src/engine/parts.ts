@@ -24,6 +24,7 @@ export interface Parts {
     corners: typeof import('../tiles/round-corners.ts');
     roofs: typeof import('../tiles/roof-shapes.ts');
     vertical: typeof import('../labels/vertical.ts');
+    engine: typeof import('./engine-part.ts');
 }
 export type PartName = keyof Parts;
 
@@ -44,6 +45,7 @@ const loaders: {[K in PartName]: () => Promise<Parts[K]>} = {
     corners: () => import('../tiles/round-corners.ts'),
     roofs: () => import('../tiles/roof-shapes.ts'),
     vertical: () => import('../labels/vertical.ts'),
+    engine: () => import('./engine-part.ts'),
 };
 
 /** How this thread loads a part. The worker file replaces it with a loader from URLs. */

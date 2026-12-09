@@ -278,10 +278,11 @@ const workerLib = {entry: 'src/worker.ts', formats: ['iife'], name: 'MapJrWorker
 const global = name => ({...plain, footer: `globalThis.${name}=${name};`});
 await run({lib: workerLib, outDir: '.cache/worker-all-in-one', sourcemap: false, rollupOptions: {output: plain}}, undefined, [allInOne, globalNames]);
 const workerSrc = readFileSync('.cache/worker-all-in-one/map-jr-gl-worker.js', 'utf8');
-const workerExports = new Set();
-await run({lib: workerLib, rollupOptions: {output: global('MapJrWorker')}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes, {name: 'worker-exports', generateBundle(_, bundle) { for (const c of Object.values(bundle)) if (c.type === 'chunk') for (const n of c.exports) workerExports.add(n); }}]);
+const workerExports = new Set(), coreModules = new Set();
+await run({lib: workerLib, rollupOptions: {output: global('MapJrWorker')}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes, {name: 'worker-exports', generateBundle(_, bundle) { for (const c of Object.values(bundle)) if (c.type === 'chunk') { for (const n of c.exports) workerExports.add(n); for (const id of Object.keys(c.modules)) coreModules.add(id); } }}]);
 // A part reads each name that it imports from the worker file (`MapJrWorker`). A name that the worker file does not export
 // would be undefined there when the part runs, so the build stops (#2596).
+const engineExports = new Set([...readFileSync('src/engine/engine-part.ts', 'utf8').matchAll(/^export \{([^}]*)\}/gm)].flatMap(m => m[1].split(',').map(x => x.trim())));
 const partImports = part => {
     const missing = [];
     // (After the other plugins, which can add imports: scripts/message-codes.mjs adds those of src/tiles/requests.ts.)
@@ -289,7 +290,8 @@ const partImports = part => {
         if (!/^[\w-]+\.ts$/.test(srcBase(id))) return null;
         for (const n of parseAst(code, {lang: 'ts'}).body) {
             if (n.type !== 'ImportDeclaration' || n.importKind === 'type' || !/^\.\.?\/|\/src\/(?:[\w-]+\/)*[\w-]+\.ts$/.test(n.source.value) || partOwn.test(n.source.value)) continue;
-            for (const sp of n.specifiers) if (sp.type === 'ImportSpecifier' && sp.importKind !== 'type' && !workerExports.has(sp.imported.name)) missing.push(`"${sp.imported.name}" of ${n.source.value.replace(/.*\/src\//, './')} (in ${id.replace(/.*\/src\//, 'src/')})`);
+            if (part === 'engine' && !coreModules.has(path.resolve(path.dirname(id), n.source.value))) continue;
+            for (const sp of n.specifiers) if (sp.type === 'ImportSpecifier' && sp.importKind !== 'type' && !workerExports.has(sp.imported.name) && !engineExports.has(sp.imported.name)) missing.push(`"${sp.imported.name}" of ${n.source.value.replace(/.*\/src\//, './')} (in ${id.replace(/.*\/src\//, 'src/')})`);
         }
         return null;
     }}, buildEnd() {
@@ -298,7 +300,7 @@ const partImports = part => {
 };
 for (const {name, entry} of workerParts) {
     await run({lib: {entry, formats: ['iife'], name: 'MapJrPart', fileName: () => `map-jr-gl-worker-${name}.js`},
-        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart')}}}, undefined, [messageCodes, partImports(name)]);
+        rollupOptions: {external: name === 'engine' ? (id, importer) => !!importer && /^\.\.?\//.test(id) && !partOwn.test(id) && coreModules.has(path.resolve(path.dirname(importer), id)) : (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart')}}}, undefined, [messageCodes, partImports(name)]);
 }
 
 // The default build. The page loads map-jr-gl.js, which is small; it finds map-jr-gl-worker.js beside itself, and the
@@ -359,7 +361,7 @@ const contourOnly = {
         const edited = new MagicString(code);
         // (The import of src/tiles/contour.ts is written from the folder of src/engine/parts.ts, which can be another folder, #104.)
         const contour = path.posix.relative(path.posix.dirname(partsFile), 'src/' + srcPath('contour.ts')).replace(/^(?!\.)/, './');
-        for (const [part, file, to] of [['dem', 'dem.ts', `import('${contour}')`], ['globe', 'globe.ts'], ['reproject', 'reproject.ts'], ['subdivide', 'subdivide.ts'], ['layers', 'layers-more.ts'], ['query', 'engine-query.ts'], ['debug', 'debug-draw.ts'], ['roofs', 'roof-shapes.ts', 'Promise.resolve()']]) {
+        for (const [part, file, to] of [['dem', 'dem.ts', `import('${contour}')`], ['globe', 'globe.ts'], ['reproject', 'reproject.ts'], ['subdivide', 'subdivide.ts'], ['layers', 'layers-more.ts'], ['query', 'engine-query.ts'], ['debug', 'debug-draw.ts'], ['roofs', 'roof-shapes.ts', 'Promise.resolve()'], ['engine', 'engine-part.ts']]) {
             const from = new RegExp(`${part}: \\(\\) => import\\('(?:\\.\\.?/)+(?:[\\w-]+/)*${file.replace('.', '\\.')}'\\)`).exec(code);
             if (!from) throw new Error(`build.mjs: ${partsFile} has no line "${part}: () => import('./${file}')".`);
             edited.overwrite(from.index, from.index + from[0].length, `${part}: () => ${to ?? `Promise.reject(Error('${part}'))`}`);

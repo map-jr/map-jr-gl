@@ -38,7 +38,7 @@ import {chromiumOptions} from '../launch.mjs';
 const require = createRequire(import.meta.url), {chromium} = require('playwright');
 const root = path.resolve(import.meta.dirname, '../..');
 const arg = (name, def) => { const a = process.argv.find(a => a.startsWith(`--${name}=`)); return a ? a.slice(name.length + 3) : def; };
-const known = /^--(base|only|skip|runs|gl|libs|json|profile)=|^--list$/, unknown = process.argv.slice(2).filter(a => !known.test(a));
+const known = /^--(base|only|skip|runs|gl|libs|json|profile|net)=|^--list$/, unknown = process.argv.slice(2).filter(a => !known.test(a));
 if (unknown.length) { console.error(`[bench] Unknown option ${unknown.join(' ')}. The options are at the head of test/bench/compare.mjs.`); process.exit(2); }
 const base = arg('base') && path.resolve(arg('base')), runs = +arg('runs', 3), only = arg('only') && new RegExp(arg('only')), skip = arg('skip') && new RegExp(arg('skip'));
 const modes = arg('gl', 'software,gpu').split(','), libs = arg('libs', 'maplibre,main,worker').split(',');
@@ -350,6 +350,8 @@ async function once(browser, s, v) {
             catch { return route.abort().catch(() => {}); }
         });
         const page = await context.newPage(), errors = [];
+        // (PROTOTYPE #2861: --net=fast4g emulates the Fast 4G of the developer tools of Chromium: 9 Mbit/s down, 1.5 up, 60 ms.)
+        if (arg('net') === 'fast4g') { const net = await context.newCDPSession(page); await net.send('Network.enable'); await net.send('Network.emulateNetworkConditions', {offline: false, latency: 60, downloadThroughput: 9e6 / 8, uploadThroughput: 1.5e6 / 8}); }
         page.on('pageerror', e => errors.push(e.message));
         await page.goto(`${v.origin}/bench-page?lib=${v.lib}${s.cold ? '&cold' : ''}`);
         await page.waitForFunction(() => window.benchReady, null, {timeout: 60000});

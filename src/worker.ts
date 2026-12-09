@@ -1,4 +1,4 @@
-import {Engine} from './engine/engine.ts';
+import type {Engine} from './engine/engine.ts';
 import {flats} from './geo/geo.ts';
 import type {ResolvedStyle} from './style/resolve.ts';
 
@@ -11,8 +11,6 @@ import {trustedScriptURL} from './page/trusted.ts';
 // What the parts that load on demand (parts.ts) take from this file. A part file is built with these modules left
 // out, and reads them from `MapJrWorker`, the global of this file (see build.mjs).
 export {EXTENT, TILE_SIZE, Transform, clamp, demLevel, keepSize, latFromMerc, lngFromMerc, mercX, mercY, flats, projectionOf, projections, touches} from './geo/geo.ts';
-export {SHADERS, VS_COMMON, FS_CLIP_SCREEN, TERRAIN_GLSL, lightOnMap, opaque, skyValues} from './engine/gl.ts';
-export {boxAround, flatSize, groundSteps, liftOf, lineCircles, padBy, perspective, quadBox, renderItems, stretchAt} from './labels/placement.ts';
 export {compileExpr, compileFilter, compileProp, paintT, parseColor, pickImage, warnOnce} from './style/expr.ts';
 export {SPEC, LIGHT_PROPS, isGeometrySource, screenTranslate, tileURL} from './style/style.ts';
 export {decodeElevation, sampleElevation} from './tiles/elevation.ts';
@@ -24,6 +22,16 @@ export {decodeVectorTile} from './tiles/mvt.ts';
 export {GEOJSON_LAYER} from './tiles/geojson.ts';
 export {VARIANT} from './style/markers.ts';
 export {BASELINE, EM, RTL, RUNS, UPRIGHT, graphemes} from './labels/text.ts';
+// (PROTOTYPE #2861: what the part `engine` takes from this file.)
+export {isPartFailure, oncePerPart, part} from './engine/parts.ts';
+export {MERCATOR, aboveSeaLevel, bezier, flatName, globeStops, groundHeight, heightsChanged, tileOrder} from './geo/geo.ts';
+export {labelShape} from './labels/label-shape.ts';
+export {GlyphAtlas, SDF_BUFFER, SDF_RADIUS, lineMiddle} from './labels/text.ts';
+export {IMAGE_OR, colorT, compileFor, geo, mergeFeatureState, sizeT} from './style/expr.ts';
+export {variantName} from './style/markers.ts';
+export {compileLayer, geometrySeeds, loadSprite, mapTranslate, mltSources, promoteIds, transition, withFilter} from './style/style.ts';
+export {demUnpack} from './tiles/elevation.ts';
+export {CELL, CELL_HEAD, LINE_VERTEX, WALL_OTHER, WALL_TOP, anchors, globeBuild, justification, patternKey, withRings} from './tiles/tile.ts';
 
 /** One worker script, two roles: a tile parser, or the host of the whole rendering engine. */
 const scope = self as unknown as {onmessage: ((e: MessageEvent) => void) | null; postMessage(m: unknown): void; importScripts(url: string): void; MapJrPart?: unknown};
@@ -142,9 +150,11 @@ scope.onmessage = e => {
     else if (m.role === 'engine') {
         relayWarnings(msg => scope.postMessage({type: 'warn', msg}));
         let engine: Engine;
+        // (PROTOTYPE #2861: the engine is a part, which the page fetched while the worker file loaded.)
+        const code = part('engine').then(p => { Object.assign((globalThis as unknown as {MapJrWorker: object}).MapJrWorker, p); return p; });
         // (The code of a part that the page fetched still comes after the engine has started: #1849.)
-        scope.onmessage = ev => { if (ev.data.role === 'part') given(ev.data.name).done(ev.data.code); else after(ev.data.style, () => engine.command(ev.data)); };
-        after(m.options.style, () => { try { engine = new Engine(m.canvas, m.options, m.ports.map((p: MessagePort) => new PortBackend(p)), ev => scope.postMessage(ev)); } catch (err) { fatal(err as Error); } });
+        scope.onmessage = ev => { if (ev.data.role === 'part') given(ev.data.name).done(ev.data.code); else after(ev.data.style, () => void code.then(() => engine?.command(ev.data))); };
+        after(m.options.style, () => code.then(p => { try { engine = new p.Engine(m.canvas, m.options, m.ports.map((p: MessagePort) => new PortBackend(p)), ev => scope.postMessage(ev)); } catch (err) { fatal(err as Error); } }, fatal));
     }
 };
 
