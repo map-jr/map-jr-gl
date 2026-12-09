@@ -34,8 +34,8 @@ These differences change the code of most applications:
   camera is below the ground unless the map center has a height: call `setCenterClampedToGround(false)` and then
   `setCenterElevation`, as in MapLibre GL JS.
 - The camera rolls with `setRoll`, the option `roll` of `jumpTo`, `easeTo` and `flyTo`, and the root `roll` of the
-  style, as in MapLibre GL JS. A drag with Ctrl and the right button does not roll the map, and the map option
-  `rollEnabled` has no effect.
+  style, as in MapLibre GL JS. The map option `rollEnabled: true` makes a drag with Ctrl and the
+  right button roll the map, 0.3 degrees for each pixel sideways, as in MapLibre GL JS.
 - The map has only the private members that wrappers read, such as `map.transform` (a copy of the camera), and not the others, such as `map.painter`. See [Private members that wrappers read](maplibre-differences.md#private-members-that-wrappers-read).
 - The production build does not validate the style. The development build checks the required fields, the types of
   the values and the types of expressions, and fires `error` with the text of MapLibre GL JS; the map option

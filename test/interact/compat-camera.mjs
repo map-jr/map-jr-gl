@@ -738,6 +738,35 @@ export default async function compatCamera({page, mode}) {
         });
         check('[main] maplibre-compat: the inertia of a rotate drag that ends within bearingSnap of north turns north in one movement, as in MapLibre GL JS (#1834)',
             m1834r.ends.length === 1 && m1834r.ends[0] === 0 && m1834r.bearing === 0, JSON.stringify(m1834r));
+        // #2715: with `rollEnabled`, a drag with Ctrl and the right button rolls the map by 0.3 degrees for each pixel sideways
+        // (positive below the center, negative above it), as in MapLibre GL JS, and it leaves the bearing alone. Without the
+        // option the drag turns the map and leaves the roll at 0.
+        const m2715 = {};
+        for (const renderer of ['main', 'worker']) for (const rollEnabled of [true, false]) m2715[`${renderer} ${rollEnabled}`] = await page.evaluate(async ([renderer, rollEnabled]) => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:500px;z-index:99'}));
+            const m = new mod.Map({container: el, renderer, rollEnabled, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4});
+            await new Promise(r => m.loaded() ? r() : m.once('load', r));
+            await new Promise(r => setTimeout(r, 300));
+            const canvas = m.getCanvas(), wait = ms => new Promise(r => setTimeout(r, ms));
+            const fire = (type, x, y, buttons) => {
+                const o = {bubbles: true, cancelable: true, clientX: x, clientY: y, button: 2, buttons, ctrlKey: true, pointerId: 1, pointerType: 'mouse', isPrimary: true};
+                canvas.dispatchEvent(new PointerEvent('pointer' + type, o)); canvas.dispatchEvent(new MouseEvent('mouse' + type, o));
+            };
+            const drag = async y => {
+                fire('down', 100, y, 2);
+                for (let k = 1; k <= 8; k++) { await wait(30); fire('move', 100 + k * 5, y, 2); }
+                await wait(300); fire('up', 140, y, 0);
+                await wait(800);
+                return [+m.getRoll().toFixed(1), +m.getBearing().toFixed(1)];
+            };
+            const below = await drag(400); m.jumpTo({roll: 0, bearing: 0}); await wait(300);
+            const above = await drag(100);
+            m.remove(); el.remove();
+            return {below, above};
+        }, [renderer, rollEnabled]);
+        check('[main] maplibre-compat: rollEnabled rolls the map with a drag with Ctrl and the right button, 0.3 degrees for each pixel, as MapLibre GL JS does (#2715)',
+            ['main', 'worker'].every(r => { const on = m2715[`${r} true`], off = m2715[`${r} false`]; return Math.abs(on.below[0] - 12) < 0.5 && on.below[1] === 0 && Math.abs(on.above[0] + 12) < 0.5 && on.above[1] === 0 && off.below[0] === 0 && off.below[1] !== 0; }), JSON.stringify(m2715));
         // #1954: a rotate drag from bearing -24 to about -3 whose moves and release come in one task (no frame between
         // them, so no `move` while the button is down) and that pauses 200 ms before the release (no inertia) turns
         // north after its `moveend`, as MapLibre GL JS does after every gesture (`HandlerManager._onMoveEnd`). With the worker
