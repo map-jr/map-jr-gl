@@ -1,10 +1,9 @@
 // Draws the free public styles of the catalog of Make with MapLibre (and a few more) at several places and zooms with MapLibre GL JS and with this library, and compares
 // the two images. A large difference shows something that the library draws wrongly or not at all.
-//   node test/conformance/styles.mjs [out-dir] [--write]      (needs the demo server: pnpm demo; and python3 with Pillow for the comparison)
+//   node test/conformance/styles.mjs [out-dir] [--write]      (needs the demo server: pnpm demo)
 // --write puts the results in docs/ecosystem.md.
 // --intro rewrites only the introduction of that table from the numbers already in the document (no browser, no network).
 // The two libraries draw text in different ways (glyph files and web fonts), so labels always differ a little.
-import {execFileSync} from 'node:child_process';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {launch} from '../launch.mjs';
@@ -80,18 +79,27 @@ for (const [styleName, style] of Object.entries(STYLES)) {
     }
     await page.close();
 }
+// The share of pixels that differ clearly, for each image (left half against right half). A pixel differs when the gray
+// value (ITU-R 601, as Pillow's "L") of the difference of its channels is above 40. The browser decodes the images, so
+// the tool needs no image library.
+const cmp = await browser.newPage();
+const diffs = [];
+for (const r of rows) {
+    diffs.push(await cmp.evaluate(async base64 => {
+        const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + base64)).blob());
+        const c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+        c.drawImage(bmp, 0, 0);
+        const W = 640, H = 440, left = c.getImageData(0, 0, W, H).data, right = c.getImageData(650, 0, W, H).data;
+        let n = 0;
+        for (let i = 0; i < left.length; i += 4) {
+            const l = (Math.abs(left[i] - right[i]) * 19595 + Math.abs(left[i + 1] - right[i + 1]) * 38470 + Math.abs(left[i + 2] - right[i + 2]) * 7471 + 0x8000) >> 16;
+            if (l > 40) n++;
+        }
+        return Math.round(1000 * n / (W * H)) / 10;
+    }, readFileSync(r.file).toString('base64')));
+}
+await cmp.close();
 await browser.close();
-// The share of pixels that differ clearly, for each image (left half against right half).
-const py = `
-import sys, json
-from PIL import Image, ImageChops
-out = []
-for f in sys.argv[1:]:
-    im = Image.open(f).convert('RGB'); a = im.crop((0, 0, 640, 440)); b = im.crop((650, 0, 1290, 440))
-    d = ImageChops.difference(a, b).convert('L').point(lambda v: 255 if v > 40 else 0)
-    out.append(round(100 * sum(1 for v in d.getdata() if v) / (640 * 440), 1))
-print(json.dumps(out))`;
-const diffs = JSON.parse(execFileSync('python3', ['-W', 'ignore', '-c', py, ...rows.map(r => r.file)], {encoding: 'utf8'}));
 rows.forEach((r, i) => { r.diff = diffs[i]; });
 rows.sort((a, b) => b.diff - a.diff);
 writeFileSync(path.join(out, 'result.json'), JSON.stringify(rows, null, 1));
