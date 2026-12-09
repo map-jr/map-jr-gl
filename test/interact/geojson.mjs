@@ -232,6 +232,35 @@ export default async function geojson({page, mode, canWorker}) {
     });
     check(`[${mode}] GeoJSON source: setData sends the bytes of its JSON to an engine worker, and data that JSON refuses gives an error (#2981)`,
         asBytes.drawn === 'bytes' && asBytes.after === 'after' && asBytes.errors.length === 2 && (mode !== 'worker' || !canWorker || asBytes.sent.length > 0 && asBytes.sent.every(p => p.bytes && !p.data)), JSON.stringify(asBytes));
+    // The data of a GeoJSON source in the first style, and of a source that `addSource` adds, also goes to an engine
+    // worker as the bytes of its JSON: a structured clone of a large FeatureCollection held back the first frame of the
+    // worker renderer by about 300 ms (#2891). Data in a proxy (a Vue reactive object, #242) goes the same way.
+    const startBytes = await page.evaluate(async mode => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+        const point = name => ({type: 'FeatureCollection', features: [{type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [0, 0]}}]});
+        const posts = [], real = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (msg, ...rest) {
+            if (msg?.role === 'engine') posts.push({role: 'engine', bytes: Object.keys(msg.options.bytes ?? {}).join(), data: msg.options.style.sources.p?.data !== undefined});
+            else if (msg?.type === 'style' && 'q' in (msg.data ?? {})) posts.push({type: 'style', bytes: Object.keys(msg.bytes ?? {}).join(), data: msg.data.q !== undefined});
+            return real.call(this, msg, ...rest);
+        };
+        let m;
+        try {
+            m = new mod.Map({container: el, renderer: mode, center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {p: {type: 'geojson', data: new Proxy(point('first'), {})}},
+                layers: [{id: 'p', type: 'circle', source: 'p'}]}});
+            const idle = () => Promise.race([new Promise(r => m.once('idle', () => r(true))), new Promise(r => setTimeout(() => r(false), 15000))]);
+            const first = await idle();
+            m.addSource('q', {type: 'geojson', data: point('added')});
+            m.addLayer({id: 'q', type: 'circle', source: 'q'});
+            const second = await idle();
+            const names = async s => (await m.querySourceFeatures(s)).map(f => f.properties.name).join();
+            return {first, second, p: await names('p'), q: await names('q'), renderer: m.renderer, posts};
+        } finally { Worker.prototype.postMessage = real; m?.remove(); el.remove(); }
+    }, mode);
+    check(`[${mode}] GeoJSON source: the data of the first style and of addSource goes to an engine worker as the bytes of its JSON (#2891)`,
+        startBytes.first && startBytes.second && startBytes.p === 'first' && startBytes.q === 'added' && (startBytes.renderer !== 'worker'
+            || startBytes.posts.length === 2 && startBytes.posts.every(p => p.bytes === (p.role ? 'p' : 'q') && !p.data)), JSON.stringify(startBytes));
     // setData in the same task as addSource and addLayer is not lost: the data arrives before the engine knows the source (#244).
     const early = await page.evaluate(async () => {
         const m = window.map, point = name => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [-74.008, 40.7085]}});

@@ -514,6 +514,15 @@ export class Map {
             requests: this.rulesSent ? this.requestRules() : undefined, early, noExpiry: this.noExpiry(), bySource: this.bySource, noSkirt: this.noSkirt,
         };
 
+        // (An engine in a worker gets the GeoJSON data as JSON: the page encodes it while the workers start; #2891.)
+        let toWorker: [import('../engine/engine.ts').EngineOptions, ArrayBuffer[]] | undefined;
+        if (engine) {
+            const data: Record<string, unknown> = Object.create(null), sources = {...engineOptions.style.sources};
+            for (const name in sources) if (sources[name].type === 'geojson') data[name] = sources[name].data;
+            const [bytes, buffers] = geoBytes(data);
+            for (const name in bytes) sources[name] = {...sources[name], data: undefined};
+            toWorker = [{...engineOptions, style: {...engineOptions.style, sources}, bytes}, buffers];
+        }
         const tiles = await pool;
         let engineWorker = await engine;
         if (this.removed) { giveBack(); return; }
@@ -574,8 +583,9 @@ export class Map {
             // (A style with a Vue reactive proxy in it cannot be cloned: the engine then gets a JSON copy, #242.)
             // (The engine loads the part for 3D terrain, #1849: the page sends the code that it fetches, see `partsComing`.)
             const parts = partUrls(o), coming = partsComing(o, [w]);
-            try { w.postMessage({role: 'engine', canvas: off, options: engineOptions, ports, parts, coming, ref: pageReferrer()}, [off, ...ports]); }
-            catch { w.postMessage({role: 'engine', canvas: off, options: plain(engineOptions), ports, parts, coming, ref: pageReferrer()}, [off, ...ports]); }
+            const [options, buffers] = toWorker!;
+            try { w.postMessage({role: 'engine', canvas: off, options, ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
+            catch { w.postMessage({role: 'engine', canvas: off, options: plain(options), ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
             this.send = (c, transfer) => w.postMessage(c, transfer ?? []);
             this.renderer = 'worker';
         } else {
@@ -1681,7 +1691,8 @@ export class Map {
             this.restyled = turn;
             this.checkProjection();
             if (this.toggled.size) style.layers = style.layers.map(l => this.toggled.has(l.id) ? {...l, keep: true} : l);
-            this.post({type: 'style', style: {...style, sources, ...this.fades(), flat: flatSpec(style.projection?.type)}, reload, versions, data, instant: this.newStyle && this.instant, turn});
+            const [bytes, buffers] = this.renderer === 'worker' ? geoBytes(data) : [];
+            this.post({type: 'style', style: {...style, sources, ...this.fades(), flat: flatSpec(style.projection?.type)}, reload, versions, data, bytes, instant: this.newStyle && this.instant, turn}, buffers);
             this.sendGeo();
             this.styleEvents(this.newStyle);
             this.newStyle = false;
@@ -3113,8 +3124,30 @@ const sheets = new WeakMap<Document, CSSStyleSheet[]>();
 /** What an engine in a worker needs of a projection of `addProjection` that reprojects Mercator tiles: its GLSL and its `definition` (see `flatOf` of reproject.ts). */
 const flatSpec = (type: unknown) => { const name = flatName(type), P = flats.get(name); return P && {name: name!, pre: P.pre, glsl: P.glsl, d: P.d}; };
 export const projectionName = (type: unknown): string => flatName(type) ?? (Array.isArray(type) ? 'globe' : type === 'globe' || type === 'vertical-perspective' || projectionWait(type) ? type as string : projectionOf(type).name);
-/** A deep copy. Structured clone refuses a proxy (a Vue reactive object, #242), and JSON reads through one. */
-function plain<T>(v: T): T { try { return structuredClone(v); } catch { return JSON.parse(JSON.stringify(v)); } }
+/**
+ * For an engine in a worker: the data of each GeoJSON source of `data` as the bytes of its JSON, which the engine passes
+ * on to the tile workers (#2891, as `sendGeo` does since #2981). A structured clone of a large FeatureCollection costs
+ * the page and the engine worker more time than the JSON, and the engine would encode it again. The value in `data`
+ * becomes `undefined`, and its key stays. Data that JSON refuses stays an object: the message then reports it.
+ */
+function geoBytes(data: Record<string, unknown>): [Record<string, Uint8Array>, ArrayBuffer[]] {
+    const bytes: Record<string, Uint8Array> = Object.create(null), buffers: ArrayBuffer[] = [];
+    for (const name in data) {
+        const d = data[name];
+        if (d && typeof d === 'object') try { buffers.push((bytes[name] = new TextEncoder().encode(JSON.stringify(d))).buffer as ArrayBuffer); data[name] = undefined; } catch { /* (see above) */ }
+    }
+    return [bytes, buffers];
+}
+/**
+ * A deep copy. Structured clone refuses a proxy (a Vue reactive object, #242), and JSON reads through one. The field
+ * `bytes` of a command or of the options of an engine (the JSON of GeoJSON data, see `geoBytes`) stays as it is.
+ */
+function plain<T>(v: T): T {
+    try { return structuredClone(v); } catch {
+        const {bytes} = v as {bytes?: object};
+        return bytes ? {...JSON.parse(JSON.stringify({...v, bytes: 0})), bytes} : JSON.parse(JSON.stringify(v));
+    }
+}
 
 /** Options for `addImage`, as in MapLibre, plus an explicit size in CSS pixels. */
 export interface ImageOptions {
