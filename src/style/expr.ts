@@ -745,13 +745,13 @@ function legacyFilter(f: any): Fn {
 }
 
 /** A compiled filter. `camera`: it reads `["pitch"]` or `["bearing"]`, so that it is evaluated when the labels are placed (see `CompiledLayer.camera`). */
-export type FilterFn = Fn & {camera?: true};
+export type FilterFn = Fn & {camera?: true; /** It reads `within` or `distance` too, so that a feature needs its geometry when it is evaluated. */ geometry?: true};
 
 export function compileFilter(f: any): FilterFn | null {
     if (f === undefined || f === null) return null;
     if (!isExpressionFilter(f)) return legacyFilter(f);
     const flags: Flags = {dd: true, zoom: false}, fn: FilterFn = compileExpr(f, flags);
-    if (flags.camera) fn.camera = true;
+    if (flags.camera) { fn.camera = true; if (/"(within|distance)"/.test(JSON.stringify(f))) fn.geometry = true; }
     return fn;
 }
 

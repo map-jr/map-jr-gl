@@ -251,6 +251,8 @@ export interface CompiledLayer {
      * feature, each label keeps its feature (`LabelSrc.feat`), and the placement evaluates the filter with the camera (#3803).
      */
     camera?: boolean;
+    /** `camera`, and the filter reads `within` or `distance`: each label keeps the geometry of its feature too. */
+    cameraGeometry?: boolean;
     /** The paint values as JSON, as they were when the layer was compiled (the page can change the style object in place). */
     paint: Record<string, string>;
     /** Fill layers: the style sets `fill-outline-color` (also to a transparent color, which draws no edges). Unset, the edges take the fill color. */
@@ -350,14 +352,14 @@ export function compileLayer(l: LayerJSON): CompiledLayer | null {
         ramp = colorRamp(stops.length ? e : 'transparent', relief);
     }
     const own = compileFilter(l.filter), extra = compileFilter(l.metadata?.['map-jr:and-filter']);
-    const camera = l.type === 'symbol' && !!(own?.camera || extra?.camera) || undefined;
+    const camera = l.type === 'symbol' && !!(own?.camera || extra?.camera) || undefined, cameraGeometry = camera && !!(own?.geometry || extra?.geometry) || undefined;
     return {
         only: filterOnly(l.filter) ?? filterOnly(l.metadata?.['map-jr:and-filter']) ?? undefined,
         ssr: l.metadata?.[SSR_KEY],
         group: l.type === 'symbol' ? JSON.stringify([l.source, l['source-layer'], l.minzoom, l.maxzoom, l.filter, l.layout]) : undefined,
         fixedSize: l.layout?.['icon-offset'] != null,
         relief, steps, ramp: ramp ?? (l.type === 'heatmap' ? colorRamp(l.paint?.['heatmap-color'] ?? HEATMAP_COLORS) : g ? colorRamp(g) : undefined),
-        id: l.id, type: l.type, source: l.source, sourceLayer: l['source-layer'], camera,
+        id: l.id, type: l.type, source: l.source, sourceLayer: l['source-layer'], camera, cameraGeometry,
         minzoom: l.minzoom ?? -2, maxzoom: l.maxzoom ?? 24,
         // Pattern fills need sprite images, which are not supported yet; hiding them beats drawing solid black.
         // `visibility` can be an expression of the global state (as in MapLibre GL JS); a change of that state compiles the layers again.

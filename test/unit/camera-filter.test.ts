@@ -39,3 +39,32 @@ test('the development check gives the errors of MapLibre GL JS for pitch and bea
     assert.deepEqual(ours, theirs);
     assert.equal(ours.length, 2);
 });
+
+test('a label keeps the over-zoomed zoom and the geometry of its feature, so that the filter at placement sees them as at the build (#3803)', async () => {
+    const {buildTile} = await import('../../src/tiles/tile.ts');
+    const {geo} = await import('../../src/style/expr.ts');
+    geo.code = await import('../../src/style/within.ts');
+    const ring = (w: number, e: number, s: number, n: number) => ({type: 'Polygon', coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]]});
+    const feature = {type: 1, id: 1, properties: {}, geometry(_: number, coords: number[], ends: number[]) { coords.push(2000, 2000); ends.push(coords.length / 2); return 1; }};
+    const labels = (filter: unknown) => {
+        const layer = compileLayer({id: 's', type: 'symbol', source: 's', 'source-layer': 'l', filter, layout: {'text-field': 'x'}} as never)!;
+        return buildTile({l: {features: [feature]}} as never, 10, [layer], 13).labels.s ?? [];
+    };
+    const ask = (filter: unknown) => {
+        const layer = compileLayer({id: 's', type: 'symbol', source: 's', 'source-layer': 'l', filter, layout: {'text-field': 'x'}} as never)!;
+        const [l] = labels(filter);
+        // (What `placing` does for a label of a layer that reads the camera.)
+        geo.tile = [10, 512, 512];
+        return !!l && layer.filter!({zoom: l.feat!.zoom, f: l.feat!, pitch: 10, bearing: 0});
+    };
+    // The zoom is that of the over-zoomed tile (13) and not the level of the tile (10).
+    assert.equal(ask(['all', ['>=', ['pitch'], 0], ['>', ['zoom'], 12]]), true);
+    // `within` and `distance` see the tile and the geometry of the feature.
+    const around = ring(-179, 179, -80, 80), away = ring(10, 20, 10, 20);
+    assert.equal(ask(['all', ['>=', ['pitch'], 0], ['within', around]]), true);
+    assert.equal(ask(['all', ['>=', ['pitch'], 0], ['within', away]]), false);
+    assert.equal(ask(['all', ['>=', ['pitch'], 0], ['<', ['distance', ring(-180, 180, -85, 85)], 1]]), true);
+    assert.equal(ask(['all', ['>=', ['pitch'], 0], ['<', ['distance', away], 1]]), false);
+    // A layer without `within` keeps no geometry.
+    assert.equal(labels(['>', ['pitch'], 0])[0].feat!.geometry, undefined);
+});

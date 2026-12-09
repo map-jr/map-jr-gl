@@ -4,7 +4,7 @@ import {anchors as lineAnchors, justification, type LabelSrc} from '../tiles/til
 import {BASELINE, EM, type Shaped, type Shaper} from './text.ts';
 import {CollisionGrid} from './collision.ts';
 import {labelShape} from './label-shape.ts';
-import {sizeT, type Feature} from '../style/expr.ts';
+import {geo, sizeT, type Feature} from '../style/expr.ts';
 
 /** One tile (or part of one) scheduled for drawing this frame. */
 export interface RenderItem<T> {
@@ -959,9 +959,9 @@ export function* placing(
         for (const {it, labels, no: itemNo} of runs) {
             // (How far each size for each feature is from the zoom of the tile to the next zoom: see `sizeT`.)
             const tz = it.tile.z ?? it.id.z, t = sizeT(L.p.size, tz, tr.zoom), ti = sizeT(L.p.iconSize, tz, tr.zoom);
-            // A filter that reads `["pitch"]` or `["bearing"]` is evaluated here with the camera and the zoom of the tile, as
-            // MapLibre GL JS does (`_passesCameraFilter`, #3803).
-            const camera = L.camera && L.filter ? {zoom: tz, f: null as Feature | null, pitch: tr.pitch, bearing: tr.bearing} : null;
+            // A filter that reads `["pitch"]` or `["bearing"]` is evaluated here with the camera, the over-zoomed zoom of the
+            // tile (`CameraFeature.zoom`) and the tile for `within` and `distance`, as MapLibre GL JS does (`_passesCameraFilter`, #3803).
+            const camera = L.camera && L.filter ? {zoom: tz, f: null as Feature | null, pitch: tr.pitch, bearing: tr.bearing} : null, cameraTile: [number, number, number] = [tz, it.id.x, it.id.y];
             // (An indexed loop, and no function and no array for each label that the placement does not keep: this runs for
             // each label in each frame of a moving map, #3380. The candidates, the tries and the box of a candidate are in the
             // lists of this run.)
@@ -969,7 +969,7 @@ export function* placing(
                 const l = labels[ln];
                 if (pause && ++count % PAUSE_EVERY === 0 && pause()) yield;
                 if (l.x < it.clip[0] || l.y < it.clip[1] || l.x >= it.clip[2] || l.y >= it.clip[3]) continue;
-                if (camera && l.feat) { camera.f = l.feat; if (!L.filter!(camera)) continue; }
+                if (camera && l.feat) { camera.f = l.feat; camera.zoom = l.feat.zoom; geo.tile = cameraTile; if (!L.filter!(camera)) continue; }
                 const lift = liftOf(tr, it.id, l), pa = tr.projectTile(it.id, l.x, l.y, lift, pt), ax = pa[0], ay = pa[1], depth = pa[2];
                 // (`ox` and `oy`: how far the anchor is outside the grown view.)
                 const ox = Math.max(-margin - ax, ax - tr.width - margin), oy = Math.max(-margin - ay, ay - tr.height - margin), outside = ox > 0 || oy > 0;
