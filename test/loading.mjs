@@ -99,11 +99,14 @@ for (const [what, file, query] of [['the worker file', /map-jr-gl-worker\.js/, '
     await page.close();
 }
 // The chunks of the page script load in one round: the entry names every chunk that it needs at start, also those that
-// it reaches through another chunk, so the browser asks for all of them before any of them has answered (#325).
+// it reaches through another chunk, so the browser asks for all of them before any of them has answered (#325). The
+// files are those of the library that the entry imports: the chunks with a hash in their name, and the file of the classes
+// of the controls (map-jr-gl-controls-more.js, an entry of the build since #2861). The map is a chunk of its own, which the
+// entry imports (and not code inside the entry): the check names it, so that a build that has no chunk to wait for does not pass.
 {
     const page = await browser.newPage({viewport: {width: 800, height: 500}});
     const asked = {}, answered = {};
-    await page.route(/map-jr-gl-(?!worker|engine-entry)[\w-]+-[\w-]{8}\.js$/, async r => {
+    await page.route(/\/map-jr-gl-(?!worker|engine-entry|maplibre-compat[.-])[\w-]+\.js$/, async r => {
         const name = r.request().url().split('/').pop();
         asked[name] ??= Date.now();
         await new Promise(res => setTimeout(res, 400));
@@ -113,7 +116,7 @@ for (const [what, file, query] of [['the worker file', /map-jr-gl-worker\.js/, '
     await page.goto(base);
     const ok = await page.waitForFunction(() => window.mapLoaded, null, {timeout: 30000}).then(() => true, () => false);
     const names = Object.keys(asked), last = Math.max(...Object.values(asked)), first = Math.min(...Object.values(answered));
-    check('start-up: the chunks of the page script are asked for in one round', ok && names.length > 1 && last < first, `loaded=${ok} chunks=${names.map(n => n.replace(/-[\w-]{8}\.js$/, '')).join(', ')}; the last was asked ${last - first} ms after the first answer`);
+    check('start-up: the chunks of the page script are asked for in one round', ok && names.some(n => /^map-jr-gl-map-[\w-]{8}\.js$/.test(n)) && last < first, `loaded=${ok} chunks=${names.map(n => n.replace(/-[\w-]{8}\.js$/, '')).join(', ')}; the last was asked ${last - first} ms after the first answer`);
     await page.close();
 }
 
