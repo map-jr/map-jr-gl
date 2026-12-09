@@ -1120,6 +1120,50 @@ for (const renderer of renderers) {
         }, renderer).catch(e => ({error: String(e)}));
         check(`[${renderer}] globalState: the description replaces the default of the style, a change repaints without a style request, a name left out goes back to the default, a new style keeps the values`,
             JSON.stringify(globalState) === JSON.stringify({start: '#00f', changed: '#0f0', requests: 0, cleared: '#f00', restyled: '#0f0'}), JSON.stringify(globalState));
+
+        // `loadingGrid` (#3945): where no tile has arrived, the map draws lines on the tile edges by default, darker than a
+        // light background and lighter than a dark one; `false` in update() takes them away, and a CSS color sets their color.
+        // A map whose tiles are there (a GeoJSON source) and a map without sources draw none. The tiles of the source `v`
+        // never answer, so the map is never idle and `toBlob` would wait: the map is read from screenshots of the page, once the
+        // corner has the color of the background (688 and 128 are the sums of its channels).
+        await page.route(/\/t3945\//, () => {});
+        const loadingGrid = {};
+        try {
+            const grid = (bg, src) => page.evaluate(([renderer, bg, src]) => {
+                const t = window.t;
+                t.grid?.destroy(); t.gridEl ??= document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:160px;z-index:200;background:#000'}));
+                const style = {version: 8, sources: src === undefined ? {v: {type: 'vector', tiles: [location.origin + '/t3945/{z}/{x}/{y}.pbf']}} : src ?? {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': bg}}, ...src === null ? [] : [{id: 'f', type: 'fill', source: src ? 'g' : 'v', ...src ? {} : {'source-layer': 'water'}, paint: {'fill-opacity': 0}}]]};
+                t.grid = t.lib.createMap(t.gridEl, t.gridSpec = {style, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false});
+                return src !== undefined && t.idle(t.grid);
+            }, [renderer, bg, src]);
+            const patch = loadingGrid => page.evaluate(g => window.t.grid.update(window.t.gridSpec = {...window.t.gridSpec, loadingGrid: g}), loadingGrid);
+            // The pixels that differ from the background (the pixel in the corner), the sum of their mean color, and how much redder than green they are.
+            const lines = async () => {
+                const {data: d} = PNG.sync.read(await page.screenshot({clip: {x: 0, y: 0, width: 200, height: 160}})), bg = d.slice(0, 3), sum = [0, 0, 0];
+                let n = 0;
+                for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 12) { n++; for (let k = 0; k < 3; k++) sum[k] += d[i + k]; }
+                return {n, bg: bg[0] + bg[1] + bg[2], line: n ? Math.round((sum[0] + sum[1] + sum[2]) / n) : 0, red: n ? Math.round((sum[0] - sum[1]) / n) : 0};
+            };
+            const until = async ok => { let r; for (const end = performance.now() + 6000; performance.now() < end; await new Promise(f => setTimeout(f, 100))) if (ok(r = await lines())) return r; return r; };
+            await grid('#f0e8d8');
+            const light = await until(r => r.bg === 688 && r.n > 100);
+            loadingGrid.light = light.n > 100 && light.line < light.bg;
+            await patch(false);
+            loadingGrid.off = (await until(r => r.n === 0)).n;
+            await patch('#ff0000');
+            loadingGrid.red = (await until(r => r.red > 100)).red > 100;
+            await grid('#202838');
+            const dark = await until(r => r.bg === 128 && r.n > 100);
+            loadingGrid.dark = dark.n > 100 && dark.line > dark.bg;
+            await grid('#f0e8d8', {g: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-10, -10], [10, -10], [10, 10], [-10, -10]]]}}});
+            loadingGrid.tiles = (await lines()).n;
+            await grid('#f0e8d8', null);
+            loadingGrid.none = (await lines()).n;
+        } catch (e) { loadingGrid.error = String(e); }
+        await page.evaluate(() => { const t = window.t; t.grid?.destroy(); t.gridEl?.remove(); t.grid = t.gridEl = undefined; });
+        await page.unroute(/\/t3945\//);
+        check(`[${renderer}] loadingGrid: a map without tiles draws the grid by default, darker on a light background and lighter on a dark one; false turns it off, a color sets it, and a map with its tiles or without sources draws none (#3945)`,
+            JSON.stringify(loadingGrid) === JSON.stringify({light: true, off: 0, red: true, dark: true, tiles: 0, none: 0}), JSON.stringify(loadingGrid));
         // #1085: in the main entry, a GeoJSON source without `buffer` keeps 16 pixels past the edges of a tile (the compat
         // entry keeps 128). A line 40 pixels right of a tile edge, 120 pixels wide, is cut at that edge: the tile to the
         // left does not have it. With buffer 128 the tile to the left draws its part.
@@ -1510,7 +1554,7 @@ for (const renderer of renderers) {
         const nulls = await page.evaluate(async renderer => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
             const idle = async host => { await wait(100); for (let i = 0; i < 200 && !host.state.get().idle; i++) await wait(50); };
-            const fields = ['fontFamily', 'interactive', 'antialias', 'attribution', 'hash', 'nonce', 'sources', 'layers', 'fonts', 'initialView', 'view', 'onViewChange', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'onClick', 'onError', 'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'darkModeSelector', 'onColorSchemeChange', 'padding', 'transformRequest', 'locale'];
+            const fields = ['fontFamily', 'interactive', 'antialias', 'attribution', 'hash', 'nonce', 'sources', 'layers', 'fonts', 'initialView', 'view', 'onViewChange', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'onClick', 'onError', 'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'loadingGrid', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'darkModeSelector', 'onColorSchemeChange', 'padding', 'transformRequest', 'locale'];
             const plain = {style: t.style, renderer};
             const withNulls = JSON.parse(JSON.stringify({...plain, ...Object.fromEntries(fields.map(k => [k, null]))}));
             const warned = [], warn = console.warn, error = console.error;

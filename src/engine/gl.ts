@@ -754,6 +754,8 @@ export interface Scene {
     tr: Transform;
     layers: CompiledLayer[];
     items: Map<string, RenderItem<GLTile>[]>;
+    /** The tiles of the view on which `drawGrid` draws the grid of `loadingGrid` where no source has a tile. */
+    gridTiles?: TileID[];
     labels: Placed[];
     atlas: GlyphAtlas;
     /** The time of the frame (`performance.now()`, or the time of `setNow` of the compat entry): raster tiles fade in on it (#3513). */
@@ -823,6 +825,14 @@ export class GLRenderer {
     private globeCode?: typeof import('../geo/globe.ts');
     /** The debug drawing of the compat entry, once a map has turned it on (debug-draw.ts, which loads on demand). */
     debug?: import('./debug-draw.ts').Debug;
+    /** `loadingGrid` (#3945): the color of the grid on the tile slots that have nothing to draw (straight RGBA), `true` for a color from the background of the style, or `false` when it is off. */
+    loadGrid: number[] | boolean = false;
+    /**
+     * The top and left edges of a tile for the grid, as lines in 16 pieces each (see `drawGrid`), 8 tile units inside the
+     * tile: in the picture of a ground tile of 3D terrain the edges of the tile are the edges of the picture, where a line
+     * draws no pixel. On the screen that moves a line by less than a pixel.
+     */
+    private gridVao?: WebGLVertexArrayObject;
     /** The grid that raster, hillshade and background tiles are drawn on with the globe, in tile units: see `globeGrid`. */
     private globeMesh?: {vao: WebGLVertexArrayObject; main: number; side: number; pole: number};
     private quad: WebGLVertexArrayObject;
@@ -1533,7 +1543,10 @@ export class GLRenderer {
             gl.uniform3f(u.u_hb, +!!b.lift, hb[0], hb[1]);
             drawRanges(b, ranges);
         };
+        // (The grid of `loadingGrid` is drawn over the background layers at the bottom of the style, and below the others.)
+        const gridAt = only || pass === 'buildings' || !this.loadGrid ? -1 : s.layers.findIndex(L => L.type !== 'background');
         for (let i = only ? 0 : from; i < (only ? 1 : to); i++) {
+            if (i === gridAt) this.drawGrid(s, tr, bySource, target, pass);
             const L = only ?? s.layers[i];
             if (i > from) flush(i - 1);
             if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom || L.type === 'symbol' || late?.has(-1 - i)) continue;
@@ -1948,6 +1961,49 @@ export class GLRenderer {
             const n = 2 ** id.z, d = 1 / n / EXTENT;
             this.gl.uniform4f(u.u_tileMerc, id.x / n + id.w + (shift?.[0] ?? 0) * d, id.y / n + (shift?.[1] ?? 0) * d, d, d);
         }
+    }
+
+    /**
+     * `loadingGrid` (#3945): lines on the top and left edges of each tile of the view (`gridTiles`) where no source has a tile,
+     * nor a tile of another zoom that stands in, so that the movement of the camera shows before the tiles arrive. They are
+     * drawn with the program `edge` and the matrix of the slot, so they follow the pitch and the globe, and with 3D terrain
+     * they are in the picture of the ground tile. A map without a source of tiles draws none.
+     */
+    private drawGrid(s: Scene, tr: Transform, bySource: Map<string, RenderItem<GLTile>[]>, target: [number, number], pass: string) {
+        const gl = this.gl, lists = [...bySource.values()].filter(l => !l[0]?.corners);
+        // (A frame whose program `edge` has not linked yet draws no grid and asks for the next frame. The picture of a ground
+        // tile is kept until its tiles change, so it waits for the link.)
+        if (!lists.length || pass !== 'ground' && !this.linked('edge') && (this.fading = true)) return;
+        const slots = pass === 'ground' ? [{...this.groundTile!, w: 0}] : s.gridTiles ?? [];
+        // (A slot is covered where an item overlaps it, in the units of the tiles of the slot: a stand-in has its part in `clip`.)
+        const blank = slots.filter(id => lists.every(l => !l.some(({id: t, clip: c}) => {
+            const k = 2 ** (id.z - t.z) / EXTENT, x = t.x * EXTENT, y = t.y * EXTENT;
+            return t.w === id.w && (x + c[0]) * k < id.x + 1 && (x + c[2]) * k > id.x && (y + c[1]) * k < id.y + 1 && (y + c[3]) * k > id.y;
+        })));
+        if (!blank.length) return;
+        let c = this.loadGrid;
+        if (c === true) {
+            // The color of the background a quarter of the way toward a middle gray: darker on a light background and lighter on a dark one.
+            const B = s.layers.find(L => L.type === 'background' && L.visible && !L.p.color.dd), b = B ? B.p.color.eval(tr.zoom) as number[] : [1, 1, 1];
+            c = b.slice(0, 3).map(v => v * 0.75 + 0.12).concat(1);
+        }
+        const u = this.use('edge', tr);
+        gl.uniform4fv(u.u_color, c as number[]);
+        gl.uniform2f(u.u_world, target[0], target[1]);
+        gl.uniform1f(u.u_attr, 0);
+        gl.uniformMatrix3fv(u.u_screen, false, NO_SCREEN);
+        gl.uniform4f(u.u_clip, -EXTENT, -EXTENT, 2 * EXTENT, 2 * EXTENT);
+        if (!this.gridVao) {
+            const v: number[] = [];
+            for (let i = 0; i < EXTENT; i += 256) v.push(i, 8, i + 256, 8, 8, i, 8, i + 256);
+            gl.bindVertexArray(this.gridVao = gl.createVertexArray()!);
+            gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
+            gl.enableVertexAttribArray(0);
+            gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+        }
+        gl.bindVertexArray(this.gridVao);
+        for (const id of blank) { this.placeTile(u, id, tr.tileMatrix4(id)); gl.drawArrays(gl.LINES, 0, 64); }
     }
 
     /** The grid of the globe (`globeMesh` in globe.ts), made at its first use. */

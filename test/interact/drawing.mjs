@@ -2,6 +2,7 @@
 // lines, the array of queryRenderedFeatures after a paint change. test/interact.mjs runs them in each renderer, on
 // the page of the demo (see docs/development.md).
 import {check} from './setup.mjs';
+import {PNG} from 'pngjs';
 
 export default async function drawing({page, mode}) {
     // A map in a `display: none` container fires `load` and `idle`, as in MapLibre GL JS 6.17, and after `display: block`
@@ -41,6 +42,40 @@ export default async function drawing({page, mode}) {
     await page.unroute('**/slow-1449.png');
     check(`[${mode}] the first idle comes after the picture of an image source has loaded, and a picture that fails says so once (#1449)`,
         picture.idle && picture.px?.[0] > 200 && picture.px[1] < 60 && picture.said?.length === 1 && picture.said[0].includes('no-such-1449.png'), JSON.stringify(picture));
+    // #3945: the compat entry draws no grid on the tiles that have not arrived (the tiles of `v` never answer), unless
+    // `setLoadingGrid(true)` or the option `loadingGrid` turns it on. The map is never idle, so `toBlob` would wait: the map
+    // is read from screenshots of the page, once its corner has the color of the background (#f0e8d8).
+    await page.route(/\/t3945c\//, () => {});
+    const grid = {};
+    try {
+        const make = loadingGrid => page.evaluate(async ([renderer, loadingGrid]) => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            window.grid3945?.remove(); window.grid3945El ??= document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:160px;z-index:1000;background:#000'}));
+            const style = {version: 8, sources: {v: {type: 'vector', tiles: [location.origin + '/t3945c/{z}/{x}/{y}.pbf']}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f0e8d8'}}, {id: 'f', type: 'fill', source: 'v', 'source-layer': 'water'}]};
+            window.grid3945 = new mod.Map({container: window.grid3945El, renderer, attributionControl: false, center: [0, 0], zoom: 1, style, ...loadingGrid && {loadingGrid}});
+        }, [mode, loadingGrid]);
+        // The pixels that differ from the background, or -1 while the corner does not have its color.
+        const lines = async () => {
+            const {data: d} = PNG.sync.read(await page.screenshot({clip: {x: 0, y: 0, width: 200, height: 160}})), off = i => Math.abs(d[i] - 0xf0) + Math.abs(d[i + 1] - 0xe8) + Math.abs(d[i + 2] - 0xd8) > 12;
+            if (off(0)) return -1;
+            let n = 0;
+            for (let i = 0; i < d.length; i += 4) if (off(i)) n++;
+            return n;
+        };
+        const until = async ok => { let n; for (const end = performance.now() + 6000; performance.now() < end; await new Promise(r => setTimeout(r, 100))) if (ok(n = await lines())) return n; return n; };
+        await make();
+        // (Half a second after the background shows: the grid of the main entry shows in the same frame as the background.)
+        if (await until(n => n >= 0) >= 0) await new Promise(r => setTimeout(r, 500));
+        grid.default = await lines();
+        await page.evaluate(() => window.grid3945.setLoadingGrid(true));
+        grid.set = await until(n => n > 100) > 100;
+        await make(true);
+        grid.option = await until(n => n > 100) > 100;
+    } catch (e) { grid.error = String(e); }
+    await page.evaluate(() => { window.grid3945?.remove(); window.grid3945El?.remove(); window.grid3945 = window.grid3945El = undefined; });
+    await page.unroute(/\/t3945c\//);
+    check(`[${mode}] the compat entry draws no grid where tiles have not arrived, unless setLoadingGrid(true) or the option loadingGrid turns it on (#3945)`,
+        JSON.stringify(grid) === JSON.stringify({default: 0, set: true, option: true}), JSON.stringify(grid));
     // #2346: at the `idle` after `setData` of another source, `getCanvas().toBlob()` in the `idle` listener and
     // `map.toBlob()` give the map with its symbols (a red icon at the center), on Mercator and on the globe, with
     // `preserveDrawingBuffer` as a page that reads the canvas writes it.
