@@ -43,11 +43,8 @@
  *   Chromium finds the bold face by its name first and never reaches it. WebKit on Linux also finds "Courier New"
  *   through the alias of fontconfig to Liberation Mono, so the face of Liberation Mono comes before the face of
  *   Courier New.
- * - Chromium on Linux draws text at whole pixels, and it hints Liberation Mono at the rounded size: at 15.75 px,
- *   IBM Plex Mono advances 9 px a character and Liberation Mono at 99.99% 10 px. At 98.1% (98% to 98.25% keep every
- *   block of / and /guide/getting-started in Chromium) Liberation Mono advances as IBM Plex Mono does. WebKit draws at
- *   fractions of a pixel and needs 99.99%. Only Chromium finds the PostScript name "LiberationMono", so that name has
- *   the face of Chromium, and the family name has the face of WebKit after it.
+ * - Liberation Mono at 100% advances as IBM Plex Mono does at every size of code on the site (measured in place in
+ *   Chromium on Linux: every inline code element of / and /guide/getting-started has the same width).
  * - Georgia, Menlo and Courier New are on macOS and iOS, and Georgia and Courier New on Windows. DejaVu Serif,
  *   Liberation Serif and Liberation Mono are on Linux.
  */
@@ -58,8 +55,7 @@
 @font-face { font-family: 'Besley Fallback Liberation Family'; font-weight: 600; src: local('Liberation Serif'); size-adjust: 121.22%; ascent-override: 103.12%; descent-override: 35.06%; line-gap-override: 0%; }
 @font-face { font-family: 'IBM Plex Mono Fallback'; font-weight: 400 500; src: local('Menlo'), local('Menlo-Regular'); size-adjust: 99.66%; ascent-override: 102.85%; descent-override: 27.59%; line-gap-override: 0%; }
 @font-face { font-family: 'IBM Plex Mono Fallback Courier'; font-weight: 400 500; src: local('Courier New'), local('CourierNewPSMT'); size-adjust: 99.99%; ascent-override: 102.51%; descent-override: 27.5%; line-gap-override: 0%; }
-@font-face { font-family: 'IBM Plex Mono Fallback LiberationMono'; font-weight: 400 500; src: local('LiberationMono'); size-adjust: 98.1%; ascent-override: 98.5%; descent-override: 27.5%; line-gap-override: 0%; }
-@font-face { font-family: 'IBM Plex Mono Fallback Liberation'; font-weight: 400 500; src: local('Liberation Mono'); size-adjust: 99.99%; ascent-override: 98.5%; descent-override: 27.5%; line-gap-override: 0%; }
+@font-face { font-family: 'IBM Plex Mono Fallback Liberation'; font-weight: 400 500; src: local('Liberation Mono'), local('LiberationMono'); size-adjust: 100%; ascent-override: 98.5%; descent-override: 27.5%; line-gap-override: 0%; }
 
 @theme static {
   /*
@@ -68,7 +64,7 @@
    */
   --font-display: 'Besley', 'Besley Fallback', 'Besley Fallback DejaVu', 'Besley Fallback DejaVu Family', 'Besley Fallback Liberation', 'Besley Fallback Liberation Family', 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
   --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --font-mono: 'IBM Plex Mono', 'IBM Plex Mono Fallback', 'IBM Plex Mono Fallback LiberationMono', 'IBM Plex Mono Fallback Liberation','IBM Plex Mono Fallback Courier', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --font-mono: 'IBM Plex Mono', 'IBM Plex Mono Fallback', 'IBM Plex Mono Fallback Liberation', 'IBM Plex Mono Fallback Courier', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
   /* Paper and ink. 50 is the paper (#f6f5f2), 900 its ink (#1d1d1f) and 950 its night (#17181a). */
   --color-paper-50: #f6f5f2;

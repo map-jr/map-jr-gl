@@ -274,14 +274,19 @@ try {
                 await page.waitForFunction(() => !!document.querySelector('#__nuxt')?.__vue_app__ && document.querySelector('h1'), null, {timeout: 30000});
                 // The frame of a live example takes the height that its code reports, after hydration and apart from the
                 // fonts (520 px, then 508 px on /guide/getting-started). The page has to be still before the first
-                // measure: each frame that has started has its height (`data-frame-sized` of MapFrame.vue), and the
-                // height of the document stays the same for 1 s.
+                // measure: each frame that has started and reaches into the view has its height (`data-frame-sized` of
+                // MapFrame.vue), and the height of the document stays the same for 1 s. A frame below the view can stay
+                // without its height: Chromium need not render a cross-origin frame out of the view, so its document may
+                // not report a size until it is scrolled to (seen on Linux in the check of CI).
                 await page.waitForFunction(() => {
-                    if ([...document.querySelectorAll('.map-frame')].some(frame => frame.querySelector('iframe') && !frame.hasAttribute('data-frame-sized'))) return false;
+                    if ([...document.querySelectorAll('.map-frame')].some(frame => frame.querySelector('iframe') && frame.getBoundingClientRect().top < innerHeight && !frame.hasAttribute('data-frame-sized'))) return false;
                     const height = document.documentElement.scrollHeight;
                     if (window.__still?.height !== height) window.__still = {height, since: performance.now()};
                     return performance.now() - window.__still.since >= 1000;
-                }, null, {timeout: 30000, polling: 100});
+                }, null, {timeout: 30000, polling: 100}).catch(async error => {
+                    const state = await page.evaluate(() => JSON.stringify({still: window.__still, now: performance.now(), frames: [...document.querySelectorAll('.map-frame')].map(frame => ({iframe: !!frame.querySelector('iframe'), sized: frame.hasAttribute('data-frame-sized'), state: frame.dataset.mapState}))}));
+                    throw new Error(`${path} at ${width} px in ${type.name()}, the page was not still: ${state}. ${error.message}`);
+                });
                 await page.waitForTimeout(Math.max(300, requested + delay - Date.now()));
                 // The boxes of the text of the first view, and the height of the document.
                 const layout = () => ({
