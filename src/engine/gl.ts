@@ -605,6 +605,8 @@ type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'terrain'
  */
 const second = (q: number[] | undefined, k: number, u: number, v: number) => q && q.length > 4 ? q[4 + k] * u * u + q[6 + k] * u * v + q[8 + k] * v * v : 0;
 /** The shaders of each program. The part for elevation data adds the program `terrain` when it loads (#1849), the globe adds `halo`, and the part `layers` adds the programs of its layer types (#2215). */
+/** The built-in programs that each type of layer draws with first (see `linkNew`). */
+const PROGRAMS_OF: Record<string, ProgramName[]> = {background: ['fill'], fill: ['fill', 'edge'], line: ['line'], symbol: ['text', 'glyphSdf', 'sprite'], circle: ['circle'], 'fill-extrusion': ['extrusion'], raster: ['raster']};
 export const SHADERS: Partial<Record<ProgramName, string[]>> & typeof BUILTIN = BUILTIN;
 // A line with a `step` gradient has a program of its own, which is linked at its first use and not with the others:
 // SwiftShader (WebGL without a GPU) spends the time of the search of the stops on each pixel of every line, even where
@@ -807,8 +809,11 @@ export class GLRenderer {
     private programs: Partial<Record<ProgramName, Program>> = {};
     /** The globe variants of the programs, linked when the globe first shows (see `render`) or at their first use. A Mercator map never links them. */
     private globePrograms: Partial<Record<ProgramName, Program>> = {};
-    /** Whether the browser links programs in the background (KHR_parallel_shader_compile); set in the first frame. */
-    private parallel = false;
+    /** Whether the browser links programs in the background (KHR_parallel_shader_compile). */
+    private parallel: boolean;
+    /** The layers whose programs `linkNew` has started, and whether those have linked, so that the others start. */
+    private linkedFor?: Scene['layers'];
+    private linkedAll = false;
     /** The globe of the frame that is being drawn, if any (see `Scene.globe`). */
     private globe?: Scene['globe'];
     /** While the picture of a ground tile is drawn: its `around` (see TerrainTile), and its tile. */
@@ -853,6 +858,7 @@ export class GLRenderer {
         const gl = canvas.getContext('webgl2', {antialias, alpha: true, premultipliedAlpha: true, stencil: true, depth: true}) as WebGL2RenderingContext | null;
         if (!gl) throw new Error('WebGL2 is not available');
         this.gl = gl;
+        this.parallel = !!gl.getExtension('KHR_parallel_shader_compile');
         // (0x84FF is MAX_TEXTURE_MAX_ANISOTROPY_EXT.)
         this.aniso = gl.getExtension('EXT_texture_filter_anisotropic') ? gl.getParameter(0x84FF) : 0;
         const buf = (data: BufferSource | null, usage: number = gl.STATIC_DRAW) => {
@@ -919,14 +925,34 @@ export class GLRenderer {
         return {prog, u: {}, shaders};
     }
 
+    /** Starts the link of the program `name`, if this renderer does not have it. */
+    private start(name: ProgramName) {
+        return this.programs[name] ??= this.link(...SHADERS[name]! as [string, string]);
+    }
+
     /**
-     * Starts the link of each program of `SHADERS` that this renderer does not have: all of them in the first frame (see
-     * `ready`), and in each later frame those that a part has added since (terrain, hillshade, heatmap; #3861). The link
-     * runs while the part's tiles load, so that the first draw with the program waits less for its compile, which took
-     * 130 to 200 ms for the program `terrain` in Safari on a Mac. The engine waits for `terrain` with `linked`.
+     * Starts, at the start of each frame, the link of the programs that this renderer does not have, so that their
+     * compile runs while the tiles load and the first draw with a program waits less for it (#3861, #3880).
+     * - First, those that the layers of the scene draw with. In Safari with a cold shader cache the links of all 14
+     *   built-in programs took 550 ms together, and the programs of the first frames waited for programs that the
+     *   style does not draw with (composite, circle, raster, demPrepare).
+     * - Once those have linked, the other built-in programs, so that a layer that the map adds later finds its program
+     *   linked.
+     * - A program that a part has added (terrain, hillshade, heatmap) at once: the part loads because a layer needs it.
+     * The engine waits for `terrain` with `linked`.
      */
-    private linkNew() {
-        for (const n in SHADERS) if (!this.programs[n as ProgramName] && n !== 'lineStep' && n !== 'linePattern') this.programs[n as ProgramName] = this.link(...SHADERS[n as ProgramName]! as [string, string]);
+    private linkNew(s: Scene) {
+        if (s.layers !== this.linkedFor) {
+            this.linkedFor = s.layers;
+            if (s.sky) this.start('sky');
+            for (const L of s.layers) {
+                for (const n of PROGRAMS_OF[L.type] ?? []) this.start(n);
+                if ((L.type === 'fill' || L.type === 'background' || L.type === 'fill-extrusion') && (L.p.pattern?.dd || L.p.pattern?.eval(s.tr.zoom) != null)) this.start('pattern');
+            }
+        }
+        // (0x91B1 is COMPLETION_STATUS_KHR, which does not wait for the compile.)
+        this.linkedAll ||= !this.parallel || Object.values(this.programs).every(p => !p.shaders || this.gl.getProgramParameter(p.prog, 0x91B1));
+        for (const n in SHADERS) if ((this.linkedAll || !(n in BUILTIN)) && n !== 'lineStep' && n !== 'linePattern') this.start(n as ProgramName);
     }
 
     /**
@@ -934,7 +960,7 @@ export class GLRenderer {
      * not wait; without KHR_parallel_shader_compile, before the first frame and on a lost context it says true.
      */
     linked(name: ProgramName): boolean {
-        const gl = this.gl, p = this.programs.fill && (this.linkNew(), this.programs[name]);
+        const gl = this.gl, p = this.linkedFor && this.start(name);
         // (0x91B1 is COMPLETION_STATUS_KHR.)
         return !p || !p.shaders || !this.parallel || gl.isContextLost() || gl.getProgramParameter(p.prog, 0x91B1);
     }
@@ -942,14 +968,8 @@ export class GLRenderer {
     /** The program `name`, linked, with the locations of its uniforms. */
     private ready(name: ProgramName): Program {
         const gl = this.gl;
-        // The shaders compile at the first use of any program, in the first frame, after that frame has requested its
-        // tiles (#390): in some browsers (Safari) `compileShader` itself takes time on this thread. All of them start
-        // at once, so that the driver can compile them in parallel (KHR_parallel_shader_compile, where it exists).
-        if (!this.programs.fill) {
-            this.parallel = !!gl.getExtension('KHR_parallel_shader_compile');
-            this.linkNew();
-        }
-        let p = this.programs[name] ??= this.link(...SHADERS[name]! as [string, string]);
+        // (The links start in `linkNew`, at the start of each frame. A program that it has not started links here.)
+        let p = this.start(name);
         if (this.globe && GLOBE_PROGRAMS.has(name)) p = this.globePrograms[name] ??= this.link(SHADERS[name]![0], SHADERS[name]![1], this.globeCode!.GLOBE_GLSL);
         const {prog, shaders} = p;
         if (shaders) {
@@ -2077,7 +2097,9 @@ export class GLRenderer {
             // The globe variants of the programs that the map has drawn with start to link at once, together (#3861).
             for (const n in this.programs) if (GLOBE_PROGRAMS.has(n) && !this.programs[n as ProgramName]!.shaders) this.globePrograms[n as ProgramName] = this.link(SHADERS[n as ProgramName]![0], SHADERS[n as ProgramName]![1], this.globeCode.GLOBE_GLSL);
         }
-        if (this.programs.fill) this.linkNew();
+        // The shaders compile from the first frame on, after that frame has requested its tiles (#390): in some browsers
+        // (Safari) `compileShader` itself takes time on this thread.
+        this.linkNew(s);
         this.frame++;
         this.dropRamps(s.layers);
         gl.enable(gl.BLEND);
