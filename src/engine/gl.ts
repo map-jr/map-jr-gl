@@ -189,13 +189,13 @@ void main() {
   if (b <= 0.0) discard;
   o = (b < u_sky.y ? mix(u_skyColor, u_horizonColor, pow(1.0 - b / u_sky.y, 2.0)) : u_skyColor) * a;
 }`],
-    // The grid of `loadingGrid` (#3945) on a tile: lines on the edges of u_grid.x by u_grid.x cells, u_grid.y pixels wide,
+    // The grid of `loadingGrid` (#3945) on a tile: lines on the edges of 16 by 16 cells, u_width pixels wide,
     // which the fragment shader finds from its distance to the nearest edge (fwidth: in pixels).
     grid: [`${VS_COMMON}
 layout(location=0) in vec2 a_pos; out vec2 v_tile;
 void main() { v_tile = a_pos; gl_Position = toClip(a_pos); }`, `
-uniform vec4 u_color; uniform vec2 u_grid; in vec2 v_tile; out vec4 o;
-void main() { vec2 g = v_tile * u_grid.x / ${EXTENT}.0, d = abs(fract(g + 0.5) - 0.5) / fwidth(g); float a = u_color.a * clamp(u_grid.y * 0.5 + 0.5 - min(d.x, d.y), 0.0, 1.0); o = vec4(u_color.rgb * a, a); }`],
+uniform vec4 u_color; uniform float u_width; in vec2 v_tile; out vec4 o;
+void main() { vec2 g = v_tile * ${16 / EXTENT}, d = abs(fract(g + 0.5) - 0.5) / fwidth(g); float a = u_color.a * clamp(u_width * 0.5 + 0.5 - min(d.x, d.y), 0.0, 1.0); o = vec4(u_color.rgb * a, a); }`],
     fill: [`${VS_COMMON}
 layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; layout(location=12) in vec4 a_color1; uniform vec2 u_ct; out vec4 v_color; out vec2 v_tile;
 void main() { v_tile = unpole(a_pos); v_color = mix(a_color, a_color1, u_ct.xxxy); gl_Position = toClip(a_pos); }`, `
@@ -834,8 +834,6 @@ export class GLRenderer {
     debug?: import('./debug-draw.ts').Debug;
     /** `loadingGrid` (#3945): the color of the grid on the tile slots that have nothing to draw (straight RGBA), `true` for a color from the background of the style, or `false` when it is off. */
     loadGrid: number[] | boolean = false;
-    /** The cells of the grid along each side of a tile, and the width of its lines in CSS pixels. */
-    gridCells = 16; gridWidth = 1.5;
     /** A tile in 16 by 16 squares of two triangles, in tile units, for the grid (see `drawGrid`): the squares follow the globe. */
     private gridVao?: WebGLVertexArrayObject;
     /** The grid that raster, hillshade and background tiles are drawn on with the globe, in tile units: see `globeGrid`. */
@@ -1969,7 +1967,7 @@ export class GLRenderer {
     }
 
     /**
-     * `loadingGrid` (#3945): a grid of `gridCells` by `gridCells` cells on each tile of the view (`gridTiles`) where no
+     * `loadingGrid` (#3945): a grid of 16 by 16 cells, with lines 1.5 CSS pixels wide, on each tile of the view (`gridTiles`) where no
      * source has a tile, nor a tile of another zoom that stands in, so that the movement of the camera shows before the tiles
      * arrive. It is drawn with the program `grid`, one draw for each tile, with the matrix of the tile, so it follows the
      * pitch and the globe, and with 3D terrain it is in the picture of the ground tile. A map without a source of tiles draws none.
@@ -1995,7 +1993,7 @@ export class GLRenderer {
         const u = this.use('grid', tr);
         gl.uniform4fv(u.u_color, c as number[]);
         // (In the picture of a ground tile, a pixel of the picture is about a CSS pixel of the map.)
-        gl.uniform2f(u.u_grid, this.gridCells, this.gridWidth * (pass === 'ground' ? 1 : this.dpr));
+        gl.uniform1f(u.u_width, pass === 'ground' ? 1.5 : 1.5 * this.dpr);
         if (!this.gridVao) {
             const v: number[] = [];
             for (let i = 0; i < 256; i++) for (const k of [0, 1, 16, 16, 1, 17]) v.push((i % 16 + k % 16) * 256, ((i >> 4) + (k >> 4)) * 256);
