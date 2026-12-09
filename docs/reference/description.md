@@ -317,8 +317,10 @@ createMap('map', {
   its name. The rest of the name is the CSS family. So `Open Sans Semibold Italic` is the family `Open Sans` at
   weight 600 in italic.
 - An entry in `fonts` overrides the entry with the same name in the `font-faces` of the style.
-- The web fonts of a map draw only the labels of that map. Another map of the page does not use them, and the map
-  takes them out of `document.fonts` when it is removed.
+- The web fonts of a map (`fonts` and `font-faces`) draw only the labels of that map, on both renderers. On the main
+  renderer, the map adds them to `document.fonts` under a name of its own and takes them out when it is removed. A
+  font that the page declares itself, with `@font-face` or `document.fonts.add`, still draws the labels of every map
+  of the page on the main renderer that names its family.
 - A relative URL is resolved against the URL of the page.
 - The map reports a font file that does not load to `onError`. The labels then use the next name in their
   `text-font`, and then `fontFamily`.
