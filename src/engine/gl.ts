@@ -807,7 +807,7 @@ export class GLRenderer {
     proj: Proj = MERCATOR;
     /** Empty until the first program is used: see `ready`. */
     private programs: Partial<Record<ProgramName, Program>> = {};
-    /** The globe variants of the programs, linked when the globe first shows (see `render`) or at their first use. A Mercator map never links them. */
+    /** The globe variants of the programs, linked once the code of the globe has loaded (see `linkGlobe`) or at their first use. A map whose style never has the globe never links them. */
     private globePrograms: Partial<Record<ProgramName, Program>> = {};
     /** Whether the browser links programs in the background (KHR_parallel_shader_compile). */
     private parallel: boolean;
@@ -819,7 +819,7 @@ export class GLRenderer {
     /** While the picture of a ground tile is drawn: its `around` (see TerrainTile), and its tile. */
     private around?: TerrainTile['around'];
     private groundTile?: TileID;
-    /** The part of the globe (globe.ts), once a frame has shown the globe: the renderer takes the code of its shaders from it. */
+    /** The part of the globe (globe.ts), once `linkGlobe` has run: the renderer takes the code of its shaders from it. */
     private globeCode?: typeof import('../geo/globe.ts');
     /** The debug drawing of the compat entry, once a map has turned it on (debug-draw.ts, which loads on demand). */
     debug?: import('./debug-draw.ts').Debug;
@@ -953,6 +953,31 @@ export class GLRenderer {
         // (0x91B1 is COMPLETION_STATUS_KHR, which does not wait for the compile.)
         this.linkedAll ||= !this.parallel || Object.values(this.programs).every(p => !p.shaders || this.gl.getProgramParameter(p.prog, 0x91B1));
         for (const n in SHADERS) if ((this.linkedAll || !(n in BUILTIN)) && n !== 'lineStep' && n !== 'linePattern') this.start(n as ProgramName);
+        // (A map whose style has the globe and that shows Mercator at this zoom: the variants are linked when it zooms out.)
+        if (this.linkedAll && s.tr.globe) this.linkGlobe(s.tr.globe);
+    }
+
+    /**
+     * Starts the link of the globe variants of the programs that the map has drawn with, with the code of the globe
+     * `code`. The engine calls it while a switch to the globe waits (see `holdGlobe` in globe.ts), and waits for
+     * `globeLinked`: in Safari on an iPhone 12 mini the first frame of the globe waited about 300 ms for these links
+     * when they started in that frame (#3861).
+     */
+    linkGlobe(code: typeof import('../geo/globe.ts')) {
+        if (this.globeCode !== code) {
+            // (Another projection has other code in the programs of the globe: they are linked again.)
+            for (const p of Object.values(this.globePrograms)) this.gl.deleteProgram(p.prog);
+            this.globePrograms = {};
+            SHADERS.halo = (this.globeCode = code).HALO;
+        }
+        for (const n in this.programs) if (GLOBE_PROGRAMS.has(n) && !this.programs[n as ProgramName]!.shaders) this.globePrograms[n as ProgramName] ??= this.link(SHADERS[n as ProgramName]![0], SHADERS[n as ProgramName]![1], code.GLOBE_GLSL);
+    }
+
+    /** Whether the globe variants that `linkGlobe` started and the program `halo` have linked, without a wait (see `linked`). */
+    globeLinked(): boolean {
+        const gl = this.gl;
+        // (0x91B1 is COMPLETION_STATUS_KHR.)
+        return !this.parallel || gl.isContextLost() || [...Object.values(this.globePrograms), this.start('halo')].every(p => !p.shaders || gl.getProgramParameter(p.prog, 0x91B1));
     }
 
     /**
@@ -2089,14 +2114,7 @@ export class GLRenderer {
         // (The engine draws once more when its 200 ms of settling end, and that frame is at rest: the window ends with `s.moving`.)
         this.turning = !!s.moving && now - this.turnedAt < 200;
         // (Before the first program is linked, so that `halo` links with the others; see `ready`.)
-        if (s.globe && this.globeCode !== tr.globe) {
-            // (Another projection has other code in the programs of the globe: they are linked again at their next use.)
-            for (const p of Object.values(this.globePrograms)) gl.deleteProgram(p.prog);
-            this.globePrograms = {};
-            SHADERS.halo = (this.globeCode = tr.globe!).HALO;
-            // The globe variants of the programs that the map has drawn with start to link at once, together (#3861).
-            for (const n in this.programs) if (GLOBE_PROGRAMS.has(n) && !this.programs[n as ProgramName]!.shaders) this.globePrograms[n as ProgramName] = this.link(SHADERS[n as ProgramName]![0], SHADERS[n as ProgramName]![1], this.globeCode.GLOBE_GLSL);
-        }
+        if (s.globe) this.linkGlobe(tr.globe!);
         // The shaders compile from the first frame on, after that frame has requested its tiles (#390): in some browsers
         // (Safari) `compileShader` itself takes time on this thread.
         this.linkNew(s);
