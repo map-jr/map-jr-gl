@@ -221,6 +221,8 @@ export class Map {
     protected listeners: Record<string, Listener[]> = {};
     private send: (c: Command, transfer?: Transferable[]) => void = () => {};
     private queue: [Command, Transferable[]?][] = [];
+    /** The commands of one pointer event of a pinch, which go to the engine in one message (see `many`, #3942). */
+    private batched?: Command[];
     private workers: Worker[] = [];
     protected resolved!: ResolvedStyle;
     protected rawStyle: any;
@@ -867,7 +869,7 @@ export class Map {
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
         if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads') { this.flushRelease(); if (c.type !== 'stop') this.awaitingRest = false; this.tilesLoaded = false; (c as {seq?: number}).seq = ++this.seq; }
         if (c.type === 'query' || c.type === 'queryRendered') this.tilePool?.wake(); // (#824)
-        if (this.ready) this.deliver(c, transfer); else this.queue.push([c, transfer]);
+        if (!this.ready) this.queue.push([c, transfer]); else if (this.batched) this.batched.push(c); else this.deliver(c, transfer);
     }
     /** Sends a command. A value that structured clone refuses (a Vue reactive proxy, #242) is sent as a JSON copy. */
     private deliver(c: Command, transfer?: Transferable[]) {
@@ -2793,6 +2795,10 @@ export class Map {
                     // pan has begun, every move of the center pans: the fingers of one touch move arrive one at a time, and the
                     // move of the second finger brings the center back (#2810).
                     this.touchZoomRotate.active = true; this.dragPan.active = this.dragPan.isEnabled();
+                    // (The pan, the zoom and the turn of one pointer event go to the engine in one message: with the worker renderer a
+                    // frame of the engine could come between two messages, and its report would fire the `move` of the pan before the
+                    // `zoomstart` of the zoom, where MapLibre GL JS fires the start of each axis before the first `move`; #3942.)
+                    this.batched = [];
                     g.sum.x += f.mid.x - g.mid.x; g.sum.y += f.mid.y - g.mid.y;
                     // (MapLibre GL JS applies a touch move once, around the center of both fingers where they are now. Here the
                     // fingers of one touch move arrive one at a time, and the zoom and the turn of the first go around a center
@@ -2822,6 +2828,8 @@ export class Map {
                     // (A' = k·A and B' = mid + k·(B + pan − mid), with k the zoom and the turn of this event as a complex factor.)
                     const s = 2 ** (pinchZ - zoomed), kr = s * Math.cos(turn), ki = s * Math.sin(turn), bx = t[2] + dx - f.mid.x, by = t[3] + dy - f.mid.y;
                     [t[0], t[1], t[2], t[3]] = [kr * t[0] - ki * t[1], ki * t[0] + kr * t[1], f.mid.x + kr * bx - ki * by, f.mid.y + ki * bx + kr * by];
+                    const steps = this.batched; this.batched = undefined;
+                    if (steps.length) this.deliver(steps.length > 1 ? {type: 'many', list: steps} : steps[0]);
                 }
                 // Until the gesture is decided, keep measuring from where it began so no movement is lost.
                 if (g.mode !== 'undecided') { g.dist = f.dist; g.angle = f.angle; g.mid = f.mid; }
