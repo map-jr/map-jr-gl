@@ -327,7 +327,9 @@ pnpm check                            # checks that output in Chromium (once: pn
 
 `pnpm check` opens a docs page, uses the navigation, the search and the color mode, loads the pages at the width
 of a phone (390 px), and waits until the map of the home page is idle. `--no-map` leaves the map out, as the
-workflow does, because the map needs the style and the tiles of other hosts. `--screenshots=<path>` also saves
+workflow does, because the map needs the style and the tiles of other hosts. `--only=/play,/ssr` runs only the groups
+of checks that open one of these pages (a full run takes longer than the limit of one command of an agent worker); a path
+that no group opens stops the run with the list of the paths there are. `--screenshots=<path>` also saves
 pictures of the home page and of one docs page. It also edits and runs the code of a recipe and of `/play`, in the
 browsers that `--browsers=chromium,firefox,webkit` names (Chromium by default; the workflow uses Chromium). Run it
 with all three after a change of the map frames or of the editor.

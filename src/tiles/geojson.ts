@@ -222,7 +222,8 @@ export function prepareGeoJSON(data: any, promoteId?: string, generateId?: boole
     const features = !data ? [] : data.type === 'FeatureCollection' ? data.features : data.type === 'Feature' ? [data] : [{type: 'Feature', geometry: data, properties: {}}];
     const ring = (pts: number[][]) => {
         const r = new Float64Array(pts.length * 2);
-        pts.forEach((p, i) => { const lat = Math.max(-P.maxLat, Math.min(P.maxLat, p[1])); r[i * 2] = P.x(p[0], lat); r[i * 2 + 1] = P.y(p[0], lat); });
+        // (In Web Mercator, as in MapLibre GL JS, the latitude goes through its sine and y stops at the edge of the world: 100° is 80°.)
+        pts.forEach((p, i) => { const lat = P.wraps ? p[1] : Math.max(-P.maxLat, Math.min(P.maxLat, p[1])), y = P.y(p[0], lat); r[i * 2] = P.x(p[0], lat); r[i * 2 + 1] = P.wraps ? Math.max(0, Math.min(1, y)) : y; });
         return r;
     };
     const add = (f: any, type: 1 | 2 | 3, rings: Float64Array[]) => {

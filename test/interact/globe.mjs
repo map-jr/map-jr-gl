@@ -135,6 +135,22 @@ export default async function globe({page, mode, workerCan}) {
             return {front, back, said: said.filter(w => w.includes('globe'))};
         }, mode);
         check(`[${mode}] the globe: a fill-extrusion layer draws at zoom 4 without a warning, and not on the far side (#1429)`, towers.front > 2000 && towers.back === 0 && towers.said.length === 0, JSON.stringify(towers));
+        // A building whose ground is behind the horizon shows the part of it that stands above the horizon, as in MapLibre
+        // GL JS (#3553): the map of the render test projection/globe/custom/tent-3d-globe-occlusion, without the tent.
+        const raised = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:512px;height:256px;z-index:60'}));
+            const style = {version: 8, projection: {type: 'globe'}, sources: {p: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-10, 0], [-10, 10], [10, 10], [10, 0], [-10, 0]]]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#00ff00'}}, {id: 'x', type: 'fill-extrusion', source: 'p', paint: {'fill-extrusion-color': '#ff0000', 'fill-extrusion-height': 200000}}]};
+            const map = new mod.Map({container: el, style, center: [25, -25], zoom: 3, pitch: 60, bearing: -35, renderer, attributionControl: false});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+            const bmp = await createImageBitmap(await map.toBlob()), c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d');
+            c.drawImage(bmp, 0, 0);
+            const d = c.getImageData(0, 0, bmp.width, bmp.height).data, scale = bmp.width / 512;
+            let red = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 60 && d[i + 1] < 60) red++;
+            map.remove(); el.remove();
+            return {red: Math.round(red / scale / scale)};
+        }, mode);
+        check(`[${mode}] the globe: a fill-extrusion whose ground is behind the horizon draws its part above the horizon (#3553)`, raised.red > 300, JSON.stringify(raised));
         // A fill-extrusion-opacity with a value for each feature makes that building translucent, as in MapLibre GL JS,
         // and does not darken it (#2760): over white, a red building of opacity 0.2 is light red, and of 1 is red.
         const ddOpacity = await page.evaluate(async renderer => {
