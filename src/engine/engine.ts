@@ -1853,8 +1853,8 @@ export class Engine {
         t.reload = false;
         const missing = t.missing;
         const src = this.style.sources[source];
-        // A reload of a built tile sends its `ETag`: when the answer has the same, the tile worker builds nothing (#2238).
-        const etag = fresh && t.gl && !t.from && !wasStale && !t.stateStale ? t.etag : undefined;
+        // A reload of a built tile sends its `ETag`: when the answer has the same, the tile worker builds nothing (#2238). A tile that was built for another zoom than the map has now (`band`, see `buildZoom`) is built again.
+        const etag = fresh && t.gl && !t.from && !wasStale && !t.stateStale && t.band === this.buildZoom(source, id) ? t.etag : undefined;
         // A reload that answers 404 makes the tile one that the server does not have, as a first load does: a tile of a lower
         // zoom stands in (MapLibre GL JS marks it `errored`, #2124).
         (src.type === 'raster-dem'

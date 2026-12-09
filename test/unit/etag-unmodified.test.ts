@@ -54,3 +54,26 @@ test('etag: the engine keeps the built tile of an unchanged reload, and builds a
     assert.equal(t.etag, '"b"');
     assert.deepEqual([created, destroyed], [2, 1]);
 });
+
+test('etag: a tile that was built for another zoom than the map has now is built again, not kept', async () => {
+    const asked: (string | undefined)[] = [];
+    const backend = {load: async (r: TileRequest) => (asked.push(r.etag), {layers: {}, labels: {}, etag: '"a"', unchanged: asked.length > 1 && !!r.etag || undefined}), cancel() {}};
+    const e = Object.assign(Object.create(Engine.prototype), {
+        renderer: {createTile: () => ({labels: {}, batches: {}, real: true}), destroyTile() {}}, backends: [backend], tiles: new Map(), uploads: [], most: new WeakMap(), nextBackend: 0, nextReq: 0, tilesVersion: 0, freshTiles: new Map(),
+        frameNo: 1, frameTime: 0, zoomMovedAt: -1e9, sourceSigs: new Map(), stateLog: new Map(), zoomBuilt: new Set(), tap: false, tellLoads: true, tr: {zoom: 15.2, proj: {}},
+        style: {sources: {s: {type: 'vector', tiles: ['https://tiles.test/{z}/{x}/{y}.pbf'], maxzoom: 14}}},
+        outdated: () => false, repaint() {}, invalidate() {}, emit() {}, ground() {}, sized: (_: unknown, g: unknown) => g,
+    });
+    const tick = () => new Promise(r => setTimeout(r, 0)), key = 's|14/1/0', id = {z: 14, x: 1, y: 0, w: 0, key};
+    e.request('s', id, key);
+    for (let i = 0; i < 4; i++) { await tick(); e.flushUploads(); }
+    const t = e.tiles.get(key);
+    assert.equal(t.band, 15);
+    e.rebuild('s', id, key, t, true);
+    await tick();
+    assert.equal(asked[1], '"a"', 'the zoom did not change: the ETag is sent');
+    e.tr.zoom = 16.5;
+    e.rebuild('s', id, key, t, true);
+    await tick();
+    assert.equal(asked[2], undefined, 'the tile was built for zoom 15 and the map is at 16: no ETag, so the tile is built again');
+});
