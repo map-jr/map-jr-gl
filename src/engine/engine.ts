@@ -2555,8 +2555,10 @@ export class Engine {
         // The page always gets a `frame` event for the first frame that an engine has drawn to its end: a new engine that
         // sends none cannot draw (see `watch` in map.ts). The event comes after the drawing, because the drawing can fail,
         // and not while the context is lost, because a context can be lost with no event.
+        // A frame of the hold of 3D terrain (`hold`) draws nothing and keeps the old picture: as in MapLibre GL JS, `render`
+        // comes only for a frame that was drawn (#3946). The map is busy during the hold, so it is not idle either.
         if (!this.renderer.gl.isContextLost()) {
-            if (this.reportFrames || !this.drew) { this.drew = true; this.emit({type: 'frame'}); }
+            if (!hold && (this.reportFrames || !this.drew)) { this.drew = true; this.emit({type: 'frame'}); }
             // (The answer to `ping`: this worker still takes messages and still draws.)
             this.pong();
             // (The bitmap is copied when `convertToBlob` is called, before the drawing buffer goes to the page and is cleared.
