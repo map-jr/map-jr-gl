@@ -1,8 +1,10 @@
 // Checks the output of `pnpm generate` in Chromium, the table of contents on a phone also in WebKit, and the editor in
 // the browsers of --browsers, behind the plain static server of scripts/serve.mjs.
 //
-// Usage: node scripts/check.mjs [--no-map] [--screenshots=<path and start of the file names>] [--browsers=<list>]
+// Usage: node scripts/check.mjs [--no-map] [--only=<paths>] [--screenshots=<path and start of the file names>] [--browsers=<list>]
 //   --no-map       does not wait for the map of the home page. The map needs the style and the tiles of other hosts.
+//   --only         runs only the groups of checks that open one of these pages, for example --only=/play,/ssr
+//                  (paths separated by commas). A path that no group opens is an error that lists the paths there are.
 //   --screenshots  also saves pictures of the home page and of one docs page (light and dark), of the install block
 //                  and of the code of /reference/server, each 1440 and 390 wide.
 //   --browsers     the browsers of Playwright for the checks of the editor and of /play, separated by commas
@@ -16,16 +18,36 @@ const {chromium, devices, webkit} = playwright;
 const withMap = !process.argv.includes('--no-map');
 const screenshots = process.argv.find(argument => argument.startsWith('--screenshots='))?.slice('--screenshots='.length);
 const editorBrowsers = process.argv.find(argument => argument.startsWith('--browsers='))?.slice('--browsers='.length).split(',') ?? ['chromium'];
+const only = process.argv.find(argument => argument.startsWith('--only='))?.slice('--only='.length).split(',').filter(Boolean);
 const docsPage = '/reference/vue';
 // A page with several groups of code variants and without Nuxt.
 const variantsPage = '/guide/markers-and-popups';
 // A page with a group of package managers first and then groups of code variants.
 const installPage = '/guide/getting-started';
 
+// The pages that each group of checks opens, by the number at the start of the name of the group (--only).
+const groupPages = {
+    1: [docsPage], 2: ['/guide/getting-started'], 3: ['/recipes', '/reference', '/guide', '/migrate', '/styles', '/play'], 4: ['/no-such-page'],
+    5: [docsPage, '/', '/guide/getting-started'], 6: [variantsPage], 7: [installPage], 8: ['/play'], 9: ['/reference/description'],
+    10: ['/reference/map'], 11: ['/reference/server'], 12: [installPage, '/reference/server'], 13: ['/reference/map', '/reference/description'],
+    14: ['/guide/view-and-camera'], 15: ['/guide/globe', '/guide/view-and-camera', '/play'], 16: ['/reference/map'], 17: ['/play'],
+    18: ['/recipes/query'], 19: ['/', '/llms.txt'], 20: ['/'], 21: ['/'], 22: ['/'], 23: ['/'], 24: ['/'], 25: ['/'], 26: ['/'],
+    27: ['/styles'], 28: ['/ssr'], 29: [],
+};
+const knownPages = [...new Set(Object.values(groupPages).flat())].sort();
+if (only) {
+    const unknown = only.filter(path => !knownPages.includes(path));
+    if (!only.length || unknown.length) {
+        console.error(`[map-jr-gl] check.mjs: --only has ${unknown.length ? 'no group of checks for ' + unknown.join(', ') : 'no path'}. The paths with checks are: ${knownPages.join(' ')}.`);
+        process.exit(2);
+    }
+}
+
 const server = await serve(0);
 const base = `http://localhost:${server.address().port}`;
 const browser = await chromium.launch({...chromiumOptions(chromium), args: ['--enable-unsafe-swiftshader']});
 let failures = 0;
+let groupsRun = 0;
 // Waits until a predicate of the page holds, or for at most `timeout` ms; the check after it reads the value again and
 // reports what it finds. A reload waits for `load` and then for this, not for network idle (#1608).
 async function until(predicate, timeout = 10000) {
@@ -42,6 +64,8 @@ function check(name, ok, detail = '') {
 // Runs one group of checks. An error that the group throws (a timeout, a failed navigation) prints one FAIL line with the
 // name of the group and counts as a failure, and the groups after it still run (#1407). Each group opens its own pages.
 async function runGroup(name, run) {
+    if (only && !groupPages[parseInt(name, 10)].some(path => only.includes(path))) return;
+    groupsRun++;
     try {
         await run();
     } catch (error) {
@@ -1875,5 +1899,6 @@ try {
     await browser.close();
     server.close();
 }
+console.log(`${groupsRun} groups of checks ran`);
 console.log(failures ? `${failures} failed` : 'all passed');
 process.exit(failures ? 1 : 0);
