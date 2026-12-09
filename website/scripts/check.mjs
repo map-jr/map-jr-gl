@@ -274,8 +274,10 @@ try {
                 await page.waitForFunction(() => !!document.querySelector('#__nuxt')?.__vue_app__ && document.querySelector('h1'), null, {timeout: 30000});
                 // The frame of a live example takes the height that its code reports, after hydration and apart from the
                 // fonts (520 px, then 508 px on /guide/getting-started). The page has to be still before the first
-                // measure: the same height of the document for 1 s.
+                // measure: each frame that has started has its height (`data-frame-sized` of MapFrame.vue), and the
+                // height of the document stays the same for 1 s.
                 await page.waitForFunction(() => {
+                    if ([...document.querySelectorAll('.map-frame')].some(frame => frame.querySelector('iframe') && !frame.hasAttribute('data-frame-sized'))) return false;
                     const height = document.documentElement.scrollHeight;
                     if (window.__still?.height !== height) window.__still = {height, since: performance.now()};
                     return performance.now() - window.__still.since >= 1000;
