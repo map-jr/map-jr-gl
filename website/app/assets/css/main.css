@@ -14,37 +14,34 @@
 @source "../../../../docs/**/*.md";
 
 /*
- * The fallback faces (#3864). Until a web font arrives, the text uses a local font scaled to the same width, so the
- * lines break where they break in the web font and nothing moves when it arrives.
+ * The fallback faces of the web fonts (#3864). The page hides the text in Besley and in IBM Plex Mono until the file
+ * arrives (`font-display: block`, website/nuxt.config.ts), and lays it out meanwhile in these faces. They are local
+ * fonts scaled to the width of the web font, so the lines break in the same places before and after the file arrives.
+ * After 3 s without the file, the text shows in these faces.
  * - `size-adjust` is the width of the text of five pages (/, /guide/getting-started, /guide/markers-and-popups,
- *   /reference/map, /recipes) in the web font over its width in the local face, for each kind of text (the headings,
- *   the paragraphs, the links and buttons of weight 500 and 600, the code), measured in WebKit on macOS on 2026-12-08.
- *   The italic faces have the width of three sample sentences. WebKit and Chromium gave the same widths to 0.01%.
- * - `ascent-override` and `descent-override` are the metrics of the web font (Besley 125% and 42.5%, IBM Plex 102.5%
- *   and 27.5%) divided by `size-adjust`, so a line is as tall as in the web font.
- * - Each face names one local face of the same weight and style, by its full name and its PostScript name, because
- *   WebKit and Chromium pick different faces for a family name.
- * - Georgia and Times New Roman are on macOS, iOS and Windows, Helvetica Neue on macOS and iOS, and Arial on macOS and
- *   Windows. On Linux, the Liberation fonts have the widths of Arial, Times New Roman and Courier New. Roboto (Android)
- *   shares the faces of Arial, because the metrics of capsize give both the same average width (0.445 em); it was not
- *   measured.
+ *   /reference/map, /recipes) in the web font over its width in the local face (the headings for Besley, the code for
+ *   IBM Plex Mono), measured in WebKit on macOS on 2026-12-08. WebKit and Chromium gave the same widths to 0.01%.
+ *   Georgia Bold has 102.2% instead of the measured 101.8%: at 101.8% the heading "From MapLibre GL JS with a change
+ *   of the imports" of the home page took one more line in Besley at 390 px, and at 102.2% no heading of /, the guide
+ *   pages, /reference/map, /recipes, /styles and /migrate changes its lines at 390 or 1440 px (2026-12-09).
+ * - `ascent-override` and `descent-override` are the metrics of the web font (Besley 125% and 42.5%, IBM Plex Mono
+ *   102.5% and 27.5%) divided by `size-adjust`, so a line is as tall as in the web font where a browser reads them.
+ * - Each face names one local face of the same weight, by its full name and its PostScript name, because WebKit and
+ *   Chromium pick different faces for a family name.
+ * - Georgia, Times New Roman, Menlo and Courier New are on macOS and iOS, and all but Menlo on Windows. On Linux, the
+ *   Liberation fonts have the widths of Times New Roman and Courier New.
  */
-@font-face { font-family: 'Besley Fallback'; font-weight: 600; src: local('Georgia Bold'), local('Georgia-Bold'); size-adjust: 101.81%; ascent-override: 122.78%; descent-override: 41.74%; line-gap-override: 0%; }
+@font-face { font-family: 'Besley Fallback'; font-weight: 600; src: local('Georgia Bold'), local('Georgia-Bold'); size-adjust: 102.2%; ascent-override: 122.31%; descent-override: 41.59%; line-gap-override: 0%; }
 @font-face { font-family: 'Besley Fallback Times'; font-weight: 600; src: local('Times New Roman Bold'), local('TimesNewRomanPS-BoldMT'), local('Liberation Serif Bold'), local('LiberationSerif-Bold'); size-adjust: 121.27%; ascent-override: 103.08%; descent-override: 35.05%; line-gap-override: 0%; }
-@font-face { font-family: 'IBM Plex Sans Fallback'; font-weight: 400; src: local('Helvetica Neue'), local('HelveticaNeue'); size-adjust: 99.56%; ascent-override: 102.95%; descent-override: 27.62%; line-gap-override: 0%; }
-@font-face { font-family: 'IBM Plex Sans Fallback'; font-weight: 500; src: local('Helvetica Neue Medium'), local('HelveticaNeue-Medium'); size-adjust: 97.4%; ascent-override: 105.24%; descent-override: 28.23%; line-gap-override: 0%; }
-@font-face { font-family: 'IBM Plex Sans Fallback'; font-weight: 600; src: local('Helvetica Neue Bold'), local('HelveticaNeue-Bold'); size-adjust: 98.93%; ascent-override: 103.61%; descent-override: 27.8%; line-gap-override: 0%; }
-@font-face { font-family: 'IBM Plex Sans Fallback'; font-weight: 400; font-style: italic; src: local('Helvetica Neue Italic'), local('HelveticaNeue-Italic'); size-adjust: 90.9%; ascent-override: 112.76%; descent-override: 30.25%; line-gap-override: 0%; }
-@font-face { font-family: 'IBM Plex Sans Fallback Arial'; font-weight: 400; src: local('Arial'), local('ArialMT'), local('Liberation Sans'), local('LiberationSans'), local('Roboto'), local('Roboto-Regular'); size-adjust: 100.39%; ascent-override: 102.1%; descent-override: 27.39%; line-gap-override: 0%; }
-@font-face { font-family: 'IBM Plex Sans Fallback Arial'; font-weight: 500; src: local('Arial'), local('ArialMT'), local('Liberation Sans'), local('LiberationSans'), local('Roboto'), local('Roboto-Regular'); size-adjust: 100.09%; ascent-override: 102.41%; descent-override: 27.48%; line-gap-override: 0%; }
-@font-face { font-family: 'IBM Plex Sans Fallback Arial'; font-weight: 600; src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'), local('LiberationSans-Bold'); size-adjust: 98.79%; ascent-override: 103.76%; descent-override: 27.84%; line-gap-override: 0%; }
-@font-face { font-family: 'IBM Plex Sans Fallback Arial'; font-weight: 400; font-style: italic; src: local('Arial Italic'), local('Arial-ItalicMT'), local('Liberation Sans Italic'), local('LiberationSans-Italic'); size-adjust: 91.43%; ascent-override: 112.11%; descent-override: 30.08%; line-gap-override: 0%; }
 @font-face { font-family: 'IBM Plex Mono Fallback'; font-weight: 400 500; src: local('Menlo'), local('Menlo-Regular'), local('Courier New'), local('CourierNewPSMT'), local('Liberation Mono'), local('LiberationMono'); size-adjust: 99.8%; ascent-override: 102.71%; descent-override: 27.56%; line-gap-override: 0%; }
 
 @theme static {
-  /* @nuxt/fonts loads the family that each name starts with and serves it from the site. The fallback faces are above. */
+  /*
+   * @nuxt/fonts loads Besley and IBM Plex Mono and serves them from the site. Their fallback faces are above. The body
+   * text uses the fonts of the system, which need no download and do not change when the page has loaded.
+   */
   --font-display: 'Besley', 'Besley Fallback', 'Besley Fallback Times', 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
-  --font-sans: 'IBM Plex Sans', 'IBM Plex Sans Fallback', 'IBM Plex Sans Fallback Arial', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: 'IBM Plex Mono', 'IBM Plex Mono Fallback', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
   /* Paper and ink. 50 is the paper (#f6f5f2), 900 its ink (#1d1d1f) and 950 its night (#17181a). */

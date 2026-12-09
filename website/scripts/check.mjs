@@ -247,23 +247,23 @@ try {
         }
     });
 
-    // The web fonts move nothing in the first view when they arrive (#3864): the fallback faces of app/assets/css/main.css
-    // have the widths and the line heights of the web fonts. The font files are held back until the page has hydrated
-    // and drawn with the fallback faces. Chromium reports the layout shifts (CLS); WebKit has no such report, so the check
-    // compares the boxes of the text of the first view before and after. The home page is checked in Chromium only,
-    // because its map and its demos move boxes of their own.
+    // The web fonts move nothing in the first view when they arrive (#3864). The body text uses the fonts of the system,
+    // and the text in Besley and IBM Plex Mono is laid out in the fallback faces of app/assets/css/main.css, which have
+    // the widths of the web fonts, until the file arrives. The font files are held back until the page has hydrated and
+    // 1 s or 3.5 s have passed since the first of them was requested: after 3.5 s the block period of
+    // `font-display: block` (3 s) is over and the fallback faces show. The check compares the boxes of the text of the
+    // first view and the height of the document before and after; Chromium also reports the layout shift (CLS).
     await runGroup('5 The web fonts', async () => {
         for (const type of [chromium, webkit]) {
             const engine = type === chromium ? browser : await launchOther(type, 'the web fonts in webkit');
             if (!engine) continue;
-            for (const [path, width, height] of [['/guide/getting-started', 1440, 900], ['/guide/getting-started', 390, 844], ['/', 1440, 900], ['/', 390, 844]]) {
-                if (path === '/' && type !== chromium) continue;
-                const name = `the web fonts on ${path} at ${width} px in ${type.name()}`;
+            for (const delay of [1000, 3500]) for (const [path, width, height] of [['/guide/getting-started', 1440, 900], ['/guide/getting-started', 390, 844], ['/', 1440, 900], ['/', 390, 844]]) {
+                const name = `the web fonts after ${delay / 1000} s on ${path} at ${width} px in ${type.name()}`;
                 const context = await engine.newContext({viewport: {width, height}});
                 const page = await context.newPage();
-                let release;
+                let release, requested = 0;
                 const held = new Promise(done => { release = done; });
-                await page.route(/\.woff2(\?|$)/, async route => { await held; await route.continue(); });
+                await page.route(/\.woff2(\?|$)/, async route => { requested ||= Date.now(); await held; await route.continue(); });
                 await page.addInitScript(() => {
                     window.__shift = 0;
                     if (PerformanceObserver.supportedEntryTypes?.includes('layout-shift')) {
@@ -272,21 +272,32 @@ try {
                 });
                 await page.goto(base + path, {waitUntil: 'domcontentloaded'});
                 await page.waitForFunction(() => !!document.querySelector('#__nuxt')?.__vue_app__ && document.querySelector('h1'), null, {timeout: 30000});
-                await page.waitForTimeout(500);
-                const boxes = () => [...document.querySelectorAll('h1, h2, h3, p, li, pre, td')].map(element => element.getBoundingClientRect())
-                    .filter(box => box.height && box.top < innerHeight && box.bottom > 0).map(box => [Math.round(box.top), Math.round(box.height)]);
-                const before = await page.evaluate(boxes);
+                await page.waitForTimeout(Math.max(300, requested + delay - Date.now()));
+                // The boxes of the text of the first view, and the height of the document.
+                const layout = () => ({
+                    boxes: [...document.querySelectorAll('h1, h2, h3, p, li, pre, td')].map(element => element.getBoundingClientRect())
+                        .filter(box => box.height && box.top < innerHeight && box.bottom > 0).map(box => [Math.round(box.top), Math.round(box.height)]),
+                    height: document.documentElement.scrollHeight,
+                    // The status of the faces, not `document.fonts.check()`: WebKit answers true for a face whose block
+                    // period is over, before its file has arrived.
+                    loaded: [...document.fonts].some(face => /^"?(Besley|IBM Plex Mono)"?$/.test(face.family) && face.status === 'loaded'),
+                });
+                const before = await page.evaluate(layout);
                 const shiftBefore = await page.evaluate(() => window.__shift);
                 release();
-                await page.waitForFunction(() => document.fonts.check('600 16px Besley') && document.fonts.check('16px "IBM Plex Sans"'), null, {timeout: 30000});
-                await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-                const after = await page.evaluate(boxes);
-                const moved = before.filter((box, i) => !after[i] || Math.abs(box[0] - after[i][0]) > 1 || Math.abs(box[1] - after[i][1]) > 1).length;
+                await page.waitForFunction(() => ['Besley', 'IBM Plex Mono'].every(name => [...document.fonts].some(face => face.family.replace(/"/g, '') === name && face.status === 'loaded')), null, {timeout: 30000});
+                await page.evaluate(() => document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))));
+                const after = await page.evaluate(layout);
+                const moved = before.boxes.filter((box, i) => !after.boxes[i] || Math.abs(box[0] - after.boxes[i][0]) > 1 || Math.abs(box[1] - after.boxes[i][1]) > 1).length;
+                check(`${name}: the page was drawn before the fonts arrived`, requested > 0 && !before.loaded && before.boxes.length > 0, `requested: ${requested > 0}, loaded: ${before.loaded}, boxes: ${before.boxes.length}`);
+                check(`${name}: no box of the text of the first view moves`, moved === 0, `${moved} of ${before.boxes.length}`);
+                check(`${name}: the height of the document stays`, Math.abs(before.height - after.height) <= 1, `${before.height} px, then ${after.height} px`);
+                // The body text uses the fonts of the system (#3875).
+                const webFamilies = await page.evaluate(() => [...new Set([...document.fonts].map(face => face.family.replace(/"/g, '')))].join(', '));
+                check(`${name}: the page has no face of IBM Plex Sans`, !webFamilies.includes('IBM Plex Sans'), webFamilies);
                 if (type === chromium) {
                     const shift = await page.evaluate(() => window.__shift) - shiftBefore;
                     check(`${name}: the layout shift is below 0.01`, shift < 0.01, shift.toFixed(4));
-                } else {
-                    check(`${name}: no box of the text of the first view moves`, before.length > 0 && moved === 0, `${moved} of ${before.length}`);
                 }
                 await context.close();
             }
