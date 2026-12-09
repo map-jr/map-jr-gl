@@ -4,12 +4,17 @@
   are SVG files of the server renderer of one view with road shields, which scripts/style-previews.mjs writes into
   public/home/. The images have `loading="lazy"`, so the browser fetches them when the section comes near the window
   (about 24 KB with gzip each).
+  Below the width sm (640 px) the section shows one picture and a segmented control over it that switches the picture
+  between light and dark (#3866). The picture of the other scheme has display: none there, so the browser does not
+  fetch it until it is chosen. The control takes the classes home-choices and home-choice of HomeDemo.vue.
 -->
 <script setup lang="ts">
 const styles = [
     {name: 'elevation-zero', label: 'Elevation Zero'},
 ];
 const schemes = ['light', 'dark'] as const;
+// The scheme of the one picture below the width sm. At sm and wider both pictures show and the control is hidden.
+const shown = ref<typeof schemes[number]>('light');
 // The shields: shields/networks.json of map-jr/map-jr-styles lists 780 networks of 76 countries and territories (2026-12-08).
 const points: {icon: string; title: string; to?: string; link?: string; text: string; more?: {to: string; link: string}}[] = [
     {icon: 'i-lucide-sun-moon', title: 'Light and dark in one style', to: '/guide/color-scheme', link: 'Color scheme',
@@ -25,9 +30,15 @@ const points: {icon: string; title: string; to?: string; link?: string; text: st
   <div class="grid grid-cols-1 gap-10 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:gap-14">
     <div>
       <div class="home-card p-3">
-        <div class="grid grid-cols-2 gap-2" data-home-style-previews>
+        <div class="relative grid grid-cols-1 gap-2 sm:grid-cols-2" data-home-style-previews>
+          <!-- The class home-choices sets display outside the layers of Tailwind, so sm:hidden goes on a wrapper. -->
+          <div class="absolute top-2 right-2 z-10 sm:hidden" data-home-style-toggle>
+            <div class="home-choices shadow-sm" role="group" aria-label="Color scheme of the picture">
+              <button v-for="scheme in schemes" :key="scheme" type="button" class="home-choice capitalize" :aria-pressed="shown === scheme" :data-choice="scheme" @click="shown = scheme">{{ scheme }}</button>
+            </div>
+          </div>
           <template v-for="style in styles" :key="style.name">
-            <figure v-for="scheme in schemes" :key="`${style.name}-${scheme}`" class="min-w-0">
+            <figure v-for="scheme in schemes" :key="`${style.name}-${scheme}`" class="min-w-0" :class="{'max-sm:hidden': shown !== scheme}" :data-scheme="scheme">
               <img :src="`/home/style-${style.name}-${scheme}.svg`" :alt="`The style ${style.label}, ${scheme}`" width="360" height="240" loading="lazy" decoding="async" class="block aspect-[3/2] w-full border border-accented bg-(--site-sheet) object-cover">
               <figcaption class="mt-1 truncate figure-text text-muted">{{ style.label }}, {{ scheme }}</figcaption>
             </figure>

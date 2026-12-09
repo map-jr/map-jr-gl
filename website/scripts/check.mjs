@@ -1244,7 +1244,36 @@ try {
                 return images.length === 2 && images.every(image => image.complete && image.naturalWidth > 0) && images.length;
             }, null, {timeout: 15000}).then(handle => handle.jsonValue(), () => 0);
             check('home page: the section of the styles shows 2 pictures of the style', previews === 2, String(previews));
+            check('home page: the section of the styles hides the toggle of the scheme at 1440 px', !await page.locator('[data-home-style-toggle]').isVisible());
             check('home page: no failed request and no error', problems.length === 0, problems.join(' | '));
+            await close();
+        }
+        {
+            // On a phone the section of the styles shows one picture and a toggle over it that switches it to dark (#3866).
+            // The dark picture is fetched only when it is chosen.
+            const {page, close} = await open('/', {width: 375, height: 812});
+            const previews = page.locator('[data-home-style-previews]');
+            await previews.scrollIntoViewIfNeeded();
+            const shown = () => previews.locator('img').evaluateAll(images => images.filter(image => image.getClientRects().length > 0 && image.complete && image.naturalWidth > 0).map(image => image.getAttribute('src').replace(/^.*\//, '')));
+            const pressed = async scheme => await previews.locator(`[data-home-style-toggle] [data-choice="${scheme}"]`).getAttribute('aria-pressed') === 'true';
+            await until(async () => (await shown()).length === 1);
+            const light = await shown();
+            check('home page at 375 px: the section of the styles shows one picture, the light one', light.length === 1 && light[0].endsWith('-light.svg'), light.join(', '));
+            const toggle = previews.locator('[data-home-style-toggle]');
+            const toggleBox = await toggle.boundingBox();
+            const imageBox = await previews.locator('figure[data-scheme="light"] img').boundingBox();
+            check('home page at 375 px: the toggle of the scheme is over the picture', !!toggleBox && !!imageBox && toggleBox.x >= imageBox.x && toggleBox.y >= imageBox.y && toggleBox.x + toggleBox.width <= imageBox.x + imageBox.width && toggleBox.y + toggleBox.height <= imageBox.y + imageBox.height, JSON.stringify({toggleBox, imageBox}));
+            check('home page at 375 px: the toggle has a name and "light" is pressed', await toggle.getByRole('group', {name: 'Color scheme of the picture'}).count() === 1 && await pressed('light') && !await pressed('dark'));
+            const fetched = await page.evaluate(() => performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname).filter(path => path.startsWith('/home/style-')));
+            check('home page at 375 px: the dark picture is not fetched before it is chosen', !fetched.some(path => path.endsWith('-dark.svg')), fetched.join(', '));
+            await toggle.getByRole('button', {name: 'dark'}).click();
+            await until(async () => (await shown()).some(name => name.endsWith('-dark.svg')));
+            const dark = await shown();
+            check('home page at 375 px: "dark" shows the dark picture in place of the light one', dark.length === 1 && dark[0].endsWith('-dark.svg') && await pressed('dark') && !await pressed('light'), dark.join(', '));
+            await toggle.getByRole('button', {name: 'light'}).click();
+            await until(async () => (await shown())[0]?.endsWith('-light.svg'));
+            const back = await shown();
+            check('home page at 375 px: "light" switches back', back.length === 1 && back[0].endsWith('-light.svg') && await pressed('light'), back.join(', '));
             await close();
         }
     });
