@@ -20,6 +20,7 @@ vec4 toClip(vec2 t) { return u_matrix * vec4(t, 0.0, 1.0); }
 #define toClip3D(t, h) (u_matrix * vec4(t, h, 1.0))
 #define toClipTurn(t, o, h) (u_matrix * vec4((t) + (o), h, 1.0))
 #define horizonSide(t) 1.0
+#define horizonSide3(t, h) 1.0
 #define lineScale(t, e) 1.0
 #define unpole(t) (t)
 #define shown(c) true
@@ -427,7 +428,7 @@ void main() {
     // Buildings: roofs and walls with a height in meters and a baked light level.
     extrusion: [`${VS_COMMON} ${TERRAIN_GLSL}
 layout(location=0) in vec4 a_v; layout(location=1) in vec4 a_color; layout(location=2) in float a_ed; layout(location=3) in vec2 a_centroid; layout(location=4) in vec4 a_roof; layout(location=7) in vec4 a_rs; layout(location=12) in vec4 a_color1; uniform vec2 u_ct; out vec4 v_color; out vec2 v_p; out float v_side;
-uniform vec4 u_roof; uniform float u_rh; uniform mat3 u_pat; uniform float u_hf; uniform float u_pattern; uniform vec3 u_hb; uniform vec4 u_color; uniform vec3 u_lightPos; uniform vec3 u_lightColor; uniform float u_lightIntensity; uniform float u_gradient;
+uniform vec4 u_roof; uniform float u_rh; uniform mat3 u_pat; uniform float u_hf; uniform float u_pattern; uniform vec3 u_hb; uniform vec4 u_color; uniform vec3 u_lightPos; uniform vec3 u_lightGlobe; uniform vec3 u_lightColor; uniform float u_lightIntensity; uniform float u_gradient;
 void main() {
   // The light model of MapLibre. A face is brighter when it looks at the light; a dark color is made brighter by
   // more than a light color. Walls are darker near the ground (the vertical gradient).
@@ -452,13 +453,22 @@ void main() {
   float value = u_pattern > 0.5 ? 0.5 : dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
   vec3 rgb = c.rgb + 0.03 * (1.0 - u_pattern);
   float lit = clamp(dot(normal, u_lightPos), 0.0, 1.0);
+#ifdef GLOBE
+  // On the globe a face is lit along the sphere, as in MapLibre GL JS: its normal turns with the sphere at the vertex
+  // (east, south, up), and u_lightGlobe is the light turned with the sphere at the center of the map. The light mixes
+  // with that of Mercator by u_globeness, as the positions do. (MapLibre GL JS keeps the light of Mercator for
+  // fill-extrusion-pattern.)
+  vec3 sv = toSphere(a_v.xy), sr = normalize(vec3(sv.z, 0.0, -sv.x));
+  if (u_pattern < 0.5) lit = mix(lit, clamp(dot(sv * normal.z - sr * normal.x - cross(sr, sv) * normal.y, u_lightGlobe), 0.0, 1.0), u_globeness);
+#endif
   lit = mix(1.0 - u_lightIntensity, max(1.0 - value + u_lightIntensity, 1.0), lit);
   if (!roof) lit *= (1.0 - u_gradient) + u_gradient * clamp((t + base) * sqrt(height / 150.0), mix(0.7, 0.98, 1.0 - u_lightIntensity), 1.0);
   v_color = vec4(clamp(rgb * lit * u_lightColor, mix(vec3(0.0), vec3(0.3), 1.0 - u_lightColor), vec3(1.0)), c.a);
-  v_side = horizonSide(a_v.xy);
   // On 3D terrain the whole polygon stands on the ground at its centroid, and a base of 0 reaches 10 m lower, so that
-  // the walls go into a slope (as in MapLibre GL JS).
-  gl_Position = toClip3D(a_v.xy, z + ground(a_centroid / ${EXTENT}.0) - (u_exag != 0.0 && !roof && t < 0.5 && z <= 0.0 ? 10.0 : 0.0));
+  // the walls go into a slope (as in MapLibre GL JS). On the globe the sphere hides a point behind it (horizonSide3).
+  float h = z + ground(a_centroid / ${EXTENT}.0) - (u_exag != 0.0 && !roof && t < 0.5 && z <= 0.0 ? 10.0 : 0.0);
+  v_side = horizonSide3(a_v.xy, h);
+  gl_Position = toClip3D(a_v.xy, h);
 }`, `
 uniform float u_pattern; in vec4 v_color; in vec2 v_p; in float v_side; out vec4 o; ${PATTERN_GLSL}
 // (Buildings are not cut at the edge of the tile, as in MapLibre GL JS. The piece of a building in the buffer of a tile
@@ -598,7 +608,7 @@ void main() {
  * the atmosphere of the globe, which the renderer adds from the part of the globe (see `render`), or one of the
  * layer types that the part `layers` adds (see layers-more.ts).
  */
-type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'terrain' | 'halo' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
+type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'sphere' | 'terrain' | 'halo' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
 /**
  * The second order of a frame on the globe (see `groundFrame` in placement.ts) at the point (u, v) of a symbol: for
  * x on the screen with k = 0, for y with k = 1. Without it (Mercator, a frame of four numbers, no frame) it is 0.
@@ -614,6 +624,9 @@ export const SHADERS: Partial<Record<ProgramName, string[]>> & typeof BUILTIN = 
 SHADERS.lineStep = [SHADERS.line[0], '#define STEPS\n' + SHADERS.line[1]];
 // (A line layer with a line-pattern has its own program, so that a plain line does not pay for the pattern in software GL.)
 SHADERS.linePattern = [SHADERS.line[0], '#define PATTERN\n' + SHADERS.line[1]];
+// (The depth of the sphere of the globe for the '3d' custom layers, at the depth of the buildings: see `sphereDepth`.)
+SHADERS.sphere = [`${VS_COMMON}
+layout(location=0) in vec2 a_pos; void main() { gl_Position = toClip3D(a_pos, 0.0); }`, `out vec4 o; void main() { o = vec4(0.0); }`];
 
 /** `u` is empty until the program is first used: see `link`. */
 /**
@@ -680,7 +693,7 @@ const nthBatch = (it: RenderItem<GLTile>, id: string, key1: string, k: number): 
 
 interface Program { prog: WebGLProgram; u: Record<string, WebGLUniformLocation>; shaders?: WebGLShader[]; /** The globe variant: the frame whose globe it has. */ frame?: number }
 /** The programs that have a globe variant (see `GLOBE_GLSL`). */
-const GLOBE_PROGRAMS = new Set(['fill', 'pattern', 'edge', 'line', 'lineStep', 'linePattern', 'circle', 'heat', 'raster', 'hillshade', 'color-relief', 'icon', 'extrusion', 'terrain']);
+const GLOBE_PROGRAMS = new Set(['sphere', 'fill', 'pattern', 'edge', 'line', 'lineStep', 'linePattern', 'circle', 'heat', 'raster', 'hillshade', 'color-relief', 'icon', 'extrusion', 'terrain']);
 /** Floats for one corner of an icon: see `a_v` and `a_d` of the `icon` program. */
 const ICON_VERTEX = 7;
 interface IconBuffers {
@@ -952,7 +965,7 @@ export class GLRenderer {
         }
         // (0x91B1 is COMPLETION_STATUS_KHR, which does not wait for the compile.)
         this.linkedAll ||= !this.parallel || Object.values(this.programs).every(p => !p.shaders || this.gl.getProgramParameter(p.prog, 0x91B1));
-        for (const n in SHADERS) if ((this.linkedAll || !(n in BUILTIN)) && n !== 'lineStep' && n !== 'linePattern') this.start(n as ProgramName);
+        for (const n in SHADERS) if ((this.linkedAll || !(n in BUILTIN)) && !['lineStep', 'linePattern', 'sphere'].includes(n)) this.start(n as ProgramName);
         // (A map whose style has the globe and that shows Mercator at this zoom: the variants are linked when it zooms out.)
         if (this.linkedAll && s.tr.globe) this.linkGlobe(s.tr.globe);
     }
@@ -1423,7 +1436,7 @@ export class GLRenderer {
      * it). With `tile`, it draws into the picture of that ground tile, which is bound with the size `size`. `revision`
      * changes when the pictures of the ground tiles must be drawn again for the custom layers.
      */
-    custom?: ((id: string, s: Scene, tile?: TileID, size?: number) => void) & {revision?: () => string};
+    custom?: ((id: string, s: Scene, tile?: TileID, size?: number, sphere?: () => void) => void) & {revision?: () => string};
 
     /** Draws the layers other than symbol layers, or only `only`, or the layers `from` to `to` (not `to` itself). */
     private drawLayers(s: Scene, tr: Transform, bySource: Map<string, RenderItem<GLTile>[]>, target: [number, number], pass: 'all' | 'ground' | 'buildings', only?: CompiledLayer, from = 0, to = s.layers.length) {
@@ -1540,7 +1553,7 @@ export class GLRenderer {
             // (A custom layer draws on the screen, also with 3D terrain and on the globe. On the globe it gets the matrices
             // of the globe, #1431. With 3D terrain, a layer that has `renderToTerrainTile` draws into the pictures of the
             // ground tiles instead, as in MapLibre GL JS; custom-layers.ts decides, #1787.)
-            if (L.type === 'custom') { this.custom?.(L.id, s, pass === 'ground' ? this.groundTile : undefined, target[0]); this.current = null; continue; }
+            if (L.type === 'custom') { this.custom?.(L.id, s, pass === 'ground' ? this.groundTile : undefined, target[0], () => this.sphereDepth(tr)); this.current = null; continue; }
             // (The code of the layer types heatmap, hillshade and color-relief loads on demand: until it is there, they are not drawn.)
             // (With 3D terrain a heatmap is drawn on the screen with the buildings, and not into the ground pictures, as in
             // MapLibre GL JS: see drawHeatmap.)
@@ -1667,7 +1680,10 @@ export class GLRenderer {
                     // of the mipmap of whole tiles that are drawn at 0.71 of their size (debug/tile-raster). Hillshade and color-relief
                     // do the same (VS_DEM in layers-more.ts, #3580).
                     if (!ref) { ref = it; const flat = this.globe || !tr.pitch; gl.uniformMatrix3fv(u.u_screen, false, flat ? NO_SCREEN : screenToTile(m, target)); gl.uniform1f(u.u_pad, flat || it.corners ? 0 : 1 / 256); }
-                    gl.uniform4fv(u.u_clip, this.globe || !tr.pitch || !ref ? it.clip : clipIn(ref.id, it.id, it.clip, this.clip));
+                    // On the globe a side of the clip at the edge of the tile is open: the grid of the tile ends there, and
+                    // v_tile interpolated on the grid passes 0 or EXTENT by a little at some pixels of the edge, so that both
+                    // tiles of the edge discarded them and the page showed through (#2663).
+                    gl.uniform4fv(u.u_clip, this.globe ? it.clip.map((v, i) => v === (i < 2 ? 0 : EXTENT) ? (i < 2 ? -1e9 : 1e9) : v) : !tr.pitch || !ref ? it.clip : clipIn(ref.id, it.id, it.clip, this.clip));
                     if (it.tile.lat) gl.uniform2fv(u.u_latrange, it.tile.lat);
                     const q = it.corners ? cornerWeights(it.corners) : ONES;
                     if (L.type === 'raster') { gl.uniform2fv(u.u_corners, it.corners ?? SQUARE); gl.uniform4fv(u.u_q, (q ?? ONES).slice(0, 4)); gl.uniform1f(u.u_blend, (q ?? ONES)[4]); gl.uniform3fv(u.u_fold, q ? FLAT : foldOf(it.corners!)); }
@@ -1758,7 +1774,15 @@ export class GLRenderer {
                         const light = s.light ?? {}, at = (v: unknown, kind: 'number' | 'color' | 'string', def: unknown) => compileProp(v, kind, def).eval(zoom);
                         const [r, az, polar] = at(light.position, 'string', [1.15, 210, 30]) as number[], lc = at(light.color, 'color', '#fff') as number[];
                         const a = (az + 90) * Math.PI / 180 + (lightOnMap(light, zoom) ? 0 : LIGHT_TURN * tr.bearing * Math.PI / 180), p = polar * Math.PI / 180;
-                        gl.uniform3f(u.u_lightPos, LIGHT_X * r * Math.cos(a) * Math.sin(p), LIGHT_Y * r * Math.sin(a) * Math.sin(p), r * Math.cos(p));
+                        const lx = LIGHT_X * r * Math.cos(a) * Math.sin(p), ly = LIGHT_Y * r * Math.sin(a) * Math.sin(p), lz = r * Math.cos(p);
+                        gl.uniform3f(u.u_lightPos, lx, ly, lz);
+                        // On the globe, the light turned from east, south and up at the center of the map to the axes of
+                        // the sphere (MapLibre's transformLightDirection). Here x and y of the light and of the normals have the opposite sign
+                        // of MapLibre's (LIGHT_X, LIGHT_Y), and the shader turns them back.
+                        if (this.globe) {
+                            const sl = Math.sin(tr.lng * Math.PI / 180), cl = Math.cos(tr.lng * Math.PI / 180), sp = Math.sin(tr.lat * Math.PI / 180), cp = Math.cos(tr.lat * Math.PI / 180);
+                            gl.uniform3f(u.u_lightGlobe, -lx * cl - ly * sl * sp + lz * sl * cp, ly * cp + lz * sp, lx * sl - ly * cl * sp + lz * cl * cp);
+                        }
                         gl.uniform3f(u.u_lightColor, lc[0], lc[1], lc[2]);
                         gl.uniform1f(u.u_lightIntensity, at(light.intensity, 'number', 0.5) as number);
                         gl.uniform1f(u.u_gradient, L.p.gradient.eval(zoom) === false ? 0 : 1);
@@ -1948,6 +1972,22 @@ export class GLRenderer {
             const n = 2 ** id.z, d = 1 / n / EXTENT;
             this.gl.uniform4f(u.u_tileMerc, id.x / n + id.w + (shift?.[0] ?? 0) * d, id.y / n + (shift?.[1] ?? 0) * d, d, d);
         }
+    }
+
+    /**
+     * Writes the depth of the sphere of the globe, as `_renderTilesDepthBuffer` of MapLibre GL JS does before the 3D
+     * layers of a globe without 3D terrain, so that the sphere hides a '3d' custom layer behind it (#3955). The depth is
+     * that of the buildings (toClip3D), which the custom layers get too (see `inputs` in custom-layers.ts).
+     */
+    private sphereDepth(tr: Transform) {
+        const g = this.globe, gl = this.gl;
+        if (!g) return;
+        const u = this.use('sphere', tr), keys = new Set(g.tiles.map(t => `${t.z}/${t.x}/${t.y}`));
+        gl.colorMask(false, false, false, false);
+        gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
+        gl.bindVertexArray(this.globeGrid().vao);
+        for (const id of g.tiles) { this.placeTile(u, id, tr.tileMatrix4(id)); this.globeCode!.drawGrid.call(this, id, keys, true, true); }
+        gl.colorMask(true, true, true, true);
     }
 
     /** The grid of the globe (`globeMesh` in globe.ts), made at its first use. */

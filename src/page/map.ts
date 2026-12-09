@@ -221,6 +221,8 @@ export class Map {
     protected listeners: Record<string, Listener[]> = {};
     private send: (c: Command, transfer?: Transferable[]) => void = () => {};
     private queue: [Command, Transferable[]?][] = [];
+    /** The commands of one pointer event of a pinch, which go to the engine in one message (see `many`, #3942). */
+    private batched?: Command[];
     private workers: Worker[] = [];
     protected resolved!: ResolvedStyle;
     protected rawStyle: any;
@@ -871,7 +873,7 @@ export class Map {
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
         if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads') { this.flushRelease(); if (c.type !== 'stop') this.awaitingRest = false; this.tilesLoaded = false; (c as {seq?: number}).seq = ++this.seq; }
         if (c.type === 'query' || c.type === 'queryRendered') this.tilePool?.wake(); // (#824)
-        if (this.ready) this.deliver(c, transfer); else this.queue.push([c, transfer]);
+        if (!this.ready) this.queue.push([c, transfer]); else if (this.batched) this.batched.push(c); else this.deliver(c, transfer);
     }
     /** Sends a command. A value that structured clone refuses (a Vue reactive proxy, #242) is sent as a JSON copy. */
     private deliver(c: Command, transfer?: Transferable[]) {
@@ -1005,12 +1007,13 @@ export class Map {
             // (A report from before the last command: the engine sends another after that command.)
             // (While a style of `setStyle` loads, the map is not idle: its `idle` comes after that style; #1167.)
             if (e.seq !== this.seq || this.restyled !== this.restyles || this.resolved?.waiting || this.styleLoading || this.holdIdle()) return;
-            // An engine in a worker sends `idle` once its frame has gone to the page (see `frame` in engine.ts), and the
-            // page shows that frame when it next paints (#555). Wait for the page's next frame; a hidden page runs none,
-            // so a timer ends the wait too. The canvas of the page takes the size of a resized frame only when that frame
-            // arrives, which can be several frames after the resize (#950): the wait also lasts until the canvas has the
-            // size of the drawing buffer after the last resize, until a second after that resize. (The engine reports that size: the
-            // browser clamps a large canvas.)
+            // An engine in a worker sends `idle` in a task after the one that sent its frame to the page (see `frame` in
+            // engine.ts; #555). The page does not wait for its own next frame: those frames can come 100 to 1,500 ms late
+            // (WebGL in software on a loaded machine), and a timer of 100 ms then fired `idle` (#3901). The canvas of the page
+            // takes the size of a resized frame only when that frame arrives, which can be several frames after the resize
+            // (#950): `idle` waits until the canvas has the size of the drawing buffer after the last resize, until a second
+            // after that resize, and checks it in each frame of the page and with a timer, as a hidden page runs no frames.
+            // (The engine reports that size: the browser clamps a large canvas.)
             if (this.renderer === 'worker' && this.shown !== e) {
                 if (!this.tilesLoaded) this.firstRead();
                 let done = false;
@@ -1023,7 +1026,7 @@ export class Map {
                     done = true; this.shown = e; this.onEngineEvent(e);
                 };
                 const frame = () => { go(); if (!done) requestAnimationFrame(frame); }, timer = () => { go(); if (!done) setTimeout(timer, 100); };
-                requestAnimationFrame(frame); setTimeout(timer, 100);
+                go(); if (!done) { requestAnimationFrame(frame); setTimeout(timer, 100); }
                 return;
             }
             this.tilesLoaded = true;
@@ -2226,7 +2229,7 @@ export class Map {
         }
         if (typeof source === 'string') {
             const img = new Image();
-            let pic: HTMLImageElement | ImageBitmap = img;
+            let pic: HTMLImageElement | ImageBitmap = img, vector = true;
             if (source.trimStart().startsWith('<')) {
                 const [w, h] = svgSize(source);
                 width ??= w; height ??= h;
@@ -2242,19 +2245,23 @@ export class Map {
                 const bitmap = (res as {image?: ImageBitmap}).image, blob = bitmap ? undefined : await res.blob();
                 let svg = blob && blob.size <= MAX_SVG && (!blob.type || blob.type.includes('svg')) ? await blob.text() : '';
                 svg = /^\s*</.test(svg) ? svg.slice(Math.max(0, svg.search(/<svg\b/i))) : '';
-                if (bitmap) pic = bitmap;
+                if (bitmap) pic = bitmap, vector = false;
                 else if (svg) {
                     const [w, h] = svgSize(svg);
                     width ??= w; height ??= h;
                     try { img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(sizedSVG(svg, width, height)); } catch { img.src = URL.createObjectURL(new Blob([svg], {type: 'image/svg+xml'})); }
-                } else img.src = URL.createObjectURL(blob!);
+                } else img.src = URL.createObjectURL(blob!), vector = false;
             }
             if (pic === img) try { await img.decode(); } finally { if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src); }
             // (While the image loaded, the map was removed, or the name got another image or was removed.)
             if (this.removed || this.imageTurns.get(name) !== turn) return this;
             sourceWidth = pic === img ? img.naturalWidth : pic.width;
-            width ??= sourceWidth / (options.pixelRatio ?? 1); height ??= (pic === img ? img.naturalHeight : pic.height) / (options.pixelRatio ?? 1);
+            const sourceHeight = pic === img ? img.naturalHeight : pic.height;
+            width ??= sourceWidth / (options.pixelRatio ?? 1); height ??= sourceHeight / (options.pixelRatio ?? 1);
             drawable = pic;
+            // A raster image is stored at its own size, as in MapLibre GL JS: drawn first at the size of the screen, it
+            // was filtered twice and drew blurred (#1739). SVG is drawn at the size of the screen.
+            if (!vector) w = sourceWidth, h = sourceHeight;
         } else if ('data' in source) {
             if (typeof (source.data as {length?: unknown})?.length !== 'number') throw new Error(`[map-jr-gl] E464 addImage("${name}"): images that draw themselves with WebGL (renderWithWebGL) are not supported. Pass pixels, a canvas, an image or SVG text.`);
             // Raw pixels, as MapLibre accepts (ImageData or {width, height, data}). They are stored at their own size, as in
@@ -2265,8 +2272,8 @@ export class Map {
             w = source.width; h = source.height;
         } else {
             drawable = source;
-            sourceWidth = (source as ImageBitmap).width as number;
-            width ??= sourceWidth / (options.pixelRatio ?? 1); height ??= (source as ImageBitmap).height as number / (options.pixelRatio ?? 1);
+            sourceWidth = w = (source as ImageBitmap).width as number; h = (source as ImageBitmap).height as number;
+            width ??= sourceWidth / (options.pixelRatio ?? 1); height ??= h / (options.pixelRatio ?? 1);
         }
         if (!w) { w = Math.ceil(width * this.dpr); h = Math.ceil(height * this.dpr); }
         // A browser that adds noise to `getImageData` (Helium, a Chromium browser, does) reads the canvas through WebGL
@@ -2797,35 +2804,45 @@ export class Map {
                     // pan has begun, every move of the center pans: the fingers of one touch move arrive one at a time, and the
                     // move of the second finger brings the center back (#2810).
                     this.touchZoomRotate.active = true; this.dragPan.active = this.dragPan.isEnabled();
-                    g.sum.x += f.mid.x - g.mid.x; g.sum.y += f.mid.y - g.mid.y;
-                    // (MapLibre GL JS applies a touch move once, around the center of both fingers where they are now. Here the
-                    // fingers of one touch move arrive one at a time, and the zoom and the turn of the first go around a center
-                    // that only one finger has moved. `tm` is the change of the screen that the events of this touch move have
-                    // applied so far (x → A·x + B, with A and B complex, and the pan that MapLibre GL JS would apply): the pan of
-                    // each event puts the point that MapLibre GL JS keeps under the center of the fingers, so that a pinch or a
-                    // turn around the center of the map does not move it; #3547.)
-                    const t = g.tm!, zoomed = pinchZ;
-                    if (g.panning ||= Math.hypot(g.sum.x, g.sum.y) >= 3) { t[4] += f.mid.x - g.mid.x; t[5] += f.mid.y - g.mid.y; }
-                    const ax = f.mid.x - t[4], ay = f.mid.y - t[5], dx = f.mid.x - (t[0] * ax - t[1] * ay + t[2]), dy = f.mid.y - (t[1] * ax + t[0] * ay + t[3]);
-                    if (g.panning || Math.abs(dx) + Math.abs(dy) > 1e-6) this.post({type: 'pan', dx, dy, x: f.mid.x, y: f.mid.y});
-                    // (As in MapLibre GL JS, each axis starts once its own threshold is crossed, measured from the start of the
-                    // gesture: 0.1 zoom levels for the zoom, and 25 px of arc at the smallest distance of the fingers for the turn.
-                    // The move that crosses the threshold applies its own change, and the moves before it apply none; #2679, #2680.)
-                    g.startDist ??= g.dist; g.minDist = Math.min(g.minDist ?? g.startDist, f.dist);
-                    const zoomFrom = g.zooming ? g.dist : g.moveDist!;
-                    if (!g.zooming && f.dist > 0 && g.startDist > 0) g.zooming = Math.abs(Math.log2(f.dist / g.startDist)) >= 0.1;
-                    if (g.zooming && f.dist > 0 && zoomFrom > 0) { const delta = Math.log2(f.dist / zoomFrom); pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta)); this.post({type: 'zoom', delta, x: f.mid.x, y: f.mid.y}); }
-                    let turn = f.angle - (g.rotating ? g.angle : g.moveAngle!);
-                    turn = Math.atan2(Math.sin(turn), Math.cos(turn));
-                    if (!g.rotating) {
-                        let total = f.angle - g.startAngle;
-                        total = Math.atan2(Math.sin(total), Math.cos(total));
-                        g.rotating = Math.abs(total) * g.minDist / 2 >= 25;
+                    // (The pan, the zoom and the turn of one pointer event go to the engine in one message: with the worker renderer a
+                    // frame of the engine could come between two messages, and its report would fire the `move` of the pan before the
+                    // `zoomstart` of the zoom, where MapLibre GL JS fires the start of each axis before the first `move`; #3942.)
+                    this.batched = [];
+                    // (A throw before the delivery still sends what was collected, and the commands after it are not held.)
+                    try {
+                        g.sum.x += f.mid.x - g.mid.x; g.sum.y += f.mid.y - g.mid.y;
+                        // (MapLibre GL JS applies a touch move once, around the center of both fingers where they are now. Here the
+                        // fingers of one touch move arrive one at a time, and the zoom and the turn of the first go around a center
+                        // that only one finger has moved. `tm` is the change of the screen that the events of this touch move have
+                        // applied so far (x → A·x + B, with A and B complex, and the pan that MapLibre GL JS would apply): the pan of
+                        // each event puts the point that MapLibre GL JS keeps under the center of the fingers, so that a pinch or a
+                        // turn around the center of the map does not move it; #3547.)
+                        const t = g.tm!, zoomed = pinchZ;
+                        if (g.panning ||= Math.hypot(g.sum.x, g.sum.y) >= 3) { t[4] += f.mid.x - g.mid.x; t[5] += f.mid.y - g.mid.y; }
+                        const ax = f.mid.x - t[4], ay = f.mid.y - t[5], dx = f.mid.x - (t[0] * ax - t[1] * ay + t[2]), dy = f.mid.y - (t[1] * ax + t[0] * ay + t[3]);
+                        if (g.panning || Math.abs(dx) + Math.abs(dy) > 1e-6) this.post({type: 'pan', dx, dy, x: f.mid.x, y: f.mid.y});
+                        // (As in MapLibre GL JS, each axis starts once its own threshold is crossed, measured from the start of the
+                        // gesture: 0.1 zoom levels for the zoom, and 25 px of arc at the smallest distance of the fingers for the turn.
+                        // The move that crosses the threshold applies its own change, and the moves before it apply none; #2679, #2680.)
+                        g.startDist ??= g.dist; g.minDist = Math.min(g.minDist ?? g.startDist, f.dist);
+                        const zoomFrom = g.zooming ? g.dist : g.moveDist!;
+                        if (!g.zooming && f.dist > 0 && g.startDist > 0) g.zooming = Math.abs(Math.log2(f.dist / g.startDist)) >= 0.1;
+                        if (g.zooming && f.dist > 0 && zoomFrom > 0) { const delta = Math.log2(f.dist / zoomFrom); pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta)); this.post({type: 'zoom', delta, x: f.mid.x, y: f.mid.y}); }
+                        let turn = f.angle - (g.rotating ? g.angle : g.moveAngle!);
+                        turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+                        if (!g.rotating) {
+                            let total = f.angle - g.startAngle;
+                            total = Math.atan2(Math.sin(total), Math.cos(total));
+                            g.rotating = Math.abs(total) * g.minDist / 2 >= 25;
+                        }
+                        if (g.rotating && this.touchZoomRotate.rotation) { const c = {type: 'rotate' as const, delta: -turn * 180 / Math.PI, x: f.mid.x, y: f.mid.y}; pinchB += c.delta; this.post(c); this.turned = (c as {seq?: number}).seq!; } else turn = 0;
+                        // (A' = k·A and B' = mid + k·(B + pan − mid), with k the zoom and the turn of this event as a complex factor.)
+                        const s = 2 ** (pinchZ - zoomed), kr = s * Math.cos(turn), ki = s * Math.sin(turn), bx = t[2] + dx - f.mid.x, by = t[3] + dy - f.mid.y;
+                        [t[0], t[1], t[2], t[3]] = [kr * t[0] - ki * t[1], ki * t[0] + kr * t[1], f.mid.x + kr * bx - ki * by, f.mid.y + ki * bx + kr * by];
+                    } finally {
+                        const steps = this.batched; this.batched = undefined;
+                        if (steps?.length) this.deliver(steps.length > 1 ? {type: 'many', list: steps} : steps[0]);
                     }
-                    if (g.rotating && this.touchZoomRotate.rotation) { const c = {type: 'rotate' as const, delta: -turn * 180 / Math.PI, x: f.mid.x, y: f.mid.y}; pinchB += c.delta; this.post(c); this.turned = (c as {seq?: number}).seq!; } else turn = 0;
-                    // (A' = k·A and B' = mid + k·(B + pan − mid), with k the zoom and the turn of this event as a complex factor.)
-                    const s = 2 ** (pinchZ - zoomed), kr = s * Math.cos(turn), ki = s * Math.sin(turn), bx = t[2] + dx - f.mid.x, by = t[3] + dy - f.mid.y;
-                    [t[0], t[1], t[2], t[3]] = [kr * t[0] - ki * t[1], ki * t[0] + kr * t[1], f.mid.x + kr * bx - ki * by, f.mid.y + ki * bx + kr * by];
                 }
                 // Until the gesture is decided, keep measuring from where it began so no movement is lost.
                 if (g.mode !== 'undecided') { g.dist = f.dist; g.angle = f.angle; g.mid = f.mid; }

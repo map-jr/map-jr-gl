@@ -24,5 +24,14 @@ test('placement: the box of a label that a collision hides is in `rejected`, and
     assert.equal(rejected.length, 1, 'the hidden label has one box');
     const [x0, y0, x1, y1, kind] = rejected[0], shown = placed[0].boxes![0];
     assert.equal(kind, 0, 'a box, not a circle');
+    // (A label along a line of one glyph that is rejected is a circle, as in MapLibre GL JS: #3962.)
+    const lineKinds = (() => {
+        const line = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[lng - 0.01, lat], [lng + 0.01, lat]]}}), z, tx, ty);
+        const ls = ['a', 'b'].map(name => compileLayer({id: name, type: 'symbol', source: 's', layout: {'text-field': 'A', 'symbol-placement': 'line-center'}})!);
+        const lb = buildTile(line, z, ls, false).labels, rj: number[][] = [];
+        placeLabels(tr, renderItems(tr, [id], () => ({labels: lb})), ls, new EstimateShaper(), new CollisionGrid(), undefined, undefined, undefined, undefined, undefined, undefined, rj);
+        return rj.map(b => b[4]);
+    })();
+    assert.deepEqual(lineKinds, [1], 'a circle');
     assert.ok(x0 < shown[2] && shown[0] < x1 && y0 < shown[3] && shown[1] < y1, 'the rejected box overlaps the box of the shown label');
 });

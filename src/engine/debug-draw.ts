@@ -64,14 +64,17 @@ export function end(this: any, s: Scene) {
     const box = ([x0, y0, x1, y1]: number[], c: number[]) => { seg(x0, y0, x1, y0, c); seg(x1, y0, x1, y1, c); seg(x1, y1, x0, y1, c); seg(x0, y1, x0, y0, c); };
     // (A circle is the square around it, 1.2 times its radius, as in MapLibre GL JS: two triangles.)
     const circle = (b: number[], c: number[]) => {
-        const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2, r = (b[2] - b[0]) / 2, e = r * 1.2;
+        const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2, r = (b[3] - b[1]) / 2, e = r * 1.2;
         for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) tris.push(x + i * e, y + j * e, ...c, i * e, j * e, r);
     };
     if (d.showCollisionBoxes) {
         // The colors of MapLibre GL JS: blue for what is placed and red for what a collision rejected.
         const blue = [0, 0, 0.25, 0.25], red = [0.5, 0, 0, 0.5], ring = [0, 0, 0.5, 0.25];
         for (const p of s.labels) {
-            for (const b of p.boxes ?? []) if (p.curve) circle(b, ring); else box(b, blue);
+            // (Text along a line has circles also when it is one glyph, which placement keeps as a box of the glyph: the circle
+            // has the height of the box.)
+            const along = p.curve || (p.src.angle !== null && !p.src.upright && p.shaped);
+            for (const b of p.boxes ?? []) if (along) circle(b, ring); else box(b, blue);
             if (p.iconBox) box(p.iconBox, blue);
         }
         for (const b of d.rejected ?? []) if (b[4] === 1) circle(b, red); else box(b, b[4] ? [0.05, 0, 0, 0.05] : red);

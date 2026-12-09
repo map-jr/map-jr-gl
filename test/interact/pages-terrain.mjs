@@ -15,7 +15,7 @@ export default async function pagesTerrain() {
         if (!has) {
             const reason = 'no OffscreenCanvas in the page or in workers';
             for (const name of ['the camera above the ground (#1480, #1486, #1489)', 'the near plane with a roll (#3549)', 'getBounds at a high pitch (#898)']) skip(`[main] 3D terrain: ${name}`, reason);
-            for (const mode of renderers) for (const name of ['a building in the buffer of a tile (#2287)', 'the ground past the edge of an elevation tile (#2319)', 'the walls of a building on a slope (#2341)', 'idle and the tiles of the ground pictures (#1493)', 'the center at the first idle (#3056)']) skip(`[${mode}] 3D terrain: ${name}`, reason);
+            for (const mode of renderers) for (const name of ['a building in the buffer of a tile (#2287)', 'the ground past the edge of an elevation tile (#2319)', 'the walls of a building on a slope (#2341)', 'idle and the tiles of the ground pictures (#1493)', 'the center at the first idle (#3056)', 'render during the hold (#3946)']) skip(`[${mode}] 3D terrain: ${name}`, reason);
             return;
         }
     }
@@ -374,6 +374,42 @@ export default async function pagesTerrain() {
             }, [mode]);
             check(`[${mode}] 3D terrain: the first idle comes with the center on the ground, also when the elevation tile under the center fails (#3056)`, got.elevation !== null && Math.abs(got.elevation - 2000) < 1, JSON.stringify(got));
         } catch (e) { check(`[${mode}] 3D terrain: the check of the center at the first idle ran (#3056)`, false, String(e.message).split('\n')[0]); }
+        await page.close();
+    }
+    // 3D terrain: while the map keeps the old picture for the elevation tile under the center (a jump, with the tiles slow),
+    // it draws nothing, so it fires no `render` event and no `idle` event, as MapLibre GL JS fires `render` only for a frame
+    // that it drew. Before, `render` came in each frame of the hold, about 60 times a second (#3946).
+    for (const mode of renderers) {
+        const page = await browser.newPage({viewport: {width: 1000, height: 700}});
+        await page.goto(origin + `/?renderer=${mode}&nomarkers`);
+        await page.waitForFunction(() => window.mapLoaded, null, {timeout: 30000});
+        try {
+            const got = await page.evaluate(async ([mode]) => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const c = new OffscreenCanvas(256, 256), g = c.getContext('2d');
+                g.fillStyle = 'rgb(128,0,0)'; g.fillRect(0, 0, 256, 256);
+                const flat = await (await c.convertToBlob()).arrayBuffer();
+                try { mod.removeProtocol('dem3946'); } catch { /* not added yet */ }
+                mod.addProtocol('dem3946', async () => { await new Promise(r => setTimeout(r, 7000)); return {data: flat.slice(0)}; });
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:9'}));
+                const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}]};
+                const m = new mod.Map({container: el, renderer: mode, style, center: [8, 44], zoom: 6, attributionControl: false});
+                m.on('error', () => {});
+                await new Promise(r => m.once('load', r)); await new Promise(r => { m.once('idle', r); setTimeout(r, 5000); });
+                const events = [], t0 = performance.now();
+                m.on('render', () => events.push(['render', performance.now() - t0]));
+                m.on('idle', () => events.push(['idle', performance.now() - t0]));
+                m.addSource('dem', {type: 'raster-dem', tiles: ['dem3946://{z}/{x}/{y}'], tileSize: 256, encoding: 'terrarium', maxzoom: 4});
+                m.setTerrain({source: 'dem'});
+                m.jumpTo({center: [20, 47], pitch: 50});
+                // The hold lasts 3 s: the window from 0.5 to 2.5 s is inside it.
+                await new Promise(r => setTimeout(r, 4500));
+                m.remove(); el.remove();
+                const held = events.filter(([, t]) => t > 500 && t < 2500);
+                return {held: held.length, kinds: [...new Set(held.map(([k]) => k))], after: events.filter(([k, t]) => k === 'render' && t > 3200).length};
+            }, [mode]);
+            check(`[${mode}] 3D terrain: while the map keeps the old picture for a slow elevation tile, it fires no render and no idle, and it draws again after the hold (#3946)`, got.held === 0 && got.after > 0, JSON.stringify(got));
+        } catch (e) { check(`[${mode}] 3D terrain: the check of render during the hold ran (#3946)`, false, String(e.message).split('\n')[0]); }
         await page.close();
     }
 }

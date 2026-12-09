@@ -51,6 +51,8 @@ export type Command =
     | {type: 'rotate'; delta: number; pitch?: number; roll?: number; x?: number; y?: number}
     | {type: 'fling'; dx: number; dy: number; ms: number; bearing?: number}
     | {type: 'stop'}
+    /** Commands that the page sent in one task, run in one task here, so that no frame comes between them (#3942). */
+    | {type: 'many'; list: Command[]}
     | {type: 'limits'; minZoom: number; maxZoom: number; maxPitch: number; minPitch?: number; maxBounds?: [number, number, number, number] | null; worldCopies?: boolean; keep?: boolean; /** See `Transform.aniso`. */ aniso: number}
     /** Throws away a source's tiles (all sources if none is named) and loads them again. */
     | {type: 'refresh'; source?: string}
@@ -1310,6 +1312,7 @@ export class Engine {
                 break;
             }
             case 'stop': this.stop(); break;
+            case 'many': for (const x of c.list) this.command(x); return;
             case 'limits': Object.assign(tr, {minZoom: c.minZoom, maxZoom: c.maxZoom, maxPitch: c.maxPitch, minPitch: c.minPitch ?? 0, maxBounds: c.maxBounds ?? null, worldCopies: c.worldCopies ?? true, aniso: c.aniso});
                 // (`keep`: setRenderWorldCopies does not move the view, as in MapLibre GL JS; the next camera change does.)
                 if (c.keep) { this.viewCovers.clear(); this.invalidate(); } else tr.set(undefined, tr.zoom, undefined, tr.pitch);
@@ -1423,7 +1426,7 @@ export class Engine {
                 // (The code is in the part of the queries, which the tile workers do not need for it.)
                 part('query').then(m => m.queryElevation.call(this, c)).then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: String(err.message)}));
                 return;
-            case 'repaint': this.repaintAsked = true; break;
+            case 'repaint': break;
             case 'destroy':
                 this.lost = this.removed = true; clearTimeout(this.wakeTimer);
                 this.atlas.setGlyphs(); // (and a glyph file that failed is not requested again)
@@ -1570,13 +1573,8 @@ export class Engine {
         // that was asked for before it would draw the same picture a second time.)
         raf(t => { this.scheduled = false; this.idleSend?.(); if (this.wants !== this.served) this.frame(t); });
     }
-    /** The `idle` of the last frame, waiting for the next animation frame of the worker (see `frame`). */
+    /** The `idle` of the last frame, waiting for the task after the frame (see `frame`). */
     private idleSend?: () => void;
-    /** A `repaint` of the page came since the last frame, and the count of frames in a row that one asked for, each less
-     *  than 40 ms after the one before (from `repaintAt`; see `frame`). */
-    private repaintAsked = false;
-    private repaintRun = 0;
-    private repaintAt = 0;
 
     /** Advances camera animations; returns true while any is still running. */
     private animate(now: number): boolean {
@@ -2066,8 +2064,6 @@ export class Engine {
         if (this.terrainPart && !this.terrainCode && this.renderer.linked('terrain')) this.terrainCode = this.terrainPart;
         this.skipPreFrame = false;
         this.served = this.wants;
-        // (A frame that comes after a pause starts a new run: one `triggerRepaint()` after the `idle` of a loop is not a loop; #3492.)
-        this.repaintRun = this.repaintAsked ? (began - this.repaintAt < 40 ? this.repaintRun : 0) + 1 : 0; this.repaintAsked = false; this.repaintAt = began;
         // (After the last paint transition the layers get their new values back, and a frame does no work for them, #960.)
         if (this.transitionEnd && clockAt >= this.transitionEnd) { this.transitionEnd = 0; for (const l of this.layers) for (const k in l.p) l.p[k] = (l.p[k] as any).to ?? l.p[k]; }
         compileFor(this.states); // (the light of the style is compiled when it is drawn)
@@ -2562,10 +2558,13 @@ export class Engine {
         // at the center is known the camera cannot be placed, and drawing from sea level would show the wrong view and
         // then jump. Keep what is on screen for a moment instead (but not for long, in case the data never comes).
         // (The same holds while the code of 3D terrain loads, but not while its program links: see `terrainPart`.)
+        // An animation is not held: its frames show the camera moving, and a hold would freeze the map for the first
+        // seconds of a flight that changes the style (#3943). During the animation the center does not wait for its height
+        // (the height eases to that of the destination), and the ground is drawn flat until the code of 3D terrain has loaded.
         const mx0 = tr.mx - Math.floor(tr.mx);
-        const unplaced = !!terrain && !globeness && (this.centreGiven && !this.demTile(mx0, tr.my, 30) && !this.demNone(mx0, tr.my) || !this.terrainPart && !this.terrainFailed);
+        const unplaced = !!terrain && !globeness && (this.centreGiven && !cameraAnimating && !this.demTile(mx0, tr.my, 30) && !this.demNone(mx0, tr.my) || !this.terrainPart && !this.terrainFailed);
         if (!unplaced) this.unplacedSince = 0; else if (!this.unplacedSince) this.unplacedSince = now;
-        const hold = unplaced && now - this.unplacedSince < 3000;
+        const hold = unplaced && !cameraAnimating && now - this.unplacedSince < 3000;
         // For a moment after the camera stops, a frame is drawn as for a map that moves. One more frame comes after it:
         // the frame for the map at rest (sharp images). The map is not idle before that frame.
         const settling = began - this.cameraMovedAt < 200;
@@ -2595,8 +2594,10 @@ export class Engine {
         // The page always gets a `frame` event for the first frame that an engine has drawn to its end: a new engine that
         // sends none cannot draw (see `watch` in map.ts). The event comes after the drawing, because the drawing can fail,
         // and not while the context is lost, because a context can be lost with no event.
+        // A frame of the hold of 3D terrain (`hold`) draws nothing and keeps the old picture: as in MapLibre GL JS, `render`
+        // comes only for a frame that was drawn (#3946). The map is busy during the hold, so it is not idle either.
         if (!this.renderer.gl.isContextLost()) {
-            if (this.reportFrames || !this.drew) { this.drew = true; this.emit({type: 'frame'}); }
+            if (!hold && (this.reportFrames || !this.drew)) { this.drew = true; this.emit({type: 'frame'}); }
             // (The answer to `ping`: this worker still takes messages and still draws.)
             this.pong();
             // (The bitmap is copied when `convertToBlob` is called, before the drawing buffer goes to the page and is cleared.
@@ -2604,22 +2605,18 @@ export class Engine {
             for (const c of this.shots.splice(0)) (this.canvas as OffscreenCanvas).convertToBlob({type: c.mime, quality: c.quality})
                 .then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: '[map-jr-gl] E44 toBlob(): the browser could not encode the image as ' + c.mime + '. ' + err}));
         }
-        // In a worker, the frame of the `OffscreenCanvas` reaches the page after this task, and on a loaded machine one
-        // frame of the page later still (#555). The next animation frame of the worker starts once this frame has gone
-        // to the page, so `idle` goes then, or from the next frame that the engine asks for before it; a hidden page runs
-        // no frames, so a timer sends it too.
-        // While the page asks for a repaint in each of its frames (`triggerRepaint()` in a loop; this frame and the one
-        // before), the animation frame is asked for 34 ms later, two frames at 60 Hz: in WebKit, a worker with an animation
-        // frame waiting runs it before the message of the page that came in the same frame, which then draws in the frame
-        // after, so that about one frame in six is lost (#3172). Other frames do not wait: the 34 ms made each `idle` come
-        // 35 to 40 ms later and a hover with feature state 2.4 times as slow (#3477).
+        // In a worker, the frame of the `OffscreenCanvas` goes to the page at the end of this task, so `idle` goes in a task
+        // after it (#555), or from the next frame that the engine asks for before that task. It does not wait for the next
+        // animation frame of the worker: those frames can come 100 to 1,500 ms late (WebGL in software on a loaded machine),
+        // and a timer of 100 ms then sent `idle` about 100 ms after the frame (#3901). (Nor does it ask for an animation
+        // frame: in WebKit, one that waits runs before the message of the page that came in the same frame, and about one
+        // frame in six was lost while the page called `triggerRepaint()` in each of its frames; #3172.)
         if (idle && !this.wasIdle) {
             if (typeof document !== 'undefined' && !this.inResize) this.emit({type: 'idle', seq: this.seq});
             else {
                 const seq = this.seq;
                 const send = this.idleSend = () => { if (this.idleSend === send) { this.idleSend = undefined; if (this.wasIdle && seq === this.seq) this.emit({type: 'idle', seq}); } };
-                if (this.repaintRun > 1) setTimeout(() => { if (this.idleSend === send && this.wasIdle) raf(send); }, 34); else raf(send);
-                setTimeout(send, 100);
+                setTimeout(send);
             }
         }
         // (`busy` first: the two extra frames below run no `render()` of images, and a busy frame must; #2279.)
