@@ -1170,7 +1170,7 @@ export function* placing(
                         break;
                     }
                 }
-                if (hasText && !textBox && !bent && missed) rejected?.push([...missed, anchors.length > 1 ? 2 : 0]);
+                if (hasText && !textBox && !bent && missed) rejected?.push([...missed, anchors.length > 1 ? 2 : line && !l.upright ? 1 : 0]);
                 if (hasText && !textBox && !bent && !(meta && l.textOptional)) continue;
                 if (!textBox && vstart < Infinity) { w = hw; h = hh; }
 
