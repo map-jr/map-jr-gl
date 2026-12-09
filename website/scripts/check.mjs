@@ -1083,6 +1083,9 @@ try {
             // The page has the committed file whole (app/assets/home-first-paint.html, written by `pnpm first-paint`): the build needs no network.
             const committed = readFileSync(new URL('../app/assets/home-first-paint.html', import.meta.url), 'utf8');
             check('home page: the first paint is the committed file of app/assets', html.includes(committed), `${committed.length} bytes`);
+            // The section on the compat entry shows the change of the imports, and the import of the CSS file is deleted (#3863).
+            const diff = (/data-home-compat-diff[^>]*>([\s\S]*?)<\/pre>/.exec(html)?.[1] ?? '').replace(/<[^>]+>/g, '').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+            check('home page: the compat section deletes the import of the CSS file of MapLibre GL JS', diff.includes("- import 'maplibre-gl/dist/maplibre-gl.css';") && diff.includes("+ import {Map} from '@map-jr/map-jr-gl/maplibre-compat';"), diff.slice(0, 200));
         }
     });
     await runGroup('21 home page', async () => {
