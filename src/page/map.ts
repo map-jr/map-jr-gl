@@ -2799,37 +2799,41 @@ export class Map {
                     // frame of the engine could come between two messages, and its report would fire the `move` of the pan before the
                     // `zoomstart` of the zoom, where MapLibre GL JS fires the start of each axis before the first `move`; #3942.)
                     this.batched = [];
-                    g.sum.x += f.mid.x - g.mid.x; g.sum.y += f.mid.y - g.mid.y;
-                    // (MapLibre GL JS applies a touch move once, around the center of both fingers where they are now. Here the
-                    // fingers of one touch move arrive one at a time, and the zoom and the turn of the first go around a center
-                    // that only one finger has moved. `tm` is the change of the screen that the events of this touch move have
-                    // applied so far (x → A·x + B, with A and B complex, and the pan that MapLibre GL JS would apply): the pan of
-                    // each event puts the point that MapLibre GL JS keeps under the center of the fingers, so that a pinch or a
-                    // turn around the center of the map does not move it; #3547.)
-                    const t = g.tm!, zoomed = pinchZ;
-                    if (g.panning ||= Math.hypot(g.sum.x, g.sum.y) >= 3) { t[4] += f.mid.x - g.mid.x; t[5] += f.mid.y - g.mid.y; }
-                    const ax = f.mid.x - t[4], ay = f.mid.y - t[5], dx = f.mid.x - (t[0] * ax - t[1] * ay + t[2]), dy = f.mid.y - (t[1] * ax + t[0] * ay + t[3]);
-                    if (g.panning || Math.abs(dx) + Math.abs(dy) > 1e-6) this.post({type: 'pan', dx, dy, x: f.mid.x, y: f.mid.y});
-                    // (As in MapLibre GL JS, each axis starts once its own threshold is crossed, measured from the start of the
-                    // gesture: 0.1 zoom levels for the zoom, and 25 px of arc at the smallest distance of the fingers for the turn.
-                    // The move that crosses the threshold applies its own change, and the moves before it apply none; #2679, #2680.)
-                    g.startDist ??= g.dist; g.minDist = Math.min(g.minDist ?? g.startDist, f.dist);
-                    const zoomFrom = g.zooming ? g.dist : g.moveDist!;
-                    if (!g.zooming && f.dist > 0 && g.startDist > 0) g.zooming = Math.abs(Math.log2(f.dist / g.startDist)) >= 0.1;
-                    if (g.zooming && f.dist > 0 && zoomFrom > 0) { const delta = Math.log2(f.dist / zoomFrom); pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta)); this.post({type: 'zoom', delta, x: f.mid.x, y: f.mid.y}); }
-                    let turn = f.angle - (g.rotating ? g.angle : g.moveAngle!);
-                    turn = Math.atan2(Math.sin(turn), Math.cos(turn));
-                    if (!g.rotating) {
-                        let total = f.angle - g.startAngle;
-                        total = Math.atan2(Math.sin(total), Math.cos(total));
-                        g.rotating = Math.abs(total) * g.minDist / 2 >= 25;
+                    // (A throw before the delivery still sends what was collected, and the commands after it are not held.)
+                    try {
+                        g.sum.x += f.mid.x - g.mid.x; g.sum.y += f.mid.y - g.mid.y;
+                        // (MapLibre GL JS applies a touch move once, around the center of both fingers where they are now. Here the
+                        // fingers of one touch move arrive one at a time, and the zoom and the turn of the first go around a center
+                        // that only one finger has moved. `tm` is the change of the screen that the events of this touch move have
+                        // applied so far (x → A·x + B, with A and B complex, and the pan that MapLibre GL JS would apply): the pan of
+                        // each event puts the point that MapLibre GL JS keeps under the center of the fingers, so that a pinch or a
+                        // turn around the center of the map does not move it; #3547.)
+                        const t = g.tm!, zoomed = pinchZ;
+                        if (g.panning ||= Math.hypot(g.sum.x, g.sum.y) >= 3) { t[4] += f.mid.x - g.mid.x; t[5] += f.mid.y - g.mid.y; }
+                        const ax = f.mid.x - t[4], ay = f.mid.y - t[5], dx = f.mid.x - (t[0] * ax - t[1] * ay + t[2]), dy = f.mid.y - (t[1] * ax + t[0] * ay + t[3]);
+                        if (g.panning || Math.abs(dx) + Math.abs(dy) > 1e-6) this.post({type: 'pan', dx, dy, x: f.mid.x, y: f.mid.y});
+                        // (As in MapLibre GL JS, each axis starts once its own threshold is crossed, measured from the start of the
+                        // gesture: 0.1 zoom levels for the zoom, and 25 px of arc at the smallest distance of the fingers for the turn.
+                        // The move that crosses the threshold applies its own change, and the moves before it apply none; #2679, #2680.)
+                        g.startDist ??= g.dist; g.minDist = Math.min(g.minDist ?? g.startDist, f.dist);
+                        const zoomFrom = g.zooming ? g.dist : g.moveDist!;
+                        if (!g.zooming && f.dist > 0 && g.startDist > 0) g.zooming = Math.abs(Math.log2(f.dist / g.startDist)) >= 0.1;
+                        if (g.zooming && f.dist > 0 && zoomFrom > 0) { const delta = Math.log2(f.dist / zoomFrom); pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta)); this.post({type: 'zoom', delta, x: f.mid.x, y: f.mid.y}); }
+                        let turn = f.angle - (g.rotating ? g.angle : g.moveAngle!);
+                        turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+                        if (!g.rotating) {
+                            let total = f.angle - g.startAngle;
+                            total = Math.atan2(Math.sin(total), Math.cos(total));
+                            g.rotating = Math.abs(total) * g.minDist / 2 >= 25;
+                        }
+                        if (g.rotating && this.touchZoomRotate.rotation) { const c = {type: 'rotate' as const, delta: -turn * 180 / Math.PI, x: f.mid.x, y: f.mid.y}; pinchB += c.delta; this.post(c); this.turned = (c as {seq?: number}).seq!; } else turn = 0;
+                        // (A' = k·A and B' = mid + k·(B + pan − mid), with k the zoom and the turn of this event as a complex factor.)
+                        const s = 2 ** (pinchZ - zoomed), kr = s * Math.cos(turn), ki = s * Math.sin(turn), bx = t[2] + dx - f.mid.x, by = t[3] + dy - f.mid.y;
+                        [t[0], t[1], t[2], t[3]] = [kr * t[0] - ki * t[1], ki * t[0] + kr * t[1], f.mid.x + kr * bx - ki * by, f.mid.y + ki * bx + kr * by];
+                    } finally {
+                        const steps = this.batched; this.batched = undefined;
+                        if (steps?.length) this.deliver(steps.length > 1 ? {type: 'many', list: steps} : steps[0]);
                     }
-                    if (g.rotating && this.touchZoomRotate.rotation) { const c = {type: 'rotate' as const, delta: -turn * 180 / Math.PI, x: f.mid.x, y: f.mid.y}; pinchB += c.delta; this.post(c); this.turned = (c as {seq?: number}).seq!; } else turn = 0;
-                    // (A' = k·A and B' = mid + k·(B + pan − mid), with k the zoom and the turn of this event as a complex factor.)
-                    const s = 2 ** (pinchZ - zoomed), kr = s * Math.cos(turn), ki = s * Math.sin(turn), bx = t[2] + dx - f.mid.x, by = t[3] + dy - f.mid.y;
-                    [t[0], t[1], t[2], t[3]] = [kr * t[0] - ki * t[1], ki * t[0] + kr * t[1], f.mid.x + kr * bx - ki * by, f.mid.y + ki * bx + kr * by];
-                    const steps = this.batched; this.batched = undefined;
-                    if (steps.length) this.deliver(steps.length > 1 ? {type: 'many', list: steps} : steps[0]);
                 }
                 // Until the gesture is decided, keep measuring from where it began so no movement is lost.
                 if (g.mode !== 'undecided') { g.dist = f.dist; g.angle = f.angle; g.mid = f.mid; }
