@@ -30,13 +30,16 @@ export default async function labelQueries({page, mode}) {
         check('[main] idle comes after changed data is drawn (setData, setFeatureState, setFilter, refreshTiles), and the source is not loaded before that',
             late.setData === '255,255,255' && late.back === '255,0,0' && late.featureState === '0,0,255' && late.setFilter === '255,255,255' && late.refreshTiles === '0,0,255' && !late.loadedAfterSetData && !late.loadedAfterRefresh, JSON.stringify(late));
 
+        // The glyph file of the checks below (the range 0-255 of Open Sans Semibold, a file of the repository) is served for the address /test-glyphs-2942/: a style needs `glyphs` to draw text (#3641).
+        const curvyGlyphs = readFileSync(new URL('../fixtures/glyphs/open-sans-semibold-0-255.pbf', import.meta.url));
+        await page.route(/\/test-glyphs-2942\//, route => route.fulfill({status: 200, contentType: 'application/x-protobuf', body: curvyGlyphs}));
         // A query finds text on a line on the boxes of its glyphs, as MapLibre GL JS does: along the whole text, and not
         // on the rest of the line. A label whose text does not fit its line is not shown, and a query does not find it (#1735).
         const onLine = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:200px'}));
             const line = (y, name) => ({type: 'Feature', properties: {name}, geometry: {type: 'LineString', coordinates: [[-40, y], [40, y]]}});
-            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
                 sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [line(0, 'A long label along the line'), line(-10, 'This label is far too long to fit on its short line at all, ever')]}}},
                 layers: [{id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-size': 16}}]}});
             await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
@@ -133,8 +136,6 @@ export default async function labelQueries({page, mode}) {
         // most curved line lost a third of its labels (the first form of #2939). The labels of a line are counted by the
         // points along the line, 8 for each of its 200 segments, where a query finds its text.
         // (The glyph range 0-255 of Open Sans Semibold, the font of the render tests, is a file of the repository: MapLibre GL JS needs glyph files.)
-        const curvyGlyphs = readFileSync(new URL('../fixtures/glyphs/open-sans-semibold-0-255.pbf', import.meta.url));
-        await page.route(/\/test-glyphs-2942\//, route => route.fulfill({status: 200, contentType: 'application/x-protobuf', body: curvyGlyphs}));
         const curvy = (lib, renderer) => page.evaluate(async ([lib, renderer]) => {
             const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
             if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
