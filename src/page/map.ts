@@ -1009,12 +1009,13 @@ export class Map {
             // (A report from before the last command: the engine sends another after that command.)
             // (While a style of `setStyle` loads, the map is not idle: its `idle` comes after that style; #1167.)
             if (e.seq !== this.seq || this.restyled !== this.restyles || this.resolved?.waiting || this.styleLoading || this.holdIdle()) return;
-            // An engine in a worker sends `idle` once its frame has gone to the page (see `frame` in engine.ts), and the
-            // page shows that frame when it next paints (#555). Wait for the page's next frame; a hidden page runs none,
-            // so a timer ends the wait too. The canvas of the page takes the size of a resized frame only when that frame
-            // arrives, which can be several frames after the resize (#950): the wait also lasts until the canvas has the
-            // size of the drawing buffer after the last resize, until a second after that resize. (The engine reports that size: the
-            // browser clamps a large canvas.)
+            // An engine in a worker sends `idle` in a task after the one that sent its frame to the page (see `frame` in
+            // engine.ts; #555). The page does not wait for its own next frame: those frames can come 100 to 1,500 ms late
+            // (WebGL in software on a loaded machine), and a timer of 100 ms then fired `idle` (#3901). The canvas of the page
+            // takes the size of a resized frame only when that frame arrives, which can be several frames after the resize
+            // (#950): `idle` waits until the canvas has the size of the drawing buffer after the last resize, until a second
+            // after that resize, and checks it in each frame of the page and with a timer, as a hidden page runs no frames.
+            // (The engine reports that size: the browser clamps a large canvas.)
             if (this.renderer === 'worker' && this.shown !== e) {
                 if (!this.tilesLoaded) this.firstRead();
                 let done = false;
@@ -1027,7 +1028,7 @@ export class Map {
                     done = true; this.shown = e; this.onEngineEvent(e);
                 };
                 const frame = () => { go(); if (!done) requestAnimationFrame(frame); }, timer = () => { go(); if (!done) setTimeout(timer, 100); };
-                requestAnimationFrame(frame); setTimeout(timer, 100);
+                go(); if (!done) { requestAnimationFrame(frame); setTimeout(timer, 100); }
                 return;
             }
             this.tilesLoaded = true;
@@ -2239,7 +2240,7 @@ export class Map {
         }
         if (typeof source === 'string') {
             const img = new Image();
-            let pic: HTMLImageElement | ImageBitmap = img;
+            let pic: HTMLImageElement | ImageBitmap = img, vector = true;
             if (source.trimStart().startsWith('<')) {
                 const [w, h] = svgSize(source);
                 width ??= w; height ??= h;
@@ -2255,19 +2256,23 @@ export class Map {
                 const bitmap = (res as {image?: ImageBitmap}).image, blob = bitmap ? undefined : await res.blob();
                 let svg = blob && blob.size <= MAX_SVG && (!blob.type || blob.type.includes('svg')) ? await blob.text() : '';
                 svg = /^\s*</.test(svg) ? svg.slice(Math.max(0, svg.search(/<svg\b/i))) : '';
-                if (bitmap) pic = bitmap;
+                if (bitmap) pic = bitmap, vector = false;
                 else if (svg) {
                     const [w, h] = svgSize(svg);
                     width ??= w; height ??= h;
                     try { img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(sizedSVG(svg, width, height)); } catch { img.src = URL.createObjectURL(new Blob([svg], {type: 'image/svg+xml'})); }
-                } else img.src = URL.createObjectURL(blob!);
+                } else img.src = URL.createObjectURL(blob!), vector = false;
             }
             if (pic === img) try { await img.decode(); } finally { if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src); }
             // (While the image loaded, the map was removed, or the name got another image or was removed.)
             if (this.removed || this.imageTurns.get(name) !== turn) return this;
             sourceWidth = pic === img ? img.naturalWidth : pic.width;
-            width ??= sourceWidth / (options.pixelRatio ?? 1); height ??= (pic === img ? img.naturalHeight : pic.height) / (options.pixelRatio ?? 1);
+            const sourceHeight = pic === img ? img.naturalHeight : pic.height;
+            width ??= sourceWidth / (options.pixelRatio ?? 1); height ??= sourceHeight / (options.pixelRatio ?? 1);
             drawable = pic;
+            // A raster image is stored at its own size, as in MapLibre GL JS: drawn first at the size of the screen, it
+            // was filtered twice and drew blurred (#1739). SVG is drawn at the size of the screen.
+            if (!vector) w = sourceWidth, h = sourceHeight;
         } else if ('data' in source) {
             if (typeof (source.data as {length?: unknown})?.length !== 'number') throw new Error(`[map-jr-gl] E464 addImage("${name}"): images that draw themselves with WebGL (renderWithWebGL) are not supported. Pass pixels, a canvas, an image or SVG text.`);
             // Raw pixels, as MapLibre accepts (ImageData or {width, height, data}). They are stored at their own size, as in
@@ -2278,8 +2283,8 @@ export class Map {
             w = source.width; h = source.height;
         } else {
             drawable = source;
-            sourceWidth = (source as ImageBitmap).width as number;
-            width ??= sourceWidth / (options.pixelRatio ?? 1); height ??= (source as ImageBitmap).height as number / (options.pixelRatio ?? 1);
+            sourceWidth = w = (source as ImageBitmap).width as number; h = (source as ImageBitmap).height as number;
+            width ??= sourceWidth / (options.pixelRatio ?? 1); height ??= h / (options.pixelRatio ?? 1);
         }
         if (!w) { w = Math.ceil(width * this.dpr); h = Math.ceil(height * this.dpr); }
         // A browser that adds noise to `getImageData` (Helium, a Chromium browser, does) reads the canvas through WebGL
