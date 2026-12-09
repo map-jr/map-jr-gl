@@ -57,6 +57,15 @@ jobs:
           restore-keys: site-sources-
       - run: pnpm generate
         working-directory: website
+      # The first paint of the home page (website/app/assets/home-first-paint.html) is a file that the renderer of
+      # src/server/ writes, so it can go stale (#3653). The check renders it again and fails when the file differs.
+      # It reads the style and the tiles from styles.map-jr.org and OpenFreeMap over the network (the build of the site
+      # does not, #1391), so it runs only for the release pull request (docs/release-X.Y.Z, which changes package.json)
+      # and for a manual run. When it fails, run `pnpm --dir website first-paint` and commit the file.
+      - name: Check the first paint of the home page
+        if: startsWith(github.head_ref, 'docs/release-') || github.event_name == 'workflow_dispatch'
+        run: node scripts/first-paint.mjs --check
+        working-directory: website
       - uses: actions/upload-artifact@v7
         with:
           name: site

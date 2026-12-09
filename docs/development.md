@@ -972,6 +972,8 @@ the tag `v<version>`, and makes the release on GitHub. Nobody pushes a tag or ma
 
    `pnpm test:package` packs the tarball and checks it (see [Commands](#commands)). The last command prints the text
    of the release, and it fails when `CHANGELOG.md` has no section for the version.
+   The `site` job of the release pull request also checks the first paint of the home page. When it fails, run
+   `pnpm --dir website first-paint` and commit `website/app/assets/home-first-paint.html`.
 7. **Run the similarity scan** on the commit to release, as [the page of the scan](development/similarity-scan.md)
    describes (about ten minutes, and it uploads nothing). Update the versions in its table, and add the date, the
    commit, the longest similar runs and what each is to the page in the release pull request. For a block that looks
