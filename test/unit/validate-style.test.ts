@@ -151,6 +151,14 @@ test('the texts of the values of sources are those of MapLibre GL JS', () => {
     }
 });
 
+// A `contour` source is an extension of this library that the style specification does not have (#3871).
+test('a contour source passes the check, and a wrong value or an unknown property of it is reported', () => {
+    const dem = {type: 'raster-dem', tiles: ['https://example.com/{z}/{x}/{y}.png'], encoding: 'terrarium'};
+    const run = (contour: object) => { const out: string[] = []; validateStyle({sources: {d: dem, c: contour}, layers: [{id: 'l', type: 'line', source: 'c'}]}, (where, why) => out.push(`${where}: ${why}`)); return out; };
+    assert.deepEqual(run({type: 'contour', source: 'd', thresholds: {11: [200, 1000]}, multiplier: 3.28084, overzoom: 1, maxzoom: 15, contourLayer: 'contours', elevationKey: 'ele', levelKey: 'level'}), []);
+    assert.deepEqual(run({type: 'contour', source: 'd', multiplier: 'x', extra: 1}), ['sources.c.multiplier: number expected, string found', 'sources.c: unknown property "extra"']);
+});
+
 test('src/style/style-spec-values.ts is what scripts/style-spec-values.mjs writes', async () => {
     const {source} = await import('../../scripts/style-spec-values.mjs');
     assert.equal(readFileSync(new URL('../../src/style/style-spec-values.ts', import.meta.url), 'utf8'), source(), 'Run node scripts/style-spec-values.mjs.');
