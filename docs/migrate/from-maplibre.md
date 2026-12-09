@@ -277,8 +277,8 @@ wrappers and plugins that run with this library, and their types.
 
 ## What is not available
 
-The library does not have every part of MapLibre GL JS. See [MapLibre differences](../reference/maplibre-differences.md) for the full list of differences and of everything that
-is not available, and [The compat entry](../reference/maplibre-compat.md) for every member of `Map`.
+The library does not have every part of MapLibre GL JS. See [MapLibre differences](../reference/maplibre-differences.md)
+for the full list of differences and of everything that is not available, and [The compat entry](../reference/maplibre-compat.md) for every member of `Map`.
 
 ## A coding agent
 
