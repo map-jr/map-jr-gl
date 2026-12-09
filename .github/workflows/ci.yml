@@ -283,3 +283,22 @@ jobs:
       - uses: ./.github/actions/playwright
       - run: node build.mjs
       - run: node test/nuxt.mjs
+
+  # A Next.js application with the React adapter and a SvelteKit application with the Svelte action (#701):
+  # test/frameworks.mjs installs the packed package and each framework from npm, builds test/next-fixture/ and
+  # test/sveltekit-fixture/, renders the page of each on the server and loads the map in Chromium.
+  frameworks:
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm add -D playwright@1.65.1
+      - uses: ./.github/actions/playwright
+      - run: node build.mjs
+      - run: node test/frameworks.mjs
