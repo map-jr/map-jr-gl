@@ -1,8 +1,10 @@
 <!--
   The home page. The top is one live map with a panel of demos beside it (components/home/HomeMap.vue and HomeDemo.vue): a
   choice of the panel changes the description of the map. The first paint of the map is the SVG of the server renderer.
-  Below the map are three figures against MapLibre GL JS, the same map in the code of each framework, the features as cards,
-  the styles (components/home/HomeStyles.vue), and how to install it. The figures of the page come from docs/status.json (nuxt.config.ts).
+  Below the map are three figures against MapLibre GL JS, the move from MapLibre GL JS (components/home/HomeCompat.vue), the
+  same map in the code of each framework, the features as cards, the styles (components/home/HomeStyles.vue), and how to
+  install it. These sections share one scale of text and spacing (the classes home-* in the style below). The figures of
+  the page come from docs/status.json (nuxt.config.ts).
 
   From the width `lg`, the panel is the left column and the map stays in the window while the column scrolls. On a
   narrower window the map comes between the title and the panel, and it stays at the top while the panel scrolls.
@@ -60,18 +62,18 @@ const instance = () => map.value?.instance() ?? null;
       </div>
     </div>
 
-    <UContainer class="py-14 lg:py-20">
+    <UContainer class="home-gap">
       <section aria-labelledby="home-figures" data-home-section="figures">
         <h2 id="home-figures" class="home-title">Compared with MapLibre GL JS</h2>
         <HomeFigures class="mt-8" />
       </section>
-      <HomeCompat class="mt-20 lg:mt-24" />
+      <HomeCompat />
 
-      <section class="mt-20 lg:mt-24" aria-labelledby="home-frameworks" data-home-section="frameworks">
+      <section aria-labelledby="home-frameworks" data-home-section="frameworks">
         <HomeFrameworks />
       </section>
 
-      <section class="mt-20 lg:mt-24" aria-labelledby="home-features" data-home-section="features">
+      <section aria-labelledby="home-features" data-home-section="features">
         <h2 id="home-features" class="home-title">What the library has built in</h2>
         <HomeFeatures class="mt-8" />
       </section>
@@ -79,7 +81,7 @@ const instance = () => map.value?.instance() ?? null;
 
     <div class="relative overflow-hidden border-y border-accented bg-default">
       <div class="contours contours-rising" aria-hidden="true" />
-      <UContainer class="relative py-14 lg:py-20">
+      <UContainer class="relative home-gap">
         <section aria-labelledby="home-styles" data-home-section="styles">
           <h2 id="home-styles" class="home-title">Styles with dark mode, road shields and a first view</h2>
           <HomeStyles class="mt-8" />
@@ -87,12 +89,11 @@ const instance = () => map.value?.instance() ?? null;
       </UContainer>
     </div>
 
-    <UContainer class="py-14 lg:py-20">
-
-      <section class="grid grid-cols-1 gap-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-14" aria-label="Install" data-home-section="install">
+    <UContainer class="home-gap">
+      <section class="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-14" aria-label="Install" data-home-section="install">
         <div class="home-card p-6"><HomeInstall /></div>
         <UPageGrid class="sm:grid-cols-2 lg:grid-cols-2">
-          <UPageCard v-for="way in ways" :key="way.title" v-bind="way" variant="outline" />
+          <UPageCard v-for="way in ways" :key="way.title" v-bind="way" variant="outline" :ui="{title: 'home-heading', description: 'home-text'}" />
         </UPageGrid>
       </section>
     </UContainer>
@@ -100,8 +101,30 @@ const instance = () => map.value?.instance() ?? null;
 </template>
 
 <style>
-.home-title { max-width: 46rem; font-size: 2.25rem; line-height: 1.1; color: var(--ui-text-highlighted); }
-@media (min-width: 40rem) { .home-title { font-size: 2.75rem; } }
+/*
+ * The scale of the sections below the map (#3867). Each text of a section takes one of these classes, and the sizes step
+ * by about 1.2 from the body text: 14, 15, 18, 30 to 36 px, and 44 px for a figure (HomeFigures.vue). The title of a
+ * section is a step below the title of the page at each width. A line of a paragraph has at most about 75 characters: the
+ * widths are in em, so that they hold for any font.
+ *   home-title    the title of a section (h2)
+ *   home-lead     the paragraph under the title of a section
+ *   home-heading  the title of a card or of a point (h3)
+ *   home-text     the text of a card or of a point
+ *   home-note     a caption or a note
+ * A container with the class home-gap puts the same space between its sections and around them.
+ */
+.home-title { max-width: 40rem; font-size: 1.875rem; line-height: 1.15; color: var(--ui-text-highlighted); }
+@media (min-width: 40rem) { .home-title { font-size: 2.25rem; } }
+.home-lead { max-width: 32em; font-size: 1.125rem; line-height: 1.6; color: var(--ui-text-toned); text-wrap: pretty; }
+.home-heading { font-family: var(--font-display); font-weight: 600; font-size: 1.125rem; line-height: 1.3; color: var(--ui-text-highlighted); }
+.home-text { max-width: 36em; font-size: 0.9375rem; line-height: 1.6; color: var(--ui-text-toned); text-wrap: pretty; }
+.home-note { max-width: 38em; font-size: 0.875rem; line-height: 1.5; color: var(--ui-text-muted); }
+.home-gap { padding-block: 4rem; }
+.home-gap > * + * { margin-top: 4rem; }
+@media (min-width: 64rem) {
+  .home-gap { padding-block: 6rem; }
+  .home-gap > * + * { margin-top: 6rem; }
+}
 .home-card { display: flex; flex-direction: column; border: 1px solid var(--ui-border-accented); background: var(--ui-bg); box-shadow: 3px 3px 0 var(--ui-border); min-width: 0; }
 .home-card code { font-family: var(--font-mono); font-size: 0.875em; color: var(--site-code-fg); overflow-wrap: anywhere; }
 
