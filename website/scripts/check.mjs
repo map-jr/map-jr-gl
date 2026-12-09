@@ -293,6 +293,8 @@ try {
                     boxes: [...document.querySelectorAll('h1, h2, h3, p, li, pre, td')].map(element => element.getBoundingClientRect())
                         .filter(box => box.height && box.top < innerHeight && box.bottom > 0).map(box => [Math.round(box.top), Math.round(box.height)]),
                     height: document.documentElement.scrollHeight,
+                    // The height of each block of text on the page and its start, to name the block that changes.
+                    blocks: [...document.querySelectorAll('h1, h2, h3, p, li, pre, td')].map(element => `${element.tagName} ${Math.round(element.getBoundingClientRect().height)} px "${element.textContent.trim().slice(0, 50)}"`),
                     // The status of the faces, not `document.fonts.check()`: WebKit answers true for a face whose block
                     // period is over, before its file has arrived.
                     loaded: [...document.fonts].some(face => /^"?(Besley|IBM Plex Mono)"?$/.test(face.family) && face.status === 'loaded'),
@@ -306,7 +308,7 @@ try {
                 const moved = before.boxes.filter((box, i) => !after.boxes[i] || Math.abs(box[0] - after.boxes[i][0]) > 1 || Math.abs(box[1] - after.boxes[i][1]) > 1).length;
                 check(`${name}: the page was drawn before the fonts arrived`, requested > 0 && !before.loaded && before.boxes.length > 0, `requested: ${requested > 0}, loaded: ${before.loaded}, boxes: ${before.boxes.length}`);
                 check(`${name}: no box of the text of the first view moves`, moved === 0, `${moved} of ${before.boxes.length}`);
-                check(`${name}: the height of the document stays`, Math.abs(before.height - after.height) <= 1, `${before.height} px, then ${after.height} px`);
+                check(`${name}: the height of the document stays`, Math.abs(before.height - after.height) <= 1, `${before.height} px, then ${after.height} px${before.blocks.flatMap((block, i) => block === after.blocks[i] ? [] : [`; ${block} became ${after.blocks[i]}`]).slice(0, 2).join('')}`);
                 // The body text uses the fonts of the system (#3875).
                 const webFamilies = await page.evaluate(() => [...new Set([...document.fonts].map(face => face.family.replace(/"/g, '')))].join(', '));
                 check(`${name}: the page has no face of IBM Plex Sans`, !webFamilies.includes('IBM Plex Sans'), webFamilies);
