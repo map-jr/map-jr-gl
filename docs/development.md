@@ -356,6 +356,11 @@ The home page is `website/app/pages/index.vue` with the components of `website/a
   view of `home-scenes.ts` changes.
 - `HomeStyles.vue` shows pictures of a style in the light and the dark scheme. They are SVG files of the server
   renderer in `website/public/home/`, which `pnpm style-previews` writes. Run it again when the styles change.
+- The sections below the map share one scale of text and spacing: the classes `home-title`, `home-lead`,
+  `home-heading`, `home-text`, `home-note` and `home-gap` of `index.vue`. A new section uses them and sets no size of its
+  own, and `website/scripts/check.mjs` checks the sizes and the widths at 375, 768 and 1440 px.
+- `HomeCopyPrompt.vue` is the button "Copy prompt" of the migration prompt, which the compat section and the install
+  block show. It and the copy of the install command use `useCopy()` of `website/app/composables/useCopy.ts`.
 - The page measures nothing. Each figure of the cards comes from `docs/status.json` through `site.home` of the app
   config (`website/nuxt.config.ts`), so `pnpm status` changes the figures of the page.
 

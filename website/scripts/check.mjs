@@ -1142,6 +1142,10 @@ try {
             check('"Copied" changes back to "Copy page as markdown"', reverted);
             const second = await copy('Copy migration prompt', block);
             check('"Copy migration prompt" copies the block of the prompt', second.ok, second.detail);
+            // The section on the compat entry of the home page has the button "Copy prompt" of the install block (#3867).
+            await page.goto(base + '/', {waitUntil: 'load'});
+            const home = await copy('Copy prompt', block);
+            check('home page: "Copy prompt" of the compat section copies the block of the prompt', home.ok && await page.locator('[data-home-section="compat"] [data-home-copy-prompt]').count() === 1, home.detail);
             await context.close();
         }
     });
@@ -1157,6 +1161,8 @@ try {
             // The section on the compat entry shows the change of the imports, and the import of the CSS file is deleted (#3863).
             const diff = (/data-home-compat-diff[^>]*>([\s\S]*?)<\/pre>/.exec(html)?.[1] ?? '').replace(/<[^>]+>/g, '').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
             check('home page: the compat section deletes the import of the CSS file of MapLibre GL JS', diff.includes("- import 'maplibre-gl/dist/maplibre-gl.css';") && diff.includes("+ import {Map} from '@map-jr/map-jr-gl/maplibre-compat';"), diff.slice(0, 200));
+            // The owner's request of #3867: the page does not count the characters of the SVG templates of the road shields.
+            check('home page: no mention of the number of characters of a shield template', !/number of characters/i.test(html));
         }
     });
     await runGroup('21 home page', async () => {
@@ -1348,6 +1354,26 @@ try {
             await until(async () => (await shown())[0]?.endsWith('-light.svg'));
             const back = await shown();
             check('home page at 375 px: "light" switches back', back.length === 1 && back[0].endsWith('-light.svg') && await pressed('light'), back.join(', '));
+            await close();
+        }
+        // The sections below the map share one scale (#3867), at each width: one size for the titles of the sections, one for
+        // the titles of the cards and the points, at most three for the other paragraphs (the lead, the text and the note),
+        // and no paragraph wider than 38 em (about 75 characters). The figures (.home-figure-number) and the mono text
+        // (.figure-text) are left out.
+        for (const width of [375, 768, 1440]) {
+            const {page, close} = await open('/', {width, height: 900});
+            const scale = await page.evaluate(() => {
+                const sections = [...document.querySelectorAll('[data-home-section]')];
+                const of = selector => sections.flatMap(section => [...section.querySelectorAll(selector)]).filter(element => element.getClientRects().length > 0);
+                const sizes = elements => [...new Set(elements.map(element => getComputedStyle(element).fontSize))];
+                const paragraphs = of('p, .home-text').filter(element => !element.matches('.home-figure-number, .figure-text'));
+                const wide = paragraphs.filter(element => element.getBoundingClientRect().width > 38 * parseFloat(getComputedStyle(element).fontSize) + 1).map(element => `"${element.textContent.trim().slice(0, 30)}" ${Math.round(element.getBoundingClientRect().width)} px`);
+                return {sections: sections.length, titles: sizes(of('h2')), headings: sizes(of('h3, .home-heading')), paragraphs: sizes(paragraphs), wide};
+            });
+            check(`home page at ${width} px: the titles of the ${scale.sections} sections have one size`, scale.sections >= 6 && scale.titles.length === 1, scale.titles.join(', '));
+            check(`home page at ${width} px: the titles of the cards and the points have one size`, scale.headings.length === 1, scale.headings.join(', '));
+            check(`home page at ${width} px: the paragraphs of the sections have at most three sizes`, scale.paragraphs.length <= 3, scale.paragraphs.join(', '));
+            check(`home page at ${width} px: no paragraph of a section is wider than 38 em`, scale.wide.length === 0, scale.wide.join(' | '));
             await close();
         }
     });

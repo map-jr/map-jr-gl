@@ -20,7 +20,7 @@ const points: {icon: string; title: string; to?: string; link?: string; text: st
     {icon: 'i-lucide-sun-moon', title: 'Light and dark in one style', to: '/guide/color-scheme', link: 'Color scheme',
         text: 'Each style has a light and a dark branch. With the automatic color scheme, the map, its controls and its popups follow the setting of the system, and the map loads no second style.'},
     {icon: 'i-lucide-shield', title: 'Road shields of more than 70 countries',
-        text: 'The styles draw the road shields of 780 networks in more than 70 countries and territories on six continents, with no setup. Each shield has the shape and the colors of the real sign, from the shield definitions of OSM Americana, and an SVG template for each number of characters, so it does not stretch.'},
+        text: 'The styles draw the road shields of 780 networks in more than 70 countries and territories on six continents, with no setup. Each shield has the shape and the colors of the real sign, from the shield definitions of OSM Americana.'},
     {icon: 'i-lucide-server', title: 'A small first view', to: '/guide/server-rendering', link: 'Server rendering',
         text: 'Each layer says in its metadata what the server renderer keeps of it for the first view. The server renderer draws that view as SVG into the page.', more: {to: '/ssr', link: 'Tune the first view'}},
 ];
@@ -45,28 +45,24 @@ const points: {icon: string; title: string; to?: string; link?: string; text: st
           </template>
         </div>
       </div>
-      <p class="mt-3 text-sm text-muted">Pictures of the server renderer, Los Angeles at zoom 11.6. Try each style on <a href="#top" class="underline">the map at the top of this page</a>.</p>
+      <p class="mt-3 home-note">Pictures of the server renderer, Los Angeles at zoom 11.6. Try each style on <a href="#top" class="underline">the map at the top of this page</a>.</p>
     </div>
 
     <div>
       <ul class="grid gap-6">
         <li v-for="point in points" :key="point.title" class="flex gap-3">
-          <UIcon :name="point.icon" class="mt-1 size-5 shrink-0 text-primary" />
+          <UIcon :name="point.icon" class="mt-0.5 size-5 shrink-0 text-primary" />
           <div class="min-w-0">
-            <h3 class="font-sans! text-base font-semibold text-highlighted">{{ point.title }}</h3>
+            <h3 class="home-heading">{{ point.title }}</h3>
             <!-- eslint-disable-next-line vue/no-v-html -- the text of this file, not input -->
-            <p class="mt-1 text-sm text-pretty text-toned home-styles-text" v-html="point.text" />
-            <p class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+            <p class="mt-1.5 home-text" v-html="point.text" />
+            <div v-if="point.to || point.more" class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
               <NuxtLink v-if="point.to" :to="point.to" class="text-sm font-medium text-primary hover:underline">{{ point.link }} →</NuxtLink>
               <NuxtLink v-if="point.more" :to="point.more.to" class="text-sm font-medium text-primary hover:underline" data-home-tune>{{ point.more.link }} →</NuxtLink>
-            </p>
+            </div>
           </div>
         </li>
       </ul>
     </div>
   </div>
 </template>
-
-<style>
-.home-styles-text code { font-family: var(--font-mono); font-size: 0.8125rem; color: var(--site-code-fg); overflow-wrap: anywhere; }
-</style>

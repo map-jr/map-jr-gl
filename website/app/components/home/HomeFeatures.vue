@@ -17,9 +17,9 @@ const items = [
   <ul class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
     <li v-for="item in items" :key="item.title" class="home-card home-feature">
       <UIcon :name="item.icon" class="size-5 shrink-0 text-primary" />
-      <NuxtLink :to="item.to" class="home-feature-title">{{ item.title }}</NuxtLink>
+      <NuxtLink :to="item.to" class="home-feature-title home-heading">{{ item.title }}</NuxtLink>
       <!-- eslint-disable-next-line vue/no-v-html -- the text of this file, not input -->
-      <p v-html="item.text" />
+      <p class="home-text" v-html="item.text" />
     </li>
   </ul>
 </template>
@@ -27,10 +27,8 @@ const items = [
 <style>
 .home-feature { position: relative; gap: 0.5rem; padding: 1.125rem 1.25rem 1.25rem; }
 .home-feature:hover { border-color: var(--ui-border-inverted); }
-.home-feature-title { font-weight: 600; color: var(--ui-text-highlighted); }
 /* The whole card is the link. */
 .home-feature-title::after { content: ''; position: absolute; inset: 0; }
 .home-feature-title:focus-visible { outline: none; }
 .home-feature:has(.home-feature-title:focus-visible) { outline: 2px solid var(--ui-primary); outline-offset: 2px; }
-.home-feature p { font-size: 0.9375rem; line-height: 1.55; color: var(--ui-text-toned); text-wrap: pretty; }
 </style>
