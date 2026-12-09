@@ -251,7 +251,7 @@ export const fadeStep = (opacity: number, target: number, dt: number, fade: numb
 /** Camera feel, matching MapLibre's defaults so the map responds the way people expect. */
 /**
  * The curve of flyTo (van Wijk and Nuij, as `flyTo` of MapLibre GL JS 6.17) from `tr` to `to`. `o` is [curve, speed,
- * screenSpeed, minZoom, maxDuration, 1 when the duration follows from the distance]. Returns [r0, rho, S, the factor of
+ * screenSpeed, minZoom, maxDuration, 1 when the duration follows from the distance, and the wait of `route`]. Returns [r0, rho, S, the factor of
  * u, the sign of an exponential zoom when the center does not move (else 0), the duration in milliseconds]; S is 0 when
  * the camera eases instead (nothing to fly, or longer than maxDuration, which is then a jump).
  */
@@ -294,6 +294,31 @@ function globeWay([lng0, lat0, dLng, dLat]: number[], t: number): [number, numbe
         part = (sec(s0 + t * (s1 - s0)) - sec(s0)) / (sec(s1) - sec(s0));
     }
     return [((lng0 + dLng * part) % 360 + 540) % 360 - 180, lat];
+}
+/**
+ * An animation of the camera. `route` has the coarse tiles of the path of a flight (see `route`), and the camera waits
+ * at its start until `hold` (a time of the clock) while one of them loads.
+ */
+type Ease = {from: number[]; to: number[]; start: number; duration: number; around?: [number, number]; anchor?: [number, number]; easing?: number[]; fly?: number[]; globe?: boolean; way?: number[]; route?: [string, TileID, string, number][]; hold?: number};
+/** Puts `tr` where the animation `e` is at the progress `k` (0 to 1, after the easing). */
+function pose(tr: Transform, e: Ease, k: number) {
+    const v = e.from.map((f, i) => f + (e.to[i] - f) * k);
+    let part = k;
+    if (e.fly) {
+        // flyTo (van Wijk and Nuij, as in MapLibre GL JS): w is the width of the view relative to the start, u the
+        // part of the way that the center has gone.
+        const [r0, rho, S, c, sign] = e.fly, s = k * S;
+        const u = sign ? 0 : c * (Math.cosh(r0) * Math.tanh(r0 + rho * s) - Math.sinh(r0));
+        v[0] = e.from[0] + (e.to[0] - e.from[0]) * u; v[1] = e.from[1] + (e.to[1] - e.from[1]) * u; part = u;
+        v[2] = k < 1 ? e.from[2] - Math.log2(sign ? Math.exp(sign * rho * s) : Math.cosh(r0) / Math.cosh(r0 + rho * s)) : e.to[2];
+    }
+    tr.zoom = v[2];
+    tr.padding = [v[5], v[6], v[7], v[8]];
+    tr.set(undefined, undefined, v[3], v[4], v[9]);
+    if (e.around && e.anchor) tr.setLocationAt(e.anchor[0], e.anchor[1], e.around[0], e.around[1]);
+    else if (e.way) { [tr.lng, tr.lat] = globeWay(e.way, part); tr.constrain(); }
+    else { [tr.lng, tr.lat] = tr.toLngLat(v[0], v[1]); tr.constrain(); }
+    if (e.globe) { tr.zoom = clamp(v[2] + keepSize(0, tr.lat), tr.minZoom, tr.maxZoom); tr.constrain(); }
 }
 const defaultEasing = bezier(0.25, 0.1, 0.25, 1), inertiaEasing = bezier(0, 0, 0.3, 1);
 const WHEEL_STEP = 4.000244140625, WHEEL_RATE = 1 / 450, TRACKPAD_RATE = 1 / 100;
@@ -380,7 +405,7 @@ export class Engine {
     private seq = 0;
     private moving = false;
 
-    private ease: {from: number[]; to: number[]; start: number; duration: number; around?: [number, number]; anchor?: [number, number]; easing?: number[]; fly?: number[]; globe?: boolean; way?: number[]} | null = null;
+    private ease: Ease | null = null;
     private wheel: {
         delta: number; kind: 'wheel' | 'trackpad'; x: number; y: number; lastEvent: number; snap?: number;
         target?: number; start?: number; easing?: (t: number) => number; doneAt?: number;
@@ -1223,6 +1248,7 @@ export class Engine {
                 // (With `around`, the end differs from `to` in its center: the point under `around` stays there.)
                 if (c.around && this.ease.anchor) to.setLocationAt(this.ease.anchor[0], this.ease.anchor[1], c.around[0], c.around[1]);
                 this.aim(to);
+                if (this.ease.fly) this.route(this.ease, c.fly![6]);
                 this.centreGiven = !c.around;
                 break;
             }
@@ -1429,6 +1455,30 @@ export class Engine {
         this.repaint();
     }
 
+    /**
+     * Requests the coarse tiles of the path of the flight `e` at its start, because the tiles of the view arrive too late
+     * for most frames of a long flight (#3936). The camera is put at 95 points of the way, the tiles of each are taken 3
+     * zoom levels coarser, and the 20 tiles that the most points need are requested, without those that the map has.
+     * A flight that zooms out by less than 5 zoom levels from its start requests nothing: there the cost was larger than
+     * the gain. `wait` (`fly.preload` of `moveTo`, in milliseconds) holds the camera at the start until those tiles have
+     * arrived, at most that long.
+     */
+    private route(e: Ease, wait = 0) {
+        const at: Transform[] = [], counts = new Map<string, [string, TileID, string, number]>();
+        for (let i = 1; i < 96; i++) { const p = Object.assign(new Transform(), this.tr); pose(p, e, defaultEasing(i / 96)); at.push(p); }
+        if (this.tr.zoom - Math.min(...at.map(p => p.zoom)) < 5) return;
+        for (const p of at) for (const source in this.style.sources) {
+            const src = this.style.sources[source];
+            if (src.coordinates || src.type === 'geojson' || !this.layers.some(l => l.source === source && l.visible && p.zoom >= l.minzoom && p.zoom < l.maxzoom)) continue;
+            for (const id of p.tileCover(src.minzoom, src.maxzoom, src.tileSize * 8, src.type === 'raster' || src.type === 'raster-dem', this.lod[source])) {
+                const key = source + '|' + id.key, n = counts.get(key);
+                if (!this.tiles.has(key)) counts.set(key, [source, id, key, (n?.[3] ?? 0) + 1]);
+            }
+        }
+        // (They are requested now, before the tiles of the target, and they finish when a newer movement starts; see `early`.)
+        for (const [source, id, key] of e.route = [...counts.values()].sort((a, b) => b[3] - a[3] || a[1].z - b[1].z).slice(0, 20)) { this.request(source, id, key); const t = this.tiles.get(key); if (t) { t.used = -1; this.early.add(key); } }
+        if (wait > 0) e.hold = this.clock() + +wait;
+    }
     private stop() { this.ease = null; this.wheel = null; this.fling = null; this.grab = null; this.target = null; }
 
     /** Sets the view whose tiles are requested early. A newer movement replaces the view of an older one. */
@@ -1532,24 +1582,11 @@ export class Engine {
         if (this.ease) {
             // (The time of a frame can be before the start of an ease that came in the same frame: `t` is not below 0, or
             // the table of a custom easing gives NaN.)
-            const e = this.ease, t = Math.max(0, Math.min(1, (now - e.start) / e.duration)), q = e.easing, j = t * 64 | 0, k = q ? q[j] + ((q[j + 1] ?? q[j]) - q[j]) * (t * 64 - j) : defaultEasing(t);
-            const v = e.from.map((f, i) => f + (e.to[i] - f) * k);
-            let part = k;
-            if (e.fly) {
-                // flyTo (van Wijk and Nuij, as in MapLibre GL JS): w is the width of the view relative to the start, u the
-                // part of the way that the center has gone.
-                const [r0, rho, S, c, sign] = e.fly, s = k * S;
-                const u = sign ? 0 : c * (Math.cosh(r0) * Math.tanh(r0 + rho * s) - Math.sinh(r0));
-                v[0] = e.from[0] + (e.to[0] - e.from[0]) * u; v[1] = e.from[1] + (e.to[1] - e.from[1]) * u; part = u;
-                v[2] = k < 1 ? e.from[2] - Math.log2(sign ? Math.exp(sign * rho * s) : Math.cosh(r0) / Math.cosh(r0 + rho * s)) : e.to[2];
-            }
-            tr.zoom = v[2];
-            tr.padding = [v[5], v[6], v[7], v[8]];
-            tr.set(undefined, undefined, v[3], v[4], v[9]);
-            if (e.around && e.anchor) tr.setLocationAt(e.anchor[0], e.anchor[1], e.around[0], e.around[1]);
-            else if (e.way) { [tr.lng, tr.lat] = globeWay(e.way, part); tr.constrain(); }
-            else { [tr.lng, tr.lat] = tr.toLngLat(v[0], v[1]); tr.constrain(); }
-            if (e.globe) { tr.zoom = clamp(v[2] + keepSize(0, tr.lat), tr.minZoom, tr.maxZoom); tr.constrain(); }
+            const e = this.ease;
+            // (With `fly.preload` of `moveTo`, the flight starts when the coarse tiles of its path have arrived, or at `hold`.)
+            if (e.hold! > now && e.route!.some(([, , key]) => { const t = this.tiles.get(key); return t?.state === 'loading' && !t.built; })) e.start = now;
+            const t = Math.max(0, Math.min(1, (now - e.start) / e.duration)), q = e.easing, j = t * 64 | 0, k = q ? q[j] + ((q[j + 1] ?? q[j]) - q[j]) * (t * 64 - j) : defaultEasing(t);
+            pose(tr, e, k);
             if (t >= 1) this.ease = null, this.target = null;
         }
         const w = this.wheel;
@@ -2192,6 +2229,8 @@ export class Engine {
         // source, the nearest to the center of that view first. When a newer movement starts, the tiles of the older one
         // that were not requested yet are not requested, and those on their way finish and stay in the cache.
         const aim = this.target;
+        // (The coarse tiles of the path of a flight are kept while it runs; see `route`.)
+        for (const [, , key] of this.ease?.route ?? []) { const t = this.tiles.get(key); if (t) { wanted.add(key); if (t.state !== 'loading') t.used = frameNo; } }
         const prefetch = (source: string, ground: boolean) => {
             if (!aim) return;
             const src = this.style.sources[source];

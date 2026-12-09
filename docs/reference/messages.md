@@ -1525,6 +1525,14 @@ The decoder of MapLibre Tiles rejected the bytes of a tile, which are cut off or
 The source "<source>" has a tile that is not valid MapLibre Tiles (<reason>). The map skips this tile. Check that the tiles of the source are in the encoding "mlt".
 ```
 
+## E3936
+
+`Warning` `Main API` `Development build only`
+
+```text
+<call>: "fly.preload" is <preload>, which is not a number of milliseconds of 0 or more. Write a number, for example fly: {preload: 1000}, or leave it out.
+```
+
 ## E238
 
 `Warning` `Both entries`
