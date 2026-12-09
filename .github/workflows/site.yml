@@ -14,10 +14,10 @@ name: Docs site
 on:
   pull_request:
     # package.json is here because the header of the site shows the version of the library.
-    paths: ['website/**', 'docs/**', 'examples/**', 'demo/bench.*', 'scripts/site.mjs', 'package.json', '.github/workflows/site.yml']
+    paths: ['website/**', 'docs/**', 'examples/**', 'demo/bench.*', 'scripts/site.mjs', 'src/server/**', 'package.json', '.github/workflows/site.yml']
   push:
     branches: [main]
-    paths: ['website/**', 'docs/**', 'examples/**', 'demo/bench.*', 'scripts/site.mjs', 'package.json', '.github/workflows/site.yml']
+    paths: ['website/**', 'docs/**', 'examples/**', 'demo/bench.*', 'scripts/site.mjs', 'src/server/**', 'package.json', '.github/workflows/site.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -56,6 +56,14 @@ jobs:
           key: site-sources-${{ github.run_id }}
           restore-keys: site-sources-
       - run: pnpm generate
+        working-directory: website
+      # The first paint of the home page (website/app/assets/home-first-paint.html) is a file that the renderer of
+      # src/server/ writes, so it goes stale when the renderer, the style or the first view changes (#3653). The check
+      # renders it again and fails when the file differs. It reads the style and the tiles from styles.map-jr.org and
+      # OpenFreeMap, which the build of the site does not (#1391), so a change of those tiles can fail it: run
+      # `pnpm --dir website first-paint` and commit the file.
+      - name: Check the first paint of the home page
+        run: node scripts/first-paint.mjs --check
         working-directory: website
       - uses: actions/upload-artifact@v7
         with:
