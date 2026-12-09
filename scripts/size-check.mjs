@@ -12,8 +12,14 @@ function withStaticImports(file, seen = new Set()) {
     for (const m of code.matchAll(/(?:import|export)\s*(?:[^'"()]*?from\s*)?["']\.\/([^"']+)["']/g)) withStaticImports(m[1], seen);
     return seen;
 }
+/** The same with the chunks that every map fetches at its start, with its style: the gestures (#3970). */
+function withStartChunks(file) {
+    const files = withStaticImports(file);
+    for (const f of [...files]) for (const m of readFileSync('dist/' + f, 'utf8').matchAll(/import\(\s*[`"']\.\/(map-jr-gl-input-[\w-]+\.js)[`"']\s*\)/g)) withStaticImports(m[1], files);
+    return files;
+}
 const gz = files => [...files].reduce((sum, f) => sum + gzipSync(readFileSync('dist/' + f)).length, 0) / 1024;
-const page = withStaticImports('map-jr-gl.js'), compat = withStaticImports('map-jr-gl-maplibre-compat.js'), engines = readdirSync('dist').filter(f => f.startsWith('map-jr-gl-engine-entry') && f.endsWith('.js')).map(f => withStaticImports(f));
+const page = withStartChunks('map-jr-gl.js'), compat = withStartChunks('map-jr-gl-maplibre-compat.js'), engines = readdirSync('dist').filter(f => f.startsWith('map-jr-gl-engine-entry') && f.endsWith('.js')).map(f => withStaticImports(f));
 // (The development build can have an engine file of its own, which imports the files of that build. The budget is for
 // the engine of the production build: the one that shares the most files with the production page. Both engines can
 // share a small chunk with the page (the runtime of the bundler), so "shares a file" alone can pick the wrong one.)
@@ -39,8 +45,8 @@ const worker = gz(['map-jr-gl-worker.js']), target = maplibre / 3, line = maplib
 // of it that can load on demand without breaking a synchronous API of MapLibre GL JS.
 const COMPAT_ALLOWANCE = 9.5, compatTarget = target + COMPAT_ALLOWANCE;
 const row = (name, kb) => console.log(`info  ${name}: ${Math.round(kb * 1024)} bytes gzip, ${kb.toFixed(1)} KB`);
-row('page script, up front (' + [...page].length + ' files)', gz(page));
-row('page script of maplibre-compat, up front (' + [...compat].length + ' files)', gz(compat));
+row('page script, up front and at the start (' + [...page].length + ' files)', gz(page));
+row('page script of maplibre-compat, up front and at the start (' + [...compat].length + ' files)', gz(compat));
 row('map-jr-gl-worker.js', worker);
 const sizes = [
     // What a page downloads before the map can draw, for each entry.
@@ -103,6 +109,6 @@ for (const [[name, kb], goal, what] of [[sizes[0], target, 'a third of MapLibre 
 console.log(`info  MapLibre GL JS downloads ${maplibre.toFixed(1)} KB gzip (page script, worker and CSS). A map of this library downloads ${(maplibre / (gz(page) + worker)).toFixed(2)} times less, and ${(maplibre / (gz(compat) + worker)).toFixed(2)} times less with maplibre-compat.`);
 // The limits are for the production build. The development build (`dist/*.dev.js`) has no limit: it is the same code
 // with the loader of the checks for common mistakes, and that file of checks is downloaded after the map has started.
-const dev = withStaticImports('map-jr-gl.dev.js'), mistakes = readdirSync('dist').filter(f => /^map-jr-gl-mistakes-.*\.js$/.test(f));
+const dev = withStartChunks('map-jr-gl.dev.js'), mistakes = readdirSync('dist').filter(f => /^map-jr-gl-mistakes-.*\.js$/.test(f));
 console.log(`info  page script of the development build, up front: ${gz(dev).toFixed(1)} KB gzip (${Math.round((gz(dev) - gz(page)) * 1024)} bytes more), and ${gz(mistakes).toFixed(1)} KB gzip of checks on demand`);
 if (!ok) { console.error('The built library is larger than a limit. Make it smaller. The limit of the download is 40% of MapLibre GL JS, and its target is a third; a change of a limit or of a ceiling needs the owner.'); process.exit(1); }

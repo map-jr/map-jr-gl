@@ -134,7 +134,7 @@ for (const file of [...docs, ...readdirSync(path.join(root, 'examples'), {recurs
 const OTHER_PROJECTS = new Set([
     'similarity-scan.md src/types.ts', // of maplibre-contour
     'maplibre-differences.md src/ui/default_locale.ts', // of MapLibre GL JS
-    'map.ts src/ui/handler/mouse.ts', // of MapLibre GL JS
+    'input.ts src/ui/handler/mouse.ts', // of MapLibre GL JS
 ]);
 const filesOf = dir => readdirSync(path.join(root, dir), {recursive: true}).map(f => dir + '/' + f.split(path.sep).join('/'));
 const naming = [...docs, 'CLAUDE.md', 'CONTRIBUTING.md', 'build.mjs', ...filesOf('scripts').filter(f => /\.(mjs|js|ts)$/.test(f) && f !== 'scripts/check-consistency.mjs'), ...filesOf('src').filter(f => f.endsWith('.ts'))];

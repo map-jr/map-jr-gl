@@ -38,11 +38,14 @@ const spec = run('node test/conformance/spec.mjs');
 const render = existsSync(root + 'test/conformance/render-tests.json') ? trackedSummary(new URL('../test/conformance/', import.meta.url)).totals : null;
 // The sizes are the bytes that `pnpm test:size` prints (scripts/size-check.mjs), which has the target and the limit.
 const bytes = (dir, files) => [...files].reduce((n, f) => n + gzipSync(readFileSync(root + dir + f)).length, 0);
-// A page script is the file of the entry and the files that it imports when it loads (not the ones that it imports on demand).
+// A page script is the file of the entry and the files that it imports when it loads, with the chunk of the gestures (not the ones that it imports on demand).
 const upFront = (file, seen = new Set()) => {
     if (seen.has(file)) return seen;
     seen.add(file);
-    for (const m of readFileSync(root + 'dist/' + file, 'utf8').matchAll(/(?:import|export)\s*(?:[^'"()]*?from\s*)?["']\.\/([^"']+)["']/g)) upFront(m[1], seen);
+    const code = readFileSync(root + 'dist/' + file, 'utf8');
+    for (const m of code.matchAll(/(?:import|export)\s*(?:[^'"()]*?from\s*)?["']\.\/([^"']+)["']/g)) upFront(m[1], seen);
+    // (The chunk of the gestures loads with the style of every map, #3970: it counts as part of the page script.)
+    for (const m of code.matchAll(/import\(\s*[`"']\.\/(map-jr-gl-input-[\w-]+\.js)[`"']\s*\)/g)) upFront(m[1], seen);
     return seen;
 };
 const page = bytes('dist/', upFront('map-jr-gl.js')), compat = bytes('dist/', upFront('map-jr-gl-maplibre-compat.js')), worker = bytes('dist/', ['map-jr-gl-worker.js']);

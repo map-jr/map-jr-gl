@@ -1,6 +1,7 @@
 // After the renderers, on pages of their own: pixelRatio, unsupported layer types, a null source, loseContext()
-// twice. test/interact.mjs runs these checks once, after the areas of each renderer (see docs/development.md).
-import {browser, origin, check} from './setup.mjs';
+// twice, input before the chunk of the gestures arrives. test/interact.mjs runs these checks once, after the areas of
+// each renderer (see docs/development.md).
+import {browser, origin, check, renderers} from './setup.mjs';
 
 export default async function pagesCompat() {
     // The compat constructor option pixelRatio sets the size of the canvas, as in MapLibre GL JS (#662).
@@ -106,5 +107,66 @@ export default async function pagesCompat() {
         });
         check('[main] after a lost WebGL context the map does not call loseContext() on the lost context, and remove() loses the new one', calls.lost && calls.restart && calls.whileLost === 0 && calls.all === 2, JSON.stringify(calls));
         await page.close();
+    }
+    // The gestures are a chunk that the map fetches with its style (#3970). Input that arrives before the chunk is kept and
+    // given to it in order, and a handler that the page turns off before the chunk arrives is off for that input. (A fresh
+    // page for each run: the browser keeps a module that it has loaded.)
+    for (const mode of renderers) {
+        const run = async (held, off) => {
+            const page = await browser.newPage({viewport: {width: 900, height: 600}});
+            let release, asked = 0;
+            const gate = new Promise(r => { release = r; });
+            if (held) await page.route(/map-jr-gl-input-/, async route => { asked++; await gate; await route.continue(); });
+            try {
+                await page.goto(origin + '/bench');
+                await page.evaluate(async ([mode, off]) => {
+                    const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json();
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'host', style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+                    const m = window.m = new mod.Map({container: el, style, center: [-74.0065, 40.7085], zoom: 14.3, renderer: mode, attributionControl: false});
+                    if (off) { m.dragPan.disable(); m.keyboard.disable(); }
+                    await new Promise((resolve, reject) => { m.once('load', resolve); setTimeout(() => reject(new Error('the map did not load in 20 s')), 20000); });
+                }, [mode, off]);
+                await page.mouse.move(450, 300); await page.mouse.down(); await page.mouse.move(600, 400, {steps: 8}); await page.waitForTimeout(300); await page.mouse.up();
+                await page.waitForTimeout(500);
+                await page.mouse.wheel(0, -300); await page.waitForTimeout(800);
+                await page.focus('#host canvas'); await page.keyboard.press('ArrowRight'); await page.waitForTimeout(500);
+                const before = await page.evaluate(() => ({center: window.m.getCenter().toArray(), zoom: window.m.getZoom()}));
+                release();
+                // (Until the map has stopped and its center stays the same for 300 ms.)
+                const view = await page.evaluate(async () => {
+                    const m = window.m, view = () => ({center: m.getCenter().toArray(), zoom: m.getZoom()});
+                    for (let i = 0, last = ''; i < 150; i++) { const now = JSON.stringify(view()); if (!m.isMoving() && now === last) break; last = now; await new Promise(r => setTimeout(r, 300)); }
+                    return {...view(), dragPan: m.dragPan.isEnabled()};
+                });
+                return {asked, before, ...view};
+            } finally { await page.close(); }
+        };
+        try {
+            const start = {center: [-74.0065, 40.7085], zoom: 14.3}, plain = await run(false, false), held = await run(true, false), off = await run(true, true);
+            const same = (a, b) => Math.abs(a.zoom - b.zoom) < 1e-6 && Math.abs(a.center[0] - b.center[0]) < 1e-7 && Math.abs(a.center[1] - b.center[1]) < 1e-7;
+            check(`[${mode}] compat: a drag, a wheel and a key before the chunk of the gestures arrives move the map, after it arrives, to where they move it without the wait`,
+                held.asked === 1 && same(held.before, start) && !same(plain, start) && same(held, plain), JSON.stringify({plain, held}));
+            // (Only the wheel zooms, around the pointer: the center that it gives is the same as without the drag and the key.)
+            const wheelOnly = await (async () => {
+                const page = await browser.newPage({viewport: {width: 900, height: 600}});
+                try {
+                    await page.goto(origin + '/bench');
+                    await page.evaluate(async mode => {
+                        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json();
+                        const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'host', style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+                        const m = window.m = new mod.Map({container: el, style, center: [-74.0065, 40.7085], zoom: 14.3, renderer: mode, attributionControl: false});
+                        await new Promise(r => m.once('load', r));
+                    }, mode);
+                    await page.mouse.move(600, 400); await page.mouse.wheel(0, -300);
+                    return await page.evaluate(async () => {
+                        const m = window.m, view = () => ({center: m.getCenter().toArray(), zoom: m.getZoom()});
+                        for (let i = 0, last = ''; i < 150; i++) { const now = JSON.stringify(view()); if (!m.isMoving() && now === last) break; last = now; await new Promise(r => setTimeout(r, 300)); }
+                        return view();
+                    });
+                } finally { await page.close(); }
+            })();
+            check(`[${mode}] compat: dragPan.disable() and keyboard.disable() before the chunk of the gestures arrives stop the drag and the key that come before it, and the wheel still zooms`,
+                off.asked === 1 && !off.dragPan && same(off, wheelOnly) && !same(off, start), JSON.stringify({off, wheelOnly}));
+        } catch (e) { check(`[${mode}] compat: the test of input before the chunk of the gestures was completed`, false, String(e.message).split('\n')[0]); }
     }
 }

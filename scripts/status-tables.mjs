@@ -37,7 +37,7 @@ export function statusBlock(f) {
     return ['<!-- status:start -->',
         `These figures are written by \`pnpm status\`. They compare this library with MapLibre GL JS ${f.maplibre}. The file [docs/status.json](docs/status.json) has the same figures.`, '',
         `Unit tests: ${f.unitTests.pass} pass and ${f.unitTests.fail} fail.`, '',
-        'Sizes, in KB (gzip). The page script of MapLibre GL JS includes its CSS. The page script of this library is the file of the entry and the files that it imports when it loads.', '',
+        'Sizes, in KB (gzip). The page script of MapLibre GL JS includes its CSS. The page script of this library is the file of the entry and the files that it imports when it loads, with the chunk of the gestures that every map loads with its style.', '',
         ...table(['File', 'Map Jr. GL', 'MapLibre GL JS', 'Share'], f.sizes.map(s => [s.file, kb(s.bytes), kb(s.maplibreBytes), s.maplibreBytes ? share(s.bytes, s.maplibreBytes) : '']), [1, 2, 3]), '',
         'Compatibility with MapLibre GL JS, tested with the entry `@map-jr/map-jr-gl/maplibre-compat`:', '',
         ...table(['Area', 'Map Jr. GL', 'MapLibre GL JS', 'Map Jr. GL / MapLibre GL JS', 'Details'], f.compatibility.map(compatibilityRow), [1, 2, 3]), '',
@@ -55,7 +55,7 @@ export function statusBlock(f) {
  */
 export function sizesBlock(f) {
     return ['<!-- sizes:start -->',
-        `Sizes in KB, compressed with gzip, next to MapLibre GL JS ${f.maplibre}. The page script of MapLibre GL JS includes its CSS. The page script of Map Jr. GL is the file of the entry and the files that it imports when it loads.`, '',
+        `Sizes in KB, compressed with gzip, next to MapLibre GL JS ${f.maplibre}. The page script of MapLibre GL JS includes its CSS. The page script of Map Jr. GL is the file of the entry and the files that it imports when it loads, with the chunk of the gestures that every map loads with its style.`, '',
         ...table(['File', 'Map Jr. GL', 'MapLibre GL JS', 'Share'], f.sizes.map(s => [s.file, kb(s.bytes), kb(s.maplibreBytes), s.maplibreBytes ? share(s.bytes, s.maplibreBytes) : '']), [1, 2, 3]),
         '<!-- sizes:end -->'].join('\n');
 }

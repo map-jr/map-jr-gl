@@ -734,7 +734,7 @@ and its name in `areas` or `after`.
 | `compat-camera.mjs` | The camera of the compat `Map`: `maxBounds`, `fitBounds`, `calculateCameraOptions…`, constraints, `coveringTiles`, `zoomIn`, `bearingSnap`, `zoomSnap`, inertia, `eventData` |
 | `popups-markers.mjs` | Accessibility, `Popup`, the drags and clicks of a `Marker`, the attribution, the control corners, the compass, rotate drags |
 | `elevation-and-hash.mjs` | Terrain off and on, the elevation of the center, the field of view, the options `hash` and `bounds`, `color-relief`, the encoding `custom`, the labels of high zooms |
-| `pages-compat.mjs` | After the renderers, on pages of their own: `pixelRatio`, unsupported layer types, a null source, `loseContext()` twice |
+| `pages-compat.mjs` | After the renderers, on pages of their own: `pixelRatio`, unsupported layer types, a null source, `loseContext()` twice, input before the chunk of the gestures arrives |
 | `pages-terrain.mjs` | After the renderers, on pages of their own: 3D terrain (the camera over a plateau, `getBounds`, buildings on slopes, `idle` and the pictures of the ground) |
 | `pages-restart.mjs` | After the renderers, on pages of their own: a restart after a lost context, `refreshExpiredTiles`, the server-rendered SVG |
 

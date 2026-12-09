@@ -53,7 +53,7 @@ These figures are written by `pnpm status`. They compare this library with MapLi
 
 Unit tests: 1409 pass and 0 fail.
 
-Sizes, in KB (gzip). The page script of MapLibre GL JS includes its CSS. The page script of this library is the file of the entry and the files that it imports when it loads.
+Sizes, in KB (gzip). The page script of MapLibre GL JS includes its CSS. The page script of this library is the file of the entry and the files that it imports when it loads, with the chunk of the gestures that every map loads with its style.
 
 | File | Map Jr. GL | MapLibre GL JS | Share |
 |---|---:|---:|---:|

@@ -2827,6 +2827,24 @@ server render: "<option name>" is <size>. Pass the <option name> in CSS pixels a
 server render: "<option name>" is <size>. Pass the <option name> in CSS pixels as a number greater than 0, for example <option name>: 500.
 ```
 
+## E3970
+
+`Error` `Both entries`
+
+The file of the gestures, `map-jr-gl-input-<hash>.js`, is a chunk that the page script imports when a map starts. A server or a cache that has only some files of `dist/` lacks it. The map still draws, and the next map tries again.
+
+`Production build`
+
+```text
+[map-jr-gl] E3970 https://map-jr.org/e/3970 reason=…
+```
+
+`Development build`
+
+```text
+The gestures of the map did not load (<reason>), so the map does not move with the pointer, the wheel or the keys. Serve every file of dist/ from the folder of the page script.
+```
+
 ## E10070
 
 `Error` `Compat entry`

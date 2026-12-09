@@ -5350,6 +5350,61 @@ for (const renderer of renderers) {
     } catch (e) { check(`[${renderer}] the test of warnings after a removed map was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// The gestures are a chunk that the map fetches with its style (#3970). Input that arrives before the chunk is kept and
+// given to it in order: a drag, a wheel and a key while the chunk is held back move the map to where they move it
+// without the wait. (A fresh page for each run: the browser keeps a module that it has loaded.)
+for (const renderer of renderers) {
+    const run = async held => {
+        const page = await browser.newPage({viewport: {width: 900, height: 600}});
+        let release, asked = 0;
+        const gate = new Promise(r => { release = r; });
+        if (held) await page.route(/map-jr-gl-input-/, async route => { asked++; await gate; await route.continue(); });
+        try {
+            await page.goto(origin + '/bench');
+            await page.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.js'), style = await (await fetch('/style.json')).json();
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'host', style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+                const h = window.h = lib.createMap(el, {style, initialView: {center: [-74.0065, 40.7085], zoom: 14.3}, renderer, attribution: false});
+                await new Promise((resolve, reject) => { const off = h.state.subscribe(s => s.loaded, v => { if (v) { off(); resolve(); } }); setTimeout(() => reject(new Error('the map did not load in 20 s')), 20000); });
+            }, renderer);
+            await page.mouse.move(450, 300); await page.mouse.down(); await page.mouse.move(600, 400, {steps: 8}); await page.waitForTimeout(300); await page.mouse.up();
+            await page.waitForTimeout(500);
+            await page.mouse.wheel(0, -300); await page.waitForTimeout(800);
+            await page.focus('#host canvas'); await page.keyboard.press('ArrowRight'); await page.waitForTimeout(500);
+            const before = await page.evaluate(() => window.h.state.get().view);
+            release();
+            // (Until the map has stopped and its center stays the same for 300 ms.)
+            const view = await page.evaluate(async () => {
+                for (let i = 0, last = ''; i < 150; i++) { const s = window.h.state.get(), now = JSON.stringify(s.view); if (!s.moving && now === last) break; last = now; await new Promise(r => setTimeout(r, 300)); }
+                return window.h.state.get().view;
+            });
+            return {asked, before: {center: before.center, zoom: before.zoom}, center: view.center, zoom: view.zoom};
+        } finally { await page.close(); }
+    };
+    try {
+        const plain = await run(false), held = await run(true);
+        const same = (a, b) => Math.abs(a.zoom - b.zoom) < 1e-6 && Math.abs(a.center[0] - b.center[0]) < 1e-7 && Math.abs(a.center[1] - b.center[1]) < 1e-7;
+        const start = {center: [-74.0065, 40.7085], zoom: 14.3};
+        check(`[${renderer}] a drag, a wheel and a key before the chunk of the gestures arrives move the map, after it arrives, to where they move it without the wait`,
+            held.asked === 1 && same(held.before, start) && !same(plain, start) && same(held, plain), JSON.stringify({plain, held}));
+    } catch (e) { check(`[${renderer}] the test of input before the chunk of the gestures was completed`, false, String(e.message).split('\n')[0]); }
+    // A chunk of the gestures that does not load gives an error with its code, and the map still loads.
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    try {
+        await page.route(/map-jr-gl-input-/, route => route.abort());
+        await page.goto(origin + '/bench');
+        const failed = await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js'), style = await (await fetch('/style.json')).json(), said = [];
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            const h = lib.createMap(el, {style, initialView: {center: [-74.0065, 40.7085], zoom: 14.3}, renderer, attribution: false, onError: e => said.push(e.message)});
+            for (let i = 0; i < 200 && !(h.state.get().loaded && said.length); i++) await new Promise(r => setTimeout(r, 100));
+            return {loaded: h.state.get().loaded, said};
+        }, renderer);
+        check(`[${renderer}] a chunk of the gestures that does not load gives the error E3970, and the map still loads`,
+            failed.loaded && failed.said.length === 1 && failed.said[0].startsWith('[map-jr-gl] E3970 The gestures of the map did not load'), JSON.stringify(failed));
+    } catch (e) { check(`[${renderer}] the test of a chunk of the gestures that does not load was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // A map that is destroyed while it loads (React StrictMode does this on each mount), and two maps in one element.
 {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
