@@ -65,6 +65,7 @@ const instance = () => map.value?.instance() ?? null;
         <h2 id="home-figures" class="home-title">Compared with MapLibre GL JS</h2>
         <HomeFigures class="mt-8" />
       </section>
+      <HomeCompat class="mt-20 lg:mt-24" />
 
       <section class="mt-20 lg:mt-24" aria-labelledby="home-frameworks" data-home-section="frameworks">
         <HomeFrameworks />
