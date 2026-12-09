@@ -665,7 +665,7 @@ function outOfReach(l: LabelSrc, ox: number, oy: number, size: number, pad: numb
     if (shaped) {
         // (In ems, across and down: the offsets, the baseline shift, and the whole text, which is the most that a box can reach
         // on one side of the anchor.)
-        let e = Math.abs(l.offset[0]) + Math.abs(l.offset[1]) + Math.max(0, l.radial) + 7 / 24;
+        let e = Math.abs(l.offset[0]) + Math.abs(l.offset[1]) + (l.radial > 0 ? l.radial : 0) + 7 / 24;
         for (const o of l.varOffset ?? []) if (typeof o !== 'string') e = Math.max(e, Math.abs(o[0]) + Math.abs(o[1]) + 7 / 24);
         l.reach = [e + Math.max(shaped.width, vshaped?.width ?? 0, 0) / EM, e + Math.max(shaped.height, vshaped?.height ?? 0) / EM, gen];
     }
@@ -734,7 +734,8 @@ function variableAnchors(l: LabelSrc, anchors: string[], cand: number[], n: numb
     if (l.varOffset?.length) {
         for (let i = 0; i + 1 < l.varOffset.length; i += 2) { const o = l.varOffset[i + 1] as [number, number]; n = addAnchor(anchors, cand, n, l.varOffset[i] as string, o[0], o[1], w, h, pad, size); }
     } else for (const a of l.varAnchor!) {
-        if (l.radial) { const r = rx_(a, Math.max(0, l.radial)); n = addAnchor(anchors, cand, n, a, side(a, r, false), side(a, r, true), w, h, pad, size); }
+        // (As in MapLibre GL JS, a `text-radial-offset` that is set, also 0, replaces `text-offset`: an unset one is NaN.)
+        if (l.radial === l.radial) { const r = rx_(a, Math.max(0, l.radial)); n = addAnchor(anchors, cand, n, a, side(a, r, false), side(a, r, true), w, h, pad, size); }
         else n = addAnchor(anchors, cand, n, a, side(a, Math.abs(l.offset[0]), false), side(a, Math.abs(l.offset[1]), true), w, h, pad, size);
     }
     return n;
@@ -1196,7 +1197,7 @@ export function* placing(
                         break;
                     }
                 }
-                if (hasText && !textBox && !bent && missed) rejected?.push([...missed, anchors.length > 1 ? 2 : 0]);
+                if (hasText && !textBox && !bent && missed) rejected?.push([...missed, anchors.length > 1 ? 2 : line && !l.upright ? 1 : 0]);
                 if (hasText && !textBox && !bent && !(meta && l.textOptional)) continue;
                 if (!textBox && vstart < Infinity) { w = hw; h = hh; }
 

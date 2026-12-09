@@ -3,6 +3,7 @@
 import {browser, origin, check} from './setup.mjs';
 import {browserName} from '../launch.mjs';
 import {readFileSync} from 'node:fs';
+import {PNG} from 'pngjs';
 
 export default async function globe({page, mode, workerCan}) {
     // The globe (#463): a map with the projection globe draws a sphere (the corners of the canvas stay empty), places
@@ -237,6 +238,34 @@ export default async function globe({page, mode, workerCan}) {
         }, mode);
         check(`[${mode}] the globe: a line at the latitude of the center at lat 47, lng 8, zoom 10 is drawn within 1 px of the middle (#3455)`,
             middle.drawn !== null && Math.abs(middle.drawn - 200) <= 1 && Math.abs(middle.projected[1] - 200) <= 0.01, JSON.stringify(middle));
+        // Two raster tiles of one zoom that meet on the globe leave no pixel of their edge empty, as in MapLibre GL JS: a
+        // map of tiles of one color each over a magenta page, at [0, 75] zoom 2.5 and [0, 85] zoom 3, in a view of 1000 by
+        // 700 pixels. Before, each tile discarded the pixels of the edge where its interpolated tile position passed the
+        // edge by a little, and both tiles did so at some pixels: 3 holes in the first view and 2 in the second (#2663).
+        {
+            const own = await browser.newPage({viewport: {width: 1000, height: 700}});
+            const color = (z, x, y) => { const p = new PNG({width: 256, height: 256}), c = [60 + x * 50 % 150, 90 + y * 70 % 150, 120 + z * 20, 255]; for (let i = 0; i < p.data.length; i += 4) p.data.set(c, i); return PNG.sync.write(p); };
+            await own.route('**/tile-2663/**', r => { const [z, x, y] = r.request().url().match(/(\d+)\/(\d+)\/(\d+)\.png$/).slice(1).map(Number); r.fulfill({contentType: 'image/png', body: color(z, x, y)}); });
+            await own.goto(`${origin}/?renderer=${mode}`);
+            const holes = {};
+            for (const [center, zoom] of [[[0, 75], 2.5], [[0, 85], 3]]) {
+                await own.evaluate(async ([renderer, center, zoom]) => {
+                    window.holeMap?.remove();
+                    document.body.replaceChildren();
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;background:#f0f'}));
+                    const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                    const style = {version: 8, projection: {type: 'globe'}, sources: {r: {type: 'raster', tiles: [location.origin + '/tile-2663/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r'}]};
+                    const map = window.holeMap = new mod.Map({container: el, style, center, zoom, renderer, attributionControl: false, fadeDuration: 0});
+                    await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+                }, [mode, center, zoom]);
+                // A hole is a magenta pixel with no magenta 4 px to the left, right, above or below it: the page around the globe is not one.
+                const {width, height, data} = PNG.sync.read(await own.screenshot()), magenta = (x, y) => { const i = (y * width + x) * 4; return data[i] > 200 && data[i + 1] < 60 && data[i + 2] > 200; }, found = [];
+                for (let y = 4; y < height - 4; y++) for (let x = 4; x < width - 4; x++) if (magenta(x, y) && !magenta(x - 4, y) && !magenta(x + 4, y) && !magenta(x, y - 4) && !magenta(x, y + 4)) found.push([x, y]);
+                holes[`${center} z${zoom}`] = found;
+            }
+            await own.close();
+            check(`[${mode}] the globe: raster tiles of one zoom leave no pixel of their edges empty (#2663)`, Object.values(holes).every(h => h.length === 0), JSON.stringify(holes));
+        }
         // On a pitched Mercator map icon-translate moves the point in tile units, as in MapLibre GL JS: [0, 60] at pitch 60
         // moves the icon about 27 pixels down the screen, not 60 (#2021). The anchor `viewport` does the same.
         const pitched = await page.evaluate(async renderer => {
