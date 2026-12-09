@@ -983,9 +983,9 @@ export class Map {
                 this.isLoaded = true;
                 for (const el of this.container.querySelectorAll('[data-map-jr-ssr]')) el.remove();
                 this.canvas.style.visibility = '';
+                this.fire('load');
                 // (The map is drawn with its tiles: the code for later comes now, see `laterPart`.)
                 laterPart().catch(() => {});
-                this.fire('load');
                 // A `load` listener that changed the style or the camera made this report old: wait for the next one.
                 if (e.seq !== this.seq || this.restyled !== this.restyles || this.resolved?.waiting) return;
             }

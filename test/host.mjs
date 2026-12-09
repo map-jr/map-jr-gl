@@ -4679,8 +4679,8 @@ if (only === 'worker') { await browser.close(); process.exit(failed ? 1 : 0); }
     await page.close();
 }
 // The code for later (src/page/map-later.ts, #3971): the page requests it at the first idle of a map, not before, and
-// each call that needs it waits while it is held and runs, in order, when it arrives. Two maps on one page: the first
-// queries and changes its style twice, and the second loses its WebGL context.
+// each call that needs it waits while it is held and runs, in order, when it arrives. Three maps on one page: the first
+// queries, the second loses its WebGL context, and the third changes its style twice.
 {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     try {
@@ -4697,14 +4697,15 @@ if (only === 'worker') { await browser.close(); process.exit(failed ? 1 : 0); }
             const source = Object.keys(style.sources).find(id => style.sources[id].type === 'vector');
             const a = lib.createMap(box(), {style, initialView: {center: [-73.99, 40.73], zoom: 13}, attribution: false});
             const b = lib.createMap(box(), {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer: 'main', attribution: false});
-            const loaded = await Promise.all([until(a._map, 'load'), until(b._map, 'load')]), loadAt = Math.min(...loaded);
+            const c = lib.createMap(box(), {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, attribution: false});
+            const loaded = await Promise.all([a, b, c].map(h => until(h._map, 'load'))), loadAt = Math.min(...loaded);
             // (The request is held, so no entry of resource timing has come for it before the release.)
             const early = later().length;
             const done = [];
             const features = a.queryFeatures().then(f => (done.push('queryFeatures'), f.length));
             const inSource = a.querySource(source).then(f => (done.push('querySource'), f.length));
             const two = (id, color) => ({version: 8, sources: {}, layers: [{id, type: 'background', paint: {'background-color': color}}]});
-            const styled = [a._map.setStyle(two('first', '#f00')), a._map.setStyle(two('second', '#00f'))];
+            const styled = [c._map.setStyle(two('first', '#f00')), c._map.setStyle(two('second', '#00f'))];
             const restored = until(b._map, 'webglcontextrestored');
             b._map.getCanvas().getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
             await new Promise(r => setTimeout(r, 500));
@@ -4712,9 +4713,9 @@ if (only === 'worker') { await browser.close(); process.exit(failed ? 1 : 0); }
             await window.releaseLater();
             const counts = await Promise.all([features, inSource]);
             await Promise.all(styled);
-            const result = {loaded: loaded.map(Boolean), early, waited, done, counts, layers: a._map.getStyle().layers.map(l => l.id), restored: !!await restored,
+            const result = {loaded: loaded.map(Boolean), early, waited, done, counts, layers: c._map.getStyle().layers.map(l => l.id), restored: !!await restored,
                 requestedAfterLoad: later().every(e => e.startTime >= loadAt), requests: later().length};
-            a.destroy(); b.destroy();
+            a.destroy(); b.destroy(); c.destroy();
             return result;
         });
         check('the code for later is requested once, at the first idle of the maps, and not before', got.loaded.every(Boolean) && asked.length === 1 && got.requests === 1 && got.requestedAfterLoad, JSON.stringify({...got, asked}));
