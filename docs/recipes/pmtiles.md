@@ -90,7 +90,8 @@ show('Click to list the country and the state or province');
 
 ```js [MapLibre]
 // The module script of a page that has <div id="map" style="height:
-// 500px"></div>. A line of text below the map lists what a click finds.
+// 500px"></div>. A legend is on the map, and a line of text below the map lists
+// what a click finds.
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -137,6 +138,26 @@ map.on('click', async e => {
       .join(' · ') || 'Nothing here';
 });
 readout.textContent = 'Click to list the country and the state or province';
+
+// The legend is in a corner of the map. It takes no pointer events, so a click
+// on it reaches the map.
+const legend = document.createElement('div');
+legend.style.cssText =
+  'position:absolute;top:8px;left:8px;z-index:1;pointer-events:none;display:flex;flex-direction:column;padding:7px 10px;border-radius:8px;background:#fffe;color:#222;font:12px/1.5 system-ui,sans-serif;box-shadow:0 1px 4px #0003';
+legend.appendChild(document.createElement('b')).textContent =
+  'From one PMTiles file';
+for (const [line, text] of [
+  ['2px solid #5746af', 'Country borders'],
+  ['1px solid #7c66dc', 'States and provinces (from zoom 3)'],
+]) {
+  const item = legend.appendChild(document.createElement('div'));
+  item.appendChild(document.createElement('span')).style.cssText =
+    `display:inline-block;width:22px;margin-right:7px;vertical-align:middle;border-top:${line}`;
+  item.append(text);
+}
+legend.appendChild(document.createElement('small')).textContent =
+  'The base map below them is a usual tile source.';
+map.getContainer().append(legend);
 ```
 
 **Vue**
@@ -175,6 +196,12 @@ const boundaries = {
     },
   ],
 };
+// The legend is in a corner of the map. It takes no pointer events, so a click
+// on it reaches the map.
+const legend =
+  'position:absolute;top:8px;left:8px;z-index:1;pointer-events:none;display:flex;flex-direction:column;padding:7px 10px;border-radius:8px;background:#fffe;color:#222;font:12px/1.5 system-ui,sans-serif;box-shadow:0 1px 4px #0003';
+const line =
+  'display:inline-block;width:22px;margin-right:7px;vertical-align:middle;border-top:';
 const map = useTemplateRef('map'),
   names = ref('Click to list the country and the state or province');
 
@@ -196,7 +223,19 @@ async function ask(event) {
     :initial-view="{center: [-98, 39], zoom: 3.2}"
     :attribution="{compact: true}"
     @click="ask"
-  />
+  >
+    <div :style="legend">
+      <b>From one PMTiles file</b>
+      <div>
+        <span :style="line + '2px solid #5746af'"></span>Country borders
+      </div>
+      <div>
+        <span :style="line + '1px solid #7c66dc'"></span>States and provinces
+        (from zoom 3)
+      </div>
+      <small>The base map below them is a usual tile source.</small>
+    </div>
+  </MapJr>
   <p>{{ names }}</p>
 </template>
 ```
@@ -237,6 +276,31 @@ const boundaries = {
   ],
 };
 
+// The legend is in a corner of the map. It takes no pointer events, so a click
+// on it reaches the map.
+const legend = {
+  position: 'absolute',
+  top: '8px',
+  left: '8px',
+  zIndex: 1,
+  pointerEvents: 'none',
+  display: 'flex',
+  flexDirection: 'column',
+  padding: '7px 10px',
+  borderRadius: '8px',
+  background: '#fffe',
+  color: '#222',
+  font: '12px/1.5 system-ui,sans-serif',
+  boxShadow: '0 1px 4px #0003',
+};
+const line = border => ({
+  display: 'inline-block',
+  width: '22px',
+  marginRight: '7px',
+  verticalAlign: 'middle',
+  borderTop: border,
+});
+
 export default function Boundaries() {
   const map = useRef(null);
   const [names, setNames] = useState(
@@ -262,7 +326,19 @@ export default function Boundaries() {
         initialView={{center: [-98, 39], zoom: 3.2}}
         attribution={{compact: true}}
         onClick={ask}
-      />
+      >
+        <div style={legend}>
+          <b>From one PMTiles file</b>
+          <div>
+            <span style={line('2px solid #5746af')}></span>Country borders
+          </div>
+          <div>
+            <span style={line('1px solid #7c66dc')}></span>States and provinces
+            (from zoom 3)
+          </div>
+          <small>The base map below them is a usual tile source.</small>
+        </div>
+      </MapJr>
       <p>{names}</p>
     </>
   );
