@@ -205,6 +205,19 @@ try {
             check(`${path}: the page has a heading and no error`, await page.locator('h1').count() === 1 && problems.length === 0, problems.join(' | '));
             await close();
         }
+        {
+            // The first item of the header leads to the guide and is named for it (#3865), in the bar and in the menu for phones.
+            const wide = await open('/recipes', {width: 1280, height: 800});
+            const bar = wide.page.getByRole('navigation', {name: 'Site'});
+            check('header: the first item is "Guide", and no item is "Docs"', await bar.getByRole('link', {name: 'Guide', exact: true}).count() === 1 && await bar.getByRole('link', {name: 'Docs', exact: true}).count() === 0);
+            await wide.close();
+            const phone = await open('/recipes', {width: 390, height: 844});
+            await phone.page.getByRole('button', {name: 'Open the menu'}).click();
+            const menu = phone.page.getByRole('dialog');
+            await menu.getByRole('link', {name: 'Guide', exact: true}).first().waitFor();
+            check('header: the menu for phones has "Guide" and no "Docs"', await menu.getByRole('link', {name: 'Docs', exact: true}).count() === 0);
+            await phone.close();
+        }
     });
     await runGroup('4 /no-such-page', async () => {
         {
@@ -1390,7 +1403,7 @@ try {
             const {page, close} = await open('/', {init});
             await page.waitForFunction(() => document.querySelector('[data-home-map]')?.dataset.mapState === 'error' || document.querySelector('.map-jr-unavailable'), null, {timeout: 30000}).catch(() => {});
             check('home page without WebGL 2: the SVG of the first paint stays', await page.locator('svg[data-map-jr-ssr]').count() > 0);
-            check('home page without WebGL 2: the page still shows its text', await page.locator('h1').first().isVisible() && await page.getByRole('link', {name: 'Read the docs'}).first().isVisible());
+            check('home page without WebGL 2: the page still shows its text', await page.locator('h1').first().isVisible() && await page.getByRole('link', {name: 'Read the guide'}).first().isVisible());
             await page.evaluate(() => document.querySelector('[data-home-section="features"]').scrollIntoView({block: 'start'}));
             check('home page without WebGL 2: a section still scrolls into view', await page.getByRole('heading', {name: 'What the library has built in'}).isVisible());
             await close();
