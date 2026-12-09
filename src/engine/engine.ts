@@ -447,7 +447,7 @@ export class Engine {
     private fontsLoaded = new Set<string>();
     /** The end of the last call of `loadFonts`: the next call adds its faces after it. */
     private fontsAdding: Promise<void> = Promise.resolve();
-    private images = new Map<string, SpriteIcon & {custom: true}>();
+    private images = new Map<string, SpriteIcon & {custom: true; gone?: true}>();
     private missing = new Set<string>();
     /** The images of the map changed (`iconsRev` counts the changes): the icons that the tiles have in buffers are made again. */
     private iconsRev = 0;
@@ -1414,6 +1414,9 @@ export class Engine {
         const img = this.images.get(name);
         if (!img) return;
         this.iconsAll = true;
+        // (A placed icon keeps the image until the next placement, which can come frames later in a zoom: it draws nothing,
+        // because another image can take the place, also a new image of the same name; #3857.)
+        img.gone = true;
         this.space.give(img.x, img.y, img.width, img.height);
         this.images.delete(name);
         this.atlasFull = false;
