@@ -15,12 +15,13 @@ import type {TileBackend} from '../tiles/tiles.ts';
 import type {AttributionOptions, GeoJSONGeometry, Renderer, SpriteInput} from './host.ts';
 import {acquireTileWorkers, defaults as loadDefaults, pageReferrer, partUrls, partsComing, poolStarts, prefetchParts, startWorker, type LoadOptions} from './loader.ts';
 import {fillTemplate, sizedSVG, svgSize, templateSlots, VARIANT} from '../style/markers.ts';
+import type {Later} from './map-later.ts';
 import {AttributionControl, CONTROL_CSS, LAST_CSS, adoptClasses, cls, type Control, type ControlPosition} from '../controls/controls.ts';
 // The warnings of the engine workers, each once on the page, as each thread warns once (expr.ts, #1141).
 // The layers with `ref` of a style take the keys of the layer that they name, after `transformStyle` as in MapLibre GL JS,
 // and not only when the style is resolved: a later `setLayoutProperty` of such a layer changes its own layout (#1814).
 // (The sources of the style are found by their id, which can be "constructor" or "__proto__": their object has no prototype, #3577.)
-const deref = (style: any) => {
+export const deref = (style: any) => {
     if (Array.isArray(style?.layers)) style.layers = derefLayers(style.layers);
     if (Object.getPrototypeOf(style?.sources ?? 0) === Object.prototype) style.sources = Object.assign(Object.create(null), style.sources);
     return style;
@@ -35,6 +36,14 @@ const pageWarn = (msg: string) => {
 /** True in the development build (`dist/*.dev.js`). Code behind it is not in the production build. */
 declare const __DEV__: boolean;
 
+
+// The code that a map needs only after it is ready (src/page/map-later.ts; #3971): `queryFeatures`, `querySource`,
+// `setStyle` with a style after the first, and the restart after a lost WebGL context. It is one file that the
+// page fetches after the first `idle` of a map, so that it does not compete with the style, the worker file and the
+// first tiles, or at the first call that needs it. (One copy for the page, as for the other parts that load on demand:
+// the code holds no state of a map.)
+let laterLoad: Promise<Later> | undefined, laterCode: Later | undefined;
+const laterPart = () => laterLoad ??= import('./map-later.ts').then(m => laterCode = m.Later.prototype, e => { laterLoad = undefined; throw e; });
 
 /** Logs an error with the prefix `[map-jr-gl]`, unless its message already starts with it. */
 export const logError = (error: unknown) => /^\[map-jr-gl\]/.test((error as Error)?.message) ? console.error(error) : console.error('[map-jr-gl]', error);
@@ -127,7 +136,7 @@ export interface GeoJSONDiff {
     removeAll?: boolean; remove?: (string | number)[]; add?: unknown[];
     update?: {id: string | number; newGeometry?: unknown; removeAllProperties?: boolean; removeProperties?: string[]; addOrUpdateProperties?: {key: string; value: unknown}[]}[];
 }
-type StyleChange = (previous: any, next: any) => any;
+export type StyleChange = (previous: any, next: any) => any;
 export type PointLike = {x: number; y: number} | [number, number];
 /** Where `queryFeatures` looks: a point of the screen, a position (`[lng, lat]`), or the two corners of a rectangle of the screen. */
 export type FeaturePlace = {x: number; y: number} | readonly number[] | readonly {x: number; y: number}[];
@@ -216,14 +225,14 @@ type Listener = (e: MapEvent) => void;
 
 export class Map {
     protected container: HTMLElement;
-    private canvas: HTMLCanvasElement;
+    protected canvas: HTMLCanvasElement;
     protected tr = new Transform();
     protected listeners: Record<string, Listener[]> = {};
-    private send: (c: Command, transfer?: Transferable[]) => void = () => {};
-    private queue: [Command, Transferable[]?][] = [];
+    protected send: (c: Command, transfer?: Transferable[]) => void = () => {};
+    protected queue: [Command, Transferable[]?][] = [];
     /** The commands of one pointer event of a pinch, which go to the engine in one message (see `many`, #3942). */
     private batched?: Command[];
-    private workers: Worker[] = [];
+    protected workers: Worker[] = [];
     protected resolved!: ResolvedStyle;
     protected rawStyle: any;
     /**
@@ -233,7 +242,7 @@ export class Map {
      * source that `addSource` or the diff of `setStyle` adds has none: the tiles of a raster layer added after the style
      * loaded show at once until its `raster-fade-duration` is set again. A source whose fade is not above 0 is in `noFade`.
      */
-    private sourceFade?: Record<string, unknown>;
+    protected sourceFade?: Record<string, unknown>;
     private dpr = 1;
     private isLoaded = false;
     private moving = false;
@@ -262,13 +271,13 @@ export class Map {
     readonly keyboard = new InteractionHandler();
     /** Shift and drag draws a box, and the map zooms to it. */
     readonly boxZoom = new InteractionHandler();
-    private observer?: ResizeObserver;
+    protected observer?: ResizeObserver;
     private cleanup: (() => void)[] = [];
-    private inputCleanup: (() => void)[] = [];
+    protected inputCleanup: (() => void)[] = [];
     /** The last `easeTo` (or `flyTo`) and when it was sent, for a fall back from the worker before it drew (#777). */
-    private eased?: {c: Command; at: number};
-    private tilePool?: {connect(): MessagePort[]; wake(): void; parts(): void; release(): void};
-    private removed = false;
+    protected eased?: {c: Command; at: number};
+    protected tilePool?: {connect(): MessagePort[]; wake(): void; parts(): void; release(): void};
+    protected removed = false;
     private beforeStyle: (() => void)[] = [];
     protected imageNames = new Set<string>();
     /** The icons of the sprites of the style (`hasImage` and `listImages` count them, as MapLibre GL JS does; #2381). */
@@ -276,7 +285,7 @@ export class Map {
     /** A count for each image name. It goes up when the image is added or removed, so that an image that was still loading knows that it is too late. */
     private imageTurns = new globalThis.Map<string, number>();
     /** The images that are SVG templates, by name. `count` is the number of variants that the engine asked for. */
-    private templates = new globalThis.Map<string, {svg: string; options: ImageOptions; slots: string[]; count: number; failed?: boolean}>();
+    protected templates = new globalThis.Map<string, {svg: string; options: ImageOptions; slots: string[]; count: number; failed?: boolean}>();
     private sendTemplates(changed: string, rebuild: boolean) {
         this.post({type: 'templates', slots: Object.fromEntries([...this.templates].map(([name, t]) => [name, t.slots])), changed: [changed], rebuild});
     }
@@ -301,9 +310,9 @@ export class Map {
     }
     private imageTurn(name: string) { const turn = (this.imageTurns.get(name) ?? 0) + 1; this.imageTurns.set(name, turn); return turn; }
     private imageResolver: ((id: string, later?: boolean) => void | Promise<void>) | null = null;
-    private tilesLoaded = false;
+    protected tilesLoaded = false;
     /** The number of the last command to the engine that can change what is loaded. */
-    private seq = 0;
+    protected seq = 0;
     /** The `seq` of the last jumpTo, which wrote `this.tr` in advance: an older camera report does not overwrite it (#548). */
     protected jumped = 0;
     /** Whether a report of the camera fires the events of a move. The compat entry fires those of its jumps during the call instead (#2340). */
@@ -319,7 +328,7 @@ export class Map {
      */
     private awaitingRest = false;
     /** The sources whose tiles for the view are all loaded, as the engine tells it. */
-    private loadedSources = new Set<string>();
+    protected loadedSources = new Set<string>();
     private sourceRules = new globalThis.Map<string, {text: string; data: unknown; v: number}>();
     private sourceVersion = 0;
     /** Global state values set at runtime, on top of the style's defaults. */
@@ -329,14 +338,14 @@ export class Map {
     protected rollEnabled = false;
     /** Height grids of loaded elevation tiles (3D terrain), mirrored from the engine. */
     private heights = new globalThis.Map<string, Float32Array>();
-    private pending = new globalThis.Map<number, {resolve(v: any): void; reject(e: Error): void; result?: Promise<unknown>; sent?: Command}>();
+    protected pending = new globalThis.Map<number, {resolve(v: any): void; reject(e: Error): void; result?: Promise<unknown>; sent?: Command}>();
     private nextQuery = 1;
     /** Only in this library: the thread that draws the map, `'worker'` or `'main'`, or `undefined` until the map has chosen it. */
     renderer: 'worker' | 'main' | undefined;
     /** The page asked for `renderer: 'worker'` by name. Only then does a fall back to the main thread warn (#792). */
     private askedWorker: boolean;
 
-    constructor(private options: MapOptions) {
+    constructor(protected options: MapOptions) {
         this.askedWorker = (options.renderer ?? loadDefaults.renderer) === 'worker';
         const c = typeof options.container === 'string' ? document.getElementById(options.container) : options.container;
         if (!c) throw new Error('Map container not found');
@@ -430,11 +439,11 @@ export class Map {
     }
 
     /** A number for each style that the map was given. After an `await`, a style that is not the last one is dropped. */
-    private styleTurn = 0;
+    protected styleTurn = 0;
     /** The first style is on its way (see `start`). */
     private starting = false;
     private firstChange?: StyleChange;
-    private async start() {
+    protected async start() {
         const o = this.options;
         if (!o.style) return; // the style comes later, with setStyle
         // (`setStyle` during this request gives another style: that one is fetched, and this answer is not used.)
@@ -622,59 +631,16 @@ export class Map {
         }
     }
 
-    private restarted = false;
+    protected restarted = false;
     /** A restart for a lost context ran: the next loss before a first frame is an error. A move for a custom layer does not count (#1993). */
-    private retried = false;
-    private restarting = false;
+    protected retried = false;
+    protected restarting = false;
     /** The restart moves the engine to this thread for a custom layer (see `toMainThread`). */
-    private movingToMain = false;
+    protected movingToMain = false;
     /** What addImage was given, by name: a restart sends the images again. */
     protected imageInputs = new globalThis.Map<string, [Parameters<Map['addImage']>[1], ImageOptions]>();
-    /**
-     * Starts the engine again on a new canvas, with the camera, style, images, markers and state that the map has now.
-     * This is how the map recovers when the browser takes the WebGL context away, which phones do to save memory.
-     */
-    private async restart(main?: boolean, quiet?: boolean) {
-        if (this.restarting || this.removed) return;
-        this.restarting = this.restarted = true;
-        if (!quiet) this.retried = true;
-        this.movingToMain = !!quiet;
-        if (__DEV__) this.note('restart()', {main: !!main, quiet: !!quiet, renderer: this.renderer});
-        this.watchTurn++;
-        if (!quiet) this.fire('webglcontextlost');
-        // (A move for a custom layer keeps the queries that the old engine has not answered: the new engine answers them
-        // when it has the style and the images, as MapLibre GL JS, which has no move, answers them; #1998.)
-        const asked = quiet ? [...this.pending.values()] : [];
-        if (!quiet) this.drop('lost its WebGL context. Ask again');
-        try {
-            // (An engine on the main thread does not end with a worker. It must stop: it can still have a context when
-            // the restart is for an engine that reported no frame.)
-            if (this.ready) this.send({type: 'destroy'});
-            for (const fn of this.inputCleanup.splice(0)) fn();
-            this.observer?.disconnect();
-            for (const w of this.workers.splice(0)) w.terminate();
-            this.tilePool?.release();
-            this.tilePool = undefined; // (a `remove` during the start below must not give the same workers back again)
-            this.ready = false; this.queue = []; this.tilesLoaded = false; this.seq = 0; this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = 0;
-            this.loadedSources.clear(); // (the new engine has no tiles)
-            const fresh = this.canvas.cloneNode() as HTMLCanvasElement, tr = this.tr;
-            this.canvas.replaceWith(fresh);
-            this.canvas = fresh;
-            this.options = {...this.options, style: this.rawStyle, center: [tr.lng, tr.lat], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, ...(main && {renderer: 'main' as const})};
-            await this.start();
-            this.resend();
-            // The engine got the style without what `restyle` adds: the number of each source (without it the page does not
-            // accept the report that a source is loaded), the layers that the page has hidden, and the global state.
-            this.restyle(true);
-            this.atRest = this.eased ? undefined : this.seq;
-            this.resumeEase();
-            this.templates.clear(); // (as after a fall back; #882)
-            for (const [name, [source, options]] of this.imageInputs) await this.putImage(name, source, options);
-            for (const p of asked) if (p.sent && [...this.pending.values()].includes(p)) this.post(p.sent);
-            if (!quiet) this.contextRestored();
-            if (__DEV__) this.note('restart() ended', {renderer: this.renderer, drew: this.drew});
-        } catch (error) { if (__DEV__) this.note('restart() failed', String(error)); if (quiet) this.drop('could not move to the main thread'); this.fire('error', {error}); } finally { this.restarting = false; }
-    }
+    /** Starts the engine again on a new canvas (`restartNow` of map-later.ts), as after a lost WebGL context. */
+    protected restart(main?: boolean, quiet?: boolean) { return this.later(l => l.restartNow, main, quiet); }
 
     /** @internal Fires `webglcontextrestored` when a restart for a lost context has ended. The compat entry resizes first, as MapLibre GL JS does (#3159). */
     protected contextRestored() { this.fire('webglcontextrestored'); }
@@ -697,7 +663,7 @@ export class Map {
      * the old engine stopped: the time can run out during a slow start, or before the loss is seen, while the page is
      * blocked (#1757).
      */
-    private resumeEase() {
+    protected resumeEase() {
         const ease = this.eased;
         if (ease) this.post({...ease.c, duration: Math.max(1, ease.at + (ease.c as {duration: number}).duration - performance.now())} as Command);
     }
@@ -707,15 +673,15 @@ export class Map {
      * has: it is no movement and fires no `movestart` and `moveend` unless a jump or an ease came after it, also when an
      * ease ended just before the loss (#3012).
      */
-    private atRest?: number;
+    protected atRest?: number;
     /** The engine of the last start has drawn a frame. */
-    private drew = false;
+    protected drew = false;
     /** The number of the last `ping` that the engine has answered. */
     private pong = 0;
-    private lostAt = 0;
+    protected lostAt = 0;
     /** The engine reported that a part of the worker did not load (E31846): it can draw nothing, and that error is the reason (#2026). */
-    private partFailed = false;
-    private watchTurn = 0;
+    protected partFailed = false;
+    protected watchTurn = 0;
     /**
      * Watches a new engine. With `limit`, the engine must show for that many seconds that it draws: it reports its first
      * frame, and it answers the question of each second (`ping`) in an animation frame, which draws nothing when the
@@ -749,38 +715,16 @@ export class Map {
      * about a lost WebGL context, each entry as [milliseconds since the page started, what, data]. The array holds at
      * most 400 entries. Each call is behind `__DEV__`, so the production build has none of this.
      */
-    private note(what: string, data?: unknown) {
+    protected note(what: string, data?: unknown) {
         const record = __DEV__ && (globalThis as {__mapJrDebug?: unknown[]}).__mapJrDebug;
         if (record && record.length < 400) record.push([Math.round(performance.now()), what, data]);
     }
 
-    /**
-     * The engine has no WebGL context: the browser says so, or (`silent`) the engine did not draw in the time that
-     * `watch` gave it. An engine that drew before starts again in the same way. An engine in a worker that loses the
-     * context before its first frame, or within 10 seconds of the loss before, or that did not draw in its time, would
-     * fail again: the engine then starts on the main thread. An engine on the main thread that was started again
-     * already and fails before its first frame, or does not draw in its time, is an error.
-     */
-    private contextLost(silent?: boolean) {
-        if (__DEV__) this.note('contextLost()', {silent: !!silent, removed: this.removed, restarting: this.restarting, retried: this.retried, renderer: this.renderer, drew: this.drew, sinceLastLoss: Date.now() - this.lostAt});
-        if (this.removed) return;
-        // (The new engine lost its context while `restart` still waits, for the images for example.)
-        if (this.restarting) return void setTimeout(() => this.contextLost(silent), 1000);
-        const worker = this.renderer === 'worker', now = Date.now(), drew = this.drew && !silent, toMain = worker && (!drew || now - this.lostAt < 10000);
-        this.lostAt = now;
-        if (__DEV__) this.note('decision', drew || worker || !this.retried ? toMain ? 'restart on the main thread' : 'restart with the same renderer' : 'error, no restart');
-        if (drew || worker || !this.retried) {
-            if (toMain && !this.partFailed) this.fellBack(silent ? 'the worker did not draw or answer within 5 seconds' : 'the WebGL context was lost');
-            this.partFailed = false;
-            this.restart(toMain);
-        } else {
-            this.watchTurn++;
-            this.fire('error', {error: new Error('[map-jr-gl] E110 The WebGL context was lost again. Call remove() and create the map again later.')});
-        }
-    }
+    /** The engine has no WebGL context (`lostNow` of map-later.ts). */
+    protected contextLost(silent?: boolean) { Promise.resolve(this.later(l => l.lostNow, silent)).catch(error => this.fire('error', {error})); }
 
     /** Says that the engine goes to the main thread: a warning for `renderer: 'worker'`, and with `'auto'` only a note of the development build. */
-    private fellBack(why: string) {
+    protected fellBack(why: string) {
         const text = '[map-jr-gl] E798 Worker rendering unavailable, using the main thread: ' + why;
         if (this.askedWorker) console.warn(text);
         else if (__DEV__) console.info(text);
@@ -907,7 +851,7 @@ export class Map {
     /** The `idle` report of the worker that waited for the page to show its frame (see `onEngineEvent`). */
     private shown?: EngineEvent;
     /** The size of the drawing buffer after the last resize, as the engine reports it, and the time until which an `idle` waits for the canvas to have it (see `onEngineEvent`). */
-    private buffer?: [number, number, number];
+    protected buffer?: [number, number, number];
     /**
      * In WebKit the first task that reads the canvas of a worker after a frame came, with `drawImage`, `toDataURL` or
      * `createImageBitmap`, reads blank pixels, and each later task reads the frame (#965). This read is that first one.
@@ -915,6 +859,15 @@ export class Map {
      */
     private firstRead() {
         if (this.renderer === 'worker' && navigator.vendor.startsWith('Apple')) try { new OffscreenCanvas(1, 1).getContext('2d')!.drawImage(this.canvas, 0, 0); } catch { /* (nothing to read yet) */ }
+    }
+    /**
+     * @internal Calls the method that `pick` takes of the code for later (`laterPart`) with `args`. When the code has not
+     * loaded yet, the call waits for it, and calls that wait run in the order in which they were made. When it has
+     * loaded, the call runs at once, as a method of the map would. A failed load rejects the result.
+     */
+    protected later<A extends unknown[], R>(pick: (l: Later) => (this: Later, ...a: A) => R, ...args: A): R | Promise<Awaited<R>> {
+        const run = (l: Later) => pick(l).apply(this as unknown as Later, args);
+        return laterCode ? run(laterCode) : laterPart().then(run) as Promise<Awaited<R>>;
     }
     /** The compat entry holds `idle` while a custom layer has not started: its first frame is not drawn yet (#2134). */
     protected holdIdle() { return false; }
@@ -1030,6 +983,8 @@ export class Map {
                 this.isLoaded = true;
                 for (const el of this.container.querySelectorAll('[data-map-jr-ssr]')) el.remove();
                 this.canvas.style.visibility = '';
+                // (The map is drawn with its tiles: the code for later comes now, see `laterPart`.)
+                laterPart().catch(() => {});
                 this.fire('load');
                 // A `load` listener that changed the style or the camera made this report old: wait for the next one.
                 if (e.seq !== this.seq || this.restyled !== this.restyles || this.resolved?.waiting) return;
@@ -1271,7 +1226,7 @@ export class Map {
      */
     loaded() { return this.isLoaded && this.tilesLoaded && !this.styleLoading && this.restyled === this.restyles && !(this.videos && this.videos.playing()); }
     /** A `setStyle` whose style has not come yet. */
-    private styleLoading = false;
+    protected styleLoading = false;
     /** Whether the camera moves now, by the user or by a camera method. */
     isMoving() { return this.moving; }
     project(lngLat: LngLatLike) { const [x, y] = this.tr.project(...toLngLat(lngLat)); return {x, y}; }
@@ -1397,7 +1352,7 @@ export class Map {
     private gestureAxes = [false, false, false];
     private easedDuringDrag = false;
     /** The command that began the movement: a report of the engine from before it does not end the movement. */
-    private beganAt = 0;
+    protected beganAt = 0;
     /**
      * Moves the camera along a curve that zooms out and back in, with the options of `flyTo` of MapLibre GL JS 6.17.
      * The defaults are `curve` 1.42 and `speed` 1.2, and without `duration` the duration follows from the distance.
@@ -1562,9 +1517,9 @@ export class Map {
     private restyles = 0;
     /** The last change of the style that the engine has got (`restyles`: the last that the page asked for). */
     private restyled = 0;
-    private newStyle = false;
+    protected newStyle = false;
     /** The new style came from `setStyle` without `diff`: its paint values do not transition (#960). */
-    private instant = false;
+    protected instant = false;
     /** The events after the style changed. `style.load` is only for a whole new style (the first one, or `setStyle`). */
     /** The video and canvas sources (video.ts): loaded with the first style that has one, `0` while it loads. */
     private videos?: import('./video.ts').Videos | 0;
@@ -1607,7 +1562,7 @@ export class Map {
      * The fades of the sources of a style that loads (see `sourceFade`). With the diff of `setStyle` (`was`, the style
      * before), a source that stays keeps its fade, and a layer that stays with a new `raster-fade-duration` sets it.
      */
-    private loadedFades(style: any, was?: any) {
+    protected loadedFades(style: any, was?: any) {
         const out: Record<string, unknown> = Object.create(null), fade = (l: any) => l?.paint?.['raster-fade-duration'];
         if (was) for (const id in style.sources) if (style.sources[id] === was.sources?.[id]) out[id] = this.sourceFade?.[id];
         for (const l of style.layers ?? []) {
@@ -1640,7 +1595,7 @@ export class Map {
      * `reuse`: the style has not changed, and the engine needs it again (a new engine after a fall back). It is used only
      * when no other change waits or is being resolved.
      */
-    private restyle(reload: boolean, reuse = false) {
+    protected restyle(reload: boolean, reuse = false) {
         this.reuse = reuse && this.restyled === this.restyles && (this.reuse || !this.restyleQueued);
         // As in MapLibre, the loading events come before the data events.
         for (const type of ['styledataloading', 'dataloading']) this.fire(type, {dataType: 'style'});
@@ -1902,31 +1857,11 @@ export class Map {
         this.styleFailed = false;
         // Before the first style has come, the new style takes its place.
         if (!this.rawStyle) { this.options.style = style; this.firstChange = options?.transformStyle; return this.starting ? undefined : this.start().catch(this.sourceFailed); }
-        // (A style that cannot be loaded is an `error` event, as a failure of the first style is. The map keeps its style.)
-        let next: any;
         this.styleLoading = true;
-        try { next = await this.loadStyle(style); } catch (error) { if (turn === this.styleTurn) { this.styleLoading = false; this.styleFailed = true; this.fire('error', {error}); this.post({type: 'repaint'}); } return; }
-        // (A style that was asked for later has replaced this one.)
-        if (turn !== this.styleTurn) return;
-        // (An `idle` of the engine was dropped while the style loaded, and a style that changes nothing below sends no command: a repaint brings `idle` again.)
-        this.styleLoading = false; this.post({type: 'repaint'});
-        this.styleBase = typeof style === 'string' ? new URL(style, location.href).href : location.href;
-        // (The style before is a copy whose `sources` is an ordinary object, as MapLibre GL JS gives a copy: the map keeps
-        // its sources in an object without a prototype, see `deref`.)
-        next = deref(options?.transformStyle?.({...this.rawStyle, sources: {...this.rawStyle.sources}}, next) ?? next);
-        // (With `diff`, as in MapLibre GL JS 6.17: a style that differs from this one only in the camera changes nothing
-        // and fires no event. Any other style fires `style.load`.)
-        if (options?.diff && sameStyle(this.rawStyle, next)) return;
-        // (With `diff`, a source that is equal to the one before keeps its object, so that its data, or the failure of its
-        // request, is not fetched again, as in MapLibre (#809).)
-        if (options?.diff) for (const [id, src] of Object.entries<any>(next.sources ?? {})) { const old = this.rawStyle.sources?.[id]; if (old && equal(old, src)) next.sources[id] = old; }
-        this.sourceFade = this.loadedFades(next, options?.diff ? this.rawStyle : undefined);
-        this.rawStyle = next;
-        // (The parts that the new style needs reach the tile workers before they get its sources, so that each does not fetch them itself: #1856.)
-        if (this.tilePool) { prefetchParts(this.options, next, false); this.tilePool.parts(); }
-        this.newStyle = true;
-        this.instant = !options?.diff;
-        this.restyle(true);
+        // (The style loads while the code for later does: `setStyleNow` of map-later.ts takes it from here.)
+        const loading = this.loadStyle(style);
+        loading.catch(() => {});
+        return this.later(l => l.setStyleNow, style, turn, loading, options);
     }
     /** Returns the style layer with this id as an object of the style specification (`id`, `type`, `paint`, `layout` and the others), or `undefined`. */
     getLayer(id: string) { return this.rawStyle?.layers.find((l: any) => l.id === id); }
@@ -2207,7 +2142,7 @@ export class Map {
         if (length !== expected) throw new Error(`[map-jr-gl] E2233 ${method}("${name}"): the data has ${length} values, but an image of ${width}×${height} needs ${expected} (width × height × 4, RGBA). Pass an array of that length.`);
     }
     /** `variant`: the image is one variant of a template. It is not an image that the page added, and it is not looked at for slots. */
-    private async putImage(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: boolean, update?: boolean): Promise<this> {
+    protected async putImage(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: boolean, update?: boolean): Promise<this> {
         if (!update) this.sendUpdates();
         this.checkPixels(name, source);
         let drawable: CanvasImageSource | undefined, width = options.width, height = options.height, sourceWidth = 0, w = 0, h = 0;
@@ -2342,7 +2277,7 @@ export class Map {
     _tileReport(on: boolean) { this.tapped = on; this.post({type: 'tileReport', on}); }
     private tapped = false;
     /** Rejects the queries that have no answer yet. The engine that had them is gone, so no answer can come. */
-    private drop(why: string) {
+    protected drop(why: string) {
         // (After `remove()`, a query that nobody awaits is not an unhandled rejection of the page: a caller that awaits
         // still gets the error, but the page that forgot the query does not hear of it, as with MapLibre's synchronous queries.)
         for (const p of this.pending.values()) { if (why === 'was removed') p.result?.catch(() => {}); p.reject(new Error(`[map-jr-gl] E10022 The query has no answer: the map ${why}.`)); }
@@ -2354,31 +2289,14 @@ export class Map {
      * `at` is a point of the screen (`{x, y}`), a position (`[lng, lat]`), a rectangle of the screen (two points), or
      * nothing for the whole map; the options can come in its place (`queryFeatures({layers})`).
      */
-    queryFeatures(at?: FeaturePlace | LngLatLike | FeatureOptions, o: FeatureOptions = {}): Promise<RenderedFeature[]> {
-        if (isOptions(at)) { o = at as FeatureOptions; at = undefined; }
-        const corners = Array.isArray(at) && typeof at[0] !== 'number' ? at as {x: number; y: number}[] : undefined, r = o.radius ?? 3;
-        const place = at && !corners ? at as LngLatLike | {x: number; y: number} : undefined;
-        const p = place ? 'x' in place ? place : this.project(place) : undefined;
-        return this.queryLayers(p ? [[p.x - r, p.y - r], [p.x + r, p.y + r]] : corners as [PointLike, PointLike] | undefined, {layers: o.layers, filter: o.filter});
-    }
+    queryFeatures(at?: FeaturePlace | LngLatLike | FeatureOptions, o?: FeatureOptions): Promise<RenderedFeature[]> { return this.later(l => l.queryFeaturesNow, at, o); }
 
     /**
      * Only in this library: returns a promise of the features of the tile data of the source `sourceId`. They need no style layer, and at a position they need not
      * be on the screen (the tile is fetched if necessary). `at` is a point of the screen or a position, or nothing for the
      * tiles of the view; the options can come in its place. `MapInstance.querySource` of the main API is this method.
      */
-    querySource(sourceId: string, at?: FeaturePlace | LngLatLike | SourceOptions, o: SourceOptions = {}): Promise<QueriedFeature[]> {
-        if (isOptions(at)) { o = at as SourceOptions; at = undefined; }
-        const corners = Array.isArray(at) && typeof at[0] !== 'number' ? at as {x: number; y: number}[] : undefined;
-        const place = at && !corners ? at as LngLatLike | {x: number; y: number} : undefined;
-        if (place) {
-            const [lng, lat] = 'x' in place ? this.tr.unproject(place.x, place.y) : toLngLat(place);
-            return this.ask(id => ({...o, sources: [sourceId], type: 'query', id, lng, lat, radius: o.radius ?? 3}));
-        }
-        const sets = (o.sourceLayers ?? [undefined]).map(sourceLayer => ({layer: '', source: sourceId, sourceLayer, filter: o.filter, radius: 0}));
-        const box: [number, number, number, number] = corners ? [corners[0].x, corners[0].y, corners[1].x, corners[1].y] : [0, 0, this.tr.width, this.tr.height];
-        return this.ask<QueriedFeature[]>(id => ({type: 'queryRendered', id, box, sets, geometry: o.geometry}));
-    }
+    querySource(sourceId: string, at?: FeaturePlace | LngLatLike | SourceOptions, o?: SourceOptions): Promise<QueriedFeature[]> { return this.later(l => l.querySourceNow, sourceId, at, o); }
 
     /**
      * The features that the style layers draw at a point or in a rectangle of the screen (the whole map when no
@@ -2453,7 +2371,7 @@ export class Map {
         return {box, sets, features};
     }
     /** The features that the style layers draw in the geometry that `rendered` takes, from the top layer down. */
-    private queryLayers(geometry?: PointLike | [PointLike, PointLike], options?: RenderedQueryOptions): Promise<RenderedFeature[]> {
+    protected queryLayers(geometry?: PointLike | [PointLike, PointLike], options?: RenderedQueryOptions): Promise<RenderedFeature[]> {
         const {box, sets, features} = this.rendered(geometry, options);
         return sets.length ? this.ask(id => ({type: 'queryRendered', id, box, sets, geometry: true}), features) : Promise.resolve([]);
     }
@@ -2557,8 +2475,8 @@ export class Map {
     private awaitingInertia = false;
     private engineMoving = false;
     /** The `seq` of the last turn of a rotate drag, and of the last command whose camera the engine has reported. */
-    private turned = 0;
-    private reported = 0;
+    protected turned = 0;
+    protected reported = 0;
     /** @internal True while the engine has not reported the camera of the last turn of a rotate drag: the worker renderer
      * reports it in a later frame, which can come after the release (#2152). */
     turnPending() { return this.reported < this.turned; }
@@ -3229,12 +3147,8 @@ function geoOf(style?: ResolvedStyle) {
     return new globalThis.Map(Object.entries(style?.sources ?? {}).filter(([, s]) => s.type === 'geojson').map(([name, s]) => [name, {data: s.data, key: JSON.stringify([s.options, s.maxzoom])}]));
 }
 
-/** Whether two styles are equal, apart from the camera fields that MapLibre GL JS leaves out of a diff. */
-function sameStyle(a: any, b: any) {
-    const camera = {center: 0, zoom: 0, bearing: 0, pitch: 0, roll: 0};
-    return equal({...a, ...camera}, {...b, ...camera});
-}
-function equal(a: any, b: any): boolean {
+/** Whether two values of a style are equal: objects and arrays by their contents, without the keys that are `undefined`. */
+export function equal(a: any, b: any): boolean {
     if (a === b) return true;
     if (typeof a !== 'object' || typeof b !== 'object' || !a || !b || Array.isArray(a) !== Array.isArray(b)) return false;
     const ka = Object.keys(a).filter(k => a[k] !== undefined), kb = Object.keys(b).filter(k => b[k] !== undefined);

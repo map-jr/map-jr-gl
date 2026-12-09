@@ -4678,6 +4678,53 @@ if (only === 'worker') { await browser.close(); process.exit(failed ? 1 : 0); }
     } catch (e) { check('the early sprite test was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// The code for later (src/page/map-later.ts, #3971): the page requests it at the first idle of a map, not before, and
+// each call that needs it waits while it is held and runs, in order, when it arrives. Two maps on one page: the first
+// queries and changes its style twice, and the second loses its WebGL context.
+{
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    try {
+        let release;
+        const held = new Promise(r => release = r), asked = [];
+        await page.exposeFunction('releaseLater', () => release());
+        await page.route(/map-jr-gl-map-later[^/]*\.js$/, async route => { asked.push(route.request().url()); await held; await route.continue(); });
+        await page.goto(origin + '/bench');
+        const got = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), style = await (await fetch('/style.json')).json();
+            const until = (m, type, ms = 20000) => new Promise(r => { m.once(type, () => r(performance.now())); setTimeout(() => r(0), ms); });
+            const later = () => performance.getEntriesByType('resource').filter(e => /map-jr-gl-map-later/.test(e.name));
+            const box = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:400px;height:300px'}));
+            const source = Object.keys(style.sources).find(id => style.sources[id].type === 'vector');
+            const a = lib.createMap(box(), {style, initialView: {center: [-73.99, 40.73], zoom: 13}, attribution: false});
+            const b = lib.createMap(box(), {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer: 'main', attribution: false});
+            const loaded = await Promise.all([until(a._map, 'load'), until(b._map, 'load')]), loadAt = Math.min(...loaded);
+            // (The request is held, so no entry of resource timing has come for it before the release.)
+            const early = later().length;
+            const done = [];
+            const features = a.queryFeatures().then(f => (done.push('queryFeatures'), f.length));
+            const inSource = a.querySource(source).then(f => (done.push('querySource'), f.length));
+            const two = (id, color) => ({version: 8, sources: {}, layers: [{id, type: 'background', paint: {'background-color': color}}]});
+            const styled = [a._map.setStyle(two('first', '#f00')), a._map.setStyle(two('second', '#00f'))];
+            const restored = until(b._map, 'webglcontextrestored');
+            b._map.getCanvas().getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+            await new Promise(r => setTimeout(r, 500));
+            const waited = done.length;
+            await window.releaseLater();
+            const counts = await Promise.all([features, inSource]);
+            await Promise.all(styled);
+            const result = {loaded: loaded.map(Boolean), early, waited, done, counts, layers: a._map.getStyle().layers.map(l => l.id), restored: !!await restored,
+                requestedAfterLoad: later().every(e => e.startTime >= loadAt), requests: later().length};
+            a.destroy(); b.destroy();
+            return result;
+        });
+        check('the code for later is requested once, at the first idle of the maps, and not before', got.loaded.every(Boolean) && asked.length === 1 && got.requests === 1 && got.requestedAfterLoad, JSON.stringify({...got, asked}));
+        check('queryFeatures and querySource called before the code for later arrives wait for it, and resolve in order with features (#3971)',
+            got.waited === 0 && got.done.join() === 'queryFeatures,querySource' && got.counts.every(n => n > 0), JSON.stringify(got));
+        check('two calls of setStyle before the code for later arrives run in order: the second style stays (#3971)', got.layers.join() === 'second', JSON.stringify(got.layers));
+        check('[main] a lost WebGL context before the code for later arrives restarts the map when it arrives (#3971)', got.restored, JSON.stringify(got));
+    } catch (e) { check('the test of the code for later was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // The file for the images of a style does not load (#495): an error of the map, and no unhandled rejection.
 {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
