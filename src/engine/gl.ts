@@ -1680,7 +1680,10 @@ export class GLRenderer {
                     // of the mipmap of whole tiles that are drawn at 0.71 of their size (debug/tile-raster). Hillshade and color-relief
                     // do the same (VS_DEM in layers-more.ts, #3580).
                     if (!ref) { ref = it; const flat = this.globe || !tr.pitch; gl.uniformMatrix3fv(u.u_screen, false, flat ? NO_SCREEN : screenToTile(m, target)); gl.uniform1f(u.u_pad, flat || it.corners ? 0 : 1 / 256); }
-                    gl.uniform4fv(u.u_clip, this.globe || !tr.pitch || !ref ? it.clip : clipIn(ref.id, it.id, it.clip, this.clip));
+                    // On the globe a side of the clip at the edge of the tile is open: the grid of the tile ends there, and
+                    // v_tile interpolated on the grid passes 0 or EXTENT by a little at some pixels of the edge, so that both
+                    // tiles of the edge discarded them and the page showed through (#2663).
+                    gl.uniform4fv(u.u_clip, this.globe ? it.clip.map((v, i) => v === (i < 2 ? 0 : EXTENT) ? (i < 2 ? -1e9 : 1e9) : v) : !tr.pitch || !ref ? it.clip : clipIn(ref.id, it.id, it.clip, this.clip));
                     if (it.tile.lat) gl.uniform2fv(u.u_latrange, it.tile.lat);
                     const q = it.corners ? cornerWeights(it.corners) : ONES;
                     if (L.type === 'raster') { gl.uniform2fv(u.u_corners, it.corners ?? SQUARE); gl.uniform4fv(u.u_q, (q ?? ONES).slice(0, 4)); gl.uniform1f(u.u_blend, (q ?? ONES)[4]); gl.uniform3fv(u.u_fold, q ? FLAT : foldOf(it.corners!)); }
