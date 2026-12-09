@@ -698,7 +698,7 @@ jumps unless `options` sets `duration` or `fly`.
 | `screenSpeed` | `number` | | The average speed in screens per second. It overrides `speed`. |
 | `minZoom` | `number` | | The zoom at the highest point of the curve. It overrides `curve`. |
 | `maxDuration` | `number` | no limit | The longest flight in milliseconds. A longer flight is a jump. |
-| `preload` | `number` | `0` | How long the camera waits at the start for the coarse tiles of the path, in milliseconds. |
+| `preload` | `number \| boolean` | `false` | How long the camera waits at the start for the coarse tiles of the path, in milliseconds. `true` waits up to 2000 ms. |
 
 Without `duration`, the map computes the duration of the flight from the distance and the speed. A `duration`
 overrides `speed` and `screenSpeed`, and the map then ignores `maxDuration`.

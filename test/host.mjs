@@ -6886,7 +6886,7 @@ for (const method of ['easeTo', 'flyTo']) {
 // zoom 9 and more there. (1) With `minZoom` 7 the flight zooms out by 6 levels: tiles of zoom 7 and less are requested
 // at its start, at most 20. (2) With `minZoom` 9.5 it zooms out by 3.5 levels: nothing of zoom 8 and less is requested.
 // (3) `fly.preload` holds the camera until the coarse tiles (held back here) have arrived, (4) at most that long, and
-// (5) a newer `moveTo` ends the wait.
+// (5) a newer `moveTo` ends the wait. (6) `preload: true` waits up to 2000 ms.
 const flightPage = async (late = 0) => {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     const asked = [], released = [];
@@ -6924,12 +6924,12 @@ for (const [minZoom, path] of [[7, true], [9.5, false]]) {
     } catch (e) { check(`flight path (minZoom ${minZoom}): the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page?.close();
 }
-for (const how of ['waits', 'bounded', 'replaced']) {
+for (const how of ['waits', 'bounded', 'replaced', 'true']) {
     let page;
     try {
         const p = await flightPage(how === 'waits' ? 1000 : 4000); page = p.page;
         const before = p.asked.length, t0 = Date.now();
-        await page.evaluate(([east, lat, preload]) => window.host.moveTo({center: [east, lat], zoom: 13, duration: 3000, fly: {minZoom: 7, preload}}), [east, from[1], how === 'bounded' ? 400 : 10000]);
+        await page.evaluate(([east, lat, preload]) => window.host.moveTo({center: [east, lat], zoom: 13, duration: 3000, fly: {minZoom: 7, preload}}), [east, from[1], how === 'bounded' ? 400 : how === 'true' ? true : 10000]);
         if (how === 'replaced') {
             await page.waitForTimeout(300);
             await page.evaluate(lng => window.host.moveTo({center: [lng, 40.7], zoom: 12}), from[0]);
@@ -6943,6 +6943,7 @@ for (const how of ['waits', 'bounded', 'replaced']) {
         const r = {coarse: coarse(), released: p.released.length, moved: moved && moved - t0, first: first - t0, last: last - t0, view: [+view.center[0].toFixed(4), view.zoom]};
         if (how === 'waits') check('flight path: fly.preload of moveTo holds the camera until the coarse tiles of the path have arrived (#3936)', r.coarse > 0 && moved >= last, JSON.stringify(r));
         if (how === 'bounded') check('flight path: fly.preload of moveTo holds the camera at most that long (#3936)', r.coarse > 0 && moved > 0 && (!p.released.length || moved < first), JSON.stringify(r));
+        if (how === 'true') check('flight path: fly.preload true of moveTo holds the camera for 2000 ms when the coarse tiles of the path do not arrive (#3936)', r.coarse > 0 && r.moved >= 1900 && (!p.released.length || moved < first), JSON.stringify(r));
         if (how === 'replaced') check('flight path: a newer moveTo ends the wait of fly.preload, and the flight does not start (#3936)', r.coarse > 0 && !moved && r.view[0] === +from[0].toFixed(4) && r.view[1] === 12, JSON.stringify(r));
     } catch (e) { check(`flight path, ${how}: the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page?.close();

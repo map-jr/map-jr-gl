@@ -175,12 +175,12 @@ export interface MoveToOptions extends InitialView {
 /** The options of `fly` of `moveTo`: the options of `flyTo` of MapLibre GL JS (`FlyOptions`), and `preload`. */
 export interface MoveFlyOptions extends FlyOptions {
     /**
-     * How long the camera waits at the start, in milliseconds, for the coarse tiles of the path of the flight. The camera
-     * starts when those tiles have arrived, or after this time. A flight that zooms out by less than 5 zoom levels requests no
-     * such tiles and does not wait. A newer movement ends the wait.
-     * @default 0
+     * How long the camera waits at the start, in milliseconds, for the coarse tiles of the path of the flight; `true` waits
+     * up to 2000 ms, and `false` does not wait. The camera starts when those tiles have arrived, or after this time. A
+     * flight that zooms out by less than 5 zoom levels requests no such tiles and does not wait. A newer movement ends the wait.
+     * @default false
      */
-    preload?: number;
+    preload?: number | boolean;
 }
 /** Where the pointer is over the map: `point` in CSS pixels from the top left corner of the map, `lngLat` as `[lng, lat]`. */
 export interface PointerPosition {
@@ -1377,7 +1377,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if ('padding' in view || 'maxZoom' in view) { check(1147, name + '()', view); const {padding: _p, maxZoom: _m, ...rest} = view as MoveToOptions & {padding?: unknown; maxZoom?: unknown}; view = rest; }
         if (bounds) { const fit = map.cameraForBounds(bounds as LngLatBoundsInput, {padding: fitPadding, maxZoom: fitMaxZoom, bearing: view.bearing}); view = {bearing: fit.bearing, ...view, center: [fit.center.lng, fit.center.lat], zoom: fit.zoom}; }
         else if (fitPadding !== undefined || fitMaxZoom !== undefined) check(7);
-        map.preload = (fly as MoveFlyOptions)?.preload;
+        const preload = (fly as MoveFlyOptions)?.preload;
+        map.preload = preload === true ? 2000 : preload as number;
         check(3936, name + '()', fly);
         if (fly) map.flyTo({...view, duration, ...(fly === true ? {} : fly)}); else if (duration) map.easeTo({...view, duration}); else map.jumpTo(view);
     };

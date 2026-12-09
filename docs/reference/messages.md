@@ -1530,7 +1530,7 @@ The source "<source>" has a tile that is not valid MapLibre Tiles (<reason>). Th
 `Warning` `Main API` `Development build only`
 
 ```text
-<call>: "fly.preload" is <preload>, which is not a number of milliseconds of 0 or more. Write a number, for example fly: {preload: 1000}, or leave it out.
+<call>: "fly.preload" is <preload>, which is not a number of milliseconds of 0 or more, true or false. Write for example fly: {preload: 1000}, or fly: {preload: true} for up to 2000 ms.
 ```
 
 ## E238
