@@ -130,6 +130,8 @@ export interface LabelSrc {
     at: number;
     /** `symbol-sort-key`, when the layer has one. */
     key?: number;
+    /** The feature, when the filter of the layer reads the camera (`CompiledLayer.camera`): the placement evaluates the filter with it. */
+    feat?: Feature;
     /** `symbol-height-offset` at a point, in meters, when it is not 0, and `symbol-height-anchor` `absolute`: the anchor is
      * that high above the ground, or above sea level (see `liftOf` of placement.ts). */
     lift?: number; liftAbs?: boolean;
@@ -354,7 +356,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             // (The icons of `IconBatch`. The layer gives them one anchor, offset, alignment and color, and no order.)
             // (`symbol-height-offset` and `symbol-height-anchor` at a point: see `LabelSrc.lift`.)
             const liftAbs = p.liftFrom.eval(zs) === 'absolute' || undefined, lifts = liftAbs || p.lift.dd || !!p.lift.eval(zs);
-            const plain = direct && batchedLayer(p, zs);
+            // (The icons of a layer whose filter reads the camera go through the placement, which evaluates it.)
+            const plain = direct && !L.camera && batchedLayer(p, zs);
             const iconNames = new Map<string, number>(), iconName: number[] = [], iconPos: number[] = [], iconRotate: number[] = [], iconSize: number[] = [], iconAlpha: number[] = [];
             let iconAvoid: boolean | undefined;
             const all = vl.features, some = L.only && all.length > 32 ? places(byValue, vl, L.only) : null;
@@ -364,7 +367,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 const at = some ? some[n] : n, whole = all[at], state = whole.id === undefined ? undefined : states?.[L.source!]?.[`${L.sourceLayer ?? ''}|${whole.id}`];
                 ctx.f = whole;
                 whole.state = state;
-                if (L.filter && !L.filter(ctx)) continue;
+                // (A filter that reads the pitch or the bearing is evaluated when the labels are placed: see `CompiledLayer.camera`.)
+                if (L.filter && !L.camera && !L.filter(ctx)) continue;
                 const parts = parted ? seedParts(whole) : null;
                 for (let j = 0, nj = parts ? parts.length : 1; j < nj; j++) {
                     const f = parts ? parts[j] : whole;
@@ -410,6 +414,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                             fit: p.iconFit.eval(zs, f), fitPad: p.iconFitPad.eval(zs, f), overlap: overlaps(p.iconOverlapMode.eval(zs, f), p.iconOverlap.eval(zs, f)), ignore: !!p.iconIgnore.eval(zs, f), padding: p.iconPadding.eval(zs, f),
                             optional: !!p.iconOptional.eval(zs, f), upright: turns(p.iconAlign.eval(zs, f)), flat: flat(p.iconPitch.eval(zs, f), p.iconAlign.eval(zs, f)), keepUpright: p.iconKeepUpright.eval(zs, f) === true, area: f.type !== 1 || undefined,
                         } : undefined,
+                        feat: L.camera ? {type: f.type, id: f.id, properties: f.properties} : undefined,
                     };
                     // symbol-spacing is in pixels; tiles are EXTENT units across TILE_SIZE pixels.
                     const g = geometry(f), spacing = p.symbolSpacing.eval(zs, f) * EXTENT / 512 * 2 ** (tz - z), key = sorted ? +p.sortKey.eval(zs, f) || 0 : 0;

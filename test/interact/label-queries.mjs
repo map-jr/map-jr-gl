@@ -59,6 +59,28 @@ export default async function labelQueries({page, mode}) {
         });
         check('[main] queryRenderedFeatures finds text on a line along all of its glyphs and not on the rest of the line, and does not find a label that is not shown (#1735)',
             onLine.runs.length === 2 && onLine.runs.every(n => n >= 15 && n <= 21) && onLine.found < onLine.points - 2 && onLine.hidden === '', JSON.stringify(onLine));
+        // The filter of a symbol layer can read `["pitch"]` and `["bearing"]`, and the placement evaluates it with the camera,
+        // as MapLibre GL JS does. MapLibre GL JS shows 0 and 3 of the three points flat, and 3 and 0 at pitch 50 and bearing 45 (#3803).
+        const camera = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const point = (x, name) => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [x, 0]}});
+            const layout = {'text-field': ['get', 'name'], 'text-size': 14, 'text-allow-overlap': true, 'text-ignore-placement': true};
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 3, attributionControl: false, fadeDuration: 0, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
+                sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [point(-5, 'a'), point(0, 'b'), point(5, 'c')]}}},
+                layers: [{id: 'steep', type: 'symbol', source: 'p', filter: ['>', ['pitch'], 30], layout}, {id: 'north', type: 'symbol', source: 'p', filter: ['<', ['bearing'], 10], layout}]}});
+            const idle = () => new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+            await idle();
+            const count = async () => { const f = await m.queryRenderedFeatures({layers: ['steep', 'north']}); return ['steep', 'north'].map(id => f.filter(x => x.layer.id === id).length).join(); };
+            const out = {flat: await count()};
+            m.jumpTo({pitch: 50, bearing: 45});
+            await idle();
+            out.turned = await count();
+            m.remove(); el.remove();
+            return out;
+        });
+        check('[main] the filter of a symbol layer reads ["pitch"] and ["bearing"] of the camera, as in MapLibre GL JS (#3803)',
+            camera.flat === '0,3' && camera.turned === '3,0', JSON.stringify(camera));
         // A query finds turned text on the box of placement: `text-padding` is added before the box is turned, as in
         // MapLibre GL JS. At 45 degrees, a padding of 10 widens the box by 10 * (cos + sin), about 14 pixels, and not by 10 (#1734).
         const turned = await page.evaluate(async () => {

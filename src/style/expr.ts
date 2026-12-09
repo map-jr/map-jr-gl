@@ -3,10 +3,12 @@
  * Covers the commonly used subset of the MapLibre expression language plus legacy filters and legacy `stops` functions.
  */
 export interface Feature { type: number; id?: number | string; properties: Record<string, any>; /** Set while a tile is built: the feature's state, for `feature-state`. */ state?: Record<string, unknown> }
-export interface Ctx { zoom: number; f: Feature | null; /** The value so far, when a cluster property is combined from its points. */ accumulated?: unknown; /** Heatmap color ramps are evaluated over this, from 0 to 1. */ density?: number }
+export interface Ctx { zoom: number; f: Feature | null; /** The value so far, when a cluster property is combined from its points. */ accumulated?: unknown; /** Heatmap color ramps are evaluated over this, from 0 to 1. */ density?: number;
+    /** The pitch and the bearing of the map in degrees, for `["pitch"]` and `["bearing"]` in the filter of a symbol layer (0 elsewhere). */
+    pitch?: number; bearing?: number }
 export type Fn = (c: Ctx) => any;
 /** `list`: a value of a `raw` property; when its first item is no operator, it is a list of values (fonts, anchors). */
-export interface Flags { dd: boolean; zoom: boolean; list?: unknown }
+export interface Flags { dd: boolean; zoom: boolean; list?: unknown; /** The expression reads `["pitch"]` or `["bearing"]`. */ camera?: boolean }
 export type RGBA = [number, number, number, number];
 import {bezier} from '../geo/geo.ts';
 import {VARIANT} from './markers.ts';
@@ -395,6 +397,8 @@ export function compileExpr(e: any, flags: Flags): Fn {
         case 'properties': flags.dd = true; return c => c.f?.properties ?? {};
         case 'geometry-type': flags.dd = true; return c => GEOM[c.f?.type ?? 0];
         case 'zoom': flags.zoom = true; return c => c.zoom;
+        case 'pitch': flags.camera = true; return c => c.pitch ?? 0;
+        case 'bearing': flags.camera = true; return c => c.bearing ?? 0;
         case 'heatmap-density': case 'line-progress': case 'elevation': return c => c.density ?? 0;
         case 'feature-state': { const key = arg(1), k = e[1]; flags.dd = true; return inherited(k) ? c => own(c.f?.state, key(c)) ?? null : c => c.f?.state?.[k] ?? null; }
         case 'global-state': {
@@ -740,9 +744,15 @@ function legacyFilter(f: any): Fn {
     return c => { const x = get(c); return (eq || typeof x === typeof v) && test(x, v); };
 }
 
-export function compileFilter(f: any): Fn | null {
+/** A compiled filter. `camera`: it reads `["pitch"]` or `["bearing"]`, so that it is evaluated when the labels are placed (see `CompiledLayer.camera`). */
+export type FilterFn = Fn & {camera?: true};
+
+export function compileFilter(f: any): FilterFn | null {
     if (f === undefined || f === null) return null;
-    return isExpressionFilter(f) ? compileExpr(f, {dd: true, zoom: false}) : legacyFilter(f);
+    if (!isExpressionFilter(f)) return legacyFilter(f);
+    const flags: Flags = {dd: true, zoom: false}, fn: FilterFn = compileExpr(f, flags);
+    if (flags.camera) fn.camera = true;
+    return fn;
 }
 
 export interface Prop {
