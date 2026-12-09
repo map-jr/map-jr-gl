@@ -36,6 +36,8 @@ export async function checkCustomLayers(page, check, label = '[main]', {workerCa
     const f = r.flatProjection;
     check(`${label} maplibre-compat: in Equal Earth a custom layer that projects with the prelude of shaderData lands within 2 px of project(), and calculateCameraOptionsFromTo gives a camera that looks at its target, from any zoom of the map (#2777)`,
         f.points.every(p => p.found && p.d <= 2) && f.variant === 'globe' && f.plane && f.camera.every(c => c.d <= 2 && c.pitch > 0 && c.pitch < 90 && c.zoom > 0) && f.sameCamera, JSON.stringify(f));
+    check(`${label} maplibre-compat: on a globe, calculateCameraOptionsFromTo gives the same camera from a map at zoom 1 and at zoom 13 (#3905)`,
+        r.globeFromTo.same, JSON.stringify(r.globeFromTo));
     const m = r.mercator;
     check(`${label} maplibre-compat: MercatorCoordinate gives the values of MapLibre GL JS`,
         near(m.origin[0], 0.5) && near(m.origin[1], 0.5) && m.origin[2] === 0 && near(m.ny[0], 0.29444444444444445) && near(m.ny[1], 0.3760277015186852) && near(m.ny[2], 3.295078460614361e-6)
@@ -319,6 +321,22 @@ async function run(workerCan) {
         z.remove(); deep.remove();
         out.flatProjection = {sameCamera, points, variant: shown.variant, plane: shown.log === '' && used > 0, camera, log: shown.log + shown.shader};
         e.remove(); el.remove();
+    }
+    // On a globe (#3905): the same arguments give the same camera from a map at zoom 1 (a sphere) and at zoom 13 (Mercator), for a
+    // view that lies in the zoom of the sphere and one that lies in the zoom of Mercator.
+    {
+        const style = {version: 8, projection: {type: 'globe'}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+        const cams = [];
+        for (const zoom of [1, 13]) {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:300px;height:200px'}));
+            const g = new mod.Map({container: el, renderer: 'main', center: [10, 50], zoom, attributionControl: false, style});
+            g.on('error', () => {});
+            await new Promise(r => g.once('load', r));
+            cams.push([g.calculateCameraOptionsFromTo([40, 30], 3000000, [10, 20], 0), g.calculateCameraOptionsFromTo([10.02, 50], 3000, [10, 50.01], 0)]);
+            g.remove(); el.remove();
+        }
+        const same = (a, b) => ['zoom', 'pitch', 'bearing'].every(k => Math.abs(a[k] - b[k]) < 1e-6);
+        out.globeFromTo = {same: cams[0].every((o, i) => same(o, cams[1][i])), cams: cams.map(p => p.map(o => [o.zoom, o.pitch, o.bearing]))};
     }
     const c = mod.MercatorCoordinate.fromLngLat([-74, 40.7], 100);
     out.mercator = {origin: Object.values(mod.MercatorCoordinate.fromLngLat({lng: 0, lat: 0})), ny: [c.x, c.y, c.z], altitude: c.toAltitude(), back: c.toLngLat().toArray(), meter: c.meterInMercatorCoordinateUnits()};

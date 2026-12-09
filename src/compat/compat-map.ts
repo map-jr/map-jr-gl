@@ -277,7 +277,7 @@ export class Map extends CoreMap {
             if (globenessAt(this.tr.globeStops, zoom)) return {center: new LngLat(tl, ta), elevation: altitudeTo, zoom,
                 pitch: Math.acos(Math.max(-1, Math.min(1, wz / d))) / r, bearing: Math.hypot(wx, wy) < d * 1e-9 ? this.tr.bearing : Math.atan2(-wx, -wy) / r};
         }
-        if (this.tr.globeness && !this.tr.flat) {
+        if (this.tr.globe && !this.tr.flat) {
             // On a globe, as MapLibre GL JS: the camera and the target on a sphere of radius 1, the target at sea level, and
             // the way from the target to the camera in the east, north and up of the target.
             const R = EARTH_CIRCUMFERENCE / 2 / Math.PI, r = Math.PI / 180, v = (lng: number, lat: number, k: number) =>
@@ -285,7 +285,9 @@ export class Map extends CoreMap {
             const c = v(fl, fa, 1 + altitudeFrom / R), t = v(tl, ta, 1), w = c.map((x, i) => x - t[i]), d = Math.hypot(...w), sl = Math.sin(tl * r), cl = Math.cos(tl * r), sa = Math.sin(ta * r);
             if (d < 1e-12 || Math.hypot(...c.map((x, i) => x - t[i] * (1 + altitudeTo! / R))) < 1e-12) throw new Error("Can't calculate camera options with same From and To");
             const e = w[0] * cl - w[2] * sl, n = -sa * sl * w[0] + Math.cos(ta * r) * w[1] - sa * cl * w[2], u = w.reduce((s, x, i) => s + x * t[i], 0);
-            return {center: new LngLat(tl, ta), elevation: altitudeTo, zoom: Math.log2(this.tr.cameraDistance / d / (TILE_SIZE / 2 / Math.PI / Math.cos(Math.min(Math.abs(ta), 85.051129) * r))),
+            const zoom = Math.log2(this.tr.cameraDistance / d / (TILE_SIZE / 2 / Math.PI / Math.cos(Math.min(Math.abs(ta), 85.051129) * r)));
+            // (The sphere applies at the zoom of the result, where the map will draw it, and not at the zoom of the map now.)
+            if (globenessAt(this.tr.globeStops, zoom)) return {center: new LngLat(tl, ta), elevation: altitudeTo, zoom,
                 pitch: Math.acos(Math.max(-1, Math.min(1, u / d))) / r, bearing: Math.hypot(e, n) < d * 1e-9 ? this.tr.bearing : Math.atan2(-e, -n) / r};
         }
         const dx = tx - P.x(fl, fa), dy = ty - P.y(fl, fa), dz = altitudeTo / P.m(ta) - altitudeFrom / P.m(fa), d = Math.hypot(dx, dy, dz);
