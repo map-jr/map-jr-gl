@@ -841,9 +841,12 @@ export class Transform {
         }
         const out: TileID[] = [];
         const cx = this.mx * n, cy = this.my * n;
-        const ty0 = clamp(Math.floor(y0 * n), 0, n - 1), ty1 = clamp(Math.floor(y1 * n), 0, n - 1);
-        if ((Math.floor(x1 * n) - Math.floor(x0 * n) + 1) * (ty1 - ty0 + 1) > this.maxTiles) throw new RangeError('tiles');
-        for (let tx = Math.floor(x0 * n); tx <= Math.floor(x1 * n); tx++) {
+        // A tile whose edge touches the edge of the view is in the cover on every side, as in MapLibre GL JS: a circle or
+        // a line of that tile can reach into the view (#3552).
+        const tx0 = Math.ceil(x0 * n) - 1, tx1 = Math.floor(x1 * n);
+        const ty0 = clamp(Math.ceil(y0 * n) - 1, 0, n - 1), ty1 = clamp(Math.floor(y1 * n), 0, n - 1);
+        if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > this.maxTiles) throw new RangeError('tiles');
+        for (let tx = tx0; tx <= tx1; tx++) {
             const w = Math.floor(tx / n), x = tx - w * n;
             for (let y = ty0; y <= ty1; y++) out.push({z, x, y, w, key: `${z}/${x}/${y}`});
         }

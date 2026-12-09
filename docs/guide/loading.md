@@ -485,7 +485,7 @@ specification does not allow, such as a `line-width` of -1 or a `line-cap` of `"
 
 The development build of `@map-jr/map-jr-gl/maplibre-compat` writes the
 warnings for mistakes and for options and methods of MapLibre GL JS that have no effect, such as the options
-`fadeDuration` and `rollEnabled`; the production build of that entry writes none of them. With the map option
+`fadeDuration` and `pitchWithRotate: false`; the production build of that entry writes none of them. With the map option
 `strict: true`, these cases throw in both builds, and in the production build the error names only the option or
 method.
 

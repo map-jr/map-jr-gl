@@ -662,8 +662,7 @@ export class Map extends CoreMap {
         // (Labels here always fade for a fixed time, and a drag with the right button always turns and tilts the map.)
         this.unsupported('The option fadeDuration', o.fadeDuration === undefined || o.fadeDuration === 300);
         this.unsupported('The option pitchWithRotate: false', o.pitchWithRotate !== false);
-        // (A drag with Ctrl and the right button does not roll the map: it turns and tilts it.)
-        this.unsupported('The option rollEnabled', !o.rollEnabled);
+        this.rollEnabled = !!o.rollEnabled;
         this.bySource = o.crossSourceCollisions === false;
         this.keepExpired = o.refreshExpiredTiles === false;
         if (o.anisotropicFilterPitch != null) this.setAnisotropicFilterPitch(o.anisotropicFilterPitch);

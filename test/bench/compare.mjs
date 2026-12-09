@@ -160,6 +160,8 @@ const scenarios = [
         run: async (page, opened) => ({load: opened.load, ...await move({center: [120, 20]})(page)})},
     {id: 'globe', name: 'The globe', note: 'zoom 2 on the globe, and a turn of 90 degrees', view: {center: [0, 20], zoom: 2}, globe: true, measures: [...LOAD.slice(0, 1), ...MOVE('Globe turn')],
         run: async (page, opened) => ({load: opened.load, ...await move({center: [90, 20]})(page)})},
+    {id: 'terrain', name: 'Pan over 3D terrain', note: 'the Alps at zoom 11.5 and pitch 60, a raster-dem source (Mapterhorn) with terrain and a hillshade layer, then a pan of 6 km in 2 s', view: {center: [7.66, 45.98], zoom: 11.5, pitch: 60, bearing: 20}, terrain: true,
+        measures: [...LOAD, ...MOVE('Terrain pan')], run: async (page, opened) => ({...opened, ...await move({center: [7.72, 46.02]})(page)})},
     {id: 'drag', name: 'Drag with the mouse', note: '40 moves of 12 pixels, then the release', view: CITY, measures: MOVE('Drag').slice(0, 5),
         run: input(async page => {
             await page.mouse.move(500, 350); await page.mouse.down();
@@ -353,14 +355,21 @@ async function once(browser, s, v) {
         await page.waitForFunction(() => window.benchReady, null, {timeout: 60000});
         const cdp = arg('profile') ? await context.newCDPSession(page) : null;
         if (cdp) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', {interval: 200}); await cdp.send('Profiler.start'); }
-        const opened = s.view ? await page.evaluate(async ([view, globe, more]) => {
+        const opened = s.view ? await page.evaluate(async ([view, globe, terrain, more]) => {
             const style = await B.style();
             if (globe) style.projection = {type: 'globe'};
+            if (terrain) {
+                // (B.style() takes terrain out; this scenario puts it back, as demo/bench.mjs does.)
+                style.sources.benchdem = {type: 'raster-dem', tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'], encoding: 'terrarium', tileSize: 512, maxzoom: 12};
+                const firstSymbol = style.layers.findIndex(l => l.type === 'symbol');
+                style.layers.splice(firstSymbol < 0 ? style.layers.length : firstSymbol, 0, {id: 'bench-relief', type: 'hillshade', source: 'benchdem', paint: {'hillshade-exaggeration': 0.4}});
+                style.terrain = {source: 'benchdem', exaggeration: 1.5};
+            }
             const {map, ...times} = await B.open(view, more, style);
             // (A moment at rest, so that a scenario starts from a map that has finished its start.)
             await B.sleep(300);
             return times;
-        }, [s.view, !!s.globe, s.more]) : undefined;
+        }, [s.view, !!s.globe, !!s.terrain, s.more]) : undefined;
         const values = await s.run(page, opened);
         if (cdp) {
             const {profile} = await cdp.send('Profiler.stop'), file = path.join(arg('profile'), `${s.id}-${v.id.replace('@', '-')}-${Date.now().toString(36)}.cpuprofile`);

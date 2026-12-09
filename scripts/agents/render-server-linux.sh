@@ -15,6 +15,10 @@
 # --save=<dir> writes server.png and map.png of each fixture into <dir> on the host.
 # --write      runs with --write and copies the new test/conformance/render-server.json into the checkout.
 #
+# A network that re-signs HTTPS (the proxy of a cloud session) needs its CA in the build: set CA_BUNDLE=<file> to a PEM file,
+# or leave it unset and the script takes /root/.ccr/ca-bundle.crt when that file exists. The build gets the file as a
+# BuildKit secret, adds it to the trust store of the image, and sets NODE_EXTRA_CA_CERTS for Node. Without a CA nothing changes.
+#
 # Needs Docker (OrbStack: `open -a OrbStack`). The container gets 4 CPUs. The checkout is copied into the container with
 # tar; the container writes only into its volumes (map-jr-render-cache-<arch> for .cache, map-jr-render-pnpm-<arch> for
 # the store of pnpm) and the folder of --save. The first run builds the image map-jr-render-server:<arch> and seeds .cache
@@ -28,7 +32,7 @@ for a in "$@"; do
         --arch=*) arch=${a#--arch=} ;;
         --save=*) save=${a#--save=} ;;
         --write) write=1 ;;
-        -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "render-server-linux.sh: unknown option $a (see --help)" >&2; exit 2 ;;
         *) filter=$a ;;
     esac
@@ -45,12 +49,27 @@ playwright=$(node -p "require('$repo/package.json').devDependencies.playwright")
 
 if ! docker image inspect "$image" >/dev/null 2>&1; then
     echo "render-server-linux.sh: building $image"
-    docker build --platform "linux/$arch" -t "$image" --build-arg PNPM="$pnpm" --build-arg PLAYWRIGHT="$playwright" - <<'EOF'
+    ca=${CA_BUNDLE:-}
+    [ -n "$ca" ] || { [ -f /root/.ccr/ca-bundle.crt ] && ca=/root/.ccr/ca-bundle.crt; } || true
+    if [ -n "$ca" ]; then
+        [ -f "$ca" ] || { echo "render-server-linux.sh: CA_BUNDLE=$ca is not a file" >&2; exit 2; }
+        echo "render-server-linux.sh: the build trusts the CA bundle $ca"
+    else
+        ca=$(mktemp) # an empty secret: the build has the same steps with and without a CA
+    fi
+    DOCKER_BUILDKIT=1 docker build --platform "linux/$arch" -t "$image" --secret "id=ca,src=$ca" --build-arg PNPM="$pnpm" --build-arg PLAYWRIGHT="$playwright" - <<'EOF'
+# syntax=docker/dockerfile:1
 FROM ubuntu:26.04
 ARG PNPM PLAYWRIGHT NODE=22.23.5
 ENV DEBIAN_FRONTEND=noninteractive PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 # fonts-liberation and fonts-noto-color-emoji are on the runner image before the job starts.
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git xz-utils fontconfig \
+# The secret "ca" is a PEM file, empty when the network needs no extra CA. It goes into the trust store (curl, apt) and,
+# through NODE_EXTRA_CA_CERTS, to Node (npm, Playwright).
+RUN --mount=type=secret,id=ca apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+ && cp /etc/ssl/certs/ca-certificates.crt /etc/ssl/extra-ca.pem \
+ && if [ -s /run/secrets/ca ]; then cat /run/secrets/ca >> /etc/ssl/extra-ca.pem; fi
+ENV NODE_EXTRA_CA_CERTS=/etc/ssl/extra-ca.pem CURL_CA_BUNDLE=/etc/ssl/extra-ca.pem SSL_CERT_FILE=/etc/ssl/extra-ca.pem GIT_SSL_CAINFO=/etc/ssl/extra-ca.pem
+RUN apt-get install -y --no-install-recommends curl git xz-utils fontconfig \
       fonts-liberation fonts-noto-color-emoji \
  && a=$(dpkg --print-architecture | sed 's/amd64/x64/') \
  && curl -fsSL "https://nodejs.org/dist/v$NODE/node-v$NODE-linux-$a.tar.xz" | tar -xJ -C /usr/local --strip-components=1 \

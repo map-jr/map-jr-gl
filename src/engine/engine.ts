@@ -11,7 +11,7 @@ import {BASELINE, EM, GlyphAtlas, type Shaped, type Shaper} from '../labels/text
 import {fetchWith, finalFailure, httpError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from '../tiles/requests.ts';
 import {decodeElevation, type DemEncoding} from '../tiles/elevation.ts';
 import type {QuerySet} from '../tiles/query.ts';
-import type {ElevationTile, FeatureStates, TileBackend, TileRequest} from '../tiles/tiles.ts';
+import type {ElevationTile, FeatureStates, Hub, TileBackend, TileRequest} from '../tiles/tiles.ts';
 import {globeBuild, overlaps, type TileGL} from '../tiles/tile.ts';
 import {newPMCache} from '../tiles/tile-fetch.ts';
 import {isPartFailure, oncePerPart, part, type PartName} from './parts.ts';
@@ -46,7 +46,7 @@ export type Command =
     | {type: 'pan'; dx: number; dy: number; x?: number; y?: number}
     | {type: 'zoom'; delta: number; x: number; y: number}
     | {type: 'wheel'; delta: number; x: number; y: number; kind: 'wheel' | 'trackpad'; snap?: number}
-    | {type: 'rotate'; delta: number; pitch?: number; x?: number; y?: number}
+    | {type: 'rotate'; delta: number; pitch?: number; roll?: number; x?: number; y?: number}
     | {type: 'fling'; dx: number; dy: number; ms: number; bearing?: number}
     | {type: 'stop'}
     | {type: 'limits'; minZoom: number; maxZoom: number; maxPitch: number; minPitch?: number; maxBounds?: [number, number, number, number] | null; worldCopies?: boolean; keep?: boolean; /** See `Transform.aniso`. */ aniso: number}
@@ -492,6 +492,8 @@ export class Engine {
         this.tr.proj = this.renderer.proj = projectionOf(o.style.projection?.type);
         this.tr.set(o.center, o.zoom, o.bearing, o.pitch, o.roll);
         if (o.requests) { this.rules = o.requests; for (const b of backends) b.setRequests(o.requests, this.ask); }
+        const hub: Hub = new Map();
+        for (const b of backends) b.hub = hub;
         this.answered = o.early;
         this.setStyle(o.style, true);
         this.answered = undefined;
@@ -774,8 +776,12 @@ export class Engine {
      * The code of 3D terrain (terrain.ts), which loads on demand with the part for elevation data (#1849). Until it is
      * there, the map requests the elevation tiles of the view (`demFirst`) and holds its frame as it does for the
      * height of the center. When it fails to load, the map is drawn flat.
+     * `terrainPart` is the code once it has loaded, and `terrainCode` is set from it once the program `terrain` has
+     * linked (`GLRenderer.linked`): a map that has drawn a frame draws flat in the meantime, so that its frames do not
+     * wait for the compile (130 to 200 ms in Safari on a Mac; #3861).
      */
     private terrainCode?: typeof import('./terrain.ts');
+    private terrainPart?: typeof import('./terrain.ts');
     private terrainLoad?: Promise<void>;
     private terrainFailed = false;
     /**
@@ -931,7 +937,7 @@ export class Engine {
                 .finally(() => { this.spritePending--; this.invalidate(); });
         }
         // 3D terrain: its code starts to load with the style, in parallel with the first elevation tiles (#1849).
-        if (style.terrain && !this.terrainLoad) this.terrainLoad = part('dem').then(m => { if (!this.lost) { this.terrainCode = m; this.invalidate(); } },
+        if (style.terrain && !this.terrainLoad) this.terrainLoad = part('dem').then(m => { if (!this.lost) { this.terrainPart = m; this.invalidate(); } },
             err => { this.terrainFailed = true; if (!this.lost) { this.emit({type: 'error', message: String(err.message)}); this.invalidate(); } });
         if (reload) {
             // The parts of the tile code that the style needs start to load before the first tile asks for one (#79).
@@ -1221,7 +1227,7 @@ export class Engine {
             case 'rotate': {
                 // With a point (the center of the fingers of a pinch) the turn keeps the place under that point, as MapLibre GL JS does (#2678).
                 const at = c.x === undefined ? undefined : tr.unproject(c.x, c.y!);
-                tr.set(undefined, undefined, tr.bearing + c.delta, tr.pitch + (c.pitch ?? 0));
+                tr.set(undefined, undefined, tr.bearing + c.delta, tr.pitch + (c.pitch ?? 0), c.roll === undefined ? undefined : tr.roll + c.roll);
                 if (at) tr.setLocationAt(at[0], at[1], c.x!, c.y!);
                 break;
             }
@@ -1978,6 +1984,7 @@ export class Engine {
     private cameraUpdated?: number[];
     private frame(now: number) {
         const tr = this.tr, frameNo = ++this.frameNo, began = performance.now(), skipPre = this.skipPreFrame, frozen = this.frozen, clockAt = frozen ?? began;
+        if (this.terrainPart && !this.terrainCode && this.renderer.linked('terrain')) this.terrainCode = this.terrainPart;
         this.skipPreFrame = false;
         this.served = this.wants;
         // (A frame that comes after a pause starts a new run: one `triggerRepaint()` after the `idle` of a loop is not a loop; #3492.)
@@ -2469,9 +2476,9 @@ export class Engine {
         // 3D terrain that has just been switched on, or a camera just sent somewhere new: until the height of the ground
         // at the center is known the camera cannot be placed, and drawing from sea level would show the wrong view and
         // then jump. Keep what is on screen for a moment instead (but not for long, in case the data never comes).
-        // (The same holds while the code of 3D terrain loads.)
+        // (The same holds while the code of 3D terrain loads, but not while its program links: see `terrainPart`.)
         const mx0 = tr.mx - Math.floor(tr.mx);
-        const unplaced = !!terrain && !globeness && (this.centreGiven && !this.demTile(mx0, tr.my, 30) && !this.demNone(mx0, tr.my) || !this.terrainCode && !this.terrainFailed);
+        const unplaced = !!terrain && !globeness && (this.centreGiven && !this.demTile(mx0, tr.my, 30) && !this.demNone(mx0, tr.my) || !this.terrainPart && !this.terrainFailed);
         if (!unplaced) this.unplacedSince = 0; else if (!this.unplacedSince) this.unplacedSince = now;
         const hold = unplaced && now - this.unplacedSince < 3000;
         // For a moment after the camera stops, a frame is drawn as for a map that moves. One more frame comes after it:
@@ -2494,7 +2501,7 @@ export class Engine {
             this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, seq: this.seq,
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
-        const busy = animating || fading || clockAt < this.transitionEnd || this.placeDirty || !!this.placeJob || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || this.meshBehind || !!terrain && this.demLoading || centreWaits;
+        const busy = animating || fading || clockAt < this.transitionEnd || this.placeDirty || !!this.placeJob || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || this.meshBehind || !!terrain && (this.demLoading || !this.terrainCode && !!this.terrainPart) || centreWaits;
         const idle = complete && !busy && !settling && !this.spritePending && !this.contourWait && !this.atlas.loading;
         // (The frame for the map at rest comes when the 200 ms are over, not 200 ms after this frame.)
         if (settling && !busy) setTimeout(() => this.repaint(), 200 - (began - this.cameraMovedAt));

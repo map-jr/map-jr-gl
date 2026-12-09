@@ -116,7 +116,7 @@ that this page lists. The page is written for an application that uses MapLibre 
 | `map.getCanvas().toDataURL()` with `preserveDrawingBuffer` | `await map.toBlob()` | See [Read the canvas with `toBlob`](#read-the-canvas-with-toblob). |
 | `map.addImage(name, image)` | `map.addImage(name, image)` | It also accepts an SVG document or a URL as the image, and returns a promise that resolves when the image is loaded. |
 | `maxPitch` up to 180 | `maxPitch` up to 180 | A higher value is limited to 180 and warns in the development build, where MapLibre GL JS throws. Above 90, see [`maxPitch`](../reference/maplibre-differences.md#maxpitch-setmaxpitch). |
-| `setRoll(roll)` | `setRoll(roll)` | The same. A drag with Ctrl and the right button does not roll the map, and `rollEnabled` has no effect. |
+| `setRoll(roll)` | `setRoll(roll)` | The same. With `rollEnabled: true`, a drag with Ctrl and the right button rolls the map. |
 | The `pmtiles` protocol of the PMTiles library | None | A source URL that starts with `pmtiles://` works with no plugin. |
 | `setRTLTextPlugin(...)` | None | Accepted with no effect. The browser shapes right-to-left text. |
 | `maplibregl-*` class names | `maplibregl-*` and `map-jr-*` | Every element has both names, so the CSS of an application still matches. |
@@ -277,12 +277,8 @@ wrappers and plugins that run with this library, and their types.
 
 ## What is not available
 
-The library does not have these parts of MapLibre GL JS, among others:
-
-- A drag that rolls the map (`rollEnabled`).
-
-See [MapLibre differences](../reference/maplibre-differences.md) for the full list of differences and of everything that
-is not available, and [The compat entry](../reference/maplibre-compat.md) for every member of `Map`.
+The library does not have every part of MapLibre GL JS. See [MapLibre differences](../reference/maplibre-differences.md)
+for the full list of differences and of everything that is not available, and [The compat entry](../reference/maplibre-compat.md) for every member of `Map`.
 
 ## A coding agent
 

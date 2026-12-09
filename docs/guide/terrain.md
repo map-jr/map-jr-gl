@@ -193,6 +193,10 @@ document
 - With a `sky` in the style, the map draws fog on the terrain from a pitch of 60 degrees, at full strength at 70 degrees. The properties
   `fog-color`, `fog-ground-blend` and `horizon-fog-blend` of `sky` set the fog.
 - On the [globe](globe.md), the map draws the 3D terrain on the sphere. It draws no fog there.
+- When 3D terrain turns on in a map that has already drawn, the map draws flat until the browser has compiled the
+  program of the terrain, so that a movement does not stop. In Safari on a Mac, the compile took 130 to 200 ms the
+  first time and less after that, because Safari keeps compiled programs. A map that starts with 3D terrain draws it
+  in its first frame.
 - The [server renderer](server-rendering.md) draws no 3D terrain.
 
 ## Shade the relief

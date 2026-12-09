@@ -93,7 +93,7 @@ export type MapOptions = Omit<CoreMapOptions, 'dragPan' | 'dragRotate' | 'paddin
     fadeDuration?: number;
     /** No effect: a drag with the right mouse button changes the bearing and the pitch. */
     pitchWithRotate?: boolean;
-    /** No effect: a drag with Ctrl and the right mouse button changes the bearing and the pitch, and does not roll the map. `true` writes one warning. */
+    /** `true`: a drag with Ctrl and the right mouse button rolls the map (0.3 degrees for each pixel sideways) and changes the pitch. The default is `false`, and then that drag changes the bearing and the pitch, with no roll. */
     rollEnabled?: boolean;
     /** `true` (the default): labels of different sources collide with each other. With `false`, the labels of each source collide only with labels of the same source, as in MapLibre GL JS. */
     crossSourceCollisions?: boolean;

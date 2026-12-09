@@ -805,8 +805,10 @@ export class GLRenderer {
     proj: Proj = MERCATOR;
     /** Empty until the first program is used: see `ready`. */
     private programs: Partial<Record<ProgramName, Program>> = {};
-    /** The globe variants of the programs, linked at their first use (a Mercator map never links them). */
+    /** The globe variants of the programs, linked when the globe first shows (see `render`) or at their first use. A Mercator map never links them. */
     private globePrograms: Partial<Record<ProgramName, Program>> = {};
+    /** Whether the browser links programs in the background (KHR_parallel_shader_compile); set in the first frame. */
+    private parallel = false;
     /** The globe of the frame that is being drawn, if any (see `Scene.globe`). */
     private globe?: Scene['globe'];
     /** While the picture of a ground tile is drawn: its `around` (see TerrainTile), and its tile. */
@@ -917,6 +919,26 @@ export class GLRenderer {
         return {prog, u: {}, shaders};
     }
 
+    /**
+     * Starts the link of each program of `SHADERS` that this renderer does not have: all of them in the first frame (see
+     * `ready`), and in each later frame those that a part has added since (terrain, hillshade, heatmap; #3861). The link
+     * runs while the part's tiles load, so that the first draw with the program waits less for its compile, which took
+     * 130 to 200 ms for the program `terrain` in Safari on a Mac. The engine waits for `terrain` with `linked`.
+     */
+    private linkNew() {
+        for (const n in SHADERS) if (!this.programs[n as ProgramName] && n !== 'lineStep' && n !== 'linePattern') this.programs[n as ProgramName] = this.link(...SHADERS[n as ProgramName]! as [string, string]);
+    }
+
+    /**
+     * Whether a draw with the program `name` would not wait for its link. It asks with COMPLETION_STATUS_KHR, which does
+     * not wait; without KHR_parallel_shader_compile, before the first frame and on a lost context it says true.
+     */
+    linked(name: ProgramName): boolean {
+        const gl = this.gl, p = this.programs.fill && (this.linkNew(), this.programs[name]);
+        // (0x91B1 is COMPLETION_STATUS_KHR.)
+        return !p || !p.shaders || !this.parallel || gl.isContextLost() || gl.getProgramParameter(p.prog, 0x91B1);
+    }
+
     /** The program `name`, linked, with the locations of its uniforms. */
     private ready(name: ProgramName): Program {
         const gl = this.gl;
@@ -924,8 +946,8 @@ export class GLRenderer {
         // tiles (#390): in some browsers (Safari) `compileShader` itself takes time on this thread. All of them start
         // at once, so that the driver can compile them in parallel (KHR_parallel_shader_compile, where it exists).
         if (!this.programs.fill) {
-            gl.getExtension('KHR_parallel_shader_compile');
-            for (const n in SHADERS) if (n !== 'lineStep' && n !== 'linePattern') this.programs[n as ProgramName] = this.link(...SHADERS[n as ProgramName]! as [string, string]);
+            this.parallel = !!gl.getExtension('KHR_parallel_shader_compile');
+            this.linkNew();
         }
         let p = this.programs[name] ??= this.link(...SHADERS[name]! as [string, string]);
         if (this.globe && GLOBE_PROGRAMS.has(name)) p = this.globePrograms[name] ??= this.link(SHADERS[name]![0], SHADERS[name]![1], this.globeCode!.GLOBE_GLSL);
@@ -2052,7 +2074,10 @@ export class GLRenderer {
             for (const p of Object.values(this.globePrograms)) gl.deleteProgram(p.prog);
             this.globePrograms = {};
             SHADERS.halo = (this.globeCode = tr.globe!).HALO;
+            // The globe variants of the programs that the map has drawn with start to link at once, together (#3861).
+            for (const n in this.programs) if (GLOBE_PROGRAMS.has(n) && !this.programs[n as ProgramName]!.shaders) this.globePrograms[n as ProgramName] = this.link(SHADERS[n as ProgramName]![0], SHADERS[n as ProgramName]![1], this.globeCode.GLOBE_GLSL);
         }
+        if (this.programs.fill) this.linkNew();
         this.frame++;
         this.dropRamps(s.layers);
         gl.enable(gl.BLEND);
