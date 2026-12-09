@@ -327,6 +327,10 @@ export class Transform {
     globe?: typeof import('./globe.ts') & {
         /** In a flat projection (reproject.ts): the shape of the plane at a Mercator position, for symbols on the ground (`groundSteps` of placement.ts). */
         stretch?(tr: Transform, mx: number, my: number): number[];
+        /** In a flat projection: its GLSL, the function `flatOf(l, p)`. */
+        FLAT_GLSL?: string;
+        /** In a flat projection: `f` of `Flat`, the longitude from the central meridian and the latitude in radians to x and y in radii. */
+        plane?: Flat['f'];
     };
     globeStops: number[] | null = null;
     /** The name of the flat projection of the style (`flatName`), which `constrain` keeps in view. */

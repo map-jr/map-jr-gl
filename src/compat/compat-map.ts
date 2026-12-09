@@ -266,6 +266,15 @@ export class Map extends CoreMap {
     calculateCameraOptionsFromTo(from: LngLatLike, altitudeFrom: number, to: LngLatLike, altitudeTo?: number) {
         altitudeTo ??= this.queryTerrainElevation(to) ?? 0;
         const P = this.tr.proj, [fl, fa] = toLngLat(from), [tl, ta] = toLngLat(to), tx = P.x(tl, ta), ty = P.y(tl, ta);
+        if (this.tr.flat && this.tr.globeness) {
+            // In a flat projection, on its plane: x and y in radii of the sphere (the unit of the globe below), the target at sea
+            // level, and the way from the target to the camera. The center of the map is the central meridian.
+            const R = EARTH_CIRCUMFERENCE / 2 / Math.PI, r = Math.PI / 180, f = this.tr.globe!.plane!, cm = this.tr.lng, at = (lng: number, lat: number) => f(((lng - cm + 540) % 360 - 180) * r, lat * r);
+            const [fx, fy] = at(fl, fa), [x, y] = at(tl, ta), wx = fx - x, wy = fy - y, wz = altitudeFrom / R - altitudeTo / R, d = Math.hypot(wx, wy, wz);
+            if (d < 1e-12) throw new Error("Can't calculate camera options with same From and To");
+            return {center: new LngLat(tl, ta), elevation: altitudeTo, zoom: Math.log2(this.tr.cameraDistance / d / (TILE_SIZE / 2 / Math.PI / Math.cos(Math.min(Math.abs(ta), 85.051129) * r))),
+                pitch: Math.acos(Math.max(-1, Math.min(1, wz / d))) / r, bearing: Math.hypot(wx, wy) < d * 1e-9 ? this.tr.bearing : Math.atan2(-wx, -wy) / r};
+        }
         if (this.tr.globeness) {
             // On a globe, as MapLibre GL JS: the camera and the target on a sphere of radius 1, the target at sea level, and
             // the way from the target to the camera in the east, north and up of the target.

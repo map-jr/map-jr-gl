@@ -364,6 +364,10 @@ export function of(name: string, P = PROJECTIONS[name]) {
 
     return {
         frame, toScreen, toLngLat, toMerc, turnTo, drag, bounds, covering, stretch, fit, GLOBE_GLSL: glslOf(P),
+        /** The GLSL of the projection alone (`flatOf(l, p)`), for the prelude of custom layers (compat/custom-layers.ts). */
+        /** The plane: `f` of `Flat`. */
+        plane: P.f,
+        FLAT_GLSL: (P.pre ?? '') + 'vec2 flatOf(float l, float p) { ' + P.glsl + ' }\n', // (A string and not a template: the build would rename flatOf in a template.)
         /** A plane has no far side. */
         side: () => 1, hidden: () => false,
         /** A plane has no atmosphere: the rays of the screen are not used. */
