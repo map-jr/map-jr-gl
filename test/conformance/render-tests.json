@@ -1401,7 +1401,7 @@
 "terrain/fill-extrusion-vertical-gradient": "match",
 "terrain/fill-extrusion-vertical-gradient-pattern": "match",
 "terrain/fill-outline": "match",
-"terrain/fog": "near",
+"terrain/fog": "match",
 "terrain/fog-no-sky-blend": "match",
 "terrain/fog-no-sky-blend-roll": "match",
 "terrain/fog-sky-blend": "match",
