@@ -6739,11 +6739,10 @@ for (const form of ['svelte', 'element']) {
 }
 // The Vue and React forms of each example run on the harness page (#720) and draw what the plain form draws: the
 // image of the map, at idle, differs from the image of the `.js` form by at most 1% of its pixels. (A Nuxt form needs a
-// Nuxt app, so it is checked by test/examples.mjs only.) Three examples are not compared with it. `equal-earth` has a
-// <select> that the harness page does not take. `markers` places its markers at random. `pmtiles` has a legend
-// in its plain, Svelte and <map-jr> forms that the Vue and React forms do not have, so its limit is 4%.
+// Nuxt app, so it is checked by test/examples.mjs only.) Two examples are not compared with it. `equal-earth` has a
+// <select> that the harness page does not take. `markers` places its markers at random.
 {
-    const looks = {markers: Infinity, pmtiles: 4}, left = new Set(['equal-earth']);
+    const looks = {markers: Infinity}, left = new Set(['equal-earth']);
     const ids = readdirSync(new URL('../examples/', import.meta.url)).filter(f => /^[\w-]+\.vue$/.test(f) && !f.endsWith('.nuxt.vue')).map(f => f.slice(0, -4)).filter(id => !left.has(id)).sort();
     const missing = ids.filter(id => !existsSync(new URL(`../examples/${id}.jsx`, import.meta.url)) || !existsSync(new URL(`../examples/${id}.js`, import.meta.url)));
     const shot = async (id, form) => {
