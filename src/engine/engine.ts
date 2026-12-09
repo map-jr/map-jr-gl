@@ -152,6 +152,9 @@ export type EngineEvent =
  * loads when a tile needs it; naming it saves the wait for its file at the first tile. (A part for an expression of
  * the layers, as `within` would be, is chosen here from `style.layers`.)
  */
+/** The identity of a web font: a font with the same key is not loaded again. */
+const fontKey = (f: FontSource) => JSON.stringify([f.family, f.src, f.weight, f.style, f.unicodeRange]);
+
 function partsFor(style: ResolvedStyle): PartName[] {
     const out = new Set<PartName>();
     for (const s of Object.values(style.sources)) {
@@ -447,7 +450,9 @@ export class Engine {
     private spriteUrl = '';
     private styleFonts = '';
     /** The web fonts that were given to the browser, as text (see `loadFonts`). */
-    private fontsLoaded = new Set<string>();
+    private fontsLoaded = new Map<string, {face?: FontFace, dropped?: boolean}>();
+    /** The keys of `fontsLoaded` that the faces of the style gave: a style that does not name them any more takes them out. */
+    private styleKeys = new Set<string>();
     /** The end of the last call of `loadFonts`: the next call adds its faces after it. */
     private fontsAdding: Promise<void> = Promise.resolve();
     /** The faces that this map gave to the browser, which it takes back when it is removed, and the part of their family name that is this map's (see `own` of the atlas). */
@@ -933,7 +938,14 @@ export class Engine {
             this.iconsRev++; this.iconsAll = true; this.styleVersion++;
         }
         const faces = JSON.stringify(style.fonts ?? []);
-        if (style.fonts?.length && faces !== this.styleFonts) { this.styleFonts = faces; this.loadFonts(style.fonts); }
+        if (faces !== this.styleFonts) {
+            this.styleFonts = faces;
+            // (A face that the new style does not name is taken out, so that its labels use the faces of the new style, and a style that goes back loads it again.)
+            const keys = new Set((style.fonts ?? []).map(fontKey));
+            for (const k of this.styleKeys) if (!keys.has(k)) this.dropFont(k);
+            this.styleKeys = new Set([...keys].filter(k => this.styleKeys.has(k) || !this.fontsLoaded.has(k)));
+            if (style.fonts?.length) this.loadFonts(style.fonts);
+        }
         if (style.glyphs !== this.atlas.glyphsURL) { this.atlas.setGlyphs(style.glyphs); this.relabel(); }
         // The layer types whose code loads on demand: it is part of the first complete picture, as the sprite is (#2215).
         // When it arrives, the pictures of the 3D terrain that were drawn without these layers are stale.
@@ -1035,18 +1047,30 @@ export class Engine {
         this.invalidate();
     }
 
+    /** Takes a face that a style gave out of the browser, and draws the text again without it. */
+    private dropFont(key: string) {
+        const rec = this.fontsLoaded.get(key);
+        this.fontsLoaded.delete(key);
+        if (!rec) return;
+        rec.dropped = true;
+        if (!rec.face) return;
+        ((globalThis as any).fonts ?? (globalThis as any).document?.fonts).delete(rec.face);
+        this.faces = this.faces.filter(f => f !== rec.face);
+        this.atlas.clear(true); this.relabel();
+    }
+
     /** Loads web fonts into whichever thread the engine runs on, then redraws all text with them. */
     private loadFonts(fonts: FontSource[]) {
         const set = (globalThis as any).fonts ?? (globalThis as any).document?.fonts;
         // (A face that was loaded before is not loaded again: a new style or description with the same faces costs no request.)
-        const todo = fonts.filter(f => { const key = JSON.stringify([f.family, f.src, f.weight, f.style, f.unicodeRange]); return !this.fontsLoaded.has(key) && this.fontsLoaded.add(key); });
+        const todo = fonts.filter(f => !this.fontsLoaded.has(fontKey(f))).map(f => { const rec = {}; this.fontsLoaded.set(fontKey(f), rec); return {f, rec} as {f: FontSource, rec: {face?: FontFace, dropped?: boolean}}; });
         if (!todo.length) return;
         this.spritePending++; // fonts are also part of the first complete picture
         // (Each font loads on its own: a file that does not load is an error with its name, and the other fonts are still used.)
         // (The faces load at the same time, but they go to the browser in the order they were given, across calls too: of two
         // faces of one name and style, the one given last is the one that draws, as on a map that never restarted; #1657.)
         const before = this.fontsAdding;
-        const loaded = Promise.all(todo.map(async f => {
+        const loaded = Promise.all(todo.map(async ({f, rec}) => {
             try {
                 // The font file is fetched here and given to the browser as bytes. WebKit (Safari) does not load a font from a
                 // URL inside a worker, and the labels then used a fallback font.
@@ -1057,7 +1081,7 @@ export class Engine {
                 let family = this.atlas.own.get(key);
                 if (!family) this.atlas.own.set(key, family = `map-jr ${this.fontId} ${f.family}`);
                 const face = new FontFace(family, bytes, {weight: String(f.weight ?? '400'), style: f.style ?? 'normal', ...(f.unicodeRange ? {unicodeRange: f.unicodeRange} : {})});
-                return await face.load();
+                return {rec, face: await face.load()};
             } catch (err) {
                 // (A failed request already names the font and its URL: its text is used as it is, with the name of the font.)
                 const m = (err as Error).message, font = f.name ?? f.family;
@@ -1068,7 +1092,7 @@ export class Engine {
         this.fontsAdding = loaded.then(async faces => {
             await before;
             if (this.removed) return;
-            for (const face of faces) if (face) { set.add(face); this.faces.push(face); }
+            for (const r of faces) if (r && !r.rec.dropped) { r.rec.face = r.face; set.add(r.face); this.faces.push(r.face); }
             this.atlas.clear(true); this.relabel();
         }).finally(() => { this.spritePending--; this.invalidate(); });
     }
