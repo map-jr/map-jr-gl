@@ -280,12 +280,13 @@ export class TileBuilder {
                 try { bytes = await p; } finally { if (this.loading.get(key) === p) this.loading.delete(key); }
             }
             if (!bytes) return {layers: {}, labels: Object.create(null), expires: st.expires, etag: st.etag, empty: st.missing || req.url.startsWith(PM_PREFIX) || undefined};
+            // (Kept before the wait for the images, so that a gather of another tile finds the bytes of this tile at once, #3828.)
+            if (n === this.forgotten) this.remember(key, bytes);
             if (bytes.length) {
                 await this.imagesFirst();
                 // (A request that was canceled in the wait is not built.)
                 ac.signal.throwIfAborted();
             }
-            if (n === this.forgotten) this.remember(key, bytes);
             // (The decoded tile is kept for the builds and the queries that follow: a pointer over the map changes the
             // feature state again and again, and asks what is under it.)
             return {...bytes.length ? this.build(await this.layersOf(key, bytes, req, ac.signal), req) : {layers: {}, labels: Object.create(null)}, expires: st.expires, etag: st.etag};

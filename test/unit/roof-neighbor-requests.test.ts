@@ -81,3 +81,16 @@ test('a neighbor that the gather fetched is not requested again by the load of t
     await b.loadIR({...req(2), url: 'https://example.com/b', at: [16, 2, 1], near: Array(9).fill(null)});
     assert.deepEqual(counts, {'https://example.com/a': 1, 'https://example.com/b': 1});
 });
+
+// Two tiles that load together, each the neighbor of the other, while the builder waits for raster tiles (`imagesFirst`):
+// the bytes of a tile are kept before that wait, so the gather of the other tile finds them.
+test('two neighbors that load at once are requested once each, also while the builder waits for images', async () => {
+    const counts: Record<string, number> = {};
+    const b = new TileBuilder((async (url: string) => { counts[url] = (counts[url] ?? 0) + 1; await new Promise(r => setTimeout(r, 5)); return new Response((url.endsWith('/a') ? here : tile([[100, 100], [200, 100], [200, 200]])).slice()); }) as unknown as typeof fetch);
+    (b as any).images = 1;
+    b.setStyle([{id: 'b', type: 'fill-extrusion', source: 's', 'source-layer': 'building', layout: {'fill-extrusion-roof-shape': 'gabled'}, paint: {'fill-extrusion-height': 10}}] as any);
+    const nearB: (string | null)[] = Array(9).fill(null);
+    nearB[1] = 'https://example.com/a';
+    await Promise.all([b.loadIR(req(1)), b.loadIR({...req(2), url: 'https://example.com/b', at: [16, 2, 1], near: nearB})]);
+    assert.deepEqual(counts, {'https://example.com/a': 1, 'https://example.com/b': 1});
+});
