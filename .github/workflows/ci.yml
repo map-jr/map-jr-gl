@@ -80,7 +80,7 @@ jobs:
   # loop over the renderers. interact.mjs with RENDERER=main is split in two jobs (#3115): interact-main-slow runs
   # the three slowest areas (--area=compat-camera,camera-events,style-and-errors: 183, 133 and 122 s in the three
   # merge-group runs of 2026-12-09, 438 s together), and interact-main runs every other area (--except= the same
-  # three), so that each area runs once. Neither has the floor of results of a run of all areas. The adapters and loading.mjs (about 1.2 minutes) run in the shortest part. Each job
+  # three), so that each area runs once. Each has a floor of results of its own (--floor=): 137 for the slow areas (measured alone) and 60 for the rest, which add up to the 197 of a whole run. The adapters and loading.mjs (about 1.2 minutes) run in the shortest part. Each job
   # starts its own demo server. The timeout of a part holds its setup and two runs of its slowest suite (for
   # host-worker: one run of every suite and one rerun of host.mjs), plus a margin of 20 percent, from the 12 runs of
   # CI on main of 2026-12-03 and 2026-12-04 (#3112). The slowest run of the step "Behaviour tests" took 21.6 minutes
@@ -103,11 +103,11 @@ jobs:
         include:
           - part: interact-main
             renderer: main
-            suites: '"test/interact.mjs .cache/shots --except=compat-camera,camera-events,style-and-errors"'
+            suites: '"test/interact.mjs .cache/shots --except=compat-camera,camera-events,style-and-errors --floor=60"'
             timeout: 30
           - part: interact-main-slow
             renderer: main
-            suites: '"test/interact.mjs .cache/shots --area=compat-camera,camera-events,style-and-errors"'
+            suites: '"test/interact.mjs .cache/shots --area=compat-camera,camera-events,style-and-errors --floor=137"'
             timeout: 22
           - part: interact-worker
             renderer: worker
@@ -158,7 +158,7 @@ jobs:
               # keeps the job inside its time limit (#3053). With "all", or with no such line (a crash), the whole suite runs again.
               again=$suite
               areas=$(sed -n 's/^AREAS-FAILED: //p' out.txt | tail -1)
-              case "$suite" in test/interact.mjs*) if [ -n "$areas" ] && [ "$areas" != all ]; then again="$suite --area=$areas"; echo "running only the areas $areas"; fi;; esac
+              case "$suite" in test/interact.mjs*) if [ -n "$areas" ] && [ "$areas" != all ]; then again="$suite --area=$areas --floor=0"; echo "running only the areas $areas"; fi;; esac
               # shellcheck disable=SC2086
               rc=0; node $again > out.txt 2>&1 || rc=$?
               grep "^TIME" out.txt || true

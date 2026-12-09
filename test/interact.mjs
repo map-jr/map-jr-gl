@@ -7,6 +7,7 @@
 // pages after CHECK_TIMEOUT).
 // `--area=globe,queries` runs only the areas that it names, and `--except=globe,queries` runs all areas but those (CI
 // splits the slow areas into a job of their own with these two, #3115); without either the run has the floor of `tally` below.
+// `--floor=N` sets the floor of results for such a run (CI gives each of the two parts its own, which add up to the floor of a whole run).
 // When an option is given more than once, the last one counts (the rerun of CI adds `--area=` for the failed areas).
 import {browser, check, shared, tally, only, renderers, openDemo} from './interact/setup.mjs';
 import {inWorker, workerRenders} from './launch.mjs';
@@ -91,7 +92,7 @@ if (only !== 'worker') {
 
 // (Chromium on 2026-11-19 printed 218 results with RENDERER=main and 160 with RENDERER=worker. A run of some areas
 // with --area or --except has no floor.)
-tally(chosen || except ? 0 : (renderers.includes('main') ? 197 : 0) + (renderers.includes('worker') ? 146 : 0));
+tally(Number(option('--floor=')?.[0]) || (chosen || except ? 0 : (renderers.includes('main') ? 197 : 0) + (renderers.includes('worker') ? 146 : 0)));
 await browser.close();
 // The last line for the CI rerun: the areas with a failure, or "all" when a failure belongs to no area.
 if (shared.failed) console.log(`AREAS-FAILED: ${shared.failed > owned ? 'all' : [...failedAreas].join(',')}`);
