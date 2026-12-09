@@ -72,6 +72,15 @@ test('transform: tile cover is uniform when flat and up to pitch 60, and coarser
     assert.equal(camera().tileCover(0, 22, 256)[0].z, 15); // 256px tiles load one level deeper
 });
 
+test('transform: the flat tile cover keeps a tile whose edge touches the edge of the view on every side, as MapLibre GL JS does (#3552)', () => {
+    // At zoom 0 on a 514 px square view, the world is 514 px wide and fills the view: the copies west and east touch it.
+    const t = new Transform(); t.width = 514; t.height = 514; t.set([0, 0], 0, 0, 0);
+    assert.deepEqual(t.tileCover(0, 14).map(c => c.w).sort(), [-1, 0, 1]);
+    // At zoom 2 on a 1024 px view centered on 0,0, the edges of the view lie on edges of tiles: the tiles above and to the left are kept too.
+    const u = new Transform(); u.width = 1024; u.height = 1024; u.set([0, 0], 2, 0, 0);
+    assert.deepEqual(u.tileCover(0, 2).map(c => `${c.x + c.w * 4}/${c.y}`).sort(), ['0/0', '0/1', '0/2', '0/3', '1/0', '1/1', '1/2', '1/3', '2/0', '2/1', '2/2', '2/3', '3/0', '3/1', '3/2', '3/3']);
+});
+
 test('transform: near the horizon the tile cover keeps the tiles behind the bottom edge whose buildings rise into view, as MapLibre GL JS does (#2719)', () => {
     // The lists are `map.coveringTiles({tileSize: 512, maxzoom: 14})` of MapLibre GL JS on a 1024x768 map (measured
     // 2026-12-02 in headless Chromium). At pitch 80 MapLibre GL JS culls the tiles against a box up to 500 m high, which

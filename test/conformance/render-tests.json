@@ -57,7 +57,7 @@
 "circle-pitch-scale/default": "match",
 "circle-pitch-scale/map": "match",
 "circle-pitch-scale/viewport": "match",
-"circle-radius/antimeridian": "near",
+"circle-radius/antimeridian": "match",
 "circle-radius/default": "match",
 "circle-radius/function": "match",
 "circle-radius/global-state": "match",
