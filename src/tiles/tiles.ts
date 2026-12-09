@@ -457,12 +457,16 @@ export interface TileBackend {
  * tile is requested once (#3828): a worker that fetched a tile gives its bytes, and a worker that needs the tile for the
  * roofs of another waits for them. null: the request failed. An entry lives 10 seconds.
  */
-export type Hub = Map<string, {p: Promise<Uint8Array | null>; done(b: Uint8Array | null): void}>;
+export type Hub = Map<string, {p: Promise<Uint8Array | null>; done(b: Uint8Array | null): void; /** Resolved. */ s?: boolean}>;
+/** The entry of a tile that a worker fetches now: one that waits already stays, so that the workers that wait on it get the bytes. */
 const expect = (hub: Hub, key: string) => {
-    let done!: (b: Uint8Array | null) => void;
-    const e = {p: new Promise<Uint8Array | null>(r => done = r), done};
+    const old = hub.get(key);
+    if (old && !old.s) return old;
+    let r!: (b: Uint8Array | null) => void;
+    const e: NonNullable<typeof old> = {p: new Promise(x => r = x), done: b => { e.s = true; r(b); }};
     hub.set(key, e);
-    setTimeout(() => { done(null); if (hub.get(key) === e) hub.delete(key); }, 1e4);
+    // (The timer does not hold a Node process, such as server rendering or a test, open.)
+    (setTimeout(() => { e.done(null); if (hub.get(key) === e) hub.delete(key); }, 1e4) as {unref?(): void}).unref?.();
     return e;
 };
 

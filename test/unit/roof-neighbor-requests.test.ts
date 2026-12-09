@@ -95,3 +95,31 @@ test('two tile workers that build two neighbor tiles request each tile once', as
         for (const ch of channels) { ch.port1.close(); ch.port2.close(); }
     }
 });
+
+// Three tile workers (#3828): worker 0 fetches tile b for its roofs, worker 1 waits for those bytes, and then worker 2
+// loads b. The load keeps the entry that worker 1 waits on, so worker 1 gets the bytes at once and does not wait for the
+// timeout of the roofs (3 s).
+test('a load of a tile that another worker fetches for roofs does not leave a waiting worker without the bytes', async () => {
+    const real = globalThis.fetch, b = tile([[-100, 1000], [100, 1000], [100, 1200], [-100, 1200]]);
+    globalThis.fetch = (async (url: string) => {
+        await new Promise(r => setTimeout(r, url.endsWith('/b') ? 200 : 5));
+        return new Response((url.endsWith('/b') ? b : here).slice());
+    }) as typeof fetch;
+    const channels = [0, 1, 2].map(() => new MessageChannel()), hub = new Map();
+    const backends = channels.map(ch => { serveTiles(ch.port1 as any); const p = new PortBackend(ch.port2 as any); p.hub = hub; return p; });
+    try {
+        for (const p of backends) p.setStyle([{id: 'b', type: 'fill-extrusion', source: 's', 'source-layer': 'building', layout: {'fill-extrusion-roof-shape': 'gabled'}, paint: {'fill-extrusion-height': 10}}] as any);
+        const t0 = Date.now(), times: number[] = [];
+        const done = (p: Promise<unknown>) => p.then(() => { times.push(Date.now() - t0); });
+        const loads = [done(backends[0].load(req(1)))];
+        await new Promise(r => setTimeout(r, 30));
+        loads.push(done(backends[1].load({...req(2), url: 'https://example.com/a2'})));
+        await new Promise(r => setTimeout(r, 30));
+        loads.push(done(backends[2].load({...req(3), url: 'https://example.com/b', near: Array(9).fill(null)})));
+        await Promise.all(loads);
+        assert.ok(Math.max(...times) < 2000, `the loads ended after ${times.join(', ')} ms`);
+    } finally {
+        globalThis.fetch = real;
+        for (const ch of channels) { ch.port1.close(); ch.port2.close(); }
+    }
+});
