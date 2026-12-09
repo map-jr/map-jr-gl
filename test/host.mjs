@@ -4725,6 +4725,14 @@ for (const renderer of ['worker', 'main']) {
             const spec = what === 'vector' ? {style, initialView: {center: [-74.0065, 40.7085], zoom: 14.3}}
                 : what === 'terrain' ? {style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [dc.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 10}}, terrain: {source: 'dem'},
                     layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00'}}]}, initialView: {center: [7.7, 46], zoom: 10, pitch: 50}}
+                // (Contour lines, #3969: the tile workers make them with the part dem. The elevation rises from 0 m to 255 m from west to east.)
+                : what === 'contour' ? (() => {
+                    const ramp = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), rg = ramp.getContext('2d');
+                    for (let x = 0; x < 256; x++) { rg.fillStyle = `rgb(128,${x},0)`; rg.fillRect(x, 0, 1, 256); }
+                    return {style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [ramp.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 10},
+                        lines: {type: 'contour', source: 'dem', thresholds: {0: [20, 100]}}},
+                        layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00'}}, {id: 'c', type: 'line', source: 'lines', 'source-layer': 'contours', paint: {'line-color': '#00f', 'line-width': 3}}]}, initialView: {center: [0, 0], zoom: 1}};
+                })()
                 : what === 'within' ? {style: {version: 8, sources: {pt: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00'}},
                     {id: 'pt', type: 'circle', source: 'pt', paint: {'circle-radius': 60, 'circle-color': ['case', ['within', square.geometry], '#00f', '#0f0']}}]}, initialView: {center: [0, 0], zoom: 1}}
                 : {style: {version: 8, sources: {sq: {type: 'geojson', data: square}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00'}}, {id: 'sq', type: 'fill', source: 'sq', paint: {'fill-color': '#00f'}}]}, initialView: {center: [0, 0], zoom: 1}};
@@ -4737,19 +4745,24 @@ for (const renderer of ['worker', 'main']) {
             const b = await made[1].host.toBlob(), bmp = await createImageBitmap(b), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d');
             g.drawImage(bmp, 0, 0);
             const centre = Array.from(g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data);
+            const all = g.getImageData(0, 0, bmp.width, bmp.height).data;
+            let blue = 0;
+            for (let i = 0; i < all.length; i += 4) if (all[i + 2] > 200 && all[i] < 50) blue++;
             const ground = what === 'terrain' ? Math.round(await made[1].host.queryElevation([7.7, 46])) : undefined;
             for (const {host, el} of made) { host.destroy(); el.remove(); }
-            return {idle, centre, ground, errors: [...new Set(errors)]};
+            return {idle, centre, blue, ground, errors: [...new Set(errors)]};
         }, {renderer, what, missing});
         const vector = await run('vector'), afterVector = parts.splice(0);
         const geojson = await run('geojson'), afterGeoJSON = parts.splice(0);
         const terrain = await run('terrain'), afterTerrain = parts.splice(0);
         const within = await run('within'), afterWithin = parts.splice(0);
+        const contour = await run('contour'), afterContour = parts.splice(0);
         const seen = browserName === 'chromium';
         // Every map loads the part `query` (#2342) after its second frame, in each thread: the tile workers, and the engine worker with the worker renderer. The other parts are counted without it.
         // (A tile worker without OffscreenCanvas loads the part colors for the color names of the data, #72, #2875.)
         const noCanvasInWorker = !await inWorker(page, 'typeof OffscreenCanvas !== "undefined"');
-        const others = list => list.filter(p => p !== 'query' && !(noCanvasInWorker && p === 'colors')), queries = list => list.filter(p => p === 'query').length;
+        // (The part engine, the renderer of the engine worker, is checked on its own below.)
+        const others = list => list.filter(p => p !== 'query' && p !== 'engine' && !(noCanvasInWorker && p === 'colors')), queries = list => list.filter(p => p === 'query').length;
         // The threads: the tile workers (src/page/loader.ts: max(1, min(4, cores - 2)), shared by the two maps), and with the worker renderer one engine worker for each map.
         const tileWorkers = Math.max(1, Math.min(4, (await page.evaluate(() => navigator.hardwareConcurrency || 4)) - 2));
         // (The tile workers live 3 s after the maps of a run were removed, and the maps of the next run take them with the part
@@ -4766,6 +4779,32 @@ for (const renderer of ['worker', 'main']) {
         checkParts(`[${renderer}] the parts of the worker: a map of vector tiles requests none but the part query, and two maps with a GeoJSON source request the GeoJSON part once in each tile worker and draw it (#79)`,
             vector.idle.every(Boolean) && !vector.errors.length && geojson.idle.every(Boolean) && !geojson.errors.length && geojson.centre[2] > 200 && geojson.centre[0] < 50 &&
             (!seen || (others(afterVector).length === 0 && queryOnce(afterVector, true) && queryOnce(afterGeoJSON) && others(afterGeoJSON).length >= 1 && others(afterGeoJSON).length <= tileWorkers && others(afterGeoJSON).every(p => p === 'geojson'))), JSON.stringify({vector, afterVector, geojson, afterGeoJSON}));
+        // The renderer is a part of the worker (#3969): the page fetches it once for the engine workers of the page, and a map
+        // with the renderer on the page does not request it. Contour lines load the part dem in the tile workers, which do not
+        // draw: the part adds no shaders there.
+        checkParts(`[${renderer}] the parts of the worker: the page requests the part engine ${renderer === 'worker' ? 'once, with the first map' : 'never'} (#3969)`,
+            !seen || [afterVector, afterGeoJSON, afterTerrain, afterWithin, afterContour].map(l => l.filter(p => p === 'engine').length).join() === (renderer === 'worker' ? '1,0,0,0,0' : '0,0,0,0,0'),
+            JSON.stringify({afterVector, afterGeoJSON, afterTerrain, afterWithin, afterContour}));
+        if (!await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"')) skip(`[${renderer}] the parts of the worker: two maps with contour lines load the part dem in the tile workers and draw the lines (#3969)`, 'no OffscreenCanvas in workers');
+        else check(`[${renderer}] the parts of the worker: two maps with contour lines load the part dem in the tile workers and draw the lines (#3969)`,
+            contour.idle.every(Boolean) && !contour.errors.length && contour.blue > 50, JSON.stringify({contour, afterContour}));
+        if (renderer === 'worker' && seen && partsDraw) {
+            // Only the engine worker runs the renderer; the tile workers do not have its code (#3969). (A new page: the engine
+            // workers of the maps above can still be listed after their maps were removed.)
+            const one = await browser.newPage({viewport: {width: 900, height: 600}});
+            try {
+                await one.goto(origin + '/bench');
+                await one.evaluate(async () => {
+                    const lib = await import('/dist/map-jr-gl.js'), style = await (await fetch('/style.json')).json();
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'}));
+                    const host = lib.createMap(el, {style, initialView: {center: [-74.0065, 40.7085], zoom: 14.3}, renderer: 'worker', attribution: false});
+                    await new Promise(r => { host.state.subscribe(s => s.idle, v => v && r()); setTimeout(r, 10000); });
+                });
+                const kinds = await Promise.all(one.workers().map(w => w.evaluate(() => typeof globalThis.MapJrWorker?.SHADERS).catch(() => 'gone')));
+                check('[worker] the parts of the worker: the engine worker has the renderer, and the tile workers do not (#3969)',
+                    kinds.filter(k => k === 'object').length === 1 && kinds.filter(k => k === 'undefined').length >= 1, JSON.stringify(kinds));
+            } finally { await one.close(); }
+        }
         // `within` and `distance` (#1707): a style that uses one loads their part, and its tiles wait for it.
         check(`[${renderer}] the parts of the worker: two maps whose style uses "within" load the part within and draw its result (#1707)`,
             within.idle.every(Boolean) && !within.errors.length && within.centre[2] > 200 && within.centre[1] < 50 && (!seen || afterWithin.includes('within')), JSON.stringify({within, afterWithin}));
@@ -4792,6 +4831,31 @@ for (const renderer of ['worker', 'main']) {
                 check(`[${renderer}] the part of "within" does not load: one warning names the file, and the map is idle and draws "within" as false (#1707)`,
                     got.idle && !got.errors.length && got.centre[1] > 200 && warnings.length === 1 && warnings[0].startsWith('[map-jr-gl]') && warnings[0].includes('map-jr-gl-worker-within.js'), JSON.stringify({got, warnings}));
             } finally { await noPart.close(); }
+            // The part engine does not load (a folder without the file, #3969): a map of renderer 'auto' draws on the main
+            // thread, and one warning names the file.
+            if (renderer === 'worker' && partsDraw) {
+                const noEngine = await browser.newPage({viewport: {width: 900, height: 600}});
+                try {
+                    const warnings = [];
+                    noEngine.on('console', m => { if (m.type() === 'warning') warnings.push(m.text()); });
+                    await noEngine.route(/map-jr-gl-worker-engine\.js/, route => route.fulfill({status: 404, body: ''}));
+                    await noEngine.goto(origin + '/bench');
+                    const got = await noEngine.evaluate(async () => {
+                        const lib = await import('/dist/map-jr-gl.js'), errors = [];
+                        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'}));
+                        const host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#00f'}}]}, initialView: {center: [0, 0], zoom: 1}, attribution: false, onError: e => errors.push(e.message)});
+                        const idle = await new Promise(r => { host.state.subscribe(s => s.idle, v => v && r(true)); setTimeout(() => r(false), 15000); });
+                        const b = await host.toBlob(), bmp = await createImageBitmap(b), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d');
+                        g.drawImage(bmp, 0, 0);
+                        const centre = Array.from(g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data);
+                        host.destroy(); el.remove();
+                        return {idle, centre, errors};
+                    });
+                    const own = warnings.filter(w => w.includes('map-jr-gl-worker-engine.js'));
+                    check('[worker] the part engine does not load: the map draws on the main thread, and one warning E798 names the file (#3969)',
+                        got.idle && !got.errors.length && got.centre[2] > 200 && own.length === 1 && own[0].startsWith('[map-jr-gl] E798 '), JSON.stringify({got, warnings}));
+                } finally { await noEngine.close(); }
+            }
             // (A new page: its workers have not loaded the part.)
             const other = await browser.newPage({viewport: {width: 900, height: 600}});
             try {

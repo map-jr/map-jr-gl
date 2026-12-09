@@ -1,7 +1,7 @@
 /**
- * The parts of the worker code that only some maps need (#79; the globe, #2006; the cut of tiles for the globe, #2075; the layer types heatmap, hillshade and color-relief, #2215; the queries of features, #2342; the table of color names, #72; the decoder of MapLibre Tiles, #1436; the projections of `addProjection`, #1729; the debug drawing, #3075; fill-extrusion-rounded-corner-distance, #1693; fill-extrusion-roof-shape, #3814; vertical text, #3122). In the worker file they are files of their own
+ * The parts of the worker code that only some maps need (#79; the globe, #2006; the cut of tiles for the globe, #2075; the layer types heatmap, hillshade and color-relief, #2215; the queries of features, #2342; the table of color names, #72; the decoder of MapLibre Tiles, #1436; the projections of `addProjection`, #1729; the debug drawing, #3075; fill-extrusion-rounded-corner-distance, #1693; fill-extrusion-roof-shape, #3814; vertical text, #3122; the renderer of the engine worker, which the tile workers do not need, #3969). In the worker file they are files of their own
  * (`map-jr-gl-worker-<name>.js`), which the worker loads when a map needs one (see `fromUrl` in worker.ts). On the
- * page they are chunks that load on demand, and the built files that contain everything (the server renderer, the
+ * page they are chunks that load on demand (except `colors` and `engine`, which the page does not load), and the built files that contain everything (the server renderer, the
  * worker inside the standalone build) import them (the plugin `all-in-one` of build.mjs).
  *
  * To add a part: a line in `Parts` and in `loaders`, a line in `partUrls` of loader.ts, and the names that the part
@@ -24,6 +24,7 @@ export interface Parts {
     corners: typeof import('../tiles/round-corners.ts');
     roofs: typeof import('../tiles/roof-shapes.ts');
     vertical: typeof import('../labels/vertical.ts');
+    engine: typeof import('./engine-part.ts');
 }
 export type PartName = keyof Parts;
 
@@ -44,7 +45,16 @@ const loaders: {[K in PartName]: () => Promise<Parts[K]>} = {
     corners: () => import('../tiles/round-corners.ts'),
     roofs: () => import('../tiles/roof-shapes.ts'),
     vertical: () => import('../labels/vertical.ts'),
+    engine: () => import('./engine-part.ts'),
 };
+
+/**
+ * Whether this thread draws, so that a part adds its programs to `SHADERS` when it loads (`registerShaders`, #3284). A tile
+ * worker loads the part `dem` for contour lines, but the renderer, with `SHADERS`, is a part that only the engine
+ * worker loads (#3969): worker.ts sets this to false, and to true once the engine has loaded.
+ */
+let draws = true;
+export function setDraws(d: boolean) { draws = d; }
 
 /** How this thread loads a part. The worker file replaces it with a loader from URLs. */
 let load = (name: PartName): Promise<unknown> => loaders[name]();
@@ -60,7 +70,7 @@ export function part<K extends PartName>(name: K): Promise<Parts[K]> {
     let p = loading.get(name);
     if (!p) {
         const partName = name;
-        p = load(name).then(m => { (m as {registerShaders?(): void}).registerShaders?.(); return m; }).catch((err: Error) => { if (loading.get(name) === p) loading.delete(name); throw isPartFailure(err.message) ? err : new Error(`[map-jr-gl] E11846 The page could not load the part of the library for ${partName} (${err.message}). Serve the chunks of the library from the same folder and version as its entry.`); });
+        p = load(name).then(m => { if (draws) (m as {registerShaders?(): void}).registerShaders?.(); return m; }).catch((err: Error) => { if (loading.get(name) === p) loading.delete(name); throw isPartFailure(err.message) ? err : new Error(`[map-jr-gl] E11846 The page could not load the part of the library for ${partName} (${err.message}). Serve the chunks of the library from the same folder and version as its entry.`); });
         loading.set(name, p); p.catch(() => {});
     }
     return p as Promise<Parts[K]>;

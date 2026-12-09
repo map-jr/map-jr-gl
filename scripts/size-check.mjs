@@ -42,6 +42,11 @@ const row = (name, kb) => console.log(`info  ${name}: ${Math.round(kb * 1024)} b
 row('page script, up front (' + [...page].length + ' files)', gz(page));
 row('page script of maplibre-compat, up front (' + [...compat].length + ' files)', gz(compat));
 row('map-jr-gl-worker.js', worker);
+// The worker renderer, the default, also loads the part `engine` of the worker at the start (map-jr-gl-worker-engine.js,
+// #3969): the tile workers do not load it. The download above counts it out; this line gives the whole download.
+const enginePart = gz(['map-jr-gl-worker-engine.js']);
+row('download of a map with the worker renderer: page script, worker and its part engine', gz(page) + worker + enginePart);
+row('download of a map with maplibre-compat and the worker renderer: page script, worker and its part engine', gz(compat) + worker + enginePart);
 const sizes = [
     // What a page downloads before the map can draw, for each entry.
     ['download of a map: page script and worker', gz(page) + worker, line],
@@ -100,7 +105,7 @@ for (const [[name, kb], goal, what] of [[sizes[0], target, 'a third of MapLibre 
     const d = Math.round((kb - goal) * 1024);
     console.log(`${d > 0 ? 'TARGET' : 'info '} ${name}: ${Math.abs(d)} bytes ${d > 0 ? 'over' : 'under'} the target of ${what} (${Math.round(goal * 1024)} bytes; ${goal === target ? '#2596' : '#3166'})`);
 }
-console.log(`info  MapLibre GL JS downloads ${maplibre.toFixed(1)} KB gzip (page script, worker and CSS). A map of this library downloads ${(maplibre / (gz(page) + worker)).toFixed(2)} times less, and ${(maplibre / (gz(compat) + worker)).toFixed(2)} times less with maplibre-compat.`);
+console.log(`info  MapLibre GL JS downloads ${maplibre.toFixed(1)} KB gzip (page script, worker and CSS). A map of this library with the worker renderer downloads ${(maplibre / (gz(page) + worker + enginePart)).toFixed(2)} times less, and ${(maplibre / (gz(compat) + worker + enginePart)).toFixed(2)} times less with maplibre-compat.`);
 // The limits are for the production build. The development build (`dist/*.dev.js`) has no limit: it is the same code
 // with the loader of the checks for common mistakes, and that file of checks is downloaded after the map has started.
 const dev = withStaticImports('map-jr-gl.dev.js'), mistakes = readdirSync('dist').filter(f => /^map-jr-gl-mistakes-.*\.js$/.test(f));

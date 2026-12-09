@@ -13,6 +13,7 @@ into the build with no setting.
 |---|---|
 | The page script: the file of the entry and the files that it imports, called its parts | When the page imports the entry |
 | `map-jr-gl-worker.js` | When the map is created, together with the style. The same file starts the worker of the renderer and the tile workers. |
+| `map-jr-gl-worker-engine.js` | When the map is created, together with the worker file and the style, if the map draws in a worker. Only the worker of the renderer runs it. |
 | `map-jr-gl-worker-<name>.js`, one file for each part in the table of [Serve the worker files yourself](#serve-the-worker-files-yourself) | The parts of the worker. A worker loads each one once, when a map needs it. |
 | `map-jr-gl-engine-entry-<hash>.js` | Only when the map draws on the main thread: with `renderer: 'main'`, or when a worker cannot draw |
 | `map-jr-gl-custom-layers-<hash>.js` | Only in `@map-jr/map-jr-gl/maplibre-compat`, when `addLayer` adds the first custom layer |
@@ -97,6 +98,7 @@ when a map needs it, from the folder of the worker file.
 | File | What the worker loads it for |
 |---|---|
 | `map-jr-gl-worker.js` | Every map |
+| `map-jr-gl-worker-engine.js` | The renderer, in every map that draws in a worker (`renderer: 'auto'` or `'worker'`). The tile workers do not load it. When it does not load, the map draws on the main thread. |
 | `map-jr-gl-worker-geojson.js` | A GeoJSON source |
 | `map-jr-gl-worker-dem.js` | Contour lines and 3D terrain. With `renderer: 'main'`, the page loads 3D terrain as a chunk of the library instead. |
 | `map-jr-gl-worker-pmtiles.js` | A PMTiles source |

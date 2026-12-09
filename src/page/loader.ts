@@ -122,10 +122,11 @@ export function partUrls(o: LoadOptions): Record<string, string> | undefined {
         corners: at('corners', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-corners.js?no-inline', import.meta.url)),
         roofs: at('roofs', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-roofs.js?no-inline', import.meta.url)),
         vertical: at('vertical', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-vertical.js?no-inline', import.meta.url)),
+        engine: at('engine', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-engine.js?no-inline', import.meta.url)),
     };
     if (!out.geojson && !warnedParts) {
         warnedParts = true;
-        console.warn('[map-jr-gl] E1846 workerUrl: the parts of the worker (map-jr-gl-worker-*.js) have no URL, because neither workerUrl nor the module of the library is a URL of a folder. A map with a GeoJSON, contour, PMTiles or MLT source, with 3D terrain, with a globe or with a heatmap, hillshade or color-relief layer cannot draw it, and no map can answer a query of features. Set workerUrl to an http(s) URL of map-jr-gl-worker.js, with the parts in the same folder.');
+        console.warn('[map-jr-gl] E1846 workerUrl: the parts of the worker (map-jr-gl-worker-*.js) have no URL, because neither workerUrl nor the module of the library is a URL of a folder. A map with a GeoJSON, contour, PMTiles or MLT source, with 3D terrain, with a globe or with a heatmap, hillshade or color-relief layer cannot draw it, no map can answer a query of features, and a map draws on the main thread instead of a worker. Set workerUrl to an http(s) URL of map-jr-gl-worker.js, with the parts in the same folder.');
     }
     return out as Record<string, string>;
 }
@@ -138,8 +139,8 @@ let warnedParts = false;
  */
 const partCode = new globalThis.Map<string, Promise<string | null>>();
 /**
- * Starts to fetch the parts that a style (as written) needs: see `partsFor` in engine.ts. 3D terrain needs the part
- * `dem` too, and a globe the part `globe`, in the engine worker (`engineWorker`; #1849, #2006). An engine on the page loads the chunk of that part instead.
+ * Starts to fetch the parts that a style (as written) needs: see `partsFor` in engine.ts. The engine worker needs the part
+ * `engine`, its renderer (#3969). 3D terrain needs the part `dem` too, and a globe the part `globe`, in the engine worker (`engineWorker`; #1849, #2006). An engine on the page loads the chunk of that part instead.
  * A globe also needs the part `subdivide` in the tile workers (#2075), and a layer of the type heatmap, hillshade or
  * color-relief the part `layers` in the engine worker (#2215).
  */
@@ -148,6 +149,8 @@ export function prefetchParts(o: LoadOptions, style: {sources?: Record<string, {
     if (!urls) return;
     const names: string[] = Object.values(style?.sources ?? {}).map(s => s?.type === 'geojson' ? 'geojson' : s?.type === 'contour' ? 'dem'
         : [s?.url, ...(Array.isArray(s?.tiles) ? s.tiles : [])].some(u => typeof u === 'string' && u.startsWith('pmtiles://')) ? 'pmtiles' : s?.encoding === 'mlt' ? 'mlt' : '');
+    // (The renderer of the engine worker, #3969: `start` in map.ts asks for it together with the worker file, before the style.)
+    if (engineWorker) names.push('engine');
     if (style?.terrain && engineWorker) names.push('dem');
     if (engineWorker && Array.isArray(style?.layers) && style.layers.some(l => RARE_LAYERS.test(l?.type))) names.push('layers');
     // (The tile workers cut the tiles of a globe with the part `subdivide`, also when the engine is on the page.)
@@ -155,7 +158,9 @@ export function prefetchParts(o: LoadOptions, style: {sources?: Record<string, {
     for (const name of names) {
         const url = urls[name];
         if (!url || partCode.has(url)) continue;
-        partCode.set(url, fetch(url).then(r => r.ok ? r.text() : null)
+        // (The part engine loads at the start of the map, with the style and the worker file. A low priority leaves the
+        // bandwidth to the style first: on a throttled connection (Fast 4G) the first frame came 15 to 30 ms later without it; #3969.)
+        partCode.set(url, fetch(url, name === 'engine' ? {priority: 'low'} : undefined).then(r => r.ok ? r.text() : null)
             .then(t => t === null ? null : URL.createObjectURL(new Blob([t, `\n//# sourceMappingURL=${url.replace(/[?#].*/, '')}.map`], {type: 'text/javascript'})), () => null));
     }
 }

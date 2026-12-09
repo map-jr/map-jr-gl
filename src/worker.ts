@@ -1,18 +1,17 @@
-import {Engine} from './engine/engine.ts';
+import type {Engine} from './engine/engine.ts';
 import {flats} from './geo/geo.ts';
 import type {ResolvedStyle} from './style/resolve.ts';
 
 declare const __VERSION__: string; // the version of package.json, set by the build
 import {PortBackend, serveTiles} from './tiles/tiles.ts';
 import {browserColors, relayWarnings, useColorNames, warnOnce} from './style/expr.ts';
-import {part, setPartLoader, type PartName} from './engine/parts.ts';
+import {part, setDraws, setPartLoader, type PartName} from './engine/parts.ts';
 import {trustedScriptURL} from './page/trusted.ts';
 
 // What the parts that load on demand (parts.ts) take from this file. A part file is built with these modules left
-// out, and reads them from `MapJrWorker`, the global of this file (see build.mjs).
+// out, and reads them from `MapJrWorker`, the global of this file (see build.mjs). The part `engine` is the renderer (#3969):
+// its exports go onto `MapJrWorker` in the engine worker, for the parts that the engine loads (globe, layers, query, debug, dem).
 export {EXTENT, TILE_SIZE, Transform, clamp, demLevel, keepSize, latFromMerc, lngFromMerc, mercX, mercY, flats, projectionOf, projections, touches} from './geo/geo.ts';
-export {SHADERS, VS_COMMON, FS_CLIP_SCREEN, TERRAIN_GLSL, lightOnMap, opaque, skyValues} from './engine/gl.ts';
-export {boxAround, flatSize, groundSteps, liftOf, lineCircles, padBy, perspective, quadBox, renderItems, stretchAt} from './labels/placement.ts';
 export {compileExpr, compileFilter, compileProp, paintT, parseColor, pickImage, warnOnce} from './style/expr.ts';
 export {SPEC, LIGHT_PROPS, isGeometrySource, screenTranslate, tileURL} from './style/style.ts';
 export {decodeElevation, sampleElevation} from './tiles/elevation.ts';
@@ -24,9 +23,21 @@ export {decodeVectorTile} from './tiles/mvt.ts';
 export {GEOJSON_LAYER} from './tiles/geojson.ts';
 export {VARIANT} from './style/markers.ts';
 export {BASELINE, EM, RTL, RUNS, UPRIGHT, graphemes} from './labels/text.ts';
+// (What the part `engine` takes from this file.)
+export {isPartFailure, oncePerPart, part} from './engine/parts.ts';
+export {MERCATOR, aboveSeaLevel, bezier, flatName, globeStops, groundHeight, heightsChanged, tileOrder} from './geo/geo.ts';
+export {labelShape} from './labels/label-shape.ts';
+export {GlyphAtlas, SDF_BUFFER, SDF_RADIUS, lineMiddle} from './labels/text.ts';
+export {IMAGE_OR, colorT, compileFor, geo, mergeFeatureState, sizeT} from './style/expr.ts';
+export {variantName} from './style/markers.ts';
+export {compileLayer, geometrySeeds, loadSprite, mapTranslate, mltSources, promoteIds, transition, withFilter} from './style/style.ts';
+export {demUnpack} from './tiles/elevation.ts';
+export {CELL, CELL_HEAD, LINE_VERTEX, WALL_OTHER, WALL_TOP, anchors, globeBuild, justification, patternKey, withRings} from './tiles/tile.ts';
 
 /** One worker script, two roles: a tile parser, or the host of the whole rendering engine. */
 const scope = self as unknown as {onmessage: ((e: MessageEvent) => void) | null; postMessage(m: unknown): void; importScripts(url: string): void; MapJrPart?: unknown};
+// (A tile worker does not draw, and it has no `SHADERS`: the parts that it loads do not add shaders. See `setDraws`.)
+setDraws(false);
 
 /**
  * Loads a part from the URL that the page gave (`partUrls` in loader.ts). The file is fetched and run from a blob,
@@ -116,6 +127,9 @@ scope.onmessage = e => {
     }
     for (const name of m.coming ?? []) given(name);
     if (m.role === 'part') given(m.name).done(m.code);
+    // The page started this worker for the engine: it runs the renderer while the style loads (#3969). (A failure is
+    // reported when the engine starts, which loads the part again.)
+    if (m.role === 'prepare') part('engine').catch(() => {});
     // (The page waits for the answer of each worker: `importScriptInWorkers` in loader.ts.)
     if (m.role === 'import') part('crs').then(p => p.run(m.url)).then(() => scope.postMessage({imported: m.id}), (err: Error) => scope.postMessage({imported: m.id, error: String(err?.message ?? err)}));
     // A warning goes through the port of any map that is still open: the page prints each once, whichever map it came from.
@@ -141,10 +155,21 @@ scope.onmessage = e => {
     else if (m.role === 'drop') { const p = tilePorts.get(m.id); tilePorts.delete(m.id); if (p) { p.onmessage = null; p.close(); } }
     else if (m.role === 'engine') {
         relayWarnings(msg => scope.postMessage({type: 'warn', msg}));
-        let engine: Engine;
+        let engine: Engine | undefined, Made: typeof Engine;
+        // The renderer is the part `engine`, which a tile worker does not load (#3969). The page fetches it together with
+        // this file (`prefetchParts` in loader.ts). Its exports go onto `MapJrWorker` for the parts that the engine loads
+        // later. The style and the commands wait for it; when it does not load, the page draws on its own thread (`fatal`).
+        wait = Promise.all([wait, part('engine')]).then(([, p]) => {
+            const g = globalThis as {MapJrWorker?: object};
+            if (g.MapJrWorker) Object.assign(g.MapJrWorker, p);
+            Made = p.Engine;
+            setDraws(true);
+        }, err => { fatal(err); return new Promise(() => {}); });
         // (The code of a part that the page fetched still comes after the engine has started: #1849.)
-        scope.onmessage = ev => { if (ev.data.role === 'part') given(ev.data.name).done(ev.data.code); else after(ev.data.style, () => engine.command(ev.data)); };
-        after(m.options.style, () => { try { engine = new Engine(m.canvas, m.options, m.ports.map((p: MessagePort) => new PortBackend(p)), ev => scope.postMessage(ev)); } catch (err) { fatal(err as Error); } });
+        // (The commands that came while the part loaded wait for it. When the engine then cannot start (`fatal`), there is
+        // no engine for them, and the page ends this worker.)
+        scope.onmessage = ev => { if (ev.data.role === 'part') given(ev.data.name).done(ev.data.code); else after(ev.data.style, () => engine?.command(ev.data)); };
+        after(m.options.style, () => { try { engine = new Made(m.canvas, m.options, m.ports.map((p: MessagePort) => new PortBackend(p)), ev => scope.postMessage(ev)); } catch (err) { fatal(err as Error); } });
     }
 };
 

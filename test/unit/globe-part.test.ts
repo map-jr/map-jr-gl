@@ -21,14 +21,16 @@ test('the cut of tiles for the globe is the part subdivide, and the worker file 
     assert.ok(!sources('map-jr-gl-worker-subdivide.js').some((s: string) => s.includes('earcut')));
 });
 
-test('the GLSL of the globe and of its atmosphere is in the part of the globe, and not in the worker file (#2075)', () => {
+test('the GLSL of the globe and of its atmosphere is in the part of the globe, and not in the worker file or its part engine (#2075)', () => {
     // (32766.5 is the test for a pole of `GLOBE_GLSL`, 6471e3 the radius of the atmosphere of `HALO`.)
-    const worker = readFileSync('dist/map-jr-gl-worker.js', 'utf8'), part = readFileSync('dist/map-jr-gl-worker-globe.js', 'utf8');
+    // (The renderer, with VS_COMMON, is the part engine of the worker file: #3969.)
+    const worker = readFileSync('dist/map-jr-gl-worker.js', 'utf8'), engine = readFileSync('dist/map-jr-gl-worker-engine.js', 'utf8'), part = readFileSync('dist/map-jr-gl-worker-globe.js', 'utf8');
     for (const glsl of ['32766.5', '6471e3']) {
         assert.ok(!worker.includes(glsl), `the worker file has ${glsl}`);
+        assert.ok(!engine.includes(glsl), `the part engine has ${glsl}`);
         assert.ok(part.includes(glsl), `the part of the globe has no ${glsl}`);
     }
-    assert.match(worker, /#ifdef GLOBE\nGLOBE_GLSL\n#else/, 'VS_COMMON keeps the place of the code of the globe');
+    assert.match(engine, /#ifdef GLOBE\nGLOBE_GLSL\n#else/, 'VS_COMMON keeps the place of the code of the globe');
 });
 
 test('the server renderer has the maths of the globe and none of its GLSL or WebGL, and reads each member of Math once', () => {

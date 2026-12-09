@@ -45,7 +45,8 @@ const upFront = (file, seen = new Set()) => {
     for (const m of readFileSync(root + 'dist/' + file, 'utf8').matchAll(/(?:import|export)\s*(?:[^'"()]*?from\s*)?["']\.\/([^"']+)["']/g)) upFront(m[1], seen);
     return seen;
 };
-const page = bytes('dist/', upFront('map-jr-gl.js')), compat = bytes('dist/', upFront('map-jr-gl-maplibre-compat.js')), worker = bytes('dist/', ['map-jr-gl-worker.js']);
+// (The worker of a usual map is the worker file and its part `engine`, the renderer, which the engine worker loads at the start: #3969.)
+const page = bytes('dist/', upFront('map-jr-gl.js')), compat = bytes('dist/', upFront('map-jr-gl-maplibre-compat.js')), worker = bytes('dist/', ['map-jr-gl-worker.js', 'map-jr-gl-worker-engine.js']);
 const ml = JSON.parse(readFileSync(root + 'node_modules/maplibre-gl/package.json', 'utf8')).version;
 const mlPage = bytes('node_modules/maplibre-gl/dist/', ['maplibre-gl.mjs', 'maplibre-gl-shared.mjs', 'maplibre-gl.css']), mlWorker = bytes('node_modules/maplibre-gl/dist/', ['maplibre-gl-worker.mjs']);
 
@@ -71,9 +72,9 @@ const figures = withServer({
     sizes: [
         {file: 'Page script of `@map-jr/map-jr-gl`', bytes: page, maplibreBytes: mlPage},
         {file: 'Page script of `@map-jr/map-jr-gl/maplibre-compat`', bytes: compat, maplibreBytes: mlPage},
-        {file: 'Worker file', bytes: worker, maplibreBytes: mlWorker},
-        {file: 'Page script and worker file of `@map-jr/map-jr-gl`', bytes: page + worker, maplibreBytes: mlPage + mlWorker},
-        {file: 'Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat`', bytes: compat + worker, maplibreBytes: mlPage + mlWorker},
+        {file: 'Worker file with its part `engine`', bytes: worker, maplibreBytes: mlWorker},
+        {file: 'Page script and worker file of `@map-jr/map-jr-gl`, with the part `engine`', bytes: page + worker, maplibreBytes: mlPage + mlWorker},
+        {file: 'Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat`, with the part `engine`', bytes: compat + worker, maplibreBytes: mlPage + mlWorker},
         {file: 'Target for the page script and the worker file (a third of MapLibre GL JS)', bytes: Math.floor((mlPage + mlWorker) / 3), maplibreBytes: mlPage + mlWorker},
         {file: 'Server renderer', bytes: bytes('dist/', upFront('server.js')), maplibreBytes: null},
     ],

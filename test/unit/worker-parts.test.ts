@@ -11,12 +11,15 @@ import {srcPath} from '../../scripts/src-files.mjs';
 const src = (f: string) => readFileSync(new URL(`../../src/${srcPath(f)}`, import.meta.url), 'utf8');
 const parts = [...src('parts.ts').matchAll(/^ {4}(\w+): \(\) => import\('(?:\.\.?\/)+(?:[\w-]+\/)*([\w-]+)\.ts'\),$/gm)].map(m => ({name: m[1], file: m[2]}));
 
-test('each part of the worker has its URL on the page, and the worker file exports what the part imports', () => {
-    assert.deepEqual(parts.map(p => p.name), ['geojson', 'dem', 'pmtiles', 'within', 'globe', 'reproject', 'subdivide', 'layers', 'query', 'colors', 'mlt', 'crs', 'debug', 'corners', 'roofs', 'vertical']);
-    const loader = src('loader.ts'), worker = src('worker.ts');
+test('each part of the worker has its URL on the page, and the worker file or the part engine exports what the part imports', () => {
+    assert.deepEqual(parts.map(p => p.name), ['geojson', 'dem', 'pmtiles', 'within', 'globe', 'reproject', 'subdivide', 'layers', 'query', 'colors', 'mlt', 'crs', 'debug', 'corners', 'roofs', 'vertical', 'engine']);
+    // (The engine worker puts the exports of the part engine onto the global of the worker file, #3969.)
+    const loader = src('loader.ts'), worker = src('worker.ts') + src('engine-part.ts');
     const exported = new Set([...worker.matchAll(/^export \{([^}]+)\} from/gm)].flatMap(m => m[1].split(',').map(s => s.trim())));
     for (const {name, file} of parts) {
         assert.ok(loader.includes(`${name}: at('${name}', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-${name}.js?no-inline', import.meta.url))`), `loader.ts has no URL for the part ${name}`);
+        // (The part engine contains the modules of the renderer: build.mjs checks the names that it reads from the worker file.)
+        if (name === 'engine') continue;
         // (A part file reads the modules that it imports from the worker file: a name that is not exported would be undefined.)
         // (A part made of other modules, as dem.ts is, imports what they import.)
         const own = [file, ...[...src(file + '.ts').matchAll(/^export \* from '(?:\.\.?\/)+(?:[\w-]+\/)*([\w-]+)\.ts';$/gm)].map(m => m[1])];
@@ -24,7 +27,7 @@ test('each part of the worker has its URL on the page, and the worker file expor
         for (const m of own.map(f => src(f + '.ts')).join('\n').matchAll(/^import \{([^}]+)\} from '(?:\.\.?\/)+(?:[\w-]+\/)*([\w-]+)\.ts';$/gm))
             // (The build copies src/tiles/requests.ts into each part that imports it, and src/style/hillshade-lights.ts into the
             // part layers: see `partOwn` in build.mjs.)
-            if (!own.includes(m[2]) && m[2] !== 'requests' && m[2] !== 'hillshade-lights') for (const n of m[1].split(',').map(s => s.trim().split(' as ')[0]).filter(s => !s.startsWith('type '))) assert.ok(exported.has(n), `worker.ts does not export ${n}, which the part ${name} imports`);
+            if (!own.includes(m[2]) && m[2] !== 'requests' && m[2] !== 'hillshade-lights') for (const n of m[1].split(',').map(s => s.trim().split(' as ')[0]).filter(s => !s.startsWith('type '))) assert.ok(exported.has(n), `neither worker.ts nor engine-part.ts exports ${n}, which the part ${name} imports`);
     }
 });
 

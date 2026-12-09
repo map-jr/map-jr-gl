@@ -459,6 +459,12 @@ export class Map {
         });
         const engine = want !== 'main' && 'transferControlToOffscreen' in this.canvas ? startWorker(o).catch(() => null) : null;
         if (engine) engine.then(w => w || (down = true, preload())); else preload();
+        // The engine worker draws with the part `engine`, which the page fetches now, with the worker file and the style.
+        // The worker runs the part as soon as it has started, while the style loads (#3969).
+        if (engine) {
+            prefetchParts(o, {}, true);
+            void engine.then(w => w?.postMessage({role: 'prepare', parts: partUrls(o), coming: partsComing(o, [w])}));
+        }
         // (When the style fails, or the map is removed, the workers of this start are given back.)
         const giveBack = () => { pool.then(p => p?.release()); engine?.then(w => w?.terminate()); };
         let raw: any, turn: number;
@@ -779,10 +785,14 @@ export class Map {
         }
     }
 
-    /** Says that the engine goes to the main thread: a warning for `renderer: 'worker'`, and with `'auto'` only a note of the development build. */
+    /**
+     * Says that the engine goes to the main thread: a warning for `renderer: 'worker'`, and with `'auto'` only a note of the
+     * development build. A part of the worker that does not load (the part `engine` of a folder without its file, #3969)
+     * is a fault of the deployment: it warns with either.
+     */
     private fellBack(why: string) {
         const text = '[map-jr-gl] E798 Worker rendering unavailable, using the main thread: ' + why;
-        if (this.askedWorker) console.warn(text);
+        if (this.askedWorker || /^\[map-jr-gl\] E[23]1846 /.test(why)) console.warn(text);
         else if (__DEV__) console.info(text);
     }
 

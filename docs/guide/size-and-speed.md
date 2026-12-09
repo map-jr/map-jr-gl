@@ -18,8 +18,9 @@ Sizes in KB, compressed with gzip, next to MapLibre GL JS 6.20.0. The page scrip
 | Server renderer | 137.2 |  |  |
 <!-- sizes:end -->
 
-- A usual map downloads the page script of its entry and the worker file. The [loading guide](loading.md#the-files-that-a-map-loads)
-  says which other files a map loads and when.
+- A usual map downloads the page script of its entry, the worker file and the part `engine` of the worker file
+  (`map-jr-gl-worker-engine.js`), which the worker of the renderer runs. The rows of the worker file count that part. The
+  [loading guide](loading.md#the-files-that-a-map-loads) says which other files a map loads and when.
 - The server renderer is the file of `@map-jr/map-jr-gl/server`. A page in the browser does not load it.
 
 The file `vue.js` of `@map-jr/map-jr-gl/vue` and what it imports up front are about 3.9 KB. The code of the map loads

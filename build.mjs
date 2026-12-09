@@ -176,18 +176,23 @@ const workerParts = [...readFileSync(partsFile, 'utf8').matchAll(/^ {4}(\w+): \(
     .map(m => ({name: m[1], entry: path.posix.join(path.posix.dirname(partsFile), m[2])}));
 if (!workerParts.length) throw new Error('build.mjs: src/engine/parts.ts has no parts.');
 /**
- * The page never loads the part `colors` (a thread of the page asks its own canvas for a color name, and only a tile
- * worker without `OffscreenCanvas` loads the table, #72): without this, the page build writes a chunk for it that no
- * code calls. The line `colors: () => import(...)` of src/engine/parts.ts stays as it is for `workerParts` above.
+ * The page never loads the parts `colors` and `engine`: a thread of the page asks its own canvas for a color name, and only
+ * a tile worker without `OffscreenCanvas` loads the table (#72); an engine on the page loads the chunk of
+ * src/engine/engine-entry.ts, and only the engine worker loads the part `engine` (#3969). Without this, the page build
+ * writes a chunk for each that no code calls. The lines of src/engine/parts.ts stay as they are for `workerParts` above.
  */
-const noColorsOnPage = {
-    name: 'no-colors-on-page',
+const pageParts = {
+    name: 'no-worker-only-parts-on-page',
     enforce: 'pre',
     transform(code, id) {
-        const line = /colors: \(\) => import\('(?:\.\.?\/)+(?:[\w-]+\/)*color-names\.ts'\)/.exec(code);
-        if (srcBase(id) !== 'parts.ts' || !line) return null;
+        if (srcBase(id) !== 'parts.ts') return null;
         const edited = new MagicString(code);
-        return withMap(edited.overwrite(line.index, line.index + line[0].length, 'colors: () => Promise.reject()'), id);
+        for (const [part, file] of [['colors', 'color-names'], ['engine', 'engine-part']]) {
+            const line = new RegExp(`${part}: \\(\\) => import\\('(?:\\.\\.?/)+(?:[\\w-]+/)*${file}\\.ts'\\)`).exec(code);
+            if (!line) throw new Error(`build.mjs: ${partsFile} has no line "${part}: () => import('./${file}.ts')".`);
+            edited.overwrite(line.index, line.index + line[0].length, `${part}: () => Promise.reject()`);
+        }
+        return withMap(edited, id);
     },
 };
 const splitParts = {
@@ -278,28 +283,49 @@ const workerLib = {entry: 'src/worker.ts', formats: ['iife'], name: 'MapJrWorker
 const global = name => ({...plain, footer: `globalThis.${name}=${name};`});
 await run({lib: workerLib, outDir: '.cache/worker-all-in-one', sourcemap: false, rollupOptions: {output: plain}}, undefined, [allInOne, globalNames]);
 const workerSrc = readFileSync('.cache/worker-all-in-one/map-jr-gl-worker.js', 'utf8');
-const workerExports = new Set();
-await run({lib: workerLib, rollupOptions: {output: global('MapJrWorker')}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes, {name: 'worker-exports', generateBundle(_, bundle) { for (const c of Object.values(bundle)) if (c.type === 'chunk') for (const n of c.exports) workerExports.add(n); }}]);
+// The names that the worker file exports, and its modules: the part `engine` (src/engine/engine-part.ts, #3969) reads
+// each of these modules from `MapJrWorker`, and contains the other modules of the renderer.
+const workerExports = new Set(), coreModules = new Set();
+await run({lib: workerLib, rollupOptions: {output: global('MapJrWorker')}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes, {name: 'worker-exports', generateBundle(_, bundle) { for (const c of Object.values(bundle)) if (c.type === 'chunk') { for (const n of c.exports) workerExports.add(n); for (const id of Object.keys(c.modules)) coreModules.add(id); } }}]);
+/** Whether an import of a module of src/ (`id`, as `importer` writes it) is a module of the worker file. */
+const inWorkerFile = (id, importer) => coreModules.has(path.resolve(path.dirname(importer), id));
+// The names that the part `engine` exports. The engine worker puts them onto `MapJrWorker` when the part has loaded
+// (src/worker.ts), so that the parts that the engine loads later (globe, layers, query, debug, dem) read them there too.
+const engineExports = new Set();
 // A part reads each name that it imports from the worker file (`MapJrWorker`). A name that the worker file does not export
-// would be undefined there when the part runs, so the build stops (#2596).
+// would be undefined there when the part runs, so the build stops (#2596). A name of a module of the renderer, which is
+// not in the worker file, must be an export of the part `engine` (#3969).
 const partImports = part => {
-    const missing = [];
+    const missing = [], ofEngine = [];
     // (After the other plugins, which can add imports: scripts/message-codes.mjs adds those of src/tiles/requests.ts.)
     return {name: 'part-imports', transform: {order: 'post', handler(code, id) {
         if (!/^[\w-]+\.ts$/.test(srcBase(id))) return null;
         for (const n of parseAst(code, {lang: 'ts'}).body) {
             if (n.type !== 'ImportDeclaration' || n.importKind === 'type' || !/^\.\.?\/|\/src\/(?:[\w-]+\/)*[\w-]+\.ts$/.test(n.source.value) || partOwn.test(n.source.value)) continue;
-            for (const sp of n.specifiers) if (sp.type === 'ImportSpecifier' && sp.importKind !== 'type' && !workerExports.has(sp.imported.name)) missing.push(`"${sp.imported.name}" of ${n.source.value.replace(/.*\/src\//, './')} (in ${id.replace(/.*\/src\//, 'src/')})`);
+            // (The part `engine` contains the modules of the renderer.)
+            const core = inWorkerFile(n.source.value, id);
+            if (part === 'engine' && !core) continue;
+            for (const sp of n.specifiers) {
+                if (sp.type !== 'ImportSpecifier' || sp.importKind === 'type' || (core ? workerExports : engineExports).has(sp.imported.name)) continue;
+                (core ? missing : ofEngine).push(`"${sp.imported.name}" of ${n.source.value.replace(/.*\/src\//, './')} (in ${id.replace(/.*\/src\//, 'src/')})`);
+            }
         }
         return null;
     }}, buildEnd() {
         if (missing.length) throw new Error(`build.mjs: the part ${part} imports ${missing.join(', ')}, and src/worker.ts does not export it. Export each from src/worker.ts.`);
+        if (ofEngine.length) throw new Error(`build.mjs: the part ${part} imports ${ofEngine.join(', ')}, a module of the renderer, and src/engine/engine-part.ts does not export it. Export each from src/engine/engine-part.ts.`);
     }};
 };
-for (const {name, entry} of workerParts) {
+// (The part `engine` first, for the names that it exports. It shortens the reads of `Math` as the worker file does: 196 bytes gzip less.)
+for (const {name, entry} of [...workerParts].sort((a, b) => (b.name === 'engine') - (a.name === 'engine'))) {
     await run({lib: {entry, formats: ['iife'], name: 'MapJrPart', fileName: () => `map-jr-gl-worker-${name}.js`},
-        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart')}}}, undefined, [messageCodes, partImports(name)]);
+        rollupOptions: {external: name === 'engine'
+            ? (id, importer) => !!importer && /^\.\.?\//.test(id) && !partOwn.test(id) && inWorkerFile(id, importer)
+            : (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart')}}}, undefined,
+        [messageCodes, partImports(name), ...name === 'engine' ? [globalNames, {name: 'engine-exports', generateBundle(_, bundle) { for (const c of Object.values(bundle)) if (c.type === 'chunk') for (const n of c.exports) engineExports.add(n); }}] : []]);
 }
+const both = [...engineExports].filter(n => workerExports.has(n));
+if (both.length) throw new Error(`build.mjs: src/engine/engine-part.ts and src/worker.ts both export ${both.join(', ')}. The part engine puts its exports onto MapJrWorker: export each from one file.`);
 
 // The default build. The page loads map-jr-gl.js, which is small; it finds map-jr-gl-worker.js beside itself, and the
 // engine for main-thread rendering is a separate chunk that is only fetched if that path is taken.
@@ -315,14 +341,14 @@ const esm = (input, extra = {}) => ({
 // (The adapters for the frameworks are entries of the same build: they use the main entry's files. The framework itself is not in them.)
 const entries = {'map-jr-gl': 'src/index.ts', 'map-jr-gl-maplibre-compat': 'src/maplibre-compat.ts', vue: 'src/vue.ts', react: 'src/react.ts', svelte: 'src/svelte.ts', element: 'src/element.ts', nuxt: 'src/nuxt.ts', 'nuxt-rasteriser-node': 'src/nuxt-rasteriser-node.ts', 'nuxt-rasteriser-wasm': 'src/nuxt-rasteriser-wasm.ts', 'nuxt-cache': 'src/nuxt-cache.ts', 'nuxt-image': 'src/nuxt-image.ts', 'nuxt-image-server': 'src/nuxt-image-server.ts', 'nuxt-image-route': 'src/nuxt-image-route.ts', controls: 'src/control-specs.ts'};
 // (The production files keep the code of each message and its link, and not its text: scripts/message-codes.mjs, #2148.)
-await run(esm(entries), undefined, [messageCodes, controlCss, noColorsOnPage]);
+await run(esm(entries), undefined, [messageCodes, controlCss, pageParts]);
 // The development build of the same entries (`<name>.dev.js`, the `development` condition of package.json). It differs
 // from the build above in `__DEV__` only: it loads the checks for common mistakes (src/page/mistakes.ts) after the map has
 // started, and the build above has no code for that. The name of a chunk has a hash of its content, so a chunk that is
 // the same in both builds is one file, and dist/ grows only by the files that differ. The build stops if it would
 // change a file of the production build.
 const production = Object.fromEntries(readdirSync('dist').map(f => [f, readFileSync('dist/' + f, 'utf8')]));
-await run(esm(entries, {entryFileNames: '[name].dev.js'}), {__WORKER_SRC__: '""', __DEV__: 'true'}, [controlCss, noColorsOnPage]);
+await run(esm(entries, {entryFileNames: '[name].dev.js'}), {__WORKER_SRC__: '""', __DEV__: 'true'}, [controlCss, pageParts]);
 for (const f in production) if (readFileSync('dist/' + f, 'utf8') !== production[f]) throw new Error(`The development build changed dist/${f}, a file of the production build.`);
 
 // Standalone: one self-contained file with the worker embedded, for places where shipping several files is awkward.
@@ -341,8 +367,8 @@ const workerConst = {
         return withMap(new MagicString(code).overwrite(at, at + line.length, `const __WORKER_SRC__: string = ${JSON.stringify(workerSrc)};`), id);
     },
 };
-await run(esm({'map-jr-gl-standalone': 'src/standalone.ts'}, {codeSplitting: false}), {__DEV__: 'true'}, [noColorsOnPage, workerConst]);
-await run(esm({'map-jr-gl-maplibre-compat-standalone': 'src/maplibre-compat.ts'}, {codeSplitting: false}), {}, [noColorsOnPage, workerConst]);
+await run(esm({'map-jr-gl-standalone': 'src/standalone.ts'}, {codeSplitting: false}), {__DEV__: 'true'}, [pageParts, workerConst]);
+await run(esm({'map-jr-gl-maplibre-compat-standalone': 'src/maplibre-compat.ts'}, {codeSplitting: false}), {}, [pageParts, workerConst]);
 // The worker's source is in each standalone file once: a second copy would add about 400 KB to the file (#2711).
 for (const f of ['map-jr-gl-standalone', 'map-jr-gl-maplibre-compat-standalone']) {
     const copies = readFileSync(`dist/${f}.js`, 'utf8').split(JSON.stringify(workerSrc).slice(1, 201)).length - 1;
@@ -359,7 +385,7 @@ const contourOnly = {
         const edited = new MagicString(code);
         // (The import of src/tiles/contour.ts is written from the folder of src/engine/parts.ts, which can be another folder, #104.)
         const contour = path.posix.relative(path.posix.dirname(partsFile), 'src/' + srcPath('contour.ts')).replace(/^(?!\.)/, './');
-        for (const [part, file, to] of [['dem', 'dem.ts', `import('${contour}')`], ['globe', 'globe.ts'], ['reproject', 'reproject.ts'], ['subdivide', 'subdivide.ts'], ['layers', 'layers-more.ts'], ['query', 'engine-query.ts'], ['debug', 'debug-draw.ts'], ['roofs', 'roof-shapes.ts', 'Promise.resolve()']]) {
+        for (const [part, file, to] of [['dem', 'dem.ts', `import('${contour}')`], ['globe', 'globe.ts'], ['reproject', 'reproject.ts'], ['subdivide', 'subdivide.ts'], ['layers', 'layers-more.ts'], ['query', 'engine-query.ts'], ['debug', 'debug-draw.ts'], ['roofs', 'roof-shapes.ts', 'Promise.resolve()'], ['engine', 'engine-part.ts']]) {
             const from = new RegExp(`${part}: \\(\\) => import\\('(?:\\.\\.?/)+(?:[\\w-]+/)*${file.replace('.', '\\.')}'\\)`).exec(code);
             if (!from) throw new Error(`build.mjs: ${partsFile} has no line "${part}: () => import('./${file}')".`);
             edited.overwrite(from.index, from.index + from[0].length, `${part}: () => ${to ?? `Promise.reject(Error('${part}'))`}`);
