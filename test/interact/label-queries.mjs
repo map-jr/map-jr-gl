@@ -552,16 +552,18 @@ export default async function labelQueries({page, mode}) {
         // two of its points is a curve on the screen, and the glyphs lie on that curve (#1995). The map is cut into cells
         // of 25 pixels; each cell with dark pixels of the text must be found by a query of the cell, at zoom 2.5 and across
         // the antimeridian. (A cell next to the text can be found too, on the padding of a glyph box. Each line lies
-        // in one tile of zoom 2, or crosses the antimeridian with 60 degrees on each side, so that its text fits.)
+        // in one tile of zoom 2, or crosses the antimeridian with 60 degrees on each side, so that its text fits. The glyphs are the
+        // Open Sans Semibold file of the repository, so that the result does not depend on the fonts of the machine: in a
+        // narrower font, such as FreeSans or Carlito in Chromium, "Antimeridian" covers four cells, fewer than the five that the check asks; #3906.)
         const globeText = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const out = {};
             for (const [name, center, coordinates, field] of [['zoom', [45, 20], [[5, 35], [85, 35]], 'A label that follows'], ['antimeridian', [180, 20], [[120, 35], [240, 35]], 'Antimeridian']]) {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
-                const m = new mod.Map({container: el, renderer: 'main', center, zoom: 2.5, attributionControl: false, fadeDuration: 0, style: {version: 8, projection: {type: 'globe'},
+                const m = new mod.Map({container: el, renderer: 'main', center, zoom: 2.5, attributionControl: false, fadeDuration: 0, style: {version: 8, projection: {type: 'globe'}, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
                     sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates}}}},
                     layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
-                        {id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line', 'symbol-spacing': 1000, 'text-field': field, 'text-size': 24}, paint: {'text-color': '#000'}}]}});
+                        {id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line', 'symbol-spacing': 1000, 'text-field': field, 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], 'text-size': 24}, paint: {'text-color': '#000'}}]}});
                 await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
                 const bmp = await createImageBitmap(await m.toBlob()), k = bmp.width / 600, c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d');
                 c.drawImage(bmp, 0, 0);
