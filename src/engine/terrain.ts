@@ -111,6 +111,17 @@ export function groundSources(this: any, id: TileID, zt: number, stamp: string) 
             if (!have) this.request(source, t, key);
             else this.refresh(source, t, key, have);
             if (this.tiles.get(key)?.state === 'loading') complete = false;
+            // An image tile that the server does not have: the nearest tile above it that the server has is drawn in its
+            // place, as the frame without terrain does (see `frame` in engine.ts) and as MapLibre GL JS does (#3555).
+            let m = this.tiles.get(key), z = t.z, x = t.x, y = t.y;
+            for (; image && m?.missing && z > src.minzoom && z > t.z - 10;) {
+                const k = `${--z}/${x >>= 1}/${y >>= 1}`, pk = source + '|' + k;
+                keys.push(pk);
+                m = this.tiles.get(pk);
+                if (!m) this.request(source, {z, x, y, w: 0, key: k}, pk);
+                m = this.tiles.get(pk);
+                if (m?.state === 'loading') complete = false;
+            }
         }
         const get = (k: string) => {
             const key = source + '|' + k, t = this.tiles.get(key);
