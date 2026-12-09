@@ -1628,6 +1628,37 @@ for (const renderer of renderers) {
             tiles2007.size >= 4 && mistakes.tileErrors === tiles2007.size && mistakes.tileSource === 'v', JSON.stringify({...mistakes, tiles: tiles2007.size}));
         check(`[${renderer}] onError gets {sourceId} as its second argument for a source that fails, and {} for the style (#2008)`,
             mistakes.styleInfo === '[{}]' && mistakes.sourceInfo === '[{"sourceId":"broken"}]', JSON.stringify(mistakes));
+        // 3c-1. A PMTiles archive on a server that ignores Range after the header request: the server answers the first range
+        // (the header and the root directory) with 206, and each later range with 200 and the whole file, which is 70 MB. The
+        // part of the worker that reads PMTiles then gives the error E277 to onError, with the id of the source. Without the
+        // fix of #2859 the part called a function that did not exist, and the error was a TypeError (#2863).
+        const pm2863 = (() => { // PMTiles version 3: the header (127 bytes), a root directory of one entry (tile 0, run 1, length 100, offset 0), then 100 bytes of tile
+            const dir = [1, 0, 1, 100, 1], file = Buffer.alloc(16384), v = new DataView(file.buffer, file.byteOffset, file.length);
+            file.write('PMTiles'); file[7] = 3;
+            v.setUint32(8, 127, true); v.setUint32(16, dir.length, true); v.setUint32(56, 127 + dir.length, true); v.setUint32(64, 100, true);
+            file[97] = 1; file[98] = 1; file[99] = 1; file[100] = 0; file[101] = 0;
+            file.set(dir, 127);
+            return {first: file, whole: Buffer.alloc(70 << 20)};
+        })();
+        const ranges2863 = [];
+        await page.route(/\/t2863\//, r => {
+            const range = r.request().headers().range ?? '';
+            ranges2863.push(range);
+            if (range.startsWith('bytes=0-')) r.fulfill({status: 206, contentType: 'application/octet-stream', headers: {'content-range': `bytes 0-16383/${pm2863.whole.length}`}, body: pm2863.first});
+            else r.fulfill({status: 200, contentType: 'application/octet-stream', body: pm2863.whole});
+        });
+        const noRange = await page.evaluate(async renderer => {
+            const t = window.t, errs = [];
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {pm: {type: 'vector', url: 'pmtiles://' + location.origin + `/t2863/a.pmtiles?${renderer}`}}, layers: [{id: 'pm', type: 'fill', source: 'pm', 'source-layer': 'x'}]},
+                view: {center: [0, 0], zoom: 0}, renderer, attribution: false, onError: (e, info) => errs.push({message: e.message, sourceId: info.sourceId})});
+            for (let i = 0; i < 100 && !errs.some(e => /E277/.test(e.message)); i++) await new Promise(r => setTimeout(r, 100));
+            host.destroy(); el.remove();
+            return errs;
+        }, renderer).catch(e => [{message: String(e)}]);
+        check(`[${renderer}] a PMTiles archive on a server that ignores Range gives the error E277 to onError, not a TypeError (#2863)`,
+            noRange.some(e => /E277 .*t2863\/a\.pmtiles.*megabytes=70/.test(e.message) && e.sourceId === 'pm') && !noRange.some(e => /TypeError|is not a function/.test(e.message)) && !errors.length, JSON.stringify({noRange, ranges: ranges2863.slice(0, 4), errors}));
+        await page.unroute(/\/t2863\//);
 
         // 3d. Two maps with one `extend` object whose source has its data at a URL: both load it.
         const sharedExtend = await page.evaluate(async () => {
