@@ -3,7 +3,7 @@
 // of the fetch.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {TileBuilder, type TileRequest} from '../../src/tiles/tiles.ts';
+import {PortBackend, serveTiles, TileBuilder, type TileRequest} from '../../src/tiles/tiles.ts';
 import {roofs} from '../../src/tiles/tile.ts';
 import * as code from '../../src/tiles/roof-shapes.ts';
 
@@ -69,5 +69,57 @@ test('a neighbor that failed is requested again by the next build, and one that 
         await b.loadIR({...req(2), again: true}); // (a build again of the bytes that the builder keeps, as after a paint change)
         assert.equal(first, 1);
         assert.equal(calls, again ? 2 : 1, `status ${status}: ${calls} requests of the neighbor`);
+    }
+});
+
+// Two tile workers, each of which builds one of two neighbor tiles (#3828): each tile is requested once, by the worker
+// that builds it, and the other worker takes the bytes through the engine (`Hub` in tiles.ts). Before, the roofs of each
+// tile requested the other tile again.
+test('two tile workers that build two neighbor tiles request each tile once', async () => {
+    const counts: Record<string, number> = {}, real = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => {
+        counts[url] = (counts[url] ?? 0) + 1;
+        await new Promise(r => setTimeout(r, 5));
+        return new Response((url.endsWith('/a') ? here : tile([[-100, 1000], [100, 1000], [100, 1200], [-100, 1200]])).slice());
+    }) as typeof fetch;
+    const channels = [new MessageChannel(), new MessageChannel()], hub = new Map();
+    const backends = channels.map(ch => { serveTiles(ch.port1 as any); const b = new PortBackend(ch.port2 as any); b.hub = hub; return b; });
+    try {
+        for (const b of backends) b.setStyle([{id: 'b', type: 'fill-extrusion', source: 's', 'source-layer': 'building', layout: {'fill-extrusion-roof-shape': 'gabled'}, paint: {'fill-extrusion-height': 10}}] as any);
+        const nearB: (string | null)[] = Array(9).fill(null);
+        nearB[1] = 'https://example.com/a';
+        await Promise.all([backends[0].load(req(1)), backends[1].load({...req(2), url: 'https://example.com/b', at: [16, 2, 1], near: nearB})]);
+        assert.deepEqual(counts, {'https://example.com/a': 1, 'https://example.com/b': 1});
+    } finally {
+        globalThis.fetch = real;
+        for (const ch of channels) { ch.port1.close(); ch.port2.close(); }
+    }
+});
+
+// Three tile workers (#3828): worker 0 fetches tile b for its roofs, worker 1 waits for those bytes, and then worker 2
+// loads b. The load keeps the entry that worker 1 waits on, so worker 1 gets the bytes at once and does not wait for the
+// timeout of the roofs (3 s).
+test('a load of a tile that another worker fetches for roofs does not leave a waiting worker without the bytes', async () => {
+    const real = globalThis.fetch, b = tile([[-100, 1000], [100, 1000], [100, 1200], [-100, 1200]]);
+    globalThis.fetch = (async (url: string) => {
+        await new Promise(r => setTimeout(r, url.endsWith('/b') ? 200 : 5));
+        return new Response((url.endsWith('/b') ? b : here).slice());
+    }) as typeof fetch;
+    const channels = [0, 1, 2].map(() => new MessageChannel()), hub = new Map();
+    const backends = channels.map(ch => { serveTiles(ch.port1 as any); const p = new PortBackend(ch.port2 as any); p.hub = hub; return p; });
+    try {
+        for (const p of backends) p.setStyle([{id: 'b', type: 'fill-extrusion', source: 's', 'source-layer': 'building', layout: {'fill-extrusion-roof-shape': 'gabled'}, paint: {'fill-extrusion-height': 10}}] as any);
+        const t0 = Date.now(), times: number[] = [];
+        const done = (p: Promise<unknown>) => p.then(() => { times.push(Date.now() - t0); });
+        const loads = [done(backends[0].load(req(1)))];
+        await new Promise(r => setTimeout(r, 30));
+        loads.push(done(backends[1].load({...req(2), url: 'https://example.com/a2'})));
+        await new Promise(r => setTimeout(r, 30));
+        loads.push(done(backends[2].load({...req(3), url: 'https://example.com/b', near: Array(9).fill(null)})));
+        await Promise.all(loads);
+        assert.ok(Math.max(...times) < 2000, `the loads ended after ${times.join(', ')} ms`);
+    } finally {
+        globalThis.fetch = real;
+        for (const ch of channels) { ch.port1.close(); ch.port2.close(); }
     }
 });

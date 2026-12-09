@@ -11,7 +11,7 @@ import {BASELINE, EM, GlyphAtlas, type Shaped, type Shaper} from '../labels/text
 import {fetchWith, finalFailure, httpError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from '../tiles/requests.ts';
 import {decodeElevation, type DemEncoding} from '../tiles/elevation.ts';
 import type {QuerySet} from '../tiles/query.ts';
-import type {ElevationTile, FeatureStates, TileBackend, TileRequest} from '../tiles/tiles.ts';
+import type {ElevationTile, FeatureStates, Hub, TileBackend, TileRequest} from '../tiles/tiles.ts';
 import {globeBuild, overlaps, type TileGL} from '../tiles/tile.ts';
 import {newPMCache} from '../tiles/tile-fetch.ts';
 import {isPartFailure, oncePerPart, part, type PartName} from './parts.ts';
@@ -492,6 +492,8 @@ export class Engine {
         this.tr.proj = this.renderer.proj = projectionOf(o.style.projection?.type);
         this.tr.set(o.center, o.zoom, o.bearing, o.pitch, o.roll);
         if (o.requests) { this.rules = o.requests; for (const b of backends) b.setRequests(o.requests, this.ask); }
+        const hub: Hub = new Map();
+        for (const b of backends) b.hub = hub;
         this.answered = o.early;
         this.setStyle(o.style, true);
         this.answered = undefined;

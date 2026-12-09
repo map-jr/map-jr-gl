@@ -538,7 +538,7 @@ Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past it
 
   A building that crosses the edge of a tile takes its roof from the outline of the whole building, so that the ridge does not break at the edge. A GeoJSON source reads the outline from the whole feature. A vector source collects it from the neighboring tiles by the id of the feature. An overzoomed tile takes the outline from the tile that it is cut from.
 
-  A vector source requests the neighboring tiles only when a layer of the source has a roof shape other than the constant `flat`. At zoom 15 of the demo style that makes 34 requests instead of 26, and 8 of them come from the browser cache.
+  A vector source requests the neighboring tiles only when a layer of the source has a roof shape other than the constant `flat`. Each tile is requested once, and the tile workers share its bytes. At zoom 15 and pitch 45 of the demo style on a map of 1000×800 pixels, a gabled layer makes 16 requests instead of 8.
 
   A piece gets a flat cap at half of `fill-extrusion-roof-height`, or a flat roof at the top of the walls when the layer does not set it, if the feature has no id, a neighboring tile is missing or fails to load, the building lies in more than 2 by 2 tiles, or the shape is `dome`.
 
