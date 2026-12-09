@@ -141,8 +141,18 @@ export default async function cameraEvents({page, mode}) {
                 return (await done()).replace(/ drag\b/g, '');
             };
             const fingers = (d, x = 0) => [{x: 200 - d + x, y: 200, id: 1}, {x: 200 + d + x, y: 200, id: 2}];
-            const pinch = async (lib, {ease, stop, pan, release, then, fast, lift, drag} = {}) => {
+            const pinch = async (lib, {ease, stop, pan, release, then, fast, lift, drag, slow} = {}) => {
                 await setup(lib);
+                // (A loaded machine can run a frame of the engine between two messages that the page sent in one task. Here the
+                // page holds each message to the engine worker 50 ms after the one before it, so that a frame comes between them.)
+                if (slow) await page.evaluate(() => {
+                    const post = Worker.prototype.postMessage; let last = 0;
+                    Worker.prototype.postMessage = function (m, t) {
+                        if (!m?.type || m.role) return post.call(this, m, t);
+                        last = Math.max(performance.now(), last + 50); setTimeout(() => post.call(this, m, t), last - performance.now());
+                    };
+                    window.gestureMap.once('remove', () => { Worker.prototype.postMessage = post; });
+                });
                 await mark('|a');
                 await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: fingers(40)});
                 for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: fingers(fast ? 20 * 1.2 ** i : 40 + i * 5, pan ? i * 4 : 0)}); await frames(1); }
@@ -195,6 +205,27 @@ export default async function cameraEvents({page, mode}) {
                 ['stop() during an easeTo() in a pinch', l => pinch(l, {ease: true, stop: true})],
                 ['a pinch released during its easeTo(), then a drag', l => pinch(l, {ease: true, release: true, then: true})],
             ];
+            // The pan, the zoom and the turn of one move of a pinch reach the camera together: `zoomstart` comes before the first
+            // `move`, as in MapLibre GL JS, also when a frame of the engine comes between two messages of the page (#3942).
+            if (mode === 'worker') {
+                const log = await pinch('ours', {pan: true, slow: true}).catch(e => String(e));
+                check(`[${mode}] a pinch whose center moves fires zoomstart before its first move when the engine runs a frame between two messages (#3942)`, /^\|a movestart zoomstart move\b/.test(log.replace(/ drag(start)?\b/g, '')), log);
+            }
+            // A listener of `movestart` or `zoomstart` that throws during a pinch does not hold the commands of the map: a later
+            // jumpTo() moves the camera (#3942).
+            {
+                await setup('ours');
+                await page.evaluate(() => { const m = window.gestureMap; m.on('error', () => {}); for (const t of ['movestart', 'zoomstart', 'move']) m.on(t, () => { throw new Error('listener'); }); });
+                await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: fingers(40)});
+                for (let i = 1; i <= 6; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: fingers(40 + i * 5, i * 4)}); await frames(1); }
+                await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+                const zoom = await page.evaluate(async () => {
+                    const m = window.gestureMap; await new Promise(r => setTimeout(r, 300));
+                    m.jumpTo({zoom: 2}); await new Promise(r => m.once('idle', r));
+                    const z = m.getZoom(); m.getContainer().remove(); m.remove(); return z;
+                });
+                check(`[${mode}] a pinch whose listeners of movestart and zoomstart throw leaves the map working: a later jumpTo() moves the camera (#3942)`, Math.abs(zoom - 2) < 1e-6, String(zoom));
+            }
             for (const [name, run, also = () => true, same = log => log] of cases) {
                 const ours = await run('ours').catch(e => String(e)), ml = await run('ml').catch(e => String(e));
                 check(`[${mode}] ${name} fires the events of MapLibre GL JS and ends at rest with idle (#2529, #2530)`, same(ours) === same(ml) && also(ours) && also(ml) && !ml.includes('NOT AT REST') && ml.endsWith(' idle'), JSON.stringify({ours, ml}));
