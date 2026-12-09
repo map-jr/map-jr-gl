@@ -175,7 +175,9 @@ export default async function cameraEvents({page, mode}) {
                 ['a pinch whose center stays', l => pinch(l), log => !/\bdrag/.test(log)],
                 // (This library tests the center once a frame, after both fingers moved: where `dragstart` and `drag` fall among
                 // `move` and `zoom` differs, so the comparison leaves them out and the test asks for them in each log.)
-                ['a pinch whose center moves', l => pinch(l, {pan: true}), log => /dragstart .*drag .*dragend/.test(log), log => log.replace(/ drag(start)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1')],
+                // (Under load, a frame can fire a `move` before `zoomstart`: the first events of the gesture reach the camera in different frames,
+                // and the order of `move` and `zoomstart` follows the frames of the run. MapLibre GL JS has none of it, so the comparison leaves it out; #3922.)
+                ['a pinch whose center moves', l => pinch(l, {pan: true}), log => /dragstart .*drag .*dragend/.test(log), log => log.replace(/ drag(start)?\b/g, '').replace('movestart move zoomstart', 'movestart zoomstart').replace(/\b(move zoom)( move zoom)*\b/g, '$1')],
                 // (The zoom inertia of a pinch depends on the frames of the run, so the log leaves it out: the zoom that goes on after
                 // the release, `zoomend zoomstart move zoom` and then its `zoomend`, counts as the `zoomend` of the release. Its
                 // numbers are in test/unit/zoom-inertia.test.ts, #2606. The center of the fingers stays, and this library fires no
@@ -183,7 +185,7 @@ export default async function cameraEvents({page, mode}) {
                 // GL JS, which averages the moves of each event, pans and fires them: its log leaves them out.)
                 ['a pinch released while it zooms fast', l => pinch(l, {fast: true}).then(log => l === 'ml' ? log.replace(/ drag(start|end)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1') : log), log => !/movestart.*movestart|\bdrag/.test(log), log => log.replace(/zoomend zoomstart( move zoom)* zoomend/, 'zoomend')],
                 ['a pinch whose fingers lift one at a time', l => pinch(l, {lift: true}), log => /\|up1 zoomend moveend \|up idle$/.test(log)],
-                ['a pinch whose center moves, with fingers that lift one at a time', l => pinch(l, {pan: true, lift: true}), log => /\|up1 zoomend \|up dragend (move )?moveend idle$/.test(log), log => log.replace(/ drag(start)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1').replace('dragend move moveend', 'dragend moveend')],
+                ['a pinch whose center moves, with fingers that lift one at a time', l => pinch(l, {pan: true, lift: true}), log => /\|up1 zoomend \|up dragend (move )?moveend idle$/.test(log), log => log.replace(/ drag(start)?\b/g, '').replace('movestart move zoomstart', 'movestart zoomstart').replace(/\b(move zoom)( move zoom)*\b/g, '$1').replace('dragend move moveend', 'dragend moveend')],
                 ['a pinch whose fingers lift one at a time, with a drag of the last finger', l => pinch(l, {lift: true, drag: true}), log => /\|up1 zoomend moveend \|drag movestart dragstart move drag( move drag)* \|up dragend (move )?moveend idle$/.test(log), log => log.replace(/drag( move drag)* \|up/, 'drag |up').replace('dragend move moveend', 'dragend moveend')],
                 // (When Chromium splits a touch move of this case, MapLibre GL JS pans, and its touch pan holds the gesture until
                 // the last finger lifts: its `moveend` comes after `|up`, with no zoom inertia, and leaving out its drag events
