@@ -2224,7 +2224,7 @@ export class Map {
         }
         if (typeof source === 'string') {
             const img = new Image();
-            let pic: HTMLImageElement | ImageBitmap = img;
+            let pic: HTMLImageElement | ImageBitmap = img, vector = true;
             if (source.trimStart().startsWith('<')) {
                 const [w, h] = svgSize(source);
                 width ??= w; height ??= h;
@@ -2240,19 +2240,23 @@ export class Map {
                 const bitmap = (res as {image?: ImageBitmap}).image, blob = bitmap ? undefined : await res.blob();
                 let svg = blob && blob.size <= MAX_SVG && (!blob.type || blob.type.includes('svg')) ? await blob.text() : '';
                 svg = /^\s*</.test(svg) ? svg.slice(Math.max(0, svg.search(/<svg\b/i))) : '';
-                if (bitmap) pic = bitmap;
+                if (bitmap) pic = bitmap, vector = false;
                 else if (svg) {
                     const [w, h] = svgSize(svg);
                     width ??= w; height ??= h;
                     try { img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(sizedSVG(svg, width, height)); } catch { img.src = URL.createObjectURL(new Blob([svg], {type: 'image/svg+xml'})); }
-                } else img.src = URL.createObjectURL(blob!);
+                } else img.src = URL.createObjectURL(blob!), vector = false;
             }
             if (pic === img) try { await img.decode(); } finally { if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src); }
             // (While the image loaded, the map was removed, or the name got another image or was removed.)
             if (this.removed || this.imageTurns.get(name) !== turn) return this;
             sourceWidth = pic === img ? img.naturalWidth : pic.width;
-            width ??= sourceWidth / (options.pixelRatio ?? 1); height ??= (pic === img ? img.naturalHeight : pic.height) / (options.pixelRatio ?? 1);
+            const sourceHeight = pic === img ? img.naturalHeight : pic.height;
+            width ??= sourceWidth / (options.pixelRatio ?? 1); height ??= sourceHeight / (options.pixelRatio ?? 1);
             drawable = pic;
+            // A raster image is stored at its own size, as in MapLibre GL JS: drawn first at the size of the screen, it
+            // was filtered twice and drew blurred (#1739). SVG is drawn at the size of the screen.
+            if (!vector) w = sourceWidth, h = sourceHeight;
         } else if ('data' in source) {
             if (typeof (source.data as {length?: unknown})?.length !== 'number') throw new Error(`[map-jr-gl] E464 addImage("${name}"): images that draw themselves with WebGL (renderWithWebGL) are not supported. Pass pixels, a canvas, an image or SVG text.`);
             // Raw pixels, as MapLibre accepts (ImageData or {width, height, data}). They are stored at their own size, as in
@@ -2263,8 +2267,8 @@ export class Map {
             w = source.width; h = source.height;
         } else {
             drawable = source;
-            sourceWidth = (source as ImageBitmap).width as number;
-            width ??= sourceWidth / (options.pixelRatio ?? 1); height ??= (source as ImageBitmap).height as number / (options.pixelRatio ?? 1);
+            sourceWidth = w = (source as ImageBitmap).width as number; h = (source as ImageBitmap).height as number;
+            width ??= sourceWidth / (options.pixelRatio ?? 1); height ??= h / (options.pixelRatio ?? 1);
         }
         if (!w) { w = Math.ceil(width * this.dpr); h = Math.ceil(height * this.dpr); }
         // A browser that adds noise to `getImageData` (Helium, a Chromium browser, does) reads the canvas through WebGL
