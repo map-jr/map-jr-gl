@@ -989,14 +989,15 @@ export class Map extends CoreMap {
         return this;
     }
     /** The command of the last jump and its camera: the engine's reports up to that command, or with that camera after
-     * other commands, fire no events, because the jump fired them during the call (#2340). (After a restart of the engine,
-     * whose commands count from 0 again, only the camera counts.) */
+     * other commands while the map is at rest, fire no events, because the jump fired them during the call (#2340). (After a
+     * restart of the engine, whose commands count from 0 again, only the camera counts. A movement after the jump fires its
+     * events at that camera: the function of `setTransformCameraUpdate` can hold the camera there, #3892.) */
     private hushed = 0;
     private hushedAt?: number[];
     protected override loud(e: Extract<EngineEvent, {type: 'camera'}>) {
         if (!super.loud(e)) return false;
         const at = [e.lng, e.lat, e.zoom, e.bearing, e.pitch, e.roll];
-        if (this.hushed <= this.jumped && e.seq! <= this.hushed || this.hushedAt?.every((v, i) => v === at[i])) return false;
+        if (this.hushed <= this.jumped && e.seq! <= this.hushed || !e.moving && this.hushedAt?.every((v, i) => v === at[i])) return false;
         this.hushedAt = undefined;
         return true;
     }
