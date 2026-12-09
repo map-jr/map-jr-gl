@@ -584,7 +584,8 @@ export default async function compatCamera({page, mode}) {
         // change to `idle` are counted: a few without a fade, one for each step of a fade of 3 s.
         await page.route(/\/t3535\//, route => route.fulfill({contentType: 'image/png', body: solidPNG(256, [[0, 0, 0], [0, 0, 0], [255, 0, 0]][+route.request().url().split('/t3535/')[1].split('/')[0]] ?? [0, 255, 0])}));
         const m3535 = {};
-        for (const lib of ['ml', 'main', 'worker']) for (const part of ['added', 'set']) {
+        // (The six runs are independent, each with a map of its own, and they run at the same time.)
+        await Promise.all(['ml', 'main', 'worker'].flatMap(lib => ['added', 'set'].map(async part => {
             m3535[lib + ' ' + part] = await page.evaluate(async ([lib, part]) => {
                 const mod = lib === 'ml' ? await import('/ml/maplibre-gl.mjs') : await import('/dist/map-jr-gl-maplibre-compat.js');
                 if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
@@ -613,7 +614,7 @@ export default async function compatCamera({page, mode}) {
                 m.remove(); el.remove();
                 return out;
             }, [lib, part]).catch(e => ({error: String(e)}));
-        }
+        })));
         check('[main] maplibre-compat: the tiles of a raster layer added with addLayer show at once, also after a zoom, and fade after setPaintProperty of raster-fade-duration, as in MapLibre GL JS, on both renderers (#3535)',
             Object.values(m3535).every(r => r.loaded && r.firstIdle && r.zoomIdle)
             && ['ml', 'main'].every(lib => [m3535[lib + ' added'], m3535[lib + ' set']].every(r => r.firstDrawn > 0 && r.zoomDrawn > 0) && m3535[lib + ' added'].first === 0 && m3535[lib + ' added'].zoom === 0 && m3535[lib + ' set'].first >= 5 && m3535[lib + ' set'].zoom >= 5)
@@ -742,7 +743,8 @@ export default async function compatCamera({page, mode}) {
         // (positive below the center, negative above it), as in MapLibre GL JS, and it leaves the bearing alone. Without the
         // option the drag only tilts the map: it leaves the bearing and the roll at 0 (#3882).
         const m2715 = {};
-        for (const renderer of ['main', 'worker']) for (const rollEnabled of [true, false]) m2715[`${renderer} ${rollEnabled}`] = await page.evaluate(async ([renderer, rollEnabled]) => {
+        // (The four runs are independent, each with a map of its own, and they run at the same time.)
+        await Promise.all(['main', 'worker'].flatMap(renderer => [true, false].map(async rollEnabled => m2715[`${renderer} ${rollEnabled}`] = await page.evaluate(async ([renderer, rollEnabled]) => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:500px;z-index:99'}));
             const m = new mod.Map({container: el, renderer, rollEnabled, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4});
@@ -764,7 +766,7 @@ export default async function compatCamera({page, mode}) {
             const above = await drag(100);
             m.remove(); el.remove();
             return {below, above};
-        }, [renderer, rollEnabled]);
+        }, [renderer, rollEnabled]))));
         check('[main] maplibre-compat: rollEnabled rolls the map with a drag with Ctrl and the right button, 0.3 degrees for each pixel, and without it the drag only tilts the map, as MapLibre GL JS does (#2715, #3882)',
             ['main', 'worker'].every(r => { const on = m2715[`${r} true`], off = m2715[`${r} false`]; return Math.abs(on.below[0] - 12) < 0.5 && on.below[1] === 0 && Math.abs(on.above[0] + 12) < 0.5 && on.above[1] === 0 && on.below[2] > 0 && off.below[0] === 0 && off.below[1] === 0 && off.below[2] > 0 && off.above[1] === 0 && off.above[2] > 0; }), JSON.stringify(m2715));
         // #1954: a rotate drag from bearing -24 to about -3 whose moves and release come in one task (no frame between
