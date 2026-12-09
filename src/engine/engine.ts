@@ -447,6 +447,9 @@ export class Engine {
     private fontsLoaded = new Set<string>();
     /** The end of the last call of `loadFonts`: the next call adds its faces after it. */
     private fontsAdding: Promise<void> = Promise.resolve();
+    /** The faces that this map gave to the browser, which it takes back when it is removed, and the part of their family name that is this map's (see `own` of the atlas). */
+    private faces: FontFace[] = [];
+    private fontId = Math.random().toString(36).slice(2, 8);
     private images = new Map<string, SpriteIcon & {custom: true; gone?: true}>();
     private missing = new Set<string>();
     /** The images of the map changed (`iconsRev` counts the changes): the icons that the tiles have in buffers are made again. */
@@ -1047,7 +1050,9 @@ export class Engine {
                 const res = await withTimeout(this.fetchAs('Font'))(f.src);
                 if (!res.ok) throw httpError('font', f.src, res.status);
                 const bytes = await res.arrayBuffer();
-                const face = new FontFace(f.family, bytes, {weight: String(f.weight ?? '400'), style: f.style ?? 'normal', ...(f.unicodeRange ? {unicodeRange: f.unicodeRange} : {})});
+                let family = this.atlas.own.get(f.family);
+                if (!family) this.atlas.own.set(f.family, family = `map-jr ${this.fontId} ${f.family}`);
+                const face = new FontFace(family, bytes, {weight: String(f.weight ?? '400'), style: f.style ?? 'normal', ...(f.unicodeRange ? {unicodeRange: f.unicodeRange} : {})});
                 return await face.load();
             } catch (err) {
                 // (A failed request already names the font and its URL: its text is used as it is, with the name of the font.)
@@ -1058,7 +1063,8 @@ export class Engine {
         }));
         this.fontsAdding = loaded.then(async faces => {
             await before;
-            for (const face of faces) if (face) set.add(face);
+            if (this.removed) return;
+            for (const face of faces) if (face) { set.add(face); this.faces.push(face); }
             this.atlas.clear(true); this.relabel();
         }).finally(() => { this.spritePending--; this.invalidate(); });
     }
@@ -1369,6 +1375,7 @@ export class Engine {
                 this.tiles.clear();
                 for (const u of this.uploads.splice(0)) { u.drop?.(); u.done(emptyTile()); }
                 this.renderer.destroy();
+                for (const face of this.faces) ((globalThis as any).fonts ?? (globalThis as any).document?.fonts).delete(face);
                 return;
             case 'frames': this.reportFrames = c.on; break;
             case 'now': this.frozen = c.at === null ? null : c.at - performance.timeOrigin; break;
