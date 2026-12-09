@@ -309,6 +309,9 @@ export class TileBuilder {
         if (near) await R!.gatherNear(home, names, near, signal, async (url, stop, stopped) => {
             const k = req.source + '|' + url, b = this.recent.get(k) ?? await Promise.race([stopped, this.loading.get(k) ?? this.neighbor(k, url, req.source, stop)]);
             return b?.length ? this.decoded(k, b, req.source, decode).layers : null;
+        }, (name, f) => { // (A feature whose roof shape is flat in every layer of its source layer needs no neighbors, #3829.)
+            const zs = req.overscaled && req.overscaled > req.z ? req.overscaled : req.z;
+            return (this.bySource.get(req.source) ?? []).some(l => l.type === 'fill-extrusion' && (l.sourceLayer ?? '') === name && l.p.roofShape.eval(zs, f as any) !== 'flat');
         });
         signal.throwIfAborted();
         return req.cut ? (await part('geojson')).cutLayers(home.layers, req.cut, req.at!, R!.whole, names) : home.layers;

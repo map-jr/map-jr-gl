@@ -72,6 +72,21 @@ test('a neighbor that failed is requested again by the next build, and one that 
     }
 });
 
+// A roof-shape expression that gives flat for every feature of the tile asks for no neighbor (#3829).
+test('a roof-shape expression that gives flat for every feature requests no neighbor, and one that gives gabled does', async () => {
+    for (const [shape, calls] of [[['case', ['==', ['get', 'kind'], 'x'], 'gabled', 'flat'], 0], [['case', ['==', ['get', 'kind'], 'x'], 'flat', 'gabled'], 1]] as const) {
+        let n = 0;
+        const b = new TileBuilder((async (url: string) => {
+            if (url.endsWith('/a')) return new Response(here.slice());
+            n++;
+            return new Response(null, {status: 404});
+        }) as unknown as typeof fetch);
+        b.setStyle([{id: 'b', type: 'fill-extrusion', source: 's', 'source-layer': 'building', layout: {'fill-extrusion-roof-shape': shape}, paint: {'fill-extrusion-height': 10}}] as any);
+        await b.loadIR(req(1));
+        assert.equal(n, calls, `${JSON.stringify(shape)}: ${n} requests of the neighbor`);
+    }
+});
+
 // Two tile workers, each of which builds one of two neighbor tiles (#3828): each tile is requested once, by the worker
 // that builds it, and the other worker takes the bytes through the engine (`Hub` in tiles.ts). Before, the roofs of each
 // tile requested the other tile again.
