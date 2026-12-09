@@ -90,6 +90,15 @@ test('transform: near the horizon the tile cover keeps the tiles behind the bott
     assert.equal(cover(50).split(' ').length, 11);
 });
 
+test('transform: with a center elevation above flat ground the pitched tile cover takes the height of the camera above the center, as MapLibre GL JS does (#1854)', () => {
+    // The camera of the example page "set-center-point-above-ground". The list is `map.coveringTiles({tileSize: 512,
+    // maxzoom: 14})` of MapLibre GL JS 6.21.0 on that 800x500 page (measured 2026-12-09 in headless Chromium). Far ground
+    // takes the tiles of zoom 13, whose buildings have no height, so that MapLibre GL JS draws them flat.
+    const t = new Transform(); t.width = 800; t.height = 500; t.maxPitch = 105;
+    t.set([-74.01318, 40.713], 15.5, -17.6, 85); t.elevation = 541;
+    assert.equal(t.tileCover(0, 14).map(c => c.key).sort().join(' '), '10/300/384 11/602/768 11/603/768 12/1204/1538 12/1204/1539 12/1205/1538 12/1206/1538 13/2410/3078 13/2410/3079 13/2411/3078 13/2411/3079 13/2412/3078 13/2412/3079 14/4823/6160 6/18/23');
+});
+
 test('easing: bezier hits its endpoints and is monotonic', () => {
     const ease = bezier(0.25, 0.1, 0.25, 1);
     assert.equal(ease(0), 0); assert.equal(ease(1), 1);

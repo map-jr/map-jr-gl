@@ -869,10 +869,9 @@ export class Transform {
         const quad = pts.length > 4 ? [...half(pts), ...half([...pts].reverse())] : this.footprints()[0];
         const mid = [quad.reduce((t, q) => t + q[0], 0) / quad.length, quad.reduce((t, q) => t + q[1], 0) / quad.length];
         const d = this.cameraDistance, ws = this.worldSize, cx = this.mx, cy = this.my;
-        const gz = this.flatZ;
-        // (The rule takes the distance of the camera from the plane of the center, or from the ground without 3D terrain:
-        // above a pitch of 90 the camera can be below that plane.)
-        const cam = this.cameraPosition(), camZ = Math.max(1e-3 * d, Math.abs(Math.cos(this.pitch * Math.PI / 180) * d - gz)) / ws;
+        // (The rule takes the height of the camera above the plane of the center, as MapLibre GL JS does, also when the center
+        // has an `elevation` above flat ground (#1854). Above a pitch of 90 the camera can be below that plane.)
+        const cam = this.cameraPosition(), camZ = Math.max(1e-3 * d, Math.abs(Math.cos(this.pitch * Math.PI / 180) * d)) / ws;
         // Separating-axis test between that convex area and a tile's square.
         const overlaps = (x0: number, y0: number, x1: number, y1: number) => {
             if (Math.max(...quad.map(q => q[0])) < x0 || Math.min(...quad.map(q => q[0])) > x1 || Math.max(...quad.map(q => q[1])) < y0 || Math.min(...quad.map(q => q[1])) > y1) return false;
