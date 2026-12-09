@@ -2338,7 +2338,7 @@ export class GLRenderer {
             starts.push(o);
             for (let j = cuts[c]; j < cuts[c + 1]; j++) {
                 const {icon: i, opacity, layer, src} = labels[j];
-                if (!i || !!i.custom !== custom || !(opacity > 0)) continue;
+                if (!i || !!i.custom !== custom || !(opacity > 0) || i.img.gone) continue;
                 // (The paint values of the layer: see `paint`. In the distance field of a sprite, one image pixel is one eighth of the range.)
                 const P = this.paint.get(layer) ?? NO_PAINT, ic = src.icon!, hc = P[6] ?? ic.halo, haw = P[7] ?? ic.haloWidth, ring = i.color && haw > 0 && hc[3] > 0;
                 // (An icon on the ground of a tilted map has a frame: where one pixel across and one pixel down it go.)
