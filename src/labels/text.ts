@@ -621,11 +621,11 @@ export class GlyphAtlas extends BaseShaper {
         // (After web fonts load, a family that is never found ends the string: Chromium keeps, in a worker, the font that it
         // resolved for each font string, also for a new context, and a new string resolves the fonts again.)
         // (A family with web fonts of this map comes first under the name that its faces have in the browser, see `own`.)
-        const families = `${list ? list + ', ' : ''}${this.family}`.replace(/"([^"]*)"/g, (q, f: string) => this.own.has(f) ? `"${this.own.get(f)}", ${q}` : q);
+        const families = `${list ? list + ', ' : ''}${this.family}`.replace(/"([^"]*)"/g, (q, f: string) => this.own.has(f.toLowerCase()) ? `"${this.own.get(f.toLowerCase())}", ${q}` : q);
         return `${variant} ${EM}px ${families}${this.fontsRev ? `, "map-jr-${this.fontsRev}"` : ''}`;
     }
     /**
-     * The families of the web fonts of this map (`fonts`, `font-faces`), each with the name of the map's own faces. On the
+     * The families of the web fonts of this map (`fonts`, `font-faces`), by family name in lower case (CSS family names ignore case), each with the name of the map's own faces. On the
      * page thread, `document.fonts` is shared by every map of the page: under its own name, a face of one map does not
      * change the text of another map, and both renderers measure the same text (#3798).
      */

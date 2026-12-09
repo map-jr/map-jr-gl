@@ -279,16 +279,20 @@ export default async function requests({page, mode}) {
             // (The label waits for the font: a query finds it in the square font once it is drawn with it.)
             const at = async m => { const c = m.project([0, 0]); return (await m.queryRenderedFeatures([c.x + 38, c.y], {layers: ['label']})).length; };
             for (let i = 0; i < 50 && !await at(own); i++) await new Promise(r => setTimeout(r, 100));
+            // (CSS family names ignore case: a name of `fonts` in other case than the `text-font` name still draws the label.)
+            const lower = make({'f3798 Regular': '/fonts3798/square.ttf'});
+            await new Promise(r => lower.once('load', r));
+            for (let i = 0; i < 50 && !await at(lower); i++) await new Promise(r => setTimeout(r, 100));
             const other = make(null);
             await new Promise(r => { other.once('idle', r); setTimeout(r, 8000); });
-            const out = {own: await at(own), other: await at(other)};
-            for (const m of [own, other]) { const el = m.getContainer(); m.remove(); el.remove(); }
+            const out = {own: await at(own), lower: await at(lower), other: await at(other)};
+            for (const m of [own, lower, other]) { const el = m.getContainer(); m.remove(); el.remove(); }
             out.left = [...document.fonts].filter(f => f.family.includes('F3798')).length;
             return out;
         });
         await page.unroute(/\/fonts3798\//);
         check('fonts: on the main renderer, a web font of one map does not draw the labels of another map, and leaves the page when its map is removed (#3798)',
-            fonts3798.own === 1 && fonts3798.other === 0 && fonts3798.left === 0, JSON.stringify(fonts3798));
+            fonts3798.own === 1 && fonts3798.lower === 1 && fonts3798.other === 0 && fonts3798.left === 0, JSON.stringify(fonts3798));
     }
     // map.painter (#205): the development build warns once per map, and the value is undefined; the production build does not warn.
     const painter = await page.evaluate(async () => {
