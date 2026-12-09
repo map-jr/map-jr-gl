@@ -64,7 +64,11 @@ function check(name, ok, detail = '') {
 // Runs one group of checks. An error that the group throws (a timeout, a failed navigation) prints one FAIL line with the
 // name of the group and counts as a failure, and the groups after it still run (#1407). Each group opens its own pages.
 async function runGroup(name, run) {
-    if (only && !groupPages[parseInt(name, 10)].some(path => only.includes(path))) return;
+    if (only) {
+        const pages = groupPages[parseInt(name, 10)];
+        if (!pages) console.log(`note: the group "${name}" has no line in groupPages of check.mjs, so --only runs it. Add it to groupPages.`);
+        else if (!pages.some(path => only.includes(path))) return;
+    }
     groupsRun++;
     try {
         await run();
