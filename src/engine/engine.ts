@@ -1371,7 +1371,7 @@ export class Engine {
                 // (The code is in the part of the queries, which the tile workers do not need for it.)
                 part('query').then(m => m.queryElevation.call(this, c)).then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: String(err.message)}));
                 return;
-            case 'repaint': this.repaintAsked = true; break;
+            case 'repaint': break;
             case 'destroy':
                 this.lost = this.removed = true; clearTimeout(this.wakeTimer);
                 this.atlas.setGlyphs(); // (and a glyph file that failed is not requested again)
@@ -1494,13 +1494,8 @@ export class Engine {
         // that was asked for before it would draw the same picture a second time.)
         raf(t => { this.scheduled = false; this.idleSend?.(); if (this.wants !== this.served) this.frame(t); });
     }
-    /** The `idle` of the last frame, waiting for the next animation frame of the worker (see `frame`). */
+    /** The `idle` of the last frame, waiting for the task after the frame (see `frame`). */
     private idleSend?: () => void;
-    /** A `repaint` of the page came since the last frame, and the count of frames in a row that one asked for, each less
-     *  than 40 ms after the one before (from `repaintAt`; see `frame`). */
-    private repaintAsked = false;
-    private repaintRun = 0;
-    private repaintAt = 0;
 
     /** Advances camera animations; returns true while any is still running. */
     private animate(now: number): boolean {
@@ -2001,8 +1996,6 @@ export class Engine {
         if (this.terrainPart && !this.terrainCode && this.renderer.linked('terrain')) this.terrainCode = this.terrainPart;
         this.skipPreFrame = false;
         this.served = this.wants;
-        // (A frame that comes after a pause starts a new run: one `triggerRepaint()` after the `idle` of a loop is not a loop; #3492.)
-        this.repaintRun = this.repaintAsked ? (began - this.repaintAt < 40 ? this.repaintRun : 0) + 1 : 0; this.repaintAsked = false; this.repaintAt = began;
         // (After the last paint transition the layers get their new values back, and a frame does no work for them, #960.)
         if (this.transitionEnd && clockAt >= this.transitionEnd) { this.transitionEnd = 0; for (const l of this.layers) for (const k in l.p) l.p[k] = (l.p[k] as any).to ?? l.p[k]; }
         compileFor(this.states); // (the light of the style is compiled when it is drawn)
@@ -2537,22 +2530,18 @@ export class Engine {
             for (const c of this.shots.splice(0)) (this.canvas as OffscreenCanvas).convertToBlob({type: c.mime, quality: c.quality})
                 .then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: '[map-jr-gl] E44 toBlob(): the browser could not encode the image as ' + c.mime + '. ' + err}));
         }
-        // In a worker, the frame of the `OffscreenCanvas` reaches the page after this task, and on a loaded machine one
-        // frame of the page later still (#555). The next animation frame of the worker starts once this frame has gone
-        // to the page, so `idle` goes then, or from the next frame that the engine asks for before it; a hidden page runs
-        // no frames, so a timer sends it too.
-        // While the page asks for a repaint in each of its frames (`triggerRepaint()` in a loop; this frame and the one
-        // before), the animation frame is asked for 34 ms later, two frames at 60 Hz: in WebKit, a worker with an animation
-        // frame waiting runs it before the message of the page that came in the same frame, which then draws in the frame
-        // after, so that about one frame in six is lost (#3172). Other frames do not wait: the 34 ms made each `idle` come
-        // 35 to 40 ms later and a hover with feature state 2.4 times as slow (#3477).
+        // In a worker, the frame of the `OffscreenCanvas` goes to the page at the end of this task, so `idle` goes in a task
+        // after it (#555), or from the next frame that the engine asks for before that task. It does not wait for the next
+        // animation frame of the worker: those frames can come 100 to 1,500 ms late (WebGL in software on a loaded machine),
+        // and a timer of 100 ms then sent `idle` about 100 ms after the frame (#3901). (Nor does it ask for an animation
+        // frame: in WebKit, one that waits runs before the message of the page that came in the same frame, and about one
+        // frame in six was lost while the page called `triggerRepaint()` in each of its frames; #3172.)
         if (idle && !this.wasIdle) {
             if (typeof document !== 'undefined' && !this.inResize) this.emit({type: 'idle', seq: this.seq});
             else {
                 const seq = this.seq;
                 const send = this.idleSend = () => { if (this.idleSend === send) { this.idleSend = undefined; if (this.wasIdle && seq === this.seq) this.emit({type: 'idle', seq}); } };
-                if (this.repaintRun > 1) setTimeout(() => { if (this.idleSend === send && this.wasIdle) raf(send); }, 34); else raf(send);
-                setTimeout(send, 100);
+                setTimeout(send);
             }
         }
         // (`busy` first: the two extra frames below run no `render()` of images, and a busy frame must; #2279.)
