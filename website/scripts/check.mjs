@@ -250,8 +250,8 @@ try {
     // The web fonts move nothing in the first view when they arrive (#3864). The body text uses the fonts of the system,
     // and the text in Besley and IBM Plex Mono is laid out in the fallback faces of app/assets/css/main.css, which have
     // the widths of the web fonts, until the file arrives. The font files are held back until the page has hydrated and
-    // 1 s or 3.5 s have passed since the first of them was requested: after 3.5 s the block period of
-    // `font-display: block` (3 s) is over and the fallback faces show. The check compares the boxes of the text of the
+    // kept its height for 1 s, and 1 s or 3.5 s have passed since the first of them was requested: after 3.5 s the block
+    // period of `font-display: block` (3 s) is over and the fallback faces show. The check compares the boxes of the text of the
     // first view and the height of the document before and after; Chromium also reports the layout shift (CLS).
     await runGroup('5 The web fonts', async () => {
         for (const type of [chromium, webkit]) {
@@ -272,6 +272,14 @@ try {
                 });
                 await page.goto(base + path, {waitUntil: 'domcontentloaded'});
                 await page.waitForFunction(() => !!document.querySelector('#__nuxt')?.__vue_app__ && document.querySelector('h1'), null, {timeout: 30000});
+                // The frame of a live example takes the height that its code reports, after hydration and apart from the
+                // fonts (520 px, then 508 px on /guide/getting-started). The page has to be still before the first
+                // measure: the same height of the document for 1 s.
+                await page.waitForFunction(() => {
+                    const height = document.documentElement.scrollHeight;
+                    if (window.__still?.height !== height) window.__still = {height, since: performance.now()};
+                    return performance.now() - window.__still.since >= 1000;
+                }, null, {timeout: 30000, polling: 100});
                 await page.waitForTimeout(Math.max(300, requested + delay - Date.now()));
                 // The boxes of the text of the first view, and the height of the document.
                 const layout = () => ({
