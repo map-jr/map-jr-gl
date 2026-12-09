@@ -470,6 +470,36 @@ export default async function compatProjection({page, mode, workerCan}) {
         });
         check('[main] maplibre-compat: a controlled map whose state follows the camera of each move ends the drag at its state (#3605)',
             out.state > 1 && Math.abs(out.map - out.state) < 1e-6, JSON.stringify(out));
+        // A wheel zoom and an ease end at the state too: their last frame drew the old state, and the state that the
+        // listener of their last `move` set arrived after that frame (#3892). (The last `move` and the `moveend` of an ease
+        // fire in one task, so this state changes in the listener; a state set a task later arrives after the `moveend`.)
+        // The ease starts at the camera of the jump that ended the wheel zoom: the reports of the engine at that camera,
+        // where the function held it, fired no `move`, and the ease did not move.
+        await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:1000'}));
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            let state = {center: {lng: 0, lat: 0}, zoom: 2}, proposed = null;
+            m.setTransformCameraUpdate(tr => { proposed = {center: {lng: tr.center.lng, lat: tr.center.lat}, zoom: tr.zoom}; return state; });
+            m.on('move', () => { state = proposed; });
+            window.__follow = {m, el, state: () => state};
+        });
+        const ended = () => page.evaluate(() => {
+            const {m, state} = window.__follow, c = m.getCenter(), s = state();
+            return {map: [c.lng, c.lat, m.getZoom()], state: [s.center.lng, s.center.lat, s.zoom]};
+        });
+        await page.mouse.move(200, 100);
+        for (let i = 0; i < 3; i++) { await page.mouse.wheel(0, -120); await page.waitForTimeout(30); }
+        await page.waitForTimeout(1500);
+        const wheel = await ended();
+        await page.evaluate(() => window.__follow.m.easeTo({center: [20, 10], zoom: 4, duration: 300}));
+        await page.waitForTimeout(1500);
+        const ease = await ended();
+        await page.evaluate(() => { const {m, el} = window.__follow; m.remove(); el.remove(); delete window.__follow; });
+        const atState = o => o.state[2] !== 2 && o.map.every((v, i) => Math.abs(v - o.state[i]) < 1e-6);
+        check('[main] maplibre-compat: a controlled map whose state follows the camera of each move ends a wheel zoom and an ease at its state (#3892)',
+            atState(wheel) && atState(ease) && Math.abs(ease.state[2] - 4) < 1e-6, JSON.stringify({wheel, ease}));
     }
     // With the worker renderer, a function that turns the map on each call turns it once at the end of a jump and once at
     // the end of a drag: the jump to its camera fired a `moveend` that called it again, without end, and the page hung
