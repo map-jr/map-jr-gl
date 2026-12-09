@@ -87,6 +87,23 @@ test('a roof-shape expression that gives flat for every feature requests no neig
     }
 });
 
+// A style change that gives a shape to buildings that were flat gathers the neighbors for the next build of the same bytes (#3829).
+test('a style change from a flat roof expression to a gabled one requests the neighbor at the next build', async () => {
+    let n = 0;
+    const b = new TileBuilder((async (url: string) => {
+        if (url.endsWith('/a')) return new Response(here.slice());
+        n++;
+        return new Response(null, {status: 404});
+    }) as unknown as typeof fetch);
+    const style = (shape: unknown) => [{id: 'b', type: 'fill-extrusion', source: 's', 'source-layer': 'building', layout: {'fill-extrusion-roof-shape': shape}, paint: {'fill-extrusion-height': 10}}] as any;
+    b.setStyle(style(['case', ['==', ['get', 'kind'], 'x'], 'gabled', 'flat']));
+    await b.loadIR(req(1));
+    assert.equal(n, 0);
+    b.setStyle(style('gabled'));
+    await b.loadIR({...req(2), again: true});
+    assert.equal(n, 1, `${n} requests of the neighbor after the style change`);
+});
+
 // Two tile workers, each of which builds one of two neighbor tiles (#3828): each tile is requested once, by the worker
 // that builds it, and the other worker takes the bytes through the engine (`Hub` in tiles.ts). Before, the roofs of each
 // tile requested the other tile again.

@@ -225,6 +225,8 @@ export class TileBuilder {
         this.states.g = state ?? {};
         compileFor(this.states);
         this.bySource.clear();
+        // (The gathers of the outlines of the kept tiles were made for the roof shapes of the old style: #3829.)
+        for (const e of this.asked.values()) e.near = undefined;
         geo.wanted = false;
         for (const json of layers) {
             const l = compileLayer(json);
