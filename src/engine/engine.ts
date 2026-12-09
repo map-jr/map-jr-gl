@@ -1888,6 +1888,8 @@ export class Engine {
             // A reload of an expired tile that the server answers with 304 (the same `ETag`) fires no event (#2136).
             const same = fresh && !!st.etag && st.etag === t.etag;
             if (fresh) this.expire(t, st.expires), t.reloadFailed = false, t.etag = st.etag;
+            // A rebuild that fetched the tile again keeps the ETag of that response; one that used the cached bytes has none (#3898).
+            else if (st.etag !== undefined) t.etag = st.etag;
             if (this.tiles.get(key) !== t || !gl) return gl && this.renderer.destroyTile(gl);
             const old = t.gl;
             t.gl = gl;
