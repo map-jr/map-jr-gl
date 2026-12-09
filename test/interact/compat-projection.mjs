@@ -439,6 +439,33 @@ export default async function compatProjection({page, mode, workerCan}) {
         check('[main] maplibre-compat: a drag ends at the camera that the function of setTransformCameraUpdate returns, no move event has a latitude past its limit, and the function runs once for each `move` of the drag, as in MapLibre GL JS (#3154)',
             limit.maxLat <= 1e-9 && limit.dragend <= 1e-9 && limit.lat <= 1e-9 && close(limit) && close(turn) && oncePerMove(turn) && oncePerMove(ml), JSON.stringify({limit, turn, ml}));
     }
+    // A controlled react-map-gl map keeps its state in the function of setTransformCameraUpdate and sets it from the camera that
+    // the function was given last, a little after each `move`. With the main renderer the function set the camera back to the
+    // old state, the engine reported no move, and the state stopped after the first move of a drag (#3605).
+    if (mode === 'main') {
+        const followed = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:1000'}));
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            let state = {lng: 0, lat: 0}, proposed = null;
+            m.setTransformCameraUpdate(tr => { proposed = {lng: tr.center.lng, lat: tr.center.lat}; return {center: state}; });
+            m.on('move', () => { const p = proposed; setTimeout(() => { state = p; }, 0); });
+            window.__follow = {m, el, state: () => state};
+        });
+        await page.mouse.move(150, 100); await page.mouse.down();
+        await page.mouse.move(100, 100, {steps: 4}); await page.mouse.move(50, 100, {steps: 4});
+        await page.mouse.up();
+        await page.waitForTimeout(1500);
+        const out = await page.evaluate(() => {
+            const {m, el, state} = window.__follow, c = m.getCenter(), s = state();
+            const r = {map: c.lng, state: s.lng};
+            m.remove(); el.remove(); delete window.__follow;
+            return r;
+        });
+        check('[main] maplibre-compat: a controlled map whose state follows the camera of each move ends the drag at its state (#3605)',
+            out.state > 1 && Math.abs(out.map - out.state) < 1e-6, JSON.stringify(out));
+    }
     // With the worker renderer, a function that turns the map on each call turns it once at the end of a jump and once at
     // the end of a drag: the jump to its camera fired a `moveend` that called it again, without end, and the page hung
     // (#3253). As in MapLibre GL JS, a jump to the same camera and a change of the padding or the roll turn it once

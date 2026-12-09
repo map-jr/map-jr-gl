@@ -407,6 +407,7 @@ export class Map extends CoreMap {
         if (this.cameraUpdate && !this.recent) {
             this.recent = [];
             this.on('move', () => this.checkCameraUpdate());
+            this.on('dragend', () => { this.afterDrag = true; });
             this.on('moveend', () => this.endCameraUpdate());
         }
         return this;
@@ -447,7 +448,7 @@ export class Map extends CoreMap {
      */
     protected override adjusted() { return this.onMain && !!this.cameraUpdate; }
     /**
-     * With the worker renderer, the map goes to the camera that the function returns when a movement ends (#1962): a
+     * The map goes to the camera that the function returns when a movement ends, with either renderer (#1962, #3605): a
      * controlled react-map-gl map whose `onMove` changed the camera calls `jumpTo` only while the map does not move.
      * The `moveend` of that jump does not call the function again: a function that changes the camera on each call
      * would otherwise jump without end (#3253). Nor does the `moveend` of a jump of the page, which applied the function
@@ -461,7 +462,12 @@ export class Map extends CoreMap {
         // (A `moveend` during the jump at another camera than the one before it is the `moveend` of the jump.)
         if (this.ending !== undefined) return void (same(this.ending) || (this.ending = null));
         this.target = this.called = undefined;
-        if (!fn || this.onMain || this.ownJump || same(target)) return;
+        // (With the main renderer the engine applies the function to the camera of a jump too, so a function that changes the
+        // camera on each call would jump at each `moveend` without end. Only the `moveend` of a drag reconciles: the last frame of a
+        // drag drew the old state of a controlled map, and its new state arrives after that frame, #3605.)
+        const afterDrag = this.afterDrag;
+        this.afterDrag = false;
+        if (!fn || this.ownJump || same(target) || this.onMain && !afterDrag) return;
         const [lng0, lat0, zoom, bearing, pitch] = now;
         let r: CameraChanges | undefined;
         if (same(called)) r = called![5] as CameraChanges | undefined;
@@ -486,6 +492,8 @@ export class Map extends CoreMap {
     declare private called?: unknown[];
     /** The camera that the last frame drew after the function of `setTransformCameraUpdate` changed it. */
     declare private drawn?: number[];
+    /** A drag ended and its `moveend` has not fired yet. */
+    declare private afterDrag?: boolean;
     declare private cameraUpdate?: (tr: CameraLike) => CameraChanges | undefined;
     /** The last cameras of the map: a controlled map's state can be a few `move` events behind, and that is no change. */
     declare private recent?: {lng: number; lat: number; zoom: number; bearing: number; pitch: number}[];
