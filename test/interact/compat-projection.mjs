@@ -465,8 +465,11 @@ export default async function compatProjection({page, mode, workerCan}) {
         });
         check('[main] maplibre-compat: a controlled map whose state follows the camera of each move ends the drag at its state (#3605)',
             out.state > 1 && Math.abs(out.map - out.state) < 1e-6, JSON.stringify(out));
-        // A wheel zoom and an ease end at the state too: their last frame drew the old state, and the new state arrived
-        // after that frame (#3892).
+        // A wheel zoom and an ease end at the state too: their last frame drew the old state, and the state that the
+        // listener of their last `move` set arrived after that frame (#3892). (The last `move` and the `moveend` of an ease
+        // fire in one task, so this state changes in the listener; a state set a task later arrives after the `moveend`.)
+        // The ease starts at the camera of the jump that ended the wheel zoom: the reports of the engine at that camera,
+        // where the function held it, fired no `move`, and the ease did not move.
         await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:1000'}));
@@ -474,7 +477,7 @@ export default async function compatProjection({page, mode, workerCan}) {
             await new Promise(r => m.once('load', r));
             let state = {center: {lng: 0, lat: 0}, zoom: 2}, proposed = null;
             m.setTransformCameraUpdate(tr => { proposed = {center: {lng: tr.center.lng, lat: tr.center.lat}, zoom: tr.zoom}; return state; });
-            m.on('move', () => { const p = proposed; setTimeout(() => { state = p; }, 0); });
+            m.on('move', () => { state = proposed; });
             window.__follow = {m, el, state: () => state};
         });
         const ended = () => page.evaluate(() => {
