@@ -55,6 +55,9 @@ const M = 128;
  */
 export function fillMesh(this: any, data: Float32Array, id: TileID) {
     const n = 2 ** id.z, source = this.style.terrain!.source, src = this.style.sources[source], top = demLevel(id, src);
+    // A ground tile of a level below the source's minzoom has no elevation tile: it lies flat at 0 m, as in MapLibre
+    // GL JS (`_getSourceZoom`), and not at the height of the center (#3893).
+    if (id.z < src.minzoom) { data.fill(0); return; }
     let grid: Float32Array | undefined, gz = top;
     for (; gz >= src.minzoom && !grid; gz--) grid = this.heights.get(`${gz}/${id.x >> (id.z - gz)}/${id.y >> (id.z - gz)}`);
     gz++;
