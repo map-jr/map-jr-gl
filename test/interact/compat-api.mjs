@@ -542,12 +542,17 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
     // #4101: a style with other layer ids on the same vector source, or with another `geometrySeed`, keeps the picture
     // before it until its tiles are built. The map showed the new background (magenta) alone for a few frames: the
     // tiles on screen had nothing for the new layers, and a change of the seed started the source over. Each frame
-    // after `setStyle` has the old picture or the new one, in which the water (blue) covers about half of the view.
+    // after `setStyle` has the old picture or the new one, in which the water (blue) covers about half of the view. The
+    // one tile of the source (`maxzoom` 0) is requested once: the new seed builds it again from the bytes that it has.
     for (const [what, ids, seed] of [['other layer ids', true, false], ['another geometrySeed', false, true], ['both', true, true]]) {
-        const r = await page.evaluate(async ([mode, ids, seed]) => {
+        const tag = `s4101=${mode}-${ids}-${seed}`;
+        let asked = 0;
+        const count = q => { if (q.url().includes(tag)) asked++; };
+        page.on('request', count);
+        const r = await page.evaluate(async ([mode, ids, seed, tag]) => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:1000'}));
-            const style = (k, bg, water, seeded) => ({version: 8, sources: {v: {type: 'vector', tiles: [location.origin + '/tiles/{z}/{x}/{y}.pbf'], maxzoom: 0, ...seeded ? {geometrySeed: true} : {}}},
+            const style = (k, bg, water, seeded) => ({version: 8, sources: {v: {type: 'vector', tiles: [location.origin + '/tiles/{z}/{x}/{y}.pbf?' + tag], maxzoom: 0, ...seeded ? {geometrySeed: true} : {}}},
                 layers: [{id: k + 'bg', type: 'background', paint: {'background-color': bg}}, {id: k + 'water', type: 'fill', source: 'v', 'source-layer': 'water', paint: {'fill-color': water}}]});
             const m = new mod.Map({container: el, style: style('a', '#fff', '#f00', seed), center: [0, 20], zoom: 1, renderer: mode, attributionControl: false});
             await new Promise(res => { m.once('idle', res); setTimeout(res, 20000); });
@@ -564,7 +569,7 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
             let done = false, idle = false;
             m.on('render', () => { if (!done && !worker) sample(); });
             const tick = () => { if (done) return; if (worker) sample(); requestAnimationFrame(tick); };
-            m.setStyle(style(ids ? 'b' : 'a', '#f0f', '#00f', !seed), {diff: true});
+            m.setStyle(style(ids ? 'b' : 'a', '#f0f', '#00f', false), {diff: true});
             requestAnimationFrame(tick);
             m.once('idle', () => idle = true);
             const t0 = performance.now();
@@ -573,9 +578,10 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
             m.remove(); el.remove();
             const last = frames[frames.length - 1] ?? [0, 0];
             return {idle, last, flashes: frames.filter(f => f[0] > last[0] + 0.15).length, frames: frames.map(f => f.join('/')).join(' ')};
-        }, [mode, ids, seed]);
-        check(`[${mode}] setStyle with ${what} on the same vector source: no frame shows the new background alone between the old picture and the new (#4101)`,
-            r.idle && r.last[1] > 0.3 && !r.flashes, JSON.stringify(r));
+        }, [mode, ids, seed, tag]);
+        page.off('request', count);
+        check(`[${mode}] setStyle with ${what} on the same vector source: no frame shows the new background alone between the old picture and the new, and the tile is requested once (#4101)`,
+            r.idle && r.last[1] > 0.3 && !r.flashes && asked === 1, JSON.stringify({...r, asked}));
     }
     // #3577: the style before that `transformStyle` gets has ordinary objects, as in MapLibre GL JS, although the map
     // keeps its sources in an object without a prototype.
