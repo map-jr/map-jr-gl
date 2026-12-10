@@ -2867,6 +2867,24 @@ addLayer: the layer "<id>" names the source "<source>", which the style does not
 addSource: the style has a source with the id "<id>" already. Remove that source first, or use another id.
 ```
 
+## E4071
+
+`Warning` `Module for Nuxt`
+
+The registry of `<MapJrImage>` in this server process is full (1000 new images), or the options of an image are larger than 100 000 characters of JSON or have more than 4 pixel ratios. The image is not registered: the route answers 404 for it, and the browser draws the map instead. Props that depend on the request make a new image for each request.
+
+`Production build`
+
+```text
+[map-jr-gl] E4071 https://map-jr.org/e/4071
+```
+
+`Development build`
+
+```text
+<MapJrImage>: the server does not register this image, because the registry has 1000 new images in this process, or the options have more than 100 000 characters of JSON or more than 4 pixelRatios. The browser draws the map instead. Do not make the props depend on the request.
+```
+
 ## E2272
 
 `Warning` `Compat entry` `Development build only`

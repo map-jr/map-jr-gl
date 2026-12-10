@@ -11,7 +11,7 @@ export interface ImageEntry {
 }
 
 /** The JSON of a value with the keys of each object sorted and the fields that are `null` or `undefined` left out. */
-const stable = (v: unknown): string => Array.isArray(v) ? `[${v.map(stable).join(',')}]`
+export const stable = (v: unknown): string => Array.isArray(v) ? `[${v.map(stable).join(',')}]`
     : v && typeof v === 'object' ? `{${Object.keys(v).sort().filter(k => (v as any)[k] != null).map(k => JSON.stringify(k) + ':' + stable((v as any)[k])).join(',')}}`
     : JSON.stringify(v) ?? 'null';
 

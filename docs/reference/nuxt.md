@@ -308,9 +308,16 @@ How the image is made:
   keeps the bytes in the same storage. A later request reads them from there. The response has
   `cache-control: public, max-age=86400`.
 - The route renders only a hash that a page has written into the storage. It answers 404 for any other hash, and for a
-  pixel ratio or a format that the page did not ask for. A visitor cannot make the server render other maps.
+  pixel ratio or a format that the page did not ask for. With fixed props, a visitor cannot make the server render other
+  maps. When the props depend on the request (a query parameter, for example), each request can register a new image.
+- A server process registers at most 1000 new images, and it does not register options with more than 100 000
+  characters of JSON or more than 4 pixel ratios. It prints [E4071](messages.md#e4071) once and registers no more, the
+  route answers 404 for such an image, and the browser draws the map instead.
+- Under a hash that has the entry of other options, a server render replaces that entry and removes its images. The hash
+  has 64 bits and is not cryptographic.
 - One image renders at a time in a server process, to bound the memory (see
-  [Memory](../guide/server-rendering.md#memory)). The first request of an image takes from a fraction of a second to a
+  [Memory](../guide/server-rendering.md#memory)). The server render that finds the attribution of an image waits in the
+  same queue. The first request of an image takes from a fraction of a second to a
   few seconds, so prerender the pages or keep the storage.
 - `nuxt generate` writes each image of a prerendered page as a file of `.output/public/_map-jr/`.
 
