@@ -45,7 +45,9 @@ export default async function drawing({page, mode}) {
     // #3945: the compat entry draws no grid on the tiles that have not arrived (the tiles of `v` never answer), unless
     // `setLoadingGrid(true)` or the option `loadingGrid` turns it on. The map is never idle, so `toBlob` would wait: the map
     // is read from screenshots of the page, once its corner has the color of the background (#f0e8d8).
-    await page.route(/\/t3945c\//, () => {});
+    // The held requests are answered (an empty tile) before the route goes, so that none reaches the server: it would answer 404.
+    const held = [];
+    await page.route(/\/t3945c\//, route => { held.push(route); });
     const grid = {};
     try {
         const make = loadingGrid => page.evaluate(async ([renderer, loadingGrid]) => {
@@ -73,6 +75,7 @@ export default async function drawing({page, mode}) {
         grid.option = await until(n => n > 100) > 100;
     } catch (e) { grid.error = String(e); }
     await page.evaluate(() => { window.grid3945?.remove(); window.grid3945El?.remove(); window.grid3945 = window.grid3945El = undefined; });
+    await Promise.all(held.map(route => route.fulfill({status: 200, body: ''}).catch(() => {})));
     await page.unroute(/\/t3945c\//);
     check(`[${mode}] the compat entry draws no grid where tiles have not arrived, unless setLoadingGrid(true) or the option loadingGrid turns it on (#3945)`,
         JSON.stringify(grid) === JSON.stringify({default: 0, set: true, option: true}), JSON.stringify(grid));
