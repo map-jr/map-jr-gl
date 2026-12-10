@@ -2272,8 +2272,14 @@ export class GLRenderer {
             const m = this.heatLate ??= new Map();
             m.set(-1 - i, []).set(last, [...m.get(last) ?? [], H]);
         });
+        // The halo of the globe (its atmosphere) is drawn over the layers below the first symbol layer and under the
+        // labels and the icons, so that it does not fade the labels near the edge of the globe (#4097). MapLibre GL JS
+        // draws it after all layers. (The code of the halo is in the part of the globe, #2596.)
+        let halo = !!(s.globe && s.sky);
+        const drawHalo = () => { if (halo) this.globeCode!.drawHalo.call(this, s); halo = false; };
         if (s.terrain) {
             s.terrain.code.drawTerrain.call(this, s); s.terrain.code.terrainDepth.call(this, s); this.drawLayers(s, tr, s.items, target, 'buildings');
+            drawHalo();
             this.drawLabels(s, s.labels, 0, above);
         } else {
             // The starts of the parts: each visible layer of another type after the first symbol layer with labels.
@@ -2287,18 +2293,18 @@ export class GLRenderer {
             }
             for (let k = 0; k + 1 < cuts.length; k++) {
                 this.drawLayers(s, tr, s.items, target, 'all', undefined, cuts[k], cuts[k + 1]);
+                if (first >= 0) drawHalo();
                 this.drawLabels(s, part ? s.labels.filter(l => (part.get(l.layer) ?? cuts.length - 2) === k) : s.labels, cuts[k], cuts[k + 1]);
             }
         }
 
         // The layers above the labels, each in its place: icons of symbol layers and, without terrain, other layers.
         for (let i = above; i < s.layers.length; i++) {
-            if (s.layers[i].type === 'symbol') this.drawIcons(s, tr, i, i + 1);
+            if (s.layers[i].type === 'symbol') { if (shown(s.layers[i])) drawHalo(); this.drawIcons(s, tr, i, i + 1); }
             else if (!s.terrain) this.drawLayers(s, tr, s.items, target, 'all', undefined, i, i + 1);
         }
 
-        // (The halo of the globe is in the part of the globe, #2596.)
-        if (s.globe && s.sky) this.globeCode!.drawHalo.call(this, s);
+        drawHalo();
         this.debug?.code.end.call(this, s);
         gl.bindVertexArray(null);
         const fading = this.fading; this.fading = false;

@@ -36,3 +36,15 @@ test('the atmosphere has no light on the side of the globe away from the sun, as
     assert.ok(sun > 0.3, `the light on the side of the sun is ${sun}`);
     assert.ok(night < 0.01, `the light on the side away from the sun is ${night}`);
 });
+
+test('the atmosphere is drawn over the layers below the first symbol layer and under the layers from it on, as in the map (#4097)', async () => {
+    const square = {type: 'Polygon', coordinates: [[[-20, -20], [20, -20], [20, 20], [-20, 20], [-20, -20]]]};
+    const style = {version: 8, projection: {type: 'globe'}, sky: {'atmosphere-blend': 1}, sources: {s: {type: 'geojson', data: square}},
+        layers: [{id: 'background', type: 'background', paint: {'background-color': 'white'}},
+            {id: 'labels', type: 'symbol', source: 's', layout: {'text-field': 'A'}},
+            {id: 'above', type: 'fill', source: 's', paint: {'fill-color': 'red'}}]};
+    const svg = (await renderToSVG({style, fetch, width: 512, height: 512, center: [0, 0], zoom: 1} as any)).svg as string;
+    const air = svg.search(/fill="url\(#[^"]*atmosphere/), below = svg.indexOf('data-layer="background"'), above = svg.indexOf('data-layer="above"');
+    assert.ok(air > 0 && below >= 0 && above > 0, JSON.stringify({air, below, above}));
+    assert.ok(below < air && air < above, `the atmosphere is at ${air}, the layer below at ${below} and the layer above at ${above}`);
+});
