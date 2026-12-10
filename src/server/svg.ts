@@ -4,7 +4,7 @@ import {type Batch, type Geom, type TileImage, type TileIR, LINE_CAPS, batchedLa
 import type {Light, Sprite} from '../style/style.ts';
 import type {Sky} from '../style/resolve.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
-import {lineMiddle, BASELINE, EM, UPRIGHT, type ShapedLine, type Glyph} from '../labels/text.ts';
+import {lineMiddle, BASELINE, EM, LOCAL_DROP, UPRIGHT, type ShapedLine, type Glyph} from '../labels/text.ts';
 import {escapeXML, parseSVG, svgSize} from '../style/markers.ts';
 import {cleanSVG} from './clean-svg.ts';
 import {joinLines} from './join-lines.ts';
@@ -891,7 +891,12 @@ export function svgParts(s: SVGScene): SVGParts {
                     // keeps a space at its start or end, which takes its place in the column as in the map (#3474).
                     // (`text-anchor` is "start", because the "middle" of the group would center the run on its start.)
                     let run = '', from = 0, cur = '';
-                    const gs = rich(line), base = (j: number, sc: number) => top + (col.at[j] + (10 + EM * BASELINE) * sc - (27.5 - EM) * (sc - 1)) * k;
+                    const gs = rich(line), base = (j: number, sc: number) => {
+                        // A glyph of a style without glyphs sits lower by LOCAL_DROP (scaled with the section) and scales about a
+                        // box top that is 17 + BASELINE * EM units above its baseline, as in `layout` of text.ts (#3960).
+                        const g = line.glyphs?.[j], loc = g?.local ? LOCAL_DROP : 0;
+                        return top + (col.at[j] + (10 + EM * BASELINE + loc) * sc - ((g?.file || g?.local ? 17 + BASELINE * EM : 27.5) - EM) * (sc - 1)) * k;
+                    };
                     const flush = () => {
                         if (run) body.push(`<text x="${X(cx)}" y="${Y(top + col.at[from] * k)}" writing-mode="vertical-rl" text-anchor="start" xml:space="preserve"${framed(rot)} ${common}>${span(cur, run)}</text>`);
                         run = '';
@@ -928,7 +933,8 @@ export function svgParts(s: SVGScene): SVGParts {
                     flush();
                 });
                 else shaped.lines.forEach((line, i) => {
-                    const y = l.y + (lineMiddle(shaped, i) + EM * BASELINE * (line.scale ?? 1)) * k;
+                    // (A glyph of a style without glyphs sits lower by LOCAL_DROP, as the map draws it.)
+                    const y = l.y + (lineMiddle(shaped, i) + (EM * BASELINE + (line.glyphs?.[0]?.local ? LOCAL_DROP : 0)) * (line.scale ?? 1)) * k;
                     const x = l.x + (l.justify ?? src.justify) * (line.width - shaped.width) / 2 * k;
                     // Images inside the text sit on the line where a glyph would, one unit after its place, at their own size, as in the
                     // browser (see `iconQuads`).

@@ -403,11 +403,20 @@ void main() {
     // or 2 or more pixels in, has the value 0 or 255, so the search goes no farther. A pixel that is less than half
     // covered looks for the nearest ink, ring by ring, and stops at a ring that cannot be nearer; the others look for
     // the nearest pixel that is not covered.
+    // The coverage is raised to the power u_cover. For a style without glyphs, MapLibre GL JS draws the glyphs from local
+    // fonts too (TinySDF at 48 px), and puts the edge where the coverage to the power 1 / 2.2 is a half: 0.28 pixels out at
+    // 48 px. At 24 px, the power 0.75 moves the edge by about as much, and the glyphs have the weight of MapLibre's (#3960).
+    // A glyph that stands in for a glyph file keeps the power 1, as the edge of a glyph file is where the coverage is a half.
     glyphSdf: [`uniform vec2 u_size; layout(location=0) in vec4 a_v; layout(location=1) in vec4 a_box; out vec2 v_src; flat out vec4 v_box;
 void main() { v_src = a_v.zw; v_box = a_box; gl_Position = vec4(a_v.xy / u_size * 2.0 - 1.0, 0.0, 1.0); }`, `
-uniform sampler2D u_cov; in vec2 v_src; flat in vec4 v_box; out vec4 o;
+uniform sampler2D u_cov; uniform float u_cover; in vec2 v_src; flat in vec4 v_box; out vec4 o;
 ivec2 lo, hi;
-float cov(ivec2 q) { return any(lessThan(q, lo)) || any(greaterThan(q, hi)) ? -1.0 : texelFetch(u_cov, q, 0).a; }
+// (pow of 0 is not 0 on every GPU, and SwiftShader gives each empty pixel a little ink: an empty pixel stays 0.)
+float cov(ivec2 q) {
+  if (any(lessThan(q, lo)) || any(greaterThan(q, hi))) return -1.0;
+  float a = texelFetch(u_cov, q, 0).a;
+  return a > 0.0 ? pow(a, u_cover) : 0.0;
+}
 void main() {
   ivec2 p = ivec2(floor(v_src));
   lo = ivec2(v_box.xy); hi = ivec2(v_box.zw) - 1;
@@ -2428,6 +2437,7 @@ export class GLRenderer {
             this.current = null;
             gl.uniform2f(u.u.u_size, a.width, a.height);
             gl.uniform1i(u.u.u_cov, 0);
+            gl.uniform1f(u.u.u_cover, a.glyphsURL ? 1 : 0.75);
             gl.bindVertexArray(this.sdfVao!);
             gl.bindBuffer(gl.ARRAY_BUFFER, this.sdfBuf!);
             gl.bufferData(gl.ARRAY_BUFFER, v, gl.DYNAMIC_DRAW);
@@ -2696,7 +2706,7 @@ export class GLRenderer {
                     // Rich text: this glyph has its own color or size. The label's values come back after it.
                     const keep = [c0, c1, c2, gamma, haloGamma, hedge], gs = g.scale ?? 1;
                     if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
-                    if (gs !== 1) { gamma /= gs; haloGamma /= gs; if (hedge < 2) hedge = 0.75 - hw / (s * gs) / SDF_RADIUS; }
+                    if (gs !== 1 && hedge < 2) hedge = 0.75 - hw / (s * gs) / SDF_RADIUS;
                     const gcos = Math.cos(ga) * along, gsin = Math.sin(ga) * along;
                     G[OX] = l.x + curve[i * 3]; G[OY] = l.y + curve[i * 3 + 1]; G[COS] = gcos; G[SIN] = gsin; G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w * k; G[Y1] = y0 + g.h * k;
                     G[PX] = l.ground?.[i * 3 + 1] ?? -gsin; G[PY] = l.ground?.[i * 3 + 2] ?? gcos; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
@@ -2716,10 +2726,10 @@ export class GLRenderer {
                     for (let j = 0; j < glyphs.length; j++) {
                         const g = glyphs[j];
                         if (!g.w) continue;
-                        const k = g.scale ?? 1, t = at[j] - shaped.height / 2, x0 = (up[j] ? -mid - g.advance / 2 + (g.left - B) * k : t + (g.left - B) * k) * s, y0 = ((up[j] ? t + (10 + EM * BASELINE) * k - ((g.file ? 17 + BASELINE * EM : 27.5) - EM) * (k - 1) : mid + EM * BASELINE * k - EM * (k - 1) / 2) - (g.top + B) * k) * s;
+                        const k = g.scale ?? 1, t = at[j] - shaped.height / 2, x0 = (up[j] ? -mid - g.advance / 2 + (g.left - B) * k : t + (g.left - B) * k) * s, y0 = ((up[j] ? t + (10 + EM * BASELINE) * k - ((g.file || g.local ? 17 + BASELINE * EM : 27.5) - EM) * (k - 1) : mid + EM * BASELINE * k - EM * (k - 1) / 2) - (g.top + B) * k) * s;
                         const keep = [c0, c1, c2, gamma, haloGamma, hedge];
                         if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
-                        if (k !== 1) { gamma /= k; haloGamma /= k; if (hedge < 2) hedge = 0.75 - hw / (s * k) / SDF_RADIUS; }
+                        if (k !== 1 && hedge < 2) hedge = 0.75 - hw / (s * k) / SDF_RADIUS;
                         G[OX] = l.x; G[OY] = l.y; G[COS] = up[j] ? cos : nx; G[SIN] = up[j] ? sin : ny; G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w * k * s; G[Y1] = y0 + g.h * k * s;
                         G[PX] = up[j] ? nx : -cos; G[PY] = up[j] ? ny : -sin; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
                         glyph(g);
@@ -2740,9 +2750,11 @@ export class GLRenderer {
                     if (g.w) {
                         if (g.scale || g.color || g.dy) {
                             // Rich text: this glyph has its own size or color. The label's values come back after it.
+                            // (The edge keeps the width of the label's, as in MapLibre GL JS, whose edge comes from the size of the
+                            // label and not from the font-scale of the section; #3960.)
                             const k = g.scale ?? 1, x0 = (pen + (g.left - B) * k) * s, y0 = (baseline + (g.dy ?? 0) - (g.top + B) * k) * s, keep = [c0, c1, c2, gamma, haloGamma, hedge];
                             if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
-                            gamma /= k; haloGamma /= k; if (hedge < 2) hedge = 0.75 - hw / (s * k) / SDF_RADIUS;
+                            if (hedge < 2) hedge = 0.75 - hw / (s * k) / SDF_RADIUS;
                             G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w * k * s; G[Y1] = y0 + g.h * k * s; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
                             glyph(g);
                             [c0, c1, c2, gamma, haloGamma, hedge] = keep;

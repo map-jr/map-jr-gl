@@ -34,7 +34,19 @@ export interface Glyph {
     align?: number; dy?: number;
     /** The glyph comes from a glyph file of the style, not from a local font. */
     file?: boolean;
+    /**
+     * The style has no glyphs, so MapLibre GL JS draws this glyph from a local font too, and `top` places it as MapLibre
+     * places such a glyph (see `LOCAL_DROP`).
+     */
+    local?: boolean;
 }
+/**
+ * How much lower (in units of a 24 px em) MapLibre GL JS draws a glyph from a local font than a glyph of a glyph file
+ * with the same ascent. It puts the baseline of a local glyph 27.5 units below the top of the glyph box (`topAdjustment`)
+ * and draws its bitmap half a unit lower than its metrics say (the padding of the atlas), where the baseline of a glyph
+ * file is 26.12 units below that top (#3960). A glyph that stands in for a glyph file does not move.
+ */
+export const LOCAL_DROP = 27.5 - 0.5 - (17 + BASELINE * EM);
 /** Images that can appear inside text: their size in pixels, or undefined while one is not available yet. */
 export type ImageSizes = (name: string) => {width: number; height: number; pixelRatio: number} | undefined;
 // Inside the shaper each image in the text is one private-use character, so line breaking treats it as a single unit.
@@ -331,8 +343,9 @@ abstract class BaseShaper implements Shaper {
                         // MapLibre GL JS scales a glyph about the top of its glyph box, which is 27.5 units above the baseline of a
                         // local glyph and 26.12 above that of a glyph file, and places that box as if it were 24 units tall: a
                         // section of font-scale s sits lower by (top - 24) * (s - 1) units. It also puts the baseline of a line of
-                        // scale l 0.4 * 24 * l units below its top, where this library puts it BASELINE * 24 * l (#3042).
-                        if (!g.image) g.dy = (g.dy ?? 0) + ((g.file ? 17 + BASELINE * EM : 27.5) - EM) * ((g.scale ?? 1) - 1) + (0.4 - BASELINE) * EM * (l.scale - 1);
+                        // scale l 0.4 * 24 * l units below its top, where this library puts it BASELINE * 24 * l (#3042). A glyph
+                        // of a style without glyphs has the difference in its `top` (LOCAL_DROP), which scales with it (#3960).
+                        if (!g.image) g.dy = (g.dy ?? 0) + ((g.file || g.local ? 17 + BASELINE * EM : 27.5) - EM) * ((g.scale ?? 1) - 1) + (0.4 - BASELINE) * EM * (l.scale - 1);
                     }
                     tallest = Math.max(tallest, h - EM * l.scale + LINE_HEIGHT * l.scale);
                 }
@@ -485,6 +498,8 @@ export class EstimateShaper extends BaseShaper {
     exact(_ch: string, _font: string): number | undefined { return undefined; }
     /** How far (at EM) the map draws a CJK character of a glyph file below the place of a CJK font of the browser (#3674, #3762). */
     drop(_ch: string, _font: string) { return 0; }
+    /** The style has no glyphs, so the map draws every glyph from a local font, lower by `LOCAL_DROP` (#3960). */
+    local = false;
     protected line(text: string, font: string, spacing: number, rtl?: boolean): ShapedLine {
         // The map draws a line that the browser must shape with the canvas, not with the glyph files (see `GlyphAtlas`).
         // Such a line asks for no glyph file, unless it is one character, which the map takes from its file (`fromFile`; #3695).
@@ -517,7 +532,7 @@ export class EstimateShaper extends BaseShaper {
             const a = scale * (image?.advance ?? (known ? file! : IDEOGRAPH.test(ch) ? EM : /^[\u0300-\u036f\u064b-\u065f\u0670\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(ch) ? 0 : c >= 0 && c < 95 ? (table.charCodeAt(c) - 60) * EM / 24 * k : EM * (arabicAdvance(source, i) ?? (/[\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2-\u06d5]/.test(ch) ? 0.3 : 0.54))));
             const wide = a && !image && !known ? a + scale * bold : a;
             // A column of vertical text reads the scale of each glyph (`vertical`).
-            glyphs.push(image ?? {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: a, scale, color: own?.color, font: own?.font, file: known});
+            glyphs.push(image ?? {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: a, scale, color: own?.color, font: own?.font, file: known, local: this.local || undefined});
             largest = Math.max(largest, scale); scale = 1; own = undefined;
             w += wide; chars.push(ch); advances.push(wide);
         }
@@ -796,7 +811,7 @@ export class GlyphAtlas extends BaseShaper {
         const left = Math.ceil(m.actualBoundingBoxLeft), top = Math.ceil(m.actualBoundingBoxAscent);
         const gw = Math.max(0, left + Math.ceil(m.actualBoundingBoxRight)), gh = Math.max(0, top + Math.ceil(m.actualBoundingBoxDescent));
         const w = gw + 2 * B, h = gh + 2 * B;
-        g = {x: 0, y: 0, w, h, left: -left, top, advance: m.width};
+        g = {x: 0, y: 0, w, h, left: -left, top: this.glyphsURL ? top : top - LOCAL_DROP, advance: m.width, local: !this.glyphsURL || undefined};
         if (gw && gh && w < this.width) {
             // (The place in the atlas comes first: when the atlas is full, it is emptied, and the canvas with it.)
             if (!this.pack(g, null, w, h)) return this.full();
