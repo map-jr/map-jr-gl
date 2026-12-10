@@ -3028,12 +3028,12 @@ export class Map {
         // MapLibre GL JS reads them: after the pointer events of the same input (the next task), a touch pointer that is
         // more than they count ends with `pointercancel`. When each touch that they list has a pointer of that id (WebKit uses
         // the touch identifier as pointer id), the pointers that they do not list end; otherwise the oldest ones do.
-        let down: number[] = [], recount: ReturnType<typeof setTimeout> | undefined;
-        const count = (e: TouchEvent) => { down = [...e.targetTouches].map(t => t.identifier); recount ??= setTimeout(drop); };
+        let onCanvas: number[] = [], recount: ReturnType<typeof setTimeout> | undefined;
+        const count = (e: TouchEvent) => { onCanvas = [...e.targetTouches].map(t => t.identifier); recount ??= setTimeout(drop); };
         const drop = () => {
             recount = undefined;
-            const ids = [...fingers], listed = down.length > 0 && down.every(id => fingers.has(id));
-            for (const id of listed ? ids.filter(id => !down.includes(id)) : ids.slice(0, Math.max(0, ids.length - down.length))) {
+            const ids = [...fingers], listed = onCanvas.length > 0 && onCanvas.every(id => fingers.has(id));
+            for (const id of listed ? ids.filter(id => !onCanvas.includes(id)) : ids.slice(0, Math.max(0, ids.length - onCanvas.length))) {
                 const p = pointers.get(id), c = this.container, r = c.getBoundingClientRect(), sx = r.width / c.offsetWidth || 1, sy = r.height / c.offsetHeight || 1;
                 if (p) up(new PointerEvent('pointercancel', {pointerId: id, pointerType: 'touch', clientX: (p.x + c.clientLeft) * sx + r.left, clientY: (p.y + c.clientTop) * sy + r.top}));
             }
