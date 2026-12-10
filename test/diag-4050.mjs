@@ -5,19 +5,19 @@ const launch = () => require('playwright').firefox.launch({headless: false, fire
 const origin = `http://localhost:${process.env.PORT || 8080}`;
 const browser = await launch();
 const out = s => { const all = String(s); for (let i = 0; i < all.length; i += 520) console.log('PASS  diag4050 ' + all.slice(i, i + 520)); };
-for (const round of [1, 2, 3]) {
+for (const round of [1, 3]) {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     await page.goto(`${origin}/style.json`);
     try {
         const r = await page.evaluate(async round => {
             const res = {round};
             { const gl = document.createElement('canvas').getContext('webgl2'), e = gl.getExtension('WEBGL_debug_renderer_info'); res.gl = e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) + ' / ' + gl.getParameter(e.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.RENDERER); }
-            const glt = {}, P = WebGL2RenderingContext.prototype;
+            const glt = {}, P = WebGL2RenderingContext.prototype, finish = P.finish;
             for (const k of Object.getOwnPropertyNames(P)) {
                 const d = Object.getOwnPropertyDescriptor(P, k);
                 if (typeof d.value !== 'function' || k === 'constructor') continue;
                 const f = d.value;
-                P[k] = function (...a) { const t = performance.now(); try { return f.apply(this, a); } finally { const x = glt[k] ??= [0, 0]; x[0]++; x[1] += performance.now() - t; } };
+                P[k] = function (...a) { if (k === 'texSubImage2D' || k === 'getProgramParameter' || k === 'drawArrays' || k === 'drawElements') { const w = performance.now(); finish.call(this); const x = glt['wait:' + k] ??= [0, 0]; x[0]++; x[1] += performance.now() - w; } const t = performance.now(); try { return f.apply(this, a); } finally { const x = glt[k] ??= [0, 0]; x[0]++; x[1] += performance.now() - t; } };
             }
             let frames = 0, longest = 0, lastF = performance.now(); (function f() { const n = performance.now(); longest = Math.max(longest, n - lastF); lastF = n; frames++; requestAnimationFrame(f); })();
             // The map of the check, with the time inside measureText and fillText.
@@ -42,7 +42,7 @@ for (const round of [1, 2, 3]) {
             const host = lib.createMap(el, {style, renderer: 'main', initialView: {center: [0, 0], zoom: 12}, attribution: false});
             const idle = () => new Promise(r => { if (host.state.get().idle) r(true); const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(true); } }); });
             await Promise.race([idle(), new Promise(r => setTimeout(r, 50000))]);
-            res.map = `idle ${host.state.get().idle} at ${Math.round(performance.now() - t0)} ms; measureText ${nm} ${Math.round(tm)} ms; fillText ${nf} ${Math.round(tf)} ms; frames ${frames}, longest frame gap ${Math.round(longest)} ms; gl ${Object.entries(glt).sort((a, b) => b[1][1] - a[1][1]).slice(0, 8).map(([k, v]) => `${k} ${v[0]} ${Math.round(v[1])}`).join(', ')}`;
+            res.map = `idle ${host.state.get().idle} at ${Math.round(performance.now() - t0)} ms; measureText ${nm} ${Math.round(tm)} ms; fillText ${nf} ${Math.round(tf)} ms; frames ${frames}, longest frame gap ${Math.round(longest)} ms; gl ${Object.entries(glt).sort((a, b) => b[1][1] - a[1][1]).slice(0, 10).map(([k, v]) => `${k} ${v[0]} ${Math.round(v[1])}`).join(', ')}`;
             host.destroy(); el.remove();
             return res;
         }, round);
