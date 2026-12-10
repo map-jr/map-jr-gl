@@ -38,8 +38,14 @@ export async function readBody(res: Response, max: number, what: string, url: st
     return out;
 }
 
-/** The body of `res` as JSON, read as `readBody` reads it. */
-export const readJSON = async (res: Response, max: number, what: string, url: string): Promise<any> => JSON.parse(new TextDecoder().decode(await readBody(res, max, what, url)));
+/** The error for a body of `what` at `url` that is not JSON. It has no byte of the body, which `JSON.parse` would quote (#4073). */
+export const notJSON = (what: string, url: string, cause: unknown): Error => new Error(`[map-jr-gl] E4073 the ${what} ${url} is not JSON. Check that the URL gives the ${what} and not a page of HTML or an error.`, {cause});
+
+/** The body of `res` as JSON, read as `readBody` reads it. A body that is not JSON rejects with `notJSON`. */
+export const readJSON = async (res: Response, max: number, what: string, url: string): Promise<any> => {
+    const body = await readBody(res, max, what, url);
+    try { return JSON.parse(new TextDecoder().decode(body)); } catch (e) { throw notJSON(what, url, e); }
+};
 
 /**
  * Throws when an image of `width` x `height` has more than `max` pixels, or a side longer than `side` (the
