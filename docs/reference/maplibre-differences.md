@@ -362,7 +362,7 @@ Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past it
 ### `setGlobalStateProperty`
 
 - **MapLibre GL JS:** Before the style has loaded, `setGlobalStateProperty` throws an error. A new style from `setStyle` resets the values that were set.
-- **This library:** The option `globalState` of `new Map()` and of `setStyle` sets values, and `setStyle` sets the value of `new Map()` again when it gets none. `setGlobalStateProperty` works before the style has loaded, and the value applies when the style loads. The values stay across `setStyle` and take precedence over the `state` defaults of the new style. To return a name to the style's default, set it to `null`.
+- **This library:** The option `globalState` of `new Map()` and of `setStyle` sets values, and `setStyle` sets the value of `new Map()` again when it gets none, as MapLibre GL JS does. MapLibre GL JS also resets a value that `setGlobalStateProperty` set; here that value stays. `setGlobalStateProperty` works before the style has loaded, and the value applies when the style loads. The values stay across `setStyle` and take precedence over the `state` defaults of the new style. To return a name to the style's default, set it to `null`.
 
 ### `setFeatureState`, `getFeatureState` without an `id`
 
