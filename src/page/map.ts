@@ -2951,6 +2951,9 @@ export class Map {
             }
             pinch = null;
             const now = performance.now(), pinchEnds = gesture?.mode === 'pinch' && pointers.size === 1 && !this.dragged;
+            // (With `cooperativeGestures`, the finger that stays down moves nothing, so a two-finger pan that has moved the map ends at
+            // the first lift, with the inertia of its samples, as in MapLibre GL JS, whose touch pan needs two fingers there; #4001.)
+            const gatedPanEnds = this.gated && gesture && gesture.mode !== 'undecided' && pointers.size === 1 && this.dragged;
             // (A pinch or tilt with a drag ends its zoom, rotate and pitch there, and the drag goes on with the other finger. As
             // in MapLibre GL JS, they end in the next frame, after `dragend` when both fingers lift in this one.)
             if (gesture && gesture.mode !== 'undecided' && pointers.size === 1 && this.dragged) axesFrame = requestAnimationFrame(() => { axesFrame = 0; if (pointers.size === 1 && this.dragging && !this.removed) this.endAxes(); });
@@ -2968,7 +2971,7 @@ export class Map {
             // As in MapLibre GL JS, a pinch whose center has not moved ends when its first finger lifts, with its zoom
             // inertia and `moveend`, and the finger that stays down can then start a drag of its own (#2651).
             if (pinchEnds) { moved = 0; afterPinch = true; }
-            else if (pointers.size) return;
+            else if (pointers.size && !gatedPanEnds) return;
             cancelAnimationFrame(axesFrame); axesFrame = 0;
             const wasDragging = this.dragging, wasPinch = pinched, zs = wasPinch && !this.easedDuringDrag && this.touchZoomRotate.isEnabled() ? pinchSamples : [];
             pinchSamples = [];

@@ -112,6 +112,41 @@ export default async function cooperativeGestures({page, mode}) {
         }
     }
     if (mode === 'main' && browserName !== 'chromium') skip('[main] cooperativeGestures: a two-finger drag over a control and out of the container (#1286)', noCDP);
+    // #4001: with cooperativeGestures, a two-finger flick glides when the fingers lift apart (the first lift ends the pan and
+    // takes the inertia, as in MapLibre GL JS), and as far as a one-finger flick of the same speed without it, and not farther.
+    // The flick moves 20 px every 40 ms for 12 steps (500 px/s, paced to absolute times so that a slow CDP call does not slow it).
+    const flickName = '[main] maplibre-compat: cooperativeGestures: a two-finger flick whose fingers lift 100 ms apart glides, about as far as a one-finger flick of the same speed and not farther (#4001)';
+    if (mode === 'main' && browserName !== 'chromium') skip(flickName, noCDP);
+    if (mode === 'main' && browserName === 'chromium') {
+        const cdp = await page.context().newCDPSession(page);
+        const touch = (type, touchPoints = []) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints});
+        const glide = async (fingers, gap, gated) => {
+            await page.evaluate(async gated => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:100px;top:100px;width:600px;height:400px;z-index:1000'}));
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [0, 0], zoom: 3, cooperativeGestures: gated});
+                await new Promise(r => m.once('load', r));
+                await new Promise(r => setTimeout(r, 600));
+                window.flick = {m, el};
+            }, gated);
+            const start = await page.evaluate(() => window.flick.m.getCenter().lng);
+            const at = i => fingers === 1 ? [{id: 0, x: 250 + i * 20, y: 300}] : [{id: 0, x: 250 + i * 20, y: 280}, {id: 1, x: 250 + i * 20, y: 320}];
+            await touch('touchStart', at(0));
+            const t0 = Date.now();
+            for (let i = 1; i <= 12; i++) { const wait = t0 + i * 40 - Date.now(); if (wait > 0) await page.waitForTimeout(wait); await touch('touchMove', at(i)); }
+            if (fingers === 2) { await touch('touchEnd', [at(12)[1]]); await page.waitForTimeout(gap); }
+            await touch('touchEnd');
+            await page.waitForTimeout(2000);
+            // (The drag is 240 px at zoom 3, where 360 degrees are 4096 px: what the center moved beyond it is the glide.)
+            const px = Math.abs(await page.evaluate(() => window.flick.m.getCenter().lng) - start) * 4096 / 360 - 240;
+            await page.evaluate(() => { window.flick.m.remove(); window.flick.el.remove(); window.flick = undefined; });
+            return px;
+        };
+        const mean = async (...args) => { const runs = []; for (let i = 0; i < 3; i++) runs.push(await glide(...args)); return runs.reduce((a, b) => a + b) / runs.length; };
+        const one = await mean(1, 0, false), two = await mean(2, 100, true);
+        await cdp.detach();
+        check(flickName, two > 1.5 && two < one * 1.3 + 1, `one finger ${one.toFixed(1)} px, two fingers 100 ms apart ${two.toFixed(1)} px`);
+    }
     // #3849: with cooperativeGestures, a finger that lands on a control counts toward the two fingers: two fingers, one on
     // the zoom-in button, move the map, and their touchmove is defaultPrevented. One finger that starts on the button
     // does not move the map, and a tap on the button still zooms in. A finger whose control is removed under it is forgotten.
