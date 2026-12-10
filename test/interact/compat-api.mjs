@@ -543,18 +543,24 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
     // before it until its tiles are built. The map showed the new background (magenta) alone for a few frames: the
     // tiles on screen had nothing for the new layers, and a change of the seed started the source over. Each frame
     // after `setStyle` has the old picture or the new one, in which the water (blue) covers about half of the view. The
-    // one tile of the source (`maxzoom` 0) is requested once: the new seed builds it again from the bytes that it has.
-    for (const [what, ids, seed] of [['other layer ids', true, false], ['another geometrySeed', false, true], ['both', true, true]]) {
-        const tag = `s4101=${mode}-${ids}-${seed}`;
+    // new water is blue only where the tile was built with the seed of the new style (green otherwise), so a seed that
+    // stays from the style before fails. The one tile of the source (`maxzoom` 0) is requested once: the new seed builds
+    // it again from the bytes that it has. (A style with new layer ids has 50 more layers of lines on the water, so that
+    // its build takes several frames: with two layers it took less than one frame in the worker, and the check passed
+    // without the hold.)
+    for (const [what, ids, from, to] of [['other layer ids', true, false, false], ['geometrySeed turned off', false, true, false],
+        ['geometrySeed turned on', false, false, true], ['other layer ids and geometrySeed turned off', true, true, false]]) {
+        const tag = `s4101=${mode}-${ids}-${from}-${to}`;
         let asked = 0;
         const count = q => { if (q.url().includes(tag)) asked++; };
         page.on('request', count);
-        const r = await page.evaluate(async ([mode, ids, seed, tag]) => {
+        const r = await page.evaluate(async ([mode, ids, from, to, tag]) => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:1000'}));
-            const style = (k, bg, water, seeded) => ({version: 8, sources: {v: {type: 'vector', tiles: [location.origin + '/tiles/{z}/{x}/{y}.pbf?' + tag], maxzoom: 0, ...seeded ? {geometrySeed: true} : {}}},
-                layers: [{id: k + 'bg', type: 'background', paint: {'background-color': bg}}, {id: k + 'water', type: 'fill', source: 'v', 'source-layer': 'water', paint: {'fill-color': water}}]});
-            const m = new mod.Map({container: el, style: style('a', '#fff', '#f00', seed), center: [0, 20], zoom: 1, renderer: mode, attributionControl: false});
+            const style = (k, bg, water, seeded, more) => ({version: 8, sources: {v: {type: 'vector', tiles: [location.origin + '/tiles/{z}/{x}/{y}.pbf?' + tag], maxzoom: 0, ...seeded ? {geometrySeed: true} : {}}},
+                layers: [{id: k + 'bg', type: 'background', paint: {'background-color': bg}}, ...Array.from({length: more}, (_, i) => ({id: k + 'line' + i, type: 'line', source: 'v', 'source-layer': 'water', paint: {'line-color': '#00f', 'line-width': 0}})),
+                    {id: k + 'water', type: 'fill', source: 'v', 'source-layer': 'water', paint: {'fill-color': ['case', ['has', '$seed'], seeded ? water : '#0f0', seeded ? '#0f0' : water]}}]});
+            const m = new mod.Map({container: el, style: style('a', '#fff', '#f00', from, 0), center: [0, 20], zoom: 1, renderer: mode, attributionControl: false});
             await new Promise(res => { m.once('idle', res); setTimeout(res, 20000); });
             const c = Object.assign(document.createElement('canvas'), {width: 100, height: 75}), cx = c.getContext('2d', {willReadFrequently: true}), frames = [];
             // The shares of the new background and of the new water in the picture. (The page reads the canvas of a worker
@@ -569,7 +575,7 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
             let done = false, idle = false;
             m.on('render', () => { if (!done && !worker) sample(); });
             const tick = () => { if (done) return; if (worker) sample(); requestAnimationFrame(tick); };
-            m.setStyle(style(ids ? 'b' : 'a', '#f0f', '#00f', false), {diff: true});
+            m.setStyle(style(ids ? 'b' : 'a', '#f0f', '#00f', to, ids ? 50 : 0), {diff: true});
             requestAnimationFrame(tick);
             m.once('idle', () => idle = true);
             const t0 = performance.now();
@@ -578,10 +584,10 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
             m.remove(); el.remove();
             const last = frames[frames.length - 1] ?? [0, 0];
             return {idle, last, flashes: frames.filter(f => f[0] > last[0] + 0.15).length, frames: frames.map(f => f.join('/')).join(' ')};
-        }, [mode, ids, seed, tag]);
+        }, [mode, ids, from, to, tag]);
         page.off('request', count);
-        check(`[${mode}] setStyle with ${what} on the same vector source: no frame shows the new background alone between the old picture and the new, and the tile is requested once (#4101)`,
-            r.idle && r.last[1] > 0.3 && !r.flashes && asked === 1, JSON.stringify({...r, asked}));
+        check(`[${mode}] setStyle with ${what} on the same vector source: no frame shows the new background alone between the old picture and the new, the new water has the new seed, and the tile is requested once (#4101)`,
+            r.idle && r.last[1] > 0.3 && asked === 1 && !r.flashes, JSON.stringify({...r, asked}));
     }
     // #3577: the style before that `transformStyle` gets has ordinary objects, as in MapLibre GL JS, although the map
     // keeps its sources in an object without a prototype.

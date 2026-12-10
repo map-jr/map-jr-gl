@@ -876,10 +876,13 @@ export class Engine {
     /**
      * A new style whose layers of a source are mostly new keeps the picture before it on screen (#4101): the tiles on
      * screen are built again in place, and until then they have nothing for the new layers, so the map showed the
-     * background alone. The frames draw nothing (as `hold` of 3D terrain) until no tile of these sources waits for its
-     * build, the camera moves, or `STYLE_HOLD` ms have passed. `camera`: the camera of the first frame of the hold.
+     * background alone. The frames draw nothing (as `hold` of 3D terrain) until no tile of these sources in the view
+     * waits for its build, the camera moves, or `STYLE_HOLD` ms have passed. `camera`: the camera of the picture on screen.
+     * (A tile that the view still loads from the network does not hold the picture: it would hold it for as long as a
+     * slow server takes. Nor does a camera that moved in the same task as the change of style, as `jumpTo` after `setStyle`:
+     * the picture on screen is of the place before.)
      */
-    private styleHold?: {sources: Set<string>; at: number; camera?: string};
+    private styleHold?: {sources: Set<string>; at: number; camera: string};
     /**
      * A switch from Mercator to the globe that waits for the cut tiles: until then the map is drawn in Mercator. (A
      * tile without the cut has long triangles, which cut through the sphere near its edge, so that the background
@@ -1064,7 +1067,7 @@ export class Engine {
                 const mine = this.layers.filter(l => l.source === name && l.visible);
                 return mine.filter(l => olds.get(l.id)?.source !== name).length * 2 > mine.length && [...this.tiles].some(([key, t]) => key.slice(0, key.lastIndexOf('|')) === name && t.state === 'ok' && (t.stale || !!t.part) && t.used >= this.frameNo - 1);
             }));
-            if (held.size) this.styleHold = {sources: held, at: performance.now()};
+            if (held.size) this.styleHold = {sources: held, at: performance.now(), camera: this.lastCamera};
             for (const name in data) if (this.style.sources[name]) this.newData(name);
         }
         this.invalidate();
@@ -2175,7 +2178,7 @@ export class Engine {
         this.flushUploads(this.wentIdle && (cameraAnimating || began - this.cameraMovedAt < 200));
 
         const items = new Map<string, RenderItem<GLTile>[]>(), all: RenderItem<GLTile>[] = [];
-        let complete = true; const loading = new Set<string>();
+        let complete = true; const loading = new Set<string>(), unbuilt = new Set<string>();
         // (3D terrain: the center has an elevation tile and takes its height in the next frame; see `centreGiven` below.)
         let centreWaits = false;
         const wanted = new Set<string>();
@@ -2414,6 +2417,7 @@ export class Engine {
                 // Only a tile of geometry is built again; see `refresh`.)
                 if (!t || t.state === 'loading' && !background(t) || t.retryAt && t.tries! < TILE_RETRIES || t.rebuilding || (t.stale || t.stateStale) && t.state === 'ok' && t.band !== undefined) complete = false;
                 if (!t || t.state === 'loading' && !background(t) || t.stale || t.stateStale || t.rebuilding) loading.add(source);
+                if (t?.state === 'ok' && (t.stale || t.stateStale || t.rebuilding)) unbuilt.add(source);
                 // The server does not have this tile: the nearest tile above it that the server has is drawn in its place (as in
                 // MapLibre GL JS, at most 10 levels above). One level is requested at a time. A vector tile is then cut from
                 // that tile (see `standIn`).
@@ -2663,7 +2667,7 @@ export class Engine {
         if (!unplaced) this.unplacedSince = 0; else if (!this.unplacedSince) this.unplacedSince = now;
         // A new style keeps the picture before it until its tiles on screen are built (`styleHold`, #4101).
         const sh = this.styleHold;
-        if (sh && (cameraAnimating || (sh.camera ??= camera) !== camera || began - sh.at > STYLE_HOLD || ![...sh.sources].some(s => loading.has(s)))) this.styleHold = undefined;
+        if (sh && (cameraAnimating || sh.camera !== camera || began - sh.at > STYLE_HOLD || ![...sh.sources].some(s => unbuilt.has(s)))) this.styleHold = undefined;
         const hold = unplaced && !cameraAnimating && now - this.unplacedSince < 3000 || !!this.styleHold;
         // For a moment after the camera stops, a frame is drawn as for a map that moves. One more frame comes after it:
         // the frame for the map at rest (sharp images). The map is not idle before that frame.

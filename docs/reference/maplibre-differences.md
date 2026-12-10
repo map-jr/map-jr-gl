@@ -167,7 +167,13 @@ A heatmap is drawn over an opaque fill or background layer above it, as in MapLi
 
 - **MapLibre GL JS:** Applied step by step.
 - **This library:** A paint value that is the same for all of a layer is applied immediately. Other changes build the tiles of that source again. The old tiles stay on the screen until the new tiles are ready.
-- **A new style with other layer ids on the same source** (both entries: `update()` with another `style`, a change of `colorScheme` between two styles, or `setStyle`): MapLibre GL JS draws the new style at once, and the tiles on the screen have nothing for its new layers, so the map shows the background of the new style alone for a few frames (2 or 3 frames in Chromium on a source of one tile). When more than half of the visible layers of a source are new, this library keeps the last picture until the tiles of that source on the screen are built again, the camera moves, or 2 s have passed. The map fires no `render` event and no `idle` event while it keeps the picture. A new `geometrySeed` on the same tiles also builds them again in place and does not load them again.
+
+### A new style with other layer ids
+
+This applies to both entries: `update()` with another `style`, a change of `colorScheme` between two styles, and `setStyle`.
+
+- **MapLibre GL JS:** The map draws the new style at once. The tiles on the screen have nothing for its new layers, so the map shows the background of the new style alone until the tiles are built again (1 or 2 frames in Chromium for a source of one tile).
+- **This library:** When more than half of the visible layers of a source are new, the map keeps the last picture until the tiles of that source in the view are built again, the camera moves, or 2 s have passed. The map fires no `render` event and no `idle` event while it keeps the picture. A tile that the map still loads from the server does not hold the picture. A new `geometrySeed` on the same source builds its tiles again in place, without a new request for them.
 
 ### 3D terrain
 
