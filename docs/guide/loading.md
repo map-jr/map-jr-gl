@@ -391,7 +391,8 @@ export default defineConfig({
 ```
 
 When an alias maps `maplibre-gl` to the compat entry and a wrapper or a plugin imports `maplibre-gl`, exclude both
-names. This applies to Vite 8 as well:
+names with Vite 5. Nuxt 4.7.1 with Vite 8.4.2 loaded the map without either entry, with the alias and a wrapper
+package as well. Keep both entries when the same config must also run on Vite 5:
 
 ```js
 // vite.config.js
