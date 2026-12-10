@@ -4,7 +4,7 @@ import {type Batch, type Geom, type TileImage, type TileIR, LINE_CAPS, batchedLa
 import type {Light, Sprite} from '../style/style.ts';
 import type {Sky} from '../style/resolve.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
-import {lineMiddle, BASELINE, EM, UPRIGHT, type ShapedLine, type Glyph} from '../labels/text.ts';
+import {lineMiddle, BASELINE, EM, LOCAL_DROP, UPRIGHT, type ShapedLine, type Glyph} from '../labels/text.ts';
 import {escapeXML, parseSVG, svgSize} from '../style/markers.ts';
 import {cleanSVG} from './clean-svg.ts';
 import {joinLines} from './join-lines.ts';
@@ -928,7 +928,8 @@ export function svgParts(s: SVGScene): SVGParts {
                     flush();
                 });
                 else shaped.lines.forEach((line, i) => {
-                    const y = l.y + (lineMiddle(shaped, i) + EM * BASELINE * (line.scale ?? 1)) * k;
+                    // (A glyph of a style without glyphs sits lower by LOCAL_DROP, as the map draws it.)
+                    const y = l.y + (lineMiddle(shaped, i) + (EM * BASELINE + (line.glyphs?.[0]?.local ? LOCAL_DROP : 0)) * (line.scale ?? 1)) * k;
                     const x = l.x + (l.justify ?? src.justify) * (line.width - shaped.width) / 2 * k;
                     // Images inside the text sit on the line where a glyph would, one unit after its place, at their own size, as in the
                     // browser (see `iconQuads`).

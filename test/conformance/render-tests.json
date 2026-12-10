@@ -1457,7 +1457,7 @@
 "text-color/property-function": "match",
 "text-color/translucent": "match",
 "text-color/transparent": "near",
-"text-field/formatted": "near",
+"text-field/formatted": "match",
 "text-field/formatted-arabic": "near",
 "text-field/formatted-grapheme-sections": "near",
 "text-field/formatted-images": "near",
