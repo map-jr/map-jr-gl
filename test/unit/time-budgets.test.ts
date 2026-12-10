@@ -29,9 +29,9 @@ test('budget: earcut stops on a ring of 40,000 points that crosses itself, and t
     let tris = 0;
     const tv = time(() => { tris = earcut(valid).length / 3; });
     assert.equal(tris, n - 2);
-    // (Without the limit, the ring that crosses itself took 25 s, about 17 times the valid ring; with it, about 4 times.)
+    // (Without the limit, the ring that crosses itself took about 12 times as long as the valid ring; with it, about 4 times.)
     const tc = time(() => earcut(crossing));
-    assert.ok(tc < 10 * tv + 500, `crossing ${tc.toFixed(0)} ms, valid ${tv.toFixed(0)} ms`);
+    assert.ok(tc < 6 * tv + 200, `crossing ${tc.toFixed(0)} ms, valid ${tv.toFixed(0)} ms`);
 });
 
 test('budget: the globe cut of a long thin polygon makes at most CUT_VERTICES vertices and some more', () => {
