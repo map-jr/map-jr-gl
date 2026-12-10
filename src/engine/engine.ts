@@ -1838,7 +1838,7 @@ export class Engine {
         if (t.band === undefined || t.state !== 'ok' || t.rebuilding) return;
         // A zoom that comes back to the level that the tile was built for before takes that build again (#4025).
         const k = t.kept, band = this.buildZoom(source, id);
-        if (k && t.gl && k.band === band && !t.stale && !t.stateStale && k.rules === this.sourceSigs.get(source)?.[1] && k.seen === t.stateSeen) {
+        if (k && t.gl && k.band === band && !t.stale && !t.stateStale && k.rules === this.sourceSigs.get(source)?.[1] && k.seen !== undefined && k.seen === t.stateSeen) {
             t.kept = {band: t.band, gl: t.gl, rules: t.rules, seen: t.stateSeen};
             t.gl = k.gl; t.band = band; t.rev = ++this.tilesVersion;
             return this.invalidate();
