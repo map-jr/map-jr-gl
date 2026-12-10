@@ -119,6 +119,8 @@ export class TileBuilder {
             // (The error of a page without the means to decode stays as it is.)
             const px = await decodePixels(bytes, this.decodeImage).catch((e: Error) => {
                 if (e.message?.startsWith('Elevation tiles need')) throw e;
+                // (A limit of the server render, E4079, names itself and stays as it is.)
+                if (e.message?.startsWith('[map-jr-gl]')) throw Object.assign(e, {final: true});
                 throw Object.assign(requestError('tile', req.url, __DEV__ ? 'the response is not an image that the browser can decode. Check that the tile URLs of the source give PNG or WebP images.' : 'undecodable image', e), {final: true});
             }), {width: w, height: h} = px, all = new Float32Array(w * h), G = heightGridSize(w, h);
             let lo = Infinity, hi = -Infinity;

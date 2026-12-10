@@ -2941,6 +2941,30 @@ on("<type>"): the listener after the layer id is not a function.
 on("<type>"): the second argument is neither a layer id, an array of layer ids nor a listener.
 ```
 
+## E4079
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E4079 https://map-jr.org/e/4079 url=… what=…
+```
+
+`Development build`
+
+```text
+PMTiles <url>: the <what> is larger than 64 MB, the most that the reader takes of one part of an archive. Check the archive, for example with "pmtiles verify".
+```
+
+## E14079
+
+`Error` `Server renderer`
+
+```text
+server render: the decoded images of the render would hold more than <PIXEL_BUDGET> pixels (256 MB of RGBA), so the image of <n> pixels is not decoded. Use tiles of 512 pixels or fewer, or a smaller view.
+```
+
 ## E3280
 
 `Warning` `Main API`

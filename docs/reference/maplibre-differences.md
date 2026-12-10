@@ -70,6 +70,10 @@ Unlike maplibre-contour, it leaves out a tile whose lines would cross the cells 
 
 A source URL that starts with `pmtiles://` reads a PMTiles archive. You do not need a plugin. The zoom range and the bounds in the header of the archive limit the tile requests; `minzoom`, `maxzoom` and `bounds` in the style take precedence over them.
 
+The reader asks for at most 64 MB in one range request, and it decompresses a directory, the metadata or a tile to at most
+64 MB. A larger part fails alone with the error E4079, which names the archive and the part; the other tiles of the
+archive still load. MapLibre GL JS with the `pmtiles` plugin has no such limit.
+
 ### Changes for the server in the style
 
 `metadata["map-jr:ssr"]` on a layer changes that layer only on the server. At the root of the style, it sets defaults of the server render for all layers. See [Defaults of the style](server.md#defaults-of-the-style).
