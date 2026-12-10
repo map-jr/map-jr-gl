@@ -970,7 +970,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                 }
                 return {id, one};
             }));
-            const icons: Sprite['icons'] = {};
+            // (No prototype: a name such as `constructor` is a missing image, as in the map, #4073.)
+            const icons: Sprite['icons'] = Object.create(null);
             loaded.forEach(({id, one}, sheet) => { for (const name in one.icons) icons[id === 'default' ? name : `${id}:${name}`] = {...one.icons[name], sheet}; });
             sprite = {...loaded[0].one, icons, sheets: loaded.map(({one}) => one)};
         })());
