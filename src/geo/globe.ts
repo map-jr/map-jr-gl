@@ -458,9 +458,9 @@ void main() {
 // Space around the globe (#4108): the `space-color` of `sky`, the Milky Way of `milky-way-intensity` and the stars of
 // `star-intensity`, drawn before the sky where the ray of a pixel misses the sphere. The stars are fixed to the globe: a
 // cell of a grid of 160 by 160 on each face of a cube around it (with equal angles, so that the cells near the corners
-// are not smaller) holds a star with a probability of 0.4, at a place, a brightness and a tint from a hash of the cell.
-// A star is a spot of 1 to 3 pixels (w, in device pixels), so it keeps its size at every zoom; most are faint, and a
-// lower intensity shows fewer of them. The hash is lowbias32 of hash-prospector (public domain).
+// are not smaller) holds a star with a probability of 0.6, at a place, a brightness and a tint from a hash of the cell.
+// These are the faint stars between the real ones of STARS, none brighter than the faintest of those: a spot of 1 to 2
+// pixels (w, in device pixels) that keeps its size at every zoom, and a lower intensity shows fewer of them. The hash is lowbias32 of hash-prospector (public domain).
 // The Milky Way lies where it is in the real sky, turned so that right ascension 0 is over longitude 0 (G is the
 // galactic center, Y the direction of galactic longitude 90 and N the galactic north pole, J2000). Its light is a model
 // of what a dark sky shows, with the places of its parts from their galactic coordinates: a disk that is brightest and
@@ -499,7 +499,7 @@ void main() {
     float n = fbm(r * 12.0), big = fbm(r * 4.0 + 3.0), ridge = pow(1.0 - abs(2.0 * fbm(r * 27.0 + 7.0) - 1.0), 3.0);
     // (along: the light along the plane; disk: the textured band; wings: the smooth glow that fades away from it.)
     float along = 0.3 + 0.7 * exp(-al / 1.2) + 0.35 * blob(l, b, vec4(1.31, 0.0, 0.25, 0.1)) + 0.35 * blob(l, b, vec4(-1.27, -0.01, 0.22, 0.1)) + 0.25 * blob(l, b, vec4(-0.5, 0.0, 0.3, 0.1));
-    float disk = 0.55 * exp(-b * b / (h * h)) * along, wings = (0.3 * exp(-abs(b) / (3.0 * h)) + 0.08 * exp(-abs(b) / (4.0 * h))) * along;
+    float disk = 0.55 * exp(-b * b / (h * h)) * along, wings = (0.25 * exp(-abs(b) / 0.22) + 0.05 * exp(-abs(b) / 0.45)) * (0.5 + 0.5 * exp(-al / 1.5));
     float bulge = 0.3 * blob(l, b, vec4(0.0, -0.03, 0.2, 0.12)) + 0.35 * blob(l, b, vec4(0.03, -0.06, 0.07, 0.05))
       + 0.3 * blob(l, b, vec4(0.21, -0.02, 0.035, 0.03)) + 0.3 * blob(l, b, vec4(0.47, -0.035, 0.06, 0.045));
     // (The Magellanic Clouds are clumps of light with a bar, the Large one with the Tarantula nebula; Andromeda is a
@@ -509,12 +509,15 @@ void main() {
     float far = (lmc + smc) * (0.3 + 1.4 * clump) * (0.7 + 0.6 * noise(r * 200.0)) + m31;
     float red = 0.6 * blob(l, b, vec4(-1.405, -0.553, 0.006, 0.006)) + 0.3 * blob(l, b, vec4(0.1, -0.02, 0.02, 0.015)) + 0.35 * blob(l, b, vec4(-1.27, -0.01, 0.03, 0.02)) + 0.25 * blob(l, b, vec4(1.49, -0.01, 0.04, 0.03));
     // (The Great Rift: one lane north of the plane that splits the band from Cygnus to Sagittarius and fades into Centaurus.)
-    float rift = smoothstep(-0.75, -0.3, l) * smoothstep(1.45, 1.05, l), lb = b - 0.025 - 0.02 * sin(3.0 * l), lw = 0.018 + 0.022 * rift + 0.015 * n;
-    float dust = (exp(-lb * lb / (lw * lw)) * (0.3 + 1.1 * rift) + 0.35 * exp(-b * b / 0.0003)) * (0.1 + 1.3 * ridge) * (0.5 + big)
+    float rift = smoothstep(-0.75, -0.3, l) * smoothstep(1.45, 1.05, l), lb = b - 0.025 - 0.02 * sin(3.0 * l), lw = 0.022 + 0.03 * rift + 0.015 * n;
+    float dust = (exp(-lb * lb / (lw * lw)) * (0.5 + 1.5 * rift) + 0.45 * exp(-b * b / 0.0004)) * (0.1 + 1.3 * ridge) * (0.5 + big)
       + ridge * (0.9 * blob(l, b, vec4(-0.03, 0.12, 0.06, 0.07)) + 0.6 * blob(l, b, vec4(-0.1, 0.28, 0.04, 0.05))) + 1.5 * blob(l, b, vec4(-1.03, -0.017, 0.055, 0.04)) * (0.3 + 1.2 * n)
-      + 1.6 * ridge * smoothstep(0.5, 0.75, fbm(r * 6.0 + 11.0)) * exp(-abs(b) / 0.2);
+      + 1.4 * ridge * ridge * smoothstep(0.5, 0.75, fbm(r * 6.0 + 11.0)) * exp(-abs(b) / 0.25)
+      // (The clouds of Taurus, Orion, Chamaeleon, Lupus and the Cepheus flare, away from the plane.)
+      + ridge * ridge * (1.5 * blob(l, b, vec4(2.97, -0.26, 0.2, 0.12)) + 1.2 * blob(l, b, vec4(-2.62, -0.33, 0.12, 0.1)) + blob(l, b, vec4(-1.1, -0.28, 0.08, 0.06))
+        + blob(l, b, vec4(-0.35, 0.21, 0.1, 0.08)) + 1.2 * blob(l, b, vec4(1.92, 0.26, 0.2, 0.1)));
     float light = (disk + bulge) * (0.3 + 0.9 * n) * (0.4 + 1.2 * big) * (0.7 + 0.35 * noise(r * 120.0) + 0.25 * noise(r * 330.0)) + wings * (0.75 + 0.5 * big) + far;
-    dim = 0.2 + 0.8 * exp(-1.6 * dust);
+    dim = 0.15 + 0.85 * exp(-1.8 * dust);
     band = min(light * dim, 1.0);
     vec3 col = mix(vec3(0.92, 0.9, 0.88), vec3(1.0, 0.82, 0.62), min(2.0 * bulge + 0.4 * exp(-al / 0.8), 1.0)) * mix(vec3(1.0, 0.68, 0.48), vec3(1.0), dim);
     vec3 e = 1.0 - exp(-u_stars.y * 1.3 * (col * light * (0.15 + 0.85 * dim) + vec3(1.0, 0.4, 0.55) * red * n));
@@ -529,8 +532,8 @@ void main() {
     uint h = mix32(cell.x + 160u * cell.y + 25600u * uint(a * 2 + int(r[a] > 0.0)));
     vec4 v = vec4((uvec4(h) >> uvec4(0, 8, 16, 24)) & 255u) / 255.0;
     // (The size of a cell in radians, over the size of a device pixel in radians, gives the distance in device pixels.)
-    float l = pow(float(mix32(h) >> 8) / 16777216.0, 6.0), d = length(fract(g) - 0.25 - 0.5 * v.yz) * 0.0098175 * length(q) * u_halo.y / length(u_rays[0]), w = u_halo.y * (0.5 + l);
-    float t = v.x < (0.4 + 0.45 * band) * dim ? min(l * dim * u_stars.x * exp(-d * d / (w * w)) * 0.8, 1.0) : 0.0;
+    float l = pow(float(mix32(h) >> 8) / 16777216.0, 3.0), d = length(fract(g) - 0.25 - 0.5 * v.yz) * 0.0098175 * length(q) * u_halo.y / length(u_rays[0]), w = u_halo.y * (0.55 + 0.4 * l);
+    float t = v.x < (0.6 + 0.35 * band) * dim ? min((0.16 + 0.6 * l) * dim * u_stars.x * exp(-d * d / (w * w)), 1.0) : 0.0;
     o = vec4(t * mix(vec3(0.8, 0.87, 1.0), vec3(1.0, 0.9, 0.8), v.w), t) + (1.0 - t) * o;
   }
   o *= u_halo.x;

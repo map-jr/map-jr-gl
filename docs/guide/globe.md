@@ -363,7 +363,7 @@ Three properties of the `sky` of the style fill the space around the globe. Both
 |---|---|---|---|
 | `space-color` | color | `'rgba(0, 0, 0, 0)'` | The color of the space around the sphere. The default leaves the space transparent, so the CSS `background` of the container shows. |
 | `star-intensity` | number, 0 to 1 | `0` | The brightness of the stars. At `0` the map draws no stars. A lower value shows fewer stars, because the faint ones fade out first. |
-| `milky-way-intensity` | number, 0 to 1 | `0` | The brightness of the Milky Way. At `0` the map draws none. Above `0` the map also draws more stars near the band when `star-intensity` is above `0`. |
+| `milky-way-intensity` | number, 0 to 1 | half of `star-intensity` | The brightness of the Milky Way. At `0` the map draws none, so a style with stars and no Milky Way sets `0`. Above `0` the map also draws more stars near the band when `star-intensity` is above `0`. |
 
 **Map Jr**
 
@@ -434,8 +434,8 @@ map.on('style.load', () => {
   - the red glow of the nebulae of Sagittarius, Carina and Cygnus;
   - the Magellanic Clouds and the Andromeda galaxy.
 - The stars and the Milky Way are fixed to the globe: they turn when the globe turns, and they keep their place and
-  their size when the map zooms. A star is 1 to 3 CSS pixels wide at any pixel ratio. Nothing twinkles or moves, so a
-  map at rest draws no frames for them.
+  their size when the map zooms. A faint star is 1 to 2 CSS pixels wide at any pixel ratio, and the brightest are up
+  to about 12. Nothing twinkles or moves, so a map at rest draws no frames for them.
 - While the map changes from the globe to Mercator, space, the stars and the Milky Way fade out with the globe. On the
   flat map they are not drawn.
 - The three properties have no effect in the projections `equal-earth` and `equirectangular`, in which the `sky` has
