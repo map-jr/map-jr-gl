@@ -92,6 +92,26 @@ export default async function styleAndErrors({page, mode, errors}) {
         check(`[${mode}] visibility: an expression of the global state hides a hillshade and a line layer, loads no DEM tiles, and setGlobalStateProperty shows them (#998)`,
             vis.hidden === 0 && vis.foundHidden === 0 && vis.shown && vis.found > 0, JSON.stringify(vis));
     }
+    // #3995: getGlobalState() returns the default of the style in the same task as setGlobalStateProperty(name, null), as MapLibre GL JS does.
+    {
+        const gs = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:1000'}));
+            const map = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1,
+                style: {version: 8, state: {a: {default: 2}}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': ['case', ['==', ['global-state', 'a'], 2], '#f00', '#00f']}}]}});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 10000); });
+            map.setGlobalStateProperty('a', 5);
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 5000); });
+            map.setGlobalStateProperty('a', null);
+            const out = {now: map.getGlobalState().a};
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 5000); });
+            out.later = map.getGlobalState().a;
+            map.remove(); el.remove();
+            return out;
+        }, mode).catch(e => ({error: String(e)}));
+        check(`[${mode}] compat: getGlobalState() returns the default of the style straight after setGlobalStateProperty(name, null) (#3995)`,
+            gs.now === 2 && gs.later === 2, JSON.stringify(gs));
+    }
     // Two maps on one page with the same source name: each has its own feature state and its own global state.
     {
         const clip = id => page.evaluate(id => { const r = document.getElementById(id).getBoundingClientRect(); return {x: r.left + r.width / 2 - 2, y: r.top + r.height / 2 - 2, width: 4, height: 4}; }, id);
