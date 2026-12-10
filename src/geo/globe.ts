@@ -11,6 +11,7 @@
 import {EXTENT, TILE_SIZE, Transform, clamp, keepSize as sizeZoom, latFromMerc, lngFromMerc, mercX, mercY, type TileID} from './geo.ts';
 import {compileProp} from '../style/expr.ts';
 import {lightOnMap, skyValues, type Scene} from '../engine/gl.ts';
+import {part} from '../engine/parts.ts';
 
 type V3 = [number, number, number];
 const PI = Math.PI, RAD = PI / 180, EARTH = 6371008.8;
@@ -485,6 +486,8 @@ float noise(vec3 p) {
 float fbm(vec3 p) { return 0.5 * noise(p) + 0.25 * noise(p * 2.03) + 0.125 * noise(p * 4.01) + 0.0625 * noise(p * 8.05); }
 // A Gaussian of the angle from the galactic longitude and latitude e.xy, with the sizes e.zw in radians.
 float blob(float l, float b, vec4 e) { vec2 d = vec2((mod(l - e.x + 3.1415927, 6.2831853) - 3.1415927) * cos(b), b - e.y) / e.zw; return exp(-dot(d, d)); }
+// The same, with its axes turned by the angle a.
+float tilted(float l, float b, vec4 e, float a) { vec2 d = vec2((mod(l - e.x + 3.1415927, 6.2831853) - 3.1415927) * cos(b), b - e.y) * mat2(cos(a), sin(a), -sin(a), cos(a)) / e.zw; return exp(-dot(d, d)); }
 void main() {
   vec3 q = u_rays * vec3(gl_FragCoord.x / u_halo.y, u_view.y - gl_FragCoord.y / u_halo.y, 1.0), r = normalize(q), m = abs(r);
   float c = dot(r, -u_cam), band = 0.0, dim = 1.0;
@@ -492,24 +495,29 @@ void main() {
   o = u_space;
   if (u_stars.y > 0.0) {
     // (b and l: the galactic latitude and longitude in radians; h: the half height of the disk.)
-    float b = asin(clamp(dot(r, N), -1.0, 1.0)), l = atan(dot(r, Y), dot(r, G)), al = abs(l), h = 0.07 + 0.11 * exp(-al / 0.6);
+    float b = asin(clamp(dot(r, N), -1.0, 1.0)), l = atan(dot(r, Y), dot(r, G)), al = abs(l), h = 0.09 + 0.09 * exp(-al / 0.7);
     float n = fbm(r * 12.0), big = fbm(r * 4.0 + 3.0), ridge = pow(1.0 - abs(2.0 * fbm(r * 27.0 + 7.0) - 1.0), 3.0);
-    float disk = (0.55 * exp(-b * b / (h * h)) + 0.45 * exp(-abs(b) / (1.5 * h))) * (0.3 + 0.7 * exp(-al / 1.2)
-      + 0.35 * blob(l, b, vec4(1.31, 0.0, 0.25, 0.1)) + 0.35 * blob(l, b, vec4(-1.27, -0.01, 0.22, 0.1)) + 0.25 * blob(l, b, vec4(-0.5, 0.0, 0.3, 0.1)));
-    float bulge = 0.9 * blob(l, b, vec4(0.0, -0.04, 0.3, 0.2)) + 0.7 * blob(l, b, vec4(0.03, -0.07, 0.09, 0.06))
-      + 0.5 * blob(l, b, vec4(0.21, -0.02, 0.035, 0.03)) + 0.45 * blob(l, b, vec4(0.47, -0.035, 0.06, 0.045));
-    float far = (0.5 * blob(l, b, vec4(-1.388, -0.574, 0.09, 0.075)) + 0.25 * blob(l, b, vec4(-1.39, -0.58, 0.05, 0.02)) + 0.35 * blob(l, b, vec4(-0.998, -0.773, 0.04, 0.025))) * (0.4 + 1.2 * n)
-      + 0.6 * blob(l, b, vec4(2.115, -0.3765, 0.03, 0.008));
-    float red = 0.3 * blob(l, b, vec4(0.1, -0.02, 0.02, 0.015)) + 0.35 * blob(l, b, vec4(-1.27, -0.01, 0.03, 0.02)) + 0.25 * blob(l, b, vec4(1.49, -0.01, 0.04, 0.03));
+    // (along: the light along the plane; disk: the textured band; wings: the smooth glow that fades away from it.)
+    float along = 0.3 + 0.7 * exp(-al / 1.2) + 0.35 * blob(l, b, vec4(1.31, 0.0, 0.25, 0.1)) + 0.35 * blob(l, b, vec4(-1.27, -0.01, 0.22, 0.1)) + 0.25 * blob(l, b, vec4(-0.5, 0.0, 0.3, 0.1));
+    float disk = 0.55 * exp(-b * b / (h * h)) * along, wings = (0.3 * exp(-abs(b) / (3.0 * h)) + 0.08 * exp(-abs(b) / (4.0 * h))) * along;
+    float bulge = 0.3 * blob(l, b, vec4(0.0, -0.03, 0.2, 0.12)) + 0.35 * blob(l, b, vec4(0.03, -0.06, 0.07, 0.05))
+      + 0.3 * blob(l, b, vec4(0.21, -0.02, 0.035, 0.03)) + 0.3 * blob(l, b, vec4(0.47, -0.035, 0.06, 0.045));
+    // (The Magellanic Clouds are clumps of light with a bar, the Large one with the Tarantula nebula; Andromeda is a
+    // tilted ellipse with a core.)
+    float clump = smoothstep(0.3, 0.7, fbm(r * 60.0 + 5.0)), lmc = 0.5 * blob(l, b, vec4(-1.388, -0.574, 0.045, 0.04)) + 0.5 * tilted(l, b, vec4(-1.39, -0.578, 0.035, 0.01), 0.4);
+    float smc = 0.35 * tilted(l, b, vec4(-0.998, -0.773, 0.022, 0.012), -0.5), m31 = 0.12 * tilted(l, b, vec4(2.115, -0.3765, 0.028, 0.008), 0.55) + 0.25 * blob(l, b, vec4(2.115, -0.3765, 0.004, 0.003));
+    float far = (lmc + smc) * (0.3 + 1.4 * clump) * (0.7 + 0.6 * noise(r * 200.0)) + m31;
+    float red = 0.6 * blob(l, b, vec4(-1.405, -0.553, 0.006, 0.006)) + 0.3 * blob(l, b, vec4(0.1, -0.02, 0.02, 0.015)) + 0.35 * blob(l, b, vec4(-1.27, -0.01, 0.03, 0.02)) + 0.25 * blob(l, b, vec4(1.49, -0.01, 0.04, 0.03));
     // (The Great Rift: one lane north of the plane that splits the band from Cygnus to Sagittarius and fades into Centaurus.)
     float rift = smoothstep(-0.75, -0.3, l) * smoothstep(1.45, 1.05, l), lb = b - 0.025 - 0.02 * sin(3.0 * l), lw = 0.018 + 0.022 * rift + 0.015 * n;
     float dust = (exp(-lb * lb / (lw * lw)) * (0.3 + 1.1 * rift) + 0.35 * exp(-b * b / 0.0003)) * (0.1 + 1.3 * ridge) * (0.5 + big)
-      + ridge * (0.9 * blob(l, b, vec4(-0.03, 0.12, 0.06, 0.07)) + 0.6 * blob(l, b, vec4(-0.1, 0.28, 0.04, 0.05))) + 1.5 * blob(l, b, vec4(-1.03, -0.017, 0.055, 0.04)) * (0.3 + 1.2 * n);
-    float light = (disk + bulge) * (0.3 + 0.9 * n) * (0.4 + 1.2 * big) * (0.7 + 0.35 * noise(r * 120.0) + 0.25 * noise(r * 330.0)) + far;
-    dim = exp(-1.8 * dust);
+      + ridge * (0.9 * blob(l, b, vec4(-0.03, 0.12, 0.06, 0.07)) + 0.6 * blob(l, b, vec4(-0.1, 0.28, 0.04, 0.05))) + 1.5 * blob(l, b, vec4(-1.03, -0.017, 0.055, 0.04)) * (0.3 + 1.2 * n)
+      + 1.6 * ridge * smoothstep(0.5, 0.75, fbm(r * 6.0 + 11.0)) * exp(-abs(b) / 0.2);
+    float light = (disk + bulge) * (0.3 + 0.9 * n) * (0.4 + 1.2 * big) * (0.7 + 0.35 * noise(r * 120.0) + 0.25 * noise(r * 330.0)) + wings * (0.75 + 0.5 * big) + far;
+    dim = 0.2 + 0.8 * exp(-1.6 * dust);
     band = min(light * dim, 1.0);
-    vec3 col = mix(vec3(0.8, 0.87, 1.0), vec3(1.0, 0.8, 0.58), min(bulge + 0.25 * exp(-al / 0.6), 1.0)) * mix(vec3(1.0, 0.72, 0.55), vec3(1.0), dim);
-    vec3 e = 1.0 - exp(-u_stars.y * 1.5 * (col * light * dim + vec3(1.0, 0.4, 0.55) * red * n));
+    vec3 col = mix(vec3(0.92, 0.9, 0.88), vec3(1.0, 0.82, 0.62), min(2.0 * bulge + 0.4 * exp(-al / 0.8), 1.0)) * mix(vec3(1.0, 0.68, 0.48), vec3(1.0), dim);
+    vec3 e = 1.0 - exp(-u_stars.y * 1.3 * (col * light * (0.15 + 0.85 * dim) + vec3(1.0, 0.4, 0.55) * red * n));
     float t = max(e.r, max(e.g, e.b));
     o = vec4(e, t) + (1.0 - t) * o;
     dim = mix(1.0, dim, 0.8);
@@ -522,11 +530,54 @@ void main() {
     vec4 v = vec4((uvec4(h) >> uvec4(0, 8, 16, 24)) & 255u) / 255.0;
     // (The size of a cell in radians, over the size of a device pixel in radians, gives the distance in device pixels.)
     float l = pow(float(mix32(h) >> 8) / 16777216.0, 6.0), d = length(fract(g) - 0.25 - 0.5 * v.yz) * 0.0098175 * length(q) * u_halo.y / length(u_rays[0]), w = u_halo.y * (0.5 + l);
-    float t = v.x < (0.4 + 0.45 * band) * dim ? min(l * dim * u_stars.x * exp(-d * d / (w * w)) * 4.0, 1.0) : 0.0;
+    float t = v.x < (0.4 + 0.45 * band) * dim ? min(l * dim * u_stars.x * exp(-d * d / (w * w)) * 0.8, 1.0) : 0.0;
     o = vec4(t * mix(vec3(0.8, 0.87, 1.0), vec3(1.0, 0.9, 0.8), v.w), t) + (1.0 - t) * o;
   }
   o *= u_halo.x;
 }`];
+
+// The real stars of the Yale Bright Star Catalog down to magnitude 5 (bright-stars.ts, the part `stars`), as points
+// over SPACE, on the same turned sky as the Milky Way. a_star has the right ascension and the declination in radians,
+// the magnitude and B-V. u_inv takes a direction to the screen (the inverse of u_rays). A star of magnitude 2.4 has the
+// full light at star-intensity 1, and each magnitude below that has 2.5 times less. A brighter star is also wider (with
+// the square root of its light), and a star above magnitude 2 has a faint glow. The color comes from B-V, from blue
+// (-0.4) through white to orange (1.6). u_halo is the change to the globe and the device pixels per pixel.
+export const STARS: [string, string] = [`
+layout(location=0) in vec4 a_star; uniform mat3 u_inv; uniform vec3 u_cam; uniform vec2 u_view; uniform vec2 u_halo; uniform float u_stars; out vec4 v_color; out vec2 v_w;
+void main() {
+  vec3 d = vec3(cos(a_star.y) * sin(a_star.x), sin(a_star.y), cos(a_star.y) * cos(a_star.x)), s = u_inv * d;
+  float c = dot(d, -u_cam), f = pow(10.0, -0.4 * (a_star.z - 2.0)), t = min(1.5 * u_stars * f, 1.0);
+  v_w = vec2(u_halo.y * min(0.7 + 1.1 * sqrt(f), 6.0), min(f, 1.0));
+  v_color = vec4(mix(mix(vec3(0.62, 0.72, 1.0), vec3(1.0, 0.98, 0.95), smoothstep(-0.4, 0.4, a_star.w)), vec3(1.0, 0.7, 0.42), smoothstep(0.5, 1.6, a_star.w)) * t, t) * u_halo.x;
+  gl_PointSize = ceil(v_w.x * 10.0);
+  // (A star behind the camera or behind the globe is put outside the view.)
+  gl_Position = s.z <= 0.0 || c > 0.0 && dot(u_cam, u_cam) - c * c < 1.0 || t < 0.004 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(2.0 * s.x / s.z / u_view.x - 1.0, 2.0 * (u_view.y - s.y / s.z) / u_view.y - 1.0, 0.0, 1.0);
+}`, `
+in vec4 v_color; in vec2 v_w; out vec4 o;
+void main() { float d = length(gl_PointCoord - 0.5) * ceil(v_w.x * 10.0) / v_w.x; o = v_color * min(exp(-d * d) + 0.15 * v_w.y * exp(-d), 1.0); }`];
+
+/** The inverse of the 3 by 3 matrix m (column-major), for u_inv of STARS. */
+function invert3(m: number[]): number[] {
+    const [a, b, c, d, e, f, g, h, i] = m, A = e * i - f * h, B = f * g - d * i, C = d * h - e * g, det = a * A + b * B + c * C;
+    return [A, c * h - b * i, b * f - c * e, B, a * i - c * g, c * d - a * f, C, b * g - a * h, a * e - b * d].map(v => v / det);
+}
+
+/** The vertex array of the stars of bright-stars.ts on the context gl: four floats for each star (see `STARS`). */
+function starArray(gl: WebGL2RenderingContext, data: string) {
+    const bytes = Uint8Array.from(atob(data), ch => ch.charCodeAt(0)), n = bytes.length / 6, a = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) {
+        const k = i * 6;
+        a.set([(bytes[k] << 8 | bytes[k + 1]) / 65536 * 2 * PI, ((bytes[k + 2] << 8 | bytes[k + 3]) / 65535 - 0.5) * PI, bytes[k + 4] / 20 - 2, bytes[k + 5] / 80 - 0.5], i * 4);
+    }
+    const vao = gl.createVertexArray()!, buffer = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+    return {vao, count: n};
+}
 
 /**
  * The space around the globe (`SPACE`) before the sky: only when the `sky` has a `space-color` that is not transparent,
@@ -544,6 +595,22 @@ export function drawSpace(this: any, s: Scene, v: ReturnType<typeof skyValues>) 
     gl.uniform2f(u.u_halo, g.t, this.canvas.height / tr.height);
     gl.bindVertexArray(this.quad);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (!(v.stars > 0)) return;
+    // The catalog of the real stars loads at the first frame with stars, and frames follow until it is drawn. (A map that
+    // was removed has lost its context, and its renderer keeps nothing.)
+    if (!this.brightStars) {
+        this.brightStars = 'loading';
+        part('stars').then(m => { if (!gl.isContextLost()) this.brightStars = starArray(gl, m.STARS); }, () => { this.brightStars = 'failed'; });
+    }
+    if (this.brightStars === 'loading') { this.fading = true; return; }
+    if (this.brightStars === 'failed') return;
+    const p = this.use('stars', tr);
+    gl.uniformMatrix3fv(p.u_inv, false, invert3(g.rays));
+    gl.uniform3fv(p.u_cam, g.cam);
+    gl.uniform1f(p.u_stars, v.stars);
+    gl.uniform2f(p.u_halo, g.t, this.canvas.height / tr.height);
+    gl.bindVertexArray(this.brightStars.vao);
+    gl.drawArrays(gl.POINTS, 0, this.brightStars.count);
 }
 
 /**

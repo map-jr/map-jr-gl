@@ -625,7 +625,7 @@ void main() {
  * and `space`, the atmosphere of the globe and the space around it, which the renderer adds from the part of the globe
  * (see `linkGlobe`), or one of the layer types that the part `layers` adds (see layers-more.ts).
  */
-type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'sphere' | 'terrain' | 'halo' | 'space' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
+type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'sphere' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
 /**
  * The second order of a frame on the globe (see `groundFrame` in placement.ts) at the point (u, v) of a symbol: for
  * x on the screen with k = 0, for y with k = 1. Without it (Mercator, a frame of four numbers, no frame) it is 0.
@@ -1011,6 +1011,7 @@ export class GLRenderer {
             this.globePrograms = {};
             SHADERS.halo = (this.globeCode = code).HALO;
             SHADERS.space = code.SPACE;
+            SHADERS.stars = code.STARS;
         }
         for (const n in this.programs) if (GLOBE_PROGRAMS.has(n) && !this.programs[n as ProgramName]!.shaders) this.globePrograms[n as ProgramName] ??= this.link(SHADERS[n as ProgramName]![0], SHADERS[n as ProgramName]![1], code.GLOBE_GLSL);
     }

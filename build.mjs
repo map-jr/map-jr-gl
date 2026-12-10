@@ -190,6 +190,20 @@ const noColorsOnPage = {
         return withMap(edited.overwrite(line.index, line.index + line[0].length, 'colors: () => Promise.reject()'), id);
     },
 };
+/**
+ * The standalone files have no real stars (#4108): their worker copy and their page code do not contain the part
+ * `stars`, the catalog of the stars around the globe, which would add about 10 KB (gzip) to each copy. A map there draws
+ * the generated stars only, as when the part fails to load.
+ */
+const noStars = {
+    name: 'no-stars',
+    enforce: 'pre',
+    transform(code, id) {
+        const line = /stars: \(\) => import\('(?:\.\.?\/)+(?:[\w-]+\/)*bright-stars\.ts'\)/.exec(code);
+        if (srcBase(id) !== 'parts.ts' || !line) return null;
+        return withMap(new MagicString(code).overwrite(line.index, line.index + line[0].length, 'stars: () => Promise.reject()'), id);
+    },
+};
 const splitParts = {
     name: 'worker-parts',
     enforce: 'pre',
@@ -276,7 +290,7 @@ const run = (options, define = {__WORKER_SRC__: '""'}, plugins = []) => build({
 // (Each file also sets its global on `globalThis`: Parcel wraps a file that it copies in a function, where `var MapJrWorker` is not global, #1868.)
 const workerLib = {entry: 'src/worker.ts', formats: ['iife'], name: 'MapJrWorker', fileName: () => 'map-jr-gl-worker.js'}, plain = {generatedCode: {symbols: false}};
 const global = name => ({...plain, footer: `globalThis.${name}=${name};`});
-await run({lib: workerLib, outDir: '.cache/worker-all-in-one', sourcemap: false, rollupOptions: {output: plain}}, undefined, [allInOne, globalNames]);
+await run({lib: workerLib, outDir: '.cache/worker-all-in-one', sourcemap: false, rollupOptions: {output: plain}}, undefined, [noStars, allInOne, globalNames]);
 const workerSrc = readFileSync('.cache/worker-all-in-one/map-jr-gl-worker.js', 'utf8');
 const workerExports = new Set();
 await run({lib: workerLib, rollupOptions: {output: global('MapJrWorker')}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes, {name: 'worker-exports', generateBundle(_, bundle) { for (const c of Object.values(bundle)) if (c.type === 'chunk') for (const n of c.exports) workerExports.add(n); }}]);
@@ -345,8 +359,8 @@ const workerConst = {
         return withMap(new MagicString(code).overwrite(at, at + line.length, `const __WORKER_SRC__: string = ${JSON.stringify(workerSrc)};`), id);
     },
 };
-await run(esm({'map-jr-gl-standalone': 'src/standalone.ts'}, {codeSplitting: false}), {__DEV__: 'true'}, [noColorsOnPage, workerConst]);
-await run(esm({'map-jr-gl-maplibre-compat-standalone': 'src/maplibre-compat.ts'}, {codeSplitting: false}), {}, [noColorsOnPage, workerConst]);
+await run(esm({'map-jr-gl-standalone': 'src/standalone.ts'}, {codeSplitting: false}), {__DEV__: 'true'}, [noColorsOnPage, noStars, workerConst]);
+await run(esm({'map-jr-gl-maplibre-compat-standalone': 'src/maplibre-compat.ts'}, {codeSplitting: false}), {}, [noColorsOnPage, noStars, workerConst]);
 // The worker's source is in each standalone file once: a second copy would add about 400 KB to the file (#2711).
 for (const f of ['map-jr-gl-standalone', 'map-jr-gl-maplibre-compat-standalone']) {
     const copies = readFileSync(`dist/${f}.js`, 'utf8').split(JSON.stringify(workerSrc).slice(1, 201)).length - 1;
@@ -354,7 +368,7 @@ for (const f of ['map-jr-gl-standalone', 'map-jr-gl-maplibre-compat-standalone']
 }
 // The server renderer (Node, Cloudflare Workers and other runtimes without a DOM). It draws without WebGL, so of the
 // part `dem` it takes the contour lines and not 3D terrain, which would bring the renderer of WebGL with it (#1849).
-// The parts `globe`, `subdivide`, `layers`, `query` and `debug` are for the WebGL engine and its tiles only, and the server renderer does not contain them (#2006, #2075, #2215, #2342, #3075). The part `roofs` is for the roofs of the WebGL engine: the server renderer draws the footprint of a building, so its part loads as nothing, and the code is not in the file (#3814).
+// The parts `globe`, `stars`, `subdivide`, `layers`, `query` and `debug` are for the WebGL engine and its tiles only, and the server renderer does not contain them (#2006, #2075, #2215, #2342, #3075). The part `roofs` is for the roofs of the WebGL engine: the server renderer draws the footprint of a building, so its part loads as nothing, and the code is not in the file (#3814).
 const contourOnly = {
     name: 'server-dem',
     enforce: 'pre',
@@ -363,7 +377,7 @@ const contourOnly = {
         const edited = new MagicString(code);
         // (The import of src/tiles/contour.ts is written from the folder of src/engine/parts.ts, which can be another folder, #104.)
         const contour = path.posix.relative(path.posix.dirname(partsFile), 'src/' + srcPath('contour.ts')).replace(/^(?!\.)/, './');
-        for (const [part, file, to] of [['dem', 'dem.ts', `import('${contour}')`], ['globe', 'globe.ts'], ['reproject', 'reproject.ts'], ['subdivide', 'subdivide.ts'], ['layers', 'layers-more.ts'], ['query', 'engine-query.ts'], ['debug', 'debug-draw.ts'], ['roofs', 'roof-shapes.ts', 'Promise.resolve()']]) {
+        for (const [part, file, to] of [['dem', 'dem.ts', `import('${contour}')`], ['globe', 'globe.ts'], ['reproject', 'reproject.ts'], ['subdivide', 'subdivide.ts'], ['layers', 'layers-more.ts'], ['query', 'engine-query.ts'], ['debug', 'debug-draw.ts'], ['roofs', 'roof-shapes.ts', 'Promise.resolve()'], ['stars', 'bright-stars.ts']]) {
             const from = new RegExp(`${part}: \\(\\) => import\\('(?:\\.\\.?/)+(?:[\\w-]+/)*${file.replace('.', '\\.')}'\\)`).exec(code);
             if (!from) throw new Error(`build.mjs: ${partsFile} has no line "${part}: () => import('./${file}')".`);
             edited.overwrite(from.index, from.index + from[0].length, `${part}: () => ${to ?? `Promise.reject(Error('${part}'))`}`);
