@@ -411,7 +411,12 @@ void main() {
 void main() { v_src = a_v.zw; v_box = a_box; gl_Position = vec4(a_v.xy / u_size * 2.0 - 1.0, 0.0, 1.0); }`, `
 uniform sampler2D u_cov; uniform float u_cover; in vec2 v_src; flat in vec4 v_box; out vec4 o;
 ivec2 lo, hi;
-float cov(ivec2 q) { return any(lessThan(q, lo)) || any(greaterThan(q, hi)) ? -1.0 : pow(texelFetch(u_cov, q, 0).a, u_cover); }
+// (pow of 0 is not 0 on every GPU, and SwiftShader gives each empty pixel a little ink: an empty pixel stays 0.)
+float cov(ivec2 q) {
+  if (any(lessThan(q, lo)) || any(greaterThan(q, hi))) return -1.0;
+  float a = texelFetch(u_cov, q, 0).a;
+  return a > 0.0 ? pow(a, u_cover) : 0.0;
+}
 void main() {
   ivec2 p = ivec2(floor(v_src));
   lo = ivec2(v_box.xy); hi = ivec2(v_box.zw) - 1;
