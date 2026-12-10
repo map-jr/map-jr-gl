@@ -6948,6 +6948,24 @@ for (const how of ['waits', 'bounded', 'replaced', 'true']) {
     } catch (e) { check(`flight path, ${how}: the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page?.close();
 }
+// A flight requests only the tiles that the view still draws when they arrive (#3937). Each tile answers 600 ms late, and
+// `moveTo` with `fly` goes 1 degree east at zoom 13 in 3 s. Before the fix, the flight requested the tiles of each view
+// that it passed and canceled 40 of 51.
+{
+    let page;
+    try {
+        const p = await prefetchPage(600); page = p.page;
+        const before = p.asked.length, failedBefore = p.failed.length;
+        await page.evaluate(([east, lat]) => new Promise(r => {
+            window.host.moveTo({center: [east, lat], zoom: 13, duration: 3000, fly: {}});
+            // (Idle comes after the flight, when the tiles of its end have arrived.)
+            setTimeout(() => window.host.state.subscribe(s => s.idle, idle => idle && r()), 100);
+        }), [from[0] + 1, from[1]]);
+        const r = {requested: p.asked.length - before, canceled: p.failed.length - failedBefore};
+        check('flight: a flight cancels less than half of the tiles that it requests (#3937)', r.requested > 0 && r.canceled * 2 < r.requested, JSON.stringify(r));
+    } catch (e) { check('flight: the test of the canceled tiles was completed', false, String(e.message).split('\n')[0]); }
+    await page?.close();
+}
 // A layer that takes over the features of another source at a zoom (#3098): `a` draws the water below zoom 13 (its
 // filter), and `b`, whose source and layer start at zoom 13 and whose tiles come 400 ms late, draws it from there. On a
 // zoom from 12.5 across 13, by `easeTo` and by the wheel, the pixel of the Upper Bay at the center never shows the white
