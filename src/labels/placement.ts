@@ -1,7 +1,7 @@
 import {type Mat, type Transform, type TileID, EXTENT, tileOrder} from '../geo/geo.ts';
 import {mapTranslate, type CompiledLayer, type SpriteIcon} from '../style/style.ts';
 import {anchors as lineAnchors, justification, withRings, type LabelSrc} from '../tiles/tile.ts';
-import {BASELINE, EM, type Shaped, type Shaper} from './text.ts';
+import {BASELINE, EM, UPRIGHT, type Shaped, type ShapedLine, type Shaper} from './text.ts';
 import {CollisionGrid} from './collision.ts';
 import {labelShape} from './label-shape.ts';
 import {geo, sizeT, type Feature} from '../style/expr.ts';
@@ -1345,6 +1345,8 @@ export class LineLists {
     /** The points of the line on the screen moved across it by `text-offset` (see `followLine`). */
     ox: number[] = []; oy: number[] = [];
     curve: number[] = []; ground: number[] = []; mids: number[] = []; at: number[] = []; turns: number[] = []; path: number[] = []; along: number[] = [];
+    /** Text in a column (see `columnSteps`): the step of each glyph down the column, and 1 for a glyph that stands upright. */
+    va: number[] = []; vu: number[] = [];
     pt: [number, number, number] = [0, 0, 0];
     /** The tile of `moveLabel`, written for each label. */
     it = {id: undefined as unknown as TileID, scale: 1};
@@ -1361,7 +1363,33 @@ function onGround(tr: Transform, it: RenderItem<unknown>, sm: number[] | undefin
     const d = Math.hypot(du, dv), g = sm && d ? groundSteps(stretchIn(tr, it, u + du / 2, v + dv / 2), du / d, dv / d) : undefined;
     return d / (g ? Math.hypot(g[0], g[1]) : 1);
 }
-/** The x on the screen of the point at the distance `d` along the first `n` points of the line (`xs`, with the distances `cum`). */
+/**
+ * Text along a line in a column (#3967), as the vertical shaping of a line label of MapLibre GL JS (`determineLineVerticals`):
+ * writes into `vu` 1 for each glyph of `line` that stands upright, and into `va` the step of each glyph down the column.
+ * An ideograph, kana or Hangul stands upright, and so do the digits and the capitals of a run of other characters between
+ * them that is a number ("21", "1-2") or a code of up to three capitals and digits ("JR", "A1"). An upright glyph takes one em
+ * (times its "font-scale"), and a glyph on its side its advance. Returns false when no glyph stands upright.
+ */
+function columnSteps(line: ShapedLine, va: number[], vu: number[]): boolean {
+    const cs = line.chars, n = cs.length;
+    let any = false;
+    for (let i = 0; i < n; i++) { vu[i] = UPRIGHT.test(cs[i]) ? 1 : 0; if (vu[i]) any = true; }
+    if (!any) return false;
+    // (A run ends at an upright character, at whitespace and at an image of the text, which is a private-use character.)
+    for (let i = 0, j = 0; i < n; i = Math.max(j, i + 1)) {
+        for (j = i; j < n && !vu[j] && !/[\s\uE000-\uF8FF]/.test(cs[j]); j++);
+        let digit = false, number = true, code = j - i <= 3;
+        for (let k = i; k < j; k++) {
+            const d = /\p{Nd}/u.test(cs[k]);
+            digit ||= d; number &&= d || /[\p{P}\p{S}]/u.test(cs[k]); code &&= d || /\p{Lu}/u.test(cs[k]);
+        }
+        if ((digit && number) || code) for (let k = i; k < j; k++) if (/[\p{Nd}\p{Lu}]/u.test(cs[k])) vu[k] = 1;
+    }
+    va.length = vu.length = n;
+    for (let i = 0; i < n; i++) va[i] = vu[i] ? EM * (line.glyphs?.[i]?.scale ?? 1) : line.advances[i];
+    return true;
+}
+/** The x on the screen of the point at the distance `d` along the first `n` points of the line (`xs`, with the distances `cum`; also the y with `ys`). */
 function xAt(xs: readonly number[], cum: readonly number[], n: number, d: number) {
     let i = 1;
     while (i < n - 1 && cum[i] < d) i++;
@@ -1381,7 +1409,7 @@ const hiddenAt = (tr: Transform, id: TileID, u: number, v: number) => {
  * writes into (see `LineLists`). Without `circles` the result has no circles (a frame between placements, see `moveLabel`).
  */
 function followLine(
-    tr: Transform, it: RenderItem<unknown>, l: LabelSrc, line: {advances: number[]}, s: number, ax: number, ay: number, w: number, h: number, flat = 0, fit = 1, up = false,
+    tr: Transform, it: RenderItem<unknown>, l: LabelSrc, line: ShapedLine, s: number, ax: number, ay: number, w: number, h: number, flat = 0, fit = 1, up = false,
     F = new LineLists(), circles = true,
 ): {curve: number[]; ground?: number[]; boxes: Circle[]; nc?: number; ng?: number} | null {
     const path = l.path!, n = path.length / 2;
@@ -1402,7 +1430,8 @@ function followLine(
     // their outer edges (#2662).
     let before = 0, total = 0;
     for (let i = 1; i < n; i++) { const d = Math.hypot(path[i * 2] - path[i * 2 - 2], path[i * 2 + 1] - path[i * 2 - 1]); total += d; if (i <= l.pathIndex!) before += d; }
-    const ad = line.advances, edge = Math.min(ad[0], ad[ad.length - 1]) * s;
+    let ad = line.advances;
+    const edge = Math.min(ad[0], ad[ad.length - 1]) * s;
     // (Text that `text-offset` moves across the line on the screen follows the moved line, which is longer than the line
     // outside a bend: the exact test below decides it.)
     if ((flat || !l.offset[1]) && Math.min(before, total - before) * it.scale * g * reach < (w - edge) * (flat || s) / s / 2 - 1e-3) return null;
@@ -1418,15 +1447,27 @@ function followLine(
     for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + (k ? onGround(tr, it, sm, us[i - 1], vs[i - 1], us[i] - us[i - 1], vs[i] - vs[i - 1]) * k : Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]));
     w *= size / s;
     // (`text-anchor` left or right puts the text after or before the anchor on the line, as `shapeText` of MapLibre GL JS does with its horizontal alignment, #2698.)
-    const lead = w * (l.anchor.includes('left') ? 0 : l.anchor.includes('right') ? 1 : .5), spacing = l.spacing * EM * size;
-    let span = (ad[ad.length - 1] - ad[0]) * size / 2;
+    const at0 = l.anchor.includes('left') ? 0 : l.anchor.includes('right') ? 1 : .5, spacing = l.spacing * EM * size;
+    let lead = w * at0, span = (ad[ad.length - 1] - ad[0]) * size / 2;
     for (let i = 0; i < ad.length - 1; i++) span += ad[i] * size + spacing;
     // Text should read left to right (`text-keep-upright`): as in MapLibre GL JS (`requiresOrientationChange`), the path
     // runs the other way when the center of the last glyph is left of that of the first on the screen (#3091).
     // Without it, the text follows the direction of the line.
+    // Text with a character that stands upright in a column goes into a column where the line is steeper than 45 degrees
+    // between those two centers on the screen, as in MapLibre GL JS (#3967; there |dy| > |dx| times the aspect ratio in clip
+    // space, which is the same test in pixels). Its upright glyphs then stand upright on the line, one em apart (see
+    // `columnSteps`), and the column reads down: the path runs the other way when the first glyph is below the last.
+    let col = false;
     if (l.keepUpright) {
-        const first = cum[anchorIndex] - lead + ad[0] * size / 2;
-        if (xAt(xs, cum, n, first + span) < xAt(xs, cum, n, first)) {
+        let first = cum[anchorIndex] - lead + ad[0] * size / 2, dir = xs;
+        const x0 = xAt(xs, cum, n, first), x1 = xAt(xs, cum, n, first + span);
+        if (!up && Math.abs(xAt(ys, cum, n, first + span) - xAt(ys, cum, n, first)) > Math.abs(x1 - x0) && columnSteps(line, F.va, F.vu)) {
+            col = true; ad = F.va; dir = ys;
+            let len = 0;
+            for (let i = 0; i < ad.length; i++) len += ad[i] * size + (i ? spacing : 0);
+            span = len - (ad[0] + ad[ad.length - 1]) * size / 2; lead = len * at0; first = cum[anchorIndex] - lead + ad[0] * size / 2;
+        }
+        if (xAt(dir, cum, n, first + span) < xAt(dir, cum, n, first)) {
             reverseFirst(xs, n); reverseFirst(ys, n); reverseFirst(us, n); reverseFirst(vs, n); anchorIndex = n - 1 - anchorIndex;
             const end = cum[n - 1];
             reverseFirst(cum, n);
@@ -1535,8 +1576,17 @@ function followLine(
         // (On the ground its baseline and its half advance are on the axes of `upright`.)
         const gx = upright ? upright[0] : dx, gy = upright ? upright[1] : dy, hx = upright ? upright[2] : bx, hy = upright ? upright[3] : by;
         if (up && !k) { curve[nc++] = cx + bx * across - a / 2 * fit - ax; curve[nc++] = cy + by * across + drop * fit - ay; curve[nc++] = 0; }
-        else { curve[nc++] = cx + bx * across + (hx * drop - gx * a / 2) * fit - ax; curve[nc++] = cy + by * across + (hy * drop - gy * a / 2) * fit - ay; curve[nc++] = upright ? Math.atan2(gy, gx) : angle; }
-        if (k) { ground[ng++] = hidden ? 0 : Math.hypot(gx, gy); ground[ng++] = hx; ground[ng++] = hy; }
+        else if (col && F.vu[i]) {
+            // (A glyph that stands upright in a column is turned a quarter turn back from the line: its baseline runs against
+            // the step across the line, and the step along the line goes down the glyph. The middle of its advance is on the
+            // line, and the middle of its em is 10/24 em down its step of one em, 2/24 em before the middle of the step. That
+            // is where MapLibre GL JS draws it (`getGlyphQuads`), measured in its images of the render tests of #3967: 0.07 em
+            // and 0.12 em gave 35% and 70% more pixels that differ.)
+            const half = line.advances[i] * size / 2, dn = drop - EM / 12 * size;
+            curve[nc++] = cx + bx * across + (gx * dn + hx * half) * fit - ax; curve[nc++] = cy + by * across + (gy * dn + hy * half) * fit - ay; curve[nc++] = Math.atan2(-hy, -hx);
+            if (k) { ground[ng++] = hidden ? 0 : Math.hypot(hx, hy); ground[ng++] = gx; ground[ng++] = gy; }
+        } else { curve[nc++] = cx + bx * across + (hx * drop - gx * a / 2) * fit - ax; curve[nc++] = cy + by * across + (hy * drop - gy * a / 2) * fit - ay; curve[nc++] = upright ? Math.atan2(gy, gx) : angle; }
+        if (k && !(col && F.vu[i])) { ground[ng++] = hidden ? 0 : Math.hypot(gx, gy); ground[ng++] = hx; ground[ng++] = hy; }
         mids[nm++] = cx; mids[nm++] = cy; at[i] = mid;
         pen += a + spacing;
     }
