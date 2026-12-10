@@ -2790,13 +2790,13 @@ hillshade-method: <hillshade method> is not a method, and the layer uses "standa
 `Production build`
 
 ```text
-[map-jr-gl] E4069 https://map-jr.org/e/4069 source=… size=… minTileSize=…
+[map-jr-gl] E4069 https://map-jr.org/e/4069 source=… tileSize=… minTileSize=…
 ```
 
 `Development build`
 
 ```text
-The source "<source>": a "tileSize" of <size> counts as <MIN_TILE_SIZE>. Give the size in pixels of the tiles of the source, for example 256 or 512.
+The source "<source name>": a "tileSize" of <tileSize> counts as <MIN_TILE_SIZE>. Give the size in pixels of the tiles of the source, for example 256 or 512.
 ```
 
 ## E10569

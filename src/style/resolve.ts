@@ -3,7 +3,7 @@
 // the expression compiler or the text shaper: those are for the engine and the tile workers.
 import {httpError} from '../tiles/requests.ts';
 import type {GeoJSONOptions} from '../tiles/geojson.ts';
-import {MERCATOR, MIN_TILE_SIZE, projectionOf, type TileMatrixSet} from '../geo/geo.ts';
+import {MERCATOR, projectionOf, type TileMatrixSet} from '../geo/geo.ts';
 // (The reader for PMTiles archives is loaded only for a style that has one: the page script stays small.)
 const PM_PREFIX = 'pmtiles://';
 /** A URL of a custom protocol (`addProtocol`), which can have another URL inside: `cog://https://example.com/a.tif`. */
@@ -274,7 +274,7 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
         }
         return {
             type: raw.type, tiles: src.tiles, minzoom: src.minzoom ?? 0, maxzoom: src.maxzoom ?? (raw.type === 'vector' ? 14 : 22),
-            tileSize: raw.type === 'vector' ? 512 : tileSizeOf(name, raw, src.tileSize ?? 512), attribution: src.attribution, tms: src.scheme === 'tms', bounds: src.bounds,
+            tileSize: raw.type === 'vector' ? 512 : src.tileSize ?? 512, attribution: src.attribution, tms: src.scheme === 'tms', bounds: src.bounds,
             // (From the source or from its TileJSON. For `encoding: 'custom'`, the factors of red, green and blue and the shift:
             // the engine checks them, see `setStyle` there.)
             encoding: raw.type !== 'raster-dem' ? undefined : src.encoding === 'custom' ? [src.redFactor ?? 1, src.greenFactor ?? 1, src.blueFactor ?? 1, src.baseShift ?? 0] : src.encoding === 'terrarium' ? 'terrarium' : 'mapbox',
@@ -383,10 +383,3 @@ export function promoteIds(style: ResolvedStyle): Record<string, string | Record
 }
 /** The vector sources with `encoding: 'mlt'`, whose tiles are MapLibre Tiles (#1436). */
 export const mltSources = (style: ResolvedStyle) => Object.keys(style.sources).filter(name => style.sources[name].mlt);
-
-const smallTiles = new WeakSet<object>();
-/** The `tileSize` of a source, with a warning when the tile cover takes it as 64 (see `tileCover`; #4069). */
-function tileSizeOf(source: string, raw: object, size: number) {
-    if (!(size >= MIN_TILE_SIZE) && !smallTiles.has(raw)) { smallTiles.add(raw); console.warn(`[map-jr-gl] E4069 The source "${source}": a "tileSize" of ${JSON.stringify(size)} counts as ${MIN_TILE_SIZE}. Give the size in pixels of the tiles of the source, for example 256 or 512.`); }
-    return size;
-}

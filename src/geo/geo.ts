@@ -826,7 +826,7 @@ export class Transform {
     /** `tileSize` shifts the zoom level chosen: 256px tiles are fetched one level deeper than 512px ones. */
     tileCover(minzoom: number, maxzoom: number, tileSize = TILE_SIZE, round = false, lod?: number[]): TileID[] {
         // (A `tileSize` below 64 pixels counts as 64: a source with a `tileSize` of 1 asked for thousands of tiles and froze
-        // the page, and one of 0 never ended; #4069. `resolveStyle` warns about it.)
+        // the page, and one of 0 never ended; #4069. The engine warns about it in `setStyle`.)
         tileSize = Math.max(MIN_TILE_SIZE, tileSize) || TILE_SIZE;
         const all = this.cover(minzoom, maxzoom, tileSize, round, lod);
         // (With a flat projection of reproject.ts, a tile of another world is the part of the world past the meridian opposite the center, and not a copy.)
