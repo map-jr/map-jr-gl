@@ -16,7 +16,7 @@ export const MAX_IMAGE_PIXELS = 1 << 26;
 const tooLarge = (what: string, url: string, reason: string) => Object.assign(requestError(what, url, `${reason}. The map goes on without it. Make the file smaller.`), {final: true});
 
 /**
- * The body of `res`, read with a running total: above `max` bytes the read is cancelled and the promise rejects. A
+ * The body of `res`, read with a running total: above `max` bytes the read is canceled and the promise rejects. A
  * `Content-Length` above `max` rejects before anything is read.
  */
 export async function readBody(res: Response, max: number, what: string, url: string): Promise<Uint8Array> {
