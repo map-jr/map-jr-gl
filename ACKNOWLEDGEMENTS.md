@@ -214,7 +214,7 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
   a component whose image a route of the server renders and `nuxt generate` writes as a file. The code in this library is
   new and copies no file of nuxt-og-image.
 - [hash-prospector](https://github.com/skeeto/hash-prospector) (Unlicense, public domain), by Chris Wellons: the
-  stars around the globe (`SPACE` in `src/geo/globe.ts`) take the hash of each cell from its function `lowbias32`, whose
+  stars around the globe (`SPACE` in `src/geo/space.ts`) take the hash of each cell from its function `lowbias32`, whose
   shifts and two multipliers the shader copies. The rest of the shader is new.
 - The Yale Bright Star Catalog, 5th edition (Hoffleit and Warren, 1991), as distributed by the Harvard-Smithsonian
   Center for Astrophysics (tdc-www.harvard.edu/catalogs/bsc5.html), NASA HEASARC and CDS (catalog V/50): the

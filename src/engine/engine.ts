@@ -1003,9 +1003,9 @@ export class Engine {
             this.layerLoad = part('layers').then(m => { this.layerCode = m; this.styleVersion++; }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); })
                 .finally(() => { this.spritePending--; this.invalidate(); });
         }
-        // Space around the globe: its code loads with the first `sky` that has space, and it is part of the first complete
-        // picture, as the sprite is (#4108).
-        if (!this.spaceLoad && hasSpace(style.sky)) {
+        // Space around the globe: its code loads with the first globe whose `sky` has space, and it is part of the first
+        // complete picture, as the sprite is (#4108). (A flat projection draws no sky.)
+        if (!this.spaceLoad && hasSpace(style.sky) && globeStops(style.projection?.type) && !flatName(style.projection?.type)) {
             this.spritePending++;
             this.spaceLoad = part('space').then(m => { this.spaceCode = m; }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); })
                 .finally(() => { this.spritePending--; this.invalidate(); });

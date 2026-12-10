@@ -825,7 +825,7 @@ export function skyValues(sky: Sky, zoom: number, pitch: number) {
         skyBlend: at('sky-horizon-blend', 'number', 0.8) as number, horizonFog: at('horizon-fog-blend', 'number', 0.8) as number, ground: at('fog-ground-blend', 'number', 0.5) as number, atmosphere: at('atmosphere-blend', 'number', 0.8) as number,
         space: at('space-color', 'color', 'rgba(0,0,0,0)') as number[], stars: clamp(at('star-intensity', 'number', 0), 0, 1) as number,
         // (Without its own value, the Milky Way takes half of star-intensity: a style with stars gets a faint one, #4108.)
-        milkyWay: clamp(sky['milky-way-intensity'] === undefined ? at('star-intensity', 'number', 0) / 2 : at('milky-way-intensity', 'number', 0), 0, 1) as number,
+        milkyWay: clamp(sky['milky-way-intensity'] == null ? at('star-intensity', 'number', 0) / 2 : at('milky-way-intensity', 'number', 0), 0, 1) as number,
         opacity: Math.min(1, Math.max(0, (pitch - 60) / 10))};
 }
 
@@ -2204,7 +2204,7 @@ export class GLRenderer {
         if (!s.sky) return;
         const v = skyValues(s.sky, tr.zoom, tr.pitch), gl = this.gl, k = this.canvas.height / tr.height;
         // (Space and its stars are behind the sky: the sky is drawn over them.)
-        if (g && s.spaceCode) { SHADERS.space ??= s.spaceCode.SPACE; SHADERS.stars ??= s.spaceCode.STARS; s.spaceCode.drawSpace.call(this, s, v); }
+        if (g) s.spaceCode?.drawSpace.call(this, s, v);
         const u = this.use('sky', tr);
         if (g) {
             // atmosphere-blend fades as the camera rises, as in drawHalo (MapLibre's getAtmosphereAltitudeBlend).

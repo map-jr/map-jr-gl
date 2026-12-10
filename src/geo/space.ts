@@ -2,7 +2,7 @@
 // part `space` (src/engine/parts.ts), which the engine loads when the `sky` of the style has one of these properties,
 // so that a globe without them does not download this code; the renderer gets it in the scene (`spaceCode`).
 import {STARS as STAR_DATA} from './bright-stars.ts';
-import type {Scene, skyValues} from '../engine/gl.ts';
+import {SHADERS, type Scene, type skyValues} from '../engine/gl.ts';
 
 // Space around the globe (#4108): the `space-color` of `sky`, the Milky Way of `milky-way-intensity` and the stars of
 // `star-intensity`, drawn before the sky where the ray of a pixel misses the sphere. The stars are fixed to the globe: a
@@ -93,20 +93,23 @@ void main() {
 // the magnitude and B-V. u_inv takes a direction to the screen (the inverse of u_rays). A star of magnitude 2.4 has the
 // full light at star-intensity 1, and each magnitude below that has 2.5 times less. A brighter star is also wider (with
 // the square root of its light), and a star above magnitude 2 has a faint glow. The color comes from B-V, from blue
-// (-0.4) through white to orange (1.6). u_halo is the change to the globe and the device pixels per pixel.
+// (-0.4) through white to orange (1.6). u_halo is the change to the globe and the device pixels per pixel, and u_stars
+// the intensity of the stars and the largest point size of the GPU.
 export const STARS: [string, string] = [`
-layout(location=0) in vec4 a_star; uniform mat3 u_inv; uniform vec3 u_cam; uniform vec2 u_view; uniform vec2 u_halo; uniform float u_stars; out vec4 v_color; out vec2 v_w;
+layout(location=0) in vec4 a_star; uniform mat3 u_inv; uniform vec3 u_cam; uniform vec2 u_view; uniform vec2 u_halo; uniform vec2 u_stars; out vec4 v_color; out vec3 v_w;
 void main() {
   vec3 d = vec3(cos(a_star.y) * sin(a_star.x), sin(a_star.y), cos(a_star.y) * cos(a_star.x)), s = u_inv * d;
-  float c = dot(d, -u_cam), f = pow(10.0, -0.4 * (a_star.z - 2.0)), t = min(1.5 * u_stars * f, 1.0);
-  v_w = vec2(u_halo.y * min(0.7 + 1.1 * sqrt(f), 6.0), min(f, 1.0));
+  float c = dot(d, -u_cam), f = pow(10.0, -0.4 * (a_star.z - 2.0)), t = min(1.5 * u_stars.x * f, 1.0);
+  v_w = vec3(u_halo.y * min(0.7 + 1.1 * sqrt(f), 6.0), min(f, 1.0), 0.0);
   v_color = vec4(mix(mix(vec3(0.62, 0.72, 1.0), vec3(1.0, 0.98, 0.95), smoothstep(-0.4, 0.4, a_star.w)), vec3(1.0, 0.7, 0.42), smoothstep(0.5, 1.6, a_star.w)) * t, t) * u_halo.x;
-  gl_PointSize = ceil(v_w.x * 10.0);
+  // (The point is 7 widths across, or the largest that the GPU draws: Firefox draws up to 64 pixels.)
+  v_w.z = min(ceil(v_w.x * 7.0), u_stars.y);
+  gl_PointSize = v_w.z;
   // (A star behind the camera or behind the globe is put outside the view.)
   gl_Position = s.z <= 0.0 || c > 0.0 && dot(u_cam, u_cam) - c * c < 1.0 || t < 0.004 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(2.0 * s.x / s.z / u_view.x - 1.0, 2.0 * (u_view.y - s.y / s.z) / u_view.y - 1.0, 0.0, 1.0);
 }`, `
-in vec4 v_color; in vec2 v_w; out vec4 o;
-void main() { float d = length(gl_PointCoord - 0.5) * ceil(v_w.x * 10.0) / v_w.x; o = v_color * min(exp(-d * d) + 0.15 * v_w.y * exp(-d), 1.0); }`];
+in vec4 v_color; in vec3 v_w; out vec4 o;
+void main() { float d = length(gl_PointCoord - 0.5) * v_w.z / v_w.x; o = v_color * min(exp(-d * d) + 0.15 * v_w.y * exp(-d), 1.0); }`];
 
 /** The inverse of the 3 by 3 matrix m (column-major), for u_inv of STARS. */
 function invert3(m: number[]): number[] {
@@ -134,6 +137,9 @@ function starArray(gl: WebGL2RenderingContext, data: string) {
     return {vao, count: n};
 }
 
+/** Adds the programs of space to the renderer: `part()` calls it when the part loads. */
+export const registerShaders = () => { SHADERS.space = SPACE; SHADERS.stars = STARS; };
+
 /**
  * The space around the globe (`SPACE`) before the sky: only when the `sky` has a `space-color` that is not transparent,
  * a `star-intensity` or a `milky-way-intensity` above 0, in proportion to the change to the globe.
@@ -156,7 +162,8 @@ export function drawSpace(this: any, s: Scene, v: ReturnType<typeof skyValues>) 
     const p = this.use('stars', tr);
     gl.uniformMatrix3fv(p.u_inv, false, invert3(g.rays));
     gl.uniform3fv(p.u_cam, g.cam);
-    gl.uniform1f(p.u_stars, v.stars);
+    // (u_stars has the intensity and the largest point size of the GPU.)
+    gl.uniform2f(p.u_stars, v.stars, this.pointMax ??= gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1]);
     gl.uniform2f(p.u_halo, g.t, this.canvas.height / tr.height);
     gl.bindVertexArray(this.brightStars.vao);
     gl.drawArrays(gl.POINTS, 0, this.brightStars.count);
