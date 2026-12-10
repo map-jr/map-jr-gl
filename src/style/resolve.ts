@@ -6,9 +6,9 @@ import {MAX_GEOJSON_BYTES, MAX_JSON_BYTES, readJSON} from '../tiles/bounds.ts';
 import type {GeoJSONOptions} from '../tiles/geojson.ts';
 import {MERCATOR, projectionOf, type TileMatrixSet} from '../geo/geo.ts';
 // (The reader for PMTiles archives is loaded only for a style that has one: the page script stays small.)
+import {isPmtiles} from './pmtiles-url.ts';
+export {isPmtiles};
 const PM_PREFIX = 'pmtiles://';
-/** Whether a source `url` names a PMTiles archive: it starts with `pmtiles://`, or its path (without query and hash) ends in `.pmtiles`. */
-export const isPmtiles = (url: string) => url.startsWith(PM_PREFIX) || !CUSTOM.test(url) && /\.pmtiles$/i.test(url.split(/[?#]/)[0]);
 /** A URL of a custom protocol (`addProtocol`), which can have another URL inside: `cog://https://example.com/a.tif`. */
 const CUSTOM = /^(?!https?:\/\/)[a-z][a-z0-9+.-]*:\/\//i;
 /**

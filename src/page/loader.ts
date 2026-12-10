@@ -6,7 +6,7 @@ import type {Renderer} from './host.ts';
 import {LOSE_CONTEXT, RARE_LAYERS} from '../engine/gl-names.ts';
 import {flatName, globeStops} from '../geo/geo.ts';
 import {trustedScriptURL} from './trusted.ts';
-import {isPmtiles} from '../style/resolve.ts';
+import {isPmtiles} from '../style/pmtiles-url.ts';
 
 declare const __WORKER_SRC__: string; // the worker's source, embedded only in the standalone build
 declare const __VERSION__: string; // the version of package.json, set by the build
