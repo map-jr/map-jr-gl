@@ -67,7 +67,11 @@ export function fontFaces(faces: FontFaces | undefined, base?: string): FontSour
     for (const name in faces) {
         const value = faces[name], face = parseFontName(name);
         for (const entry of Array.isArray(value) ? value : [{url: value} as {url: string; 'unicode-range'?: string[]}]) {
-            if (typeof entry?.url === 'string') fonts.push({...face, name, src: base ? new URL(entry.url, base).href : entry.url, unicodeRange: entry['unicode-range']?.join(', ')});
+            if (typeof entry?.url !== 'string') continue;
+            // (A face whose URL or unicode-range cannot be read is left out, and the other faces load; #4070.)
+            const range = entry['unicode-range'], src = base ? joined(entry.url, base) : entry.url;
+            if (src === undefined || range != null && !Array.isArray(range)) { console.warn(`[map-jr-gl] E24070 font-faces: the face of "${name}" has a "url" that is not a URL or a "unicode-range" that is not a list, and it is left out. Correct that face.`); continue; }
+            fonts.push({...face, name, src, unicodeRange: range?.join(', ')});
         }
     }
     return fonts;
@@ -265,13 +269,16 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
             const json = await get(raw, url, async () => {
                 const res = await fetchFn(url);
                 if (!res.ok) throw httpError('source', url, res.status);
-                return readJSON(res, MAX_JSON_BYTES, 'source', url);
+                const j = await readJSON(res, MAX_JSON_BYTES, 'source', url);
+                // (A TileJSON without a list of tile URLs fails here, so that only its source is left out; #4070.)
+                tileList(j?.tiles, url, name);
+                return j;
             }, name);
             if (json === SKIP) return;
             src = {...json, ...Object.fromEntries(Object.entries(raw).filter(([k]) => k !== 'url'))};
-            src.tiles = src.tiles.map((t: string) => CUSTOM.test(t) ? t : decodeURI(new URL(t, url).href));
-        } else if (base) {
-            src = {...src, tiles: src.tiles.map((t: string) => CUSTOM.test(t) ? t : decodeURI(new URL(t, base).href))};
+            src.tiles = tileList(src.tiles, url, name);
+        } else {
+            try { src = {...src, tiles: tileList(src.tiles, base, name)}; } catch (err) { badOnce(raw, () => err as Error); return; }
         }
         return {
             type: raw.type, tiles: src.tiles, minzoom: src.minzoom ?? 0, maxzoom: src.maxzoom ?? (raw.type === 'vector' ? 14 : 22),
@@ -318,7 +325,12 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
     // An empty URL is no sprite, as in MapLibre GL JS (#760).
     const spriteURL = (u: string) => absolute(u, base);
     const sprite = typeof style.sprite === 'string' ? style.sprite ? spriteURL(style.sprite) : undefined
-        : Array.isArray(style.sprite) && style.sprite.length ? JSON.stringify(style.sprite.map((s: {id: string; url: string}) => ({id: s.id, url: spriteURL(s.url)}))) : undefined;
+        : Array.isArray(style.sprite) && style.sprite.length ? JSON.stringify(style.sprite.flatMap((s: {id: string; url: string}, index: number) => {
+            // (An entry without a string "url" is left out, and the other sprites load; #4070.)
+            if (typeof s?.url === 'string') return [{id: s.id, url: spriteURL(s.url)}];
+            console.warn(`[map-jr-gl] E34070 The entry at index ${index} of "sprite" has no "url", and it is left out. Give each entry an "id" and a "url".`);
+            return [];
+        })) : undefined;
     const fonts = fontFaces(style['font-faces'], base);
     const rawTerrain = (style as any).terrain;
     const terrain = rawTerrain?.source && sources[rawTerrain.source]?.type === 'raster-dem' ? {source: rawTerrain.source as string, exaggeration: rawTerrain.exaggeration ?? 1} : undefined;
@@ -329,6 +341,18 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
     const g = style.glyphs, glyphs = typeof g !== 'string' ? undefined : /^[a-z][a-z0-9+.-]*:/i.test(g) || !base ? g : g.startsWith('//') ? new URL(base).protocol + g : g[0] === '/' ? new URL(base).origin + g : base.replace(/[?#].*$/, '').replace(/[^/]*$/, '') + g;
     const given = (style as any).metadata?.['map-jr:images'], own = given && typeof given === 'object' && !Array.isArray(given) ? Object.keys(given).slice(0, 500) : undefined;
     return {layers, sources, unsupported: [...unsupported], sprite, own, glyphs, fonts, terrain, state, light: (style as any).light, sky: (style as any).sky, transition: (style as any).transition, projection: (style as any).projection, waiting: partial && Object.keys(style.sources ?? {}).some(id => !sources[id] && cache.get(style.sources[id]) && !cache.get(style.sources[id])!.err)};
+}
+
+/** `url` joined to `base`, or undefined when it is not a URL. */
+function joined(url: string, base: string, decode?: boolean): string | undefined {
+    try { const href = new URL(url, base).href; return decode ? decodeURI(href) : href; } catch { return undefined; }
+}
+
+/** The tile URLs of a source, joined to `base`; a value that is not a list of URLs throws an error that names the source (#4070). */
+function tileList(tiles: unknown, base: string | undefined, name: string): string[] {
+    const list = Array.isArray(tiles) && tiles.every(t => typeof t === 'string') ? tiles.map(t => CUSTOM.test(t) || !base ? t : joined(t, base, true)) : null;
+    if (!list || list.some(t => t === undefined)) throw new Error(`[map-jr-gl] E14070 The source "${name}" has no list of tile URLs in "tiles". Give "tiles" as a list of URLs, in the style or in its TileJSON.`);
+    return list as string[];
 }
 
 /** The URL of a tile. `grid` is the tile grid of a projection of `addProjection`, in which `{bbox}` is given. */
@@ -367,7 +391,10 @@ export async function loadSprite(url: string, highDensity: boolean, fetchFn: typ
     const base = url + (highDensity ? '@2x' : '');
     const res = await fetchFn(base + '.json');
     if (!res.ok) throw httpError('sprite', base + '.json', res.status);
-    const icons = await res.json() as Record<string, SpriteIcon>;
+    const icons: Record<string, SpriteIcon> = Object.create(null);
+    // (An icon that is not an object with numbers is left out, and the other icons of the sprite are used; #4070.)
+    const json = await res.json();
+    for (const [name, i] of Object.entries(json && typeof json === 'object' ? json : {}) as [string, SpriteIcon][]) if (i && typeof i === 'object' && [i.x, i.y, i.width, i.height].every(Number.isFinite)) icons[name] = i;
     let width = 0, height = 0;
     for (const i of Object.values(icons)) { width = Math.max(width, i.x + i.width); height = Math.max(height, i.y + i.height); }
     return {icons, image: base + '.png', width, height};

@@ -333,8 +333,8 @@ export class Map {
     private loadedSources = new Set<string>();
     private sourceRules = new globalThis.Map<string, {text: string; data: unknown; v: number}>();
     private sourceVersion = 0;
-    /** Global state values set at runtime, on top of the style's defaults. */
-    private globalState: Record<string, unknown> = {};
+    /** Global state values set at runtime, on top of the style's defaults. (No prototype: "__proto__" is a name like any other, #3577.) */
+    private globalState: Record<string, unknown> = Object.create(null);
     protected zooming = false; protected rotating = false; protected pitching = false; protected rolling = false;
     /** Whether a drag with Ctrl and the right button rolls the map (the compat option `rollEnabled`). */
     protected rollEnabled = false;
@@ -389,7 +389,7 @@ export class Map {
             // The camera is in the fragment of the URL, as in MapLibre (see hash.ts, which is loaded only for this option).
             // The fragment gives the camera at the start and overrides `center`, `zoom` and `bounds`, as in MapLibre; the options are for a URL without one.
             const all = location.hash.slice(1), p = (key === true ? all : new URLSearchParams(all).get(key) ?? '').split('/').map(Number);
-            if (p.length > 2 && !p.some(isNaN)) this.options = options = {...options, zoom: p[0], center: [p[2], p[1]], bounds: undefined, bearing: p[3] ?? 0, pitch: p[4] ?? 0};
+            if (p.length > 2 && p.every(Number.isFinite)) this.options = options = {...options, zoom: p[0], center: [p[2], p[1]], bounds: undefined, bearing: p[3] ?? 0, pitch: p[4] ?? 0};
             // (A movement can end before the file has loaded: it is written then.)
             let early = false;
             this.once('moveend', () => { early = true; });
@@ -2308,7 +2308,15 @@ export class Map {
             exact = await import('../tiles/exact-pixels.ts');
             if (this.removed || this.imageTurns.get(name) !== turn) return this;
         }
-        const data = drawable ? pixels(this.scratch[0] ??= document.createElement('canvas'), drawable, w, h) : premultiply((source as {data: ArrayLike<number>}).data);
+        let data: Uint8Array;
+        // An image of another origin that was loaded without CORS taints the canvas, and its pixels cannot be read: the call
+        // fires `error` and adds nothing, where the error escaped unhandled before (#4073).
+        try { data = drawable ? pixels(this.scratch[0] ??= document.createElement('canvas'), drawable, w, h) : premultiply((source as {data: ArrayLike<number>}).data); }
+        catch (cause) {
+            if ((cause as Error)?.name !== 'SecurityError') throw cause;
+            this.fire('error', {error: new Error(`[map-jr-gl] E24073 addImage("${name}"): the image comes from another origin without CORS, so its pixels cannot be read. Load it with crossOrigin = "anonymous" from a server that sends Access-Control-Allow-Origin, or pass its URL to addImage().`, {cause})});
+            return this;
+        }
         // Stretch ranges and the content box are given in the source image's pixels; the stored copy may be another size.
         const k = sourceWidth ? w / sourceWidth : 1, scale = (v?: number[]) => v?.map(n => n * k);
         if (!variant) { this.imageNames.add(name); this.imageInputs.set(name, [source, options]); }
@@ -2507,9 +2515,14 @@ export class Map {
         for (const url of urls) {
             let data = this.embedded.get(url);
             if (!data) {
-                data = fetch(url.replace(/&#38;|&amp;/g, '&')).then(async res => {
+                // (The URL can come from a feature, through a slot: it goes through `transformRequest` and the protocols with the
+                // kind `Image`, and a picture above the limit is not read, #4073.)
+                data = this.fetchAs('Image')(url.replace(/&#38;|&amp;/g, '&')).then(async res => {
                     if (!res.ok) throw httpError('marker image', url, res.status);
+                    const megabytes = EMBED_LIMIT / 1048576, tooLarge = () => new Error(`[map-jr-gl] E14073 The picture ${url} in an SVG image is larger than ${megabytes} MB, so it is left out. Give a smaller picture.`);
+                    if (+(res.headers.get('content-length') ?? 0) > EMBED_LIMIT) { res.body?.cancel(); throw tooLarge(); }
                     const blob = await res.blob();
+                    if (blob.size > EMBED_LIMIT) throw tooLarge();
                     return new Promise<string>((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result as string); r.onerror = () => reject(r.error); r.readAsDataURL(blob); });
                 });
                 this.embedded.set(url, data);
@@ -3184,6 +3197,8 @@ function paddingOf(p: PaddingInput): [number, number, number, number] {
 
 /** The largest number of variants of one SVG template that a map draws. The values come from data, and the texture of the images has a fixed size. */
 const MAX_VARIANTS = 1000;
+/** The largest picture, in bytes, that an SVG image (a template or a marker) takes into itself (#4073). */
+const EMBED_LIMIT = 10 * 1048576;
 /** The longest SVG file (in bytes) that `addImage` reads as text to find its size; a longer one is drawn at its natural size (#2828). */
 const MAX_SVG = 200_000;
 /** The style sheet of the controls, constructed once for each document (see `styles`). */

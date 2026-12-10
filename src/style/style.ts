@@ -325,7 +325,19 @@ export function withFilter(gl: Pick<WebGL2RenderingContext, 'texParameteri' | 'T
     if (filter !== gl.LINEAR) set(gl.LINEAR, min);
 }
 
+/**
+ * A layer that cannot be compiled (a malformed expression, a value of the wrong type) is left out with a warning, and
+ * the other layers draw: one bad layer does not stop the whole style (#4070).
+ */
 export function compileLayer(l: LayerJSON): CompiledLayer | null {
+    try { return compileOne(l); } catch (err) {
+        const layer = String(l?.id).slice(0, 80), reason = String((err as Error)?.message ?? err).replace(/^\[map-jr-gl\] /, '').slice(0, 200);
+        warnOnce(`E4070 The layer "${layer}" is left out: ${reason}. Correct its paint, layout or filter values.`);
+        return null;
+    }
+}
+
+function compileOne(l: LayerJSON): CompiledLayer | null {
     const spec = SPEC[l.type];
     if (!spec) return null;
     const p: Record<string, Prop> = {};
