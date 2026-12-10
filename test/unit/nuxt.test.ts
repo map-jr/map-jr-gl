@@ -177,11 +177,11 @@ test('<MapJrImage> adds its Nitro plugin, the route /_map-jr/** and a rasterizer
 test('the hash of <MapJrImage> does not depend on the order of keys or on fields that are null (#3395)', async () => {
     const {imageKey, imagePath} = await import('../../src/nuxt-image-key.ts');
     const entry = (description: Record<string, unknown>) => ({description, width: 800, height: 500, format: 'jpeg' as const, quality: 75, pixelRatios: [1, 2]});
-    const a = imageKey(entry({style: 's', initialView: {center: [1, 2], zoom: 3}}));
-    assert.match(a, /^[0-9a-f]{16}$/);
-    assert.equal(imageKey(entry({initialView: {zoom: 3, center: [1, 2]}, sources: null, style: 's'})), a);
-    assert.notEqual(imageKey(entry({style: 's', initialView: {center: [1, 2], zoom: 4}})), a);
-    assert.notEqual(imageKey({...entry({style: 's', initialView: {center: [1, 2], zoom: 3}}), width: 801}), a);
+    const a = await imageKey(entry({style: 's', initialView: {center: [1, 2], zoom: 3}}));
+    assert.match(a, /^[0-9a-f]{32}$/);
+    assert.equal(await imageKey(entry({initialView: {zoom: 3, center: [1, 2]}, sources: null, style: 's'})), a);
+    assert.notEqual(await imageKey(entry({style: 's', initialView: {center: [1, 2], zoom: 4}})), a);
+    assert.notEqual(await imageKey({...entry({style: 's', initialView: {center: [1, 2], zoom: 3}}), width: 801}), a);
     assert.equal(imagePath(a, 'jpeg', 1), `/_map-jr/${a}.jpg`);
     assert.equal(imagePath(a, 'png', 2), `/_map-jr/${a}-2x.png`);
 });
