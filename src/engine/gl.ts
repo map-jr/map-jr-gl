@@ -2704,9 +2704,8 @@ export class GLRenderer {
                     if (!g.w) continue;
                     const k = s * (g.scale ?? 1), ga = curve[i * 3 + 2], x0 = (g.left - B) * k, y0 = (-g.top - B) * k + (g.dy ?? 0) * s, along = l.ground?.[i * 3] ?? 1;
                     // Rich text: this glyph has its own color or size. The label's values come back after it.
-                    const keep = [c0, c1, c2, gamma, haloGamma, hedge], gs = g.scale ?? 1;
+                    const keep = [c0, c1, c2, gamma, haloGamma, hedge];
                     if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
-                    if (gs !== 1 && hedge < 2) hedge = 0.75 - hw / (s * gs) / SDF_RADIUS;
                     const gcos = Math.cos(ga) * along, gsin = Math.sin(ga) * along;
                     G[OX] = l.x + curve[i * 3]; G[OY] = l.y + curve[i * 3 + 1]; G[COS] = gcos; G[SIN] = gsin; G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w * k; G[Y1] = y0 + g.h * k;
                     G[PX] = l.ground?.[i * 3 + 1] ?? -gsin; G[PY] = l.ground?.[i * 3 + 2] ?? gcos; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
@@ -2729,7 +2728,6 @@ export class GLRenderer {
                         const k = g.scale ?? 1, t = at[j] - shaped.height / 2, x0 = (up[j] ? -mid - g.advance / 2 + (g.left - B) * k : t + (g.left - B) * k) * s, y0 = ((up[j] ? t + (10 + EM * BASELINE) * k - ((g.file || g.local ? 17 + BASELINE * EM : 27.5) - EM) * (k - 1) : mid + EM * BASELINE * k - EM * (k - 1) / 2) - (g.top + B) * k) * s;
                         const keep = [c0, c1, c2, gamma, haloGamma, hedge];
                         if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
-                        if (k !== 1 && hedge < 2) hedge = 0.75 - hw / (s * k) / SDF_RADIUS;
                         G[OX] = l.x; G[OY] = l.y; G[COS] = up[j] ? cos : nx; G[SIN] = up[j] ? sin : ny; G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w * k * s; G[Y1] = y0 + g.h * k * s;
                         G[PX] = up[j] ? nx : -cos; G[PY] = up[j] ? ny : -sin; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
                         glyph(g);
@@ -2750,11 +2748,11 @@ export class GLRenderer {
                     if (g.w) {
                         if (g.scale || g.color || g.dy) {
                             // Rich text: this glyph has its own size or color. The label's values come back after it.
-                            // (The edge keeps the width of the label's, as in MapLibre GL JS, whose edge comes from the size of the
-                            // label and not from the font-scale of the section; #3960.)
+                            // (The edge and the halo keep the label's place in the distance field, as in MapLibre GL JS, whose
+                            // `halo_edge` and gamma come from the size of the label and not from the font-scale of the section, so
+                            // that the halo of a section is wider by its font-scale; #3960, #4028.)
                             const k = g.scale ?? 1, x0 = (pen + (g.left - B) * k) * s, y0 = (baseline + (g.dy ?? 0) - (g.top + B) * k) * s, keep = [c0, c1, c2, gamma, haloGamma, hedge];
                             if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
-                            if (hedge < 2) hedge = 0.75 - hw / (s * k) / SDF_RADIUS;
                             G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w * k * s; G[Y1] = y0 + g.h * k * s; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
                             glyph(g);
                             [c0, c1, c2, gamma, haloGamma, hedge] = keep;

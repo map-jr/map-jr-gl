@@ -821,7 +821,9 @@ export function svgParts(s: SVGScene): SVGParts {
                 const look = (g: Glyph) => {
                     const [v, f, st] = g.font ? splitFontKey(g.font) : [], fam = g.font ? cssFamilies(st ?? f!) : '', [fs, fw] = v?.includes(' ') ? v.split(' ') : ['', v];
                     return ` font-size="${num(l.size * z * (g.scale ?? 1))}"` + (fam ? ` font-family="${escapeXML(`${fam}, ${s.fontFamily}`)}"` : '') + (fw ? ` font-weight="${fw}"` : '') + (fs ? ` font-style="${fs}"` : '') +
-                        (g.color ? ` fill="${hex(g.color)}"${alpha('fill-opacity', g.color[3] * (l.alpha ?? 1))}` : '');
+                        (g.color ? ` fill="${hex(g.color)}"${alpha('fill-opacity', g.color[3] * (l.alpha ?? 1))}` : '') +
+                        // The halo of a section is wider by its font-scale, as the map draws it (#4028).
+                        (g.scale && g.scale !== 1 && src.haloWidth > 0 && src.halo[3] > 0 ? ` stroke-width="${num(src.haloWidth * 2 * z * g.scale)}"` : '');
                 };
                 const span = (at: string, text: string) => at ? `<tspan${at}>${escapeXML(text)}</tspan>` : escapeXML(text);
                 // The text of a line, with a <tspan> for each run of glyphs that share a section style. (`keep` keeps every
