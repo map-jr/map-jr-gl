@@ -239,7 +239,7 @@ export type StyleSetterOptions = {validate?: boolean};
  * `validate: false` skips the check of this style, and `validate: true` checks it; without `validate`, the option
  * `validateStyle` of `new Map()` applies. The production build checks no style.
  */
-export type StyleSwapOptions = {diff?: boolean; validate?: boolean; /** No effect: ideographs use the font list of the style. */ localIdeographFontFamily?: string | false; transformStyle?: (previous: any, next: any) => any};
+export type StyleSwapOptions = {diff?: boolean; validate?: boolean; /** No effect: ideographs use the font list of the style. */ localIdeographFontFamily?: string | false; /** Values of `global-state` expressions, set for this style. */ globalState?: Record<string, any>; transformStyle?: (previous: any, next: any) => any};
 export type StyleImageMetadata = {pixelRatio?: number; sdf?: boolean; stretchX?: [number, number][]; stretchY?: [number, number][]; content?: [number, number, number, number]; textFitWidth?: string; textFitHeight?: string};
 
 /**

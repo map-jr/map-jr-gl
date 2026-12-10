@@ -92,6 +92,27 @@ export default async function styleAndErrors({page, mode, errors}) {
         check(`[${mode}] visibility: an expression of the global state hides a hillshade and a line layer, loads no DEM tiles, and setGlobalStateProperty shows them (#998)`,
             vis.hidden === 0 && vis.foundHidden === 0 && vis.shown && vis.found > 0, JSON.stringify(vis));
     }
+    // #3991: the option globalState of new Map() sets the global state, and setStyle sets it again (or sets the value of its own options).
+    {
+        const gs = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:1000'}));
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#00f'}}]};
+            const map = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style, globalState: {a: 7}});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 10000); });
+            const out = {first: map.getGlobalState().a};
+            map.setStyle({...style});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 5000); });
+            out.again = map.getGlobalState().a;
+            map.setStyle({...style}, {globalState: {a: 9}});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 5000); });
+            out.option = map.getGlobalState().a;
+            map.remove(); el.remove();
+            return out;
+        }, mode).catch(e => ({error: String(e)}));
+        check(`[${mode}] compat: globalState of new Map() and of setStyle sets the global state (#3991)`,
+            gs.first === 7 && gs.again === 7 && gs.option === 9, JSON.stringify(gs));
+    }
     // #3995: getGlobalState() returns the default of the style in the same task as setGlobalStateProperty(name, null), as MapLibre GL JS does.
     {
         const gs = await page.evaluate(async mode => {
