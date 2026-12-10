@@ -2735,6 +2735,38 @@ server render: "precision" is <precision>. Pass a step in pixels from 0.01 to 10
 server render: "precision" is <precision>. Pass a step in pixels from 0.01 to 10, for example precision: 0.5.
 ```
 
+## E4068
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E4068 https://map-jr.org/e/4068 image=… width=… height=… max=…
+```
+
+`Development build`
+
+```text
+The image "<image name>" needs <w> x <h> pixels, more than <MAX_IMAGE_PIXELS>. Give it a smaller width and height, or a smaller file.
+```
+
+## E14068
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E14068 https://map-jr.org/e/14068 length=… maxAttribution=…
+```
+
+`Development build`
+
+```text
+An attribution of <length> characters is left out, because it is longer than <MAX_ATTRIBUTION>. Give the source a shorter "attribution".
+```
+
 ## E269
 
 `Error` `Both entries`

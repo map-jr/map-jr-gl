@@ -1,5 +1,6 @@
 import {part} from '../engine/parts.ts';
 import {httpError, requestError} from './requests.ts';
+import {MAX_TILE_BYTES, readBody} from './bounds.ts';
 
 type Fetch = typeof fetch;
 /**
@@ -49,5 +50,5 @@ export async function fetchTile(url: string, fetchFn: Fetch = (...a) => fetch(..
         const retry = res.status >= 500 || res.status === 408 || res.status === 429, ra = retry ? res.headers?.get('retry-after') : null, at = ra ? (/^\d+$/.test(ra) ? +ra * 1e3 : Date.parse(ra) - Date.now()) : NaN;
         throw Object.assign(!retry ? httpError('tile', url, res.status) : requestError('tile', url, __DEV__ ? `HTTP ${res.status}. The tile server answered with an error. Check the server; the map requests a tile that the view needs again.` : `HTTP ${res.status}`, undefined, res.status), {final: !retry, retryAfter: at > 0 ? Math.min(at, MAX_RETRY_AFTER) : undefined});
     }
-    return res.image ?? new Uint8Array(await res.arrayBuffer());
+    return res.image ?? readBody(res, MAX_TILE_BYTES, 'tile', url);
 }

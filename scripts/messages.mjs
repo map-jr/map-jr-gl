@@ -56,6 +56,7 @@ const placeholderNames = [
     ['compat-map.ts', 'name', /the feature has no "id"/, 'method'],
     ['compat-style-images.ts', 'name', /the image "/, 'image name'],
     ['host.ts', 'name', /the image "/, 'image name'],
+    ['map.ts', 'name', /The image "/, 'image name'],
     ['host.ts', 'name', /\}\(\): \$\{/, 'method'],
     ['host.ts', 'e?.message?.replace(/^\\[map-jr-gl\\] /, "")', null, 'cause'],
     ['host.ts', 'Object.keys(next ?? {})[0]', null, 'field'],

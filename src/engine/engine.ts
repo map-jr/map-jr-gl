@@ -9,6 +9,7 @@ import {GLRenderer, SPRITE_ATLAS, emptyTile, type DemRef, type GLTile, type Terr
 import {boxAround, CollisionGrid, flatSize, FULL_CLIP, groundCorners, liftOf, LineLists, moveLabel, padBy, perspective, placeLabels, placing, quadBox, waits, tooFar, renderItems, type Placed, type RenderItem} from '../labels/placement.ts';
 import {BASELINE, EM, GlyphAtlas, type Shaped, type Shaper} from '../labels/text.ts';
 import {fetchWith, finalFailure, httpError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from '../tiles/requests.ts';
+import {checkImage, imageSize, MAX_IMAGE_PIXELS, MAX_TILE_BYTES, readBody} from '../tiles/bounds.ts';
 import {decodeElevation, type DemEncoding} from '../tiles/elevation.ts';
 import type {QuerySet} from '../tiles/query.ts';
 import type {ElevationTile, FeatureStates, Hub, TileBackend, TileRequest} from '../tiles/tiles.ts';
@@ -781,7 +782,7 @@ export class Engine {
             state.loading = true;
             withTimeout(this.fetchAs('Image'))(src.url!).then(async res => {
                 if (!res.ok) throw httpError('image', src.url!, res.status);
-                const image = (res as {image?: ImageBitmap}).image ?? await createImageBitmap(await res.blob());
+                const image = await this.boundedImage(res, 'image', src.url!);
                 if (this.pictures.get(source) === state) { state.gl = this.renderer.createImageTile(image, undefined, {z: 0, x: 0, y: 0, w: 0, key: '0/0/0'}); this.styleVersion++; this.invalidate(); }
                 image.close();
             }).catch(err => this.emit({type: 'error', message: String(err.message), source, ...failed(err)})).finally(() => { state.loading = false; this.invalidate(); });
@@ -1072,10 +1073,12 @@ export class Engine {
             const early = this.answered, got = (f: typeof fetch): typeof fetch => u => early?.get(String(u)) ?? f(u);
             const dense = this.dpr > 1, [sprite, res] = await Promise.all([loadSprite(url, dense, got(withTimeout(this.fetchAs('SpriteJSON')))), got(withTimeout(this.fetchAs('SpriteImage')))(url + (dense ? '@2x.png' : '.png'))]);
             if (!res.ok) throw httpError('sprite image', url + (dense ? '@2x.png' : '.png'), res.status);
-            return {id, sprite, image: (res as {image?: ImageBitmap}).image ?? await createImageBitmap(await res.blob())};
+            return {id, sprite, image: await this.boundedImage(res, 'sprite image', url + (dense ? '@2x.png' : '.png'))};
         }).map(p => p.catch(err => { if (spec === this.spriteUrl) this.emit({type: 'error', message: String(err.message), ...failed(err)}); })))).filter(l => !!l);
         if (spec !== this.spriteUrl || !loaded.length) return;
         const icons: Sprite['icons'] = {}, width = Math.max(...loaded.map(l => l.image.width)), height = loaded.reduce((sum, l) => sum + l.image.height, 0);
+        // (The sheets go into one texture: together they are bounded as one sheet is.)
+        try { checkImage(width, height, MAX_IMAGE_PIXELS, 'sprite image', spec, this.renderer.maxTexture); } catch (err) { for (const l of loaded) l.image.close(); this.emit({type: 'error', message: String((err as Error).message), ...failed(err)}); return; }
         // (Without OffscreenCanvas the engine runs on the page, and the sheets go into a canvas element.)
         const all = loaded.length > 1 ? typeof OffscreenCanvas != 'undefined' ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), {width, height}) : null, ctx = all?.getContext('2d');
         let top = 0;
@@ -1090,6 +1093,19 @@ export class Engine {
         this.iconsRev++; this.iconsAll = true;
         this.styleVersion++;
         this.invalidate();
+    }
+
+    /**
+     * The image of an `image` source or of a sprite sheet, decoded only when it is within `MAX_IMAGE_PIXELS` and
+     * `MAX_TEXTURE_SIZE` (#4068). A protocol can answer with an image that is decoded already.
+     */
+    private async boundedImage(res: Response, what: string, url: string): Promise<ImageBitmap> {
+        const given = (res as {image?: ImageBitmap}).image, bytes = given ? undefined : await readBody(res, MAX_TILE_BYTES, what, url);
+        const size = bytes ? imageSize(bytes) : [given!.width, given!.height];
+        if (size) checkImage(size[0], size[1], MAX_IMAGE_PIXELS, what, url, this.renderer.maxTexture);
+        const image = given ?? await createImageBitmap(new Blob([bytes as BlobPart]));
+        try { checkImage(image.width, image.height, MAX_IMAGE_PIXELS, what, url, this.renderer.maxTexture); } catch (e) { image.close(); throw e; }
+        return image;
     }
 
     /** Takes a face that a style gave out of the browser, and draws the text again without it. */

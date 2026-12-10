@@ -11,6 +11,7 @@ import {GEOJSON_LAYER, GEOJSON_PREFIX, type GeoJSONOptions, type PreparedSource}
 import {decodeVectorTile} from './mvt.ts';
 import type {ContourConfig, DEM} from './contour.ts';
 import {decodePixels, type ImageDecoder} from './exact-pixels.ts';
+import {checkEncoded, MAX_TILE_PIXELS} from './bounds.ts';
 import {part, type PartName, type Parts} from '../engine/parts.ts';
 
 /**
@@ -115,6 +116,7 @@ export class TileBuilder {
         try {
             const st: TileFetchState = {}, bytes = await fetchTile(req.url, this.fetchFn, ac.signal, st, true, undefined, this.pm);
             if (!bytes) return null;
+            checkEncoded(bytes, MAX_TILE_PIXELS, 'tile', req.url);
             // An image that cannot be decoded would fail again, so it is final, as for a raster tile (#2109).
             // (The error of a page without the means to decode stays as it is.)
             const px = await decodePixels(bytes, this.decodeImage).catch((e: Error) => {
@@ -176,12 +178,15 @@ export class TileBuilder {
         try {
             this.images++;
             const st: TileFetchState = {}, got = await fetchTile(req.url, this.fetchFn, ac.signal, st, true, undefined, this.pm);
+            if (got) checkEncoded(got, MAX_TILE_PIXELS, 'tile', req.url);
             const decode = got && 'length' in got ? createImageBitmap(new Blob([got as BlobPart])) : undefined;
             if (decode) { const d = decode.then(() => {}, () => {}); this.decodes.add(d); d.then(() => this.decodes.delete(d)); }
             // An image that cannot be decoded would fail again, so it is final: it is not requested again, as in MapLibre GL JS (#2099).
             const image = decode ? await decode.catch(e => {
                 throw Object.assign(requestError('tile', req.url, __DEV__ ? 'the response is not an image that the browser can decode. Check that the tile URLs of the source give PNG, JPEG or WebP images.' : 'undecodable image', e), {final: true});
             }) : got as ImageBitmap | null;
+            // (A format whose header `checkEncoded` does not read, such as AVIF, is checked once it is decoded.)
+            if (image) try { checkEncoded(image, MAX_TILE_PIXELS, 'tile', req.url); } catch (e) { image.close(); throw e; }
             return {...st, image};
         } finally { this.images--; this.aborts.delete(req.id); }
     }

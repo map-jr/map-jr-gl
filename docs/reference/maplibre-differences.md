@@ -216,6 +216,13 @@ As in MapLibre GL JS, `sparse: true` draws the nearest ancestor in place of a ti
 - A status 4xx other than 404, 408 and 429, a rejection by a custom protocol, an error of `transformRequest` and a raster tile
   whose image cannot be decoded are final, as in MapLibre GL JS.
 
+### A file or an image above a size bound
+
+- **MapLibre GL JS:** A tile, a style, a TileJSON file, a GeoJSON file and an image are read and decoded at any size (MapLibre GL JS 6.17).
+- **This library (both entries):** Each of these files has a bound on its bytes, and each image has a bound on its pixels
+  (see [Size bounds of files](description.md#size-bounds-of-files)). A file above its bound fails alone, as a failed request does, and
+  the map goes on without it. No tile, TileJSON file, GeoJSON file or sprite in common use reaches a bound.
+
 ### A glyph file whose request fails
 
 - **MapLibre GL JS:** The labels draw the characters of the file with the fonts of the device. The map fires no `error` and does not request the file again.
