@@ -1275,7 +1275,9 @@ try {
             await page.locator('[data-home-slider="pitch"]').fill('20');
             const pitched = await page.waitForFunction(() => Math.round(document.querySelector('[data-home-map]').__homeMap.state.get().view.pitch) === 20, null, {timeout: 5000}).then(() => true, () => false);
             check('home page: the slider "Pitch" of the demo "Camera" sets the pitch of the map', pitched);
-            // A place of "Fly to" is a flight, also when it is far: on the way the map is between the two places.
+            // A place of "Fly to" is a flight, also when it is far: on the way the map is between the two places. The flight
+            // starts after `preload: true` has waited up to 2 s for tiles, and in software WebGL the frames are slow, so the
+            // samples run until the map is at Tokyo, for at most 20 s.
             await page.locator('[data-choice="place-Tokyo"]').click();
             const flying = await page.evaluate(() => new Promise(done => {
                 const map = document.querySelector('[data-home-map]').__homeMap;
@@ -1283,7 +1285,7 @@ try {
                 const timer = setInterval(() => {
                     const x = map.state.get().view.center[0];
                     seen.push(Math.round(x));
-                    if (seen.length >= 40) { clearInterval(timer); done({between: seen.some(each => Math.abs(each - start) > 1 && Math.abs(each - 139.77) > 1), seen: seen.join(' ')}); }
+                    if (Math.abs(x - 139.77) < 1 || seen.length >= 200) { clearInterval(timer); done({between: seen.some(each => Math.abs(each - start) > 1 && Math.abs(each - 139.77) > 1), seen: [...new Set(seen)].join(' ')}); }
                 }, 100);
             }));
             check('home page: "Fly to" Tokyo flies and does not jump', flying.between, flying.seen);

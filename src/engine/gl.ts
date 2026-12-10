@@ -2564,18 +2564,20 @@ export class GLRenderer {
                 // moves, the images of a label with an icon move with its text and its icon, as the icon does above. An image
                 // takes `text-opacity`, also a value for each feature (`LabelSrc.op`), as in MapLibre GL JS; #3515.)
                 const glide = !!s?.moving && !!l.icon, fade = Math.min(1, l.opacity) * Math.min(1, (this.paint.get(l.layer) ?? NO_PAINT)[4] ?? (l.alpha ?? 1) * (l.src.op ?? 1)) * 0.999, near = !glide && nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr && !glide;
-                // One image of the text, centered at (cx, cy) from the anchor of the label, w by h pixels.
+                // One image of the text, centered at (cx, cy) from the anchor of the label, w by h pixels. Where MapLibre GL JS
+                // reads single texels of the images in text (`near`), it does so at any pixel ratio of the image and does not
+                // round their place to a pixel, so neither does this (#1738).
                 const quad = (img: NonNullable<ReturnType<typeof lookup>>, cx: number, cy: number, w: number, h: number) => {
-                    const x0 = flat ? snap(l.x + cx - w / 2) - l.x : cx - w / 2, y0 = flat ? snap(l.y + cy - h / 2) - l.y : cy - h / 2;
+                    const x0 = flat && !near ? snap(l.x + cx - w / 2) - l.x : cx - w / 2, y0 = flat && !near ? snap(l.y + cy - h / 2) - l.y : cy - h / 2;
                     room(60);
                     for (const [ux, uy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
                         const dx = x0 + ux * w, dy = y0 + uy * h;
-                        vertex(l.x + dx * cos + dy * nx + second(fr, 0, dx, dy), l.y + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, fade, near && img.pixelRatio === dpr ? still2 : plain);
+                        vertex(l.x + dx * cos + dy * nx + second(fr, 0, dx, dy), l.y + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, fade, near ? still2 : plain);
                     }
                 };
                 if (l.curve) {
                     // Text along a line: an image has its own place and angle on the line, as a glyph has (see `textQuads`),
-                    // and sits where it sits in horizontal text relative to the baseline (one unit after its place, see below), as
+                    // and sits where it sits in horizontal text relative to the baseline (one pixel times its font-scale after its place, see below), as
                     // in MapLibre GL JS (`getGlyphQuads`); #3963.
                     const glyphs = shaped.lines[0].glyphs!, curve = l.curve, up = EM * BASELINE * (shaped.lines[0].scale ?? 1);
                     for (let i = 0; i < glyphs.length; i++) {
@@ -2587,7 +2589,7 @@ export class GLRenderer {
                         const tint = [img.x, img.y, img.width * 4096 + img.height, -3];
                         room(60);
                         for (const [ux, uy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
-                            const dx = (g.scale ?? 1) * k + ux * w, dy = y0 + uy * h;
+                            const dx = (g.scale ?? 1) + ux * w, dy = y0 + uy * h;
                             vertex(ox + dx * gcos + dy * px, oy + dx * gsin + dy * py, img.x + ux * img.width, img.y + uy * img.height, fade, tint);
                         }
                     }
@@ -2608,11 +2610,13 @@ export class GLRenderer {
                     const justify = l.justify ?? l.src.justify;
                     let pen = justify < 0 ? -shaped.width / 2 : justify > 0 ? shaped.width / 2 - line.width : -line.width / 2;
                     const mid = lineMiddle(shaped, row);
-                    // (An image starts one unit of its text after its place, as in MapLibre GL JS, where the metrics of an image
-                    // have "left" 1 (`shapeImageSection`); #3963.)
+                    // (An image starts one pixel times its font-scale after its place and sits 3 such pixels lower, as in MapLibre
+                    // GL JS, where the metrics of an image have "left" 1 and "top" -3 (`shapeImageSection`), which `getGlyphQuads`
+                    // multiplies by a scale that the text size cancels; #3963, #1738. MapLibre GL JS also puts the bottom of an
+                    // image 7 units below the middle of its line (`-17` in `shapeLines`), where the shaping here puts it 12.)
                     for (const g of line.glyphs) {
-                        const img = g.image ? lookup(g.image) : undefined;
-                        if (img && !!img.custom === custom) quad(img, (pen + (g.scale ?? 1) + g.advance / 2) * k, (mid + (g.dy ?? 0)) * k, g.advance * k, g.imageHeight! * k);
+                        const img = g.image ? lookup(g.image) : undefined, fs = g.scale ?? 1;
+                        if (img && !!img.custom === custom) quad(img, (pen + g.advance / 2) * k + fs, (mid + (g.dy ?? 0) - 5) * k + 3 * fs, g.advance * k, g.imageHeight! * k);
                         pen += g.advance + l.src.spacing * EM;
                     }
                 });
