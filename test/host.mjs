@@ -4560,7 +4560,12 @@ for (const renderer of renderers) {
 
         // 5b. One method to find features, and the same question kept up to date.
         const found = await page.evaluate(async () => {
-            const h = window.t.host, c = h.state.get().view.center, wait = ms => new Promise(r => setTimeout(r, ms));
+            const h = window.t.host, wait = ms => new Promise(r => setTimeout(r, ms));
+            // Earlier checks leave the view anywhere, so the check sets its starting view and waits until the map is still and idle (#3812).
+            const start = window.t.spec.initialView;
+            h.moveTo({center: start.center, zoom: start.zoom, bearing: 0, pitch: 0, duration: 0});
+            for (let i = 0, end = Date.now() + 8000; Date.now() < end; i = h.state.get().idle ? i + 1 : 0) { if (i >= 6) break; await wait(100); }
+            const c = h.state.get().view.center;
             const sources = Object.keys(window.t.spec.style.sources).filter(id => window.t.spec.style.sources[id].type === 'vector');
             const drawnAtPoint = await h.queryFeatures({x: 450, y: 300}), drawnAtPosition = await h.queryFeatures(c), drawnAll = await h.queryFeatures();
             const layers = [...new Set(drawnAll.map(f => f.layer.id))].slice(0, 1), drawnInLayer = await h.queryFeatures({layers}), drawnInLayerToo = await h.queryFeatures(undefined, {layers});
