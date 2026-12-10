@@ -2,9 +2,12 @@
 // engine (its sources and sprite found, its layers checked). The page script loads this file, so it must not import
 // the expression compiler or the text shaper: those are for the engine and the tile workers.
 import {httpError} from '../tiles/requests.ts';
+import {MAX_GEOJSON_BYTES, MAX_JSON_BYTES, readJSON} from '../tiles/bounds.ts';
 import type {GeoJSONOptions} from '../tiles/geojson.ts';
 import {MERCATOR, projectionOf, type TileMatrixSet} from '../geo/geo.ts';
 // (The reader for PMTiles archives is loaded only for a style that has one: the page script stays small.)
+import {isPmtiles} from './pmtiles-url.ts';
+export {isPmtiles};
 const PM_PREFIX = 'pmtiles://';
 /** A URL of a custom protocol (`addProtocol`), which can have another URL inside: `cog://https://example.com/a.tif`. */
 const CUSTOM = /^(?!https?:\/\/)[a-z][a-z0-9+.-]*:\/\//i;
@@ -212,7 +215,7 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
         const res = await fetchFn(url);
         if (!res.ok) throw httpError('style', url, res.status);
         base = url;
-        style = await res.json();
+        style = await readJSON(res, MAX_JSON_BYTES, 'style', url);
     }
     // A source or a layer that is not an object is left out with a message, and the rest of the style is used (#653).
     const isObject = (x: unknown) => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -233,7 +236,7 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
                 data = await get(raw, url, async () => {
                     const res = await fetchFn(url);
                     if (!res.ok) throw httpError('GeoJSON', url, res.status);
-                    return res.json();
+                    return readJSON(res, MAX_GEOJSON_BYTES, 'GeoJSON', url);
                 }, name);
                 if (data === SKIP) return;
             }
@@ -257,9 +260,9 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
         // `emptyResponse`. The value "missing" warns one time for each source object (#1695).
         if (raw.emptyResponse === 'missing' && !noMissing.has(raw)) { noMissing.add(raw); console.warn(`[map-jr-gl] E1695 The source "${name}": "emptyResponse": "missing" has no effect, and an empty tile draws nothing, as in MapLibre GL JS. Remove "emptyResponse".`); }
         let src = raw;
-        if (typeof src.url === 'string' && src.url.startsWith(PM_PREFIX)) {
+        if (typeof src.url === 'string' && isPmtiles(src.url)) {
             // A PMTiles archive: its header supplies the zoom range, and tiles are addressed inside the archive.
-            const at = src.url.slice(PM_PREFIX.length), file = base ? new URL(at, base).href : at;
+            const at = src.url.startsWith(PM_PREFIX) ? src.url.slice(PM_PREFIX.length) : src.url, file = base ? new URL(at, base).href : at;
             const info = await get(raw, file, async () => (await import('../tiles/pmtiles-info.ts')).archive(file, fetchFn).info(), name);
             if (info === SKIP) return;
             src = {minzoom: info.minzoom, maxzoom: info.maxzoom, ...info.bounds && {bounds: info.bounds}, attribution: info.attribution, ...raw, tiles: [`${PM_PREFIX}${file}/{z}/{x}/{y}`], head: info.head && {url: file, bytes: info.head}};
@@ -268,7 +271,7 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
             const json = await get(raw, url, async () => {
                 const res = await fetchFn(url);
                 if (!res.ok) throw httpError('source', url, res.status);
-                const j = await res.json();
+                const j = await readJSON(res, MAX_JSON_BYTES, 'source', url);
                 // (A TileJSON without a list of tile URLs fails here, so that only its source is left out; #4070.)
                 tileList(j?.tiles, url, name);
                 return j;
@@ -392,7 +395,7 @@ export async function loadSprite(url: string, highDensity: boolean, fetchFn: typ
     if (!res.ok) throw httpError('sprite', base + '.json', res.status);
     const icons: Record<string, SpriteIcon> = Object.create(null);
     // (An icon that is not an object with numbers is left out, and the other icons of the sprite are used; #4070.)
-    const json = await res.json();
+    const json = await readJSON(res, MAX_JSON_BYTES, 'sprite', base + '.json');
     for (const [name, i] of Object.entries(json && typeof json === 'object' ? json : {}) as [string, SpriteIcon][]) if (i && typeof i === 'object' && [i.x, i.y, i.width, i.height].every(Number.isFinite)) icons[name] = i;
     let width = 0, height = 0;
     for (const i of Object.values(icons)) { width = Math.max(width, i.x + i.width); height = Math.max(height, i.y + i.height); }

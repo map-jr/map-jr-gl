@@ -49,7 +49,7 @@ export default async function events({page, mode}) {
         v.setUint32(8, 127, true); v.setUint32(16, dir.length, true); v.setUint32(56, 127 + dir.length, true); v.setUint32(64, tile.length, true);
         file[97] = 1; file[98] = 1; file[99] = 1; file[100] = 0; file[101] = 0;
         file.set(dir, 127); file.set(tile, 127 + dir.length);
-        window.pmURL = URL.createObjectURL(new Blob([file]));
+        window.pmURL = URL.createObjectURL(new Blob([file])); window.pmBytes = [...file];
         m.addSource('admin', {type: 'vector', url: 'pmtiles://' + window.pmURL});
         m.addLayer({id: 'counties', type: 'line', source: 'admin', 'source-layer': 'county_features', paint: {'line-color': '#70c', 'line-width': 2}});
         // Adding the source first fetches the archive's header, so poll until the source answers queries.
@@ -62,6 +62,28 @@ export default async function events({page, mode}) {
     });
     check(`[${mode}] PMTiles archive source`, pm.includes('New York'), JSON.stringify(pm));
     await page.evaluate(() => { window.map.removeLayer('counties'); window.map.removeSource('admin'); URL.revokeObjectURL(window.pmURL); });
+    await idle(page);
+
+    // The same archive at a URL that ends in `.pmtiles`, without `pmtiles://`, is read as an archive too (#4100).
+    const pmBytes = Buffer.from(await page.evaluate(() => window.pmBytes));
+    await page.route('**/t4100/a.pmtiles*', r => {
+        const [, a, b] = /bytes=(\d+)-(\d+)/.exec(r.request().headers().range ?? '') ?? [];
+        r.fulfill(a ? {status: 206, contentType: 'application/octet-stream', headers: {'content-range': `bytes ${a}-${Math.min(+b, pmBytes.length - 1)}/${pmBytes.length}`}, body: pmBytes.subarray(+a, +b + 1)} : {status: 200, contentType: 'application/octet-stream', body: pmBytes});
+    });
+    const pmPlain = await page.evaluate(async () => {
+        const m = window.map;
+        m.addSource('plain', {type: 'vector', url: location.origin + '/t4100/a.pmtiles?v=1'});
+        m.addLayer({id: 'plain-line', type: 'line', source: 'plain', 'source-layer': 'county_features', paint: {'line-color': '#70c', 'line-width': 2}});
+        for (let i = 0; i < 40; i++) {
+            const found = await m.querySource('plain', [-74.0065, 40.7085], {sourceLayers: ['county_features']});
+            if (found.length) return found.map(f => f.properties.NAME);
+            await new Promise(r => setTimeout(r, 250));
+        }
+        return [];
+    });
+    check(`[${mode}] A vector source with a plain .pmtiles URL reads the archive (#4100)`, pmPlain.includes('New York'), JSON.stringify(pmPlain));
+    await page.evaluate(() => { window.map.removeLayer('plain-line'); window.map.removeSource('plain'); delete window.pmBytes; });
+    await page.unroute('**/t4100/a.pmtiles*');
     await idle(page);
 
     // Resizing: the canvas ends up exactly covering the container, with the map centre still in the middle.

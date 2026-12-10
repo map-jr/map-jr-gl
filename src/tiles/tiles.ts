@@ -11,6 +11,7 @@ import {GEOJSON_LAYER, GEOJSON_PREFIX, type GeoJSONOptions, type PreparedSource}
 import {decodeVectorTile} from './mvt.ts';
 import type {ContourConfig, DEM} from './contour.ts';
 import {decodePixels, type ImageDecoder} from './exact-pixels.ts';
+import {checkEncoded, checkImage, MAX_TILE_PIXELS} from './bounds.ts';
 import {part, type PartName, type Parts} from '../engine/parts.ts';
 
 /**
@@ -85,7 +86,7 @@ export class TileBuilder {
     private loadDEM = (url: string, encoding: DemEncoding, c: Parts['dem'], seen: (expires?: number) => void): Promise<DEM | null> => {
         let e = this.dems.get(url);
         if (!e || e.expires! <= Date.now()) {
-            const st: TileFetchState = {}, entry: {dem: Promise<DEM | null>; expires?: number} = {dem: fetchTile(url, this.fetchFn, undefined, st, true, undefined, this.pm).then(bytes => (entry.expires = st.expires, bytes ? c.decodeDEM(bytes, encoding, this.decodeImage) : null))};
+            const st: TileFetchState = {}, entry: {dem: Promise<DEM | null>; expires?: number} = {dem: fetchTile(url, this.fetchFn, undefined, st, true, undefined, this.pm).then(bytes => (entry.expires = st.expires, bytes ? c.decodeDEM(bytes, encoding, this.decodeImage, url) : null))};
             e = entry;
             this.dems.delete(url);
             this.dems.set(url, e);
@@ -115,6 +116,7 @@ export class TileBuilder {
         try {
             const st: TileFetchState = {}, bytes = await fetchTile(req.url, this.fetchFn, ac.signal, st, true, undefined, this.pm);
             if (!bytes) return null;
+            checkEncoded(bytes, MAX_TILE_PIXELS, 'tile', req.url);
             // An image that cannot be decoded would fail again, so it is final, as for a raster tile (#2109).
             // (The error of a page without the means to decode stays as it is.)
             const px = await decodePixels(bytes, this.decodeImage).catch((e: Error) => {
@@ -122,7 +124,10 @@ export class TileBuilder {
                 // (A limit of the server render, E4079, names itself and stays as it is.)
                 if (e.message?.startsWith('[map-jr-gl]')) throw Object.assign(e, {final: true});
                 throw Object.assign(requestError('tile', req.url, __DEV__ ? 'the response is not an image that the browser can decode. Check that the tile URLs of the source give PNG or WebP images.' : 'undecodable image', e), {final: true});
-            }), {width: w, height: h} = px, all = new Float32Array(w * h), G = heightGridSize(w, h);
+            }), {width: w, height: h} = px;
+            // (A format whose header `checkEncoded` does not read, such as AVIF, is checked once it is decoded.)
+            checkImage(w, h, MAX_TILE_PIXELS, 'tile', req.url);
+            const all = new Float32Array(w * h), G = heightGridSize(w, h);
             let lo = Infinity, hi = -Infinity;
             for (let k = 0; k < w * h; k++) {
                 const v = all[k] = decodeElevation(px.data, k * 4, req.encoding);
@@ -178,12 +183,15 @@ export class TileBuilder {
         try {
             this.images++;
             const st: TileFetchState = {}, got = await fetchTile(req.url, this.fetchFn, ac.signal, st, true, undefined, this.pm);
+            if (got) checkEncoded(got, MAX_TILE_PIXELS, 'tile', req.url);
             const decode = got && 'length' in got ? createImageBitmap(new Blob([got as BlobPart])) : undefined;
             if (decode) { const d = decode.then(() => {}, () => {}); this.decodes.add(d); d.then(() => this.decodes.delete(d)); }
             // An image that cannot be decoded would fail again, so it is final: it is not requested again, as in MapLibre GL JS (#2099).
             const image = decode ? await decode.catch(e => {
                 throw Object.assign(requestError('tile', req.url, __DEV__ ? 'the response is not an image that the browser can decode. Check that the tile URLs of the source give PNG, JPEG or WebP images.' : 'undecodable image', e), {final: true});
             }) : got as ImageBitmap | null;
+            // (A format whose header `checkEncoded` does not read, such as AVIF, is checked once it is decoded.)
+            if (image) try { checkEncoded(image, MAX_TILE_PIXELS, 'tile', req.url); } catch (e) { image.close(); throw e; }
             return {...st, image};
         } finally { this.images--; this.aborts.delete(req.id); }
     }
@@ -250,8 +258,14 @@ export class TileBuilder {
     /** The load of the code of `within` and `distance`, when the style of this map uses one of them. */
     private geo?: Promise<void>;
 
-    /** Builds a tile. (`within` and `distance` see the tile through `geo.tile`, which is set right before.) */
+    /**
+     * Builds a tile. (`within` and `distance` see the tile through `geo.tile`, which is set right before.) A build that
+     * fails would fail again on the same bytes, so its error is final: the engine does not build the tile again every 15 s (#4069).
+     */
     private build(data: TileLayers, req: TileRequest): TileIR {
+        try { return this.built(data, req); } catch (e) { throw final(e); }
+    }
+    private built(data: TileLayers, req: TileRequest): TileIR {
         geo.tile = req.at;
         let layers = this.bySource.get(req.source) ?? [];
         if (req.state) {
@@ -419,7 +433,7 @@ export class TileBuilder {
         let entry = this.asked.get(key);
         this.asked.delete(key);
         // (An entry is for the bytes that were fetched last, and for the `promoteId` of the sources: `setContours` drops all.)
-        if (entry?.bytes !== bytes) entry = {bytes, layers: decode(bytes, this.ids[source]), boxes: Object.create(null)};
+        if (entry?.bytes !== bytes) { let layers; try { layers = decode(bytes, this.ids[source]); } catch (e) { throw final(e); } entry = {bytes, layers, boxes: Object.create(null)}; }
         // (The entry that was asked last is the last of the map; the one asked longest ago goes.)
         this.asked.set(key, entry);
         if (this.asked.size > ASKED_TILES) this.asked.delete(this.asked.keys().next().value!);
@@ -428,6 +442,9 @@ export class TileBuilder {
 }
 
 type Decoder = (bytes: Uint8Array, promoteId?: string | Record<string, string>) => TileLayers;
+
+/** Marks the error of a decode or a build as final: the same bytes would fail again (#4069). The engine reports it for each tile (`built`). */
+const final = (e: unknown) => Object.assign(e instanceof Error ? e : new Error(String(e)), {final: true, built: true});
 
 /** What the engine needs from wherever tiles are built. */
 /** Feature states by "sourceLayer|id"; `null` means that the feature has no state any more. */
@@ -533,7 +550,7 @@ export class PortBackend implements TileBackend {
             const p = this.pending.get(e.data.id);
             if (!p) return;
             this.pending.delete(e.data.id);
-            if (e.data.error) p.reject(Object.assign(new Error(e.data.error), {final: e.data.final, retryAfter: e.data.retryAfter, status: e.data.status, url: e.data.url}));
+            if (e.data.error) p.reject(Object.assign(new Error(e.data.error), {final: e.data.final, built: e.data.built, retryAfter: e.data.retryAfter, status: e.data.status, url: e.data.url}));
             else if (e.data.tile) p.resolve({layers: e.data.tile.layers, labels: unpackLabels(e.data.tile.labels), icons: e.data.tile.icons, z: e.data.tile.z, expires: e.data.tile.expires, etag: e.data.tile.etag, unchanged: e.data.tile.unchanged, empty: e.data.tile.empty, fault: e.data.tile.fault, same: e.data.tile.same});
             else p.resolve(e.data.result);
         };
@@ -618,10 +635,10 @@ export function serveTiles(port: Port) {
                 err => port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, retryAfter: (err as {retryAfter?: number}).retryAfter, status: (err as {status?: number}).status, url: (err as {url?: string}).url}));
         } else if (m.type === 'load') {
             try {
-                const {tile, transfer} = await finish(await builder.loadIR(m.req), m.req);
+                const ir = await builder.loadIR(m.req), {tile, transfer} = await finish(ir, m.req).catch(e => { throw final(e); });
                 port.postMessage({id: m.req.id, tile: {layers: tile.layers, labels: packLabels(tile.labels), icons: tile.icons, z: tile.z, expires: tile.expires, etag: tile.etag, unchanged: tile.unchanged, empty: tile.empty, fault: tile.fault, same: tile.same}}, transfer);
             } catch (err) {
-                port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, retryAfter: (err as {retryAfter?: number}).retryAfter, status: (err as {status?: number}).status, url: (err as {url?: string}).url});
+                port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, built: (err as {built?: boolean}).built, retryAfter: (err as {retryAfter?: number}).retryAfter, status: (err as {status?: number}).status, url: (err as {url?: string}).url});
             }
         }
     };

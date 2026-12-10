@@ -109,6 +109,41 @@ export default async function globe({page, mode, workerCan}) {
         const back = await redPixels();
         await page.evaluate(() => { const el = window.farMap.getContainer(); window.farMap.remove(); el.remove(); });
         check(`[${mode}] the globe: a label that turns behind the globe is not drawn in the next frame`, front > 50 && back === 0, JSON.stringify({front, back}));
+        // The atmosphere of a `sky` is drawn under the labels (#4097): a black label in the bright band of the atmosphere near
+        // the edge of the globe keeps the pixels of its letters as they are without a sky. (With the atmosphere over the
+        // labels, the letters were lighter by 119 of 255 on average, ran 2026-12-10.)
+        {
+            const shot = async sky => {
+                const at = await page.evaluate(async ({renderer, sky}) => {
+                    const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:600px;z-index:60;background:#fff'}));
+                    const style = {version: 8, projection: {type: 'globe'}, ...sky ? {sky: {'atmosphere-blend': 1}} : {}, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [-51, 55]}}},
+                        layers: [{id: 'bg', type: 'background', paint: {'background-color': '#0000ff'}}, {id: 'l', type: 'symbol', source: 'p', layout: {'text-field': 'W', 'text-size': 32, 'text-allow-overlap': true}, paint: {'text-color': '#000000'}}]};
+                    const map = window.haloMap = new mod.Map({container: el, style, center: [0, 0], zoom: 1.6, renderer, attributionControl: false});
+                    await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+                    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                    const p = map.project([-51, 55]);
+                    return [Math.round(p.x), Math.round(p.y)];
+                }, {renderer: mode, sky});
+                const png = PNG.sync.read(await page.screenshot({clip: {x: 0, y: 0, width: 600, height: 600}}));
+                await page.evaluate(() => { const el = window.haloMap.getContainer(); window.haloMap.remove(); el.remove(); });
+                return {at, png};
+            };
+            const lit = await shot(true), plain = await shot(false);
+            // (The pixels that are black or nearly black without the sky are the inside of the letter; its edges blend with
+            // the color under them, which the atmosphere changes.)
+            // (`band` is how much the sky lightens the blue ground around the letter: without it, the check proves nothing.)
+            let n = 0, sum = 0, worst = 0, band = 0;
+            const [cx, cy] = plain.at, w = plain.png.width;
+            for (let y = cy - 20; y < cy + 20; y++) for (let x = cx - 20; x < cx + 20; x++) {
+                const i = (y * w + x) * 4, was = plain.png.data.subarray(i, i + 3), now = lit.png.data.subarray(i, i + 3);
+                if (was.join() === '0,0,255') band = Math.max(band, now[0] - was[0]);
+                if (was[2] > 8) continue;
+                const d = Math.max(...[0, 1, 2].map(k => now[k] - was[k]));
+                n++; sum += d; worst = Math.max(worst, d);
+            }
+            check(`[${mode}] the globe: the atmosphere of a sky is drawn under the labels, so a label near the edge of the globe keeps its color (#4097)`,
+                lit.at.join() === plain.at.join() && n > 50 && sum / n < 10 && band > 40, JSON.stringify({at: plain.at, n, mean: +(sum / n).toFixed(1), worst, band}));
+        }
         // A fill-extrusion layer draws on the globe at zoom 4, with its height along the normal of the sphere, and not
         // when it is on the far side (#1429).
         const towers = await page.evaluate(async renderer => {

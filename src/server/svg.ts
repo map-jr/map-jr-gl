@@ -742,7 +742,11 @@ export function svgParts(s: SVGScene): SVGParts {
                     return [lo, (last ? Math.min(m, o + n) : o + n) - lo];
                 };
                 const [vx, vw] = fit((l - x0) * u / pw, cw * u / pw, u, pw * whole < u + 0.01, !cx[a], cx[a + 2] === sw), [vy, vh] = fit((t - y0) * v / ph, ch * v / ph, v, ph * whole < v + 0.01, !cy[b], cy[b + 2] === sh);
-                if (cw > 0 && ch > 0) icon += `<svg x="${num(l)}" y="${num(t)}" width="${num(cw)}" height="${num(ch)}" viewBox="${num(sx + cx[a] + vx)} ${num(sy + cy[b] + vy)} ${num(vw)} ${num(vh)}" preserveAspectRatio="none"><use href="#${id}"${fx}/></svg>`;
+                // (A turned icon is smoothed along its edge, where the browser reads the pixels of the sheet across the edge: the
+                // neighbors of the icon in the sheet showed as specks at its corners, #4002. The outer edge of a turned icon is
+                // cut in by half a pixel, with its view of the image, so that the browser reads only the icon. A stretched icon is not: it is cut at its parts already.)
+                const e0 = rot && !fitted && !cx[a] ? 0.5 : 0, e1 = rot && !fitted && cx[a + 2] === sw ? 0.5 : 0, f0 = rot && !fitted && !cy[b] ? 0.5 : 0, f1 = rot && !fitted && cy[b + 2] === sh ? 0.5 : 0;
+                if (cw > e0 + e1 && ch > f0 + f1) icon += `<svg x="${num(l + e0)}" y="${num(t + f0)}" width="${num(cw - e0 - e1)}" height="${num(ch - f0 - f1)}" viewBox="${num(sx + cx[a] + vx + e0 * u / pw)} ${num(sy + cy[b] + vy + f0 * v / ph)} ${num(vw - (e0 + e1) * u / pw)} ${num(vh - (f0 + f1) * v / ph)}" preserveAspectRatio="none"><use href="#${id}"${fx}/></svg>`;
             }
             body.push(rot ? `<g${rot}>${icon}</g>` : icon);
         }
@@ -970,6 +974,8 @@ export function svgParts(s: SVGScene): SVGParts {
     const marks: [string, number, string?][] = [];
     const blurred = new Set<string>();
     let masks = 0;
+    // (The place of the atmosphere in `body`: before the first visible symbol layer with labels, as `first` in gl.ts; #4097.)
+    let airAt = -1;
     // The opacity of a layer goes through an array of doubles, so that it is a double for V8 whatever the style wrote. Layers
     // of opacity 1 (a small integer) and then one of 0.5 made the compiled code leave at the first 0.5 (#3402).
     const op = [.5];
@@ -977,7 +983,7 @@ export function svgParts(s: SVGScene): SVGParts {
         // (The path units of the fills and lines of the layer for each pixel: its own `precision`, else that of the scene; #3711.)
         const r = L.ssr?.precision ? 1 / L.ssr.precision : R;
         marks.push([L.id, body.length]);
-        if (L.type === 'symbol') { symbols(byLayer.get(L.id) ?? [], L); byLayer.delete(L.id); continue; }
+        if (L.type === 'symbol') { if (airAt < 0 && byLayer.get(L.id)?.length && L.visible && zoom >= L.minzoom && zoom < L.maxzoom) airAt = body.length; symbols(byLayer.get(L.id) ?? [], L); byLayer.delete(L.id); continue; }
         if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom) continue;
         if (L.type === 'heatmap' || L.type === 'color-relief') { s.skipped?.(L.id, L.type + ' layers'); continue; } // drawn by the client only for now
         // (A `hillshade` layer is drawn as raster tiles, which the server shades, under the key `HILLSHADE` and its id; #3210.)
@@ -1562,6 +1568,7 @@ export function svgParts(s: SVGScene): SVGParts {
     }
     // Each style layer that drew something is a group with its id in `data-layer`. It is not an `id`: the ids of one
     // document must be unique, and the clip, path and icon ids above or a second SVG on the same page could repeat it.
+    if (airAt < 0) airAt = body.length;
     marks.push(['', body.length]);
     // (Labels of a layer that `layers` does not have are drawn above all layers.)
     for (const list of byLayer.values()) symbols(list);
@@ -1571,9 +1578,9 @@ export function svgParts(s: SVGScene): SVGParts {
         body[at] = `<g data-layer="${escapeXML(layer)}"${extra ?? ''}>${body[at]}`;
         body[end - 1] += '</g>';
     });
-    // (The atmosphere is over the layers and the labels, as in the map.)
+    // (The atmosphere is over the layers below the first symbol layer and under the labels, as in the map.)
     const air = halo(tr, s.sky as Sky | undefined, s.light, 'atmosphere');
-    if (air) { defs.push(air[0]); body.push(air[1]); }
+    if (air) { defs.push(air[0]); body[airAt] = air[1] + (body[airAt] ?? ''); }
 
     return {open: `<svg xmlns="http://www.w3.org/2000/svg" width="${tr.width}" height="${tr.height}" viewBox="0 0 ${tr.width} ${tr.height}" role="img" aria-label="${escapeXML(s.label ?? 'Map')}"${s.rootAttrs ? ' ' + s.rootAttrs : ''}>`, defs, body: body.join('')};
 }

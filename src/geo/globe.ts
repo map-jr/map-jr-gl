@@ -575,10 +575,11 @@ export function holdGlobe(this: any, wanted: Set<string>, frameNo: number) {
 }
 
 /**
- * The atmosphere around the globe, over the layers, as MapLibre GL JS's drawAtmosphere does: only for a style with a
- * `sky`. The blend is atmosphere-blend times the change to the globe, and it fades out as the camera comes within ten
- * heights of the atmosphere (100 km) of the ground. The sun comes from the position of `light`: with the anchor
- * `map` it stays over one place of the globe, with `viewport` (the default) it turns with the view.
+ * The atmosphere around the globe, as MapLibre GL JS's drawAtmosphere draws it: only for a style with a `sky`. The
+ * engine draws it under the labels and the icons (#4097), where MapLibre GL JS draws it over all layers. The blend is
+ * atmosphere-blend times the change to the globe, and it fades out as the camera comes within ten heights of the
+ * atmosphere (100 km) of the ground. The sun comes from the position of `light`: with the anchor `map` it stays over
+ * one place of the globe, with `viewport` (the default) it turns with the view.
  */
 export function drawHalo(this: any, s: Scene) {
     const g = s.globe, tr = s.tr;
