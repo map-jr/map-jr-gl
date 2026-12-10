@@ -39,7 +39,7 @@ function mapIn(container: MaybeRefOrGetter<HTMLElement | null | undefined>, spec
     onMounted(async () => {
         const el = toValue(container);
         if (!el) return;
-        const {makeMap} = await import('./page/host.ts');
+        const {makeMap} = await import('./page/vue-host.ts');
         if (gone) return;
         const made = host.value = makeMap(el, unwrapped(toValue(spec)), name);
         state.value = made.state.get();
@@ -159,7 +159,7 @@ export const MapOverlay = defineComponent({
         const holder = shallowRef<HTMLElement | null>(null);
         watch([holder, () => props.color], async ([element, color]) => {
             if (!element) return;
-            const made = (await import('./page/host.ts')).defaultPin({color});
+            const made = (await import('./page/vue-host.ts')).defaultPin({color});
             if (holder.value === element) element.replaceChildren(made);
         }, {flush: 'post', immediate: true});
         // (Not shown until it is on the map: on a server, and before the map has started, it has no position.)

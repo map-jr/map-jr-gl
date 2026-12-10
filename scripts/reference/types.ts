@@ -37,6 +37,7 @@ export type MapDataEvent = host.MapDataEvent;
 export type ViewInput = host.ViewInput;
 export type InitialView = host.InitialView;
 export type MoveToOptions = host.MoveToOptions;
+export type MoveFlyOptions = host.MoveFlyOptions;
 export type OverlayOptions = host.OverlayOptions;
 export type MapOverlay = host.MapOverlay;
 export type FeatureOptions = host.FeatureOptions;
