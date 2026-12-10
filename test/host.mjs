@@ -2932,7 +2932,7 @@ for (const renderer of renderers) {
         // Icons that need no place among the labels are drawn from buffers of the tiles. The picture is the same as for
         // icons that are placed with the labels (a sort key makes the layer use that way). The style has no labels here:
         // a label is drawn over a placed icon.
-        const shot = async () => { await page.evaluate(() => window.t.settle()); return (await page.screenshot()).toString('base64'); };
+        const shot = async view => { await page.evaluate(view => window.t.settle(view), view); return (await page.screenshot()).toString('base64'); };
         await page.evaluate(() => {
             const t = window.t, c = t.host.state.get().view.center;
             let seed = 7; const rand = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
@@ -2941,29 +2941,38 @@ for (const renderer of renderers) {
             t.arrows = more => ({...t.style, sources: {...t.style.sources, arrows: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
                 layers: [...t.style.layers.filter(l => l.type !== 'symbol'), {id: 'arrows', type: 'symbol', source: 'arrows', paint: {'icon-opacity': ['get', 'alpha'], 'icon-translate': [7, 3]},
                     layout: {'icon-image': 'arrow', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-anchor': 'top-left', 'icon-offset': [6, -4], 'icon-size': ['get', 'size'], 'icon-rotate': ['get', 'turn'], ...more}}]});
-            // (The map is idle and stays idle for a second. The store calls back only on a change, so a map that is
-            // already idle counts from now: a change that the map makes without leaving idle would otherwise wait 30 s.)
-            t.settle = () => new Promise(done => { let at = t.host.state.get().idle ? performance.now() : 0; const off = t.host.state.subscribe(s => s.idle, idle => { at = idle ? performance.now() : 0; }), timer = setInterval(() => { if (at && performance.now() - at > 1000) { clearInterval(timer); off(); done(); } }, 100); setTimeout(done, 30000); });
+            // (The state has the bearing and the pitch of `view`, and the map is idle and stays idle for a second. The store
+            // calls back only on a change, so a map that is already idle counts from now: a change that the map makes
+            // without leaving idle would otherwise wait 30 s. The state keeps the view before a moveTo() until the engine
+            // reports the new one, and on the macOS runner that report came more than a second late: without the view,
+            // the second was counted on the old state, and the picture was taken before the turn (#3621).)
+            t.settle = view => new Promise(done => {
+                const there = () => { const v = t.host.state.get().view; return !view || Math.abs(v.bearing - view.bearing) < 0.01 && Math.abs(v.pitch - view.pitch) < 0.01; };
+                let at = t.host.state.get().idle && there() ? performance.now() : 0;
+                const off = t.host.state.subscribe(s => s.idle, idle => { at = idle && there() ? performance.now() : 0; });
+                const timer = setInterval(() => { if (!at && t.host.state.get().idle && there()) at = performance.now(); if (at && performance.now() - at > 1000) { clearInterval(timer); off(); done(); } }, 100);
+                setTimeout(done, 30000);
+            });
             t.host.moveTo({bearing: 0, pitch: 0}); // (an earlier test turned the map)
             t.host.update(t.spec = {...t.spec, style: t.arrows({}), images: {arrow: '<svg viewBox="0 0 24 30"><path d="M12 1 23 29 12 22 1 29z" fill="#d6453d" stroke="#fff" stroke-width="1.5"/></svg>'}});
         });
         // (While the map moves, the engine says how many icons it placed among the labels: none of those of the buffers.)
         await page.evaluate(() => { const t = window.t; t.placed = []; t.host.listen('stats', e => t.placed.push(e.labels)); });
-        const flat = await shot();
+        const flat = await shot({bearing: 0, pitch: 0});
         // (A turn in one step: the frame of the turn keeps the old order of the icons, and the frame after it, which
         // nothing else asks for, has the order of symbol-z-order.)
         await page.evaluate(() => window.t.host.moveTo({bearing: 40, pitch: 50}));
-        const jumped = await shot();
+        const jumped = await shot({bearing: 40, pitch: 50});
         await page.evaluate(() => window.t.host.moveTo({bearing: 0, pitch: 0}));
-        await shot();
+        await shot({bearing: 0, pitch: 0});
         await page.evaluate(() => window.t.host.moveTo({bearing: 40, pitch: 50, duration: 2500}));
-        const tilted = await shot();
+        const tilted = await shot({bearing: 40, pitch: 50});
         const placedFromBuffers = await page.evaluate(() => window.t.placed.splice(0));
         await page.evaluate(() => { const t = window.t; t.host.update(t.spec = {...t.spec, style: t.arrows({'symbol-sort-key': 1})}); });
-        const tiltedPlaced = await shot();
+        const tiltedPlaced = await shot({bearing: 40, pitch: 50});
         await page.evaluate(() => window.t.placed.splice(0));
         await page.evaluate(() => window.t.host.moveTo({bearing: 0, pitch: 0, duration: 2500}));
-        const flatPlaced = await shot();
+        const flatPlaced = await shot({bearing: 0, pitch: 0});
         const placedWithLabels = await page.evaluate(() => window.t.placed.splice(0));
         const same = await page.evaluate(async pairs => {
             const pixels = async png => { const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bitmap.width, height: bitmap.height}).getContext('2d'); c.drawImage(bitmap, 0, 0); return c.getImageData(0, 0, bitmap.width, bitmap.height).data; };
