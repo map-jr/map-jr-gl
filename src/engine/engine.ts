@@ -1292,6 +1292,7 @@ export class Engine {
                 break;
             }
             case 'pan': {
+                this.unadjust();
                 this.fling = null; this.ease = null; this.target = null;
                 const now = performance.now();
                 if (c.x === undefined || c.y === undefined) { tr.set(tr.panned(-c.dx, -c.dy)); break; }
@@ -1310,6 +1311,7 @@ export class Engine {
                 break;
             }
             case 'zoom':
+                this.unadjust();
                 this.centreGiven = false;
                 this.stop();
                 this.zoomAround(tr.zoom + c.delta, c.x, c.y);
@@ -1324,6 +1326,7 @@ export class Engine {
                 break;
             }
             case 'rotate': {
+                this.unadjust();
                 // With a point (the center of the fingers of a pinch) the turn keeps the place under that point, as MapLibre GL JS does (#2678).
                 const at = c.x === undefined ? undefined : tr.unproject(c.x, c.y!);
                 tr.set(undefined, undefined, tr.bearing + c.delta, tr.pitch + (c.pitch ?? 0), c.roll === undefined ? undefined : tr.roll + c.roll);
@@ -1490,7 +1493,7 @@ export class Engine {
             case 'tileLoads': this.tellLoads = c.on; return;
             case 'custom': this.renderer.custom = c.draw; this.emit({type: 'result', id: c.id, value: this.renderer.gl}); break;
             case 'glImages': this.emit({type: 'result', id: c.id, value: (name: string) => { const i = this.images.get(name); return i && [this.renderer.gl, this.renderer.spriteTexture(), i.x, i.y, i.width, i.height, i]; }}); break;
-            case 'cameraUpdate': this.cameraUpdate = c.fn; this.cameraUpdated = undefined; break;
+            case 'cameraUpdate': this.cameraUpdate = c.fn; this.cameraUpdated = this.requested = undefined; break;
             case 'bound': tr.customConstrain = c.fn; tr.set(undefined); this.emit({type: 'result', id: c.id, value: 0}); break;
         }
         this.repaint();
@@ -2113,6 +2116,21 @@ export class Engine {
     private cameraUpdate: ((tr: Transform) => void) | null = null;
     /** The camera after the last call of `cameraUpdate`: as in MapLibre GL JS, the function runs only when the camera changed, so that a map whose function always changes the camera still goes idle (#1970). */
     private cameraUpdated?: number[];
+    /**
+     * The camera that the gesture asked for, as it was before `cameraUpdate` changed it (center, zoom, bearing, pitch, roll), and the
+     * time of that call. As in MapLibre GL JS, the next step of a gesture (a pan, a zoom, a turn, a frame of the inertia) starts from
+     * it, and the function is applied to the result: a function that adds to the bearing turns the map once and not once for each step.
+     */
+    private requested?: number[];
+    private requestedAt = 0;
+    /** Puts the camera that the gesture asked for back before a step of a gesture, when nothing else has set the camera since the function did. A pause of 300 ms ends the movement: the next gesture starts from the camera that was drawn. */
+    private unadjust() {
+        const r = this.requested, d = this.cameraUpdated, tr = this.tr;
+        this.requested = undefined;
+        if (!r || !d || performance.now() - this.requestedAt > 300) return;
+        if ([tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.roll].some((v, i) => v !== d[i])) return;
+        tr.set([r[0], r[1]], r[2], r[3], r[4], r[5]);
+    }
     private frame(now: number) {
         const tr = this.tr, frameNo = ++this.frameNo, began = performance.now(), skipPre = this.skipPreFrame, frozen = this.frozen, clockAt = frozen ?? began;
         if (this.terrainPart && !this.terrainCode && this.renderer.linked('terrain')) this.terrainCode = this.terrainPart;
@@ -2144,16 +2162,19 @@ export class Engine {
         this.lastTime = frozen ?? now;
         this.frameTime = began;
         if (tr.zoom !== this.zoomSeen) { if (!Number.isNaN(this.zoomSeen)) this.zoomMovedAt = began; this.zoomSeen = tr.zoom; }
+        if (this.fling) this.unadjust();
         const cameraAnimating = this.animate(frozen ?? now), animating = cameraAnimating;
         // (As in MapLibre GL JS, the camera that the function returns is the one that the frame draws, #1711.)
         const cameraNow = () => [tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.roll, tr.elevation, ...tr.padding];
         let proposed = false;
         if (this.cameraUpdate && !this.cameraUpdated?.every((v, i) => v === cameraNow()[i])) {
-            const before = cameraNow().join();
+            const before = cameraNow().join(), asked = cameraNow().slice(0, 6);
             try { this.cameraUpdate(tr); } catch (e) { this.emit({type: 'error', message: String((e as Error)?.message ?? e)}); }
             this.cameraUpdated = cameraNow();
             // (A function that sets the camera back leaves the camera as it was, but the page still gets the move that proposed the change: a controlled map follows it with its state, #3605.)
             proposed = before !== this.cameraUpdated.join();
+            this.requested = proposed ? asked : undefined;
+            this.requestedAt = performance.now();
         }
         this.flushUploads(this.wentIdle && (cameraAnimating || began - this.cameraMovedAt < 200));
 

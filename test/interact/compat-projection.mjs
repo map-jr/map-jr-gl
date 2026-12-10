@@ -443,6 +443,11 @@ export default async function compatProjection({page, mode, workerCan}) {
         const oncePerMove = r => r.callsAtEnd > 0 && Math.abs(r.callsAtEnd - r.movesAtEnd) <= 1;
         check('[main] maplibre-compat: a drag ends at the camera that the function of setTransformCameraUpdate returns, no move event has a latitude past its limit, and the function runs once for each `move` of the drag, as in MapLibre GL JS (#3154)',
             limit.maxLat <= 1e-9 && limit.dragend <= 1e-9 && limit.lat <= 1e-9 && close(limit) && close(turn) && oncePerMove(turn) && oncePerMove(ml), JSON.stringify({limit, turn, ml}));
+        // A function that adds to the bearing turns the map once for the camera that the drag asked for, and not once for each step
+        // of the drag: the bearing was 9 after this drag, and MapLibre GL JS 6.20 gives about 1.9 (the two end the drag differently,
+        // and its own runs give 1.5 to 2, so the check allows 1.5 degrees; #3255).
+        check('[main] maplibre-compat: a function of setTransformCameraUpdate that adds to the bearing turns the map by that amount once during a drag, as in MapLibre GL JS (#3255)',
+            Math.abs(turn.bearing - ml.bearing) <= 1.5 && turn.bearing >= 0.9 && turn.bearing < 3, JSON.stringify({turn: turn.bearing, ml: ml.bearing}));
     }
     // A controlled react-map-gl map keeps its state in the function of setTransformCameraUpdate and sets it from the camera that
     // the function was given last, a little after each `move`. With the main renderer the function set the camera back to the
