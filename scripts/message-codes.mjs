@@ -101,6 +101,8 @@ const valueNames = [
     ['requests.ts', 1163, "url.length > 200 ? url.slice(0, 200) + '...' : url", 'url'],
     ['resolve.ts', 10063, 'name', 'source'],
     ['resolve.ts', 1695, 'name', 'source'],
+    ['resolve.ts', 14070, 'name', 'source'],
+    ['resolve.ts', 24070, 'name', 'font'],
     ['style-images.ts', 20495, 'name', 'image'],
     ['hillshade-lights.ts', 569, 'JSON.stringify(name)', 'method'],
     ['hillshade-lights.ts', 10569, 'n', 'lights'],

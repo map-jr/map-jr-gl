@@ -80,6 +80,7 @@ const placeholderNames = [
     ['requests.ts', 'url.slice(0, 200)', null, 'url'],
     ['requests.ts', 'what', null, 'resource'],
     ['resolve.ts', 'name', /The source "/, 'source name'],
+    ['resolve.ts', 'name', /font-faces: the face of "/, 'font name'],
     ['server.ts', 'name', /server render: "/, 'option name'],
     ['server.ts', 'v', /server render: "/, 'option value'],
     ['server.ts', 'name', /renderElement\(\): "/, 'attribute name'],
