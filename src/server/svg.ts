@@ -742,7 +742,11 @@ export function svgParts(s: SVGScene): SVGParts {
                     return [lo, (last ? Math.min(m, o + n) : o + n) - lo];
                 };
                 const [vx, vw] = fit((l - x0) * u / pw, cw * u / pw, u, pw * whole < u + 0.01, !cx[a], cx[a + 2] === sw), [vy, vh] = fit((t - y0) * v / ph, ch * v / ph, v, ph * whole < v + 0.01, !cy[b], cy[b + 2] === sh);
-                if (cw > 0 && ch > 0) icon += `<svg x="${num(l)}" y="${num(t)}" width="${num(cw)}" height="${num(ch)}" viewBox="${num(sx + cx[a] + vx)} ${num(sy + cy[b] + vy)} ${num(vw)} ${num(vh)}" preserveAspectRatio="none"><use href="#${id}"${fx}/></svg>`;
+                // (A turned icon is smoothed along its edge, where the browser reads the pixels of the sheet across the edge: the
+                // neighbors of the icon in the sheet showed as specks at its corners, #4002. The outer edge of a turned icon is
+                // cut in by half a pixel, with its view of the image, so that the browser reads only the icon. A stretched icon is not: it is cut at its parts already.)
+                const e0 = rot && !fitted && !cx[a] ? 0.5 : 0, e1 = rot && !fitted && cx[a + 2] === sw ? 0.5 : 0, f0 = rot && !fitted && !cy[b] ? 0.5 : 0, f1 = rot && !fitted && cy[b + 2] === sh ? 0.5 : 0;
+                if (cw > e0 + e1 && ch > f0 + f1) icon += `<svg x="${num(l + e0)}" y="${num(t + f0)}" width="${num(cw - e0 - e1)}" height="${num(ch - f0 - f1)}" viewBox="${num(sx + cx[a] + vx + e0 * u / pw)} ${num(sy + cy[b] + vy + f0 * v / ph)} ${num(vw - (e0 + e1) * u / pw)} ${num(vh - (f0 + f1) * v / ph)}" preserveAspectRatio="none"><use href="#${id}"${fx}/></svg>`;
             }
             body.push(rot ? `<g${rot}>${icon}</g>` : icon);
         }
