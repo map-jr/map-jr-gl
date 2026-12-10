@@ -566,6 +566,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         let res: Response;
         try { res = await fetchFn(url, init, cap); } catch (e) { throw String((e as Error)?.message).startsWith('[map-jr-gl]') ? e : requestError(what, show(at), 'no response, because the network failed or "fetch" does not load the URL', e, 0); }
         if (!empty && (!res.ok || res.status === 204)) throw httpError(what, show(at), res.status);
+        // A body that is not JSON rejects with a message of its own, not with the SyntaxError, which quotes its first bytes (#4073).
+        const json = res.json.bind(res);
+        res.json = () => json().catch((cause: unknown) => { throw new Error(`[map-jr-gl] E4073 the ${what} ${show(at)} is not JSON. Check that the URL gives the ${what} and not a page of HTML or an error.`, {cause}); });
         return res;
     };
     // (`sources`, `layers` and `data` are added to the style. A style from a URL is fetched here, to add them to it and to read its images.)
