@@ -1,4 +1,5 @@
 import {fetchWith, httpError, withCode, withTimeout, type RequestAnswer} from '../tiles/requests.ts';
+import {checkImage, imageSize, MAX_GEOJSON_BYTES, MAX_IMAGE_PIXELS, MAX_JSON_BYTES, MAX_TILE_BYTES, readBody, readJSON} from '../tiles/bounds.ts';
 import {protocolListeners, protocols, toBytes} from './protocols.ts';
 import {LngLat, LngLatBounds, type LngLatBoundsInput} from '../geo/lnglat.ts';
 import type {FilterSpecification} from '../compat/compat-types.ts';
@@ -1914,7 +1915,7 @@ export class Map {
             // status that is not 2xx. The error has the fields `status` and `url`. A request that gets no answer at all (for example
             // a timeout, which is E415) has another code.
             if (!res.ok) throw Object.assign(new Error(`[map-jr-gl] E63 Style ${style}: HTTP ${res.status}`), {status: res.status, url: style});
-            made = await res.json();
+            made = await readJSON(res, MAX_JSON_BYTES, 'style', style);
         }
         if (!Array.isArray(made?.layers)) throw new Error('[map-jr-gl] E539 The style has no list "layers". Give a style object with "version", "sources" and "layers", or its URL.');
         return made;
@@ -1974,7 +1975,7 @@ export class Map {
                 const now = this.rawStyle?.sources[id] ?? spec;
                 if (typeof now.data !== 'string') return now.data;
                 const url = absolute(now.data, this.styleBase);
-                return kept(now, url) ?? (await this.fetchAs('Source')(url)).json();
+                return kept(now, url) ?? readJSON(await this.fetchAs('Source')(url), MAX_GEOJSON_BYTES, 'GeoJSON', url);
             },
             updateData: (diff: GeoJSONDiff) => this.updateGeoJSON(id, diff),
             // The cluster methods give promises, as in MapLibre. The page makes its own copy of the cluster index for them.
@@ -1990,7 +1991,7 @@ export class Map {
         const key = '' + [spec.cluster, spec.clusterRadius, spec.clusterMaxZoom, this.tr.proj.name];
         if (known && known.data === spec.data && known.key === key) return known.index;
         const index = (async () => {
-            const data = typeof spec.data === 'string' ? await (await this.fetchAs('Source')(absolute(spec.data, this.styleBase))).json() : spec.data;
+            const data = typeof spec.data === 'string' ? await readJSON(await this.fetchAs('Source')(absolute(spec.data, this.styleBase)), MAX_GEOJSON_BYTES, 'GeoJSON', spec.data) : spec.data;
             // Loaded only when a page asks about clusters, so that the page script stays small.
             const {prepareSource} = await import('../tiles/geojson.ts');
             return prepareSource(data, {...spec, projection: key.split(',')[3]}, spec.maxzoom ?? 18);
@@ -2010,7 +2011,8 @@ export class Map {
         const queued = this.diffQueues.get(id);
         if (queued?.call === call && queued.raw === raw) { queued.diffs.push(diff); return queued.p; }
         const q = {call, raw, diffs: [diff], p: undefined as unknown as Promise<void>, ac: new AbortController()};
-        q.p = this.fetchAs('Source')(absolute(data, this.styleBase), {signal: q.ac.signal}).then(r => r.json()).then(d => {
+        const url = absolute(data, this.styleBase);
+        q.p = this.fetchAs('Source')(url, {signal: q.ac.signal}).then(r => readJSON(r, MAX_GEOJSON_BYTES, 'GeoJSON', url)).then(d => {
             if (this.diffQueues.get(id) === q) this.diffQueues.delete(id);
             if (this.rawStyle?.sources[id] !== raw || this.dataCalls.get(id) !== call) return;
             return this.setGeoJSON(id, q.diffs.reduce((d, f) => applyDiff(d, f, raw.promoteId), d));
@@ -2049,7 +2051,7 @@ export class Map {
         if (typeof data === 'string') {
             const raw = this.rawStyle.sources[id], url = absolute(data, this.styleBase), ac = new AbortController();
             this.dataAborts.set(id, ac);
-            try { data = await (await this.fetchAs('Source')(url, {signal: ac.signal})).json(); } catch (e) { if (ac.signal.aborted || this.removed) return; throw e; }
+            try { data = await readJSON(await this.fetchAs('Source')(url, {signal: ac.signal}), MAX_GEOJSON_BYTES, 'GeoJSON', url); } catch (e) { if (ac.signal.aborted || this.removed) return; throw e; }
             if (this.dataAborts.get(id) === ac) this.dataAborts.delete(id);
             // (The source was removed, or its data was set again since, also to the same URL: this answer is old.)
             if (this.rawStyle?.sources[id] !== raw || this.dataCalls.get(id) !== call) return;
@@ -2261,7 +2263,10 @@ export class Map {
                 // `viewBox` (#2828). An image draws it, as it draws an SVG given as text: it loads no other file.
                 const res = await this.fetchAs('Image')(source);
                 if (!res.ok) throw httpError('image', source, res.status);
-                const bitmap = (res as {image?: ImageBitmap}).image, blob = bitmap ? undefined : await res.blob();
+                // (The file is bounded as an image of a sprite is: in bytes, and in pixels by its header, #4068.)
+                const bitmap = (res as {image?: ImageBitmap}).image, bytes = bitmap ? undefined : await readBody(res, MAX_TILE_BYTES, 'image', source), size = bytes && imageSize(bytes);
+                if (size) checkImage(size[0], size[1], MAX_IMAGE_PIXELS, 'image', source);
+                const blob = bytes && new Blob([bytes as BlobPart], {type: res.headers?.get('content-type') ?? ''});
                 let svg = blob && blob.size <= MAX_SVG && (!blob.type || blob.type.includes('svg')) ? await blob.text() : '';
                 svg = /^\s*</.test(svg) ? svg.slice(Math.max(0, svg.search(/<svg\b/i))) : '';
                 if (bitmap) pic = bitmap, vector = false;
@@ -2295,6 +2300,8 @@ export class Map {
             width ??= sourceWidth / (options.pixelRatio ?? 1); height ??= h / (options.pixelRatio ?? 1);
         }
         if (!w) { w = Math.ceil(width * this.dpr); h = Math.ceil(height * this.dpr); }
+        // The size of the canvas comes from the image or from its width and height, which a style can give (#4068).
+        if (w * h > MAX_IMAGE_PIXELS) throw new Error(`[map-jr-gl] E4068 The image "${name}" needs ${w} x ${h} pixels, more than ${MAX_IMAGE_PIXELS}. Give it a smaller width and height, or a smaller file.`);
         // A browser that adds noise to `getImageData` (Helium, a Chromium browser, does) reads the canvas through WebGL
         // (`pixels`). The read is in exact-pixels.ts, which loads only in such a browser (#431).
         if (drawable && canvasDistorted() && !exact) {

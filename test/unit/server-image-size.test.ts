@@ -47,7 +47,8 @@ test('an elevation tile with a hostile header draws its ground at sea level and 
     for (const bytes of hostile) {
         const {told} = await warnings(() => renderToSVG({style, center: [10, 46], zoom: 12, pitch: 50, width: 300, height: 200, fetch: (async () => new Response(bytes as BodyInit)) as typeof fetch}));
         assert.equal(told.length, 1, told.join('\n'));
-        assert.match(told[0], /^\[map-jr-gl\] E3212 server render: the elevation tile https:\/\/dem\.test\/.* was not loaded, .*The error: .*undecodable image/);
+        // (A header above the bound of #4068 fails before the decode, with its size.)
+        assert.match(told[0], /^\[map-jr-gl\] E3212 server render: the elevation tile https:\/\/dem\.test\/.* was not loaded, .*The error: .*(undecodable image|the image has 20000 x 20000 pixels)/);
     }
 });
 

@@ -15,6 +15,9 @@ import {shownVariant, variantOfSlug} from '~~/build/variants';
 import {languageOf, runsInFrame} from '~/utils/map-frame';
 
 const props = defineProps<{id: string}>();
+// The examples whose only form is a Nuxt page with <MapJrImage>: the box shows the image that the build prerendered (#4098).
+const imageExamples = ['static-image'];
+const isImage = imageExamples.includes(props.id);
 const {choice} = useCodeVariant();
 const root = useTemplateRef<HTMLElement>('root');
 const frame = useTemplateRef<{run: () => void}>('frame');
@@ -23,7 +26,9 @@ const variants = useTemplateRef<HTMLElement>('variants');
 // The text of each variant of the group, by its slug, read from the code blocks once the page is in the browser.
 const texts = ref<Record<string, string>>({});
 const available = ref<string[]>([]);
+const mounted = ref(false);
 onMounted(() => {
+    mounted.value = true;
     for (const panel of root.value?.querySelectorAll<HTMLElement>('.code-variant[data-variant]') ?? []) {
         const pre = panel.querySelector('.code-desktop pre') ?? panel.querySelector('pre');
         if (pre?.textContent) texts.value[panel.dataset.variant!] = pre.textContent.replace(/\n$/, '');
@@ -33,6 +38,8 @@ onMounted(() => {
 
 const shown = computed(() => shownVariant(available.value, choice.value));
 const running = computed(() => runsInFrame(shown.value) ? shown.value : 'main');
+// The button is not in the page for an example with no form that runs in the browser. Before the page is mounted the forms are not known.
+const canEdit = computed(() => !isImage && (!mounted.value || !!code.value));
 const label = (slug: string | undefined) => variantOfSlug(slug)?.label ?? '';
 
 // While the reader edits, the map runs the edited form, also when the reader chooses another variant.
@@ -64,11 +71,13 @@ function close() {
 <template>
   <div :id="`example-${props.id}`" ref="root" class="live-example my-5">
     <div class="overflow-hidden rounded-md border border-muted bg-(--site-sheet)">
-      <MapFrame v-if="code" ref="frame" :form="form" :code="code" :title="`The map of the ${label(form)} code`" />
+      <ImageExample v-if="isImage" :id="props.id" />
+      <MapFrame v-else-if="code" ref="frame" :form="form" :code="code" :title="`The map of the ${label(form)} code`" />
       <div v-else class="h-130" />
       <div class="flex flex-wrap items-center gap-2 border-t border-muted px-3 py-2">
         <p class="live-example-line me-auto min-w-0 text-sm text-muted">
           <template v-if="editing">Editing the {{ label(editing) }} code. Ctrl+Enter (⌘+Enter on a Mac) runs it.</template>
+          <template v-else-if="isImage">The server rendered this image when the site was built. The page loads no map code.</template>
           <template v-else-if="shown && shown !== running">
             The map runs the {{ label(running) }} code, because the {{ label(shown) }} code needs a {{ label(shown) }} application.
           </template>
@@ -80,7 +89,7 @@ function close() {
           <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-x" aria-label="Close the editor" @click="close">Close</UButton>
         </template>
         <UButton
-          v-else size="sm" color="neutral" variant="outline" icon="i-lucide-pencil" :disabled="!code"
+          v-else-if="canEdit" size="sm" color="neutral" variant="outline" icon="i-lucide-pencil" :disabled="!code"
           :aria-label="`Edit the ${label(running)} code`" @click="edit"
         >
           Edit

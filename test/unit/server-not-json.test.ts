@@ -11,7 +11,7 @@ test('a body that is not JSON rejects with a [map-jr-gl] message for the style, 
     for (const [what, style] of [
         ['style', 'https://x.test/style.json'],
         ['source', {version: 8, sources: {a: {type: 'vector', url: 'https://x.test/tiles.json'}}, layers: [{id: 'l', type: 'line', source: 'a', 'source-layer': 'x'}]}],
-        ['source', {version: 8, sources: {a: {type: 'geojson', data: 'https://x.test/a.geojson'}}, layers: [{id: 'l', type: 'line', source: 'a'}]}],
+        ['GeoJSON', {version: 8, sources: {a: {type: 'geojson', data: 'https://x.test/a.geojson'}}, layers: [{id: 'l', type: 'line', source: 'a'}]}],
     ] as const) {
         const e = await render(style);
         assert.match(String(e?.message), new RegExp(`^\\[map-jr-gl\\] E4073 the ${what} https://x\\.test/\\S+ is not JSON\\.`), `${what}: ${e?.message}`);

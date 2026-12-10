@@ -889,6 +889,8 @@ export class GLRenderer {
     private dpr = 1;
     /** The largest anisotropy of a texture filter (EXT_texture_filter_anisotropic), or 0 without the extension. */
     private aniso: number;
+    /** The longest side of a texture (MAX_TEXTURE_SIZE): a longer image is refused before it is sent to the GPU (#4068). */
+    readonly maxTexture: number;
 
     constructor(private canvas: HTMLCanvasElement | OffscreenCanvas, antialias = false) {
         const gl = canvas.getContext('webgl2', {antialias, alpha: true, premultipliedAlpha: true, stencil: true, depth: true}) as WebGL2RenderingContext | null;
@@ -897,6 +899,7 @@ export class GLRenderer {
         this.parallel = !!gl.getExtension('KHR_parallel_shader_compile');
         // (0x84FF is MAX_TEXTURE_MAX_ANISOTROPY_EXT.)
         this.aniso = gl.getExtension('EXT_texture_filter_anisotropic') ? gl.getParameter(0x84FF) : 0;
+        this.maxTexture = gl.getParameter(gl.MAX_TEXTURE_SIZE);
         const buf = (data: BufferSource | null, usage: number = gl.STATIC_DRAW) => {
             const b = gl.createBuffer()!;
             gl.bindBuffer(gl.ARRAY_BUFFER, b);

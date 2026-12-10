@@ -63,6 +63,9 @@ export function cutLine(c: ArrayLike<number>, start: number, end: number, grid: 
     }
 }
 
+/** The most vertices that `cutFill` makes for one tile before it stops cutting (#4069). */
+export const CUT_VERTICES = 1 << 18;
+
 /**
  * Cuts the polygons of a fill for the globe. `features` has for each feature its polygons as earcut takes them (the flat
  * coordinates of the rings, and the offsets of the holes). Returns the vertices and triangles of all features, with the
@@ -70,7 +73,8 @@ export function cutLine(c: ArrayLike<number>, start: number, end: number, grid: 
  * parts of a polygon outside the tile are left out: on a globe the buffer of a tile would lie over the next tile.
  */
 export function cutFill(features: {coords: ArrayLike<number>; holes: number[]}[][], build: GlobeBuild): {pos: number[]; idx: number[]; featStarts: number[]} {
-    const lines = gridLines(Math.max(1, build.grid)), pos: number[] = [], idx: number[] = [], featStarts: number[] = [];
+    let lines = gridLines(Math.max(1, build.grid));
+    const pos: number[] = [], idx: number[] = [], featStarts: number[] = [];
     for (const polygons of features) {
         featStarts.push(pos.length / 2);
         // The vertices of one feature are shared through this map. (Each feature has its own color.)
@@ -84,6 +88,9 @@ export function cutFill(features: {coords: ArrayLike<number>; holes: number[]}[]
         for (const {coords, holes} of polygons) {
             const tris = earcut(coords as number[], holes);
             for (let t = 0; t < tris.length; t += 3) {
+                // (Past CUT_VERTICES, the triangles that are left are only clipped to the tile, and not cut into the cells: a long
+                // thin polygon of 25,600 points made 547,510 vertices in 4.7 s; #4069.)
+                if (pos.length > CUT_VERTICES * 2 && lines.length > 2) lines = [0, EXTENT];
                 const tri = [tris[t], tris[t + 1], tris[t + 2]].flatMap(i => [coords[i * 2], coords[i * 2 + 1]]);
                 const xs = [tri[0], tri[2], tri[4]], ys = [tri[1], tri[3], tri[5]];
                 const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
