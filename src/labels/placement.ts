@@ -1077,7 +1077,7 @@ export function* placing(
                 let bent: Placed | undefined, bentBoxes: readonly Circle[] = NO_CIRCLES;
                 let anchors = NO_ANCHORS;
                 if (hasText) {
-                    if (line && !l.upright && l.path && shaped!.lines.length === 1 && shaped!.lines[0].chars.length > 1) {
+                    if (line && !l.upright && l.path && shaped!.lines.length === 1 && shaped!.lines[0].chars.length) {
                         // Follow the line: each glyph sits on the path at its own distance from the anchor, turned to the path's direction.
                         // (On a tilted map the text lies on the ground, and the ground gives it the whole perspective. As in MapLibre,
                         // the spacing of its glyphs on the ground takes half of that away again.)
@@ -1436,7 +1436,7 @@ function followLine(
     const edge = Math.min(ad[0], ad[ad.length - 1]) * s;
     // (Text that `text-offset` moves across the line on the screen follows the moved line, which is longer than the line
     // outside a bend: the exact test below decides it.)
-    if ((flat || !l.offset[1]) && Math.min(before, total - before) * it.scale * g * reach < (w - edge) * (flat || s) / s / 2 - 1e-3) return null;
+    if ((flat || !l.offset[1]) && !l.offset[0] && Math.min(before, total - before) * it.scale * g * reach < (w - edge) * (flat || s) / s / 2 - 1e-3) return null;
     // The points of the line: on the screen, and in the tile (for lengths on the ground). (The lists of `F` have the first
     // `n` points; they are written by index and never shortened, so that they keep their room from one label to the next.)
     const xs = F.xs, ys = F.ys, us = F.us, vs = F.vs, cum = F.cum;
@@ -1459,17 +1459,22 @@ function followLine(
     // between those two centers on the screen, as in MapLibre GL JS (#3967; there |dy| > |dx| times the aspect ratio in clip
     // space, which is the same test in pixels). Its upright glyphs then stand upright on the line, one em apart (see
     // `columnSteps`), and the column reads down: the path runs the other way when the first glyph is below the last.
-    let col = false;
+    // A single glyph has one center: as in MapLibre GL JS, its direction is that of the line from the anchor to the next
+    // point of the line (#4005).
+    let col = false, flip = false;
     if (l.keepUpright) {
-        let first = cum[anchorIndex] - lead + ad[0] * size / 2, dir = xs;
-        const x0 = xAt(xs, cum, n, first), x1 = xAt(xs, cum, n, first + span);
-        if (!up && Math.abs(xAt(ys, cum, n, first + span) - xAt(ys, cum, n, first)) > Math.abs(x1 - x0) && columnSteps(line, F.va, F.vu)) {
+        const one = ad.length === 1;
+        let first = cum[anchorIndex] - lead + ad[0] * size / 2, dir = xs, p0 = one ? cum[anchorIndex] : first, p1 = one ? cum[Math.min(anchorIndex + 1, n - 1)] : first + span;
+        const x0 = xAt(xs, cum, n, p0), x1 = xAt(xs, cum, n, p1);
+        if (!up && Math.abs(xAt(ys, cum, n, p1) - xAt(ys, cum, n, p0)) > Math.abs(x1 - x0) && columnSteps(line, F.va, F.vu)) {
             col = true; ad = F.va; dir = ys;
             let len = 0;
             for (let i = 0; i < ad.length; i++) len += ad[i] * size + (i ? spacing : 0);
             span = len - (ad[0] + ad[ad.length - 1]) * size / 2; lead = len * at0; first = cum[anchorIndex] - lead + ad[0] * size / 2;
+            if (!one) { p0 = first; p1 = first + span; }
         }
-        if (xAt(dir, cum, n, first + span) < xAt(dir, cum, n, first)) {
+        if (xAt(dir, cum, n, p1) < xAt(dir, cum, n, p0)) {
+            flip = true;
             reverseFirst(xs, n); reverseFirst(ys, n); reverseFirst(us, n); reverseFirst(vs, n); anchorIndex = n - 1 - anchorIndex;
             const end = cum[n - 1];
             reverseFirst(cum, n);
@@ -1480,7 +1485,9 @@ function followLine(
     // along the moved line (`px`, `py`), which is shorter than the line inside a bend and longer outside it. Each glyph
     // keeps the direction of its piece of the line. (Text on the ground of a tilted map or of the globe is still spaced along
     // the line and moved across it at each glyph.)
-    const shift = l.offset[1] * EM * size, moved = !k && shift !== 0;
+    // (`text-offset` keeps its side of the line and its direction along it when the path runs the other way, as in
+    // MapLibre GL JS, where the offset is that of the line and not of the text (#4005).)
+    const em = (flip ? -EM : EM) * size, shift = l.offset[1] * em, moved = !k && shift !== 0;
     let px = xs, py = ys;
     // (Each piece of the line moves across itself, to the right of its direction for a positive `text-offset`, and at a
     // point of the line two moved pieces meet where they cross. As in MapLibre GL JS (`findOffsetIntersectionPoint`), a
@@ -1501,7 +1508,7 @@ function followLine(
             if (i) cum[i] = cum[i - 1] + Math.hypot(px[i] - px[i - 1], py[i] - py[i - 1]);
         }
     }
-    const start = cum[anchorIndex] - lead, lastStart = start + span - (ad[ad.length - 1] - ad[0]) * size / 2;
+    const start = cum[anchorIndex] - lead + l.offset[0] * em, lastStart = start + span - (ad[ad.length - 1] - ad[0]) * size / 2;
     // (Not enough line for the text at this zoom: the center of the first or of the last glyph is beyond an end of the line.)
     if (start + ad[0] * size / 2 < 0 || lastStart + ad[ad.length - 1] * size / 2 > cum[n - 1]) return null;
     // On the globe, text on the screen with a glyph behind the horizon is hidden, as in MapLibre GL JS (#1996). MapLibre
