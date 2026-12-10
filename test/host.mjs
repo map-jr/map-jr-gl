@@ -6785,7 +6785,8 @@ for (const code of ['core', 'compat', 'svelte', 'element']) {
     const readout = () => page.evaluate(() => document.querySelector('.readout').textContent);
     const open = async id => { await page.goto(`${origin}/site/examples/run.html?id=${id}&form=${code}`); await settled(id); await page.waitForTimeout(300); };
     const whitehall = [-74.0131, 40.7013], landings = [whitehall, [-74.0067, 40.7034], [-74.0181, 40.7147], [-73.9946, 40.7036], [-74.0189, 40.6928], [-73.9785, 40.7116], [-73.9997, 40.6930]];
-    const allInside = () => page.evaluate(landings => { const m = window.maps.fit, r = document.querySelector('.live').getBoundingClientRect(); return landings.every(l => { const p = m.project(l); return p.x >= 20 && p.y >= 20 && p.x <= r.width - 20 && p.y <= r.height - 20; }); }, landings);
+    const inside = landings => { const m = window.maps.fit, r = document.querySelector('.live').getBoundingClientRect(); return landings.every(l => { const p = m.project(l); return p.x >= 20 && p.y >= 20 && p.x <= r.width - 20 && p.y <= r.height - 20; }); };
+    const allInside = () => page.evaluate(inside, landings);
     try {
         await open('hover');
         await page.mouse.move(...await screenOf('hover', whitehall));
@@ -6815,7 +6816,10 @@ for (const code of ['core', 'compat', 'svelte', 'element']) {
         await page.evaluate(() => { const m = window.maps.fit, to = {center: [-73.95, 40.75], zoom: 16}; if (m.jumpTo) m.jumpTo(to); else m.moveTo(to); });
         const moved = !(await allInside());
         await page.click('.actions button');
-        await page.waitForTimeout(1000); await settled('fit');
+        // (A map of the main API keeps the state of the view before the fit until the engine reports the start of the
+        // animation, and on the macOS runner that report came more than a second late: `settled` then passed at once on
+        // the view of the jump (#4053). The check waits for the view that it measures, and then for the map to be still.)
+        await page.waitForFunction(inside, landings, {timeout: 15000}).catch(() => {}); await settled('fit');
         check(`examples, fit example (${code}): the map starts with every landing in the view, and the button fits them again after a move`, atStart && moved && await allInside(), JSON.stringify({atStart, moved}));
     } catch (e) { check(`examples, hover, back and fit examples (${code}): the test run was completed`, false, String(e.message).split('\n')[0]); }
     check(`examples, hover, back and fit examples (${code}): no error on the page`, !errors.length, errors.join(' | '));
