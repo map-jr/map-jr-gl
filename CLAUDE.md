@@ -110,8 +110,6 @@ worker, so it has only the rules. A worker reads `docs/agents/worker-brief.md`, 
 - **A worker opens the pull request and stops.** It reports in at most 12 lines in the format of the brief, and it
   files nothing and merges nothing. The coordinator watches CI, merges, sends a failure back to the same worker, and
   turns the faults that a report names into issues.
-- **The coordinator runs `pnpm status` once for a batch.** A worker does not run it, because every run rewrites the
-  same lines of the README.
 
 ## Definition of done
 
@@ -144,9 +142,7 @@ A change is done when all of these that apply are true. The pull request templat
 9. **Asynchronous steps.** After every `await` in the map, check that the map still exists and that a newer
    request has not replaced this one.
 10. **Size.** `pnpm test:size` passes, and the pull request says what the change adds. See "Size" below.
-11. **Numbers.** After a change that affects results or sizes, run `pnpm status` (it rewrites the status table in
-    the README) and commit the result.
-12. **License.** `ACKNOWLEDGEMENTS.md` and `THIRD-PARTY-LICENSES.md` are correct when a library is added to the
+11. **License.** `ACKNOWLEDGEMENTS.md` and `THIRD-PARTY-LICENSES.md` are correct when a library is added to the
     built files or a method follows another project. The license is MIT.
 
 ## Code and methods from other projects
