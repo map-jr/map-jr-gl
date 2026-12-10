@@ -6297,6 +6297,39 @@ for (const [of, opacity, issue] of [['its layer', 0.3, 3223], ['its feature', ['
     await page.close();
 }
 
+// An image inside a text along a line (`symbol-placement: line`) is drawn, as in MapLibre GL JS (#3963): the blue image
+// of 20 x 20 pixels after the text "AA" is about 400 blue pixels on white, and none was drawn before. (The text has more
+// than one glyph, so that each glyph follows the line; a label of one glyph is drawn as at a point.)
+{
+    const page = await browser.newPage({viewport: {width: 200, height: 100}});
+    try {
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="20" height="20"><rect width="20" height="20" fill="#0000ff"/></svg>';
+        const style = {version: 8, sources: {l: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-60, 10], [60, -10]]}}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'label', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line', 'text-field': ['format', 'AA', {}, ['image', 'dot'], {}], 'text-allow-overlap': true}}]};
+        const blue = async () => page.evaluate(async png => {
+            const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+            c.drawImage(bmp, 0, 0);
+            const d = c.getImageData(0, 0, bmp.width, bmp.height).data;
+            let n = 0;
+            for (let i = 0; i < d.length; i += 4) if (d[i] < 80 && d[i + 1] < 80 && d[i + 2] > 200) n++;
+            return n;
+        }, (await page.screenshot()).toString('base64'));
+        for (const renderer of ['main', 'worker']) {
+            await page.goto(`${origin}/style.json`);
+            await page.evaluate(async ([style, svg, renderer]) => {
+                const lib = await import('/dist/map-jr-gl.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:100px'}));
+                const host = lib.createMap(el, {style, renderer, attribution: false, images: {dot: svg}, initialView: {center: [0, 0], zoom: 0}});
+                await new Promise(r => { if (host.state.get().idle) r(); else host.state.subscribe(s => s.idle, v => v && r()); });
+            }, [style, svg, renderer]);
+            let got = 0;
+            for (let i = 0; i < 40 && (got = await blue()) < 300; i++) await page.waitForTimeout(150);
+            check(`[${renderer}] an image inside a text along a line is drawn (#3963)`, got >= 300 && got <= 500, `${got} blue pixels`);
+        }
+    } catch (e) { check('an image inside a text along a line: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
 // The first view shows a label in the web font of `font-faces` of the style before the map loads, because it writes an
 // `@font-face` rule for it (#3206). The page has no map script. The font draws each character as a filled square, so the
 // label "HHHH" at text-size 20 is a row of four squares of 20 x 20 dark pixels, and the fallback font draws far fewer.

@@ -2547,7 +2547,7 @@ export class GLRenderer {
             // Images inside label text (`format` with `image`): each sits on its line where a glyph would, at its own size.
             if (lookup) for (let j = cuts[c]; j < cuts[c + 1]; j++) {
                 const l = labels[j], shaped = l.shaped;
-                if (!shaped || l.curve || l.opacity <= 0) continue;
+                if (!shaped || l.opacity <= 0) continue;
                 // (On the ground of a tilted map the images use the frame of their label, as its glyphs do. While the map
                 // moves, the images of a label with an icon move with its text and its icon, as the icon does above. An image
                 // takes `text-opacity`, also a value for each feature (`LabelSrc.op`), as in MapLibre GL JS; #3515.)
@@ -2561,6 +2561,26 @@ export class GLRenderer {
                         vertex(l.x + dx * cos + dy * nx + second(fr, 0, dx, dy), l.y + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, fade, near && img.pixelRatio === dpr ? still2 : plain);
                     }
                 };
+                if (l.curve) {
+                    // Text along a line: an image has its own place and angle on the line, as a glyph has (see `textQuads`),
+                    // and sits where it sits in horizontal text relative to the baseline (one unit after its place, see below), as
+                    // in MapLibre GL JS (`getGlyphQuads`); #3963.
+                    const glyphs = shaped.lines[0].glyphs!, curve = l.curve, up = EM * BASELINE * (shaped.lines[0].scale ?? 1);
+                    for (let i = 0; i < glyphs.length; i++) {
+                        const g = glyphs[i], img = g.image ? lookup(g.image) : undefined, along = l.ground?.[i * 3] ?? 1;
+                        if (!img || !!img.custom !== custom || !along) continue;
+                        const ga = curve[i * 3 + 2], gcos = Math.cos(ga) * along, gsin = Math.sin(ga) * along, px = l.ground?.[i * 3 + 1] ?? -gsin, py = l.ground?.[i * 3 + 2] ?? gcos;
+                        const w = g.advance * k, h = g.imageHeight! * k, y0 = ((g.dy ?? 0) - up) * k - h / 2, ox = l.x + curve[i * 3], oy = l.y + curve[i * 3 + 1];
+                        // (A turned image samples only its own rectangle of the atlas, as an icon does, so that its neighbors do not bleed in at its edges.)
+                        const tint = [img.x, img.y, img.width * 4096 + img.height, -3];
+                        room(60);
+                        for (const [ux, uy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
+                            const dx = (g.scale ?? 1) * k + ux * w, dy = y0 + uy * h;
+                            vertex(ox + dx * gcos + dy * px, oy + dx * gsin + dy * py, img.x + ux * img.width, img.y + uy * img.height, fade, tint);
+                        }
+                    }
+                    continue;
+                }
                 shaped.lines.forEach((line, row) => {
                     if (!line.glyphs?.some(g => g.image)) return;
                     const col = shaped.columns?.[row];
@@ -2576,9 +2596,11 @@ export class GLRenderer {
                     const justify = l.justify ?? l.src.justify;
                     let pen = justify < 0 ? -shaped.width / 2 : justify > 0 ? shaped.width / 2 - line.width : -line.width / 2;
                     const mid = lineMiddle(shaped, row);
+                    // (An image starts one unit of its text after its place, as in MapLibre GL JS, where the metrics of an image
+                    // have "left" 1 (`shapeImageSection`); #3963.)
                     for (const g of line.glyphs) {
                         const img = g.image ? lookup(g.image) : undefined;
-                        if (img && !!img.custom === custom) quad(img, (pen + g.advance / 2) * k, (mid + (g.dy ?? 0)) * k, g.advance * k, g.imageHeight! * k);
+                        if (img && !!img.custom === custom) quad(img, (pen + (g.scale ?? 1) + g.advance / 2) * k, (mid + (g.dy ?? 0)) * k, g.advance * k, g.imageHeight! * k);
                         pen += g.advance + l.src.spacing * EM;
                     }
                 });
