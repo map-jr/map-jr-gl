@@ -15,7 +15,7 @@ declare const __DEV__: boolean;
 import {defineComponent, getCurrentInstance, h, onBeforeUnmount, onMounted, onServerPrefetch, shallowRef, toRaw, useSSRContext, watch, type PropType, type ShallowRef} from 'vue';
 import {mistake} from './page/mistakes.ts';
 import type {AttributionOptions, InitialView, MapDescription, ViewInput} from './page/host.ts';
-import {imageKey, imagePath, type ImageEntry} from './nuxt-image-key.ts';
+import {imageKey, imagePath, stable, type ImageEntry} from './nuxt-image-key.ts';
 import type {MapJr as MapJrComponent} from './vue.ts';
 
 export type {ImageEntry};
@@ -100,23 +100,28 @@ export const MapJrImage = defineComponent({
         const credits = shallowRef((instance?.vnode.el as HTMLElement | null)?.querySelector?.('figcaption')?.innerHTML ?? '');
         // @ts-ignore: `import.meta.env` is Vite's, and it must stay written out in full for Vite to replace it
         const server = !import.meta.env || import.meta.env.SSR;
+        // The key of the image. The server computes it and writes it into the `<img>` (#4082), and the browser reads it from there;
+        // after a change of a prop or a navigation, the browser computes it.
+        const key = shallowRef((instance?.vnode.el as HTMLElement | null)?.querySelector?.('img')?.getAttribute('src')?.match(/_map-jr\/([0-9a-f]{32})/)?.[1] ?? '');
         // (The state of the browser branch: the hashes that the route serves and does not know, and the component of the map.)
         let fallback: {ready: ShallowRef<string>; missing: ShallowRef<string>; map: ShallowRef<typeof MapJrComponent | null>} | undefined, retry: ((key: string) => unknown) | undefined;
         if (server) {
-            const context = useSSRContext() as {event?: {context?: {mapJrImage?: {register(key: string, entry: ImageEntry): Promise<string[]>}}}} | undefined;
+            const context = useSSRContext() as {event?: {context?: {mapJrImage?: {register(entry: ImageEntry): Promise<{key: string; credits: string[]}>}}}} | undefined;
             onServerPrefetch(async () => {
-                const image = context?.event?.context?.mapJrImage;
+                const image = context?.event?.context?.mapJrImage, e = entry();
+                key.value = await imageKey(e);
                 // E13395: A server render of `<MapJrImage>` without the module for Nuxt, which keeps the registry of the images: the
                 // `<img>` points at a route that the server does not have.
                 if (!image) { if (__DEV__) console.error(mistake(13395)); return; }
-                const e = entry();
-                credits.value = (await image.register(imageKey(e), e)).join(' | ');
+                const registered = await image.register(e);
+                key.value = registered.key;
+                credits.value = registered.credits.join(' | ');
             });
         } else {
             // `ready` is the hash that the route is known to serve, `missing` the hash that it answered 404 for, and `map` the component
             // of the map, which loads only for a missing hash. The `<img>` has no `src` before its hash is ready, so that it never shows broken.
-            const state = fallback = {ready: shallowRef(''), missing: shallowRef(''), map: shallowRef<typeof MapJrComponent | null>(null)};
-            let asked = '', gone = false;
+            const first = key.value, state = fallback = {ready: shallowRef(first || '-'), missing: shallowRef(''), map: shallowRef<typeof MapJrComponent | null>(null)};
+            let asked = first, gone = false, hashed = 0;
             const ask = retry = async (key: string) => {
                 asked = key;
                 const res = await fetch(`${base}/_map-jr/${key}.json`).catch(() => undefined);
@@ -137,18 +142,23 @@ export const MapJrImage = defineComponent({
                 credits.value = Array.isArray(json?.attribution) ? json.attribution.join(' | ') : '';
                 state.ready.value = key;
             };
-            // Hydration keeps the `<img>` of the server render, which has the hash of the options that the server registered. When that
-            // image fails (the route lost its storage in a restart, or another instance answers; #3458), the route is asked as above.
-            const first = imageKey(entry()), img = instance?.vnode.el?.querySelector?.('img') as HTMLImageElement | null | undefined;
-            if (img?.getAttribute('src')?.includes(first)) { state.ready.value = first; asked = first; }
-            onMounted(() => { if (asked !== first || img?.complete && !img.naturalWidth) ask(first); });
+            // Hydration keeps the `<img>` of the server render, which has the key that the server registered. When that image fails (the
+            // route lost its storage in a restart, or another instance answers; #3458), the route is asked as above.
+            const img = instance?.vnode.el?.querySelector?.('img') as HTMLImageElement | null | undefined;
+            onMounted(() => { if (first && img?.complete && !img.naturalWidth) ask(first); });
             onBeforeUnmount(() => { gone = true; });
-            watch(() => imageKey(entry()), key => { if (key !== asked) ask(key); });
+            // (A newer change of the props replaces the hash of an older one that is still running.)
+            watch(() => stable(entry()), async () => {
+                const n = ++hashed, k = await imageKey(entry());
+                if (gone || n !== hashed) return;
+                key.value = k;
+                if (k !== asked) ask(k);
+            }, {immediate: true});
         }
         return () => {
-            const e = entry(), key = imageKey(e), url = (r: number) => base + imagePath(key, e.format, r);
+            const e = entry(), k = key.value, url = (r: number) => base + imagePath(k, e.format, r);
             const box = 'width:' + e.width + 'px;max-width:100%;aspect-ratio:' + e.width + '/' + e.height;
-            if (fallback && fallback.missing.value === key && fallback.map.value) {
+            if (fallback && fallback.missing.value === k && fallback.map.value) {
                 const d = e.description;
                 // (The attribution is the map's own. `interactive: false` makes the map a picture that takes no gesture.)
                 return h('figure', {class: 'map-jr-image', style: 'margin:0'}, [
@@ -160,10 +170,10 @@ export const MapJrImage = defineComponent({
                 ]);
             }
             // (Before the route has answered, the browser shows an empty box of the size of the image, and no `<img>`.)
-            const shown = !fallback || fallback.ready.value === key;
+            const shown = !fallback || fallback.ready.value === k;
             return h('figure', {class: 'map-jr-image', style: 'margin:0'}, [
                 shown
-                    ? h('img', {src: url(e.pixelRatios[0] ?? 1), srcset: e.pixelRatios.map(r => `${url(r)} ${r}x`).join(', '), width: e.width, height: e.height, alt: props.alt, decoding: 'async', style: 'display:block;max-width:100%;height:auto', onError: retry && (() => retry!(key))})
+                    ? h('img', {src: url(e.pixelRatios[0] ?? 1), srcset: e.pixelRatios.map(r => `${url(r)} ${r}x`).join(', '), width: e.width, height: e.height, alt: props.alt, decoding: 'async', style: 'display:block;max-width:100%;height:auto', onError: retry && (() => retry!(k))})
                     : h('div', {style: box}),
                 // (The HTML comes from the Nitro plugin, which keeps only text and links of http and https; src/server/credits.ts.)
                 credits.value && shown ? h('figcaption', {class: 'map-jr-image-attribution', style: 'font:11px/1.4 sans-serif;color:#555;padding:2px 0', innerHTML: credits.value}) : null,
