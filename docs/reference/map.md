@@ -734,7 +734,7 @@ When the system asks for reduced motion, the camera jumps to the target.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `duration` | `number` | `0` | The duration of the animation in milliseconds. |
-| `fly` | `boolean \| `[`FlyOptions`](#flyoptions) | `false` | Whether the camera zooms out and back in on the way. |
+| `fly` | `boolean \| `[`MoveFlyOptions`](#moveflyoptions) | `false` | Whether the camera zooms out and back in on the way. |
 <!-- ref:MoveToOptions:end -->
 
 ### `FlyOptions`
@@ -750,6 +750,46 @@ The options of a flight, for `fly`, as in `flyTo` of MapLibre GL JS:
 | `minZoom` | `number` | | The zoom level at the top of the flight. |
 | `maxDuration` | `number` | | The longest duration of the flight in milliseconds, without `duration`: a longer flight jumps to the target instead. |
 <!-- ref:FlyOptions:end -->
+
+### `MoveFlyOptions`
+
+The type of `fly` of `moveTo` and `fitBounds`: the members of [`FlyOptions`](#flyoptions), and this one.
+
+<!-- ref:MoveFlyOptions:start -->
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `preload` | `number \| boolean` | `false` | How long the camera waits at the start, in milliseconds, for the coarse tiles of the path of the flight; `true` waits up to 2000 ms, and `false` does not wait. |
+<!-- ref:MoveFlyOptions:end -->
+
+At the start of a flight that zooms out by 5 zoom levels or more, the map requests the tiles that the frames of the
+flight need most. These tiles are 3 zoom levels coarser than the view, and there are at most 20 of them for all the
+sources together. Without them, most frames of a long flight have no tiles to draw, because the tiles of each view
+arrive after the camera has passed.
+
+A flight from New York to Tokyo with the style of the example below downloaded 1.0 to 1.4 MB more in a test. A flight that zooms out
+by less, such as a flight within one region, requests none of these tiles.
+
+With `preload`, the camera waits at the start until those tiles have arrived, at most that many milliseconds, and then
+flies for the full `duration`. `true` waits up to 2000 ms: in a test, the tiles of a flight from New York to Tokyo
+arrived in 0.34 to 0.82 s at 50 Mbps, and at 9 Mbps they had not all arrived after 2 s. A later `moveTo` or a gesture replaces the flight, also during the wait.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const map = createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [-74.0065, 40.7085], zoom: 15},
+});
+
+function showTokyo() {
+  map.moveTo({
+    center: [139.767, 35.681],
+    zoom: 14,
+    duration: 4000,
+    fly: {preload: true},
+  });
+}
+```
 
 ## `fitBounds`
 

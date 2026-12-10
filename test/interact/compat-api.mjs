@@ -423,6 +423,34 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
         check(`maplibre-compat (${mode}): flyTo zooms out on the way, takes its duration from speed, and maxDuration jumps (#43)`,
             r.low < 3.2 && r.end[0] === 40 && r.end[1] === 5 && r.ms > 700 && r.ms < 3000 && r.jump === -40 && r.jumpMs < 500 && r.warns === 0, JSON.stringify(r));
     }
+    // #3936: flyTo requests the coarse tiles of the path of a flight that zooms out by 5 zoom levels or more, at most 20,
+    // at its start. The flight goes 0.3 degrees east at zoom 13 in 20 s, and `minZoom` sets its top. In the first 500 ms
+    // the view stays above zoom 12, so the tiles of the view and their overview are of zoom 9 and more: with `minZoom`
+    // 9.5 (3.5 levels) nothing of zoom 8 and less is requested, and with `minZoom` 7 (6 levels) tiles of zoom 7 and less.
+    {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), base = await (await fetch('/style.json')).json();
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const asked = [], from = [-74.0065, 40.7085];
+            const m = new mod.Map({container: el, center: from, zoom: 13, attributionControl: false,
+                transformRequest: u => { const t = /\/(\d+)\/\d+\/\d+\.pbf/.exec(u); if (t) asked.push(+t[1]); return {url: u}; },
+                style: {version: 8, sources: {omt: {type: 'vector', tiles: [base.sources.omt.tiles[0]], maxzoom: 14}}, layers: [{id: 'water', type: 'fill', source: 'omt', 'source-layer': 'water'}]}});
+            await new Promise(res => m.once('idle', res));
+            const out = {};
+            for (const minZoom of [9.5, 7]) {
+                const before = asked.length;
+                m.flyTo({center: [from[0] + 0.3, from[1]], zoom: 13, duration: 20000, minZoom});
+                await new Promise(res => setTimeout(res, 500));
+                out[minZoom] = {coarse: asked.slice(before).filter(z => z <= (minZoom < 8 ? 7 : 8)).length, zoom: +m.getZoom().toFixed(2)};
+                m.jumpTo({center: from, zoom: 13});
+                await new Promise(res => m.once('idle', res));
+            }
+            m.remove(); el.remove();
+            return out;
+        });
+        check(`maplibre-compat (${mode}): flyTo requests at most 20 coarse tiles of the path of a flight that zooms out by 6 levels, and none for 3.5 levels (#3936)`,
+            r[9.5].zoom > 12 && r[9.5].coarse === 0 && r[7].zoom > 12 && r[7].coarse > 0 && r[7].coarse <= 20, JSON.stringify(r));
+    }
     // A marker with `pitchAlignment: 'map'` lies on the ground of a map with pitch: its transform is that of MapLibre GL JS
     // 6.17, and `auto` takes the value of `rotationAlignment` (#1714).
     if (mode === 'main') {

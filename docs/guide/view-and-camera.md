@@ -698,9 +698,16 @@ jumps unless `options` sets `duration` or `fly`.
 | `screenSpeed` | `number` | | The average speed in screens per second. It overrides `speed`. |
 | `minZoom` | `number` | | The zoom at the highest point of the curve. It overrides `curve`. |
 | `maxDuration` | `number` | no limit | The longest flight in milliseconds. A longer flight is a jump. |
+| `preload` | `number \| boolean` | `false` | How long the camera waits at the start for the coarse tiles of the path, in milliseconds. `true` waits up to 2000 ms. |
 
 Without `duration`, the map computes the duration of the flight from the distance and the speed. A `duration`
 overrides `speed` and `screenSpeed`, and the map then ignores `maxDuration`.
+
+At the start of a flight that zooms out by 5 zoom levels or more, the map requests at most 20 coarse tiles along the
+path, so that the frames of the flight have tiles to draw. With `preload`, the camera waits until those tiles have
+arrived, at most that many milliseconds. `preload` is an option of `moveTo` only: `flyTo` of the entry
+`@map-jr/map-jr-gl/maplibre-compat` requests the same tiles and does not wait. See
+[`MoveFlyOptions`](../reference/map.md#moveflyoptions).
 
 ## Keep the view in the application
 

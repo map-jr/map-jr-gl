@@ -14,6 +14,9 @@
 //   --json=<file>       writes every value of every run
 //   --profile=<folder>  records a CPU profile of the page for each run (a .cpuprofile file for the developer tools),
 //                       and prints the functions with the most time of their own; the times of such a run are slower
+//   --net=fast4g        throttles every request of the page to 9 Mbit/s down with 60 ms of latency (the Fast 4G of the
+//                       developer tools of Chromium), so that a change that adds a request shows. It covers the files of
+//                       the library, the workers and the cached answers; the answers share one link
 //   --list              prints the scenarios and stops
 //
 // How it measures:
@@ -38,7 +41,7 @@ import {chromiumOptions} from '../launch.mjs';
 const require = createRequire(import.meta.url), {chromium} = require('playwright');
 const root = path.resolve(import.meta.dirname, '../..');
 const arg = (name, def) => { const a = process.argv.find(a => a.startsWith(`--${name}=`)); return a ? a.slice(name.length + 3) : def; };
-const known = /^--(base|only|skip|runs|gl|libs|json|profile)=|^--list$/, unknown = process.argv.slice(2).filter(a => !known.test(a));
+const known = /^--(base|only|skip|runs|gl|libs|json|profile|net)=|^--list$/, unknown = process.argv.slice(2).filter(a => !known.test(a));
 if (unknown.length) { console.error(`[bench] Unknown option ${unknown.join(' ')}. The options are at the head of test/bench/compare.mjs.`); process.exit(2); }
 const base = arg('base') && path.resolve(arg('base')), runs = +arg('runs', 3), only = arg('only') && new RegExp(arg('only')), skip = arg('skip') && new RegExp(arg('skip'));
 const modes = arg('gl', 'software,gpu').split(','), libs = arg('libs', 'maplibre,main,worker').split(',');
@@ -335,18 +338,36 @@ const launchArgs = {
     // (The frame rate is not held to that of the screen, so that a frame that costs less shows as more frames.)
     gpu: ['--ignore-gpu-blocklist', '--enable-gpu', '--disable-frame-rate-limit', '--disable-gpu-vsync'],
 };
+const NETS = {fast4g: {latency: 60, bytesPerMs: 9e6 / 8 / 1000}}, net = arg('net') && NETS[arg('net')];
+if (arg('net') && !net) { console.error(`[bench] Unknown --net=${arg('net')}. The value is fast4g.`); process.exit(2); }
 const results = [], started = Date.now();
 
 async function once(browser, s, v) {
     const context = await browser.newContext({viewport: {width: SIZE.width + 40, height: SIZE.height + 40}});
     try {
         await context.addInitScript(instrument);
+        // (--net: Playwright's route.fulfill and route.fetch bypass the throttle of the network stack, and the workers do not
+        // share the throttle of the page, so the routes of the context wait: the latency, then the time that the bytes need
+        // on one link that all requests of the run share.)
+        let linkFree = 0;
+        const throttled = async (body, extra = 0) => {
+            if (!net) return;
+            const length = (typeof body === 'string' ? Buffer.byteLength(body) : body.length) + extra;
+            await new Promise(r => setTimeout(r, net.latency));
+            const done = Math.max(Date.now(), linkFree) + length / net.bytesPerMs;
+            linkFree = done;
+            await new Promise(r => setTimeout(r, Math.max(0, done - Date.now())));
+        };
         await context.route('**/*', async route => {
             const url = route.request().url();
             if (s.latency) await new Promise(r => setTimeout(r, s.latency));
-            if (url.startsWith(v.origin + '/bench-page')) return route.fulfill({status: 200, contentType: 'text/html', body: pageHTML});
-            if (url.startsWith(v.origin)) return route.continue().catch(() => {});
-            try { const {meta, body} = await cached(url); return route.fulfill({status: meta.status, contentType: meta.type, body, headers: {'access-control-allow-origin': '*'}}).catch(() => {}); }
+            if (url.startsWith(v.origin + '/bench-page')) { await throttled(pageHTML); return route.fulfill({status: 200, contentType: 'text/html', body: pageHTML}); }
+            if (url.startsWith(v.origin)) {
+                if (!net) return route.continue().catch(() => {});
+                try { const response = await route.fetch(), body = await response.body(); await throttled(body, 300); return route.fulfill({response, body}).catch(() => {}); }
+                catch { return route.abort().catch(() => {}); }
+            }
+            try { const {meta, body} = await cached(url); await throttled(body, 300); return route.fulfill({status: meta.status, contentType: meta.type, body, headers: {'access-control-allow-origin': '*'}}).catch(() => {}); }
             catch { return route.abort().catch(() => {}); }
         });
         const page = await context.newPage(), errors = [];
