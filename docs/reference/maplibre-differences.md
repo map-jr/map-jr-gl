@@ -173,7 +173,7 @@ A heatmap is drawn over an opaque fill or background layer above it, as in MapLi
 This applies to both entries: `update()` with another `style`, a change of `colorScheme` between two styles, and `setStyle`.
 
 - **MapLibre GL JS:** The map draws the new style at once. The tiles on the screen have nothing for its new layers, so the map shows the background of the new style alone until the tiles are built again (1 or 2 frames in Chromium for a source of one tile).
-- **This library:** When more than half of the visible layers of a source are new, the map keeps the last picture until the tiles of that source in the view are built again, the camera moves, or 2 s have passed. The map fires no `render` event and no `idle` event while it keeps the picture. A tile that the map still loads from the server does not hold the picture. A new `geometrySeed` on the same source builds its tiles again in place, without a new request for them.
+- **This library:** When more than half of the layers of the new style are new layers that draw a source, the map keeps the last picture until the tiles in the view are built again, the camera moves, or 2 s have passed. The map fires no `render` event and no `idle` event while it keeps the picture. A tile that the map still loads from the server does not hold the picture. A new `geometrySeed` on the same source builds its tiles again in place, without a new request for them.
 
 ### 3D terrain
 

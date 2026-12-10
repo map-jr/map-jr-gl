@@ -198,9 +198,9 @@ function sourceSignature(style: ResolvedStyle, name: string, /** Gets the rules 
     const layers = style.layers.filter(l => l.source === name).map(l => layerRules(l)).sort((a, b) => (a[0] as string) < (b[0] as string) ? -1 : 1);
     // Layers that read global state are rebuilt when it changes. A tile for a globe is cut along a grid (subdivide.ts),
     // so a change between the globe and Mercator builds the tiles again.
-    const seed = src.seed ? 'seed:' + src.seed : '', json = JSON.stringify(layers) + (globeStops(style.projection?.type) ? 'globe' : '') + seed, text = json.includes('"global-state"') ? json + JSON.stringify(style.state ?? {}) : json;
-    parts?.({tail: (globeStops(style.projection?.type) ? 'globe' : '') + seed + (json.includes('"global-state"') ? JSON.stringify(style.state ?? {}) : ''), byId: new Map(layers.map(l => [l[0] as string, [l[1] as string, JSON.stringify(l)]]))});
-    return [source, text];
+    const tail = (globeStops(style.projection?.type) ? 'globe' : '') + (src.seed ?? ''), json = JSON.stringify(layers) + tail, state = json.includes('"global-state"') ? JSON.stringify(style.state ?? {}) : '';
+    parts?.({tail: tail + state, byId: new Map(layers.map(l => [l[0] as string, [l[1] as string, JSON.stringify(l)]]))});
+    return [source, json + state];
 }
 
 interface TileState { state: 'loading' | 'ok' | 'error'; gl?: GLTile; /** Feature state changed, and the layers that read it are built again (see `rebuildState`). */ stateStale?: boolean; /** How many changes of feature state of the source the tile has (see `stateLog`): none when that is not known. */ stateSeen?: number; /** An image tile that the server does not have (404). */ missing?: boolean; /** A vector tile of a `sparse` source that the server does not have, cut from this ancestor (zoom, x and y) that it has, as in MapLibre GL JS (see `standIn`). */ from?: [number, number, number]; /** The zoom that the tile was built for (see `buildZoom`). */ band?: number; /** A tile past the deepest level of its source: its build for the zoom before, which comes back when the zoom does, as MapLibre GL JS keeps a tile for each overscaled zoom (#4025). */ kept?: {band: number; gl: GLTile; rules?: string; seen?: number}; /** A number that changes each time the state or the content of the tile changes. */ rev?: number; /** Elevation tiles shaping 3D terrain: the lowest and highest ground on the tile, in meters. */ range?: [number, number]; /** An elevation tile: its heights, for when it shapes 3D terrain (see `ground`). */ dem?: {grid: Float32Array; lo: number; hi: number}; used: number; cancel(): void; /** A failed load: how many loads of this tile have failed, and when it is requested again. */ tries?: number; retryAt?: number; /** Built, and waiting for its turn to be uploaded: it is not canceled when it leaves the view. */ built?: boolean; /** Shown, but built from data that has since changed. */ stale?: boolean; rebuilding?: boolean; /** The tile worker that loaded the tile. */ backend?: number; /** When the tile was requested (`performance.now()`). */ sent?: number; /** When the tile arrived (`performance.now()`; none while `setNow` freezes the time, #3513): a raster tile fades in from then (see `fadeIn`) on the time of the map. */ at?: number; /** The rules of the style that the tile was built for (see `sourceSignature`). */ rules?: string; /** When the tile is out of date (`Date.now()`, see `expire`), and how many loads in a row came back out of date. */ expires?: number; late?: number; /** The last reload of the expired tile failed: the next failures in a row fire no `error` (#2072). */ reloadFailed?: boolean; /** The data of its source changed (`newData`): its next rebuild reports a `tileLoaded`, as a reload in MapLibre GL JS fires `sourcedata` (#2051). */ reload?: boolean; /** The `ETag` of the response of a vector tile: a reload of the expired tile with the same `ETag` (a 304) reports no `tileLoaded`, as in MapLibre GL JS (#2136). */ etag?: string; /** A tile that the engine requested for its overview and that no view has needed: its loads report no `tileLoaded`, as MapLibre GL JS does not load it (#2135). */ quiet?: boolean }
@@ -217,8 +217,6 @@ const MAX_TILES = 160;
 const STATE_LOG = 256;
 /** How long the zoom must be still before new contour tiles are made, in milliseconds. */
 const CONTOUR_WAIT = 250;
-/** How long a new style keeps the picture of the style before it at most (see `styleHold`), in milliseconds. */
-const STYLE_HOLD = 2000;
 /** At most this many tiles of each source are requested early for one movement (#361). */
 const PREFETCH_TILES = 6;
 /** How often labels are re-decided while the map moves, and how long they take to fade. Between decisions they stay pinned to the map. */
@@ -874,15 +872,14 @@ export class Engine {
     private versions: Record<string, number> = Object.create(null);
     private sourceSigs = new Map<string, [string, string]>();
     /**
-     * A new style whose layers of a source are mostly new keeps the picture before it on screen (#4101): the tiles on
+     * A new style whose layers are mostly new keeps the picture before it on screen (#4101): the tiles on
      * screen are built again in place, and until then they have nothing for the new layers, so the map showed the
-     * background alone. The frames draw nothing (as `hold` of 3D terrain) until no tile of these sources in the view
-     * waits for its build, the camera moves, or `STYLE_HOLD` ms have passed. `camera`: the camera of the picture on screen.
-     * (A tile that the view still loads from the network does not hold the picture: it would hold it for as long as a
-     * slow server takes. Nor does a camera that moved in the same task as the change of style, as `jumpTo` after `setStyle`:
-     * the picture on screen is of the place before.)
+     * background alone. The frames draw nothing (as `hold` of 3D terrain) until no tile in the view waits for its build,
+     * the camera moves (from the camera of the picture on screen, `lastCamera`), or this time has come (2 s after the
+     * change; 0 when no style is held). (A tile that the view still loads from the network does not hold the picture: it
+     * would hold it for as long as a slow server takes.)
      */
-    private styleHold?: {sources: Set<string>; at: number; camera: string};
+    private styleHold = 0;
     /**
      * A switch from Mercator to the globe that waits for the cut tiles: until then the map is drawn in Mercator. (A
      * tile without the cut has long triangles, which cut through the sphere near its edge, so that the background
@@ -1062,12 +1059,9 @@ export class Engine {
                 }
             }
             this.sourceSigs = sigs;
-            // (More than half of the visible layers of the source are layers that the tiles on screen were not built with.)
-            const held = new Set([...sigs.keys()].filter(name => {
-                const mine = this.layers.filter(l => l.source === name && l.visible);
-                return mine.filter(l => olds.get(l.id)?.source !== name).length * 2 > mine.length && [...this.tiles].some(([key, t]) => key.slice(0, key.lastIndexOf('|')) === name && t.state === 'ok' && (t.stale || !!t.part) && t.used >= this.frameNo - 1);
-            }));
-            if (held.size) this.styleHold = {sources: held, at: performance.now(), camera: this.lastCamera};
+            // (More than half of the layers are layers of a source that the tiles on screen were not built with. A frame
+            // in which no tile in the view waits for its build ends the hold at once.)
+            if (this.layers.filter(l => l.source && !olds.has(l.id)).length * 2 > this.layers.length) this.styleHold = performance.now() + 2e3;
             for (const name in data) if (this.style.sources[name]) this.newData(name);
         }
         this.invalidate();
@@ -2178,7 +2172,7 @@ export class Engine {
         this.flushUploads(this.wentIdle && (cameraAnimating || began - this.cameraMovedAt < 200));
 
         const items = new Map<string, RenderItem<GLTile>[]>(), all: RenderItem<GLTile>[] = [];
-        let complete = true; const loading = new Set<string>(), unbuilt = new Set<string>();
+        let complete = true, unbuilt = false; const loading = new Set<string>();
         // (3D terrain: the center has an elevation tile and takes its height in the next frame; see `centreGiven` below.)
         let centreWaits = false;
         const wanted = new Set<string>();
@@ -2417,7 +2411,7 @@ export class Engine {
                 // Only a tile of geometry is built again; see `refresh`.)
                 if (!t || t.state === 'loading' && !background(t) || t.retryAt && t.tries! < TILE_RETRIES || t.rebuilding || (t.stale || t.stateStale) && t.state === 'ok' && t.band !== undefined) complete = false;
                 if (!t || t.state === 'loading' && !background(t) || t.stale || t.stateStale || t.rebuilding) loading.add(source);
-                if (t?.state === 'ok' && (t.stale || t.stateStale || t.rebuilding)) unbuilt.add(source);
+                if (t?.stale || t?.stateStale || t?.rebuilding) unbuilt = true;
                 // The server does not have this tile: the nearest tile above it that the server has is drawn in its place (as in
                 // MapLibre GL JS, at most 10 levels above). One level is requested at a time. A vector tile is then cut from
                 // that tile (see `standIn`).
@@ -2666,9 +2660,8 @@ export class Engine {
         const unplaced = !!terrain && !globeness && (this.centreGiven && !cameraAnimating && !this.demTile(mx0, tr.my, 30) && !this.demNone(mx0, tr.my) || !this.terrainPart && !this.terrainFailed);
         if (!unplaced) this.unplacedSince = 0; else if (!this.unplacedSince) this.unplacedSince = now;
         // A new style keeps the picture before it until its tiles on screen are built (`styleHold`, #4101).
-        const sh = this.styleHold;
-        if (sh && (cameraAnimating || sh.camera !== camera || began - sh.at > STYLE_HOLD || ![...sh.sources].some(s => unbuilt.has(s)))) this.styleHold = undefined;
-        const hold = unplaced && !cameraAnimating && now - this.unplacedSince < 3000 || !!this.styleHold;
+        if (cameraAnimating || cameraChanged || !unbuilt) this.styleHold = 0;
+        const hold = unplaced && !cameraAnimating && now - this.unplacedSince < 3000 || began < this.styleHold;
         // For a moment after the camera stops, a frame is drawn as for a map that moves. One more frame comes after it:
         // the frame for the map at rest (sharp images). The map is not idle before that frame.
         const settling = began - this.cameraMovedAt < 200;
