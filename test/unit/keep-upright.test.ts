@@ -33,6 +33,15 @@ test('text along a line turns over to stay upright by default, and follows the l
     assert.ok(up[0] < up[up.length - 3] && Math.abs(up[2]) < 1e-6, 'upright text reads from west to east');
     assert.ok(along[0] > along[along.length - 3] && Math.abs(Math.abs(along[2]) - Math.PI) < 1e-6, 'the text reads from east to west');
 });
+test('a label of one glyph follows its line, stays upright, and keeps text-offset on the side of the line, as in MapLibre GL JS (#4005)', () => {
+    const one = (offset: number[]) => place({'symbol-placement': 'line', 'text-field': 'A', 'text-offset': offset}).curve;
+    const plain = one([0, 0]), below = one([0, -1]), above = one([0, 1]), ahead = one([0.5, 0]);
+    assert.ok(plain && plain.length === 3 && Math.abs(plain[2]) < 1e-6, `the glyph follows the line and stays upright: ${plain}`);
+    // The line runs to the west. A negative offset across it is on its left, below on the screen, also for text that turned over.
+    assert.ok(below[1] - above[1] > 20, `text-offset [0, -1] is below [0, 1]: ${below[1]}, ${above[1]}`);
+    // An offset along the line moves the glyph in the direction of the line, to the west.
+    assert.ok(plain[0] - ahead[0] > 5, `text-offset [0.5, 0] moves the glyph west: ${ahead[0]}, ${plain[0]}`);
+});
 test('a line of text that does not bend follows text-keep-upright too', () => {
     const angle = (keep: boolean) => place({'symbol-placement': 'line', 'text-field': 'Main\nStreet', 'text-keep-upright': keep}).angle;
     assert.ok(Math.abs(angle(true)) < 1e-6, `upright: ${angle(true)}`);
