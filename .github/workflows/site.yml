@@ -10,6 +10,11 @@
 # (`wrangler versions upload --preview-alias pr-<number>`) and keeps one comment on the pull request with its URL. This
 # needs "Preview URLs" turned on for the worker map-jr-site (Workers & Pages, Settings, Domains & Routes), and the token
 # needs the same permission as the deploy. A pull request from a fork has no secrets and gets no preview.
+#
+# The job "site" builds and checks the site with a read-only token and no secrets (#4072). The jobs "deploy" and
+# "preview" hold the secrets of Cloudflare (and "preview" the token that writes the comment). They run no code of the
+# commit: they take the site and wrangler.jsonc from the artifact site-deploy and run wrangler at the version of
+# website/package.json, fetched from npm. Their actions are pinned by commit SHA.
 name: Docs site
 on:
   pull_request:
@@ -30,10 +35,12 @@ jobs:
     timeout-minutes: 35
     permissions:
       contents: read
-      # Only for the comment with the preview URL; the token of a pull request from a fork is read-only anyway.
-      pull-requests: write
+    outputs:
+      wrangler: ${{ steps.deploy-files.outputs.wrangler }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -137,33 +144,86 @@ jobs:
           cp -r site-dist/bench website/.output/public/bench
           sed -i 's|<head>|<head><base href="/bench/">|' website/.output/public/bench/index.html
           grep -q '<base href="/bench/">' website/.output/public/bench/index.html
+      # What the jobs "deploy" and "preview" need: the site with the benchmark page, and the configuration of wrangler.
+      # wrangler.jsonc must not name a script or a build command, which wrangler would run in those jobs.
+      - name: Collect the files of the deploy
+        id: deploy-files
+        run: |
+          node -e "const c = require('./website/node_modules/wrangler/package.json'); console.log('wrangler=' + c.version)" >> "$GITHUB_OUTPUT"
+          if grep -Eq '"(main|build)"[[:space:]]*:' website/wrangler.jsonc; then
+            echo '::error::website/wrangler.jsonc has "main" or "build": the jobs deploy and preview do not run code of the commit.'
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/deploy/.output"
+          cp website/wrangler.jsonc "$RUNNER_TEMP/deploy/"
+          cp -r website/.output/public "$RUNNER_TEMP/deploy/.output/public"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: site-deploy
+          path: ${{ runner.temp }}/deploy
+          include-hidden-files: true
+          retention-days: 1
+
+  deploy:
+    needs: site
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    permissions: {}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER: ${{ needs.site.outputs.wrangler }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site-deploy
+          path: deploy
       - name: Deploy to Cloudflare
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        working-directory: website
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        working-directory: deploy
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "::notice::The site was not deployed: the repository has no secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID."
             exit 0
           fi
-          pnpm exec wrangler deploy
+          if ! [[ "$WRANGLER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::the job site gave no version of wrangler ($WRANGLER)"; exit 1; fi
+          npx --yes "wrangler@$WRANGLER" deploy
+
+  preview:
+    needs: site
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    permissions:
+      # Only for the comment with the preview URL.
+      pull-requests: write
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER: ${{ needs.site.outputs.wrangler }}
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site-deploy
+          path: deploy
       - name: Preview on Cloudflare
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        working-directory: website
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
+        working-directory: deploy
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "::notice::No preview was uploaded: the repository has no secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID."
             exit 0
           fi
+          if ! [[ "$WRANGLER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::the job site gave no version of wrangler ($WRANGLER)"; exit 1; fi
           export WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/wrangler-output.ndjson"
-          pnpm exec wrangler versions upload --preview-alias "pr-$PR" --message "Pull request #$PR, ${GITHUB_SHA::8}"
+          npx --yes "wrangler@$WRANGLER" versions upload --preview-alias "pr-$PR" --message "Pull request #$PR, ${GITHUB_SHA::8}"
           url=$(jq -rs 'map(select(.type == "version-upload")) | last | .preview_alias_url // empty' "$WRANGLER_OUTPUT_FILE_PATH")
           if [ -z "$url" ]; then
             echo "::warning::The version was uploaded, but wrangler printed no preview URL. Turn on Preview URLs for the worker map-jr-site in the Cloudflare dashboard."
