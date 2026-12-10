@@ -391,8 +391,9 @@ export default defineConfig({
 ```
 
 When an alias maps `maplibre-gl` to the compat entry and a wrapper or a plugin imports `maplibre-gl`, exclude both
-names with Vite 5. Nuxt 4.7.1 with Vite 8.4.2 loaded the map without either entry, with the alias and a wrapper
-package as well. Keep both entries when the same config must also run on Vite 5:
+names. Nuxt 4.7.1 with Vite 8.4.2 drew GeoJSON tiles built by the tile workers without either entry, with the
+alias and with a wrapper package as well. The entries are verified only for Vite 8; keep them when the same config must
+also run on Vite 5:
 
 ```js
 // vite.config.js
@@ -408,8 +409,8 @@ export default defineConfig({
 });
 ```
 
-The module for Nuxt excludes `@map-jr/map-jr-gl` itself. With the alias in a Nuxt app, add
-`vite: {optimizeDeps: {exclude: ['maplibre-gl']}}` to `nuxt.config`. A production build (`vite build`) needs neither
+The module for Nuxt excludes `@map-jr/map-jr-gl` itself. With the alias in a Nuxt app on Vite 5,
+add `vite: {optimizeDeps: {exclude: ['maplibre-gl']}}` to `nuxt.config`. A production build (`vite build`) needs neither
 setting.
 
 ## Next.js

@@ -38,9 +38,9 @@ The controls have longer names than their exports, because `scale` and `navigati
 imports from `@map-jr/map-jr-gl/controls` itself uses the short names.
 
 The module also adds `@map-jr/map-jr-gl`, `@map-jr/map-jr-gl/vue` and `@map-jr/map-jr-gl/controls` to
-`vite.optimizeDeps.exclude`. In Vite 5, the pre-bundled package has no worker file, so the map draws on the main
-thread. Nuxt 4.7.1 with Vite 8.4.2 loaded the map without this entry in the tested setups, and the module keeps the
-entry for older versions of Vite. Without the module, set it yourself:
+`vite.optimizeDeps.exclude`. With Vite 5, the tile workers can fail to load when Vite pre-bundles the
+package; this has not been run for this page. Nuxt 4.7.1 with Vite 8.4.2 drew tiles built by the tile workers without
+this entry, and the module keeps the entry for older versions of Vite. Without the module, set it yourself:
 
 ```ts
 // nuxt.config.ts
