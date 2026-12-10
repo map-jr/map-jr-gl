@@ -137,6 +137,13 @@ off in `@map-jr/map-jr-gl/maplibre-compat`, where the option `loadingGrid` of `n
 
 With 3D terrain, the labels of all symbol layers draw above every layer on the ground, where MapLibre GL JS draws each symbol layer at its position in the layer list.
 
+### The atmosphere of the globe and the labels
+
+On the globe with a `sky`, both entries and the server render draw the atmosphere after the layers below the first
+symbol layer that has labels or icons in view. The labels, the icons and the layers above that symbol layer draw over
+it. MapLibre GL JS draws the atmosphere after all layers, so it lightens the labels near the edge of the globe. With 3D
+terrain, the map draws the atmosphere over all layers on the ground and under the labels.
+
 ### A heatmap below an opaque layer
 
 A heatmap is drawn over an opaque fill or background layer above it, as in MapLibre GL JS, but the layers between the heatmap and that opaque layer are drawn below the heatmap, where MapLibre GL JS draws them over it.

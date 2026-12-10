@@ -741,9 +741,11 @@ above that zoom.
 - The `background` layer fills the globe. Around the globe the SVG is transparent, as the canvas of the map is.
 - `bounds` fits the box on the globe, as `cameraForBounds` of the map does.
 - With a `sky` in the style, the render draws the atmosphere over the globe with its `atmosphere-blend` and the
-  `position` and `anchor` of `light`. Without a `sky`, it draws no atmosphere, as the map. A viewer of SVG that does not
-  support `mix-blend-mode: plus-lighter` draws the light of the atmosphere over the colors under it, more opaque than
-  the map does.
+  `position` and `anchor` of `light`. It draws the atmosphere under the first symbol layer that has labels in view and
+  under the layers above it, as the map does (see
+  [MapLibre differences](maplibre-differences.md#the-atmosphere-of-the-globe-and-the-labels)). Without a `sky`, it
+  draws no atmosphere, as the map. A viewer of SVG that does not support `mix-blend-mode: plus-lighter` draws the light
+  of the atmosphere over the colors under it, more opaque than the map does.
 - With 3D terrain, each point is at the height of the ground on the sphere, as in a Mercator view.
 - A fill that reaches the north or south edge of the world (85.05°) goes on to the pole, as the map draws the caps of
   the poles.
