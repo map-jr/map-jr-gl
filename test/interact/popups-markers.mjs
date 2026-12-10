@@ -447,6 +447,24 @@ export default async function popupsMarkers({page, mode}) {
             return {text, shown};
         });
         check('[main] the credits list only sources of visible layers at the current zoom, and a blank attribution shows no box (#263)', credits.text === 'Shown' && !credits.shown, JSON.stringify(credits));
+        // #4068: an attribution longer than 10,000 characters is left out with one warning E14068, and the credits are not
+        // parsed again at each idle and resize while their text stays the same.
+        const longCredits = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), warned = [], warn = console.warn;
+            console.warn = (...a) => { warned.push(String(a[0])); warn(...a); };
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:800px;height:300px'}));
+            const fc = a => ({type: 'geojson', attribution: a, data: {type: 'FeatureCollection', features: []}});
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, style: {version: 8,
+                sources: {ok: fc('Short'), long: fc('<a href="https://example.com">x</a>'.repeat(2000))},
+                layers: [{id: 'o', type: 'circle', source: 'ok'}, {id: 'l', type: 'circle', source: 'long'}]}});
+            try {
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 3000); });
+                const inner = el.querySelector('.map-jr-ctrl-attrib-inner'), first = inner.firstChild, text = inner.textContent;
+                m.resize(); m.triggerRepaint(); await new Promise(r => { m.once('idle', r); setTimeout(r, 2000); });
+                return {text, same: inner.firstChild === first, warnings: warned.filter(w => w.includes('E14068')).length};
+            } finally { console.warn = warn; m.remove(); el.remove(); }
+        });
+        check('[main] an attribution longer than 10,000 characters is left out with one warning, and the same credits are not parsed again (#4068)', longCredits.text === 'Short' && longCredits.same && longCredits.warnings === 1, JSON.stringify(longCredits));
     }
     // The four corners of the controls exist as soon as the map is made, as in MapLibre GL JS (#200), and the attribution
     // is the lowest control of the bottom-right corner, also below a control that the app added at once (#202).

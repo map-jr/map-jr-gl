@@ -150,6 +150,24 @@ A source has one of the types of the MapLibre style specification, `video` and `
 
 To change the features of a GeoJSON source, set them in [`data`](#data). A changed source in `sources` [loads the style again](#style).
 
+### Size bounds of files
+
+The map bounds the size of each file that a style, a source or an image names, in both entries. A file above its bound
+fails alone, as a failed request of that file does: the message E1163 names the file and its URL, and the map goes on without it. A
+tile above its bound is not requested again.
+
+| File | Bound |
+| --- | --- |
+| A tile (vector, `raster`, `raster-dem`), after the browser has removed the `Content-Encoding` | 32 MiB (33,554,432 bytes) |
+| A style or a TileJSON file | 32 MiB |
+| A GeoJSON file | 500,000,000 bytes |
+| The image of a `raster` or `raster-dem` tile | 16,777,216 pixels (4096 × 4096) |
+| A sprite sheet, the image of an `image` source, or an image of `images` or `addImage` (also the size that its `width` and `height` give) | 67,108,864 pixels (8192 × 8192), and for a sprite sheet and an `image` source no side longer than the `MAX_TEXTURE_SIZE` of the GPU |
+| An attribution of a source | 10,000 characters; a longer one is left out with the warning E14068 |
+
+The map reads the size of a PNG, JPEG, GIF or WebP image from its header, so an image above its bound is not decoded. An
+image of another format is checked once it is decoded. An image of `images` or `addImage` above its bound fails with E4068.
+
 ### `geometrySeed`
 
 `geometrySeed` is an option of a `vector` source that gives each polygon, line and point of a feature a number of its

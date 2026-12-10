@@ -1,3 +1,4 @@
+import {checkImage, MAX_TILE_PIXELS} from './bounds.ts';
 import {decodePixels, type ImageDecoder} from './exact-pixels.ts';
 import {EXTENT} from '../geo/geo.ts';
 import {warnOnce} from '../style/expr.ts';
@@ -27,8 +28,9 @@ export type DEMLoader = (url: string) => Promise<DEM | null>;
  * Decodes an elevation tile image into meters, with `decode` if given (the server renderer passes its own decoders)
  * and otherwise the browser's.
  */
-export async function decodeDEM(bytes: Uint8Array | ImageBitmap, encoding: DemEncoding, decode?: ImageDecoder): Promise<DEM> {
+export async function decodeDEM(bytes: Uint8Array | ImageBitmap, encoding: DemEncoding, decode?: ImageDecoder, url = ''): Promise<DEM> {
     const px = await decodePixels(bytes, decode);
+    checkImage(px.width, px.height, MAX_TILE_PIXELS, 'tile', url);
     const data = new Float32Array(px.width * px.height);
     for (let i = 0; i < data.length; i++) data[i] = decodeElevation(px.data, i * 4, encoding);
     return {width: px.width, height: px.height, data};
