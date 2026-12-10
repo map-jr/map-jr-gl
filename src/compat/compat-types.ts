@@ -390,8 +390,9 @@ export type MissingStyleImageResolver = (id: string) => void | Promise<void>;
 /** The function of `transformStyle`: it gets the style before (`undefined` for the first style) and the new style, and returns the style to use. */
 export type TransformStyleFunction = (previous: StyleSpecification | undefined, next: StyleSpecification) => StyleSpecification;
 /**
- * The options of a style in MapLibre GL JS. They have no effect in `map.setStyle`, which reads only `transformStyle`
- * of its options. Set the global state with `map.setGlobalStateProperty` or with `state` in the style.
+ * The options of a style in MapLibre GL JS. In `map.setStyle`, `globalState` sets the values of `global-state`
+ * expressions, and `localIdeographFontFamily` has no effect. `validate` works only in the development build. Set the
+ * global state also with `map.setGlobalStateProperty` or with `state` in the style.
  */
 export type StyleOptions = {validate?: boolean; localIdeographFontFamily?: string | false; globalState?: Record<string, any>};
 /**
