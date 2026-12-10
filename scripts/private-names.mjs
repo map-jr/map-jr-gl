@@ -170,7 +170,7 @@ export function shortenShaderLocals(code, files = [code]) {
 }
 
 /** The files that have shaders, by file name, in src/ or a subfolder of it. */
-const SHADER_FILES = ['gl.ts', 'terrain.ts', 'globe.ts', 'layers-more.ts', 'reproject.ts', 'debug-draw.ts'];
+const SHADER_FILES = ['gl.ts', 'terrain.ts', 'globe.ts', 'space.ts', 'layers-more.ts', 'reproject.ts', 'debug-draw.ts'];
 const shaderPaths = () => SHADER_FILES.map(f => {
     const at = srcPath(f, src);
     if (!at) throw new Error(`[map-jr-gl] private-names: src/ has no file ${f}. Change SHADER_FILES in scripts/private-names.mjs.`);

@@ -621,9 +621,9 @@ void main() {
 };
 
 /**
- * The name of a program: a built-in one, `terrain`, which the part for elevation data adds (see terrain.ts), `halo`
- * and `space`, the atmosphere of the globe and the space around it, which the renderer adds from the part of the globe
- * (see `linkGlobe`), or one of the layer types that the part `layers` adds (see layers-more.ts).
+ * The name of a program: a built-in one, `terrain`, which the part for elevation data adds (see terrain.ts), `halo`,
+ * the atmosphere of the globe, which the renderer adds from the part of the globe (see `linkGlobe`), `space` and `stars`,
+ * the space around it, which it adds from the part `space` (see `drawSky`), or one of the layer types that the part `layers` adds (see layers-more.ts).
  */
 type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'sphere' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
 /**
@@ -792,6 +792,8 @@ export interface Scene {
     clock: number;
     /** The code of the layer types heatmap, hillshade and color-relief, which loads on demand (layers-more.ts). */
     layerCode?: typeof import('./layers-more.ts');
+    /** The code of space around the globe, which loads on demand (space.ts). */
+    spaceCode?: typeof import('../geo/space.ts');
     /** 3D terrain: the ground tiles to draw, and a lookup of the heights under any tile (for buildings). */
     terrain?: {exaggeration: number; tiles: TerrainTile[]; dem(id: TileID): DemRef | null; /** The code of 3D terrain, which loads on demand (terrain.ts). */ code: typeof import('./terrain.ts'); /** No skirts (`terrainSkirtLength: "none"` of the compat entry). */ noSkirt?: boolean};
     /** The light on buildings. */
@@ -1011,8 +1013,6 @@ export class GLRenderer {
             for (const p of Object.values(this.globePrograms)) this.gl.deleteProgram(p.prog);
             this.globePrograms = {};
             SHADERS.halo = (this.globeCode = code).HALO;
-            SHADERS.space = code.SPACE;
-            SHADERS.stars = code.STARS;
         }
         for (const n in this.programs) if (GLOBE_PROGRAMS.has(n) && !this.programs[n as ProgramName]!.shaders) this.globePrograms[n as ProgramName] ??= this.link(SHADERS[n as ProgramName]![0], SHADERS[n as ProgramName]![1], code.GLOBE_GLSL);
     }
@@ -2204,7 +2204,7 @@ export class GLRenderer {
         if (!s.sky) return;
         const v = skyValues(s.sky, tr.zoom, tr.pitch), gl = this.gl, k = this.canvas.height / tr.height;
         // (Space and its stars are behind the sky: the sky is drawn over them.)
-        if (g) this.globeCode!.drawSpace.call(this, s, v);
+        if (g && s.spaceCode) { SHADERS.space ??= s.spaceCode.SPACE; SHADERS.stars ??= s.spaceCode.STARS; s.spaceCode.drawSpace.call(this, s, v); }
         const u = this.use('sky', tr);
         if (g) {
             // atmosphere-blend fades as the camera rises, as in drawHalo (MapLibre's getAtmosphereAltitudeBlend).

@@ -421,9 +421,10 @@ map.on('style.load', () => {
   atmosphere are drawn over them, so they fade near the edge of the globe and are hidden when the camera is low in the
   atmosphere.
 - The 287 stars down to magnitude 3.5 are the real stars of the Yale Bright Star Catalog, with their brightness and
-  their color. The fainter stars between them are a random pattern. The real stars are in a file of their own
-  (`map-jr-gl-worker-stars.js`), which loads with the first frame that has stars, so a map with stars is ready one
-  request later.
+  their color. The fainter stars between them are a random pattern.
+- The code of space, the stars and the Milky Way is in a file of its own (`map-jr-gl-worker-space.js`), which a globe
+  without these properties does not load. The map loads it with a style that has one of them, in parallel with the
+  other files, and is idle once it is drawn.
 - The Milky Way and its parts are where they are in the real sky, with the sky turned so that right ascension 0 is
   over longitude 0, as at a sidereal time of 0 at Greenwich. It does not change with the time of day. The details
   inside its parts are generated, so the image is not a photograph of the sky. The map draws these parts:
