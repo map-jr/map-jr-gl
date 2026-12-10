@@ -1,8 +1,11 @@
 import earcut from 'earcut';
+import * as earcutModule from 'earcut';
+// The steps that the last call of the patched earcut left over (patches/earcut.patch); the types of earcut do not have it.
+const stepsLeft = (earcutModule as unknown as {stepsLeft: () => number}).stepsLeft;
 /** A letter of a cursive script (Arabic, Syriac, Mongolian, ...) turns `text-letter-spacing` off for the whole label, also for the Latin letters in it, as in MapLibre GL JS (#1791). Only the scripts of the basic plane are listed. */
 const CURSIVE = /[\u0600-\u0604\u0606-\u060B\u060D-\u061A\u061C-\u061E\u0620-\u063F\u0641-\u064A\u0656-\u066F\u0671-\u06DC\u06DE-\u070D\u070F-\u074A\u074D-\u077F\u07C0-\u07FA\u07FD-\u07FF\u0840-\u085B\u085E\u0860-\u086A\u0870-\u0891\u0897-\u08E1\u08E3-\u08FF\u1800\u1801\u1804\u1806-\u1819\u1820-\u1878\u1880-\u18AA\uA840-\uA877\uFB50-\uFD3D\uFD40-\uFDCF\uFDF0-\uFDFF\uFE70-\uFE74\uFE76-\uFEFC]/;
 
-export {earcut};
+export {earcut, stepsLeft};
 import {EXTENT} from '../geo/geo.ts';
 import {places, type ValueIndex} from './value-index.ts';
 import {decodeVectorTile} from './mvt.ts';
