@@ -103,7 +103,7 @@ jobs:
         browser: ${{ fromJSON(inputs.only_browser && inputs.only_browser != 'all' && format('["{0}"]', inputs.only_browser) || '["chromium", "firefox", "webkit"]') }}
         # The four suites ran one after the other in one job and took 44 to 50 minutes, so five of nine jobs hit the
         # limit of 45 minutes (#2991). Two parts run at the same time, each with its own limit.
-        part: [interact, rest]
+        part: [a, b, c]
     runs-on: ${{ (matrix.os == 'ubuntu-latest' && vars.LINUX_RUNNER) || (matrix.os == 'macos-latest' && vars.MACOS_RUNNER) || (matrix.os == 'windows-latest' && vars.WINDOWS_RUNNER) || matrix.os }}
     # The macOS Firefox jobs ran 38 to 45 minutes and were cancelled at 45 (#4301): they get 60.
     timeout-minutes: ${{ (matrix.os == 'macos-latest' && matrix.browser == 'firefox') && 60 || 45 }}
@@ -162,11 +162,8 @@ jobs:
           # The behaviour tests, in this browser. The failures are recorded here, and the step "Fail on a new failure" below
           # fails the job after the results are uploaded (#704).
           name="$(node -e "console.log(require('os').platform())")-${{ matrix.browser }}-${{ matrix.part }}"
-          # The seconds of each suite go to the log of the job, on lines "TIMING" that the filter below passes on stderr (#4301).
-          timed() { s=$SECONDS; eval "$1"; echo "TIMING $1: $((SECONDS - s)) s" >&2; }
-          if [ "${{ matrix.part }}" = interact ]; then suites="timed '$run node test/interact.mjs results/shots'"; else suites="timed '$run node test/host.mjs'; timed '$run node test/vue.mjs'; timed '$run node test/element.mjs'; timed '$run node test/react.mjs'"; fi
-          ((eval "$suites") 2>&1 | grep -E "^(PASS|FAIL|TIMING)" | cut -c1-600 | tee "results/$name-tests.txt" | grep -E "^TIMING" ) || true
-          sed -i.bak '/^TIMING/d' "results/$name-tests.txt"; rm -f "results/$name-tests.txt.bak"
+          suites="RENDERER=worker $run node test/host.mjs"
+          ((eval "$suites") 2>&1 | grep -E "^(PASS|FAIL)" | cut -c1-600 > "results/$name-tests.txt") || true
           rm -rf results/shots
       - uses: actions/upload-artifact@v7
         if: always()

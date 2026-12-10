@@ -147,6 +147,28 @@ scope.onmessage = e => {
         // a page whose `render` listeners take longer than a frame of the worker got a queue of frames that grew during a
         // move, and its camera (`project()`, the markers) trailed the drawn picture by up to a second (#4063). A `frame`
         // that waits goes before `idle`, because `render` comes before `idle`.
+        // DIAG (#3541, not for merge): times of the start of the engine in this worker.
+        {
+            const t0 = performance.now(), at = () => Math.round(performance.now() - t0), g = globalThis as any, log: string[] = [];
+            const say = (s: string) => { log.push(at() + ' ' + s); if (log.length <= 40) scope.postMessage({type: 'warn', msg: '[diag] ' + at() + ' ' + s + ' (since hello ' + Math.round(performance.now() - helloAt) + ')'}); };
+            say('engine message; rAF in worker: ' + typeof g.requestAnimationFrame);
+            const sums: Record<string, [number, number]> = {};
+            const wrap = (proto: any, name: string) => { const f = proto?.[name]; if (!f) return; proto[name] = function (...a: unknown[]) { const s = performance.now(); try { return f.apply(this, a); } finally { const e = sums[name] ??= [0, 0]; e[0]++; e[1] += performance.now() - s; } }; };
+            for (const n of ['getContext']) wrap(g.OffscreenCanvas?.prototype, n);
+            for (const n of ['compileShader', 'linkProgram', 'getProgramParameter', 'getShaderParameter', 'texImage2D', 'readPixels', 'getError', 'clear', 'drawElements', 'drawArrays']) wrap(g.WebGL2RenderingContext?.prototype, n);
+            const report = (why: string) => say(why + ' ' + Object.entries(sums).map(([k, [c, ms]]) => `${k}:${c}/${Math.round(ms)}ms`).join(' '));
+            if (g.requestAnimationFrame) {
+                const raf = g.requestAnimationFrame.bind(g); let asked = 0;
+                g.requestAnimationFrame = (cb: (t: number) => void) => { const n = ++asked, s = at(); if (n <= 6) say('rAF asked #' + n); return raf((t: number) => { if (n <= 6) say('rAF ran #' + n + ' after ' + (at() - s) + ' ms'); cb(t); if (n <= 6) report('after rAF #' + n); }); };
+            }
+            const post = scope.postMessage.bind(scope); let frames = 0;
+            scope.postMessage = (ev: any) => { if (ev?.type === 'frame' && ++frames === 1) report('first frame'); if (ev?.type === 'pong' && ev.n <= 6) say('pong ' + ev.n); post(ev); };
+            const onm = () => scope.onmessage;
+            setTimeout(() => { const h = onm(); scope.onmessage = (ev: MessageEvent) => { if (ev.data?.type === 'ping') say('ping ' + ev.data.n + ' in'); h?.(ev); }; }, 0);
+            for (const s of [1, 2, 3, 4, 5, 6, 8]) setTimeout(() => report('timer ' + s + ' s (late ' + (at() - s * 1000) + ' ms)'), s * 1000);
+            setTimeout(() => report('before Engine'), 0);
+            queueMicrotask(() => report('microtask after Engine'));
+        }
         let engine: Engine, frames = 0;
         const emit = (ev: {type: string}) => {
             if (ev.type == 'idle') seen();
@@ -164,4 +186,5 @@ scope.onmessage = e => {
 
 // Tells the page the script loaded and ran, so a missing or blocked worker file is noticed at once instead of silently hanging.
 // The version lets the page notice a worker file of another version (see `workerReady` in loader.ts).
+const helloAt = performance.now(); // DIAG
 scope.postMessage({type: 'hello', version: __VERSION__});

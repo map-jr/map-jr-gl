@@ -43,6 +43,7 @@ for (const renderer of renderers) {
     // workers that do not load), so that a check names the reason (#3144).
     const fellBack = [];
     page.on('console', m => { if (/E798|E22148/.test(m.text())) fellBack.push(m.text()); });
+    const diag = []; const d0 = Date.now(); page.on('console', m => { if (/\[diag\]|E798/.test(m.text())) diag.push((Date.now() - d0) + ' ' + m.text()); });
     try {
         await page.goto(`${origin}/bench`); // (a page of the demo server, for its origin; the benchmark does not start)
         // 1. A map from a description, and its state.
@@ -61,6 +62,8 @@ for (const renderer of renderers) {
                 const off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
             });
             t.spec = {style, initialView: {center: [-74.0065, 40.7085], zoom: 14.3}, renderer, attribution: false, onViewChange: v => t.views.push(v)};
+            window.__mapJrDebug = []; t.d0 = performance.now(); t.pageRaf = []; { let n = 0; const f = () => { t.pageRaf.push(Math.round(performance.now() - t.d0)); if (++n < 400 && performance.now() - t.d0 < 8000) requestAnimationFrame(f); }; requestAnimationFrame(f); }
+            t.vis = [document.visibilityState, document.hasFocus()];
             t.host = lib.createMap(el, t.spec);
             t.sync = t.views.length; // (the first view comes after createMap returns)
             t.host.state.subscribe(s => s.loaded, loaded => t.seen.push('loaded:' + loaded));
@@ -73,6 +76,10 @@ for (const renderer of renderers) {
             return {before: before.loaded, loaded: s.loaded, renderer: s.renderer, zoom: s.view.zoom, seen: t.seen, canvas: !!el.querySelector('canvas')};
         }, renderer);
         const startsInWorker = start.renderer === renderer || (renderer === 'worker' && start.renderer === 'main' && !await workerRenders(page)); // (a browser that cannot draw in a worker uses the main thread)
+        { const p = await page.evaluate(() => { const t = window.t, r = t.pageRaf, gaps = r.slice(1).map((v, i) => v - r[i]); return {vis: t.vis, rafs: r.length, firstRaf: r[0], maxGap: Math.max(...gaps), gapsOver100: gaps.filter(g => g > 100).length, last: r[r.length - 1], notes: (window.__mapJrDebug || []).filter(n => n[1] !== 'engine: imagemissing').slice(0, 60).map(n => [Math.round(n[0] - t.d0), n[1], JSON.stringify(n[2] ?? '')].join(' '))}; });
+          console.log(`PASS  diag page ${JSON.stringify({...p, notes: undefined})}`);
+          for (let i = 0; i < p.notes.length; i += 6) console.log(`PASS  diag notes ${p.notes.slice(i, i + 6).join(' | ')}`);
+          for (const l of diag.splice(0)) console.log(`PASS  diag console ${l}`); }
         check(`[${renderer}] createMap: the map loads, and the state says so`, !start.before && start.loaded && startsInWorker && start.zoom === 14.3 && start.seen.includes('loaded:true') && start.seen.indexOf('load:idle=false') >= 0 && start.seen.indexOf('load:idle=false') < start.seen.indexOf('idle') && start.canvas, JSON.stringify({...start, fellBack: fellBack.slice()}));
 
         // 1-. A map that moves from the worker to the main thread after `load` says so in `renderer` (#1840). The page
