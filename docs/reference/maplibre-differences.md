@@ -68,7 +68,7 @@ Unlike maplibre-contour, it leaves out a tile whose lines would cross the cells 
 
 ### PMTiles
 
-A source URL that starts with `pmtiles://` reads a PMTiles archive. You do not need a plugin. The zoom range and the bounds in the header of the archive limit the tile requests; `minzoom`, `maxzoom` and `bounds` in the style take precedence over them.
+A source URL that ends in `.pmtiles` reads a PMTiles archive. You do not need a plugin. The form `pmtiles://https://example.com/world.pmtiles` still works, and it is the only form that MapLibre GL JS with the `pmtiles` protocol reads, so a style that must also run there keeps the prefix. The zoom range and the bounds in the header of the archive limit the tile requests; `minzoom`, `maxzoom` and `bounds` in the style take precedence over them.
 
 The reader asks for at most 64 MB in one range request, and it decompresses a directory, the metadata or a tile to at most
 64 MB. A larger part fails alone with the error E4079, which names the archive and the part; the other tiles of the
