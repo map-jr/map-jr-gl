@@ -864,7 +864,7 @@
 "projection/globe/collision-text-variable-anchor/pitched-and-rotated": "match",
 "projection/globe/collision-text-variable-anchor/rotated": "match",
 "projection/globe/custom/tent-3d-globe": "match",
-"projection/globe/custom/tent-3d-globe-occlusion": "near",
+"projection/globe/custom/tent-3d-globe-occlusion": "match",
 "projection/globe/custom/tent-3d-globe-zoomed": "match",
 "projection/globe/fill-extrusion": "near",
 "projection/globe/fill-extrusion-translate": "match",
