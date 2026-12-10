@@ -891,7 +891,12 @@ export function svgParts(s: SVGScene): SVGParts {
                     // keeps a space at its start or end, which takes its place in the column as in the map (#3474).
                     // (`text-anchor` is "start", because the "middle" of the group would center the run on its start.)
                     let run = '', from = 0, cur = '';
-                    const gs = rich(line), base = (j: number, sc: number) => top + (col.at[j] + (10 + EM * BASELINE) * sc - (27.5 - EM) * (sc - 1)) * k;
+                    const gs = rich(line), base = (j: number, sc: number) => {
+                        // A glyph of a style without glyphs sits lower by LOCAL_DROP (scaled with the section) and scales about a
+                        // box top that is 17 + BASELINE * EM units above its baseline, as in `layout` of text.ts (#3960).
+                        const g = line.glyphs?.[j], loc = g?.local ? LOCAL_DROP : 0;
+                        return top + (col.at[j] + (10 + EM * BASELINE + loc) * sc - ((g?.file || g?.local ? 17 + BASELINE * EM : 27.5) - EM) * (sc - 1)) * k;
+                    };
                     const flush = () => {
                         if (run) body.push(`<text x="${X(cx)}" y="${Y(top + col.at[from] * k)}" writing-mode="vertical-rl" text-anchor="start" xml:space="preserve"${framed(rot)} ${common}>${span(cur, run)}</text>`);
                         run = '';
