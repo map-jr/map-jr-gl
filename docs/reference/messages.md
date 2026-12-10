@@ -2913,8 +2913,6 @@ The picture <url> in an SVG image is larger than <megabytes> MB, so it is left o
 
 ## E24073
 
-Removed after 0.13.0.
-
 `Error` `Both entries`
 
 `Production build`

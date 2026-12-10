@@ -34,6 +34,8 @@ and the sprite.
 **Errors.** A request that fails does what this table says for its kind. "Rejects" means that the promise rejects
 with [E1163](messages.md#e1163), whose message names the kind of request and the URL, and gives the status or, for a
 network failure, `no response`. The field `status` of that error has the HTTP status, or 0 for a network failure.
+A style, a TileJSON or a GeoJSON file whose body is not JSON rejects with [E4073](messages.md#e4073), which names
+the kind of request and the URL.
 
 A limit of
 [Limits for requests](#limits-for-requests) rejects with its own code (`E20025`, `E3204`, `E30025`, `E40025`, `E60025`)

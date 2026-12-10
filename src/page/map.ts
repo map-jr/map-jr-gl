@@ -2301,7 +2301,15 @@ export class Map {
             exact = await import('../tiles/exact-pixels.ts');
             if (this.removed || this.imageTurns.get(name) !== turn) return this;
         }
-        const data = drawable ? pixels(this.scratch[0] ??= document.createElement('canvas'), drawable, w, h) : premultiply((source as {data: ArrayLike<number>}).data);
+        let data: Uint8Array;
+        // An image of another origin that was loaded without CORS taints the canvas, and its pixels cannot be read: the call
+        // fires `error` and adds nothing, where the error escaped unhandled before (#4073).
+        try { data = drawable ? pixels(this.scratch[0] ??= document.createElement('canvas'), drawable, w, h) : premultiply((source as {data: ArrayLike<number>}).data); }
+        catch (cause) {
+            if ((cause as Error)?.name !== 'SecurityError') throw cause;
+            this.fire('error', {error: new Error(`[map-jr-gl] E24073 addImage("${name}"): the image comes from another origin without CORS, so its pixels cannot be read. Load it with crossOrigin = "anonymous" from a server that sends Access-Control-Allow-Origin, or pass its URL to addImage().`, {cause})});
+            return this;
+        }
         // Stretch ranges and the content box are given in the source image's pixels; the stored copy may be another size.
         const k = sourceWidth ? w / sourceWidth : 1, scale = (v?: number[]) => v?.map(n => n * k);
         if (!variant) { this.imageNames.add(name); this.imageInputs.set(name, [source, options]); }

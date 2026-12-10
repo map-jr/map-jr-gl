@@ -662,6 +662,29 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
         }, mode);
         check(`[${mode}] compat: a picture that a template takes from a feature goes through transformRequest (#4073)`, r.join() === 'Image', JSON.stringify(r));
     }
+    // #4073: addImage of an image of another origin without CORS, whose pixels cannot be read, fires `error` and leaves no
+    // unhandled rejection.
+    {
+        await page.route('https://cross-4073.test/pic.png', r => r.fulfill({contentType: 'image/png', body: solidPNG(4, [0, 0, 255])}));
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: []}});
+            const img = new Image();
+            img.src = 'https://cross-4073.test/pic.png';
+            await img.decode();
+            const errors = [], unhandled = [];
+            const caught = e => unhandled.push(String(e.reason?.message ?? e.reason));
+            addEventListener('unhandledrejection', caught);
+            m.on('error', e => errors.push(e.error.message));
+            await Promise.resolve(m.addImage('cross', img)).catch(e => unhandled.push('rejected: ' + e.message));
+            await new Promise(res => setTimeout(res, 300));
+            removeEventListener('unhandledrejection', caught);
+            const has = m.hasImage('cross');
+            m.remove(); el.remove();
+            return {errors, unhandled, has};
+        }, mode);
+        check(`[${mode}] compat: addImage of an image of another origin without CORS fires error (#4073)`, r.errors.length === 1 && r.errors[0].startsWith('[map-jr-gl] E24073 ') && r.errors[0].includes('cross') && !r.unhandled.length && !r.has, JSON.stringify(r));
+    }
     // #2381: hasImage and listImages count the icons of the sprites, with the prefix of the id for a sheet that is not `default`.
     {
         await page.route(/\/sprite2381\//, r => r.request().url().includes('.json') ? r.fulfill({contentType: 'application/json', body: JSON.stringify({box: {x: 0, y: 0, width: 4, height: 4, pixelRatio: 1}})}) : r.fulfill({contentType: 'image/png', body: solidPNG(4, [255, 0, 0])}));
