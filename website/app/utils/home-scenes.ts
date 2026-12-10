@@ -272,7 +272,7 @@ export function demoCode(id: DemoId, state: DemoState, scheme: 'light' | 'dark')
         add(`style: '${flatStyle}',`);
         add(`initialView: {${view}},`);
         add('maxPitch: 85,');
-        lines.push('});', '', '// A slider sets one value of the view, and a place is a flight.', 'map.moveTo({pitch: 70});', 'map.moveTo({center: [139.7671, 35.6812], zoom: 14.5, fly: true, duration: 5000});', '', '// The state of the map is a store.', 'map.state.subscribe(state => state.view, view => show(view));');
+        lines.push('});', '', '// A slider sets one value of the view, and a place is a flight.', 'map.moveTo({pitch: 70});', 'map.moveTo({center: [139.7671, 35.6812], zoom: 14.5, fly: {preload: true}, duration: 5000});', '', '// The state of the map is a store.', 'map.state.subscribe(state => state.view, view => show(view));');
         return lines;
     } else if (id === 'worker') {
         lines[0] = "const map = createMap('map', {";
