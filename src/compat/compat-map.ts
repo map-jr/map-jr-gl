@@ -12,7 +12,7 @@ import {httpError, withCode} from '../tiles/requests.ts';
 import {defaults as loadDefaults} from '../page/loader.ts';
 import {absolute, LAYER_TYPES} from '../style/resolve.ts';
 import type {SpriteInput} from '../page/host.ts';
-import {Transform, sides, toLngLat, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
+import {Transform, sides, toLngLat, globenessAt, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
 import {LngLat, LngLatBounds} from '../geo/lnglat.ts';
 import {followClock, isTimeFrozen, now} from './clock.ts';
 import type {SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
@@ -266,7 +266,18 @@ export class Map extends CoreMap {
     calculateCameraOptionsFromTo(from: LngLatLike, altitudeFrom: number, to: LngLatLike, altitudeTo?: number) {
         altitudeTo ??= this.queryTerrainElevation(to) ?? 0;
         const P = this.tr.proj, [fl, fa] = toLngLat(from), [tl, ta] = toLngLat(to), tx = P.x(tl, ta), ty = P.y(tl, ta);
-        if (this.tr.globeness) {
+        if (this.tr.flat && this.tr.globe?.plane) {
+            // In a flat projection, on its plane: x and y in radii of the sphere (the unit of the globe below), the target at sea
+            // level, and the way from the target to the camera. The center of the map is the central meridian.
+            const R = EARTH_CIRCUMFERENCE / 2 / Math.PI, r = Math.PI / 180, f = this.tr.globe!.plane!, cm = this.tr.lng, at = (lng: number, lat: number) => f(((lng - cm + 540) % 360 - 180) * r, lat * r);
+            const [fx, fy] = at(fl, fa), [x, y] = at(tl, ta), wx = fx - x, wy = fy - y, wz = altitudeFrom / R - altitudeTo / R, d = Math.hypot(wx, wy, wz);
+            if (d < 1e-12) throw new Error("Can't calculate camera options with same From and To");
+            const zoom = Math.log2(this.tr.cameraDistance / d / (TILE_SIZE / 2 / Math.PI / Math.cos(Math.min(Math.abs(ta), 85.051129) * r)));
+            // (The plane applies at the zoom of the result, where the map will draw it, and not at the zoom of the map now.)
+            if (globenessAt(this.tr.globeStops, zoom)) return {center: new LngLat(tl, ta), elevation: altitudeTo, zoom,
+                pitch: Math.acos(Math.max(-1, Math.min(1, wz / d))) / r, bearing: Math.hypot(wx, wy) < d * 1e-9 ? this.tr.bearing : Math.atan2(-wx, -wy) / r};
+        }
+        if (this.tr.globeness && !this.tr.flat) {
             // On a globe, as MapLibre GL JS: the camera and the target on a sphere of radius 1, the target at sea level, and
             // the way from the target to the camera in the east, north and up of the target.
             const R = EARTH_CIRCUMFERENCE / 2 / Math.PI, r = Math.PI / 180, v = (lng: number, lat: number, k: number) =>
@@ -395,6 +406,8 @@ export class Map extends CoreMap {
      */
     setTransformCameraUpdate(fn?: ((tr: CameraLike) => CameraChanges | undefined) | null) {
         const had = !!this.cameraUpdate;
+        // (What another function was given and returned in the last frame says nothing about this one.)
+        if (fn !== this.cameraUpdate) this.fed = undefined;
         this.cameraUpdate = typeof fn == 'function' ? fn : undefined;
         // (`target` stays: it belongs to the pending jump, and a page that sets the function again during that jump,
         // in the function or in a listener of its events, would otherwise jump without end; #3253.)
@@ -433,11 +446,13 @@ export class Map extends CoreMap {
         return this.cameraUpdate ? (t: typeof this.tr) => {
             const fn = this.cameraUpdate;
             if (!fn) return;
+            const given = [t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.roll, t.elevation];
             const r = this.cameraResult(() => fn({center: new LngLat(t.lng, t.lat), zoom: t.zoom, bearing: t.bearing, pitch: t.pitch, roll: t.roll, padding: this.getPadding(), elevation: t.elevation}));
+            this.fed = [given, [t.lng, t.lat, t.zoom, t.bearing, t.pitch]];
             if (!r) return;
             const c = r.center as LngLatLike | undefined;
             t.set(c ? toLngLat(c) : undefined, r.zoom, r.bearing, r.pitch, r.roll);
-            this.drawn = [t.lng, t.lat, t.zoom, t.bearing, t.pitch];
+            this.drawn = this.fed[1] = [t.lng, t.lat, t.zoom, t.bearing, t.pitch];
         } : null;
     }
     /**
@@ -447,7 +462,7 @@ export class Map extends CoreMap {
      */
     protected override adjusted() { return this.onMain && !!this.cameraUpdate; }
     /**
-     * With the worker renderer, the map goes to the camera that the function returns when a movement ends (#1962): a
+     * The map goes to the camera that the function returns when a movement ends, with either renderer (#1962, #3605): a
      * controlled react-map-gl map whose `onMove` changed the camera calls `jumpTo` only while the map does not move.
      * The `moveend` of that jump does not call the function again: a function that changes the camera on each call
      * would otherwise jump without end (#3253). Nor does the `moveend` of a jump of the page, which applied the function
@@ -461,10 +476,18 @@ export class Map extends CoreMap {
         // (A `moveend` during the jump at another camera than the one before it is the `moveend` of the jump.)
         if (this.ending !== undefined) return void (same(this.ending) || (this.ending = null));
         this.target = this.called = undefined;
-        if (!fn || this.onMain || this.ownJump || same(target)) return;
-        const [lng0, lat0, zoom, bearing, pitch] = now;
+        if (!fn || this.ownJump || same(target)) return;
+        const [lng0, lat0, zoom, bearing, pitch] = now, fed = this.fed;
         let r: CameraChanges | undefined;
-        if (same(called)) r = called![5] as CameraChanges | undefined;
+        // (With the main renderer the engine applied the function to the camera of the last frame, and of a jump too. The
+        // function gets that camera again: a controlled map whose state changed after that frame returns its new state, and the
+        // map goes there (#3605, #3892). A function that changes the camera on each call returns the camera that the frame drew,
+        // and the map does not jump without end; nor does it after a jump, whose camera no frame drew yet (#1970, #3266).)
+        if (this.onMain) {
+            if (!fed || !same(fed[1])) return;
+            const [x, y, z, b, p, roll, elevation] = fed[0];
+            r = this.cameraResult(() => fn({center: new LngLat(x, y), zoom: z, bearing: b, pitch: p, roll, padding: this.getPadding(), elevation}));
+        } else if (same(called)) r = called![5] as CameraChanges | undefined;
         else r = this.cameraResult(() => fn({center: new LngLat(lng0, lat0), zoom, bearing, pitch, roll: this.getRoll(), padding: this.getPadding(), elevation: 0}));
         if (!r || typeof r != 'object') return;
         const [lng, lat] = r.center ? toLngLat(r.center as LngLatLike) : [lng0, lat0], far = (a: number | undefined, b: number) => typeof a == 'number' && Math.abs(a - b) > 1e-9;
@@ -486,6 +509,8 @@ export class Map extends CoreMap {
     declare private called?: unknown[];
     /** The camera that the last frame drew after the function of `setTransformCameraUpdate` changed it. */
     declare private drawn?: number[];
+    /** With the main renderer, the camera that the function was given in the last frame and the camera that the frame drew. */
+    declare private fed?: number[][];
     declare private cameraUpdate?: (tr: CameraLike) => CameraChanges | undefined;
     /** The last cameras of the map: a controlled map's state can be a few `move` events behind, and that is no change. */
     declare private recent?: {lng: number; lat: number; zoom: number; bearing: number; pitch: number}[];
@@ -662,8 +687,7 @@ export class Map extends CoreMap {
         // (Labels here always fade for a fixed time, and a drag with the right button always turns and tilts the map.)
         this.unsupported('The option fadeDuration', o.fadeDuration === undefined || o.fadeDuration === 300);
         this.unsupported('The option pitchWithRotate: false', o.pitchWithRotate !== false);
-        // (A drag with Ctrl and the right button does not roll the map: it turns and tilts it.)
-        this.unsupported('The option rollEnabled', !o.rollEnabled);
+        this.rollEnabled = !!o.rollEnabled;
         this.bySource = o.crossSourceCollisions === false;
         this.keepExpired = o.refreshExpiredTiles === false;
         if (o.anisotropicFilterPitch != null) this.setAnisotropicFilterPitch(o.anisotropicFilterPitch);
@@ -965,14 +989,15 @@ export class Map extends CoreMap {
         return this;
     }
     /** The command of the last jump and its camera: the engine's reports up to that command, or with that camera after
-     * other commands, fire no events, because the jump fired them during the call (#2340). (After a restart of the engine,
-     * whose commands count from 0 again, only the camera counts.) */
+     * other commands while the map is at rest, fire no events, because the jump fired them during the call (#2340). (After a
+     * restart of the engine, whose commands count from 0 again, only the camera counts. A movement after the jump fires its
+     * events at that camera: the function of `setTransformCameraUpdate` can hold the camera there, #3892.) */
     private hushed = 0;
     private hushedAt?: number[];
     protected override loud(e: Extract<EngineEvent, {type: 'camera'}>) {
         if (!super.loud(e)) return false;
         const at = [e.lng, e.lat, e.zoom, e.bearing, e.pitch, e.roll];
-        if (this.hushed <= this.jumped && e.seq! <= this.hushed || this.hushedAt?.every((v, i) => v === at[i])) return false;
+        if (this.hushed <= this.jumped && e.seq! <= this.hushed || !e.moving && this.hushedAt?.every((v, i) => v === at[i])) return false;
         this.hushedAt = undefined;
         return true;
     }
@@ -1317,6 +1342,11 @@ export class Map extends CoreMap {
     }
 
     protected override styleChanged() {
+        // (Development build) An expression whose ["zoom"] MapLibre GL JS rejects fires `error` with MapLibre's text, once for
+        // each layer, property and value. The map still draws it (#1087). So does a property that the style specification
+        // does not have for the type of the layer, once for each layer and property (#1139). The core calls this for the
+        // first style too, which fires no `styledataloading`, so that the style of `new Map({style})` is checked at load (#3843).
+        if (__DEV__) zoomCurveErrors(this.rawStyle, this.zoomErrors ??= new Set(), error => this.fire('error', {error}), this.noValidate);
         this.styleImages();
         if (this.customs) for (const l of this.rawStyle.layers ?? []) if (l?.type === 'custom' && !l.implementation && this.customs.has(l.id)) Object.defineProperty(l, 'implementation', {value: this.customs.get(l.id)});
         if (!this.syncQuery && Object.values<any>(this.rawStyle.sources ?? {}).some(src => src?.type === 'geojson' && src.data && typeof src.data === 'object')) import('./sync-query.ts').then(m => { this.syncQuery = m; });
@@ -1450,10 +1480,6 @@ export class Map extends CoreMap {
         // (New data in the engine: an answer that was kept while the data loaded can be old. It is still given at once, and
         // it is asked again: if the new answer is another, `idle` fires one more time for that question.)
         if (type === 'sourcedata' || type === 'styledata') this.refired.clear();
-        // (Development build) An expression whose ["zoom"] MapLibre GL JS rejects fires `error` with MapLibre's text, once for
-        // each layer, property and value. The map still draws it (#1087). So does a property that the style specification
-        // does not have for the type of the layer, once for each layer and property (#1139).
-        if (__DEV__ && type === 'styledataloading') zoomCurveErrors(this.rawStyle, this.zoomErrors ??= new Set(), error => this.fire('error', {error}), this.noValidate);
         // The `eventData` of the camera call that made this move (see `jumpTo`). The move's own fields win.
         // User input starts a move of the user's: kept eventData (of a call that did not move the camera) is not on it.
         if (/^(mousedown|touchstart|wheel|dragstart|dblclick)$/.test(type)) this.moveData = undefined;

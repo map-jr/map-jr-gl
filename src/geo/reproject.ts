@@ -130,6 +130,7 @@ vec4 toClipTurn(vec2 t, vec2 o, float h) {
 // the longitude, so the fragment shader cuts them at the meridian opposite the center: horizonSide is below zero past it.
 vec4 toClip3D(vec2 t, float h) { vec4 r = toClip3(t, h); r.z = r.w - u_horizon.y; return r; }
 float horizonSide(vec2 t) { return 1.0 - abs(toPlane(t).z); }
+#define horizonSide3(t, h) horizonSide(t)
 // The pixels of a tile unit along e change over the plane, and with the direction where the projection is not
 // conformal: a line is extruded by as much more or less, so that it keeps its width.
 float lineScale(vec2 t, vec2 e) {
@@ -364,6 +365,10 @@ export function of(name: string, P = PROJECTIONS[name]) {
 
     return {
         frame, toScreen, toLngLat, toMerc, turnTo, drag, bounds, covering, stretch, fit, GLOBE_GLSL: glslOf(P),
+        /** The plane: `f` of `Flat`. */
+        plane: P.f,
+        /** The GLSL of the projection alone (`flatOf(l, p)`), for the prelude of custom layers (compat/custom-layers.ts). */
+        FLAT_GLSL: (P.pre ?? '') + 'vec2 flatOf(float l, float p) { ' + P.glsl + ' }\n', // (A string and not a template: the build would rename flatOf in a template.)
         /** A plane has no far side. */
         side: () => 1, hidden: () => false,
         /** A plane has no atmosphere: the rays of the screen are not used. */

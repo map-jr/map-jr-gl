@@ -79,7 +79,7 @@ export default function Matterhorn() {
 ```
 
 The field [`terrain`](../reference/description.md#terrain) of the description overrides the `terrain` of the style.
-`terrain: null` draws no 3D terrain, also when the style has a `terrain`. Without the field, the map draws the terrain
+`terrain: null` draws no 3D terrain. Without the field, the map draws the terrain
 of the style. `exaggeration` multiplies the heights and is 1 by default.
 
 `source` is the id of a `raster-dem` source of the style or of [`sources`](../reference/description.md#sources).
@@ -193,6 +193,10 @@ document
 - With a `sky` in the style, the map draws fog on the terrain from a pitch of 60 degrees, at full strength at 70 degrees. The properties
   `fog-color`, `fog-ground-blend` and `horizon-fog-blend` of `sky` set the fog.
 - On the [globe](globe.md), the map draws the 3D terrain on the sphere. It draws no fog there.
+- When 3D terrain turns on in a map that has already drawn, the map draws flat until the browser has compiled the
+  program of the terrain, so that a movement does not stop. In Safari on a Mac, the compile took 130 to 200 ms the
+  first time and less after that, because Safari keeps compiled programs. A map that starts with 3D terrain draws it
+  in its first frame.
 - The [server renderer](server-rendering.md) draws no 3D terrain.
 
 ## Shade the relief
@@ -491,12 +495,11 @@ to the zoom level of the next entry. In the example, zoom 12 and zoom 13 have a 
 every 500 feet. Below the lowest zoom level of `thresholds`, the source has no lines.
 
 A contour tile has no lines when they would be too dense, and the map warns one time for each source id on the page.
-The limit is 1,000,000 crossings: a line counts one crossing for each cell of the tile's grid that it passes through,
-and the grid has at most 256 cells a side. Each lower zoom level doubles the crossings for the same interval.
+The limit is 1,000,000 crossings of the cells of the tile's grid, which has at most 256 cells a side.
 
-A tile usually reaches the limit because the `encoding` of the `raster-dem` source is wrong, for example `terrarium`
-tiles read as `mapbox`. It can also reach the limit when the interval is small for the zoom level, for example a line
-every 10 feet at zoom 11 in high mountains.
+A tile that reaches it usually comes from a `raster-dem` source with a wrong `encoding`, for example `terrarium` tiles read as
+`mapbox`. It can also have an interval that is too small for the zoom level, for example a line every 10 feet at zoom
+11 in high mountains.
 
 Each line has the property `ele`, its height, and the property `level`, which is 1 for a major line and 0 for
 another line. The options of a contour source:
@@ -522,8 +525,7 @@ tiles that it reads.
 The query does not need 3D terrain, and the position can be outside the view.
 
 The promise resolves to `null` when the source has no tile at the position. It rejects when the style has no
-`raster-dem` source, for example after a change to a style without one. A `raster-dem` source of `sources` counts as
-a source of the style.
+`raster-dem` source, for example after a change to a style without one.
 
 **Map Jr**
 

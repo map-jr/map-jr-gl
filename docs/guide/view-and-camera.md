@@ -546,7 +546,7 @@ Two settings override `initialView`:
 
 ## Move the camera from code
 
-In the main API, [`map.moveTo`](view-and-camera.md) moves the camera each time that it is called. It accepts the
+In the main API, [`map.moveTo`](../reference/map.md#moveto) moves the camera each time that it is called. It accepts the
 members of the view, or `bounds` with `fitPadding` and `fitMaxZoom` as in `initialView`, and two members for the movement:
 
 | Member | Type | Default | Effect |
@@ -677,14 +677,14 @@ export function Places() {
 A member that `moveTo` is not passed keeps its value, so `{zoom: 15}` keeps the center. With `bounds`:
 
 - The map turns to bearing 0 unless `bearing` is set.
-- `pitch` does not change the fit. The map computes the center and the zoom of the fit at the current pitch, so with
-  a different `pitch` the box can extend past the edges of the map. To fit a box at a pitch, set the pitch first.
+- The map fits the box at the current pitch, so with a different `pitch` the box can extend past the edges of the
+  map. To fit a box at a pitch, set the pitch first.
 - The `fitPadding` of `moveTo` is added to the [`padding`](../reference/description.md#padding) of the description.
   `moveTo` does not change the `padding` of the description.
 
 When the system asks for reduced motion (`prefers-reduced-motion: reduce`), the camera jumps.
 
-[`map.fitBounds(bounds, options)`](view-and-camera.md) is the same as `map.moveTo({bounds, ...options})`. It
+[`map.fitBounds(bounds, options)`](../reference/map.md#fitbounds) is the same as `map.moveTo({bounds, ...options})`. It
 jumps unless `options` sets `duration` or `fly`.
 
 ### Fly along a curve
@@ -698,9 +698,16 @@ jumps unless `options` sets `duration` or `fly`.
 | `screenSpeed` | `number` | | The average speed in screens per second. It overrides `speed`. |
 | `minZoom` | `number` | | The zoom at the highest point of the curve. It overrides `curve`. |
 | `maxDuration` | `number` | no limit | The longest flight in milliseconds. A longer flight is a jump. |
+| `preload` | `number \| boolean` | `false` | How long the camera waits at the start for the coarse tiles of the path, in milliseconds. `true` waits up to 2000 ms. |
 
 Without `duration`, the map computes the duration of the flight from the distance and the speed. A `duration`
 overrides `speed` and `screenSpeed`, and the map then ignores `maxDuration`.
+
+At the start of a flight that zooms out by 5 zoom levels or more, the map requests at most 20 coarse tiles along the
+path, so that the frames of the flight have tiles to draw. With `preload`, the camera waits until those tiles have
+arrived, at most that many milliseconds. `preload` is an option of `moveTo` only: `flyTo` of the entry
+`@map-jr/map-jr-gl/maplibre-compat` requests the same tiles and does not wait. See
+[`MoveFlyOptions`](../reference/map.md#moveflyoptions).
 
 ## Keep the view in the application
 
@@ -795,9 +802,6 @@ export function Harbor() {
 
 The map applies a new `view` with no animation. To animate the camera, call `moveTo` with `duration` instead: the
 map then reports the new views to `onViewChange` as it moves.
-
-The map does not wait for the application. When the application passes back a view that the map reported, the map
-ignores it, so a slow application does not pull the map back while the user moves it.
 
 ### Return to a stored view
 
@@ -1410,5 +1414,5 @@ map.state.subscribe(state => state.view, showView);
 - [`initialView`](../reference/description.md#initialview), [`view` and `onViewChange`](../reference/description.md#view-and-onviewchange),
   [`padding`](../reference/description.md#padding), [`hash`](../reference/description.md#hash) and
   [`maxBounds`](../reference/description.md#maxbounds) in the reference of the description.
-- [The camera](view-and-camera.md) for `moveTo` and `fitBounds`.
+- [`moveTo`](../reference/map.md#moveto) and [`fitBounds`](../reference/map.md#fitbounds) in the reference of the map.
 - [The view of `v-model:view`](../reference/vue.md#view) for the Vue component.

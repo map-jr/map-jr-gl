@@ -37,7 +37,8 @@ function move(camera: Camera) {
     const target = {center: camera.center, zoom: camera.zoom, bearing: camera.bearing ?? 0, pitch: camera.pitch ?? 0};
     // A cut for a reader who prefers reduced motion. (The library also jumps then.)
     how.value = reduced ? 'cut' : 'fly';
-    map.value.moveTo(reduced ? target : {...target, fly: {maxDuration: 5000}});
+    // A flight of a fixed duration: with `fly: {maxDuration}`, a long flight would jump.
+    map.value.moveTo(reduced ? target : {...target, fly: true, duration: 4000});
 }
 watch(() => props.camera, move);
 

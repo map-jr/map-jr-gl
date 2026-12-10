@@ -60,6 +60,11 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
         translate: ['fill-extrusion-translate', 'string', [0, 0]],
         translateAnchor: ['fill-extrusion-translate-anchor', 'string', 'map'],
         round: ['fill-extrusion-rounded-corner-distance', 'number', 0],
+        // (Read in the tile worker by the part `roofs`: see roof-shapes.ts. Below 0, the direction and the height are not set.)
+        // (An unknown shape is flat: see `ROOF_SHAPES` of roof-shapes.ts.)
+        roofShape: ['fill-extrusion-roof-shape', 'string', 'flat'],
+        roofDirection: ['fill-extrusion-roof-direction', 'number', -1],
+        roofHeight: ['fill-extrusion-roof-height', 'number', -1],
     },
     circle: {
         color: ['circle-color', 'color', '#000'],
@@ -151,7 +156,7 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
         maxAngle: ['text-max-angle', 'number', 45],
         keepUpright: ['text-keep-upright', 'raw', true],
         iconKeepUpright: ['icon-keep-upright', 'raw', false],
-        radial: ['text-radial-offset', 'number', 0],
+        radial: ['text-radial-offset', 'number', NaN],
         writing: ['text-writing-mode', 'raw', null],
         ignore: ['text-ignore-placement', 'raw', false],
         color: ['text-color', 'color', '#000'],
@@ -197,19 +202,20 @@ export interface SSROverrides {
     /** Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. */
     layout?: Record<string, unknown>;
     /**
-     * How much of fills and lines to drop, in pixels (default 0.6; in `renderFirstView` 3 for fills, 2 for lines), or
-     * the size of a shaded pixel of a `hillshade` layer (default 1; 3 in `renderFirstView`). With `3`, a tile of 256
-     * pixels that covers 256 pixels of the view is shaded at 86 pixels, which makes its image about a seventh of the size
-     * of `1` and blurs the relief. On fills, which include fill-extrusion layers, and on lines, a larger value drops more
+     * How much of fills and lines to drop in pixels, or the size of a shaded pixel of a `hillshade` layer. In
+     * `renderFirstView` and `renderElement`, the default is 3 for fills and for a `hillshade` layer, and 2 for lines. With `3`,
+     * the image of a `hillshade` layer is about a seventh of the size of `1` and the relief is blurred. On fills, which include fill-extrusion layers, and on lines, a larger value drops more
      * vertices: a vertex goes when the triangle that it makes with its two neighbors has an area under (`simplify` / 2)²
      * square pixels, so that spikes and zigzags go and corners stay. The first and the last point of each ring and line
      * stay. With a value of 0 or less, only a vertex that rounds to the same point as the one before it goes.
+     * @default `0.6`; `1` on a `hillshade` layer
      */
     simplify?: number;
     /**
-     * Drop features smaller than this many pixels (default 0.8; in `renderFirstView` 8 for fill and fill-extrusion
-     * layers). The tiles cut a road into many short pieces, and each
+     * Drop features smaller than this many pixels. In `renderFirstView` and `renderElement`, the default is 8 for fill and
+     * fill-extrusion layers. The tiles cut a road into many short pieces, and each
      * piece is tested on its own, so a large value on a line layer leaves gaps in the roads; keep it to a few pixels there.
+     * @default 0.8
      */
     minSize?: number;
     /**
@@ -240,6 +246,13 @@ const HEATMAP_COLORS = ['interpolate', ['linear'], ['heatmap-density'], 0, 'rgba
 export interface CompiledLayer {
     id: string; type: string; source?: string; sourceLayer?: string; minzoom: number; maxzoom: number;
     visible: boolean; /** Built also while it is not visible. */ keep?: boolean; filter: Fn | null; /** A property and the values of it that a feature must have to pass the filter (see `filterOnly`). */ only?: {key: string; values: (string | number | boolean)[]}; p: Record<string, Prop>;
+    /**
+     * Symbol layers: the filter reads `["pitch"]` or `["bearing"]`. As in MapLibre GL JS, the build of a tile keeps every
+     * feature, each label keeps its feature (`LabelSrc.feat`), and the placement evaluates the filter with the camera (#3803).
+     */
+    camera?: boolean;
+    /** `camera`, and the filter reads `within` or `distance`: each label keeps the geometry of its feature too. */
+    cameraGeometry?: boolean;
     /** The paint values as JSON, as they were when the layer was compiled (the page can change the style object in place). */
     paint: Record<string, string>;
     /** Fill layers: the style sets `fill-outline-color` (also to a transparent color, which draws no edges). Unset, the edges take the fill color. */
@@ -339,13 +352,14 @@ export function compileLayer(l: LayerJSON): CompiledLayer | null {
         ramp = colorRamp(stops.length ? e : 'transparent', relief);
     }
     const own = compileFilter(l.filter), extra = compileFilter(l.metadata?.['map-jr:and-filter']);
+    const camera = l.type === 'symbol' && !!(own?.camera || extra?.camera) || undefined, cameraGeometry = camera && !!(own?.geometry || extra?.geometry) || undefined;
     return {
         only: filterOnly(l.filter) ?? filterOnly(l.metadata?.['map-jr:and-filter']) ?? undefined,
         ssr: l.metadata?.[SSR_KEY],
         group: l.type === 'symbol' ? JSON.stringify([l.source, l['source-layer'], l.minzoom, l.maxzoom, l.filter, l.layout]) : undefined,
         fixedSize: l.layout?.['icon-offset'] != null,
         relief, steps, ramp: ramp ?? (l.type === 'heatmap' ? colorRamp(l.paint?.['heatmap-color'] ?? HEATMAP_COLORS) : g ? colorRamp(g) : undefined),
-        id: l.id, type: l.type, source: l.source, sourceLayer: l['source-layer'],
+        id: l.id, type: l.type, source: l.source, sourceLayer: l['source-layer'], camera, cameraGeometry,
         minzoom: l.minzoom ?? -2, maxzoom: l.maxzoom ?? 24,
         // Pattern fills need sprite images, which are not supported yet; hiding them beats drawing solid black.
         // `visibility` can be an expression of the global state (as in MapLibre GL JS); a change of that state compiles the layers again.

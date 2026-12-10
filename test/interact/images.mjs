@@ -208,6 +208,63 @@ export default async function images({page, mode}) {
     }, mode).catch(e => ({error: String(e.message)}));
     check(`[${mode}] an icon shows its own image in each frame after the images move to a larger texture (#3654)`,
         moved.seen?.length > 0 && moved.seen.every(c => c === '255,0,255'), JSON.stringify(moved));
+    // #3676: the same for an icon that the placement of labels draws (no "icon-allow-overlap") while the map zooms. The
+    // placement runs only every so often then, and the icon kept the place of its image from the last placement, where
+    // the cyan image lay for 1 to 5 frames. The canvas is read in each `render` event.
+    const zoomed = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:200px'}));
+        const m = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}}, {id: 'icon', type: 'symbol', source: 'p', layout: {'icon-image': 'a'}}]}});
+        const square = (n, rgb) => ({width: n, height: n, data: Uint8Array.from({length: n * n * 4}, (_, i) => i % 4 === 3 ? 255 : rgb[i % 4])});
+        const idle = what => new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error(`no idle within 30 s ${what}`)), 30000); });
+        const g = Object.assign(document.createElement('canvas'), {width: 200, height: 200}).getContext('2d', {willReadFrequently: true}), seen = [];
+        try {
+            await idle('at the start');
+            await m.addImage('a', square(100, [255, 0, 255]));
+            await idle('after the first image');
+            m.easeTo({zoom: 5, duration: 3000});
+            await new Promise(r => m.once('zoom', r));
+            m.on('render', () => { g.drawImage(m.getCanvas(), 0, 0, 200, 200); seen.push(Array.from(g.getImageData(100, 100, 1, 1).data.slice(0, 3)).join()); });
+            await m.addImage('b', square(200, [0, 255, 255]));
+            const moving = m.isMoving();
+            await idle('after the zoom');
+            return {renderer: m.renderer, moving, seen: [...new Set(seen)]};
+        } finally { m.remove(); el.remove(); }
+    }, mode).catch(e => ({error: String(e.message)}));
+    check(`[${mode}] a placed icon shows its own image in each frame of a zoom after the images move to a larger texture (#3676)`,
+        zoomed.moving && zoomed.seen?.length > 0 && zoomed.seen.every(c => c === '255,0,255'), JSON.stringify(zoomed));
+    // #3857: addImage with the name of a shown image and another size, while the map zooms. The icon kept the old image
+    // until the next placement, and drew the place and size of the old image in the texture, where the new image lies:
+    // the top left of the new image (red) filled the icon. The icon shows the new image (cyan at its center), or nothing
+    // until the labels are placed again. The canvas is read in each `render` event.
+    const replaced = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:200px'}));
+        const m = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}}, {id: 'icon', type: 'symbol', source: 'p', layout: {'icon-image': 'a'}}]}});
+        // (The new image is cyan, with a red square in the part that the old image covered in the texture.)
+        const image = (n, rgb, red = 0) => ({width: n, height: n, data: Uint8Array.from({length: n * n * 4}, (_, i) => {
+            const p = i >> 2, inRed = p % n < red && Math.floor(p / n) < red;
+            return i % 4 === 3 ? 255 : inRed ? [255, 0, 0][i % 4] : rgb[i % 4];
+        })});
+        const idle = what => new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error(`no idle within 30 s ${what}`)), 30000); });
+        const g = Object.assign(document.createElement('canvas'), {width: 200, height: 200}).getContext('2d', {willReadFrequently: true}), seen = [];
+        try {
+            await idle('at the start');
+            await m.addImage('a', image(100, [255, 0, 255]));
+            await idle('after the first image');
+            m.easeTo({zoom: 5, duration: 3000});
+            await new Promise(r => m.once('zoom', r));
+            m.on('render', () => { g.drawImage(m.getCanvas(), 0, 0, 200, 200); const c = Array.from(g.getImageData(100, 100, 1, 1).data.slice(0, 3)).join(); if (seen.at(-1) !== c) seen.push(c); });
+            await m.addImage('a', image(200, [0, 255, 255], 90));
+            const moving = m.isMoving();
+            await idle('after the zoom');
+            return {renderer: m.renderer, moving, seen};
+        } finally { m.remove(); el.remove(); }
+    }, mode).catch(e => ({error: String(e.message)}));
+    check(`[${mode}] a placed icon shows no part of the texture outside its image after addImage replaces the image during a zoom (#3857)`,
+        replaced.moving && replaced.seen?.at(-1) === '0,255,255' && !replaced.seen.includes('255,0,0'), JSON.stringify(replaced));
     // #431: in a browser whose 2D canvas adds noise to getImageData (Helium, a Chromium browser), the pixels of an icon of
     // addImage and of getImage come through WebGL and are exact, and the glyphs of local fonts (a style without
     // "glyphs") read no pixels back. A page of its own flips the lowest bit of red, green and blue in each getImageData

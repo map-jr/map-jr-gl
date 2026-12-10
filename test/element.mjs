@@ -97,7 +97,7 @@ const textStyle = origin => ({version: 8, glyphs: origin + '/fonts/{fontstack}/{
 // is wider at a small size than at the 24 px at which the map draws its glyphs. Each label keeps its `text-max-width`, so that
 // "Schuylkill Expressway" stays one line in both: the server breaks lines by its table of widths and the map by the font that the
 // browser has, and with DejaVu Sans on the Linux runner of CI the map broke it at the default of 10 ems (110 px at 11 px) and the
-// first view did not, so the check compared one line with two.
+// first view did not, so the check compared one line with two. The server cannot know the font of the visitor: see #3834.
 const systemStyle = () => ({version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f4f1ea'}},
     ...textNames.map(([name, layout], i) => ({id: 'name' + i, type: 'symbol', source: 'names', layout: {'text-field': ['get', 'name'], 'text-font': ['system-ui Regular', 'Segoe UI Regular', 'Roboto Regular', 'sans-serif'], 'text-size': i % 2 ? 16 : 11, 'text-padding': 0, 'text-allow-overlap': true, ...layout?.['text-max-width'] && {'text-max-width': layout['text-max-width']}}, filter: ['==', ['get', 'name'], name]}))]});
 const textData = {type: 'FeatureCollection', features: textNames.map(([name], i) => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [-60 + (i % 2) * 120, 45 - Math.floor(i / 2) * 45]}}))};

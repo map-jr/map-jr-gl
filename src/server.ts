@@ -93,7 +93,8 @@ export interface RenderOptionsBase {
     padding?: PaddingInput;
     /**
      * The highest zoom of the fit to `bounds`, as `initialView.fitMaxZoom` of the description.
-     * @default `maxZoom` of `renderFirstView`, else 22
+     * In `renderFirstView`, `maxZoom` is the default.
+     * @default 22
      */
     fitMaxZoom?: number | null;
     /**
@@ -152,8 +153,9 @@ export interface RenderOptionsBase {
      */
     inlineImages?: boolean;
     /**
-     * Whether the render uses the high-density (@2x) icon sheet and requests raster tiles at @2x.
-     * @default false in `renderToSVG`; in `renderToImage`, true when `pixelRatio` is above 1
+     * Whether the render uses the high-density (@2x) icon sheet and requests raster tiles at @2x. In `renderToImage`, the
+     * default is `true` when `pixelRatio` is above 1.
+     * @default false
      */
     highDensity?: boolean;
     /**
@@ -230,7 +232,8 @@ export interface RenderOptionsBase {
      * fewer bytes, and a point moves by up to half of it. A page that shows a first view larger than `width` by `height` (an
      * element that is larger, or `bounds`) shows the step larger by the same factor. It overrides `precision` in `map-jr:ssr` of a layer
      * and of the style, and `overrides` of a layer overrides it.
-     * @default 1 in `renderFirstView` and `renderElement`; in `renderToSVG` and `renderToImage` 0.25, and 0.5 in a view with pitch, on 3D terrain and on the globe
+     * The default is 1 in `renderFirstView` and `renderElement`.
+     * @default `0.25`; `0.5` with pitch, 3D terrain or the globe
      */
     precision?: number;
 }
@@ -398,7 +401,7 @@ function alphaOf(b: Uint8Array) {
 // The warning about a `pitch` that is not a number is shown once per process; it holds no state of a map.
 let warnedPitch = false;
 // The warnings about a projection and a layer that the server render does not draw are shown once per process (#3208).
-let warnedProjection = false, warnedExtrusion = false;
+let warnedProjection = false, warnedExtrusion = false, warnedRoofs = false;
 // The limits of the glyph files of a render (#3689): at most GLYPH_FILES_RENDER files of GLYPH_BYTES each. The library keeps no
 // cache of them (the owner's decision in #3689): a caller caches them with its "fetch".
 const GLYPH_FILES_RENDER = 32, GLYPH_BYTES = 1 << 20;
@@ -650,6 +653,16 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     if (!warnedExtrusion && style.layers.some(l => l.type === 'fill-extrusion' && l.layout?.visibility !== 'none' && tr.zoom >= (l.minzoom ?? 0) && tr.zoom < (l.maxzoom ?? 24) && (l.paint as any)?.['fill-extrusion-height'] !== undefined && (l.paint as any)['fill-extrusion-height'] !== 0)) {
         warnedExtrusion = true;
         warn('[map-jr-gl] E3194 server render: the server render draws a fill-extrusion layer as its flat footprint, without walls and a roof, and the map draws them in the browser. This warning is written once. Give the layer a "fill-extrusion-height" of 0 or hide it to write no warning.');
+    }
+
+    // A roof shape other than "flat" is drawn in the browser only: the footprint has no roof. One warning per process (#3814).
+    if (!warnedRoofs) {
+        const roofedLayer = style.layers.find(l => l.type === 'fill-extrusion' && l.layout?.visibility !== 'none' && tr.zoom >= (l.minzoom ?? 0) && tr.zoom < (l.maxzoom ?? 24) && ((l.layout as any)?.['fill-extrusion-roof-shape'] ?? 'flat') !== 'flat');
+        if (roofedLayer) {
+            warnedRoofs = true;
+            const layerId = String(roofedLayer.id).slice(0, 80);
+            warn(`[map-jr-gl] E23814 server render: the layer "${layerId}" sets "fill-extrusion-roof-shape", and the server render draws only the flat footprint of a fill-extrusion layer, so it has no roof shape. The map draws the roof shapes in the browser. This warning is written once.`);
+        }
     }
 
     const builder = new TileBuilder(request('tile', true));

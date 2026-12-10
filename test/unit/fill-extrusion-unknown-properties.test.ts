@@ -1,9 +1,12 @@
 // The style specification 27 removed `fill-extrusion-layer-opacity`, and 27.1.0 added the `fill-extrusion-roof-*` properties
-// (#3814, #3815). The development build reports the first as an unknown property. It accepts `fill-extrusion-roof-color`, which
-// the map draws, and says once for each layer and property that the three properties of the roof shape have no effect.
+// (#3814, #3815). The development build reports the first as an unknown property. It accepts the `fill-extrusion-roof-*` properties, which
+// the map draws.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {check, type Checked} from '../../src/page/mistakes.ts';
+import {NAMED} from '../../src/style/color-names.ts';
+import {useColorNames} from '../../src/style/expr.ts';
+useColorNames(NAMED); // (Node has no canvas to ask for the value of a color name)
 
 const run = (style: object) => {
     const warnings: string[] = [], warn = console.warn;
@@ -27,9 +30,7 @@ test('fill-extrusion-roof-color: the main API accepts it with a color and with a
         {id: 'b', type: 'fill-extrusion', source: 's', paint: {'fill-extrusion-roof-color': ['get', 'roof']}}]}), []);
 });
 
-test('fill-extrusion-roof-shape, -direction and -height: the main API warns once for each layer and property that they have no effect', () => {
-    const warnings = run({layers: [{id: 'a', type: 'fill-extrusion', source: 's', layout: {'fill-extrusion-roof-shape': 'gabled', 'fill-extrusion-roof-direction': 90},
-        paint: {'fill-extrusion-roof-height': 3}}]});
-    assert.deepEqual(warnings, ['shape', 'direction', 'height'].map(k =>
-        `[map-jr-gl] E3814 the fill-extrusion layer "a": "fill-extrusion-roof-${k}" has no effect, because this library does not draw roof shapes yet and the roof stays flat. Remove the property.`));
+test('fill-extrusion-roof-shape, -direction and -height: the main API accepts them without a warning', () => {
+    assert.deepEqual(run({layers: [{id: 'a', type: 'fill-extrusion', source: 's', layout: {'fill-extrusion-roof-shape': 'gabled', 'fill-extrusion-roof-direction': 90},
+        paint: {'fill-extrusion-roof-height': 3}}]}), []);
 });

@@ -39,7 +39,7 @@ function mapIn(container: MaybeRefOrGetter<HTMLElement | null | undefined>, spec
     onMounted(async () => {
         const el = toValue(container);
         if (!el) return;
-        const {makeMap} = await import('./page/host.ts');
+        const {makeMap} = await import('./page/vue-host.ts');
         if (gone) return;
         const made = host.value = makeMap(el, unwrapped(toValue(spec)), name);
         state.value = made.state.get();
@@ -159,7 +159,7 @@ export const MapOverlay = defineComponent({
         const holder = shallowRef<HTMLElement | null>(null);
         watch([holder, () => props.color], async ([element, color]) => {
             if (!element) return;
-            const made = (await import('./page/host.ts')).defaultPin({color});
+            const made = (await import('./page/vue-host.ts')).defaultPin({color});
             if (holder.value === element) element.replaceChildren(made);
         }, {flush: 'post', immediate: true});
         // (Not shown until it is on the map: on a server, and before the map has started, it has no position.)
@@ -284,7 +284,7 @@ export interface MapJrSSROptions {
     precision?: number;
     /**
      * The `aria-label` of the SVG, as `label` of `renderToSVG`. Say what the map shows, for example "Map of the hotels in Bern".
-     * @default the text `Map.Title` of the prop `locale`, as the canvas of the map has it, else `'Map'`
+     * @default `Map.Title` of the prop `locale`, else `'Map'`
      */
     label?: string;
     /** The function that the render uses for its requests, as `fetch` of `renderToSVG`. @default globalThis.fetch */

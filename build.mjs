@@ -313,7 +313,11 @@ const esm = (input, extra = {}) => ({
 // Two entries in one build, so that they share their chunks: the main entry (the new API) and the entry that is a
 // replacement for MapLibre GL JS.
 // (The adapters for the frameworks are entries of the same build: they use the main entry's files. The framework itself is not in them.)
-const entries = {'map-jr-gl': 'src/index.ts', 'map-jr-gl-maplibre-compat': 'src/maplibre-compat.ts', vue: 'src/vue.ts', react: 'src/react.ts', svelte: 'src/svelte.ts', element: 'src/element.ts', nuxt: 'src/nuxt.ts', 'nuxt-rasteriser-node': 'src/nuxt-rasteriser-node.ts', 'nuxt-rasteriser-wasm': 'src/nuxt-rasteriser-wasm.ts', 'nuxt-cache': 'src/nuxt-cache.ts', 'nuxt-image': 'src/nuxt-image.ts', 'nuxt-image-server': 'src/nuxt-image-server.ts', 'nuxt-image-route': 'src/nuxt-image-route.ts', controls: 'src/control-specs.ts'};
+// (The classes of src/controls/controls-more.ts are an entry too, which no field of package.json names: the compat entry
+// imports them, and src/control-specs.ts and src/page/host.ts load them with import(). A chunk that a file loads with import()
+// gets a namespace object, which the bundler builds with a helper in a chunk of its own; the file of an entry has its
+// exports and needs no helper, so the compat entry does not load that chunk up front, #2861.)
+const entries = {'map-jr-gl': 'src/index.ts', 'map-jr-gl-controls-more': 'src/controls/controls-more.ts', 'map-jr-gl-maplibre-compat': 'src/maplibre-compat.ts', vue: 'src/vue.ts', react: 'src/react.ts', svelte: 'src/svelte.ts', element: 'src/element.ts', nuxt: 'src/nuxt.ts', 'nuxt-rasteriser-node': 'src/nuxt-rasteriser-node.ts', 'nuxt-rasteriser-wasm': 'src/nuxt-rasteriser-wasm.ts', 'nuxt-cache': 'src/nuxt-cache.ts', 'nuxt-image': 'src/nuxt-image.ts', 'nuxt-image-server': 'src/nuxt-image-server.ts', 'nuxt-image-route': 'src/nuxt-image-route.ts', controls: 'src/control-specs.ts'};
 // (The production files keep the code of each message and its link, and not its text: scripts/message-codes.mjs, #2148.)
 await run(esm(entries), undefined, [messageCodes, controlCss, noColorsOnPage]);
 // The development build of the same entries (`<name>.dev.js`, the `development` condition of package.json). It differs
@@ -350,7 +354,7 @@ for (const f of ['map-jr-gl-standalone', 'map-jr-gl-maplibre-compat-standalone']
 }
 // The server renderer (Node, Cloudflare Workers and other runtimes without a DOM). It draws without WebGL, so of the
 // part `dem` it takes the contour lines and not 3D terrain, which would bring the renderer of WebGL with it (#1849).
-// The parts `globe`, `subdivide`, `layers`, `query` and `debug` are for the WebGL engine and its tiles only, and the server renderer does not contain them (#2006, #2075, #2215, #2342, #3075).
+// The parts `globe`, `subdivide`, `layers`, `query` and `debug` are for the WebGL engine and its tiles only, and the server renderer does not contain them (#2006, #2075, #2215, #2342, #3075). The part `roofs` is for the roofs of the WebGL engine: the server renderer draws the footprint of a building, so its part loads as nothing, and the code is not in the file (#3814).
 const contourOnly = {
     name: 'server-dem',
     enforce: 'pre',
@@ -359,7 +363,7 @@ const contourOnly = {
         const edited = new MagicString(code);
         // (The import of src/tiles/contour.ts is written from the folder of src/engine/parts.ts, which can be another folder, #104.)
         const contour = path.posix.relative(path.posix.dirname(partsFile), 'src/' + srcPath('contour.ts')).replace(/^(?!\.)/, './');
-        for (const [part, file, to] of [['dem', 'dem.ts', `import('${contour}')`], ['globe', 'globe.ts'], ['reproject', 'reproject.ts'], ['subdivide', 'subdivide.ts'], ['layers', 'layers-more.ts'], ['query', 'engine-query.ts'], ['debug', 'debug-draw.ts']]) {
+        for (const [part, file, to] of [['dem', 'dem.ts', `import('${contour}')`], ['globe', 'globe.ts'], ['reproject', 'reproject.ts'], ['subdivide', 'subdivide.ts'], ['layers', 'layers-more.ts'], ['query', 'engine-query.ts'], ['debug', 'debug-draw.ts'], ['roofs', 'roof-shapes.ts', 'Promise.resolve()']]) {
             const from = new RegExp(`${part}: \\(\\) => import\\('(?:\\.\\.?/)+(?:[\\w-]+/)*${file.replace('.', '\\.')}'\\)`).exec(code);
             if (!from) throw new Error(`build.mjs: ${partsFile} has no line "${part}: () => import('./${file}')".`);
             edited.overwrite(from.index, from.index + from[0].length, `${part}: () => ${to ?? `Promise.reject(Error('${part}'))`}`);
@@ -466,6 +470,9 @@ if (process.env.COMPILE_HINTS === 'page') {
 // main API (src/controls/glass-css.ts, #2596).
 for (const f of withStaticImports('map-jr-gl-maplibre-compat.js', fromDist)) if (fromDist(f).includes(':where(.map-jr-glass)')) throw new Error(`build.mjs: dist/${f}, which the compat entry loads up front, has the style sheet of src/controls/glass-css.ts. Only src/page/host.ts and src/server/server-controls.ts may import it.`);
 const upfront =[...withStaticImports('map-jr-gl.js', fromDist)];
+// Neither entry loads the chunk of the bundler's helpers up front: a module that is loaded with `import()` and that the
+// files up front contain makes one, and costs a request (src/page/vue-host.ts, the entry map-jr-gl-controls-more above, #2861).
+for (const entry of ['map-jr-gl.js', 'map-jr-gl-maplibre-compat.js']) for (const f of withStaticImports(entry, fromDist)) if (f.includes('rolldown-runtime')) throw new Error(`build.mjs: dist/${entry} loads dist/${f} up front. A file of src/ loads a module that ${entry} loads up front with import(): load it through a module of its own, as src/vue.ts loads src/page/vue-host.ts.`);
 report('page script, up front (' + upfront.join(' + ') + ')', Buffer.concat(upfront.map(f => readFileSync('dist/' + f))));
 const upfrontDev = [...withStaticImports('map-jr-gl.dev.js', fromDist)];
 report('the same in the development build (' + upfrontDev.join(' + ') + ')', Buffer.concat(upfrontDev.map(f => readFileSync('dist/' + f))));

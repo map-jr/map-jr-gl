@@ -182,7 +182,7 @@ onBeforeUnmount(() => {
 });
 
 // The split: the width of the editor, in percent of the page, at the width "lg" and above. The grabber between the editor
-// and the map moves it with a pointer (the drag keeps the pointer, so it goes on over the frame of the map) and with the
+// and the map moves it with a pointer (the drag keeps the pointer, and the frame of the map ignores the pointer while the drag lasts, because some runs of Chromium send the moves over the frame to the frame despite pointer capture, #1370) and with the
 // keys. The value is kept while the visitor moves around the site, and it is not in the address.
 const splitMin = 20;
 const splitMax = 80;
@@ -216,7 +216,7 @@ function onSplitKey(event: KeyboardEvent) {
 <template>
   <div
     ref="grid" class="grid grid-cols-1 lg:h-[calc(100dvh-var(--ui-header-height))] lg:grid-cols-[minmax(0,var(--split))_minmax(0,1fr)]"
-    :style="{'--split': split + '%'}"
+    :class="{'is-splitting': dragging}" :style="{'--split': split + '%'}"
   >
     <section class="relative flex min-h-0 min-w-0 flex-col border-muted lg:border-e">
       <div class="flex flex-wrap items-center gap-2 border-b border-muted px-4 py-3">
@@ -261,5 +261,6 @@ function onSplitKey(event: KeyboardEvent) {
 
 <style>
 .split-grabber::after { content: ''; position: absolute; inset-block: 0; inset-inline-start: 50%; width: 2px; margin-inline-start: -1px; background: transparent; }
+.is-splitting .map-frame { pointer-events: none; }
 .split-grabber:hover::after, .split-grabber:focus-visible::after, .split-grabber.is-dragging::after { background: var(--ui-primary); }
 </style>

@@ -190,8 +190,6 @@ The map shows the streets around City Hall, and the console or the paragraph sho
 - [`map.state`](../reference/state.md#mapstate) is the state of the map. `subscribe` returns a function that stops the calls.
 - In Vue, [`v-model:view`](../reference/vue.md#view) sets the view of the map and receives each new view.
   React does the same with `view` and `onViewChange`.
-- The Nuxt module provides `MapJr`, `MapOverlay` and `MapImage`. See
-  [The module for Nuxt](../reference/nuxt.md).
 - In Svelte, the action `mapJr` creates the map, and `ready` receives the map when it is created. A new description
   for the action updates the map. See [Svelte](../reference/svelte.md).
 - `<map-jr>` follows changes of its attributes. See [Attributes](../reference/element.md#attributes) for each attribute and
@@ -220,7 +218,7 @@ the page file and the worker file must come from the same version. Replace the v
 <div id="map" style="height: 400px"></div>
 <script type="module">
   const {createMap} = await import(
-    'https://unpkg.com/@map-jr/map-jr-gl@0.12.0/dist/map-jr-gl.js'
+    'https://unpkg.com/@map-jr/map-jr-gl@0.13.0/dist/map-jr-gl.js'
   );
 
   createMap('map', {
@@ -237,7 +235,7 @@ the page file and the worker file must come from the same version. Replace the v
 <meta charset="utf-8" />
 <div id="map" style="height: 400px"></div>
 <script type="module">
-  const cdn = 'https://unpkg.com/@map-jr/map-jr-gl@0.12.0/dist/';
+  const cdn = 'https://unpkg.com/@map-jr/map-jr-gl@0.13.0/dist/';
   const {Map} = await import(cdn + 'map-jr-gl-maplibre-compat.js');
 
   new Map({
@@ -256,7 +254,7 @@ the page file and the worker file must come from the same version. Replace the v
 <meta charset="utf-8" />
 <script
   type="module"
-  src="https://unpkg.com/@map-jr/map-jr-gl@0.12.0/dist/element.js"
+  src="https://unpkg.com/@map-jr/map-jr-gl@0.13.0/dist/element.js"
 ></script>
 
 <map-jr

@@ -346,4 +346,51 @@ export default async function events({page, mode}) {
     check(`[${mode}] click and contextmenu: a map listener runs within 300 ms of the pointer event`,
         ['click', 'contextmenu'].every(ev => lateness[ev] !== undefined && lateness[ev + 'Ref'] > 0 && lateness[ev] <= lateness[ev + 'Ref']), JSON.stringify(lateness));
     await settle(page);
+    // The same check with every tile answered 2 s late: `click` must not wait for the tiles (#718). A second check: a `click`
+    // listener that calls `remove()` and then sends a second click inside the listener gives one click, no error of the page and
+    // no `error` event. Both run on a map of their own, because the second removes its map.
+    const slowPng = Buffer.from((await page.evaluate(() => { const c = Object.assign(document.createElement('canvas'), {width: 8, height: 8}), g = c.getContext('2d'); g.fillStyle = '#f00'; g.fillRect(0, 0, 8, 8); return c.toDataURL('image/png'); })).split(',')[1], 'base64');
+    // The route stays for the life of the page and answers at once after the checks, because `page.unroute` lets the requests that
+    // are in flight or sent later (a removed map's tiles) reach the server, which answers 404 and gives a page error in WebKit (#3916).
+    let slow718 = true;
+    await page.route('**/slow-718/**', async r => { if (slow718) await new Promise(t => setTimeout(t, 2000)); await r.fulfill({status: 200, contentType: 'image/png', body: slowPng}).catch(() => {}); });
+    const make = () => page.evaluate(async renderer => {
+        const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = Object.assign(document.createElement('div'), {id: 'map718'});
+        el.style.cssText = 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999';
+        document.body.appendChild(el);
+        window.m718 = new Map({container: el, renderer, center: [0, 0], zoom: 2, fadeDuration: 0, attributionControl: false, style: {version: 8,
+            sources: {r: {type: 'raster', tiles: [location.origin + '/slow-718/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r'}]}});
+        await new Promise(r => m718.once('style.load', r));
+        window.s718 = {errors: [], click: undefined, ref: undefined, clicks: 0};
+        window.addEventListener('error', e => window.s718.errors.push(e.message));
+        window.addEventListener('unhandledrejection', e => window.s718.errors.push(String(e.reason)));
+        m718.on('error', e => window.s718.errors.push('error event: ' + e.error?.message));
+    }, mode);
+    await make();
+    await page.evaluate(() => {
+        window.addEventListener('pointerup', () => { setTimeout(() => { window.s718.ref = performance.now(); }, 300); }, {once: true});
+        m718.once('click', () => { window.s718.click = performance.now(); });
+    });
+    await page.mouse.click(200, 150);
+    await page.waitForFunction(() => window.s718.ref > 0, null, {timeout: 10000}).catch(() => {});
+    const slow = await page.evaluate(() => ({click: s718.click, ref: s718.ref, loaded: m718.areTilesLoaded()}));
+    check(`[${mode}] click with every tile 2 s late: a map listener runs within 300 ms of the pointer event, before the tiles are loaded (#718)`,
+        slow.click !== undefined && slow.ref > 0 && slow.click <= slow.ref && slow.loaded === false, JSON.stringify(slow));
+    await page.evaluate(() => { m718.remove(); document.getElementById('map718').remove(); });
+    await make();
+    await page.evaluate(() => {
+        m718.on('click', () => {
+            s718.clicks++;
+            if (s718.clicks === 1) { m718.remove(); document.getElementById('map718').dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, clientX: 200, clientY: 150})); document.getElementById('map718').dispatchEvent(new PointerEvent('pointerup', {bubbles: true, clientX: 200, clientY: 150})); }
+        });
+    });
+    await page.mouse.click(200, 150);
+    await page.waitForTimeout(800);
+    const removed = await page.evaluate(() => ({clicks: s718.clicks, errors: s718.errors}));
+    check(`[${mode}] click: a listener that calls remove() and sends a second click gives one click and no error (#718)`,
+        removed.clicks === 1 && removed.errors.length === 0, JSON.stringify(removed));
+    await page.evaluate(() => document.getElementById('map718')?.remove());
+    slow718 = false;
+    await settle(page);
 }

@@ -41,7 +41,9 @@ console.log(`server picture: JPEG ${(image.length / 1024).toFixed(0)} KB`);
 // The harness page (examples/run.html?id=&form=) runs one form of one example, into site-dist/examples/.
 // (fileURLToPath: a URL's pathname is not a path on Windows.)
 await build({configFile: false, root: fileURLToPath(new URL('../examples', import.meta.url)), base: './', resolve: {alias}, plugins: [examplesAsFunctions, svelteExamples, vueReactExamples], logLevel: 'warn', esbuild: {jsx: 'automatic'}, define: {__VUE_OPTIONS_API__: false, __VUE_PROD_DEVTOOLS__: false, __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: false},
-    build: {outDir: fileURLToPath(new URL('../site-dist/examples', import.meta.url)), emptyOutDir: true, target: 'es2022', rollupOptions: {input: fileURLToPath(new URL('../examples/run.html', import.meta.url))}}});
+    build: {outDir: fileURLToPath(new URL('../site-dist/examples', import.meta.url)), emptyOutDir: true, target: 'es2022', rollupOptions: {input: fileURLToPath(new URL('../examples/run.html', import.meta.url)),
+        // dist/react.js starts with 'use client' for Next.js, and the bundle of the harness page drops it on purpose (#3793). Every other warning goes on.
+        onwarn(warning, warn) { if (warning.code === 'MODULE_LEVEL_DIRECTIVE' && warning.id?.endsWith('dist/react.js')) return; warn(warning); }}}});
 
 // The benchmark page (demo/bench.html), at bench/: a phone or a device farm can open it with no
 // server of the project. It needs the built library, MapLibre GL JS and three files of the demo next to it.

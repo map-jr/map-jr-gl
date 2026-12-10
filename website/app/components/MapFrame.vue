@@ -7,6 +7,8 @@
   the map, which changes to the new description. Code that makes its own map (it has no default export) runs once in
   that frame, and the next code runs in a new frame. The frame starts when it comes near the screen.
   `data-map-state` is "idle" when the map of the form "description" is drawn and ready (the checks read it).
+  `data-frame-sized` is set when the frame has its final height: with the form "description" always, and with the
+  other forms once the document of the frame has reported its height.
 -->
 <script setup lang="ts">
 import {frameDocument, type FrameForm, type FrameMessage, type FrameView} from '~/utils/map-frame';
@@ -20,6 +22,8 @@ const root = useTemplateRef<HTMLElement>('root');
 const frame = useTemplateRef<HTMLIFrameElement>('frame');
 const srcdoc = ref('');
 const height = ref(520);
+// The document of the frame has reported its height (`data-frame-sized`; the checks wait for it).
+const sized = ref(false);
 const state = ref<'waiting' | 'loading' | 'idle'>('waiting');
 const messages = ref<FrameMessage[]>([]);
 // The code of the form "description" made its own map (`createMap` in the code), so the next code needs a new frame.
@@ -30,6 +34,7 @@ const described = computed(() => props.form === 'description');
 function run() {
     own = false;
     generation.value++;
+    sized.value = false;
     messages.value = [];
     state.value = 'loading';
     srcdoc.value = frameDocument({form: props.form, code: described.value ? '' : props.code, library: new URL('/lib/', location.href).href, scheme: scheme(), view: props.view});
@@ -39,7 +44,10 @@ const send = (data: Record<string, unknown>) => frame.value?.contentWindow?.post
 function onMessage(event: MessageEvent) {
     if (!frame.value || event.source !== frame.value.contentWindow || typeof event.data?.mapFrame !== 'string') return;
     const data = event.data;
-    if (data.mapFrame === 'size' && !described.value) height.value = Math.max(100, Math.min(Number(data.height) || 0, 2000));
+    if (data.mapFrame === 'size' && !described.value) {
+        height.value = Math.max(100, Math.min(Number(data.height) || 0, 2000));
+        sized.value = true;
+    }
     if (data.mapFrame === 'state') state.value = data.state === 'idle' ? 'idle' : 'loading';
     if (data.mapFrame === 'view') emit('view', data.view);
     if (data.mapFrame === 'clear') messages.value = data.match ? messages.value.filter(message => !message.text.includes(data.match)) : [];
@@ -81,7 +89,7 @@ defineExpose({run});
 </script>
 
 <template>
-  <div ref="root" class="map-frame flex min-h-0 flex-col" :data-map-state="state">
+  <div ref="root" class="map-frame flex min-h-0 flex-col" :data-map-state="state" :data-frame-sized="described || sized ? '' : undefined">
     <iframe
       v-if="srcdoc" ref="frame" :key="generation" :srcdoc="srcdoc" :title="title"
       sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" allow="fullscreen; geolocation"

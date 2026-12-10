@@ -1,6 +1,6 @@
 import {compileLayer, type CompiledLayer, type LayerJSON} from '../style/style.ts';
 import {compileFor, geo, mergeFeatureState, warnOnce, type MapStates} from '../style/expr.ts';
-import {buildTile, corners, packLabels, toGL, unpackLabels, type GlobeBuild, type GlobeCut, type TileGL, type TileIR, type TileLayers} from './tile.ts';
+import {buildTile, corners, roofs, packLabels, toGL, unpackLabels, type GlobeBuild, type GlobeCut, type TileGL, type TileIR, type TileLayers} from './tile.ts';
 import {labelShape} from '../labels/label-shape.ts';
 import {decodeElevation, type DemEncoding} from './elevation.ts';
 import type {QueriedFeature, TileBoxes, TileQuery} from './query.ts';
@@ -38,7 +38,8 @@ export interface ElevationTile { width: number; height: number; pixels: Uint8Arr
 export interface ImageRequest { id: number; url: string }
 export interface ImageTile extends TileFetchState { image: ImageBitmap | null }
 /** `overscaled`: for a tile of the deepest level of its source, the zoom of the map that the tile is built for. */
-export interface TileRequest { id: number; source: string; url: string; z: number; overscaled: number | false; /** The tile: zoom, x and y, for `within` and `distance`. */ at?: [number, number, number]; /** `url` is that of this ancestor (zoom, x and y) of the tile `at`, whose features are cut to the tile (see `standIn` in engine.ts). */ cut?: [number, number, number]; /** Built again after a change of the style: the bytes that the builder has are good. */ again?: boolean; /** The map draws icons from buffers of the tile (see `IconBatch`). */ direct?: boolean; /** For a vector source, the `maxZoom` of the map: an over-zoomed tile cuts its lines where MapLibre GL JS cuts the tile (see `slices` in tile.ts). */ maxZoom?: number;
+export interface TileRequest { id: number; source: string; url: string; z: number; overscaled: number | false; /** The tile: zoom, x and y, for `within` and `distance`. */ at?: [number, number, number]; /** `url` is that of this ancestor (zoom, x and y) of the tile `at`, whose features are cut to the tile (see `standIn` in engine.ts). */ cut?: [number, number, number]; /** Built again after a change of the style: the bytes that the builder has are good. */ again?: boolean; /** The `ETag` of the built tile that an expired tile is fetched again for: a response with the same `ETag` is not parsed or built again (see `TileIR.unchanged`). */ etag?: string; /** The map draws icons from buffers of the tile (see `IconBatch`). */ direct?: boolean; /** For a vector source, the `maxZoom` of the map: an over-zoomed tile cuts its lines where MapLibre GL JS cuts the tile (see `slices` in tile.ts). */ maxZoom?: number;
+    /** For a vector source with roof shapes: the URLs of the tiles around the tile of `url`, by cell (see `gather` in roof-shapes.ts), null outside the world. */ near?: (string | null)[];
     /** The map can show the globe: fills and lines are cut along a grid (see subdivide.ts). */ globe?: GlobeBuild;
     /**
      * After a change of feature state: only these layers, which read it, are built (see `rebuildState` in engine.ts). With
@@ -55,6 +56,12 @@ export class TileBuilder {
     private recent = new Map<string, Uint8Array>();
     /** Downloads of tiles that are loading, by the same key, so a query about such a tile waits for it instead of fetching it again. */
     private loading = new Map<string, Promise<Uint8Array | null>>();
+    /**
+     * Where tile workers are (`serveTiles`), for the roofs of a source (#3828): `share` asks the engine for the bytes of a
+     * tile that another worker fetches (none: this one fetches it), and `post` gives the engine the bytes that this one fetched.
+     */
+    share?: (key: string) => Promise<Uint8Array | null>;
+    post?: (key: string, bytes: Uint8Array | null) => void;
     /** Counts the calls of `forget`: bytes that were asked for before a call are not kept after it. */
     private forgotten = 0;
     private geojson = new Map<string, PreparedSource>();
@@ -218,6 +225,8 @@ export class TileBuilder {
         this.states.g = state ?? {};
         compileFor(this.states);
         this.bySource.clear();
+        // (The gathers of the outlines of the kept tiles were made for the roof shapes of the old style: #3829.)
+        for (const e of this.asked.values()) e.near = undefined;
         geo.wanted = false;
         for (const json of layers) {
             const l = compileLayer(json);
@@ -230,8 +239,11 @@ export class TileBuilder {
         this.geo = geo.wanted ? this.loadGeo() : undefined;
         // The code of fill-extrusion-rounded-corner-distance and fill-rounded-corner-distance loads in the same way. Without it, the corners stay sharp.
         if (!corners.code && layers.some(l => (l.type === 'fill-extrusion' ? l.layout?.['fill-extrusion-rounded-corner-distance'] : l.type === 'fill' ? l.paint?.['fill-rounded-corner-distance'] : 0))) this.corners = part('corners').then(m => { corners.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, '')));
+        // And the code of fill-extrusion-roof-shape (#3814). Without it, the roofs stay flat.
+        if (!roofs.code && layers.some(l => l.type === 'fill-extrusion' && l.layout?.['fill-extrusion-roof-shape'] != null && l.layout['fill-extrusion-roof-shape'] !== 'flat')) this.roofs = part('roofs').then(m => { roofs.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, '')));
     }
     private corners?: Promise<void>;
+    private roofs?: Promise<void>;
     private loadGeo() { return part('within').then(m => { geo.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, ''))); }
     /** The load of the code of `within` and `distance`, when the style of this map uses one of them. */
     private geo?: Promise<void>;
@@ -252,6 +264,7 @@ export class TileBuilder {
     async loadIR(req: TileRequest): Promise<TileIR> {
         if (this.geo) await this.geo;
         await this.corners;
+        await this.roofs;
         if (req.url.startsWith(GEOJSON_PREFIX)) return this.build(await this.slice(req.url), req);
         if (req.url.startsWith('contour://')) { const {layers, expires} = await this.contour(req.url); return {...this.build(layers, req), expires}; }
         const ac = new AbortController();
@@ -264,6 +277,9 @@ export class TileBuilder {
                 const p = fetchTile(req.url, this.fetchFn, ac.signal, st, false, this.mlt.has(req.source) ? 'application/vnd.maplibre-tile' : undefined, this.pm);
                 this.loading.set(key, p);
                 try { bytes = await p; } finally { if (this.loading.get(key) === p) this.loading.delete(key); }
+                if (req.near) this.post?.(key, bytes ?? new Uint8Array(0));
+                // The server answered 304 (the browser hands over the cached tile with its same `ETag`): the built tile is good, as in MapLibre GL JS (`etagUnmodified`, #2238).
+                if (bytes && req.etag && st.etag === req.etag) return {layers: {}, labels: Object.create(null), expires: st.expires, etag: st.etag, unchanged: true};
             }
             if (!bytes) return {layers: {}, labels: Object.create(null), expires: st.expires, etag: st.etag, empty: st.missing || req.url.startsWith(PM_PREFIX) || undefined};
             if (bytes.length) {
@@ -274,10 +290,47 @@ export class TileBuilder {
             if (n === this.forgotten) this.remember(key, bytes);
             // (The decoded tile is kept for the builds and the queries that follow: a pointer over the map changes the
             // feature state again and again, and asks what is under it.)
-            return {...bytes.length ? this.build((req.cut ? await this.cutEntry(key, bytes, req.source, req.cut, req.at!) : this.decoded(key, bytes, req.source, await this.decoderFor(req.source))).layers, req) : {layers: {}, labels: Object.create(null)}, expires: st.expires, etag: st.etag};
+            return {...bytes.length ? this.build(await this.layersOf(key, bytes, req, ac.signal), req) : {layers: {}, labels: Object.create(null)}, expires: st.expires, etag: st.etag};
         } finally {
             this.aborts.delete(req.id);
         }
+    }
+
+    /**
+     * The decoded layers of a tile to build. Where the style has roof shapes on the source (#3814), each piece of a
+     * building that the edge of the tile cut gets the points of the whole building (`outline`): from the tiles around
+     * (`near`), and for a tile cut from an ancestor, from the ancestor that holds the building whole.
+     */
+    private async layersOf(key: string, bytes: Uint8Array, req: TileRequest, signal: AbortSignal): Promise<TileLayers> {
+        const R = roofs.code, decode = await this.decoderFor(req.source);
+        const names = R ? [...new Set((this.bySource.get(req.source) ?? []).filter(l => l.type === 'fill-extrusion' && (l.p.roofShape.dd || l.p.roofShape.zoom || l.p.roofShape.eval(0) !== 'flat')).map(l => l.sourceLayer ?? ''))] : [];
+        if (!names.length) return (req.cut ? await this.cutEntry(key, bytes, req.source, req.cut, req.at!) : this.decoded(key, bytes, req.source, decode)).layers;
+        const home = this.decoded(key, bytes, req.source, decode), near = req.near;
+        // (The neighbors come from the tiles that this builder keeps, or else from the tile worker that fetches them, or else
+        // from a request. A neighbor that is missing or fails leaves the flat roof on the pieces that reach into it.)
+        if (near) await R!.gatherNear(home, names, near, signal, async (url, stop, stopped) => {
+            const k = req.source + '|' + url, b = this.recent.get(k) ?? await Promise.race([stopped, this.loading.get(k) ?? this.neighbor(k, url, req.source, stop)]);
+            return b?.length ? this.decoded(k, b, req.source, decode).layers : null;
+        }, (name, f) => { // (A feature whose roof shape is flat in every layer of its source layer needs no neighbors, #3829.)
+            const zs = req.overscaled && req.overscaled > req.z ? req.overscaled : req.z;
+            return (this.bySource.get(req.source) ?? []).some(l => l.type === 'fill-extrusion' && (l.sourceLayer ?? '') === name && l.p.roofShape.eval(zs, f as any) !== 'flat');
+        });
+        signal.throwIfAborted();
+        return req.cut ? (await part('geojson')).cutLayers(home.layers, req.cut, req.at!, R!.whole, names) : home.layers;
+    }
+
+    /** The bytes of a tile around a tile with roofs: from another tile worker (`share`), or else a request, whose bytes go to the others (`post`). */
+    private async neighbor(key: string, url: string, source: string, stop: AbortSignal) {
+        const n = this.forgotten;
+        let b = await this.share?.(key);
+        if (!b) {
+            const p = fetchTile(url, this.fetchFn, stop, undefined, false, this.mlt.has(source) ? 'application/vnd.maplibre-tile' : undefined, this.pm);
+            this.loading.set(key, p);
+            try { b = await p; } catch (e) { this.post?.(key, null); throw e; } finally { if (this.loading.get(key) === p) this.loading.delete(key); }
+            this.post?.(key, b ?? new Uint8Array(0));
+        }
+        if (b && n === this.forgotten) this.remember(key, b);
+        return b;
     }
 
     cancel(id: number) { this.aborts.get(id)?.abort(); }
@@ -310,7 +363,7 @@ export class TileBuilder {
      * milliseconds. A build for feature state reads them too. An entry is that of the bytes that the worker has for the tile and of the ids of the source, so a
      * tile that was loaded again, or a source with another `promoteId`, is decoded again.
      */
-    private asked = new Map<string, {bytes: Uint8Array; layers: TileLayers; boxes: TileBoxes}>();
+    private asked = new Map<string, {bytes: Uint8Array; layers: TileLayers; boxes: TileBoxes; /** The gather of the outlines of its buildings (see `layersOf`). */ near?: Promise<void>}>();
     async query(url: string, q: TileQuery): Promise<QueriedFeature[]> {
         // The code of the queries is a part that loads on demand (parts.ts): it loads while the tile is read.
         const code = part('query');
@@ -402,7 +455,27 @@ export interface TileBackend {
     /** Drops the tile bytes that the builder keeps for one source, or for every source (see `refreshTiles`). */
     forget(source?: string): void;
     query(url: string, q: TileQuery): Promise<QueriedFeature[]>;
+    /** The bytes of tiles that the tile workers of the map share (see `Hub`). */
+    hub?: Hub;
 }
+
+/**
+ * The bytes of the tiles of sources with roof shapes that the tile workers of a map share, by "source|url", so that each
+ * tile is requested once (#3828): a worker that fetched a tile gives its bytes, and a worker that needs the tile for the
+ * roofs of another waits for them. null: the request failed. An entry lives 10 seconds.
+ */
+export type Hub = Map<string, {p: Promise<Uint8Array | null>; done(b: Uint8Array | null): void; /** Resolved. */ s?: boolean}>;
+/** The entry of a tile that a worker fetches now: one that waits already stays, so that the workers that wait on it get the bytes. */
+const expect = (hub: Hub, key: string) => {
+    const old = hub.get(key);
+    if (old && !old.s) return old;
+    let r!: (b: Uint8Array | null) => void;
+    const e: NonNullable<typeof old> = {p: new Promise(x => r = x), done: b => { e.s = true; r(b); }};
+    hub.set(key, e);
+    // (The timer does not hold a Node process, such as server rendering or a test, open.)
+    (setTimeout(() => { e.done(null); if (hub.get(key) === e) hub.delete(key); }, 1e4) as {unref?(): void}).unref?.();
+    return e;
+};
 
 export class LocalBackend implements TileBackend {
     private builder = new TileBuilder();
@@ -442,6 +515,15 @@ export class PortBackend implements TileBackend {
             // (The answer can carry the number that the engine gave the question. The worker must get its own number back:
             // each worker counts its questions separately.)
             if (e.data.type === 'warn') return warnOnce(e.data.msg);
+            // The bytes of a tile for the roofs of other tiles (`Hub`): a worker gives them, or asks for them. The first that
+            // asks for a tile that no worker fetches gets none, and fetches it.
+            if (e.data.type === 'bytes') return void this.hub?.get(e.data.key)?.done(e.data.bytes);
+            if (e.data.type === 'near') {
+                const h = this.hub, got = h?.get(e.data.key);
+                if (h && !got) expect(h, e.data.key);
+                (got?.p ?? Promise.resolve(null)).then(bytes => port.postMessage({type: 'resourceResult', id: e.data.id, bytes}));
+                return;
+            }
             if (e.data.type === 'resource') {
                 this.ask?.(e.data.url, e.data.kind).then(a => a, (err): RequestAnswer => ({error: String(err.message)})).then(a => port.postMessage({...a, type: 'resourceResult', id: e.data.id}, a.data ? [a.data] : []));
                 return;
@@ -450,7 +532,7 @@ export class PortBackend implements TileBackend {
             if (!p) return;
             this.pending.delete(e.data.id);
             if (e.data.error) p.reject(Object.assign(new Error(e.data.error), {final: e.data.final, retryAfter: e.data.retryAfter, status: e.data.status, url: e.data.url}));
-            else if (e.data.tile) p.resolve({layers: e.data.tile.layers, labels: unpackLabels(e.data.tile.labels), icons: e.data.tile.icons, z: e.data.tile.z, expires: e.data.tile.expires, etag: e.data.tile.etag, empty: e.data.tile.empty, fault: e.data.tile.fault, same: e.data.tile.same});
+            else if (e.data.tile) p.resolve({layers: e.data.tile.layers, labels: unpackLabels(e.data.tile.labels), icons: e.data.tile.icons, z: e.data.tile.z, expires: e.data.tile.expires, etag: e.data.tile.etag, unchanged: e.data.tile.unchanged, empty: e.data.tile.empty, fault: e.data.tile.fault, same: e.data.tile.same});
             else p.resolve(e.data.result);
         };
     }
@@ -476,14 +558,22 @@ export class PortBackend implements TileBackend {
     setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>, mlt?: string[], seeds?: Record<string, string>) { this.port.postMessage({type: 'contours', sources, ids, mlt, seeds}); }
     setHead(url: string, bytes: Uint8Array) { this.port.postMessage({type: 'head', url, bytes}); }
     need(names: PartName[]) { this.port.postMessage({type: 'need', names}); }
+    hub?: Hub;
     load(req: TileRequest) {
-        return new Promise<TileGL>((resolve, reject) => {
+        // (The worker gives the bytes of a tile with roofs as soon as it has them, and a load that fails gives none.)
+        const e = req.near && !req.again && this.hub && expect(this.hub, req.source + '|' + req.url);
+        const p = new Promise<TileGL>((resolve, reject) => {
             this.pending.set(req.id, {resolve, reject});
             this.port.postMessage({type: 'load', req});
         });
+        if (e) p.then(() => e.done(null), () => e.done(null));
+        return p;
     }
     cancel(id: number) { this.port.postMessage({type: 'cancel', id}); }
-    forget(source?: string) { this.port.postMessage({type: 'forget', source}); }
+    forget(source?: string) {
+        this.port.postMessage({type: 'forget', source});
+        if (this.hub) for (const [k, e] of this.hub) if (!source || k.startsWith(source + '|')) { e.done(null); this.hub.delete(k); }
+    }
     query(url: string, q: TileQuery) {
         return new Promise<QueriedFeature[]>((resolve, reject) => {
             const id = this.nextQuery--; // negative ids keep queries apart from tile requests
@@ -499,6 +589,8 @@ export function serveTiles(port: Port) {
     let rules: RequestRules | undefined, nextAsk = 0;
     const asked = new Map<number, (a: RequestAnswer) => void>();
     const builder = new TileBuilder(fetchWith(() => rules, (url, kind) => new Promise(done => { asked.set(++nextAsk, done); port.postMessage({type: 'resource', id: nextAsk, url, kind}); })));
+    builder.share = key => new Promise(done => { asked.set(++nextAsk, a => done((a as {bytes?: Uint8Array | null}).bytes ?? null)); port.postMessage({type: 'near', id: nextAsk, key}); });
+    builder.post = (key, bytes) => port.postMessage({type: 'bytes', key, bytes});
     port.onmessage = async e => {
         const m = e.data;
         if (m.type === 'requests') rules = m.rules;
@@ -525,7 +617,7 @@ export function serveTiles(port: Port) {
         } else if (m.type === 'load') {
             try {
                 const {tile, transfer} = await finish(await builder.loadIR(m.req), m.req);
-                port.postMessage({id: m.req.id, tile: {layers: tile.layers, labels: packLabels(tile.labels), icons: tile.icons, z: tile.z, expires: tile.expires, etag: tile.etag, empty: tile.empty, fault: tile.fault, same: tile.same}}, transfer);
+                port.postMessage({id: m.req.id, tile: {layers: tile.layers, labels: packLabels(tile.labels), icons: tile.icons, z: tile.z, expires: tile.expires, etag: tile.etag, unchanged: tile.unchanged, empty: tile.empty, fault: tile.fault, same: tile.same}}, transfer);
             } catch (err) {
                 port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, retryAfter: (err as {retryAfter?: number}).retryAfter, status: (err as {status?: number}).status, url: (err as {url?: string}).url});
             }

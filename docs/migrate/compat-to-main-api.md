@@ -4,11 +4,8 @@ This page moves a map from the compat entry (`@map-jr/map-jr-gl/maplibre-compat`
 main API (`@map-jr/map-jr-gl`). In the main API, one object, the description
 ([`MapDescription`](../reference/description.md)), states the style, the sources, the layers, the view and the
 controls. In place of a sequence of calls such as `addSource` and `addLayer`, you pass the changed fields to
-[`patch`](../reference/map.md#patch), and the map applies what is different. `patch` keeps the fields that it does not
-receive, and [`update`](../reference/map.md#update) replaces the whole description.
-
-Both entries render with the same
-engine and read the same styles, so the map looks the same.
+[`patch`](../reference/map.md#patch), and the map applies what is different. Both entries read the same styles and
+draw the same map.
 
 ## Steps
 
@@ -41,8 +38,7 @@ engine and read the same styles, so the map looks the same.
 
 2. Move the sources and layers that the code adds in the `load` event into
    [`sources`](../reference/description.md#sources) and [`layers`](../reference/description.md#layers) of the
-   description. The map adds them as soon as the style has loaded, so the code needs no `load` listener. `before`
-   in a layer replaces the second argument of `addLayer`.
+   description. The code needs no `load` listener. `before` in a layer replaces the second argument of `addLayer`.
 
    Before:
 

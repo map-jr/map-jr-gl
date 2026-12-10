@@ -116,7 +116,7 @@ that this page lists. The page is written for an application that uses MapLibre 
 | `map.getCanvas().toDataURL()` with `preserveDrawingBuffer` | `await map.toBlob()` | See [Read the canvas with `toBlob`](#read-the-canvas-with-toblob). |
 | `map.addImage(name, image)` | `map.addImage(name, image)` | It also accepts an SVG document or a URL as the image, and returns a promise that resolves when the image is loaded. |
 | `maxPitch` up to 180 | `maxPitch` up to 180 | A higher value is limited to 180 and warns in the development build, where MapLibre GL JS throws. Above 90, see [`maxPitch`](../reference/maplibre-differences.md#maxpitch-setmaxpitch). |
-| `setRoll(roll)` | `setRoll(roll)` | The same. A drag with Ctrl and the right button does not roll the map, and `rollEnabled` has no effect. |
+| `setRoll(roll)` | `setRoll(roll)` | The same. With `rollEnabled: true`, a drag with Ctrl and the right button rolls the map. |
 | The `pmtiles` protocol of the PMTiles library | None | A source URL that starts with `pmtiles://` works with no plugin. |
 | `setRTLTextPlugin(...)` | None | Accepted with no effect. The browser shapes right-to-left text. |
 | `maplibregl-*` class names | `maplibregl-*` and `map-jr-*` | Every element has both names, so the CSS of an application still matches. |
@@ -174,10 +174,10 @@ async function download() {
 
 ### A custom layer moves the map to the main thread
 
-The map draws in a worker where the browser permits it, and a custom layer (`type: 'custom'`) needs the WebGL context
-of the page. A map with the default `renderer: 'auto'` starts again on the main thread at its first custom layer and
-keeps its camera, style and state, and the new engine loads the tiles again. Create the map with `renderer: 'main'` when
-the page adds custom layers, so that the map starts only once. See
+A custom layer (`type: 'custom'`) draws with the WebGL context of the page. A map with the default
+`renderer: 'auto'` draws in a worker, and at its first custom layer it starts again on the main thread: it keeps its
+camera, style and state, and loads its tiles again. Create the map with `renderer: 'main'` when the page adds custom
+layers, so that the map starts only once. See
 [Custom layers](../reference/maplibre-differences.md#custom-layers).
 
 ```js
@@ -232,15 +232,17 @@ map.on('load', () => console.log(map.getStyle().layers.map(layer => layer.id)));
 
 ### The style is not validated
 
-The production build does not validate the style. The development build (the `development` export condition) fires
-`error` with the text of MapLibre GL JS for a missing required field of a layer or a source, for a paint or layout
-value or an expression of the wrong type, and for an unknown paint or layout property; the map option `validateStyle: false`
-turns off the check of the required fields, of the values and of the expressions.
+The production build does not validate the style, and fires no `error` event for a mistake that MapLibre GL JS
+reports, such as a value of the wrong type.
+
+The development build (the `development` export condition) fires `error`
+with the text of MapLibre GL JS for a missing required field of a layer or a source, for a paint or layout value or an
+expression of the wrong type, and for an unknown paint or layout property. The map option `validateStyle: false` turns
+off these checks, except the check for an unknown property.
 
 > [!WARNING]
-> The production build fires no `error` event for a mistake in the style that MapLibre GL JS reports, such as a value of
-> the wrong type. Validate a style that you write yourself with `@maplibre/maplibre-gl-style-spec`, or run the
-> development build.
+> Validate a style that you write yourself with `@maplibre/maplibre-gl-style-spec`, or run the development build. In
+> the production build, a mistake in the style has no message.
 
 ```js
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
@@ -275,12 +277,8 @@ wrappers and plugins that run with this library, and their types.
 
 ## What is not available
 
-The library does not have these parts of MapLibre GL JS, among others:
-
-- A drag that rolls the map (`rollEnabled`).
-
-See [MapLibre differences](../reference/maplibre-differences.md) for the full list of differences and of everything that
-is not available, and [The compat entry](../reference/maplibre-compat.md) for every member of `Map`.
+The library does not have every part of MapLibre GL JS. See [MapLibre differences](../reference/maplibre-differences.md)
+for the full list of differences and of everything that is not available, and [The compat entry](../reference/maplibre-compat.md) for every member of `Map`.
 
 ## A coding agent
 

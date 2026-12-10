@@ -35,6 +35,16 @@ test('a source whose images are wider than its tileSize also gives the mesh the 
     assert.equal(data[64 * 129 + 64], 1000);
 });
 
+test('a ground tile of a level below the minzoom of the elevation source lies at 0 m, not at the height of the center (#3893)', () => {
+    // (MapLibre GL JS gives such a tile no elevation tile, `_getSourceZoom`, and draws it at 0 m. At the height of the
+    // center, terrain/fog showed a line of sky between the far ground and the horizon.)
+    const e = engine(), data = new Float32Array(129 * 129).fill(NaN);
+    e.style.sources.dem.minzoom = 7;
+    e.heights.set('7/19/48', grid(1000));
+    fillMesh.call(e, data, {z: 5, x: 4, y: 12, w: 0, key: '5/4/12'});
+    assert.deepEqual([...new Set(data)], [0]);
+});
+
 test('circles, symbols and extrusions on the terrain read the elevation tile of the level that the mesh reads', async () => {
     const e = engine(), tile = (raw: string) => ({state: 'ok', gl: {raw, rawSize: 256, unpack: [0, 0, 0, 0]}});
     Object.assign(e, {terrainCode: await import('../../src/engine/terrain.ts'), tiles: new Map([['dem|9/94/201', tile('9')], ['dem|10/189/402', tile('10')]])});

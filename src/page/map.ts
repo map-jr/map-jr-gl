@@ -221,6 +221,8 @@ export class Map {
     protected listeners: Record<string, Listener[]> = {};
     private send: (c: Command, transfer?: Transferable[]) => void = () => {};
     private queue: [Command, Transferable[]?][] = [];
+    /** The commands of one pointer event of a pinch, which go to the engine in one message (see `many`, #3942). */
+    private batched?: Command[];
     private workers: Worker[] = [];
     protected resolved!: ResolvedStyle;
     protected rawStyle: any;
@@ -244,6 +246,10 @@ export class Map {
      * @internal
      */
     styleFailed = false;
+    /** How long a flight waits for the coarse tiles of its path, in milliseconds (`fly.preload` of `moveTo`, set by `host.ts`; #3936).
+     * @internal
+     */
+    preload?: number;
     /** A drag with the mouse or one finger moves the map. */
     readonly dragPan = new InteractionHandler();
     /** The scroll wheel and the trackpad zoom the map. */
@@ -323,6 +329,8 @@ export class Map {
     /** Global state values set at runtime, on top of the style's defaults. */
     private globalState: Record<string, unknown> = {};
     protected zooming = false; protected rotating = false; protected pitching = false; protected rolling = false;
+    /** Whether a drag with Ctrl and the right button rolls the map (the compat option `rollEnabled`). */
+    protected rollEnabled = false;
     /** Height grids of loaded elevation tiles (3D terrain), mirrored from the engine. */
     private heights = new globalThis.Map<string, Float32Array>();
     private pending = new globalThis.Map<number, {resolve(v: any): void; reject(e: Error): void; result?: Promise<unknown>; sent?: Command}>();
@@ -442,7 +450,10 @@ export class Map {
         // once the style and the workers are ready (#325). A map that cannot start the worker renderer loads the chunk as
         // soon as it knows that. (`startMainEngine` imports the same module again: the browser fetches it once.)
         const preload = () => void import('../engine/engine-entry.ts').catch(() => {});
+        // (Set once the tile workers or the engine worker failed: the map then runs on this thread.)
+        let down = false;
         const pool = acquireTileWorkers(o).catch((err: Error) => {
+            down = true;
             preload();
             console.warn(`[map-jr-gl] E22148 Workers are unavailable (${err.message}); running on the main thread. ` +
                 'If the worker file is not next to the library, pass `workerUrl` or `createWorker`, or use the standalone build.');
@@ -451,7 +462,7 @@ export class Map {
                 console.warn("[map-jr-gl] E10387 Vite's dependency cache does not contain the worker file. Add optimizeDeps: {exclude: ['@map-jr/map-jr-gl', 'maplibre-gl']} to vite.config and restart the dev server.");
         });
         const engine = want !== 'main' && 'transferControlToOffscreen' in this.canvas ? startWorker(o).catch(() => null) : null;
-        if (engine) engine.then(w => w || preload()); else preload();
+        if (engine) engine.then(w => w || (down = true, preload())); else preload();
         // (When the style fails, or the map is removed, the workers of this start are given back.)
         const giveBack = () => { pool.then(p => p?.release()); engine?.then(w => w?.terminate()); };
         let raw: any, turn: number;
@@ -512,6 +523,16 @@ export class Map {
             requests: this.rulesSent ? this.requestRules() : undefined, early, noExpiry: this.noExpiry(), bySource: this.bySource, noSkirt: this.noSkirt,
         };
 
+        // (An engine in a worker gets the GeoJSON data as JSON: the page encodes it while the workers start; #2891. A map
+        // that already knows that it runs on this thread does not encode it: #3903.)
+        const forWorker = (): [import('../engine/engine.ts').EngineOptions, ArrayBuffer[]] => {
+            const data: Record<string, unknown> = Object.create(null), sources = {...engineOptions.style.sources};
+            for (const name in sources) if (sources[name].type === 'geojson') data[name] = sources[name].data;
+            const [bytes, buffers] = geoBytes(data);
+            for (const name in bytes) sources[name] = {...sources[name], data: undefined};
+            return [{...engineOptions, style: {...engineOptions.style, sources}, bytes}, buffers];
+        };
+        const toWorker = engine && !down && !this.mainOnly() ? forWorker() : undefined;
         const tiles = await pool;
         let engineWorker = await engine;
         if (this.removed) { giveBack(); return; }
@@ -572,8 +593,9 @@ export class Map {
             // (A style with a Vue reactive proxy in it cannot be cloned: the engine then gets a JSON copy, #242.)
             // (The engine loads the part for 3D terrain, #1849: the page sends the code that it fetches, see `partsComing`.)
             const parts = partUrls(o), coming = partsComing(o, [w]);
-            try { w.postMessage({role: 'engine', canvas: off, options: engineOptions, ports, parts, coming, ref: pageReferrer()}, [off, ...ports]); }
-            catch { w.postMessage({role: 'engine', canvas: off, options: plain(engineOptions), ports, parts, coming, ref: pageReferrer()}, [off, ...ports]); }
+            const [options, buffers] = toWorker ?? forWorker();
+            try { w.postMessage({role: 'engine', canvas: off, options, ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
+            catch { w.postMessage({role: 'engine', canvas: off, options: plain(options), ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
             this.send = (c, transfer) => w.postMessage(c, transfer ?? []);
             this.renderer = 'worker';
         } else {
@@ -851,7 +873,7 @@ export class Map {
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
         if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads') { this.flushRelease(); if (c.type !== 'stop') this.awaitingRest = false; this.tilesLoaded = false; (c as {seq?: number}).seq = ++this.seq; }
         if (c.type === 'query' || c.type === 'queryRendered') this.tilePool?.wake(); // (#824)
-        if (this.ready) this.deliver(c, transfer); else this.queue.push([c, transfer]);
+        if (!this.ready) this.queue.push([c, transfer]); else if (this.batched) this.batched.push(c); else this.deliver(c, transfer);
     }
     /** Sends a command. A value that structured clone refuses (a Vue reactive proxy, #242) is sent as a JSON copy. */
     private deliver(c: Command, transfer?: Transferable[]) {
@@ -985,12 +1007,13 @@ export class Map {
             // (A report from before the last command: the engine sends another after that command.)
             // (While a style of `setStyle` loads, the map is not idle: its `idle` comes after that style; #1167.)
             if (e.seq !== this.seq || this.restyled !== this.restyles || this.resolved?.waiting || this.styleLoading || this.holdIdle()) return;
-            // An engine in a worker sends `idle` once its frame has gone to the page (see `frame` in engine.ts), and the
-            // page shows that frame when it next paints (#555). Wait for the page's next frame; a hidden page runs none,
-            // so a timer ends the wait too. The canvas of the page takes the size of a resized frame only when that frame
-            // arrives, which can be several frames after the resize (#950): the wait also lasts until the canvas has the
-            // size of the drawing buffer after the last resize, until a second after that resize. (The engine reports that size: the
-            // browser clamps a large canvas.)
+            // An engine in a worker sends `idle` in a task after the one that sent its frame to the page (see `frame` in
+            // engine.ts; #555). The page does not wait for its own next frame: those frames can come 100 to 1,500 ms late
+            // (WebGL in software on a loaded machine), and a timer of 100 ms then fired `idle` (#3901). The canvas of the page
+            // takes the size of a resized frame only when that frame arrives, which can be several frames after the resize
+            // (#950): `idle` waits until the canvas has the size of the drawing buffer after the last resize, until a second
+            // after that resize, and checks it in each frame of the page and with a timer, as a hidden page runs no frames.
+            // (The engine reports that size: the browser clamps a large canvas.)
             if (this.renderer === 'worker' && this.shown !== e) {
                 if (!this.tilesLoaded) this.firstRead();
                 let done = false;
@@ -1003,7 +1026,7 @@ export class Map {
                     done = true; this.shown = e; this.onEngineEvent(e);
                 };
                 const frame = () => { go(); if (!done) requestAnimationFrame(frame); }, timer = () => { go(); if (!done) setTimeout(timer, 100); };
-                requestAnimationFrame(frame); setTimeout(timer, 100);
+                go(); if (!done) { requestAnimationFrame(frame); setTimeout(timer, 100); }
                 return;
             }
             this.tilesLoaded = true;
@@ -1386,7 +1409,7 @@ export class Map {
      */
     flyTo(o: Parameters<Map['easeTo']>[0] & FlyOptions) {
         // (The options reach easeTo, also through the override of the compat entry, in this member.)
-        this.flight = [o.curve ?? 1.42, o.speed ?? 1.2, o.screenSpeed ?? 0, o.minZoom ?? -99, o.maxDuration ?? 1e12, o.duration === undefined ? 1 : 0];
+        this.flight = [o.curve ?? 1.42, o.speed ?? 1.2, o.screenSpeed ?? 0, o.minZoom ?? -99, o.maxDuration ?? 1e12, o.duration === undefined ? 1 : 0, this.preload!];
         // As in MapLibre GL JS, a flight has no `aroundPoint`: only the jump for reduced motion, which is an `easeTo`, keeps it.
         const still = !(o as {essential?: boolean}).essential && matchMedia('(prefers-reduced-motion: reduce)').matches;
         return this.easeTo({...o, aroundPoint: still ? o.aroundPoint : undefined, duration: o.duration ?? 1});
@@ -1679,7 +1702,8 @@ export class Map {
             this.restyled = turn;
             this.checkProjection();
             if (this.toggled.size) style.layers = style.layers.map(l => this.toggled.has(l.id) ? {...l, keep: true} : l);
-            this.post({type: 'style', style: {...style, sources, ...this.fades(), flat: flatSpec(style.projection?.type)}, reload, versions, data, instant: this.newStyle && this.instant, turn});
+            const [bytes, buffers] = this.renderer === 'worker' ? geoBytes(data) : [];
+            this.post({type: 'style', style: {...style, sources, ...this.fades(), flat: flatSpec(style.projection?.type)}, reload, versions, data, bytes, instant: this.newStyle && this.instant, turn}, buffers);
             this.sendGeo();
             this.styleEvents(this.newStyle);
             this.newStyle = false;
@@ -2205,7 +2229,7 @@ export class Map {
         }
         if (typeof source === 'string') {
             const img = new Image();
-            let pic: HTMLImageElement | ImageBitmap = img;
+            let pic: HTMLImageElement | ImageBitmap = img, vector = true;
             if (source.trimStart().startsWith('<')) {
                 const [w, h] = svgSize(source);
                 width ??= w; height ??= h;
@@ -2221,19 +2245,23 @@ export class Map {
                 const bitmap = (res as {image?: ImageBitmap}).image, blob = bitmap ? undefined : await res.blob();
                 let svg = blob && blob.size <= MAX_SVG && (!blob.type || blob.type.includes('svg')) ? await blob.text() : '';
                 svg = /^\s*</.test(svg) ? svg.slice(Math.max(0, svg.search(/<svg\b/i))) : '';
-                if (bitmap) pic = bitmap;
+                if (bitmap) pic = bitmap, vector = false;
                 else if (svg) {
                     const [w, h] = svgSize(svg);
                     width ??= w; height ??= h;
                     try { img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(sizedSVG(svg, width, height)); } catch { img.src = URL.createObjectURL(new Blob([svg], {type: 'image/svg+xml'})); }
-                } else img.src = URL.createObjectURL(blob!);
+                } else img.src = URL.createObjectURL(blob!), vector = false;
             }
             if (pic === img) try { await img.decode(); } finally { if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src); }
             // (While the image loaded, the map was removed, or the name got another image or was removed.)
             if (this.removed || this.imageTurns.get(name) !== turn) return this;
             sourceWidth = pic === img ? img.naturalWidth : pic.width;
-            width ??= sourceWidth / (options.pixelRatio ?? 1); height ??= (pic === img ? img.naturalHeight : pic.height) / (options.pixelRatio ?? 1);
+            const sourceHeight = pic === img ? img.naturalHeight : pic.height;
+            width ??= sourceWidth / (options.pixelRatio ?? 1); height ??= sourceHeight / (options.pixelRatio ?? 1);
             drawable = pic;
+            // A raster image is stored at its own size, as in MapLibre GL JS: drawn first at the size of the screen, it
+            // was filtered twice and drew blurred (#1739). SVG is drawn at the size of the screen.
+            if (!vector) w = sourceWidth, h = sourceHeight;
         } else if ('data' in source) {
             if (typeof (source.data as {length?: unknown})?.length !== 'number') throw new Error(`[map-jr-gl] E464 addImage("${name}"): images that draw themselves with WebGL (renderWithWebGL) are not supported. Pass pixels, a canvas, an image or SVG text.`);
             // Raw pixels, as MapLibre accepts (ImageData or {width, height, data}). They are stored at their own size, as in
@@ -2244,8 +2272,8 @@ export class Map {
             w = source.width; h = source.height;
         } else {
             drawable = source;
-            sourceWidth = (source as ImageBitmap).width as number;
-            width ??= sourceWidth / (options.pixelRatio ?? 1); height ??= (source as ImageBitmap).height as number / (options.pixelRatio ?? 1);
+            sourceWidth = w = (source as ImageBitmap).width as number; h = (source as ImageBitmap).height as number;
+            width ??= sourceWidth / (options.pixelRatio ?? 1); height ??= h / (options.pixelRatio ?? 1);
         }
         if (!w) { w = Math.ceil(width * this.dpr); h = Math.ceil(height * this.dpr); }
         // A browser that adds noise to `getImageData` (Helium, a Chromium browser, does) reads the canvas through WebGL
@@ -2609,7 +2637,7 @@ export class Map {
             if (!pan || this.removed) return;
             this.post(pan);
         };
-        let panFrame = 0, pinchFrame = 0, pinchFrom: {x: number; y: number} | undefined, pinchMoved = new Set<number>(), pendingPan: {x: number; y: number} | null = null, rotating = false, moved = 0, samples: {t: number; x: number; y: number; w?: number}[] = [], aim = {b: 0, p: 0}, pinch: {dist: number; angle: number} | null = null, pinchZ = 0, pinchB = 0, pinchSamples: {t: number; x: number; y: number}[] = [];
+        let panFrame = 0, pinchFrame = 0, pinchFrom: {x: number; y: number} | undefined, pinchMoved = new Set<number>(), pendingPan: {x: number; y: number} | null = null, rotating = false, rolls = false, ctrlRight = false, moved = 0, samples: {t: number; x: number; y: number; w?: number}[] = [], aim = {b: 0, p: 0}, pinch: {dist: number; angle: number} | null = null, pinchZ = 0, pinchB = 0, pinchSamples: {t: number; x: number; y: number}[] = [];
         // Wheel events do not say what produced them. As MapLibre does, tell mouse wheels from trackpads by their
         // deltas and timing, because the two need different handling to feel right.
         let wheelKind: 'wheel' | 'trackpad' | null = null, lastWheel = 0, held = 0, heldTimer: ReturnType<typeof setTimeout> | undefined, wheelEnd: ReturnType<typeof setTimeout> | undefined;
@@ -2647,7 +2675,26 @@ export class Map {
             const {cx, cy} = this.tr, y = b.y - cy, x0 = a.x - cx, x1 = b.x - cx;
             return Math.abs(cy - a.y) > 100 ? Math.atan2(y * (x1 - x0), x1 * x0 + y * y) * 180 / Math.PI : (x1 - x0) * (y < 0 ? -.8 : .8);
         };
-        listen('pointerdown', e => {
+        // With `cooperativeGestures`, a finger on a control counts toward the two fingers that move the map (#3849): it joins
+        // the gesture, and the canvas captures it, once a finger on the canvas is down too. A finger alone on a control stays
+        // with the control, so a tap works and a drag does not pan.
+        const aside = new globalThis.Map<number, PointerEvent>(), c = this.container;
+        const onControl = (t: EventTarget | null) => Object.values(this.corners).some(k => k!.contains(t as Node));
+        const join = () => { for (const [id, ev] of aside) { aside.delete(id); down(ev); } };
+        // (The end of a finger is heard on the window, in the capture phase: a control that is removed under the finger, or
+        // that stops the propagation of `pointerup`, would otherwise leave the finger aside, and the next finger on the canvas
+        // would join a finger that is not there.)
+        const near = (type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel', fn: (e: PointerEvent) => void, on: EventTarget = c) => {
+            on.addEventListener(type, fn as EventListener, on !== c);
+            this.inputCleanup.push(() => on.removeEventListener(type, fn as EventListener, on !== c));
+        };
+        near('pointerdown', e => { if (e.pointerType === 'touch' && this.gated && onControl(e.target)) { aside.set(e.pointerId, e); if (pointers.size) join(); } });
+        near('pointermove', e => { if (aside.has(e.pointerId)) aside.set(e.pointerId, e); });
+        near('pointerup', e => aside.delete(e.pointerId), window);
+        near('pointercancel', e => aside.delete(e.pointerId), window);
+        this.inputCleanup.push(() => aside.clear());
+        listen('pointerdown', e => { if (e.pointerType === 'touch') join(); down(e); });
+        const down = (e: PointerEvent) => {
             this.flushRelease();
             try { el.setPointerCapture(e.pointerId); } catch { /* synthetic events have no capturable pointer */ }
             const p = pos(e), now = performance.now();
@@ -2658,6 +2705,8 @@ export class Map {
             if (pointers.size === 1) touches = {two: false, t: now};
             else touches.two = true;
             rotating = e.button === 2 || (e.ctrlKey && this.dragRotate.isEnabled()); // as in MapLibre GL JS, Ctrl + drag pans when rotation is off
+            ctrlRight = e.button === 2 && e.ctrlKey; // MapLibre GL JS: the rotate handler skips this drag, so it only tilts (#3882), or rolls and tilts with `rollEnabled`
+            rolls = this.rollEnabled && ctrlRight; // MapLibre GL JS `rollEnabled`: Ctrl and the right button roll (and tilt) the map
             moved = 0; samples = []; aim = {b: this.tr.bearing, p: this.tr.pitch}; pinch = null; this.held = null; this.turned = 0;
             if (pointerEvent('start', e)) inert = true;
             if (inert) return;
@@ -2689,7 +2738,7 @@ export class Map {
                 pinchFrom = undefined; pinchMoved.clear(); pinchSamples = []; samples = []; rest();
                 gesture = {mode: 'undecided', dist: f.dist, angle: f.angle, startAngle: f.angle, rotating: false, mid: f.mid, sum: {x: 0, y: 0}, start: [{...f.a}, {...f.b}], t0: now, travel: 0, three: true};
             } else if (gesture) gesture.three = true; // (a tap of three fingers does not zoom out, as in MapLibre GL JS)
-        });
+        };
         listen('pointermove', e => {
             // A mouse button released where we could not see it (outside the window, over a native dialog) leaves a
             // pointer we still think is down. No buttons pressed means the drag is over.
@@ -2757,35 +2806,45 @@ export class Map {
                     // pan has begun, every move of the center pans: the fingers of one touch move arrive one at a time, and the
                     // move of the second finger brings the center back (#2810).
                     this.touchZoomRotate.active = true; this.dragPan.active = this.dragPan.isEnabled();
-                    g.sum.x += f.mid.x - g.mid.x; g.sum.y += f.mid.y - g.mid.y;
-                    // (MapLibre GL JS applies a touch move once, around the center of both fingers where they are now. Here the
-                    // fingers of one touch move arrive one at a time, and the zoom and the turn of the first go around a center
-                    // that only one finger has moved. `tm` is the change of the screen that the events of this touch move have
-                    // applied so far (x → A·x + B, with A and B complex, and the pan that MapLibre GL JS would apply): the pan of
-                    // each event puts the point that MapLibre GL JS keeps under the center of the fingers, so that a pinch or a
-                    // turn around the center of the map does not move it; #3547.)
-                    const t = g.tm!, zoomed = pinchZ;
-                    if (g.panning ||= Math.hypot(g.sum.x, g.sum.y) >= 3) { t[4] += f.mid.x - g.mid.x; t[5] += f.mid.y - g.mid.y; }
-                    const ax = f.mid.x - t[4], ay = f.mid.y - t[5], dx = f.mid.x - (t[0] * ax - t[1] * ay + t[2]), dy = f.mid.y - (t[1] * ax + t[0] * ay + t[3]);
-                    if (g.panning || Math.abs(dx) + Math.abs(dy) > 1e-6) this.post({type: 'pan', dx, dy, x: f.mid.x, y: f.mid.y});
-                    // (As in MapLibre GL JS, each axis starts once its own threshold is crossed, measured from the start of the
-                    // gesture: 0.1 zoom levels for the zoom, and 25 px of arc at the smallest distance of the fingers for the turn.
-                    // The move that crosses the threshold applies its own change, and the moves before it apply none; #2679, #2680.)
-                    g.startDist ??= g.dist; g.minDist = Math.min(g.minDist ?? g.startDist, f.dist);
-                    const zoomFrom = g.zooming ? g.dist : g.moveDist!;
-                    if (!g.zooming && f.dist > 0 && g.startDist > 0) g.zooming = Math.abs(Math.log2(f.dist / g.startDist)) >= 0.1;
-                    if (g.zooming && f.dist > 0 && zoomFrom > 0) { const delta = Math.log2(f.dist / zoomFrom); pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta)); this.post({type: 'zoom', delta, x: f.mid.x, y: f.mid.y}); }
-                    let turn = f.angle - (g.rotating ? g.angle : g.moveAngle!);
-                    turn = Math.atan2(Math.sin(turn), Math.cos(turn));
-                    if (!g.rotating) {
-                        let total = f.angle - g.startAngle;
-                        total = Math.atan2(Math.sin(total), Math.cos(total));
-                        g.rotating = Math.abs(total) * g.minDist / 2 >= 25;
+                    // (The pan, the zoom and the turn of one pointer event go to the engine in one message: with the worker renderer a
+                    // frame of the engine could come between two messages, and its report would fire the `move` of the pan before the
+                    // `zoomstart` of the zoom, where MapLibre GL JS fires the start of each axis before the first `move`; #3942.)
+                    this.batched = [];
+                    // (A throw before the delivery still sends what was collected, and the commands after it are not held.)
+                    try {
+                        g.sum.x += f.mid.x - g.mid.x; g.sum.y += f.mid.y - g.mid.y;
+                        // (MapLibre GL JS applies a touch move once, around the center of both fingers where they are now. Here the
+                        // fingers of one touch move arrive one at a time, and the zoom and the turn of the first go around a center
+                        // that only one finger has moved. `tm` is the change of the screen that the events of this touch move have
+                        // applied so far (x → A·x + B, with A and B complex, and the pan that MapLibre GL JS would apply): the pan of
+                        // each event puts the point that MapLibre GL JS keeps under the center of the fingers, so that a pinch or a
+                        // turn around the center of the map does not move it; #3547.)
+                        const t = g.tm!, zoomed = pinchZ;
+                        if (g.panning ||= Math.hypot(g.sum.x, g.sum.y) >= 3) { t[4] += f.mid.x - g.mid.x; t[5] += f.mid.y - g.mid.y; }
+                        const ax = f.mid.x - t[4], ay = f.mid.y - t[5], dx = f.mid.x - (t[0] * ax - t[1] * ay + t[2]), dy = f.mid.y - (t[1] * ax + t[0] * ay + t[3]);
+                        if (g.panning || Math.abs(dx) + Math.abs(dy) > 1e-6) this.post({type: 'pan', dx, dy, x: f.mid.x, y: f.mid.y});
+                        // (As in MapLibre GL JS, each axis starts once its own threshold is crossed, measured from the start of the
+                        // gesture: 0.1 zoom levels for the zoom, and 25 px of arc at the smallest distance of the fingers for the turn.
+                        // The move that crosses the threshold applies its own change, and the moves before it apply none; #2679, #2680.)
+                        g.startDist ??= g.dist; g.minDist = Math.min(g.minDist ?? g.startDist, f.dist);
+                        const zoomFrom = g.zooming ? g.dist : g.moveDist!;
+                        if (!g.zooming && f.dist > 0 && g.startDist > 0) g.zooming = Math.abs(Math.log2(f.dist / g.startDist)) >= 0.1;
+                        if (g.zooming && f.dist > 0 && zoomFrom > 0) { const delta = Math.log2(f.dist / zoomFrom); pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta)); this.post({type: 'zoom', delta, x: f.mid.x, y: f.mid.y}); }
+                        let turn = f.angle - (g.rotating ? g.angle : g.moveAngle!);
+                        turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+                        if (!g.rotating) {
+                            let total = f.angle - g.startAngle;
+                            total = Math.atan2(Math.sin(total), Math.cos(total));
+                            g.rotating = Math.abs(total) * g.minDist / 2 >= 25;
+                        }
+                        if (g.rotating && this.touchZoomRotate.rotation) { const c = {type: 'rotate' as const, delta: -turn * 180 / Math.PI, x: f.mid.x, y: f.mid.y}; pinchB += c.delta; this.post(c); this.turned = (c as {seq?: number}).seq!; } else turn = 0;
+                        // (A' = k·A and B' = mid + k·(B + pan − mid), with k the zoom and the turn of this event as a complex factor.)
+                        const s = 2 ** (pinchZ - zoomed), kr = s * Math.cos(turn), ki = s * Math.sin(turn), bx = t[2] + dx - f.mid.x, by = t[3] + dy - f.mid.y;
+                        [t[0], t[1], t[2], t[3]] = [kr * t[0] - ki * t[1], ki * t[0] + kr * t[1], f.mid.x + kr * bx - ki * by, f.mid.y + ki * bx + kr * by];
+                    } finally {
+                        const steps = this.batched; this.batched = undefined;
+                        if (steps?.length) this.deliver(steps.length > 1 ? {type: 'many', list: steps} : steps[0]);
                     }
-                    if (g.rotating && this.touchZoomRotate.rotation) { const c = {type: 'rotate' as const, delta: -turn * 180 / Math.PI, x: f.mid.x, y: f.mid.y}; pinchB += c.delta; this.post(c); this.turned = (c as {seq?: number}).seq!; } else turn = 0;
-                    // (A' = k·A and B' = mid + k·(B + pan − mid), with k the zoom and the turn of this event as a complex factor.)
-                    const s = 2 ** (pinchZ - zoomed), kr = s * Math.cos(turn), ki = s * Math.sin(turn), bx = t[2] + dx - f.mid.x, by = t[3] + dy - f.mid.y;
-                    [t[0], t[1], t[2], t[3]] = [kr * t[0] - ki * t[1], ki * t[0] + kr * t[1], f.mid.x + kr * bx - ki * by, f.mid.y + ki * bx + kr * by];
                 }
                 // Until the gesture is decided, keep measuring from where it began so no movement is lost.
                 if (g.mode !== 'undecided') { g.dist = f.dist; g.angle = f.angle; g.mid = f.mid; }
@@ -2793,7 +2852,7 @@ export class Map {
             } else if (tapDrag && pointers.size === 1) {
                 // Second tap held and dragged: down zooms in, up zooms out, around where the taps landed.
                 if (moved > 6) { tapDrag.zoomed = this.touchZoomRotate.active = true; this.post({type: 'zoom', delta: dy * 0.01, x: tapDrag.x, y: tapDrag.y}); }
-            } else if (rotating) { if (this.dragRotate.isEnabled()) { this.dragRotate.active = true; const b = turn(prev, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); const c = {type: 'rotate' as const, delta: b, pitch: -dy * 0.5}; this.post(c); this.turned = (c as {seq?: number}).seq!; } } // right- or ctrl-drag: turn and tilt
+            } else if (rotating) { if (this.dragRotate.isEnabled()) { this.dragRotate.active = true; const b = ctrlRight ? 0 : turn(prev, p), t = performance.now(); aim = {b: aim.b + b, p: Math.max(this.tr.minPitch, Math.min(this.tr.maxPitch, aim.p - dy * 0.5))}; addTurnSample(samples, {t, x: aim.b, y: aim.p}); const c = {type: 'rotate' as const, delta: b, pitch: -dy * 0.5, ...rolls && {roll: (p.x - prev.x) * (p.y < this.tr.cy ? -.3 : .3)}}; this.post(c); this.turned = (c as {seq?: number}).seq!; } } // right- or ctrl-drag: turn and tilt
             else if (moved > 3 && pointers.size === 1 && this.dragPan.isEnabled() && !(e.pointerType === 'touch' && this.gated && (solo(e), true))) {
                 // As in MapLibre GL JS, `movestart` comes before `dragstart`, and the camera moves (`move`) before `drag`.
                 if (!this.dragging) {
@@ -2902,7 +2961,7 @@ export class Map {
             // whose `around` then leaves out the pan inertia: a pinch without them goes on with the pan inertia of a drag.
             // (The zoom goes on from the zoom that the engine has when the ease starts, not from the sum of the page, which differs on
             // the globe and in a flat projection, and which the engine may not have reached yet, #2812.)
-            const mid = lastMid, endB = pinchB, inertiaAt = (t: number) => { const flung = pinchInertia(zs, samples, t); return flung && (() => { this.inertial = true; try { this.easeTo({zoom: flung.zoom ? this.tr.zoom + flung.zoom : undefined, zoomBy: flung.zoom || undefined, bearing: flung.bearing ? this.spinBearing(endB + flung.bearing) : undefined, aroundPoint: [mid.x, mid.y], duration: flung.duration, easing: bezier(0, 0, 0.3, 1)}); } finally { this.inertial = false; } }); };
+            const mid = lastMid, endB = pinchB, inertiaAt = (t: number) => { const flung = pinchInertia(zs, samples, t); return flung && (() => { this.inertial = true; try { this.easeTo({zoom: flung.zoom ? this.tr.zoom + flung.zoom : undefined, zoomBy: flung.zoom || undefined, bearing: flung.bearing ? this.spinBearing(endB + flung.bearing) : undefined, aroundPoint: [mid.x, mid.y], duration: flung.duration, easing: flung.easing ?? bezier(0, 0, 0.3, 1)}); } finally { this.inertial = false; } }); };
             pinched = false;
             this.dragging = false;
             // (A move that the engine has not reported yet gets its `move` here, so that `drag` follows a `move`, #2157.)
@@ -2926,7 +2985,7 @@ export class Map {
             // that the drag asked for, because the view of a worker renderer can be a frame behind.
             const spin = rotating && this.dragRotate.isEnabled() && turnInertia(samples, now);
             if (rotating) samples = [];
-            if (spin) this.easeTo({bearing: this.spinBearing(last.x + spin.bearing), pitch: last.y + spin.pitch, duration: spin.duration, easing: bezier(0, 0, 0.3, 1)});
+            if (spin) this.easeTo({bearing: this.spinBearing(last.x + spin.bearing), pitch: last.y + spin.pitch, duration: spin.duration, easing: spin.easing ?? bezier(0, 0, 0.3, 1)});
             // A rotate drag released after a pause ends here; one released while the engine still turns ends at its next report.
             else if (rotating && this.moving && !this.engineMoving && !this.dragging && !this.turnPending()) this.settle();
             if (wasDragging && !rotating && !this.easedDuringDrag) {
@@ -2955,9 +3014,10 @@ export class Map {
         // While `cooperativeGestures` is on, the canvas has `touch-action: pan-x pan-y` so that one finger scrolls the
         // page. A move of two fingers that started on the canvas cancels its default, as MapLibre GL JS does, so that
         // the browser does not take the gesture and end it with `pointercancel` (iOS Safari, #1286).
-        const hold = (e: TouchEvent) => { if (e.targetTouches.length > 1 && e.cancelable) e.preventDefault(); };
-        (this.holdTouch = () => { el.removeEventListener('touchmove', hold); if (this.gated) el.addEventListener('touchmove', hold, {passive: false}); })();
-        this.inputCleanup.push(() => { el.removeEventListener('touchmove', hold); this.holdTouch = undefined; });
+        // (A finger on a control counts too, #3849: the listener is on the container, where the moves of both arrive.)
+        const hold = (e: TouchEvent) => { if ([...e.touches].filter(t => t.target === el || onControl(t.target)).length > 1 && e.cancelable) e.preventDefault(); };
+        (this.holdTouch = () => { c.removeEventListener('touchmove', hold); if (this.gated) c.addEventListener('touchmove', hold, {passive: false}); })();
+        this.inputCleanup.push(() => { c.removeEventListener('touchmove', hold); this.holdTouch = undefined; });
         listen('pointerup', up);
         // (The pointers that stay down after `stop()` move nothing until they lift, as a gesture that a listener took.)
         this.dropGesture = () => { inert = pointers.size > 0; gesture = tapDrag = movePan = pendingPan = null; rotating = false; samples = []; this.held = null; this.dragMove = undefined; cancelAnimationFrame(panFrame); panFrame = 0; rest(); };
@@ -3108,8 +3168,30 @@ const sheets = new WeakMap<Document, CSSStyleSheet[]>();
 /** What an engine in a worker needs of a projection of `addProjection` that reprojects Mercator tiles: its GLSL and its `definition` (see `flatOf` of reproject.ts). */
 const flatSpec = (type: unknown) => { const name = flatName(type), P = flats.get(name); return P && {name: name!, pre: P.pre, glsl: P.glsl, d: P.d}; };
 export const projectionName = (type: unknown): string => flatName(type) ?? (Array.isArray(type) ? 'globe' : type === 'globe' || type === 'vertical-perspective' || projectionWait(type) ? type as string : projectionOf(type).name);
-/** A deep copy. Structured clone refuses a proxy (a Vue reactive object, #242), and JSON reads through one. */
-function plain<T>(v: T): T { try { return structuredClone(v); } catch { return JSON.parse(JSON.stringify(v)); } }
+/**
+ * For an engine in a worker: the data of each GeoJSON source of `data` as the bytes of its JSON, which the engine passes
+ * on to the tile workers (#2891, as `sendGeo` does since #2981). A structured clone of a large FeatureCollection costs
+ * the page and the engine worker more time than the JSON, and the engine would encode it again. The value in `data`
+ * becomes `undefined`, and its key stays. Data that JSON refuses stays an object: the message then reports it.
+ */
+function geoBytes(data: Record<string, unknown>): [Record<string, Uint8Array>, ArrayBuffer[]] {
+    const bytes: Record<string, Uint8Array> = Object.create(null), buffers: ArrayBuffer[] = [];
+    for (const name in data) {
+        const d = data[name];
+        if (d && typeof d === 'object') try { buffers.push((bytes[name] = new TextEncoder().encode(JSON.stringify(d))).buffer as ArrayBuffer); data[name] = undefined; } catch { /* (see above) */ }
+    }
+    return [bytes, buffers];
+}
+/**
+ * A deep copy. Structured clone refuses a proxy (a Vue reactive object, #242), and JSON reads through one. The field
+ * `bytes` of a command or of the options of an engine (the JSON of GeoJSON data, see `geoBytes`) stays as it is.
+ */
+function plain<T>(v: T): T {
+    try { return structuredClone(v); } catch {
+        const {bytes} = v as {bytes?: object};
+        return bytes ? {...JSON.parse(JSON.stringify({...v, bytes: 0})), bytes} : JSON.parse(JSON.stringify(v));
+    }
+}
 
 /** Options for `addImage`, as in MapLibre, plus an explicit size in CSS pixels. */
 export interface ImageOptions {

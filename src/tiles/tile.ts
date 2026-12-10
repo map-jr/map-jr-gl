@@ -107,6 +107,12 @@ export interface Batch {
     smooth?: boolean;
     /** Building extrusions whose fill-extrusion-roof-color depends on the feature: the roof color of each feature, multiplied by its alpha. */
     roof?: Uint8Array;
+    /** Building extrusions with fill-extrusion-roof-shape: the shape of each feature (an index of `ROOF_SHAPES` of
+     * roof-shapes.ts), fill-extrusion-roof-direction (below 0 when not set), fill-extrusion-roof-height (see `buildTile`),
+     * and the units of the tile in a meter. */
+    shape?: Uint8Array; dir?: Float32Array; rh?: Float32Array; upm?: number;
+    /** With `shape`: `outline` of each feature (see `TileFeature`). */
+    hulls?: (TileFeature['outline'])[];
     /** A pattern with a value for each feature: the image of the features of this batch (see `patternKey`). */
     pat?: string;
     /** A `line-dasharray` with a value for each feature: the dasharray of the features of this batch (see `patternKey`; empty for a solid line). */
@@ -118,12 +124,16 @@ export interface Batch {
 export const patternKey = (id: string, k: number) => k ? id + '\0' + k : id;
 /** The most batches of one image after another that a layer with a sort key and a pattern for each feature has in a tile (#1445). */
 export const MAX_RUNS = 64;
+/** The feature of a label whose layer has a filter that reads the camera. */
+export interface CameraFeature extends Feature { /** For `within` and `distance`: the points of the feature in tile units, and the end of each ring in points (data, because a label travels between threads). */ rings?: {coords: number[]; ends: number[]} }
 export interface LabelSrc {
     x: number; y: number; text: string;
     /** The place of the feature in the layer of its tile, as `queryTile` counts it: a query finds the label's feature by it. A line made of several lines that meet (a road that comes in parts) belongs to the first of them that the tile has. */
     at: number;
     /** `symbol-sort-key`, when the layer has one. */
     key?: number;
+    /** The feature, when the filter of the layer reads the camera (`CompiledLayer.camera`): the placement evaluates the filter with it. */
+    feat?: CameraFeature;
     /** `symbol-height-offset` at a point, in meters, when it is not 0, and `symbol-height-anchor` `absolute`: the anchor is
      * that high above the ground, or above sea level (see `liftOf` of placement.ts). */
     lift?: number; liftAbs?: boolean;
@@ -145,6 +155,9 @@ export interface LabelSrc {
     center?: boolean;
     /** With `line`: `symbol-spacing` in tile units, tile units per pixel, the over-scaling of the tile, the stretch of line kept for curved text, and the zoom of the tile. */
     lineSpacing?: number; tpr?: number; ov?: number; window?: number; tz?: number;
+    /** With `line`: `text-size` at zoom 18. MapLibre GL JS measures the label at this size to lay out its anchors
+     * (`textMaxSize`), whatever the zoom of the tile, and so does `lineLabels` (#2544). */
+    sizeMax?: number;
     /** With `line`: the tile is of a vector source, which MapLibre GL JS cuts into slices when it is over-zoomed (see `slices`). A GeoJSON tile is not cut. */
     cut?: boolean;
     size0: number; size1: number; color: RGBA; halo: RGBA; haloWidth: number; haloBlur: number;
@@ -202,14 +215,14 @@ export interface IconBatch {
  * `layers`, `labels` and `icons` are found by the id of the layer, which a style gives: their objects have no prototype,
  * so that "__proto__" or "constructor" is an id like any other (#3577).
  */
-export interface TileIR { layers: Record<string, Batch>; labels: Record<string, LabelSrc[]>; icons?: Record<string, IconBatch>; z?: number; /** A build of the layers that read feature state (`TileRequest.state`) for a tile that has none of the changed features: nothing was built. */ same?: boolean; /** When the fetched tile is out of date, and its `ETag` (see `TileFetchState`). */ expires?: number; etag?: string; /** The server has no tile (404, or none in a PMTiles archive): a `sparse` source shows an ancestor in its place (#2761). */ empty?: true }
+export interface TileIR { layers: Record<string, Batch>; labels: Record<string, LabelSrc[]>; icons?: Record<string, IconBatch>; z?: number; /** A build of the layers that read feature state (`TileRequest.state`) for a tile that has none of the changed features: nothing was built. */ same?: boolean; /** When the fetched tile is out of date, and its `ETag` (see `TileFetchState`). */ expires?: number; etag?: string; /** A reload of the tile with the `ETag` that `TileRequest.etag` names: nothing was built, and the built tile stays (#2238). */ unchanged?: true; /** The server has no tile (404, or none in a PMTiles archive): a `sparse` source shows an ancestor in its place (#2761). */ empty?: true }
 
 export type GLBatch = {/** See `Batch.pat` and `Batch.dash`. */ pat?: string; dash?: number[]; /** See `cellsOf`. */ cells?: Float32Array; /** See `Batch.color1`, for each vertex. */ color1?: Uint8Array} & (
     | {type: 'fill'; /** Whole tile units, or floats where a GeoJSON polygon has halves of a unit. */ pos: Int16Array | Float32Array; idx: Uint32Array; color?: Uint8Array; /** See `Batch.opacity`, for each vertex. */ opacity?: Uint8Array; /** Polygon edges as vertex index pairs, drawn as one-pixel antialiased lines. */ edges?: Uint32Array; /** See `Batch.edge` and `Batch.edge1`: for each vertex. */ edge?: Uint8Array; edge1?: Uint8Array}
-    | {type: 'extrusion'; v: Float32Array; idx: Uint32Array; color?: Uint8Array; /** Distance along the ring per vertex, for a pattern. */ ed?: Float32Array; /** See `Batch.lift`. */ lift?: boolean; /** See `Batch.roof`, for each vertex (the walls ignore it). */ roof?: Uint8Array; /** The centroid of each vertex's polygon, in tile units: on 3D terrain the ground under it lifts the polygon. */ c: Int16Array}
+    | {type: 'extrusion'; v: Float32Array; idx: Uint32Array; /** fill-extrusion-roof-shape, four numbers a vertex: the part of the roof height at the vertex (0 at the eaves, 1 at the top; below 0 where the vertex keeps its height), the roof height (see `tessellateExtrusion`), and the normal of a roof face at a roof height of 1 m (see `RoofMesh` of roof-shapes.ts). */ rs?: Float32Array; color?: Uint8Array; /** Distance along the ring per vertex, for a pattern. */ ed?: Float32Array; /** See `Batch.lift`. */ lift?: boolean; /** See `Batch.roof`, for each vertex (the walls ignore it). */ roof?: Uint8Array; /** The centroid of each vertex's polygon, in tile units: on 3D terrain the ground under it lifts the polygon. */ c: Int16Array}
     | {type: 'line'; /** Packed vertices, LINE_VERTEX bytes each: see tessellateLine. */ v: Uint8Array; idx: Uint32Array; color?: Uint8Array; width?: Float32Array; width1?: Float32Array; /** See `Batch.feat`, for each vertex. */ feat?: Float32Array; featMask?: number; /** See `Batch.most`. */ most?: number[]}
     | {type: 'circle'; /** x, y, cornerX, cornerY per vertex */ pos: Int16Array; idx: Uint32Array; color?: Uint8Array; radius?: Float32Array; radius1?: Float32Array; /** Each point is a grid of 4 × 4 corners, in sevenths (see `tessellate`). */ grid?: boolean; /** See `Batch.stroke`, `Batch.sb`, `Batch.feat` and `Batch.stroke1`, for each vertex. */ stroke?: Uint8Array; sb?: Float32Array; feat?: Float32Array; featMask?: number; stroke1?: Uint8Array});
-export interface TileGL { layers: Record<string, GLBatch>; labels: Record<string, LabelSrc[]>; icons?: Record<string, IconBatch>; z?: number; expires?: number; etag?: string; /** See `TileIR.empty`. */ empty?: true; /** See `TileIR.same`. */ same?: boolean;
+export interface TileGL { layers: Record<string, GLBatch>; labels: Record<string, LabelSrc[]>; icons?: Record<string, IconBatch>; z?: number; expires?: number; etag?: string; /** See `TileIR.unchanged`. */ unchanged?: true; /** See `TileIR.empty`. */ empty?: true; /** See `TileIR.same`. */ same?: boolean;
     /** A part that the tile could not use (the cut for the globe): the message of its failure. */ fault?: string }
 /** A raster tile as the SVG backend sees it: just somewhere to load the image from. */
 export interface TileImage {
@@ -228,10 +241,14 @@ const WHITE: RGBA = [1, 1, 1, 1];
 
 /** A decoded tile: named layers of features. Vector tiles and sliced GeoJSON both take this shape. */
 export type TileLayers = Record<string, {features: TileFeature[]}>;
-export interface TileFeature extends Feature { /** See `SlicedFeature`. */ index?: number; geometry(extent: number, coords: number[], ringEnds: number[]): number; /** A polygon of a feature of a source with `geometrySeed`: the feature, and the seed of the polygon (see `seedParts` in `buildTile`). */ whole?: TileFeature; seed?: number }
+export interface TileFeature extends Feature { /** See `SlicedFeature`. */ index?: number; geometry(extent: number, coords: number[], ringEnds: number[]): number; /** A polygon of a feature of a source with `geometrySeed`: the feature, and the seed of the polygon (see `seedParts` in `buildTile`). */ whole?: TileFeature; seed?: number;
+    /** A polygon that the edge of the tile cut: the points of the whole building in the units of this tile, for the frame of its roof shape (see `roof` of roof-shapes.ts), when the tile knows them. */
+    outline?: () => number[] | undefined }
 
 /** The code of fill-extrusion-rounded-corner-distance and fill-rounded-corner-distance, a part that the tile builder loads when a style uses it (see `setStyle` in tiles.ts). */
 export const corners: {code?: typeof import('./round-corners.ts')} = {};
+/** The code of fill-extrusion-roof-shape, a part that the tile builder loads when a style uses it (see `setStyle` in tiles.ts). */
+export const roofs: {code?: typeof import('./roof-shapes.ts')} = {};
 
 /** `parts.map(each).join(sep)` without the array of `map`: the arrays of `map` are packed or holey to V8 by whether the
  * caller runs optimized, and `buildTile` left its optimized code at `join` when it met the other kind (#3361). */
@@ -336,12 +353,13 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
 
         if (L.type === 'symbol') {
             const labels: LabelSrc[] = [], keys: number[] = [], sorted = p.sortKey.dd || p.sortKey.eval(zs) !== 0;
-            type Piece = {base: any; ring: number[]; type: number; along: boolean | 'center'; spacing: number; key: number};
+            type Piece = {base: any; ring: number[]; type: number; along: boolean | 'center'; spacing: number; key: number; sizeMax: number};
             const pieces: Piece[] = [], starts = new Map<string, Piece>(), ends = new Map<string, Piece>();
             // (The icons of `IconBatch`. The layer gives them one anchor, offset, alignment and color, and no order.)
             // (`symbol-height-offset` and `symbol-height-anchor` at a point: see `LabelSrc.lift`.)
             const liftAbs = p.liftFrom.eval(zs) === 'absolute' || undefined, lifts = liftAbs || p.lift.dd || !!p.lift.eval(zs);
-            const plain = direct && batchedLayer(p, zs);
+            // (The icons of a layer whose filter reads the camera go through the placement, which evaluates it.)
+            const plain = direct && !L.camera && batchedLayer(p, zs);
             const iconNames = new Map<string, number>(), iconName: number[] = [], iconPos: number[] = [], iconRotate: number[] = [], iconSize: number[] = [], iconAlpha: number[] = [];
             let iconAvoid: boolean | undefined;
             const all = vl.features, some = L.only && all.length > 32 ? places(byValue, vl, L.only) : null;
@@ -351,7 +369,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 const at = some ? some[n] : n, whole = all[at], state = whole.id === undefined ? undefined : states?.[L.source!]?.[`${L.sourceLayer ?? ''}|${whole.id}`];
                 ctx.f = whole;
                 whole.state = state;
-                if (L.filter && !L.filter(ctx)) continue;
+                // (A filter that reads the pitch or the bearing is evaluated when the labels are placed: see `CompiledLayer.camera`.)
+                if (L.filter && !L.camera && !L.filter(ctx)) continue;
                 const parts = parted ? seedParts(whole) : null;
                 for (let j = 0, nj = parts ? parts.length : 1; j < nj; j++) {
                     const f = parts ? parts[j] : whole;
@@ -397,15 +416,22 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                             fit: p.iconFit.eval(zs, f), fitPad: p.iconFitPad.eval(zs, f), overlap: overlaps(p.iconOverlapMode.eval(zs, f), p.iconOverlap.eval(zs, f)), ignore: !!p.iconIgnore.eval(zs, f), padding: p.iconPadding.eval(zs, f),
                             optional: !!p.iconOptional.eval(zs, f), upright: turns(p.iconAlign.eval(zs, f)), flat: flat(p.iconPitch.eval(zs, f), p.iconAlign.eval(zs, f)), keepUpright: p.iconKeepUpright.eval(zs, f) === true, area: f.type !== 1 || undefined,
                         } : undefined,
+                        feat: L.camera ? cameraFeature(f, L.cameraGeometry ? geometry(f) : undefined) : undefined,
                     };
                     // symbol-spacing is in pixels; tiles are EXTENT units across TILE_SIZE pixels.
                     const g = geometry(f), spacing = p.symbolSpacing.eval(zs, f) * EXTENT / 512 * 2 ** (tz - z), key = sorted ? +p.sortKey.eval(zs, f) || 0 : 0;
-                    let start = g.p0;
+                    // (`text-size` at zoom 18, which MapLibre GL JS lays out the anchors along a line with: see `LabelSrc.sizeMax`.)
+                    const sizeMax = along ? p.size.eval(18, f) : 0;
+                    let start = g.p0, outer = 0;
                     for (let r = g.r0; r < g.r1; r++) {
-                        const end = g.ringEnds[r], ring = g.coords.slice(start * 2, end * 2);
+                        const end = g.ringEnds[r];
+                        // A point label of a polygon sits in each outer ring and in no hole, so a MultiPolygon gets one label for each
+                        // polygon, as in MapLibre GL JS (`classifyRings`; the first ring of area other than 0 sets the turn of an outer ring; #3647).
+                        if (f.type === 3 && !along) { const sign = Math.sign(ringArea(g.coords, start, end)); if (!sign || sign !== (outer ||= sign)) { start = end; continue; } }
+                        const ring = g.coords.slice(start * 2, end * 2);
                         // A ring of a polygon comes without its closing edge. As in MapLibre GL JS, a label along it follows the whole ring (#3091).
                         if (f.type === 3 && along && ring.length > 2 && (ring[0] !== ring[ring.length - 2] || ring[1] !== ring[ring.length - 1])) ring.push(ring[0], ring[1]);
-                        const piece: Piece = {base, ring, type: f.type, along: along && (placement === 'line' || 'center'), spacing, key};
+                        const piece: Piece = {base, ring, type: f.type, along: along && (placement === 'line' || 'center'), spacing, key, sizeMax};
                         pieces.push(piece);
                         // A road often comes as several short lines, each too short for its name. As in MapLibre, lines with
                         // the same text that meet end to end are joined to one line before the labels are made.
@@ -429,11 +455,10 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                             } else { starts.set(from, piece); ends.set(to, piece); }
                         }
                         start = end;
-                        if (f.type === 3 && !along) break; // one label per polygon: outer ring only
                     }
                 }
             }
-            for (const {base, ring, type, along, spacing, key} of pieces) {
+            for (const {base, ring, type, along, spacing, key, sizeMax} of pieces) {
                 // (As in MapLibre GL JS, a point has no anchor along a line: `line` and `line-center` place nothing at it.)
                 if (!ring.length || along && type === 1) continue; // (an empty ring is joined to another line)
                 const text = base.text;
@@ -443,7 +468,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 // `line-center` text, which MapLibre GL JS drops where the label does not fit or bends more than
                 // `text-max-angle`; a `line-center` icon alone keeps the middle of the line, as there.)
                 if (along && type !== 1 && (along === true || text)) {
-                    const label: LabelSrc = Object.assign(Object.create(base), {x: ring[0], y: ring[1], angle: 0, len: 0, line: ring, lineSpacing: spacing / ov, tpr: EXTENT / 512 * 2 ** (tz - z) / ov, ov, window: window / ov, tz, cut: maxZoom !== undefined});
+                    const label: LabelSrc = Object.assign(Object.create(base), {x: ring[0], y: ring[1], angle: 0, len: 0, line: ring, lineSpacing: spacing / ov, tpr: EXTENT / 512 * 2 ** (tz - z) / ov, ov, window: window / ov, tz, cut: maxZoom !== undefined, sizeMax});
                     if (along !== true) label.center = true;
                     labels.push(label);
                     if (sorted) keys.push(label.key = key);
@@ -524,7 +549,11 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         } else groups.push(['', features]);
         let k = 0;
         for (const [pat, fs] of groups) {
-            const heights: number[] = [], bases: number[] = [], lift = extrude && !p.height.dd && !p.base.dd;
+            // fill-extrusion-roof-shape, when the style gives a shape other than flat and its part has loaded.
+            const shaped = extrude && !!roofs.code && !!geo.tile && (p.roofShape.dd || p.roofShape.eval(zs) !== 'flat'), shapes: number[] = [], dirs: number[] = [], rhs: number[] = [], outlines: TileFeature['outline'][] = [];
+            // (A value that does not depend on the feature is read by the shader, with its transition; a change of it to 0 or from 0 builds the tile again: see layerRules.)
+            const rhSet = shaped && L.paint['fill-extrusion-roof-height'] != null, rhLive = rhSet && !p.roofHeight.dd && (!!p.roofHeight.zoom || p.roofHeight.eval(zs) > 0);
+            const heights: number[] = [], bases: number[] = [], lift = extrude && !shaped && !p.height.dd && !p.base.dd;
             const want = kind === 'fill' ? 3 : kind === 'circle' ? 1 : 0;
             nc = ne = nf = 0;
             const line = L.type === 'line';
@@ -553,7 +582,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 pushColor(out, extrude ? [c[0] * c[3], c[1] * c[3], c[2] * c[3], 1] : c, op);
             };
             // fill-extrusion-roof-color for each feature, when the style sets it to an expression of the feature (else the page draws it).
-            const ddRoof = extrude && !!L.roofed && p.roof.dd, roofs: number[] = [];
+            const ddRoof = extrude && !!L.roofed && p.roof.dd, roofColors: number[] = [];
             let grows = false;
             const most = [0, 0, 0];
             const progress: number[] | null = ramp ? [] : null, caps: number[] | null = line && p.cap.dd ? [] : null;
@@ -571,6 +600,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 seedOf(f);
                 const g = geometry(f);
                 const c = g.coords;
+                // (fill-extrusion-rounded-corner-distance rounds only a flat roof, as in the draft of MapLibre GL JS.)
+                const shape = shaped ? Math.max(0, roofs.code!.ROOF_SHAPES.indexOf(p.roofShape.eval(zs, f))) : 0;
                 let start = g.p0;
                 for (let r = g.r0; r < g.r1; r++) {
                     const end = g.ringEnds[r];
@@ -581,9 +612,9 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                         start = end;
                         continue;
                     }
-                    if (round > 0 && corners.code) {
+                    if (round > 0 && corners.code && !shape) {
                         const ring: number[] = [];
-                        corners.code.roundRing(c, start, end, round, ring, extrude ? 2 : 1);
+                        corners.code.roundRing(c, start, end, round, ring);
                         for (let i = 0; i < ring.length; i += 2) xy(ring[i], ring[i + 1]);
                     } else for (let i = start * 2; i < end * 2; i += 2) xy(c[i], c[i + 1]);
                     // Polygon rings drawn as lines need an explicit closing point.
@@ -594,7 +625,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 featEnd(line && f.type === 3 ? 1 : 0);
                 caps?.push(Math.max(0, LINE_CAPS.indexOf(p.cap.eval(zs, f))));
                 if (ddColor) { featureColor(color, zs); if (color1) featureColor(color1, z1); }
-                if (ddRoof) { const c = p.roof.eval(zs, f); pushColor(roofs, [c[0] * c[3], c[1] * c[3], c[2] * c[3], 1], 1); }
+                if (ddRoof) { const c = p.roof.eval(zs, f); pushColor(roofColors, [c[0] * c[3], c[1] * c[3], c[2] * c[3], 1], 1); }
                 if (ddOpacity) opacity.push(Math.round((p.opacity.dd ? p.opacity.eval(zs, f) : 1) * 255));
                 if (ddEdge) for (const [out, at] of edge1 ? [[edge, zs], [edge1, z1]] as const : [[edge, zs]] as const) pushColor(out, p.outline.eval(at, f), p.opacity.dd ? p.opacity.eval(at, f) : 1);
                 if (scalarProp?.dd) {
@@ -619,6 +650,9 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 if (progress) progress.push(f.properties.mapbox_clip_start ?? 0, f.properties.mapbox_clip_end ?? 1);
                 // (As in MapLibre GL JS, a negative height or base is 0.)
                 if (extrude) heights.push(lift ? 1 : Math.max(0, p.height.eval(zs, f))), bases.push(lift ? 0 : Math.max(0, p.base.eval(zs, f)));
+                // fill-extrusion-roof-height: NaN when the style does not set it (the height then follows the pitch of the shape), -1
+                // when the shader takes it from the layer (see `RoofMesh`), else the value for this feature in meters.
+                if (shaped) { shapes.push(shape); dirs.push(p.roofDirection.eval(zs, f)); rhs.push(!rhSet ? NaN : rhLive ? -1 : Math.max(0, p.roofHeight.eval(zs, f))); outlines.push((f.whole ?? f).outline); }
             }
             if (!nf) continue;
             // (A fill keeps halves only where a polygon has them, which is a GeoJSON source: the points of a vector tile are whole.)
@@ -641,7 +675,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (ddSb) batch.sb = Float32Array.from(sb);
             if (stroke1?.some((c, i) => c !== stroke[i])) batch.stroke1 = Uint8Array.from(stroke1);
             interleaveFeat(batch, feats);
-            if (extrude) { batch.height = Float32Array.from(heights); batch.base = Float32Array.from(bases); batch.lift = lift || undefined; if (ddRoof) batch.roof = Uint8Array.from(roofs); if (round > 0) batch.smooth = true; if (pat || p.pattern.zoom || p.pattern.eval(zs)) batch.ed = true; }
+            if (extrude) { batch.height = Float32Array.from(heights); batch.base = Float32Array.from(bases); batch.lift = lift || undefined; if (ddRoof) batch.roof = Uint8Array.from(roofColors); if (shaped) { batch.shape = Uint8Array.from(shapes); batch.dir = Float32Array.from(dirs); batch.rh = Float32Array.from(rhs); batch.upm = roofs.code!.units(1, geo.tile!); batch.hulls = outlines; } if (round > 0) batch.smooth = true; if (pat || p.pattern.zoom || p.pattern.eval(zs)) batch.ed = true; }
             if (line) { batch.cap = p.cap.eval(zs); batch.join = p.join.eval(zs); batch.miterLimit = p.miterLimit.eval(zs); batch.roundLimit = p.roundLimit.eval(zs); batch.sharp = ov > 16 ? 0 : 15 * EXTENT / 512 / ov; if (slices > 1) batch.slices = slices; }
             if (ddEdge) batch.edge = Uint8Array.from(edge);
             if (edge1?.some((c, i) => c !== edge[i])) batch.edge1 = Uint8Array.from(edge1);
@@ -774,7 +808,7 @@ export function ringSeed(c: ArrayLike<number>, start: number, end: number, at: n
     return h >>> 0;
 }
 
-function ringArea(c: Int16Array, start: number, end: number) {
+function ringArea(c: ArrayLike<number>, start: number, end: number) {
     let a = 0;
     for (let i = start, j = end - 1; i < end; j = i++) a += (c[j * 2] - c[i * 2]) * (c[i * 2 + 1] + c[j * 2 + 1]);
     return a;
@@ -934,6 +968,14 @@ function fractional(c: Float64Array, n: number): boolean {
  */
 interface Geometry { coords: number[]; ringEnds: number[]; p0: number; r0: number; r1: number }
 
+/** The feature of a label with the method that gives its geometry, at the extent that `within` and `distance` ask for, to those two. */
+export const withRings = (f: CameraFeature): Feature => { const {coords, ends} = f.rings!; return {...f, geometry(extent: number, c: number[], e: number[]) { const o = c.length / 2, k = extent / EXTENT; for (const v of coords) c.push(v * k); for (const n of ends) e.push(n + o); return 0; }} as Feature; };
+
+/** A feature for the filter of a symbol layer that reads the camera, which the placement evaluates with, for `within` and `distance`, a copy of the geometry `g` (#3803). */
+function cameraFeature(f: Feature, g?: Geometry): CameraFeature {
+    return {type: f.type, id: f.id, properties: f.properties, rings: g && {coords: g.coords.slice(2 * g.p0, 2 * (g.r1 > g.r0 ? g.ringEnds[g.r1 - 1] : g.p0)), ends: g.ringEnds.slice(g.r0, g.r1).map(n => n - g.p0)}};
+}
+
 /** The first `n` numbers of `c`, rounded, as an Int16Array (in a loop: `from` with a mapping function is about 30 times slower in V8). */
 function rounded(c: Float64Array, n: number): Int16Array {
     const out = new Int16Array(n);
@@ -1024,6 +1066,9 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
     const {featEnds} = geom, points = geom.coords.length / 2;
     let v = new Float32Array(points * 20), idx = new Uint32Array(points * 9), feats = new Uint32Array(points * 5), ed = new Float32Array(b.ed ? points * 5 : 0), c = new Int16Array(points * 10);
     let count = 0, used = 0;
+    // fill-extrusion-roof-shape: four numbers a vertex (see `GLBatch` of the extrusions), -1 first where a vertex is not on a roof shape.
+    const shapes = !!b.shape && !globe;
+    let rs = new Float32Array(shapes ? points * 20 : 0).fill(-1);
     const grow = <T extends Float32Array | Uint32Array | Int16Array>(a: T, n: number): T => { const out = new (a.constructor as new (n: number) => T)(n); out.set(a); return out; };
     /** Makes room for `nv` more vertices and `ni` more indices. */
     const room = (nv: number, ni: number) => {
@@ -1031,6 +1076,7 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
             const n = Math.max(feats.length * 2, count + nv);
             v = grow(v, n * 4); feats = grow(feats, n); c = grow(c, n * 2);
             if (b.ed) ed = grow(ed, n);
+            if (shapes) { const at = rs.length; rs = grow(rs, n * 4); rs.fill(-1, at); }
         }
         if (used + ni > idx.length) idx = grow(idx, Math.max(idx.length * 2, used + ni));
     };
@@ -1056,10 +1102,25 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
             if (i === bounds[r + 1] - 1 && coords[i * 2] === coords[bounds[r] * 2] && coords[i * 2 + 1] === coords[bounds[r] * 2 + 1]) continue;
             cx += coords[i * 2]; cy += coords[i * 2 + 1]; cn++;
         }
-        const roof = count, cut = globe && globe.cutFill([[{coords, holes}]], {grid: globe.grid}), pos = cut ? cut.pos : coords, tris = cut ? cut.idx : earcut(coords as any, holes);
-        room(pos.length / 2, tris.length);
-        for (let i = 0; i < pos.length; i += 2, count++) { const o = count * 4; v[o] = pos[i]; v[o + 1] = pos[i + 1]; v[o + 2] = top; v[o + 3] = ROOF; feats[count] = f; }
-        for (let i = 0; i < tris.length; i++) idx[used++] = roof + tris[i];
+        // fill-extrusion-roof-shape: the faces of the roof replace the flat roof (not on the cut for the globe).
+        const rh = shapes && b.shape![f] ? b.rh![f] : NaN, shaped = shapes && b.shape![f] ? roofs.code!.roof(coords, bounds, b.shape![f], rh === -1 ? 1 : rh, b.dir![f] < 0 ? NaN : b.dir![f], b.upm!, earcut as any, b.hulls![f]?.()) : null;
+        // (The second number of a vertex: the roof height in meters, clamped to the height of the building, or -1 minus that
+        // height when the shader takes the roof height from the layer.)
+        const span = top - bottom, R = !shaped ? 0 : rh === -1 ? -1 - span : Math.min(shaped.height, span);
+        if (shaped) {
+            const sv = shaped.v, si = shaped.idx, base = count;
+            room(sv.length / 5, si.length);
+            for (let i = 0; i < sv.length; i += 5, count++) {
+                const o = count * 4; v[o] = sv[i]; v[o + 1] = sv[i + 1]; v[o + 2] = top; v[o + 3] = ROOF; feats[count] = f;
+                rs[o] = sv[i + 2]; rs[o + 1] = R; rs[o + 2] = sv[i + 3]; rs[o + 3] = sv[i + 4];
+            }
+            for (let i = 0; i < si.length; i++) idx[used++] = base + si[i];
+        } else {
+            const roof = count, cut = globe && globe.cutFill([[{coords, holes}]], {grid: globe.grid}), pos = cut ? cut.pos : coords, tris = cut ? cut.idx : earcut(coords as any, holes);
+            room(pos.length / 2, tris.length);
+            for (let i = 0; i < pos.length; i += 2, count++) { const o = count * 4; v[o] = pos[i]; v[o + 1] = pos[i + 1]; v[o + 2] = top; v[o + 3] = ROOF; feats[count] = f; }
+            for (let i = 0; i < tris.length; i++) idx[used++] = roof + tris[i];
+        }
         if (top <= bottom) return centroid(first, cx, cy, cn);
         if (globe) {
             // (cutLine repeats the first point of a ring at its end: it is dropped.)
@@ -1091,14 +1152,20 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
                 const facing = Math.atan2(-(bx - ax) * out, (by - ay) * out) + Math.PI, fa = b.smooth ? corners.code!.facing(coords, s, e, out, i - s, -1) : facing, fb = b.smooth ? corners.code!.facing(coords, s, e, out, i - s, 1) : facing;
                 const low = fa + otherTop, high = fa + WALL_TOP + otherBottom, low1 = fb + otherTop, high1 = fb + WALL_TOP + otherBottom;
                 const d = dist[(i - s + n - 1) % n] ?? 0;
+                // Under a roof shape, the top of the wall follows the roof, in a piece between each two stops of `wall`.
+                const stops = shaped ? shaped.wall(ax, ay, bx, by) : null;
+                for (let k = 0; k + 2 < (stops ? stops.length : 3); k += 2) {
+                if (k) room(4, 6);
+                const t0 = stops ? stops[k] : 0, t1 = stops ? stops[k + 2] : 1, px = ax + (bx - ax) * t0, py = ay + (by - ay) * t0, qx = ax + (bx - ax) * t1, qy = ay + (by - ay) * t1;
                 // The four corners of the wall: the two at the bottom, then the two at the top.
                 const q = count, o = q * 4;
-                v[o] = ax; v[o + 1] = ay; v[o + 2] = bottom; v[o + 3] = low;
-                v[o + 4] = bx; v[o + 5] = by; v[o + 6] = bottom; v[o + 7] = low1;
-                v[o + 8] = bx; v[o + 9] = by; v[o + 10] = top; v[o + 11] = high1;
-                v[o + 12] = ax; v[o + 13] = ay; v[o + 14] = top; v[o + 15] = high;
+                v[o] = px; v[o + 1] = py; v[o + 2] = bottom; v[o + 3] = low;
+                v[o + 4] = qx; v[o + 5] = qy; v[o + 6] = bottom; v[o + 7] = low1;
+                v[o + 8] = qx; v[o + 9] = qy; v[o + 10] = top; v[o + 11] = high1;
+                v[o + 12] = px; v[o + 13] = py; v[o + 14] = top; v[o + 15] = high;
                 feats[q] = feats[q + 1] = feats[q + 2] = feats[q + 3] = f;
-                if (b.ed) { ed[q] = ed[q + 3] = d + len; ed[q + 1] = ed[q + 2] = d; }
+                if (b.ed) { ed[q] = ed[q + 3] = d + len * (1 - t0); ed[q + 1] = ed[q + 2] = d + len * (1 - t1); }
+                if (stops) { rs[o + 8] = stops[k + 3]; rs[o + 12] = stops[k + 1]; rs[o + 9] = rs[o + 13] = R; }
                 count += 4;
                 // (The renderer draws one side of each face, so the outside of a wall winds as the roof does: a ring wound
                 // the other way turns the two triangles round; see `drawLayers` in gl.ts.)
@@ -1106,6 +1173,7 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
                 if (out > 0) { idx[used + 1] = q + 1; idx[used + 2] = idx[used + 4] = q + 2; idx[used + 5] = q + 3; }
                 else { idx[used + 1] = idx[used + 5] = q + 2; idx[used + 2] = q + 1; idx[used + 4] = q + 3; }
                 used += 6;
+                }
             }
         }
         centroid(first, cx, cy, cn);
@@ -1117,7 +1185,7 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
         eachPolygon(geom, f, polygon);
     }
     if (!used) return null;
-    return {type: 'extrusion', v: v.slice(0, count * 4), idx: idx.slice(0, used), color: perVertex(b.color, feats.subarray(0, count), featEnds.length), color1: perVertex(b.color1, feats.subarray(0, count), featEnds.length), ed: b.ed ? ed.slice(0, count) : undefined, roof: perVertex(b.roof, feats.subarray(0, count), featEnds.length), c: c.slice(0, count * 2), lift: b.lift};
+    return {type: 'extrusion', v: v.slice(0, count * 4), idx: idx.slice(0, used), color: perVertex(b.color, feats.subarray(0, count), featEnds.length), color1: perVertex(b.color1, feats.subarray(0, count), featEnds.length), ed: b.ed ? ed.slice(0, count) : undefined, roof: perVertex(b.roof, feats.subarray(0, count), featEnds.length), rs: shapes ? rs.slice(0, count * 4) : undefined, c: c.slice(0, count * 2), lift: b.lift};
 }
 
 const ARC_STEP = Math.PI / 5;
@@ -1525,7 +1593,7 @@ export function cellsOf(g: GLBatch, list: Groups, ordered?: boolean) {
 /** `globe`: the tile is built for a map that can show the globe (see `tessellate`), with the code of the cut. */
 export function toGL(ir: TileIR, globe?: GlobeCut): {tile: TileGL; transfer: ArrayBuffer[]} {
     const groups: Groups = {a: new Float64Array(0), n: 0};
-    const tile: TileGL = {layers: Object.create(null), labels: ir.labels, icons: ir.icons, z: ir.z, expires: ir.expires, etag: ir.etag, empty: ir.empty, same: ir.same}, transfer = new Set<ArrayBuffer>(), next: Record<string, number> = Object.create(null);
+    const tile: TileGL = {layers: Object.create(null), labels: ir.labels, icons: ir.icons, z: ir.z, expires: ir.expires, etag: ir.etag, unchanged: ir.unchanged, empty: ir.empty, same: ir.same}, transfer = new Set<ArrayBuffer>(), next: Record<string, number> = Object.create(null);
     for (const b of Object.values(ir.icons ?? {})) for (const a of Object.values(b)) if (ArrayBuffer.isView(a)) transfer.add(a.buffer as ArrayBuffer);
     for (const id in ir.layers) {
         const b = ir.layers[id];

@@ -393,7 +393,7 @@ vec4 toClipTurn(vec2 t, vec2 o, float h) {
 // Buildings get a depth, so that their walls and roofs hide each other (MapLibre's projectTileFor3D). u_globe gives
 // every point the same depth; here the depth grows with the distance w (in pixels) as in a projection with no far
 // plane, whose near plane is at 0.0005 of the distance to the center of the sphere (below zoom 12 that is nearer than
-// the ground under the camera). The far side of the globe is hidden by horizonSide: it is below zero for a point of the ground behind the horizon.
+// the ground under the camera). The far side of the globe is hidden by horizonSide3: it is below zero for a point that the sphere hides.
 vec4 toClip3D(vec2 t, float h) {
   vec4 g = u_globe * vec4(toSphere(t) * (1.0 + h / 6371008.8), 1.0);
   g.z = g.w - 0.0005 * u_globe[3].w;
@@ -404,6 +404,13 @@ vec4 toClip3D(vec2 t, float h) {
   return r;
 }
 float horizonSide(vec2 t) { return dot(toSphere(t), u_horizon.xyz) + u_horizon.w; }
+// The same for the point h meters above t, which the sphere hides when it is behind the plane of the horizon and inside
+// the cone of the lines from the camera that touch the sphere: a roof can stand above the horizon while its ground is
+// behind it (MapLibre GL JS clips no buildings at the horizon). The camera is u_horizon.xyz / -u_horizon.w.
+float horizonSide3(vec2 t, float h) {
+  vec3 p = toSphere(t) * (1.0 + h / 6371008.8);
+  return max(dot(p, u_horizon.xyz) + u_horizon.w, sqrt(1.0 - u_horizon.w * u_horizon.w) + dot(normalize(p + u_horizon.xyz / u_horizon.w), u_horizon.xyz));
+}
 // A tile unit is shorter toward the poles on the sphere: lines are made wider by as much (MapLibre's projectLineThickness).
 float lineScale(vec2 t, vec2 dir) { float e = exp(GLOBE_PI - (u_tileMerc.y + u_tileMerc.w * t.y) * 2.0 * GLOBE_PI); return mix(1.0, (e * e + 1.0) / (2.0 * e) * u_cosLat, u_globeness); }
 bool shown(vec4 c) { return c.z <= c.w; }
@@ -530,14 +537,16 @@ export function seams({z, x, y}: TileID, keys: Set<string>): number[] {
 }
 
 /**
- * While a switch to the globe waits: asks for the tiles that the globe will draw, with the cut, and switches when
- * they are there (or after a second, so that a slow or failed tile does not keep the map flat). Returns whether the
- * map has switched. It runs as a method of the engine (src/engine/engine.ts), as the functions of the queries do
+ * While a switch to the globe waits: asks for the tiles that the globe will draw, with the cut, and starts the link of
+ * the globe variants of the programs. The map switches when the tiles are there (or after a second, so that a slow or
+ * failed tile does not keep the map flat) and the programs have linked (or after 4 seconds). Returns whether the map
+ * has switched. It runs as a method of the engine (src/engine/engine.ts), as the functions of the queries do
  * (src/engine/engine-query.ts): the engine calls it once this part has loaded (#2596).
  */
 export function holdGlobe(this: any, wanted: Set<string>, frameNo: number) {
     const wait = this.globeWait!, tr = this.tr;
     if (!tr.globe) return false;
+    this.renderer.linkGlobe(tr.globe);
     const g = Object.assign(new Transform(), tr, {globeStops: wait.stops});
     let ready = true;
     for (const source in this.style.sources) {
@@ -553,7 +562,12 @@ export function holdGlobe(this: any, wanted: Set<string>, frameNo: number) {
             if (t.state === 'loading' || t.rebuilding || t.stale && t.state === 'ok') ready = false;
         }
     }
-    if (!ready && performance.now() - wait.since < 1000) return false;
+    // The first frame of the globe would wait for the links on this thread, so the map waits for them longer than for
+    // the tiles: in Safari on an iPhone 12 mini they took 400 to 900 ms, and the frame that started them waited about
+    // 300 ms (#3861). (A program that links has no event: a frame comes again to ask.)
+    const t = performance.now() - wait.since;
+    if (!this.renderer.globeLinked() && t < 4000) return this.repaint(), false;
+    if (!ready && t < 1000) return false;
     tr.globeStops = wait.stops;
     this.globeWait = null;
     this.invalidate();

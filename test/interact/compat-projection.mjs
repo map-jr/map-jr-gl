@@ -144,20 +144,25 @@ export default async function compatProjection({page, mode, workerCan}) {
                 await mod.importScriptInWorkers(URL.createObjectURL(new Blob([`self.setProjectionHandler(() => ${polar});`], {type: 'text/javascript'})));
                 try { mod.addProjection({name: 'test:polar', definition: 'polar', projection: (0, eval)(polar), tileMatrixSet: {origin: [-4194304, 4194304], extentAtZoom0: 8388608}}); } catch { /* registered by an earlier run on this page */ }
                 const data = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {name: 'Longyearbyen'}, geometry: {type: 'Point', coordinates: [15.63, 78.22]}}]};
+                // (The page encodes the GeoJSON data once, for the tile workers, and not also for an engine worker that this map does not use; #3903.)
+                const encode = TextEncoder.prototype.encode;
+                let encoded = 0;
+                TextEncoder.prototype.encode = function (s) { if (String(s).includes('Longyearbyen')) encoded++; return encode.call(this, s); };
                 const map = new mod.Map({container: el, center: [-40, 78], zoom: 1.2, attributionControl: false,
                     style: {version: 8, projection: {type: 'test:polar'}, sources: {g: {type: 'geojson', data}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'c', type: 'circle', source: 'g'}]}});
                 const marker = new mod.Marker().setLngLat([15.63, 78.22]).addTo(map);
                 await new Promise(res => map.once('load', res));
+                TextEncoder.prototype.encode = encode;
                 const p = map.project([15.63, 78.22]), [, mx, my] = /translate\(([-\d.]+)px, ?([-\d.]+)px\)/.exec(marker.getElement().style.transform).map(Number);
                 let found = [];
                 for (let i = 0; i < 50 && !found.length; i++) { found = await map.queryRenderedFeatures([[p.x - 5, p.y - 5], [p.x + 5, p.y + 5]], {layers: ['c']}); if (!found.length) await new Promise(res => setTimeout(res, 100)); }
-                const out = {renderer: map.renderer, marker: [r(mx - p.x), r(my - p.y)], found: found.map(f => f.geometry.coordinates.map(r)), back: [map.unproject(p).lng, map.unproject(p).lat].map(r)};
+                const out = {renderer: map.renderer, marker: [r(mx - p.x), r(my - p.y)], found: found.map(f => f.geometry.coordinates.map(r)), back: [map.unproject(p).lng, map.unproject(p).lat].map(r), encoded};
                 map.remove();
                 return out;
             } finally { el.remove(); }
         }).catch(e => ({error: String(e)}));
-        check('[main] maplibre-compat: a projection of addProjection draws on the main thread, moves a marker, and the tile workers cut a GeoJSON source with the handler of importScriptInWorkers (#1729)',
-            crs.renderer === 'main' && Math.abs(crs.marker?.[0]) < 1 && Math.abs(crs.marker?.[1]) < 15 && crs.found?.length === 1 && Math.abs(crs.found[0][0] - 15.63) < 0.05 && Math.abs(crs.found[0][1] - 78.22) < 0.05 && JSON.stringify(crs.back) === '[15.63,78.22]', JSON.stringify(crs));
+        check('[main] maplibre-compat: a projection of addProjection draws on the main thread, moves a marker, and the tile workers cut a GeoJSON source with the handler of importScriptInWorkers (#1729), and encodes the GeoJSON data once (#3903)',
+            crs.renderer === 'main' && Math.abs(crs.marker?.[0]) < 1 && Math.abs(crs.marker?.[1]) < 15 && crs.found?.length === 1 && Math.abs(crs.found[0][0] - 15.63) < 0.05 && Math.abs(crs.found[0][1] - 78.22) < 0.05 && JSON.stringify(crs.back) === '[15.63,78.22]' && crs.encoded === 1, JSON.stringify(crs));
         // setProjection right after addProjection, before the code of projections has loaded (a page of its own, where
         // it has not loaded yet), takes the projection: `projectiontransition` gives its name, `move` fires when the
         // code has loaded, and the center then stays inside the world square of the projection.
@@ -438,6 +443,63 @@ export default async function compatProjection({page, mode, workerCan}) {
         const oncePerMove = r => r.callsAtEnd > 0 && Math.abs(r.callsAtEnd - r.movesAtEnd) <= 1;
         check('[main] maplibre-compat: a drag ends at the camera that the function of setTransformCameraUpdate returns, no move event has a latitude past its limit, and the function runs once for each `move` of the drag, as in MapLibre GL JS (#3154)',
             limit.maxLat <= 1e-9 && limit.dragend <= 1e-9 && limit.lat <= 1e-9 && close(limit) && close(turn) && oncePerMove(turn) && oncePerMove(ml), JSON.stringify({limit, turn, ml}));
+    }
+    // A controlled react-map-gl map keeps its state in the function of setTransformCameraUpdate and sets it from the camera that
+    // the function was given last, a little after each `move`. With the main renderer the function set the camera back to the
+    // old state, the engine reported no move, and the state stopped after the first move of a drag (#3605).
+    if (mode === 'main') {
+        const followed = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:1000'}));
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            let state = {lng: 0, lat: 0}, proposed = null;
+            m.setTransformCameraUpdate(tr => { proposed = {lng: tr.center.lng, lat: tr.center.lat}; return {center: state}; });
+            m.on('move', () => { const p = proposed; setTimeout(() => { state = p; }, 0); });
+            window.__follow = {m, el, state: () => state};
+        });
+        await page.mouse.move(150, 100); await page.mouse.down();
+        await page.mouse.move(100, 100, {steps: 4}); await page.mouse.move(50, 100, {steps: 4});
+        await page.mouse.up();
+        await page.waitForTimeout(1500);
+        const out = await page.evaluate(() => {
+            const {m, el, state} = window.__follow, c = m.getCenter(), s = state();
+            const r = {map: c.lng, state: s.lng};
+            m.remove(); el.remove(); delete window.__follow;
+            return r;
+        });
+        check('[main] maplibre-compat: a controlled map whose state follows the camera of each move ends the drag at its state (#3605)',
+            out.state > 1 && Math.abs(out.map - out.state) < 1e-6, JSON.stringify(out));
+        // A wheel zoom and an ease end at the state too: their last frame drew the old state, and the state that the
+        // listener of their last `move` set arrived after that frame (#3892). (The last `move` and the `moveend` of an ease
+        // fire in one task, so this state changes in the listener; a state set a task later arrives after the `moveend`.)
+        // The ease starts at the camera of the jump that ended the wheel zoom: the reports of the engine at that camera,
+        // where the function held it, fired no `move`, and the ease did not move.
+        await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:1000'}));
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            let state = {center: {lng: 0, lat: 0}, zoom: 2}, proposed = null;
+            m.setTransformCameraUpdate(tr => { proposed = {center: {lng: tr.center.lng, lat: tr.center.lat}, zoom: tr.zoom}; return state; });
+            m.on('move', () => { state = proposed; });
+            window.__follow = {m, el, state: () => state};
+        });
+        const ended = () => page.evaluate(() => {
+            const {m, state} = window.__follow, c = m.getCenter(), s = state();
+            return {map: [c.lng, c.lat, m.getZoom()], state: [s.center.lng, s.center.lat, s.zoom]};
+        });
+        await page.mouse.move(200, 100);
+        for (let i = 0; i < 3; i++) { await page.mouse.wheel(0, -120); await page.waitForTimeout(30); }
+        await page.waitForTimeout(1500);
+        const wheel = await ended();
+        await page.evaluate(() => window.__follow.m.easeTo({center: [20, 10], zoom: 4, duration: 300}));
+        await page.waitForTimeout(1500);
+        const ease = await ended();
+        await page.evaluate(() => { const {m, el} = window.__follow; m.remove(); el.remove(); delete window.__follow; });
+        const atState = o => o.state[2] !== 2 && o.map.every((v, i) => Math.abs(v - o.state[i]) < 1e-6);
+        check('[main] maplibre-compat: a controlled map whose state follows the camera of each move ends a wheel zoom and an ease at its state (#3892)',
+            atState(wheel) && atState(ease) && Math.abs(ease.state[2] - 4) < 1e-6, JSON.stringify({wheel, ease}));
     }
     // With the worker renderer, a function that turns the map on each call turns it once at the end of a jump and once at
     // the end of a drag: the jump to its camera fired a `moveend` that called it again, without end, and the page hung

@@ -28,7 +28,9 @@ const INTERNAL = ['heightAt', 'cameraDistance', 'pixelsPerMetre', 'worldSize', '
     'createImageTile', 'createTile', 'destroyTile', 'setLocationAt', 'tileMatrix4', 'tileMatrix',
     'tileScale', 'cameraPosition', 'unprojectFlat', 'recenterOnGround', 'uploadSprite', 'setIcons', 'zoomFloor',
     'varint', 'svarint', 'skip', 'constrain', 'occluded', 'loadIR', 'onReset', 'resets', 'expansionZoom', 'setFetch', 'dirty', 'hits', 'command', 'leaves',
-    'globeness', 'flatZ', 'perspectiveAt', 'glyphsURL', 'iconsBehind', 'underside', 'drawnSent', 'fetchGlyphs', 'canvasRows', 'panned', 'refreshIcons', 'moveSprites'];
+    'globeness', 'flatZ', 'perspectiveAt', 'glyphsURL', 'iconsBehind', 'underside', 'drawnSent', 'fetchGlyphs', 'canvasRows', 'panned', 'refreshIcons', 'moveSprites',
+    'insertBox', 'hitsBox', 'insert', 'rolled', 'lowUnder', 'groundTop', 'fogRange', 'onGlyphs', 'onGlyphsError', 'onPartError', 'noColumns', 'warm', 'toLine', 'linkGlobe', 'globeLinked',
+    'backfillDem', 'replaceBatches', 'spriteTexture', 'iconOf', 'centered', 'isize', 'gpad', 'mids', 'free', 'repack'];
 
 /** Calls `fn` for each node of a syntax tree, with its parent. */
 function walk(node, fn, parent = null) {

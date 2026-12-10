@@ -1628,6 +1628,37 @@ for (const renderer of renderers) {
             tiles2007.size >= 4 && mistakes.tileErrors === tiles2007.size && mistakes.tileSource === 'v', JSON.stringify({...mistakes, tiles: tiles2007.size}));
         check(`[${renderer}] onError gets {sourceId} as its second argument for a source that fails, and {} for the style (#2008)`,
             mistakes.styleInfo === '[{}]' && mistakes.sourceInfo === '[{"sourceId":"broken"}]', JSON.stringify(mistakes));
+        // 3c-1. A PMTiles archive on a server that ignores Range after the header request: the server answers the first range
+        // (the header and the root directory) with 206, and each later range with 200 and the whole file, which is 70 MB. The
+        // part of the worker that reads PMTiles then gives the error E277 to onError, with the id of the source. Without the
+        // fix of #2859 the part called a function that did not exist, and the error was a TypeError (#2863).
+        const pm2863 = (() => { // PMTiles version 3: the header (127 bytes), a root directory of one entry (tile 0, run 1, length 100, offset 0), then 100 bytes of tile
+            const dir = [1, 0, 1, 100, 1], file = Buffer.alloc(16384), v = new DataView(file.buffer, file.byteOffset, file.length);
+            file.write('PMTiles'); file[7] = 3;
+            v.setUint32(8, 127, true); v.setUint32(16, dir.length, true); v.setUint32(56, 127 + dir.length, true); v.setUint32(64, 100, true);
+            file[97] = 1; file[98] = 1; file[99] = 1; file[100] = 0; file[101] = 0;
+            file.set(dir, 127);
+            return {first: file, whole: Buffer.alloc(70 << 20)};
+        })();
+        const ranges2863 = [];
+        await page.route(/\/t2863\//, r => {
+            const range = r.request().headers().range ?? '';
+            ranges2863.push(range);
+            if (range.startsWith('bytes=0-')) r.fulfill({status: 206, contentType: 'application/octet-stream', headers: {'content-range': `bytes 0-16383/${pm2863.whole.length}`}, body: pm2863.first});
+            else r.fulfill({status: 200, contentType: 'application/octet-stream', body: pm2863.whole});
+        });
+        const noRange = await page.evaluate(async renderer => {
+            const t = window.t, errs = [];
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {pm: {type: 'vector', url: 'pmtiles://' + location.origin + `/t2863/a.pmtiles?${renderer}`}}, layers: [{id: 'pm', type: 'fill', source: 'pm', 'source-layer': 'x'}]},
+                view: {center: [0, 0], zoom: 0}, renderer, attribution: false, onError: (e, info) => errs.push({message: e.message, sourceId: info.sourceId})});
+            for (let i = 0; i < 100 && !errs.some(e => /E277/.test(e.message)); i++) await new Promise(r => setTimeout(r, 100));
+            host.destroy(); el.remove();
+            return errs;
+        }, renderer).catch(e => [{message: String(e)}]);
+        check(`[${renderer}] a PMTiles archive on a server that ignores Range gives the error E277 to onError, not a TypeError (#2863)`,
+            noRange.some(e => /E277 .*t2863\/a\.pmtiles.*megabytes=70/.test(e.message) && e.sourceId === 'pm') && !noRange.some(e => /TypeError|is not a function/.test(e.message)) && !errors.length, JSON.stringify({noRange, ranges: ranges2863.slice(0, 4), errors}));
+        await page.unroute(/\/t2863\//);
 
         // 3d. Two maps with one `extend` object whose source has its data at a URL: both load it.
         const sharedExtend = await page.evaluate(async () => {
@@ -2122,6 +2153,23 @@ for (const renderer of renderers) {
         check(`[${renderer}] an unknown paint or layout property warns once for each layer and property with the nearest name in the development build (#1139)`,
             unknownProps.length === 2 && unknownProps[0].startsWith('[map-jr-gl] E1139 the circle layer "p-circle", paint property "circle-colour":') && unknownProps[0].endsWith('Write "circle-color".')
             && unknownProps[1].startsWith('[map-jr-gl] E1139 the line layer "p-line", layout property "line-capp":') && unknownProps[1].endsWith('Write "line-cap".'), JSON.stringify(unknownProps));
+
+        // 3d'. A value that the style specification does not allow warns once in the development build, with the id of the layer (#3830).
+        const badValues = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const said = [], warn = console.warn;
+            console.warn = (...a) => { said.push(String(a[0])); warn(...a); };
+            const spec = {style: t.style, initialView: {center: [-74.0065, 40.7085], zoom: 13}, renderer, attribution: false, data: {p: {type: 'Point', coordinates: [-74.0065, 40.7085]}},
+                layers: [{id: 'p-line', type: 'line', source: 'p', paint: {'line-width': -1}, layout: {'line-cap': 'foo'}}]};
+            const host = t.lib.createMap(el, spec);
+            await t.idle(host);
+            host.update({...spec, layers: spec.layers.map(l => ({...l}))});
+            await new Promise(r => setTimeout(r, 300));
+            console.warn = warn; host.destroy(); el.remove();
+            return said.filter(w => w.includes('E3830'));
+        }, renderer);
+        check(`[${renderer}] a line-width of -1 and an unknown line-cap in the description warn once each in the development build (#3830)`,
+            badValues.length === 2 && badValues[0].startsWith('[map-jr-gl] E3830 the layer "p-line", paint.line-width: ') && badValues[1].startsWith('[map-jr-gl] E3830 the layer "p-line", layout.line-cap: '), JSON.stringify(badValues));
 
         // 3d. A layer that an update() adds as an edit is checked at the update() call, before the map is next idle: its
         // unknown property (#1139) and its zoom curve (#1087) warn then, once each (#1684).
@@ -5863,6 +5911,135 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
     } catch (e) { check('fill-extrusion-roof-color: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// fill-extrusion-roof-shape, -direction and -height (the style specification 27.1, #3814): each shape draws sloped faces,
+// which the light shades differently, and a roof that lies inside the height (the height is the top of the roof); a direction
+// turns the slope, and a roof height is at most the height minus the base.
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 400}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            const building = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[0.001, 0.001], [0.004, 0.001], [0.004, 0.0025], [0.001, 0.0025], [0.001, 0.001]]]}};
+            let host;
+            const idle = () => new Promise((resolve, reject) => {
+                if (host.state.get().idle) return resolve();
+                const timer = setTimeout(() => { off(); reject(new Error('the map was not idle after 15000 ms')); }, 15000);
+                const off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
+            });
+            let spec;
+            window.shapeMap = async (layout, paint, pitch) => {
+                host?.destroy();
+                spec = {style: {version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: [building]}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'b', type: 'fill-extrusion', source: 'g', layout,
+                        paint: {'fill-extrusion-height': 20, 'fill-extrusion-color': '#0000ff', 'fill-extrusion-roof-color': '#993333', ...paint}}]},
+                initialView: {center: [0.0025, 0.00175], zoom: 16, pitch, bearing: pitch ? 20 : 0}, attribution: false};
+                host = lib.createMap(el, spec);
+                await idle(); await new Promise(r => setTimeout(r, 300));
+            };
+            // Sets paint values of the layer at run time, and tells which tile steps this caused ('req', 'rebuild', ...).
+            window.shapePaint = async paint => {
+                const steps = {};
+                host._map._tileReport(true);
+                host._map.on('tile', e => { if (e.kind !== 'frame') steps[e.kind] = (steps[e.kind] ?? 0) + 1; });
+                spec = {...spec, style: {...spec.style, layers: spec.style.layers.map(l => l.id === 'b' ? {...l, paint: {...l.paint, ...paint}} : l)}};
+                host.update(spec);
+                await new Promise(r => setTimeout(r, 1200)); await idle(); await new Promise(r => setTimeout(r, 300));
+                return steps;
+            };
+        });
+        // The shades of red of the roof with more than 100 pixels each, the mean red, and the pixels that are not white.
+        const shot = async () => {
+            const b64 = (await page.screenshot()).toString('base64');
+            return page.evaluate(async b64 => {
+                const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+                const c = Object.assign(document.createElement('canvas'), {width: 400, height: 400}).getContext('2d'); c.drawImage(img, 0, 0, 400, 400);
+                const d = c.getImageData(0, 0, 400, 400).data, shades = new Map();
+                let drawn = 0, red = 0, n = 0;
+                for (let i = 0; i < d.length; i += 4) {
+                    if (d[i] < 245 || d[i + 1] < 245 || d[i + 2] < 245) drawn++;
+                    if (d[i] > d[i + 1] + 40 && d[i] > d[i + 2] + 40) { const k = d[i] >> 3; shades.set(k, (shades.get(k) ?? 0) + 1); red += d[i]; n++; }
+                }
+                return {shades: [...shades.values()].filter(v => v > 100).length, red: Math.round(red / Math.max(1, n)), drawn};
+            }, b64);
+        };
+        const shapes = ['skillion', 'gabled', 'hipped', 'half_hipped', 'pyramidal', 'mansard', 'gambrel', 'saltbox', 'round', 'dome'];
+        const flat = {}, each = {};
+        for (const pitch of [0, 60]) {
+            await page.evaluate(p => window.shapeMap({}, {}, p), pitch);
+            flat[pitch] = await shot();
+            for (const s of shapes) { await page.evaluate(([s, p]) => window.shapeMap({'fill-extrusion-roof-shape': s}, {}, p), [s, pitch]); (each[s] ??= {})[pitch] = await shot(); }
+        }
+        for (const s of shapes) check(`fill-extrusion-roof-shape "${s}": the roof has sloped faces, which take another light than a flat roof, and lies inside the height (#3814)`,
+            flat[0].shades === 1 && (each[s][0].shades >= 2 || Math.abs(each[s][0].red - flat[0].red) > 4 || each[s][0].drawn !== flat[0].drawn) && each[s][60].drawn < flat[60].drawn, JSON.stringify({flat, shape: each[s]}));
+        await page.evaluate(() => window.shapeMap({'fill-extrusion-roof-shape': 'skillion', 'fill-extrusion-roof-direction': 0}, {}, 0));
+        const north = await shot();
+        await page.evaluate(() => window.shapeMap({'fill-extrusion-roof-shape': 'skillion', 'fill-extrusion-roof-direction': 180}, {}, 0));
+        const south = await shot();
+        check('fill-extrusion-roof-direction: a skillion that faces north and one that faces south take different light (#3814)', Math.abs(north.red - south.red) > 4, JSON.stringify({north, south}));
+        await page.evaluate(() => window.shapeMap({'fill-extrusion-roof-shape': 'gabled'}, {'fill-extrusion-roof-height': 0}, 60));
+        const none = await shot();
+        check('fill-extrusion-roof-height: 0 draws the flat roof (#3814)', none.drawn === flat[60].drawn && none.shades === 1, JSON.stringify({flat: flat[60], none}));
+        // The roof is inside fill-extrusion-height: a roof height above the height minus the base (20 m here) is cut to it, so
+        // 60 m and 20 m draw the same roof, and the default height of a gabled roof (30 degrees over 165 m) is cut to it as well.
+        const heights = {};
+        for (const h of [10, 20, 60]) { await page.evaluate(h => window.shapeMap({'fill-extrusion-roof-shape': 'gabled'}, {'fill-extrusion-roof-height': h}, 60), h); heights[h] = await shot(); }
+        check('fill-extrusion-roof-height: a roof height above the height minus the base is cut to it (#3814)',
+            JSON.stringify(heights[60]) === JSON.stringify(heights[20]) && JSON.stringify(heights[60]) === JSON.stringify(each.gabled[60]) && JSON.stringify(heights[10]) !== JSON.stringify(heights[20]), JSON.stringify({heights, auto: each.gabled[60]}));
+        // A roof height that is the same for the whole layer is a uniform of the shader: a change to another value above 0 applies at
+        // draw time, and a change to 0 builds the tiles again (the positive control, because the report could be empty).
+        await page.evaluate(() => window.shapeMap({'fill-extrusion-roof-shape': 'gabled'}, {'fill-extrusion-roof-height': 5}, 60));
+        const low = await shot();
+        const changed = await page.evaluate(() => window.shapePaint({'fill-extrusion-roof-height': 12}));
+        const raised = await shot();
+        const zeroed = await page.evaluate(() => window.shapePaint({'fill-extrusion-roof-height': 0}));
+        check('fill-extrusion-roof-height: a change of a constant value at run time shows at once and builds no tile again (#3814)',
+            JSON.stringify(raised) !== JSON.stringify(low) && !changed.rebuild && !changed.req && (zeroed.rebuild ?? 0) > 0, JSON.stringify({low, raised, changed, zeroed}));
+    } catch (e) { check('fill-extrusion-roof-shape: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+// fill-extrusion-roof-shape on a building that a tile edge cuts (#3814): the roof is sloped on both sides of the edge (not the
+// flat cap of a piece) and the ridge goes on across it. The building is long from west to east and lies on the edge at
+// longitude 0, so a sloped roof shows two shades on each side, and the colors next to the edge are the same on both sides.
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 400}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            const building = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-0.0012, -0.0004], [0.0012, -0.0004], [0.0012, 0.0004], [-0.0012, 0.0004], [-0.0012, -0.0004]]]}};
+            const host = lib.createMap(el, {style: {version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: [building]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'b', type: 'fill-extrusion', source: 'g', layout: {'fill-extrusion-roof-shape': 'gabled'},
+                    paint: {'fill-extrusion-height': 30, 'fill-extrusion-color': '#0000ff', 'fill-extrusion-roof-color': '#993333'}}]},
+                initialView: {center: [0, 0], zoom: 17, pitch: 0, bearing: 0}, attribution: false});
+            await new Promise((resolve, reject) => {
+                if (host.state.get().idle) return resolve();
+                const timer = setTimeout(() => reject(new Error('the map was not idle after 15000 ms')), 15000);
+                const off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
+            });
+            await new Promise(r => setTimeout(r, 300));
+        });
+        const b64 = (await page.screenshot()).toString('base64');
+        const m = await page.evaluate(async b64 => {
+            const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+            const c = Object.assign(document.createElement('canvas'), {width: 400, height: 400}).getContext('2d'); c.drawImage(img, 0, 0, 400, 400);
+            const d = c.getImageData(0, 0, 400, 400).data, px = (x, y) => [d[(y * 400 + x) * 4], d[(y * 400 + x) * 4 + 1], d[(y * 400 + x) * 4 + 2]];
+            const isRed = p => p[0] > p[1] + 40 && p[0] > p[2] + 40;
+            const shades = [new Set(), new Set()]; let same = 0, rows = 0;
+            for (let y = 0; y < 400; y++) {
+                const a = px(197, y), b = px(202, y);
+                if (isRed(a) && isRed(b)) { rows++; if (Math.abs(a[0] - b[0]) <= 2) same++; }
+                for (let x = 0; x < 400; x++) { const p = px(x, y); if (isRed(p)) shades[x < 200 ? 0 : 1].add(p[0] >> 3); }
+            }
+            return {left: shades[0].size, right: shades[1].size, rows, same};
+        }, b64);
+        check('fill-extrusion-roof-shape: a building that a tile edge cuts has a sloped roof on both sides and a ridge that goes on across the edge (#3814)',
+            m.left >= 2 && m.right >= 2 && m.rows > 20 && m.same === m.rows, JSON.stringify(m));
+    } catch (e) { check('fill-extrusion-roof-shape across a tile edge: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // The action and the store for Svelte, called as Svelte calls them (they do not need the Svelte package).
 {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
@@ -6593,12 +6770,11 @@ for (const form of ['svelte', 'element']) {
 }
 // The Vue and React forms of each example run on the harness page (#720) and draw what the plain form draws: the
 // image of the map, at idle, differs from the image of the `.js` form by at most 1% of its pixels. (A Nuxt form needs a
-// Nuxt app, so it is checked by test/examples.mjs only.) Three examples are not compared with it. `equal-earth` has a
-// <select> that the harness page does not take. `markers` places its markers at random. `pmtiles` has a legend
-// in its plain, Svelte and <map-jr> forms that the Vue and React forms do not have, so its limit is 4%.
+// Nuxt app, so it is checked by test/examples.mjs only.) `markers` is not compared with it, because it places its
+// markers at random.
 {
-    const looks = {markers: Infinity, pmtiles: 4}, left = new Set(['equal-earth']);
-    const ids = readdirSync(new URL('../examples/', import.meta.url)).filter(f => /^[\w-]+\.vue$/.test(f) && !f.endsWith('.nuxt.vue')).map(f => f.slice(0, -4)).filter(id => !left.has(id)).sort();
+    const looks = {markers: Infinity};
+    const ids = readdirSync(new URL('../examples/', import.meta.url)).filter(f => /^[\w-]+\.vue$/.test(f) && !f.endsWith('.nuxt.vue')).map(f => f.slice(0, -4)).sort();
     const missing = ids.filter(id => !existsSync(new URL(`../examples/${id}.jsx`, import.meta.url)) || !existsSync(new URL(`../examples/${id}.js`, import.meta.url)));
     const shot = async (id, form) => {
         const page = await browser.newPage({viewport: {width: 800, height: 600}}), errors = [];
@@ -6703,6 +6879,73 @@ for (const method of ['easeTo', 'flyTo']) {
         await page.mouse.up();
         check('prefetch: a drag requests no tiles beyond the leading edge', ahead.length === 0, JSON.stringify({ahead: ahead.length, z}));
     } catch (e) { check(`prefetch: the drag test was completed`, false, String(e.message).split('\n')[0]); }
+    await page?.close();
+}
+// The coarse tiles of the path of a flight (#3936). `moveTo` with `fly` from zoom 13 to 0.3 degrees east in 20 s, whose
+// top is set by `minZoom`. The view stays above zoom 12 in the first 500 ms, so its own tiles and their overview are of
+// zoom 9 and more there. (1) With `minZoom` 7 the flight zooms out by 6 levels: tiles of zoom 7 and less are requested
+// at its start, at most 20. (2) With `minZoom` 9.5 it zooms out by 3.5 levels: nothing of zoom 8 and less is requested.
+// (3) `fly.preload` holds the camera until the coarse tiles (held back here) have arrived, (4) at most that long, and
+// (5) a newer `moveTo` ends the wait. (6) `preload: true` waits up to 2000 ms.
+const flightPage = async (late = 0) => {
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    const asked = [], released = [];
+    await page.goto(`${origin}/bench`);
+    await page.route(/\/tiles\/\d+\/\d+\/\d+\.pbf/, async route => {
+        const t = new URL(route.request().url()).pathname.split('/').slice(-3).map(v => parseInt(v));
+        asked.push([...t, Date.now()]);
+        if (late && t[0] <= 7) { const at = Date.now(); await new Promise(r => setTimeout(r, late)); released.push([at, Date.now()]); }
+        route.continue().catch(() => {});
+    });
+    await page.evaluate(async from => {
+        const lib = await import('/dist/map-jr-gl.js'), style = await (await fetch('/style.json')).json();
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+        window.host = lib.createMap(el, {style, initialView: {center: from, zoom: 13}, renderer: 'main', attribution: false});
+        await new Promise(r => { if (window.host.state.get().idle) r(); else window.host.state.subscribe(s => s.idle, idle => idle && r()); });
+        await new Promise(r => setTimeout(r, 500));
+        // (The time at which the center first leaves the start, as Date.now() of the test.)
+        window.moved = 0;
+        window.host.state.subscribe(s => s.view.center, c => { if (!window.moved && Math.abs(c[0] - from[0]) > 1e-6) window.moved = Date.now(); });
+    }, from);
+    return {page, asked, released};
+};
+for (const [minZoom, path] of [[7, true], [9.5, false]]) {
+    let page;
+    try {
+        const p = await flightPage(); page = p.page;
+        const before = p.asked.length;
+        await page.evaluate(([east, lat, minZoom]) => window.host.moveTo({center: [east, lat], zoom: 13, duration: 20000, fly: {minZoom}}), [east, from[1], minZoom]);
+        await page.waitForTimeout(500);
+        const zoom = await page.evaluate(() => window.host.state.get().view.zoom);
+        const coarse = p.asked.slice(before).filter(([z]) => z <= (path ? 7 : 8));
+        await page.evaluate(() => window.host.moveTo({zoom: 13}));
+        check(path ? 'flight path: a flight that zooms out by 6 levels requests at most 20 coarse tiles of its path at its start (#3936)' : 'flight path: a flight that zooms out by 3.5 levels requests no coarse tiles of its path (#3936)',
+            zoom > 12 && (path ? coarse.length > 0 && coarse.length <= 20 : coarse.length === 0), JSON.stringify({zoom, coarse: coarse.length}));
+    } catch (e) { check(`flight path (minZoom ${minZoom}): the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page?.close();
+}
+for (const how of ['waits', 'bounded', 'replaced', 'true']) {
+    let page;
+    try {
+        const p = await flightPage(how === 'waits' ? 1000 : 4000); page = p.page;
+        const before = p.asked.length, t0 = Date.now();
+        await page.evaluate(([east, lat, preload]) => window.host.moveTo({center: [east, lat], zoom: 13, duration: 3000, fly: {minZoom: 7, preload}}), [east, from[1], how === 'bounded' ? 400 : how === 'true' ? true : 10000]);
+        if (how === 'replaced') {
+            await page.waitForTimeout(300);
+            await page.evaluate(lng => window.host.moveTo({center: [lng, 40.7], zoom: 12}), from[0]);
+        }
+        const coarse = () => p.asked.slice(before).filter(([z]) => z <= 7).length;
+        // (Until the camera moves, or until the coarse tiles have been let through and a flight after them could have ended.)
+        for (let i = 0; i < 400 && !(await page.evaluate(() => window.moved)) && !(coarse() && p.released.length >= coarse() && Date.now() - Math.max(...p.released.map(r => r[1])) > 4000); i++) await page.waitForTimeout(50);
+        const moved = await page.evaluate(() => window.moved), view = await page.evaluate(() => window.host.state.get().view);
+        // (`last`: the last of the tiles requested before the camera moved, which are those of the path.)
+        const first = Math.min(...p.released.map(r => r[1])), last = Math.max(...p.released.filter(r => !moved || r[0] < moved).map(r => r[1]));
+        const r = {coarse: coarse(), released: p.released.length, moved: moved && moved - t0, first: first - t0, last: last - t0, view: [+view.center[0].toFixed(4), view.zoom]};
+        if (how === 'waits') check('flight path: fly.preload of moveTo holds the camera until the coarse tiles of the path have arrived (#3936)', r.coarse > 0 && moved >= last, JSON.stringify(r));
+        if (how === 'bounded') check('flight path: fly.preload of moveTo holds the camera at most that long (#3936)', r.coarse > 0 && moved > 0 && (!p.released.length || moved < first), JSON.stringify(r));
+        if (how === 'true') check('flight path: fly.preload true of moveTo holds the camera for 2000 ms when the coarse tiles of the path do not arrive (#3936)', r.coarse > 0 && r.moved >= 1900 && (!p.released.length || moved < first), JSON.stringify(r));
+        if (how === 'replaced') check('flight path: a newer moveTo ends the wait of fly.preload, and the flight does not start (#3936)', r.coarse > 0 && !moved && r.view[0] === +from[0].toFixed(4) && r.view[1] === 12, JSON.stringify(r));
+    } catch (e) { check(`flight path, ${how}: the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page?.close();
 }
 // A layer that takes over the features of another source at a zoom (#3098): `a` draws the water below zoom 13 (its
@@ -7234,6 +7477,71 @@ for (const mode of renderers) {
         check(`[${mode}] 3D terrain: an elevation tile of the center that answers 500 draws the draped layers at once and is requested again (#2589)`, fail === '255,0,0' && asked >= 2, JSON.stringify({fail, asked}));
         check(`[${mode}] 3D terrain: a slow elevation tile of the center draws the draped layers after the hold, not only the background (#2589)`, slow === '255,0,0', JSON.stringify({slow}));
     } catch (e) { check(`[${mode}] the check of a failed or slow elevation tile of the center ran (#2589)`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+// An update() that switches on 3D terrain and a flight at once, while the elevation tiles are slow (7 s): the flight
+// draws from its start. Before, the map kept the old view on screen until the elevation tile under the center came,
+// for up to 3 s, and the first seconds of the flight were not drawn (#3943).
+for (const mode of renderers) {
+    const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    try {
+        await page.goto(`${origin}/bench`);
+        await page.route(/\/dem3943\//, async route => {
+            await new Promise(r => setTimeout(r, 7000));
+            return route.fulfill({status: 200, contentType: 'image/png', body: solidPNG(256, [128, 0, 0]), headers: {'access-control-allow-origin': '*'}}).catch(() => {});
+        });
+        await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js');
+            // A checkerboard of squares of one degree, so that each move of the camera changes the picture.
+            const squares = [];
+            for (let x = 0; x < 30; x++) for (let y = 35; y < 55; y++) if ((x + y) % 2) squares.push({type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1], [x, y]]]}});
+            const layers = [{id: 'bg', type: 'background', paint: {'background-color': '#00f'}}, {id: 'f', type: 'fill', source: 'g', paint: {'fill-color': '#f00'}}];
+            const g = {type: 'geojson', data: {type: 'FeatureCollection', features: squares}};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
+            const host = window.host3943 = lib.createMap(el, {style: {version: 8, sources: {g}, layers}, initialView: {center: [8, 44], zoom: 6}, renderer, attribution: false});
+            await new Promise(r => host.listen('idle', r));
+            host.update({initialView: {center: [8, 44], zoom: 6}, renderer, attribution: false, style: {version: 8, sources: {g, dem: {type: 'raster-dem', tiles: [location.origin + '/dem3943/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 4}}, terrain: {source: 'dem'}, layers}});
+            host.moveTo({center: [20, 47], zoom: 6, pitch: 50, fly: true, duration: 3000});
+        }, mode);
+        // Pictures about 0.4, 0.8 and 1.2 s into the flight, all within the old hold of 3 s.
+        const shots = [];
+        for (let i = 0; i < 3; i++) { await page.waitForTimeout(400); shots.push((await page.screenshot()).toString('base64')); }
+        await page.evaluate(() => window.host3943.destroy());
+        const moved = shots[0] !== shots[1] && shots[1] !== shots[2];
+        check(`[${mode}] 3D terrain switched on with a flight while the elevation tiles are slow: the flight draws from its start (#3943)`, moved, JSON.stringify({differ: [shots[0] !== shots[1], shots[1] !== shots[2]]}));
+    } catch (e) { check(`[${mode}] the check of a flight that switches on 3D terrain ran (#3943)`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+// While 3D terrain holds the old picture (a jump, with the elevation tile under the center slow), the map draws nothing,
+// so it fires no `render` event and no `idle` event, as MapLibre GL JS fires `render` only for a frame that it drew. Before,
+// `render` came in each frame of the hold, about 60 times a second (#3946). After the hold of 3 s the map draws again.
+for (const mode of renderers) {
+    const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    try {
+        await page.goto(`${origin}/bench`);
+        await page.route(/\/dem3946\//, async route => {
+            await new Promise(r => setTimeout(r, 7000));
+            return route.fulfill({status: 200, contentType: 'image/png', body: solidPNG(256, [128, 0, 0]), headers: {'access-control-allow-origin': '*'}}).catch(() => {});
+        });
+        await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const layers = [{id: 'bg', type: 'background', paint: {'background-color': '#00f'}}];
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
+            const host = window.host3946 = lib.createMap(el, {style: {version: 8, sources: {}, layers}, initialView: {center: [8, 44], zoom: 6}, renderer, attribution: false});
+            await new Promise(r => host.listen('idle', r));
+            const events = window.events3946 = [], t0 = performance.now();
+            host.listen('render', () => events.push(['render', performance.now() - t0]));
+            host.listen('idle', () => events.push(['idle', performance.now() - t0]));
+            host.update({initialView: {center: [8, 44], zoom: 6}, renderer, attribution: false, style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [location.origin + '/dem3946/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 4}}, terrain: {source: 'dem'}, layers}});
+            host.moveTo({center: [20, 47], zoom: 6, pitch: 50});
+        }, mode);
+        // The hold starts in the first frame of the new style and lasts 3 s: the window from 0.5 to 2.5 s is inside it.
+        await page.waitForTimeout(4500);
+        const events = await page.evaluate(() => window.events3946);
+        await page.evaluate(() => window.host3946.destroy());
+        const held = events.filter(([, t]) => t > 500 && t < 2500), after = events.filter(([k, t]) => k === 'render' && t > 3200);
+        check(`[${mode}] 3D terrain: while the map keeps the old picture for a slow elevation tile, it fires no render and no idle, and it draws again after the hold (#3946)`, held.length === 0 && after.length > 0, JSON.stringify({held: held.length, kinds: [...new Set(held.map(([k]) => k))], after: after.length}));
+    } catch (e) { check(`[${mode}] the check of render during the hold of 3D terrain ran (#3946)`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 // A raster tile whose reload answers 404 becomes a tile that the server does not have, as on a first load: its old image

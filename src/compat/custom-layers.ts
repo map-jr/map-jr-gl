@@ -59,6 +59,41 @@ const GLOBE = 'const float PI = 3.141592653589793;\n' +
     'vec4 projectTileWithElevation(vec2 p, float elevation) { return interpolateProjection(p, projectToSphere(p), elevation); }\n' +
     'vec4 projectTileFor3D(vec2 p, float elevation) { return interpolateProjectionFor3D(p, projectToSphere(p, p), elevation); }\n';
 
+// The prelude for a flat projection (`equal-earth`, `equirectangular`, `addProjection` with `glsl`): the same names and
+// uniforms as the globe prelude, on the plane. `projectToSphere` gives the point of the plane (x and y in radii of the
+// sphere, and in z the longitude from the central meridian in half turns, which the clip space cuts at the opposite
+// meridian). The central meridian in radians is `u_projection_clipping_plane.x`. `flatCode` is the GLSL of the projection.
+const flatPrelude = (flatCode: string) => 'const float PI = 3.141592653589793;\n' +
+    'uniform mat4 u_projection_matrix;\n' +
+    '#define GLOBE_RADIUS 6371008.8\n' +
+    'uniform highp vec4 u_projection_tile_mercator_coords;\n' +
+    'uniform highp vec4 u_projection_clipping_plane;\n' +
+    'uniform highp float u_projection_transition;\n' +
+    'uniform mat4 u_projection_fallback_matrix;\n' + flatCode +
+    'float projectLineThickness(float tileY) { return 1.0; }\n' +
+    'float projectCircleRadius(float tileY) { return 1.0; }\n' +
+    'vec3 projectToSphere(vec2 p, vec2 rawPos) {\n' +
+    '  vec2 m = u_projection_tile_mercator_coords.xy + u_projection_tile_mercator_coords.zw * p;\n' +
+    '  float l = (m.x - 0.5) * 2.0 * PI - u_projection_clipping_plane.x;\n' +
+    '  float q = rawPos.y < -32767.5 ? PI / 2.0 : rawPos.y > 32766.5 ? -PI / 2.0 : atan(sinh(PI * (1.0 - 2.0 * m.y)));\n' +
+    '  return vec3(flatOf(l, q), l / PI);\n' +
+    '}\n' +
+    'vec3 projectToSphere(vec2 p) { return projectToSphere(p, vec2(0.0)); }\n' +
+    'vec4 interpolateProjection(vec2 p, vec3 s, float elevation) {\n' +
+    '  vec4 g = u_projection_matrix * vec4(s.xy, elevation / GLOBE_RADIUS, 1.0);\n' +
+    '  vec4 r = mix(u_projection_fallback_matrix * vec4(p, elevation, 1.0), g, u_projection_transition);\n' +
+    '  r.z = s.z * r.w;\n' +
+    '  return r;\n' +
+    '}\n' +
+    'vec4 interpolateProjectionFor3D(vec2 p, vec3 s, float elevation) {\n' +
+    '  vec4 g = u_projection_matrix * vec4(s.xy, elevation / GLOBE_RADIUS, 1.0);\n' +
+    '  return mix(u_projection_fallback_matrix * vec4(p, elevation, 1.0), g, u_projection_transition);\n' +
+    '}\n' +
+    'vec4 projectTile(vec2 p) { return interpolateProjection(p, projectToSphere(p), 0.0); }\n' +
+    'vec4 projectTile(vec2 p, vec2 rawPos) { return interpolateProjection(p, projectToSphere(p, rawPos), 0.0); }\n' +
+    'vec4 projectTileWithElevation(vec2 p, float elevation) { return interpolateProjection(p, projectToSphere(p), elevation); }\n' +
+    'vec4 projectTileFor3D(vec2 p, float elevation) { return interpolateProjectionFor3D(p, projectToSphere(p, p), elevation); }\n';
+
 /** a × b of two column-major 4×4 matrices, in 64 bits. */
 function multiply(a: ArrayLike<number>, b: ArrayLike<number>) {
     const m = new Float64Array(16);
@@ -95,12 +130,14 @@ function inputs(tr: Transform, globeness: number): CustomRenderMethodInput {
         // projection with no far plane whose near plane is half that distance (#1431).
         const g = tr.globe.frame(tr), m = Float64Array.from(g.m), k = 0.0005 * g.m[15], gNear = k / 2, gFar = Infinity;
         for (let c = 0; c < 4; c++) m[c * 4 + 2] = m[c * 4 + 3] - (c === 3 ? k : 0);
-        const m32 = Float32Array.from(m), plane = [...g.horizon] as ProjectionData['clippingPlane'];
+        // (In a flat projection `clippingPlane` has the central meridian in radians, and the prelude is that of the plane.)
+        const flatCode = tr.flat ? tr.globe.FLAT_GLSL : undefined;
+        const m32 = Float32Array.from(m), plane = (flatCode ? [g.horizon[0], 0, 0, 0] : [...g.horizon]) as ProjectionData['clippingPlane'];
         const data = (fallbackMatrix: Float32Array | Float64Array, tileMercatorCoords: ProjectionData['tileMercatorCoords'], projectionTransition: number, clipAntimeridian: boolean): ProjectionData =>
             ({mainMatrix: m32, fallbackMatrix, tileMercatorCoords, clippingPlane: plane, projectionTransition, clipAntimeridian});
         return {
             nearZ: gNear, farZ: gFar, fov: tr.fov, modelViewProjectionMatrix: m, projectionMatrix: perspective(gNear, gFar),
-            shaderData: {variantName: 'globe', vertexShaderPrelude: GLOBE, define: '#define GLOBE'},
+            shaderData: {variantName: 'globe', vertexShaderPrelude: flatCode ? flatPrelude(flatCode) : GLOBE, define: '#define GLOBE'},
             defaultProjectionData: data(main, [0, 0, 1, 1], globeness, true),
             getProjectionData: ({tileID: {canonical: c, wrap}, applyGlobeMatrix}) => data(tileMatrix(c, wrap), mercatorCoords(c), applyGlobeMatrix ? globeness : 0, c.z === 0),
         };
@@ -169,7 +206,7 @@ export function customLayers(map: Map, connect: (draw: NonNullable<GLRenderer['c
         added = now;
         for (const [id, layer] of now) if (before.get(id) !== layer) try { layer.onAdd?.(map, gl); } catch (error) { report(error); }
     };
-    const draw = (id: string, s: Scene, tile?: TileID, size?: number) => {
+    const draw = (id: string, s: Scene, tile?: TileID, size?: number, sphere?: () => void) => {
         const layer = added.get(id), drape = !!s.terrain && !!layer?.renderToTerrainTile;
         if (!layer || !gl || (tile && !drape)) return;
         if (tile) {
@@ -194,9 +231,11 @@ export function customLayers(map: Map, connect: (draw: NonNullable<GLRenderer['c
             if (layer.renderingMode === '3d') {
                 gl.enable(gl.DEPTH_TEST);
                 // The depth buffer holds the depth of the 3D terrain, or of the fill-extrusion layers below this layer.
-                // Otherwise it is cleared before the first 3D custom layer of the frame.
+                // Otherwise it is cleared before the first 3D custom layer of the frame. On the globe without 3D terrain
+                // the depth of the sphere is added then, as in MapLibre GL JS, so that the globe hides what is behind it (#3955).
                 const below = s.layers.slice(0, s.layers.findIndex(L => L.id === id));
                 if (!cleared && !s.terrain && !below.some(L => L.type === 'fill-extrusion' && L.visible && s.tr.zoom >= L.minzoom && s.tr.zoom < L.maxzoom)) gl.clear(gl.DEPTH_BUFFER_BIT);
+                if (!cleared && !s.terrain && s.globe && !s.tr.flat && sphere) { sphere(); base(gl, 4); gl.enable(gl.DEPTH_TEST); }
                 cleared = true;
             }
             layer.render(gl, args);

@@ -610,9 +610,8 @@ demo tiles. The names of the images of a sprite are the keys of its JSON file, h
   one URL has the id `default`.
 - A sprite that does not load is reported to `onError` with its URL. The map still draws the images of the other
   sprites.
-- In the main API, a change of `sprite` loads the new sprite only. The map requests the new sprite files and draws the icons
-  again when they arrive. It does not load the style again, and the view, the `sources`, `layers`, `data` and `images` of the
-  description stay.
+- In the main API, a change of `sprite` loads the new sprite and draws the icons again when it arrives. It does not
+  load the style again, so the view and the rest of the description stay.
 
 ## Create an image when a layer asks for it
 
@@ -1381,24 +1380,20 @@ draw them, and MapLibre GL JS ignores the key.
 ```
 
 A value is an SVG document or the URL of an image, as a string, or `{image, width, height}` with such a string as
-`image`. The official styles at `https://styles.map-jr.org/1/` carry their icons in this way. A relative URL of an
-image is resolved against the URL of the style (the URL of the page when the style is an object), as the URLs of the
-sprite and of the GeoJSON data are.
+`image`. A relative URL of an image is resolved against the URL of the style, or against the URL of the page when the style
+is an object.
 
 - The map takes at most 500 images from a style, and each image has at most 200,000 characters. An SVG image of the
   style must not refer to another file: an `href` or a `url(...)` may only point to `#...` or to a `data:` URL. The
   map leaves out each image that breaks one of these rules and reports one error for each to `onError`, with the name
   of the image. These limits apply only to the images of a style.
-- The map draws an image of the style only when a layer asks for it. An image that no layer in view uses costs no
-  time. Each image of the style that a `coalesce` of images names counts as asked for until the map has an image
-  before it. So `['coalesce', ['image', 'a'], ['image', 'b']]` requests `a`, draws `b` until `a` has loaded, draws
-  `a` after that, and draws `b` when `a` is missing or does not load. This holds also when `b` is a template with
-  `params`.
-- An image of `images` of the description, or of `addImage` in the compat entry, overrides the image of the style with
-  the same name. An image of the style overrides the image of the sprite with the same name. The order is: `images`
-  of the description (or `addImage`), then the images of the style, then the sprite.
-- In the browser, a name that the style lists is never taken from the sprite, also when the map leaves the image of the style out
-  because it breaks one of the rules above. The icon is then missing.
+- The map draws an image of the style only when a layer asks for it, so an image that no layer in view uses costs no
+  time. `['coalesce', ['image', 'a'], ['image', 'b']]` draws `b` until `a` has loaded, and `b` when `a` is missing or
+  does not load, also when `b` is a template with `params`.
+- For one name, an image of `images` of the description (or of `addImage` in the compat entry) overrides the image of
+  the style, and an image of the style overrides the image of the sprite.
+- In the browser, a name that the style lists is never taken from the sprite. When the map leaves the image of the
+  style out because it breaks one of the rules above, the icon is missing.
 - A new style removes the images of the old style.
 
 ## Draw labels with web fonts
@@ -1522,8 +1517,7 @@ the list as they are written, joined by commas.
 
 ### When a font does not load
 
-A font file that does not load is reported to `onError`, for example
-`[map-jr-gl] E494 fonts: the font "Inter Semibold" did not load from …`. The labels then use the next name of their
+A font file that does not load is reported to `onError`. The labels then use the next name of their
 `text-font` list, then `fontFamily`, and then the fonts of the browser.
 
 `fontFamily` is a CSS font family list, a field of the description of
@@ -1536,8 +1530,8 @@ sans-serif`. The map reads it only when it is created: to change it, destroy the
 - A relative URL in `fonts` is resolved against the URL of the page. A relative URL in the style is resolved against
   the URL of the style.
 - In `update` and `patch`, a new name or a new URL loads its font, and the map draws the labels again. A name that is
-  removed from `fonts` keeps its font until the page is loaded again, because the browser keeps a font that a page
-  added. To change the font of a name, set another URL for the name.
+  removed from `fonts` keeps its font until the page is loaded again. To change the font of a name, set another URL
+  for the name.
 
 ## See also
 

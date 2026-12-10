@@ -1,10 +1,10 @@
 import {type Mat, type Transform, type TileID, EXTENT, tileOrder} from '../geo/geo.ts';
 import {mapTranslate, type CompiledLayer, type SpriteIcon} from '../style/style.ts';
-import {anchors as lineAnchors, justification, type LabelSrc} from '../tiles/tile.ts';
+import {anchors as lineAnchors, justification, withRings, type LabelSrc} from '../tiles/tile.ts';
 import {BASELINE, EM, type Shaped, type Shaper} from './text.ts';
 import {CollisionGrid} from './collision.ts';
 import {labelShape} from './label-shape.ts';
-import {sizeT} from '../style/expr.ts';
+import {geo, sizeT, type Feature} from '../style/expr.ts';
 
 /** One tile (or part of one) scheduled for drawing this frame. */
 export interface RenderItem<T> {
@@ -28,8 +28,12 @@ export interface RenderItem<T> {
 export interface PlacedIcon {
     /** Center, size and rotation on screen. */
     x: number; y: number; w: number; h: number; angle: number;
-    /** Source rectangle in the sprite sheet, in its pixels. */
-    rect: [number, number, number, number];
+    /**
+     * The image in the sprite sheet or in the texture of images (its place and size in pixels). It is the image of the map
+     * and not a copy, so that the icon follows its image when the texture is packed again before the next placement (#3676).
+     * `gone`: the map no longer has this image (removeImage, or addImage of the same name), and the icon is not drawn (#3857).
+     */
+    img: Pick<SpriteIcon, 'x' | 'y' | 'width' | 'height'> & {gone?: true};
     /** For stretchable icons: (source pixel, screen pixel) pairs along each axis, measured from the icon's left/top edge. */
     gx?: number[]; gy?: number[];
     /** The `icon-opacity` of the feature (1 when it is the same for the layer: the page draws that one at the zoom of the map). */
@@ -330,7 +334,7 @@ export function groundCorners(tr: Transform, p: Placed, depth: number): number[]
  * quad goes through the sphere: near the horizon, where an icon is seen edge on, the larger quad gives the drawn icon
  * another shape (#2575). (The engine draws the border transparent: see `iconQuads` in gl.ts, which takes the same border.)
  */
-export const groundBorder = (i: PlacedIcon) => i.gx || i.gy || i.color ? [0, 0] : [1 / i.rect[2], 1 / i.rect[3]];
+export const groundBorder = (i: PlacedIcon) => i.gx || i.gy || i.color ? [0, 0] : [1 / i.img.width, 1 / i.img.height];
 /**
  * Sizes one axis of an icon so that its content range [c0, c1] (image pixels) becomes `target` screen pixels long,
  * growing only the stretch zones. Returns the icon's length, where its content starts, the cut points, and `scale`.
@@ -572,9 +576,9 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
         if (l.icon && !meta) final = false;
         // An image in the text that the map does not have yet gives the text the width of a placeholder: placed again when it arrives (#3457).
         if (shaped?.images && icons && shaped.images.some(name => !icons(name))) final = false;
-        // As in MapLibre GL JS, the wider of text and icon, scaled as text of `text-size` one zoom level in. (A tile of a
+        // As in MapLibre GL JS, the wider of text and icon, scaled as text of `text-size` at zoom 18 (`sizeMax`). (A tile of a
         // lower level on the globe has `f` times as many pixels in a tile unit: see `lift`.)
-        const f = lift(l, level), spacing = l.lineSpacing! / f, scale = l.tpr! / f * l.size1 / EM, length = Math.max(shaped?.width ?? 0, meta ? meta.width / meta.pixelRatio : 0) * scale;
+        const f = lift(l, level), spacing = l.lineSpacing! / f, scale = l.tpr! / f * l.sizeMax! / EM, length = Math.max(shaped?.width ?? 0, meta ? meta.width / meta.pixelRatio : 0) * scale;
         // An over-zoomed tile is cut into squares as in MapLibre GL JS: `k` a side, each with the over-scaling `ov / k`.
         // (A `line-center` label has one anchor on the whole line of the tile, as in MapLibre GL JS: no squares.)
         const center = !!l.center, ov = l.ov! * f, k = center ? 1 : squares(l, maxZoom, f), size = EXTENT / k, c = l.line;
@@ -635,7 +639,7 @@ function outOfReach(l: LabelSrc, ox: number, oy: number, size: number, pad: numb
     if (shaped) {
         // (In ems, across and down: the offsets, the baseline shift, and the whole text, which is the most that a box can reach
         // on one side of the anchor.)
-        let e = Math.abs(l.offset[0]) + Math.abs(l.offset[1]) + Math.max(0, l.radial) + 7 / 24;
+        let e = Math.abs(l.offset[0]) + Math.abs(l.offset[1]) + (l.radial > 0 ? l.radial : 0) + 7 / 24;
         for (const o of l.varOffset ?? []) if (typeof o !== 'string') e = Math.max(e, Math.abs(o[0]) + Math.abs(o[1]) + 7 / 24);
         l.reach = [e + Math.max(shaped.width, vshaped?.width ?? 0, 0) / EM, e + Math.max(shaped.height, vshaped?.height ?? 0) / EM, gen];
     }
@@ -704,7 +708,8 @@ function variableAnchors(l: LabelSrc, anchors: string[], cand: number[], n: numb
     if (l.varOffset?.length) {
         for (let i = 0; i + 1 < l.varOffset.length; i += 2) { const o = l.varOffset[i + 1] as [number, number]; n = addAnchor(anchors, cand, n, l.varOffset[i] as string, o[0], o[1], w, h, pad, size); }
     } else for (const a of l.varAnchor!) {
-        if (l.radial) { const r = rx_(a, Math.max(0, l.radial)); n = addAnchor(anchors, cand, n, a, side(a, r, false), side(a, r, true), w, h, pad, size); }
+        // (As in MapLibre GL JS, a `text-radial-offset` that is set, also 0, replaces `text-offset`: an unset one is NaN.)
+        if (l.radial === l.radial) { const r = rx_(a, Math.max(0, l.radial)); n = addAnchor(anchors, cand, n, a, side(a, r, false), side(a, r, true), w, h, pad, size); }
         else n = addAnchor(anchors, cand, n, a, side(a, Math.abs(l.offset[0]), false), side(a, Math.abs(l.offset[1]), true), w, h, pad, size);
     }
     return n;
@@ -955,6 +960,9 @@ export function* placing(
         for (const {it, labels, no: itemNo} of runs) {
             // (How far each size for each feature is from the zoom of the tile to the next zoom: see `sizeT`.)
             const tz = it.tile.z ?? it.id.z, t = sizeT(L.p.size, tz, tr.zoom), ti = sizeT(L.p.iconSize, tz, tr.zoom);
+            // A filter that reads `["pitch"]` or `["bearing"]` is evaluated here with the camera, the over-zoomed zoom of the
+            // tile (`tz`) and the tile for `within` and `distance`, as MapLibre GL JS does (`_passesCameraFilter`, #3803).
+            const camera = L.camera && L.filter ? {zoom: tz, f: null as Feature | null, pitch: tr.pitch, bearing: tr.bearing} : null, cameraTile: [number, number, number] = [it.id.z, it.id.x, it.id.y];
             // (An indexed loop, and no function and no array for each label that the placement does not keep: this runs for
             // each label in each frame of a moving map, #3380. The candidates, the tries and the box of a candidate are in the
             // lists of this run.)
@@ -962,6 +970,7 @@ export function* placing(
                 const l = labels[ln];
                 if (pause && ++count % PAUSE_EVERY === 0 && pause()) yield;
                 if (l.x < it.clip[0] || l.y < it.clip[1] || l.x >= it.clip[2] || l.y >= it.clip[3]) continue;
+                if (camera && l.feat) { camera.f = l.feat.rings ? withRings(l.feat) : l.feat; geo.tile = cameraTile; if (!L.filter!(camera)) continue; }
                 const lift = liftOf(tr, it.id, l), pa = tr.projectTile(it.id, l.x, l.y, lift, pt), ax = pa[0], ay = pa[1], depth = pa[2];
                 // (`ox` and `oy`: how far the anchor is outside the grown view.)
                 const ox = Math.max(-margin - ax, ax - tr.width - margin), oy = Math.max(-margin - ay, ay - tr.height - margin), outside = ox > 0 || oy > 0;
@@ -1162,7 +1171,7 @@ export function* placing(
                         break;
                     }
                 }
-                if (hasText && !textBox && !bent && missed) rejected?.push([...missed, anchors.length > 1 ? 2 : 0]);
+                if (hasText && !textBox && !bent && missed) rejected?.push([...missed, anchors.length > 1 ? 2 : line && !l.upright ? 1 : 0]);
                 if (hasText && !textBox && !bent && !(meta && l.textOptional)) continue;
                 if (!textBox && vstart < Infinity) { w = hw; h = hh; }
 
@@ -1216,7 +1225,7 @@ export function* placing(
                     }
                     if (inView(box) && (ic.overlap || !grid.hitsBox(box))) {
                         iconBox = box;
-                        icon = {x: bx, y: by, w: iw, h: ih, angle, frame: iframe, merc, fixedSize: L.fixedSize, rect: [meta.x, meta.y, meta.width, meta.height], custom: meta.custom, name: ic.name, gx, gy, tt: itt, opacity: ic.opacity, color: meta.sdf ? ic.color : undefined, k: isize / meta.pixelRatio};
+                        icon = {x: bx, y: by, w: iw, h: ih, angle, frame: iframe, merc, fixedSize: L.fixedSize, img: meta, custom: meta.custom, name: ic.name, gx, gy, tt: itt, opacity: ic.opacity, color: meta.sdf ? ic.color : undefined, k: isize / meta.pixelRatio};
                     } else {
                         rejected?.push([...box, 0]);
                         // (A required icon that is not placed drops its text too, as in MapLibre.)

@@ -55,6 +55,9 @@ const M = 128;
  */
 export function fillMesh(this: any, data: Float32Array, id: TileID) {
     const n = 2 ** id.z, source = this.style.terrain!.source, src = this.style.sources[source], top = demLevel(id, src);
+    // A ground tile of a level below the source's minzoom has no elevation tile: it lies flat at 0 m, as in MapLibre
+    // GL JS (`_getSourceZoom`), and not at the height of the center (#3893).
+    if (id.z < src.minzoom) { data.fill(0); return; }
     let grid: Float32Array | undefined, gz = top;
     for (; gz >= src.minzoom && !grid; gz--) grid = this.heights.get(`${gz}/${id.x >> (id.z - gz)}/${id.y >> (id.z - gz)}`);
     gz++;
@@ -111,6 +114,17 @@ export function groundSources(this: any, id: TileID, zt: number, stamp: string) 
             if (!have) this.request(source, t, key);
             else this.refresh(source, t, key, have);
             if (this.tiles.get(key)?.state === 'loading') complete = false;
+            // An image tile that the server does not have: the nearest tile above it that the server has is drawn in its
+            // place, as the frame without terrain does (see `frame` in engine.ts) and as MapLibre GL JS does (#3555).
+            let m = this.tiles.get(key), z = t.z, x = t.x, y = t.y;
+            for (; image && m?.missing && z > src.minzoom && z > t.z - 10;) {
+                const k = `${--z}/${x >>= 1}/${y >>= 1}`, pk = source + '|' + k;
+                keys.push(pk);
+                m = this.tiles.get(pk);
+                if (!m) this.request(source, {z, x, y, w: 0, key: k}, pk);
+                m = this.tiles.get(pk);
+                if (m?.state === 'loading') complete = false;
+            }
         }
         const get = (k: string) => {
             const key = source + '|' + k, t = this.tiles.get(key);
@@ -236,16 +250,19 @@ export function terrainGrid(this: any) {
     const gl = this.gl, N = M, pos: number[] = [], idx: number[] = [];
     for (let y = 0; y <= N; y++) for (let x = 0; x <= N; x++) pos.push(x / N, y / N, 0);
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * (N + 1) + x; idx.push(i, i + 1, i + N + 1, i + 1, i + N + 2, i + N + 1); }
+    // The ground winds clockwise on the screen, and each skirt winds clockwise when seen from outside its tile: the
+    // terrain is drawn with the counterclockwise faces left out, as MapLibre GL JS leaves out its back faces, so a skirt
+    // shows only from outside its tile (#3554). (flip: the edges where the order of the vertices must be reversed.)
     const skirt: number[] = [];
-    const edge = (at: (k: number) => number) => {
+    const edge = (at: (k: number) => number, flip: boolean) => {
         for (let k = 0; k <= N; k++) {
             const i = at(k), j = pos.length / 3;
             skirt.push(i);
             pos.push(pos[i * 3], pos[i * 3 + 1], 1);
-            if (k < N) idx.push(i, at(k + 1), j, at(k + 1), j + 1, j);
+            if (k < N) idx.push(...(flip ? [i, j, at(k + 1), at(k + 1), j, j + 1] : [i, at(k + 1), j, at(k + 1), j + 1, j]));
         }
     };
-    edge(k => k); edge(k => N * (N + 1) + k); edge(k => k * (N + 1)); edge(k => k * (N + 1) + N);
+    edge(k => k, true); edge(k => N * (N + 1) + k, false); edge(k => k * (N + 1), false); edge(k => k * (N + 1) + N, true);
     const count = idx.length;
     // On the globe, a row of triangles from the top edge to the north pole and from the bottom edge to the south pole
     // (y -32768 and 32767 in tile units, see GLOBE_GLSL), drawn for a tile at the edge of the world. A pole vertex
@@ -255,7 +272,7 @@ export function terrainGrid(this: any) {
         const i = row * (N + 1) + k, j = pos.length / 3;
         skirt.push(-1);
         pos.push(k / N, y / EXTENT, 0);
-        if (k < N) idx.push(i, i + 1, j, i + 1, j + 1, j);
+        if (k < N) idx.push(...(y < 0 ? [i, j, i + 1, i + 1, j, j + 1] : [i, i + 1, j, i + 1, j + 1, j]));
     }
     const vao = gl.createVertexArray()!;
     gl.bindVertexArray(vao);
@@ -380,6 +397,7 @@ export function drawTerrain(this: any, s: Scene) {
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT);
     gl.bindVertexArray(grid.vao);
     gl.enableVertexAttribArray(1);
     gl.uniform1i(u.u_drape, 0);
@@ -427,7 +445,7 @@ export function drawTerrain(this: any, s: Scene) {
         if (this.globe && t.id.y === 2 ** t.id.z - 1) gl.drawElements(gl.TRIANGLES, grid.pole, gl.UNSIGNED_SHORT, (grid.count + grid.pole) * 2);
     }
     for (const [key, mh] of this.meshHeights) if (this.frame - mh.used > 90) { gl.deleteBuffer(mh.buffer); this.meshHeights.delete(key); }
-    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
 }
 
 /**

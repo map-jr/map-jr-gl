@@ -168,9 +168,8 @@ Each event of the map is a `CustomEvent` that bubbles, named `map-` and the name
 
 The element writes each error to the console, unless a listener of `map-error` calls `event.preventDefault()`.
 
-The element dispatches every event of the table whenever the map fires it, also when no listener is on the element.
-A listener on the document or on an ancestor receives it, whenever the listener was added. This includes the events
-that come once per frame or per pointer move, such as `map-move`, `map-render` and `map-mousemove`.
+The element dispatches every event of the table whenever the map fires it, including `map-move`, `map-render` and
+`map-mousemove`, so a listener on the document or on an ancestor receives it.
 
 `map-ready` and `map-load` are dispatched once. A listener added later does not receive them: check `el.map`, which
 is not `null` once the map exists, and `el.state.get().loaded`. In the same way, a listener of `map-viewchange` that

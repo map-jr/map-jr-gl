@@ -327,6 +327,10 @@ export class Transform {
     globe?: typeof import('./globe.ts') & {
         /** In a flat projection (reproject.ts): the shape of the plane at a Mercator position, for symbols on the ground (`groundSteps` of placement.ts). */
         stretch?(tr: Transform, mx: number, my: number): number[];
+        /** In a flat projection: its GLSL, the function `flatOf(l, p)`. */
+        FLAT_GLSL?: string;
+        /** In a flat projection: `f` of `Flat`, the longitude from the central meridian and the latitude in radians to x and y in radii. */
+        plane?: Flat['f'];
     };
     globeStops: number[] | null = null;
     /** The name of the flat projection of the style (`flatName`), which `constrain` keeps in view. */
@@ -841,9 +845,12 @@ export class Transform {
         }
         const out: TileID[] = [];
         const cx = this.mx * n, cy = this.my * n;
-        const ty0 = clamp(Math.floor(y0 * n), 0, n - 1), ty1 = clamp(Math.floor(y1 * n), 0, n - 1);
-        if ((Math.floor(x1 * n) - Math.floor(x0 * n) + 1) * (ty1 - ty0 + 1) > this.maxTiles) throw new RangeError('tiles');
-        for (let tx = Math.floor(x0 * n); tx <= Math.floor(x1 * n); tx++) {
+        // A tile whose edge touches the edge of the view is in the cover on every side, as in MapLibre GL JS: a circle or
+        // a line of that tile can reach into the view (#3552).
+        const tx0 = Math.ceil(x0 * n) - 1, tx1 = Math.floor(x1 * n);
+        const ty0 = clamp(Math.ceil(y0 * n) - 1, 0, n - 1), ty1 = clamp(Math.floor(y1 * n), 0, n - 1);
+        if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > this.maxTiles) throw new RangeError('tiles');
+        for (let tx = tx0; tx <= tx1; tx++) {
             const w = Math.floor(tx / n), x = tx - w * n;
             for (let y = ty0; y <= ty1; y++) out.push({z, x, y, w, key: `${z}/${x}/${y}`});
         }
@@ -866,10 +873,9 @@ export class Transform {
         const quad = pts.length > 4 ? [...half(pts), ...half([...pts].reverse())] : this.footprints()[0];
         const mid = [quad.reduce((t, q) => t + q[0], 0) / quad.length, quad.reduce((t, q) => t + q[1], 0) / quad.length];
         const d = this.cameraDistance, ws = this.worldSize, cx = this.mx, cy = this.my;
-        const gz = this.flatZ;
-        // (The rule takes the distance of the camera from the plane of the center, or from the ground without 3D terrain:
-        // above a pitch of 90 the camera can be below that plane.)
-        const cam = this.cameraPosition(), camZ = Math.max(1e-3 * d, Math.abs(Math.cos(this.pitch * Math.PI / 180) * d - gz)) / ws;
+        // (The rule takes the height of the camera above the plane of the center, as MapLibre GL JS does, also when the center
+        // has an `elevation` above flat ground (#1854). Above a pitch of 90 the camera can be below that plane.)
+        const cam = this.cameraPosition(), camZ = Math.max(1e-3 * d, Math.abs(Math.cos(this.pitch * Math.PI / 180) * d)) / ws;
         // Separating-axis test between that convex area and a tile's square.
         const overlaps = (x0: number, y0: number, x1: number, y1: number) => {
             if (Math.max(...quad.map(q => q[0])) < x0 || Math.min(...quad.map(q => q[0])) > x1 || Math.max(...quad.map(q => q[1])) < y0 || Math.min(...quad.map(q => q[1])) > y1) return false;
@@ -1008,26 +1014,31 @@ export function zoomInertia(samples: {t: number; x: number}[], now: number) {
  * bearing (`y`) of the pinch once per frame, and `pan` the center of the fingers. The zoom (see `zoomInertia`) and the
  * rotation (see `turnInertia`) go on in one ease around the center of the fingers, which leaves out the movement of the
  * center, and the ease lasts as long as the longest of the three would (the pan at most 1400 px per second, decelerating
- * by 2500 px per second). Returns the zoom and the bearing still to come (0 for an axis without inertia) and the duration
- * in ms, or nothing when neither the zoom nor the bearing goes on.
+ * by 2500 px per second). Returns the zoom and the bearing still to come (0 for an axis without inertia), the duration
+ * in ms and the easing of the bearing when the bearing lasts longest, or nothing when neither the zoom nor the bearing goes on.
  */
 export function pinchInertia(samples: {t: number; x: number; y: number}[], pan: {t: number; x: number; y: number}[], now: number) {
     const z = zoomInertia(samples, now), b = turnInertia(samples.map(s => ({t: s.t, x: s.y, y: 0})), now), [from, last] = inertiaSpan(pan, now);
     const p = from && last ? Math.min(1400, Math.hypot(last.x - from.x, last.y - from.y) * 300 / Math.max(now - from.t, 1)) * 4 / 3 : 0;
-    if (z || b) return {zoom: z?.zoom ?? 0, bearing: b?.bearing ?? 0, duration: Math.max(z?.duration ?? 0, b?.duration ?? 0, p)};
+    const d = Math.max(z?.duration ?? 0, p);
+    if (z || b) return {zoom: z?.zoom ?? 0, bearing: b?.bearing ?? 0, duration: Math.max(d, b?.duration ?? 0), easing: b && b.duration > d ? b.easing : undefined};
 }
 
 /**
- * The inertia after a rotate drag, as `HandlerInertia` of MapLibre GL JS computes it: the change of the bearing (`x`)
+ * The inertia after a rotate drag, as `HandlerInertia` of MapLibre GL JS 6.21 computes it: the change of the bearing (`x`)
  * and the pitch (`y`) from the first sample of the last 60 ms (or the last but one) to the last sample, over the time
- * up to the release, gives a speed (at most 360 degrees per second for the bearing, 90 for the pitch) that decelerates
- * by 1000 degrees per second. Samples older than 160 ms count as in MapLibre GL JS: not at all. Returns the turn and the tilt still to come and the duration in ms, or nothing.
+ * up to the release, gives a speed. The pitch (at most 90 degrees per second) decelerates by 1000 degrees per second. The
+ * bearing turns on with friction (`calculateFriction`): its speed (at most 1200 degrees per second, and no inertia below
+ * 60) halves every 140 ms until it is 1 degree per second, and `easing` follows that decay when the bearing lasts longer
+ * than the pitch. Samples older than 160 ms count as in MapLibre GL JS: not at all. Returns the turn and the tilt still to
+ * come and the duration in ms, or nothing.
  */
 export function turnInertia(samples: {t: number; x: number; y: number}[], now: number) {
     const [from, last] = inertiaSpan(samples, now);
     if (!from || !last) return;
-    const speed = (d: number, max: number) => clamp(d * 300 / (now - from.t), -max, max), b = speed(last.x - from.x, 360), p = speed(last.y - from.y, 90);
-    if (b || p) return {bearing: clamp(b * Math.abs(b) / 600, -179, 179), pitch: p * Math.abs(p) / 600, duration: Math.max(Math.abs(b), Math.abs(p)) * 10 / 3};
+    const ms = now - from.t, b = clamp((last.x - from.x) * 1000 / ms, -1200, 1200), s = Math.abs(b) < 60 ? 0 : Math.abs(b), p = clamp((last.y - from.y) * 300 / ms, -90, 90);
+    const spin = s && 140 * Math.log2(s), tilt = Math.abs(p) * 10 / 3;
+    if (s || p) return {bearing: s && clamp(b * 0.14 / Math.LN2 * (1 - 1 / s), -179, 179), pitch: p * Math.abs(p) / 600, duration: Math.max(spin, tilt), easing: s && spin >= tilt ? (t: number) => (1 - s ** -clamp(t, 0, 1)) / (1 - 1 / s) : undefined};
 }
 
 /**

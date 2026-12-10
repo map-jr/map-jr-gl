@@ -19,6 +19,10 @@ const boundaries = {
   ],
 };
 
+// The legend is in a corner of the map. It takes no pointer events, so a click on it reaches the map.
+const legend = {position: 'absolute', top: '8px', left: '8px', zIndex: 1, pointerEvents: 'none', display: 'flex', flexDirection: 'column', padding: '7px 10px', borderRadius: '8px', background: '#fffe', color: '#222', font: '12px/1.5 system-ui,sans-serif', boxShadow: '0 1px 4px #0003'};
+const line = border => ({display: 'inline-block', width: '22px', marginRight: '7px', verticalAlign: 'middle', borderTop: border});
+
 export default function Boundaries() {
   const map = useRef(null);
   const [names, setNames] = useState('Click to list the country and the state or province');
@@ -29,7 +33,14 @@ export default function Boundaries() {
   }
 
   return <>
-    <MapJr ref={map} mapStyle={style} {...boundaries} initialView={{center: [-98, 39], zoom: 3.2}} attribution={{compact: true}} onClick={ask} />
+    <MapJr ref={map} mapStyle={style} {...boundaries} initialView={{center: [-98, 39], zoom: 3.2}} attribution={{compact: true}} onClick={ask}>
+      <div style={legend}>
+        <b>From one PMTiles file</b>
+        <div><span style={line('2px solid #5746af')}></span>Country borders</div>
+        <div><span style={line('1px solid #7c66dc')}></span>States and provinces (from zoom 3)</div>
+        <small>The base map below them is a usual tile source.</small>
+      </div>
+    </MapJr>
     <p>{names}</p>
   </>;
 }

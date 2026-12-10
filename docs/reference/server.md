@@ -53,38 +53,21 @@ for every kind of request, except an elevation tile of 3D terrain and the ancest
 | With `inlineImages`, the image of an `image` source | Left out, with the warning E3203. | Left out, with the warning E3203. | Rejects. | Rejects. | Rejects. |
 | A glyph file of `glyphs` (see [Web fonts](#web-fonts)) | Estimated widths, with the warning E3689. | Estimated widths, with the warning E3689. | Estimated widths, with the warning E3689. | Estimated widths, with the warning E3689. | Estimated widths, with the warning E3689. |
 
-The reasons for the differences are these:
+A tile that a PMTiles archive does not have is an empty tile. A missing raster tile is drawn as the part of its
+nearest ancestor tile that loads, down to the `minzoom` of the source, and the requests for ancestors count against
+`maxTiles`.
 
-- A tile server answers 404 or 204 for a tile that has no data, so such a tile is empty, as in the map. A tile that a
-  PMTiles archive does not have is empty too.
-- The render cannot draw the view as the style describes it without the style, a source or the sprite.
-- An image of `images` is one icon, and the map loads it in the browser. An image source that the server does not
-  have is left out, so that one missing picture does not stop the first view.
-- A glyph file changes the widths of the labels and the height of their CJK characters. The server estimates the widths
-  of its characters.
-- Where an elevation tile fails, the ground takes its heights from the tile of the level above that loads, down to the
-  `minzoom` of the source, and else it is at sea level, as in the map (see [3D terrain](#3d-terrain)).
+Without `inlineImages`, the render does not load raster tiles or the images of `image` sources, except the raster
+tiles of a PMTiles archive: the SVG links to them. A link that fails in the browser leaves a hole in the first view
+until the map draws, with no warning. Set `inlineImages: true`, or serve the tiles from a PMTiles archive, to get the
+fallback to an ancestor tile in the first view.
 
-A missing raster tile is drawn as the part of its nearest ancestor tile that loads, as the map does, down to the
-`minzoom` of the source. The requests for ancestors count against `maxTiles`.
+In a turned or tilted view, on 3D terrain and on the globe, raster tiles with alpha show a dark line where they
+overlap in these cases:
 
-Without `inlineImages`, the server does not request a raster tile from a tile URL: the SVG links it. A linked tile that fails to load in the browser leaves a
-hole in the first view until the map draws, and the render gives no warning. The map draws the part of an ancestor
-tile there. Set `inlineImages: true`, or serve the tiles from a PMTiles archive, to get the same fallback in the first
-view.
-
-A `raster` layer whose tiles have alpha, in a turned or tilted view, on 3D terrain and on the globe, is drawn as one image of the
-view that the server makes from the pixels of its tiles, so that the tiles meet without a dark line where they overlap.
-
-The server does not request a tile that the SVG links (without `inlineImages`), so it cannot know whether the tile has alpha. In a
-view without bearing and pitch, the tiles of such a layer meet edge to edge on whole pixels and add their colors with
-`mix-blend-mode: plus-lighter`, so that no dark line shows where they meet. In a turned or tilted view, on 3D terrain and on the
-globe, linked tiles with alpha keep a dark line where they overlap: set `inlineImages: true` for such a layer.
-
-A tile that the built-in decoder cannot read, such as a palette PNG with `tRNS` or a lossy WebP, is drawn as a tile with alpha, but it
-keeps dark lines where tiles overlap in a turned or tilted view, on 3D terrain and on the globe, even with `inlineImages: true`.
-A `decodeImage` function that reads the tile removes the lines. The built-in decoder
-reads 8-bit RGB(A) PNG and lossless WebP. Pass a `decodeImage` function to read the other formats.
+- The tiles are linked. Set `inlineImages: true` for such a layer.
+- The built-in decoder cannot read the tile, such as a palette PNG with `tRNS` or a lossy WebP. The built-in decoder
+  reads 8-bit RGB(A) PNG and lossless WebP. Pass a `decodeImage` function that reads the other formats.
 
 The promise also rejects in these cases:
 
@@ -92,27 +75,18 @@ The promise also rejects in these cases:
 - A key of `data` is the id of a source that is not a GeoJSON source.
 - `tileZoomOffset` is not a whole number.
 - `precision` is not a number from 0.01 to 10 (E3668).
-- `width` or `height` is not a finite number greater than 0, for example a string, `NaN`, `0` or a negative number.
-  The message names the option.
-- The options have no `bounds` and lack `center`, `zoom` or both. This happens in JavaScript, or when TypeScript does
-  not check the options.
+- `width` or `height` is not a finite number greater than 0.
+- The options have no `bounds` and lack `center`, `zoom` or both.
 - `center` has a longitude or a latitude that is not a finite number, `zoom`, `bearing` or `roll` is not a finite number,
-  or `bounds` has a value that is not a finite number ([E3557](messages.md#e3557)). The message names the option.
+  or `bounds` has a value that is not a finite number.
 
-A field of the options that the function does not read, such as `overlay` or a misspelled `allowHost`, has no effect. Each render function
-warns once for each such field with [E3303](messages.md#e3303), and names the documented option for a near miss.
-[E13303](messages.md#e13303) is the warning for `overlay`, markers, popups and controls, which the map adds in the browser.
-
-Without `inlineImages`, the render does not load raster tiles or the images of `image` sources, except the raster
-tiles of a PMTiles archive. The SVG links to them, and the browser of the visitor draws nothing for a link that
-fails. The library gives no warning for such a link.
+A field of the options that the render does not read, such as `overlay`, has no effect, and the render warns once for
+it. The map adds markers, popups and controls in the browser.
 
 ## `RenderOptions`
 
 `RenderOptions` has the members in the table and a view, the type `RenderView`: either `center` and `zoom`, or
-`bounds`. `bounds` overrides `center` and `zoom`, so options with `bounds` can leave them out. In TypeScript, options
-without `bounds` and without both `center` and `zoom` do not compile, and at run time the render rejects with an
-error that names what is missing.
+`bounds`. `bounds` overrides `center` and `zoom`, so options with `bounds` can leave them out.
 
 The types `RenderOptionsBase`, `FirstViewOptionsBase` and `ImageOptionsBase` have
 the members of `RenderOptions`, `FirstViewOptions` and `ImageOptions` without the required view. Use them for options
@@ -132,7 +106,7 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | `roll` | `number` | `0` | The roll of the view in degrees: the turn of the camera about its line of sight. |
 | [`bounds`](#bounds-padding-and-viewpadding) | `LngLatBoundsInput` | | A box `[west, south, east, north]` to fit into the view. |
 | [`padding`](#bounds-padding-and-viewpadding) | `PaddingInput` | `0` | Space in CSS pixels around `bounds` for the fit: one number, or `{top, right, bottom, left}`. |
-| `fitMaxZoom` | `number \| null` | `maxZoom` of `renderFirstView`, else 22 | The highest zoom of the fit to `bounds`, as `initialView.fitMaxZoom` of the description. |
+| `fitMaxZoom` | `number \| null` | `22` | The highest zoom of the fit to `bounds`, as `initialView.fitMaxZoom` of the description. |
 | [`viewPadding`](#bounds-padding-and-viewpadding) | `PaddingInput \| null` | `0` | Space in CSS pixels at the sides of the view that the map keeps free, as `padding` of the description: one number, or `{top, right, bottom, left}`. |
 | `renderWorldCopies` | `boolean \| null` | `true` | Whether copies of the world are drawn beside it, as `renderWorldCopies` of the description. |
 | `maxBounds` | `LngLatBoundsInput \| null` | | A box that the view cannot leave, as `maxBounds` of the description: `[[west, south], [east, north]]` or `[west, south, east, north]`. |
@@ -145,7 +119,7 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | `label` | `string` | `'Map'` | The `aria-label` of the SVG, which has `role="img"`. |
 | `layerFilter` | `(layerId: string) => boolean` | | A function that returns `false` for the ids of style layers to leave out of the render, for example dense building footprints. |
 | `inlineImages` | `boolean` | `false` | Whether raster tiles, the images of `image` sources and the icon sheet are embedded as data URIs instead of linked. |
-| `highDensity` | `boolean` | false in `renderToSVG`; in `renderToImage`, true when `pixelRatio` is above 1 | Whether the render uses the high-density (@2x) icon sheet and requests raster tiles at @2x. |
+| `highDensity` | `boolean` | `false` | Whether the render uses the high-density (@2x) icon sheet and requests raster tiles at @2x. |
 | `resolveImage` | `(name: string) => {svg: string; width: number; height: number} \| undefined` | | A function that returns an SVG icon for an image name that the sprite does not have, or `undefined` for a name that it does not handle. |
 | [`overrides`](#overrides) | `false \| Record<string, `[`SSROverrides`](#overrides)`>` | | Changes for the server render, for each id of a style layer: the same values as `map-jr:ssr` in the metadata of a layer, for example `{building: {hidden: true}, 'road-minor': {minzoom: 15}}`. |
 | `sources` | `Record<string, object>` | | Sources to add to the style, by id, as `sources` in the description of a map (`MapDescription`). |
@@ -161,7 +135,7 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | `allowHosts` | `string[]` | | The host names that the render can request, for example `['tiles.openfreemap.org']`, compared with the host of the URL without the port. |
 | `decodeImage` | `ImageDecoder` | | A function that decodes images of another format than PNG and lossless WebP, such as lossy WebP. |
 | [`tileZoomOffset`](#tilezoomoffset) | `number` | `0` | The number of zoom levels below the zoom of the render at which the server loads vector tiles, as a whole number. |
-| `precision` | `number` | 1 in `renderFirstView` and `renderElement`; in `renderToSVG` and `renderToImage` 0.25, and 0.5 in a view with pitch, on 3D terrain and on the globe | The step in pixels of the render to which the points of fills and lines are rounded, from 0.01 to 10. |
+| `precision` | `number` | `0.25`; `0.5` with pitch, 3D terrain or the globe | The step in pixels of the render to which the points of fills and lines are rounded, from 0.01 to 10. |
 <!-- ref:RenderOptions:end -->
 
 ### `style`
@@ -178,22 +152,22 @@ select `light`, and `renderFirstView` and `renderElement` render both schemes
 
 ### `center`
 
-A `center` with a longitude beyond a million degrees in either direction is wrapped into -180 to 180, which is the same place. The map wraps it in the same way. A longitude within that range is kept as it is given.
+A longitude beyond a million degrees in either direction is wrapped into -180 to 180, as the map wraps it. A smaller
+longitude is used as it is given.
 
 ### `bounds`, `padding` and `viewPadding`
 
-With `bounds`, the renderer fits the box into the view and uses neither `center` nor `zoom`, so the options can leave
-them out. `padding` is the space in CSS pixels that the box keeps from each side. The fit zooms in up to `fitMaxZoom`,
-else up to `maxZoom` of `renderFirstView`, else up to 22, as the map fits `initialView.bounds` up to `fitMaxZoom` or
-else `maxZoom` of the description. Pass the same values as the description, so that the first view and the map agree.
+With `bounds`, the renderer fits the box into the view and uses neither `center` nor `zoom`. `padding` is the space in
+CSS pixels that the box keeps from each side. The fit zooms in up to `fitMaxZoom`, else up to `maxZoom` of
+`renderFirstView`, else up to 22. Pass the same values as the description, so that the first view and the map agree.
 
-The option `padding` of the render is `initialView.fitPadding` of the description, and it applies only to the fit. The
-field `padding` of the description is the option `viewPadding`: it moves the center of the view, and the box fits into
-the part that it leaves free.
+| Option of the render | Field of the description | What it does |
+|---|---|---|
+| `padding` | `initialView.fitPadding` | Applies only to the fit. |
+| `viewPadding` | `padding` | Moves the center of the view, and the box fits into the part that it leaves free. |
 
-A value of `viewPadding`, `renderWorldCopies`, `maxBounds` or `centerElevation` that has the wrong type or range gives
-the warning [E3184](messages.md#e3184), and the render leaves that option out. `viewPadding` takes numbers of 0 or more,
-and `centerElevation` takes -11000 to 100000 meters.
+A value of `viewPadding`, `renderWorldCopies`, `maxBounds` or `centerElevation` that has the wrong type or range is
+left out with a warning. `viewPadding` takes numbers of 0 or more, and `centerElevation` takes -11000 to 100000 meters.
 
 ```js
 import {renderToSVG} from '@map-jr/map-jr-gl/server';
@@ -220,12 +194,11 @@ name, as in the map. The server draws it as follows:
 - An SVG document is drawn.
 - The URL of an image is drawn when a symbol layer names it literally and its size is given or the server can decode
   it (PNG, or lossless WebP, unless `decodeImage` is given). The SVG links to the URL, or embeds it with `inlineImages`.
-- The URL of an image whose answer is an SVG (its `content-type` is `image/svg+xml`, or its text starts with `<svg` or
-  `<?xml`) is drawn as an SVG document given as text. The size comes from `width` and `height` or from the `viewBox`,
-  the slots of a template are filled, and the markup is cleaned.
+- The URL of an image whose answer is an SVG document is drawn as an SVG document given as text: the size comes from
+  `width` and `height` or from the `viewBox`, and the slots of a template are filled.
 - The server fetches a URL when the size is missing, with `inlineImages`, or when the path ends in `.svg` or `.svgz`
-  (a `data:image/svg` URL included). The request counts against the [limits for requests](#limits-for-requests). An answer of `image/svg+xml` of more
-  than 200,000 bytes is not drawn and gets the warning E1300.
+  (a `data:image/svg` URL included). The request counts against the [limits for requests](#limits-for-requests). An
+  SVG answer of more than 200,000 bytes is not drawn, with a warning.
 - A URL with a size, without `inlineImages`, and whose path does not end in `.svg` or `.svgz` is linked without a
   request. If it answers with an SVG, the browser draws it, and it is not a template.
 - Any other image is not drawn, and the sprite image of its name is not drawn either. For a URL that answers with a
@@ -233,40 +206,29 @@ name, as in the map. The server draws it as follows:
   failure or a [limit for requests](#limits-for-requests) rejects the render, as the table of
   [Errors](#rendertosvg) says.
 
-An image can come from another party, as a style can, and the SVG of the render goes into a page. So the server
-writes only the parts of an SVG image that draw, and nothing of it can run script or load a document in the page:
+An SVG image can come from another party, and the SVG of the render goes into a page. So the server writes only the
+parts of an SVG image that draw, and nothing of it can run script or load a document in the page:
 
-- It keeps the drawing elements: `g`, `svg`, `defs`, `symbol`, `use`, the shapes (`path`, `rect`, `circle`,
-  `ellipse`, `line`, `polyline`, `polygon`), `text`, `tspan`, `textPath`, the gradients, `stop`, `clipPath`, `mask`,
-  `pattern`, `marker`, `image`, `filter` and the filter primitives other than `feImage`.
-- It leaves out every other element with its content: `script`, `style`, `foreignObject`, `a`, `title`, `desc`, the
-  animations (`animate`, `set` and the others), `iframe`, `embed`, `object`, any HTML element, and a name that has a
-  prefix (`svg:script`) or another case (`SCRIPT`).
-- A `style` element in a page styles the whole page, so the server does not write it. It writes each rule of a
-  class (`.st0 { fill: #e30613 }`, as Adobe Illustrator exports it) into the `style` attribute of each element of
-  that class. It leaves out the other rules (`path { … }`, `@media`), with the warning.
-- It keeps the geometry and presentation attributes, `id`, `class` and `style`. It leaves out the event handlers
-  (`onload` and the others), `xmlns` and every attribute that it does not know.
-- It leaves out an attribute whose value has a `url()` that does not refer to an `#id` of the image, a CSS function
-  that loads an image by a string (`image-set()`, `image()`, `src()` and `cross-fade()`), or a CSS escape.
-- `href` and `xlink:href` (written as `href`) refer to an `#id`. In `image`, they can also refer to an image by an
-  `http:`, `https:`, `data:image/` or relative URL, which the browser of the visitor requests. Any other `href` is left
-  out.
-- It leaves out comments, CDATA, declarations (`<!DOCTYPE …>` with the entities that it declares) and processing
-  instructions. A reference to an entity other than `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;` and a character
-  number stays as text. Markup that is not well-formed ends the image at that point, and an element that is not
-  closed is closed at the end.
+- It keeps the drawing elements: `g`, `svg`, `defs`, `symbol`, `use`, the shapes, `text`, `tspan`, `textPath`, the
+  gradients, `stop`, `clipPath`, `mask`, `pattern`, `marker`, `image`, `filter` and the filter primitives other than
+  `feImage`.
+- It leaves out every other element with its content, such as `script`, `style`, `foreignObject`, `a`, the
+  animations and any HTML element.
+- It writes each rule of a class in a `style` element (`.st0 { fill: #e30613 }`, as Adobe Illustrator exports it) into
+  the `style` attribute of each element of that class, and leaves out the other rules (`path { … }`, `@media`).
+- It keeps the geometry and presentation attributes, `id`, `class` and `style`. It leaves out the event handlers and
+  every attribute that it does not know, and an attribute whose value has a `url()` that does not refer to an `#id`
+  of the image, a CSS function that loads an image by a string (`image-set()` and the others), or a CSS escape.
+- `href` and `xlink:href` refer to an `#id`. In `image`, they can also refer to an `http:`, `https:`, `data:image/`
+  or relative URL, which the browser of the visitor requests. Any other `href` is left out.
+- It leaves out comments, declarations such as `<!DOCTYPE …>`, and processing instructions. An element with a prefix
+  (`svg:script`) or in another case (`SCRIPT`) is left out too. Markup that is not well-formed ends the image at that
+  point.
 
-The map in the browser draws an SVG image as an image (`<img>`), where no script runs, so it draws the parts that
-the server leaves out, such as an animation (its first frame) or a `foreignObject`. For each image of which the
-server leaves out a part, each render writes the warning `E3227` with up to five of those parts. Parts that only an
-editor or an assistive technology reads (`title`, `desc`, `metadata`, `role`, `data-*`, `aria-*` and the attributes
-of Inkscape) are left out without the warning.
-
-Each id that the server keeps in an SVG image then starts with the id of the image in the output, such as `i0-`, and so
-does each reference to it (`url(#…)` and `href`). So two images that use the same id each keep their own gradient,
-clip path or filter, and a reference to an id that the server left out finds no element, not an element of another
-image.
+The map in the browser draws an SVG image as an `<img>`, so it draws the parts that the server leaves out, such as an
+animation (its first frame) or a `foreignObject`. For each image of which the server leaves out a part that draws, each
+render writes the warning `E3227` with up to five of those parts. Parts that only an editor or an assistive technology
+reads (`title`, `desc`, `metadata`, `role`, `data-*`, `aria-*`) are left out without the warning.
 
 ### Web fonts
 
@@ -274,77 +236,55 @@ The labels name their font family in the SVG (`font-family`). The server loads n
 widths of the glyph files of the style (`glyphs`), which the map draws with, and with an estimate of the widths where it has no
 glyph file. The fonts come from `font-faces` of the style and from `fonts` of the options, as in the map.
 
-The server moves each character of a glyph file that stands upright in a vertical label (CJK characters and Hangul,
-punctuation included) up or down by the height at which the font of that file places its kana and ideographs, as the map
-draws it. This holds in a vertical label (`text-writing-mode`), in a horizontal line of a point label, and in a label along a
-line (`symbol-placement` of `line` or `line-center`), where each character moves across the line in its own direction.
-
 | Entry | What it does with a web font |
 |---|---|
 | `renderFirstView`, `renderElement` and the `ssr` prop | Writes an `@font-face` rule for each font into the `<style>` element of the first view, so that the browser loads the file before the map takes over. |
 | `renderToSVG` | Writes no `@font-face`. A standalone SVG shows the labels in the fonts of the page that shows it, or in the fallback font of `fontFamily`. |
 | `renderToImage` | Draws the labels in the fonts that the renderer has. Register a font file with `renderer.registerFont(bytes)` of Takumi. |
 
-For a style with `glyphs`, each render requests the glyph files of the text of the view with `fetch`, within its own
-`allowHosts`, `timeout` and `requestTimeout`. It requests at most 32 glyph files in one render, and the labels of the
-other files of that render have estimated widths, with the warning E3689.
+For a style with `glyphs`, each render requests the glyph files of the text of the view with `fetch`, within the
+[limits for requests](#limits-for-requests) of the render. The glyph files have these limits:
 
-The server reads at most 1 MB of each glyph file after decompression, or `maxBytes` when that is smaller. It aborts the
-request of a larger file at that limit. It also aborts a request whose `Content-Length` header is above the limit,
-before it reads the body.
+- A render requests at most 32 glyph files. The labels of the other files have estimated widths, with the warning
+  E3689.
+- The server reads at most 1 MB of each glyph file after decompression, or `maxBytes` when that is smaller, and aborts
+  a larger file.
+- The library keeps no glyph files between renders. To keep them, pass a `fetch` that caches them: see
+  [Cache the glyph files](#cache-the-glyph-files).
 
-The library keeps no glyph files between renders, so each render requests the files that it needs. To keep them, pass a
-`fetch` that caches them: see [Cache the glyph files](#cache-the-glyph-files).
+A glyph file that fails to load or to read gives its characters estimated widths, with one warning E3689 for each
+host, for the first 100 hosts in the process. A character that has no glyph in its file also has an estimated width, with no warning. A line with a letter of
+Hebrew, Arabic, Syriac, Thaana, the scripts of India, Thai, Lao, Tibetan, Myanmar or Khmer has estimated widths for
+all its characters, because the map draws such a line with a font of the system.
 
-A glyph file that fails leaves the estimate below for its characters. Besides a request that fails, a glyph file fails
-when it is empty, cut short or not a glyph file, or when a glyph has an advance above 255. A character that has no
-glyph in its file also has the estimated width, with no warning.
+Without a glyph file, the estimated width of a letter, digit or sign of ASCII or Latin is that of Open Sans (that of
+San Francisco, Segoe UI and Roboto when the first name of `text-font` has the family `system-ui`), a CJK character
+is 1 em, and a character of any other script is 0.54 em.
 
-The server writes one warning E3689 for each host of failed glyph files. It warns for the first 100 hosts in the
-process, and then writes no more E3689 warnings.
+The first view of `renderFirstView`, `renderElement` and the `ssr` prop draws the labels in a font of the page. So
+that a label keeps its width when the map takes over, each straight line of two or more characters whose widths all
+come from glyph files has the SVG attribute `textLength`, with the width that the map draws. The browser changes the
+space between the characters to reach that width. In a page font that is much wider than the glyph files, the
+characters can overlap.
 
-The server takes the width of each character from the first row of this table that it matches:
+A label along a line, a column of vertical text, and a line with an image, with one character
+or with a character that has no glyph file keep the width of the page font. `renderToSVG` and `renderToImage` write no
+`textLength`.
 
-| Characters | Width |
-|---|---|
-| A character of a glyph file that loaded, in a line with no character of Hebrew, Arabic, Thai, Lao, Tibetan, Myanmar, Khmer or a script of India | The advance in the glyph file, as in the map |
-| Letters, digits and signs of ASCII, and accented Latin letters, with no glyph file, when the first name of `text-font` has the family `system-ui` (such as `system-ui Bold`) | About the mean width of the character in San Francisco, Segoe UI and Roboto at weight 400 and 24 px; 3% more for weight 500 and 600, and 5% more for weight 700 or more |
-| Letters, digits and signs of ASCII, and accented Latin letters, with no glyph file, in any other font | The width of the character in Open Sans at weight 400, also for weight 600; 0.04 em more for weight 700 or more |
-| Combining accents of Latin, vowel marks of Arabic, and bidi controls (U+200B to U+200F, U+202A to U+202E, U+2066 to U+2069) | 0 em |
-| Ideographs, kana, Hangul, fullwidth forms, and the vertical forms of CJK punctuation | 1 em |
-| Arabic letters that join only the letter before them (alef, dal, reh, waw and their forms, teh marbuta) or none (hamza) | 0.3 em |
-| Other scripts, including the other Arabic letters | 0.54 em |
+A label in a font of other widths than the server computed is drawn wider or narrower, and so are the
+`icon-text-fit` boxes around it.
 
-A line with a letter of Hebrew, Arabic, Syriac, Thaana, the scripts of India, Thai, Lao, Tibetan, Myanmar or Khmer takes
-the estimate for each of its characters, because the map draws such a line with a font of the system.
+The server also breaks a label into lines by its own widths, and the map breaks it by the font that the browser uses.
+When the font of the visitor is wider than the table and a label is near its `text-max-width`, the map breaks a label
+that the first view draws as one line, and the label changes when the map takes over.
 
-The first view of `renderFirstView`, `renderElement` and the `ssr` prop draws the labels in a font of the page, which
-is wider or narrower than the glyph files. So each straight line of two or more characters whose widths all come from
-glyph files has the SVG attribute `textLength`, with the width that the map draws, letter spacing included. The
-browser changes the space between the characters of the line to reach that width, and the label keeps its width when the
-map takes over.
+For example, "Schuylkill Expressway" at 11 px is 120.8 px in DejaVu Sans, which is over the default `text-max-width`
+of 10 ems (110 px). The server cannot know the font of the visitor. For a label that must not change, give it a
+`text-max-width` that is wide enough for the widest font that it can meet.
 
-When the font of the page is narrower than the glyph files, the browser spreads the characters. When it is much wider,
-the browser moves the characters closer, and they can overlap. For example, a label "Philadelphia" at 18 px with the
-glyph files of Open Sans Semibold, drawn in Courier New, has characters that overlap by up to 2.6 px.
-
-These lines keep the width of the font of the page:
-
-- a label along a line, and a column of vertical text;
-- a line with an image, a line of one character, and a line with a character that has no glyph file.
-
-`renderToSVG` and `renderToImage` write no `textLength`.
-
-A label in a font of other widths is drawn wider or narrower than the server computed, and so are the `icon-text-fit`
-boxes around it.
-
-The map measures and draws each label at 24 px and scales it to its size, and the first view does the same: each
-`<text>` has `font-size="24"` and a `transform` that scales it to the size of the label, and the labels have
-`text-rendering="geometricPrecision"`, without which Safari takes the widths of the size on the screen. A font whose
-width changes with the size, such as San Francisco (the font of `system-ui` on macOS), therefore has the same width in
-the first view as in the map.
-
-`renderToSVG` and `renderToImage` draw each label at its size. On macOS a label of San Francisco at 12 px is about 9%
+The first view draws each label at 24 px and scales it to its size, as the map does, so a font whose width changes with
+the size, such as San Francisco (`system-ui` on macOS), has the same width in the first view as in the map.
+`renderToSVG` and `renderToImage` draw each label at its size: on macOS, a label of San Francisco at 12 px is about 9%
 wider in their SVG than in the map.
 
 A relative URL in `fonts` is left out: write an absolute URL. The first view keeps `http:`, `https:` and `data:` URLs only, and an `http:` or `https:` URL only when its host is in `allowHosts`
@@ -379,45 +319,26 @@ ignores this key.
 | `maxzoom` | `number` | | Replaces the `maxzoom` of the layer in server output. |
 | `paint` | `Record<string, unknown>` | | Paint properties for server output; each replaces the property of the same name of the layer, and the others stay. |
 | `layout` | `Record<string, unknown>` | | Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. |
-| `simplify` | `number` | | How much of fills and lines to drop, in pixels (default 0.6; in `renderFirstView` 3 for fills, 2 for lines), or the size of a shaded pixel of a `hillshade` layer (default 1; 3 in `renderFirstView`). |
-| `minSize` | `number` | | Drop features smaller than this many pixels (default 0.8; in `renderFirstView` 8 for fill and fill-extrusion layers). |
+| `simplify` | `number` | `0.6`; `1` on a `hillshade` layer | How much of fills and lines to drop in pixels, or the size of a shaded pixel of a `hillshade` layer. |
+| `minSize` | `number` | `0.8` | Drop features smaller than this many pixels. |
 | [`precision`](#precision) | `number` | | The step in pixels to which the points of the fills and lines of the layer are rounded, from 0.01 to 10, as `precision` of the render. |
 <!-- ref:SSROverrides:end -->
 
 In `filter`, `["zoom"]` is the zoom of the render rounded down to a whole number. At zoom 13.5,
 `["step", ["zoom"], false, 13, true]` passes and `[">=", ["zoom"], 13.5]` does not.
 
-`simplify` drops the vertices of each ring of a fill and of each line by the method of Visvalingam-Whyatt. A vertex
-goes when the triangle that it makes with its two neighbors has an area under (`simplify` / 2)² square pixels, and the
-smallest triangle goes first. A spike or a zigzag is a thin triangle, so it goes before a corner of the outline.
+`simplify` drops the vertices of fills and lines that change the shape least: a vertex goes when the triangle that it
+makes with its two neighbors has an area under (`simplify` / 2)² square pixels. The first and the last point of each
+ring and line stay. With a `simplify` of 0 or less, only a vertex that rounds to the same point of the grid of
+[`precision`](#precision) as the one before it goes.
 
-The first and the last point of each ring and line stay. With a `simplify` of 0 or less, only a vertex that rounds to
-the same point of the grid of [`precision`](#precision) as the one before it goes.
+The defaults in the table are those of `renderToSVG` and `renderToImage`. `renderFirstView` and `renderElement` use
+larger values of `simplify` and `minSize`: see [`renderFirstView`](#renderfirstview) and [Hillshade](#hillshade).
 
-Before `minSize` and `simplify`, the lines of one tile and one layer that have the same paint and share an end point
-are joined into one line, and a line is reversed where that makes the ends meet. Where more than two lines meet, the
-line goes on along the one that turns least. `minSize` then tests each joined line, so the short pieces of a long road
-stay.
-
-Lines are joined in a view without pitch and in a first view (`renderFirstView`, `renderElement` and the `ssr` prop),
-also with pitch. Some lines are not joined:
-
-- `renderToSVG` and `renderToImage` with `pitch` draw each line in pieces of their own width, and they join no lines.
-- A line with `line-dasharray`, `line-offset` or `line-gradient` is not joined, because the map starts the dashes, the
-  offset and the gradient again for each line.
-- A line of round caps and round joins is joined at a turn of up to 90°. A sharper turn is not joined, so two equal
-  lines, or a line that goes back along another, stay two lines.
-- With another `line-cap` or `line-join`, two lines are joined only where the outline of the join is at most half a
-  pixel from that of the two caps that the map draws, so at a slight turn. With butt caps and a width of 4 pixels, that
-  is a turn of up to 14°. Where the width depends on the feature, the turn is that of a width of 16 pixels (3.6° with
-  butt caps).
-- The line layers of one source, source layer, `filter` and [`precision`](#precision) are joined as the strictest of
-  them allows, so that a casing and the line above it keep one shared path. When one of them is dashed, none of them is joined. Only the
-  layers that the render draws count: a layer with `visibility: "none"`, one outside its `minzoom` and `maxzoom`, and
-  one that `overrides` hides do not.
-- At a point where more than eight lines end, no line is joined.
-- Lines of two tiles are not joined. A road that crosses the edge of a tile is two lines there, and a `minSize` of more
-  than a few pixels can leave out a short piece at the edge of a tile.
+Before `minSize` applies, the render joins the lines of one tile and one layer that have the same paint and meet end
+to end with a slight turn, so the short pieces of a long road stay. Lines of two tiles are not joined, so a `minSize`
+of more than a few pixels can leave out a short piece of a road at the edge of a tile. A line with `line-dasharray`,
+`line-offset` or `line-gradient` is not joined, nor is a line of `renderToSVG` or `renderToImage` with `pitch`.
 
 ### Defaults of the style
 
@@ -450,15 +371,12 @@ order:
 5. The default of the function: see [`precision`](#precision), and `simplify` and `minSize` of [`overrides`](#overrides).
 
 So a page can pass `precision: 2` and keep one layer at 1 pixel with `overrides: {water: {precision: 1}}`. `simplify` and
-`minSize` have no option of the render, so for them `overrides` is the only value of the render, and it comes first.
+`minSize` have no option of the render, so for them `overrides` comes first.
 
-A value of the style that is not a number in the range of its key is ignored with a warning (E13711), and the next
-value in the list applies. A negative `tileZoomOffset` is such a value, because it would multiply the tile requests by
-four for each step. `overrides: false` ignores the root of the style too.
-
-A key that the render does not read warns E3711, and a `map-jr:ssr` that is not an object warns E23711 and is ignored.
-In one render, each key warns once at the root, once in the layers and once in `overrides`, and the render writes at
-most 20 of these warnings.
+A value of the style that is not a number in the range of its key, a negative `tileZoomOffset` included, is ignored
+with a warning (E13711), and the next value in the list applies. `overrides: false` ignores the root of the style too.
+A key that the render does not read warns E3711. In one render, each key warns once at the root, once in the layers and
+once in `overrides`, and the render writes at most 20 of these warnings.
 
 This render of OpenFreeMap Liberty rounds the points of all layers to 2 pixels, and those of the water to half a pixel.
 It draws from the tiles of zoom 13:
@@ -498,9 +416,8 @@ many tiles.
 - The style is evaluated at the zoom of the render, so the filters, the widths and the other values of the zoom are
   those of the live map.
 - The `tiles` of the result are the tiles of the zoom of the render, which the live map requests.
-- A style sets a value of 0 or more in `metadata["map-jr:ssr"]` at its root
-  ([Defaults of the style](#defaults-of-the-style)), so it can lower the number of tile requests and cannot raise it.
-  The option of the render comes before it.
+- A style can set a value of 0 or more at its root ([Defaults of the style](#defaults-of-the-style)). The option of the
+  render overrides it.
 
 ### `precision`
 
@@ -521,19 +438,16 @@ A first view that the page shows larger than the render shows the step larger by
 element that is larger than `width` by `height`, and with `bounds`, where the picture fills the element. Pass the size
 that the element has on most screens, or a smaller `precision`, for example `0.5` for an element twice as large.
 
-A view with pitch, 3D terrain and the globe round the points on the screen to the step. As the option of the render,
-a value outside 0.01 to 10 makes the render reject (E3668). In a layer, in `overrides` and at the root of the style,
-such a value warns (E13711) and is ignored.
+As the option of the render, a value outside 0.01 to 10 makes the render reject (E3668). In a layer, in `overrides`
+and at the root of the style, such a value is ignored with a warning.
 
 A layer sets a step of its own with `precision` in `map-jr:ssr` or in [`overrides`](#overrides), and a style sets the
-step of all its layers at its root ([Defaults of the style](#defaults-of-the-style) has the order). The option of the
-render overrides both, and a layer in `overrides` overrides the option. Two layers with different steps round the same point to different places, by up to half of
-each step:
+step of all its layers at its root ([Defaults of the style](#defaults-of-the-style) has the order). Two layers with
+different steps round the same point to different places, by up to half of each step:
 
 - A line and its casing can be up to half of the larger step off center, so the casing shows wider on one side.
 - Two fills that meet along an edge can leave a gap or overlap there, up to half of the larger step wide.
-- The two layers no longer share their paths, so the SVG writes the path data of each, and the line layers of one
-  source, source layer and filter join their lines each as its own `line-cap` and `line-join` allow.
+- The two layers no longer share their paths, so the SVG is larger.
 
 ### `fetch`
 
@@ -639,39 +553,19 @@ height: 100%`. A map of `@map-jr/map-jr-gl` or of `@map-jr/map-jr-gl/maplibre-co
 `data-map-jr-ssr` from its container when it has loaded the tiles of its first view.
 
 The SVG groups the output of each style layer that draws something in the view as `<g data-layer="<layer id>">`, in
-the order of the style, so that an editor such as Illustrator or Inkscape can tell the layers apart. The group of a
-symbol layer has its icons and then its text, so a layer that comes after it in the style is drawn over its labels, as
-in the map.
+the order of the style, so that an editor such as Illustrator or Inkscape can tell the layers apart.
 
-The SVG draws each icon with its `icon-opacity`. It draws an SDF icon of the sprite through an SVG filter, in its
-`icon-color` and with the halo of `icon-halo-color`, `icon-halo-width` and `icon-halo-blur`. The filter first blurs the
-distance field of the icon by 0.25 px of the image, because without the blur Safari applies the cutoff on the pixels of
-the image, and a magnified icon, such as one with `icon-size` 2, has an edge in steps.
+An icon that `icon-text-fit` scales is drawn with `image-rendering: pixelated`, as the map does, when the view has no
+pitch, `icon-size` is the constant 1, `icon-rotate` is the constant 0, and the `pixelRatio` of the image is that of
+its sheet (2 for a sheet whose name ends in `@2x.png`, else 1). The SVG draws every other icon smoothed.
 
-The SVG draws the halo of text as a stroke, and with `text-halo-blur` above 0 as a blurred copy of the text under the text.
+The SVG draws each icon with its `icon-opacity`, and an SDF icon of the sprite in its `icon-color` with the halo of
+`icon-halo-color`, `icon-halo-width` and `icon-halo-blur`. It draws the halo of text, and blurs it when `text-halo-blur`
+is above 0.
 
-The SVG shows an icon of the sprite as a part of the PNG of its sheet. With `inlineImages`, the server reads the size of
-the sheet from the header of the PNG. Without `inlineImages`, the server does not fetch the PNG, and the `<image>` of the
-sheet has no `width` and `height`, so that the browser uses the size of the PNG.
-
-An icon that `icon-text-fit` scales is drawn with `image-rendering: pixelated`, as the map reads single pixels of the
-image for it, when all of these are true:
-
-- The view has no pitch, and the icon is not aligned with the map in pitch.
-- `icon-size` is the constant 1 and `icon-rotate` is the constant 0.
-- The `pixelRatio` of the image is that of the sheet: 2 for a sheet whose name ends in `@2x.png`, else 1.
-
-The sharp drawing applies to an image whose `pixelRatio` matches its sheet. An upright icon of `pixelRatio` 1 is also
-cut at whole pixels, which an icon of `pixelRatio` 2 is not. The SVG draws every other icon smoothed, including an SDF icon
-and an image that the caller added.
-
-A header that is
-shorter than 24 bytes or is not the header of a PNG leaves the size that the icons of the JSON file reach.
-
-The layer id is in `data-layer` and not in
-`id`: an `id` must be unique in a document, the SVG already uses `c0`, `p0`, `i0`, `f0` and `sprite` as ids, and two SVGs on
-one page share one set of ids. To show two maps on one page, use `renderFirstView`, whose ids differ between maps, or
-show each SVG of `renderToSVG` in an `<img>` or as a file of its own.
+Two SVGs of `renderToSVG` on one page use the same ids for their definitions. To show two maps on one page, use
+`renderFirstView`, whose ids differ between maps, or show each SVG of `renderToSVG` in an `<img>` or as a file of its
+own.
 
 ## What the server renderer does not draw
 
@@ -692,42 +586,26 @@ everything when it takes over in the browser.
 | Images that a page adds with `map.addImage` of `@map-jr/map-jr-gl/maplibre-compat` | Nothing. Pass them as [`images`](#images), or return them from `resolveImage`. |
 | Images of `images` that are not SVG documents | Nothing for that image. |
 
-The render applies `fill-translate`, `line-translate` and `circle-translate`, with their `-anchor` (`map` turns the offset with the
-bearing, `viewport` does not), as a move in pixels of the screen. A `fill` or `line` tile moves with its clip, so the tiles stay joined.
+The render draws the layer blends (`fill-layer-blend`, `line-layer-blend`, `raster-layer-blend`) with the CSS
+`mix-blend-mode`, and the paint properties `raster-hue-rotate`, `raster-saturation`, `raster-contrast`,
+`raster-brightness-min` and `raster-brightness-max` with an SVG filter. A viewer of SVG that does not support these,
+such as some image converters, draws the layer without the blend or the adjustment.
 
-The render applies `fill-layer-opacity` and `line-layer-opacity` of `fill` and `line` layers as `opacity`, and the `fill-layer-blend`,
-`line-layer-blend` and `raster-layer-blend` of their layers as `mix-blend-mode`, on the `<g data-layer>` group of the layer. Overlapping
-features form one surface, as in the map. A value of the blend that the style specification does not list is left out. A viewer that does
-not support `mix-blend-mode` in SVG (some image converters) draws the layer without the blend.
+These patterns differ from the map:
 
-The render applies `raster-hue-rotate`, `raster-saturation`, `raster-contrast`, `raster-brightness-min` and `raster-brightness-max`
-of a `raster` layer as one `<feColorMatrix>` filter, composed in the order of the shader of the map, and applies `raster-resampling`
-`nearest` as `image-rendering: pixelated`. Layers with the same values share one filter. A viewer that does not support SVG filters
-(some image converters) draws the tiles without the adjustment. The render does not apply `raster-fade-duration`, because an SVG
-is one still frame in which every tile has arrived.
-
-The render draws `background-pattern`, `fill-pattern` and `fill-extrusion-pattern` (the footprint) as an SVG `<pattern>` of the
-image of the sprite or of `images`. As in the map, the image repeats at its size divided by its `pixelRatio` in pixels of the
-world at the whole zoom below the zoom of the render, from the corner of the world.
-
-The render applies the opacity of the layer and ignores its color, except for an image of the sprite that is a distance field
-(`sdf: true`), which a `fill-pattern` draws in its `fill-color`. A pattern whose image the sprite and `images` do not have draws
-nothing, as in the map. These cases differ from the map:
-
-- In a view with `pitch`, on the globe or on 3D terrain, the pattern of each tile is the affine map of the ground at the point of
-  the tile nearest to the center of the view, and not the perspective of the map. The size of the image changes from tile to
-  tile, so the images of two tiles can meet with a step at the edge of the tiles. The fixture `background-pattern/pitch` of the
-  render tests differs in 22 % of its pixels from the map, and `projection/globe/background-pattern` in 32 %.
-- A distance field with a `fill-color` that has a value for each feature is drawn as its picture, without the color.
+- In a view with `pitch`, on the globe or on 3D terrain, the images of `background-pattern`, `fill-pattern` and
+  `fill-extrusion-pattern` have one size in each tile, so the images of two tiles can meet with a step at the edge of
+  the tiles.
+- An image of the sprite that is a distance field (`sdf: true`), in a `fill-pattern` whose `fill-color` has a value for
+  each feature, is drawn without the color.
 
 Each render writes one warning (`E2434`) for each layer that it leaves out because of its type, its source or its `line-pattern`,
 when the layer is visible at the zoom of the render. The warning names the id of the layer. To leave such a layer
 out of the server render without the warning, set `overrides: {"<layer id>": {hidden: true}}` or return `false` for
 its id from `layerFilter`.
 
-The first render in one of these projections writes one warning (`E13208`) for the process. The map draws the
-projection in the browser. The render writes no warning with the projection `{type: 'mercator'}`, which asks for the
-Mercator picture:
+The first render in a projection of the table writes one warning (`E13208`) for the process. To render the Mercator
+picture with no warning:
 
 | Function | What to write for the Mercator picture |
 |---|---|
@@ -740,75 +618,34 @@ so the button changes when the map takes over.
 
 ### Lines with `line-gradient`
 
-A line with `line-gradient` has the colors of the gradient, and its `line-color` has no effect. The render draws the
-line in bands of one color: at most 64 bands over the whole line, and each band at least 4 pixels long, so that a line
-shorter than 8 pixels has one color. The `line-cap` of the layer is at the two ends of the line, and the lines of a
-layer are drawn in the order of their features, as in the map.
-
-A band of a `step` gradient ends at a stop. Where the stops are closer together than a 64th of the line or than 4
-pixels, a band covers several stops and has the color at its middle.
+The render draws a line with `line-gradient` in bands of one color: at most 64 bands over the whole line, and each band
+at least 4 pixels long, so that a line shorter than 8 pixels has one color. Where the stops of a `step` gradient are
+closer together than that, a band covers several stops and has the color at its middle.
 
 These parts of a line with `line-gradient` differ from the map:
 
 | Part | What the render shows |
 |---|---|
-| `line-dasharray` | The dashes have the lengths of a line without a gradient. The map measures them along the whole line. The paragraph after the table has an example. |
+| `line-dasharray` | Each dash is `line-width` times its value long, as on a line without a gradient. The map measures the dashes along the whole line. |
 | Dashes with `line-cap: round` | The dashes have butt ends, except at the two ends of the line. |
 | Dashes in a view with `pitch` | A dash can break where one band meets the next. |
 | `line-offset` | The line has notches near the inner corners of a zigzag. |
 | Colors of the gradient that are partly transparent | The faint parts show stripes where two bands overlap. |
 | Two lines of one layer that cross, with `line-opacity` below 1 | The crossing has the opacity of one line. The map draws the crossing darker. |
 
-The render makes each dash of a gradient line `line-width` times its value of `line-dasharray` long, in pixels, as on a
-line without a gradient. The map measures the dashes of a gradient line along the whole line when the source has
-`lineMetrics`. At a `line-width` of 6 with `line-dasharray: [2, 1]`, the render repeats the pattern every 18 pixels,
-and the map every 4.5 pixels.
-
 ## Hillshade
 
-The server renderer draws a `hillshade` layer as PNG images embedded in the SVG as data URIs. In a flat view it has one
-image for each elevation tile of its `raster-dem` source. With `pitch`, with 3D terrain and on the globe it has one
-image of the whole view.
+The server renderer draws a `hillshade` layer as PNG images embedded in the SVG, with every paint property of the
+layer. The images are large, because a hillshade has fine detail that PNG does not compress well:
+[Size and speed](../guide/size-and-speed.md#download-size) gives the size of one tile and of a view.
 
-The render loads the tiles that the map loads for the layer, decodes them with the `encoding` of the source, and shades
-each pixel as the shader of the map does. The shading takes every paint property of the layer: `hillshade-method`,
-`hillshade-illumination-direction`, `hillshade-illumination-altitude`, `hillshade-illumination-anchor` (with
-`viewport`, the light turns with `bearing`), `hillshade-exaggeration`, `hillshade-shadow-color`,
-`hillshade-highlight-color`, `hillshade-accent-color` and `resampling`.
-
-- An elevation tile follows the rule of a raster tile in the [table of errors](#rendertosvg): a tile that the server
-  does not have (HTTP 404 or 204) is drawn as the part of its nearest ancestor, and another failure rejects. The tiles
-  count against `maxTiles`. When the source is also that of 3D terrain, the layer has the tiles of the ground, each
-  loaded once, and a tile that fails has the warning E3212 of 3D terrain and is drawn as the part of an ancestor.
-- With `pitch`, with 3D terrain and on the globe, the server draws each shaded tile into the image of the view
-  through cells of the tile, each cell as two triangles. A tile has 8 by 8 cells, which follow the ground on 3D
-  terrain. On the globe the cells are those of a raster tile, at most 1/16 of the world each. A cell that reaches past
-  the near plane of the map is cut there, and its part in front of the near plane is drawn.
-  - Each pixel of the view takes the shaded tile with smoothing (or the nearest pixel with `resampling: 'nearest'`)
-    at the point that the perspective of its cell puts there. Where two cells cover one pixel, the cell nearer to the
-    camera draws it.
-  - The cells and the tiles meet without a line. The edge of the layer at the near plane and at the horizon of the
-    globe has no anti-aliasing.
-- The image of the view has 1.5 pixels for each shaded pixel along each side (see `simplify` below) and at most one
-  for each pixel of the view: one in `renderToSVG` and `renderToImage`, and 0.5 in `renderFirstView` and
-  `renderElement`. It has only the rows and the columns of the view that the tiles draw, and one more on each side.
-  The SVG scales it to the view with smoothing.
-- In a flat view the images of a hillshade have alpha, so the tiles cannot overlap as raster tiles do. Without
-  `bearing`, the render puts the edges of the tiles on whole pixels, so that they meet without a line. With a bearing,
-  a faint light line can show along the edges of the tiles.
-- Each channel of a shaded tile is rounded to 32 levels (steps of 8 of 255), which changes a pixel by at most 4 of 255.
-  The rounding makes the image about 20% smaller than 64 levels.
-- The server shades only a box around the part of a tile that the view shows, so a tile of a source past its
-  `maxzoom` gives a small image. A tile that the view does not show is not shaded. With `pitch`, with 3D terrain and
-  on the globe, the box holds each point of the tile that a pixel of the image of the view samples.
-- An image is large, because a hillshade has fine detail that PNG does not compress well.
-  [Size and speed](../guide/size-and-speed.md#download-size) gives the size of one tile and of a view.
+- An elevation tile follows the rule of a raster tile in the [table of errors](#rendertosvg). When the source is also
+  that of 3D terrain, a tile that fails has the warning E3212 of 3D terrain and is drawn as the part of an ancestor.
 - [`simplify`](#overrides) of the layer (in `overrides` or `metadata["map-jr:ssr"]`) sets the size of one shaded pixel
-  in pixels of the view. The default is 1 in `renderToSVG` and `renderToImage`, which shade each pixel of the
-  elevation tile and give full detail. The default is 3 in `renderFirstView` and `renderElement`, because their bytes
-  are in the page: a tile of 256 pixels that covers 256 pixels of the view then gives an image of 86 pixels, about a
-  seventh of the size, which the SVG scales up with smoothing, so the relief is less sharp than in the map.
-- A `simplify` of the layer applies to every render function.
+  in pixels of the view, in every render function. The default is 1 in `renderToSVG` and `renderToImage`, which gives
+  full detail. The default is 3 in `renderFirstView` and `renderElement`: the image is about a seventh of the size,
+  and the relief is less sharp than in the map.
+- In a flat view with a bearing, a faint light line can show along the edges of the tiles.
 - `hidden: true` in `overrides` leaves the layer out, requests no elevation tile for it and writes no warning. The map
   draws the layer when it takes over.
 
@@ -832,65 +669,42 @@ In a view with pitch, the render functions draw lines as follows:
 | `renderToSVG`, `renderToImage` | Drawn in pieces. The pitch foreshortens the width of each piece as in the map, so the line is thinner farther from the camera. | Drawn in pieces, with dashes on the ground as in the map and one length in pixels for each piece. |
 | `renderFirstView`, `renderElement` | One width, the mean width of the line on the screen, because the bytes of a first view are in the page. | Drawn in pieces, as in `renderToSVG`. |
 
-The pieces make the SVG of a view with pitch larger: by about 4% (gzip) at zoom 15 and 7% at zoom 12 for a street style.
-A line with `line-gradient` has one width in every render function, the mean width of the line on the screen, and its
-dashes have one length. A circle with `circle-pitch-alignment: map` lies on the ground as an ellipse, as in the map.
+The pieces make the SVG of a view with pitch a few percent larger. A line with `line-gradient` has one width in every
+render function, the mean width of the line on the screen, and its dashes have one length.
 
-A raster tile is cut into cells of at least a quarter of the tile on a side, and a cell can be up to about 15 px off
-at pitch 60. A tile past the `maxzoom` of its source, whose image can be many times wider than the view, is cut further,
-until each cell is within about 4 px of where the map draws it.
+A raster tile can be up to about 15 px off at pitch 60. In a very high pitch with a tile far past the `maxzoom` of its
+source, some parts of the tile are left out and the background shows there. A tile more than about 14 levels past its
+`maxzoom` can leave the bottom of the view empty. A tile is cut into cells and halved at most 1024 times, and a cell
+that is still far off then is left out.
 
-A tile is halved at most 1024 times, where the cells
-farthest off are halved first. A cell that is still far off when the halvings end is left out, and the background shows
-there. At zoom 15 over a source of `maxzoom` 10, a view of 4096 by 4096 px at pitch 85 leaves out 17 of the 920 cells
-of its nearest tile.
-
-A cell that reaches past the near plane of the map is cut into smaller cells, and the render draws those in front of
-the near plane.
-
-A part is at least 1/16384 of its tile on a side, so a tile more than about 14 levels past its `maxzoom`
-can leave the bottom of the view empty. An `image` source on the globe is not cut, and its cells that reach past the
-near plane are left out.
-
-A view shows the horizon above a pitch of about 72 degrees, so `maxPitch` must be above its default of 60. The render then draws a linear gradient above the horizon line from `sky-color` to `horizon-color`, over `sky-horizon-blend` (default 0.8) times half the height, and draws the background only below the line, as the map does. A style without `sky` draws no sky. The render does not draw the fog on the ground (`fog-color`, `fog-ground-blend`, `horizon-fog-blend`). On the globe it draws the atmosphere and no sky (see [The globe](#the-globe)).
+A view shows the horizon above a pitch of about 72 degrees, so `maxPitch` must be above its default of 60. The render
+then draws the `sky` of the style as a gradient above the horizon, from `sky-color` to `horizon-color`. A style
+without `sky` draws no sky. The render does not draw the fog on the ground (`fog-color`, `fog-ground-blend`,
+`horizon-fog-blend`). On the globe it draws the atmosphere and no sky (see [The globe](#the-globe)).
 
 ### 3D terrain
 
 With 3D terrain (`terrain` of the style or of the options, with an `exaggeration` above 0), the server renderer draws
 the layers on the ground, as the map draws them at rest:
 
-- It loads the elevation tiles of the `raster-dem` source that the mesh of the ground of the map reads: for each tile of
-  the ground, the tile one level less detailed, within the `minzoom` and the `maxzoom` of the source. It reads them with
-  the `encoding` of the source. The height of the center comes from the level that the map reads at the center (one
-  level less detailed than the zoom, rounded down), so that the camera is where the map puts it.
-- Each point of a fill, a line and a circle, each anchor of a label and each corner of a raster cell is at the height of
-  the ground times `exaggeration`. A raster tile is drawn in 8 by 8 cells, and each cell is two triangles that meet
-  without a gap. The triangles of a raster layer are drawn from the farthest, so that a ridge hides the ground behind it. An edge of a fill or a line gets a point every 256 tile units, so that it follows the ground.
-- An `image` source is drawn in cells as in [a view with pitch](#a-view-with-pitch), and each corner of a cell is at the
-  height of the ground.
-- With a `pitch` of 20 to 90 degrees, a point of a fill or a line that nearer ground hides moves onto the edge of that
-  ground on the screen, so that a ridge covers the fills and lines behind it, as the depth buffer of the map does. The
-  render finds that edge in vertical planes about 4 pixels apart, at distances 2% apart, so it can be a few pixels off.
-  Below a pitch of 20 degrees the render hides nothing, because only ground steeper than about 50 degrees could hide anything there.
-- At the same pitch, a circle whose center nearer ground hides is left out, by the same test.
+- Each point of a fill, a line and a circle, each anchor of a label and each raster tile and `image` source is at the
+  height of the ground times `exaggeration`.
+- With a `pitch` of 20 degrees or more, nearer ground hides the fills and lines behind it, and a circle whose center
+  it hides is left out. The edge of a ridge can be a few pixels off. Below a pitch of 20 degrees the render hides
+  nothing.
 - A label whose anchor the ground hides is left out at any pitch, as in the map.
 - The center of the view is on the ground, or at `centerElevation` when it is given, as in the map.
 
-The elevation tiles go through `fetch`, `allowHosts` and the other [limits for requests](#limits-for-requests). The
-render loads them before the tiles of the other sources, because the view with the heights decides which of those
-tiles it needs. It chooses them twice, before and after the center has its height, and the tiles of both choices count
-against one `maxTiles`. When the view needs more, the render rejects with `E3243`, as for the other sources.
+The elevation tiles go through `fetch`, `allowHosts` and the other [limits for requests](#limits-for-requests), and
+they count against `maxTiles`.
 
-Where the server does not have an elevation tile (HTTP 404 or 204), the ground takes its heights from the tile of the
-level above that loads, down to the `minzoom` of the source, and else it is at sea level, as in the map. The ground of
-an elevation tile also takes the level above or sea level, and the render goes on, in these cases:
+Where an elevation tile is missing (HTTP 404 or 204), fails, is refused by a limit or does not decode, the ground
+takes its heights from the tile of the level above that loads, down to the `minzoom` of the source, and else it is at
+sea level, as in the map. The render goes on, and for a failure other than 404 or 204 it writes one warning (`E3212`)
+that names the first such tile.
 
-- its request fails, or `allowHosts`, `maxBytes` or `requestTimeout` refuses it;
-- its image does not decode, or has more than 8192 pixels a side or 16 777 216 pixels in all.
-
-The render then writes one warning (`E3212`) that names the first such tile. When an elevation tile reaches `timeout`,
-the render goes on as well, but each request that the render makes after it reaches the same `timeout`, so the tiles
-of a vector source then reject the render.
+An elevation tile that reaches `timeout` uses up the time of the render, so the tiles of a vector source then reject
+it.
 
 These parts differ from the map:
 
@@ -909,25 +723,14 @@ projection is that of the style, or the option `projection` of `renderFirstView`
 turns into Mercator at the zoom where the map turns it (from zoom 11 to 12 for `globe`), and the render draws Mercator
 above that zoom.
 
-- Each point of a fill, a line and a circle and each anchor of a label is where the map puts it on the sphere. An edge
-  of a fill or a line gets a point every 1/128 of the world (about 2.8° of longitude), so that it follows the sphere.
-- The horizon cuts the features. A line ends at the horizon, a fill is closed along the horizon, and a point or a
-  label on the far side of the globe is not drawn. In a view with pitch, the near plane of the map also cuts them.
+- Each feature, raster tile and `image` source is where the map puts it on the sphere, and the horizon cuts them. An
+  `image` source whose corners are not a parallelogram in Mercator is left out with the warning `E2434`.
 - The `background` layer fills the globe. Around the globe the SVG is transparent, as the canvas of the map is.
-- A raster tile is drawn in cells of at most 1/16 of the world (16 by 16 cells for a tile of zoom 0, 8 by 8 for the
-  other tiles), and each cell is two triangles. A tile past the `maxzoom` of its source has smaller cells: each is at
-  most 128 pixels across, down to 32 by 32 cells for the tile, which is the grid that the map draws. Cells off the
-  screen are left out. A corner of a cell behind the horizon is drawn at the nearest point of the horizon, so that the
-  raster reaches the edge of the globe.
-- An `image` source is drawn in the same way, in cells of at most 1/16 of the world on a side, when its corners are a
-  parallelogram in Mercator (within a pixel at the zoom of the view). An `image` source whose corners are not is left
-  out with the warning `E2434`.
 - `bounds` fits the box on the globe, as `cameraForBounds` of the map does.
-- With a `sky` in the style, the render draws the atmosphere over the globe with the scattering of the map, its
-  `atmosphere-blend` and the `position` and `anchor` of `light`. Without a `sky`, it draws no atmosphere, as the map.
-  The map adds the light of the atmosphere to the colors under it, so the SVG draws the light with
-  `mix-blend-mode: plus-lighter`. A viewer of SVG that does not support that blend mode draws the light with the
-  normal blend, which covers the colors under it more than the map does.
+- With a `sky` in the style, the render draws the atmosphere over the globe with its `atmosphere-blend` and the
+  `position` and `anchor` of `light`. Without a `sky`, it draws no atmosphere, as the map. A viewer of SVG that does not
+  support `mix-blend-mode: plus-lighter` draws the light of the atmosphere over the colors under it, more opaque than
+  the map does.
 - With 3D terrain, each point is at the height of the ground on the sphere, as in a Mercator view.
 - A fill that reaches the north or south edge of the world (85.05°) goes on to the pole, as the map draws the caps of
   the poles.
@@ -944,17 +747,13 @@ These parts differ from the map:
 | A line with a round or square `line-cap`, at the horizon | The cap reaches past the edge of the globe. |
 | From zoom 11 to 12 (`globe`) | The background fills the view, and there is no atmosphere. |
 
-`node test/conformance/server-globe.mjs` compares six first views of a globe, from zoom 1 to zoom 10 and with a pitch
-up to 60°, with the map in Chromium. It fails when a view differs from the map in more than 3 % of the pixels, or when
-the Mercator render of the same view is nearer to the map than the globe by more than 0.1 points.
-
 ## Server render compared with the map
 
-The recorded figures below compare the server render with the map. Each fixture of the render tests of MapLibre GL JS is drawn by the server renderer and compared with the same style drawn by a map of `@map-jr/map-jr-gl/maplibre-compat` in a browser with software GL. The numbers are the percent of pixels that differ.
-
-The comparison leaves out the fixtures that the server renderer does not draw (see [the table above](#what-the-server-renderer-does-not-draw)) and the fixtures that are not a plain first view, such as those with operations. The figures are the lines of `test/conformance/render-server.json`, which `pnpm test:render-server` checks, and `pnpm status` writes this table from them.
-
-A fixture is within 1 % or within 5 % when at most that percent of its pixels differ. The median is the median of the percents of the fixtures of the area. An area is the part of the fixture name before the first `-` or `/`, and areas with fewer than 10 fixtures are in "Other".
+The table compares the server render with the map. Each fixture of the render tests of MapLibre GL JS is drawn by the
+server renderer and by a map of `@map-jr/map-jr-gl/maplibre-compat`, and the numbers are the percent of pixels that
+differ. The fixtures that the server renderer does not draw (see
+[the table above](#what-the-server-renderer-does-not-draw)) are left out. An area is the part of the fixture name
+before the first `-` or `/`, and areas with fewer than 10 fixtures are in "Other".
 
 <!-- server-areas:start -->
 | Area | Fixtures | Within 1 % | Within 5 % | Median |
@@ -1008,15 +807,11 @@ The SVG is in a box with `position: absolute; inset: 0; overflow: hidden`, and b
 - With `bounds`, the SVG is scaled to cover the element. It shows the area that the map shows when the map fits the
   bounds to an element of the shape of the render.
 
-Each id of the SVG starts with `m` and two characters that are made from its content, such as `m2v` in `m2vc0`, so
-that two maps on one page do not use each other's definitions.
+The ids of the SVG differ between maps, so two first views can share a page. With a chance of about 1 in 1,296, two
+different first views on one page get the same ids, and parts of the second one are cut off, missing or drawn with
+the shapes of the first until the live map replaces it.
 
-The name has 1,296 values, so two different first views on one page have the same name with a chance of about 1 in
-1,296. Then a reference of the second map reaches the definition with the same id in the first map (a clip path, a
-shared path, an icon or a filter), so parts of the second map are cut off, missing or drawn with the shapes of the
-first one until the live map replaces the first view.
-
-The guide [Server rendering](../guide/server-rendering.md) shows the cases.
+The guide [Server rendering](../guide/server-rendering.md#show-the-first-view-before-the-script-runs) shows the cases.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -1040,18 +835,13 @@ The guide [Server rendering](../guide/server-rendering.md) shows the cases.
 
 The HTML keeps only the text and the links to `http` and `https` URLs of the attribution.
 
-Without `controls`, and with `'auto'`, the box of the credits follows the color scheme of the browser with the CSS function `light-dark()`, and a
-browser without `light-dark()` shows the light colors. With `darkModeSelector`, two rules give the colors of the box
-inside and outside an element that matches the selector. With `controls`, the style sheet has a copy of the dark
-rules inside `@media (prefers-color-scheme: dark)`, or with `darkModeSelector` a copy that selects the controls inside
-an element that matches the selector.
+With `'auto'` and without `darkModeSelector`, the credits and the controls follow the color scheme of the browser. A
+browser without the CSS function `light-dark()` shows the box of the credits in the light colors.
 
-A `darkModeSelector` that is not a string, that is longer than 200 characters, or that has `<`, `>`, `{`, `}`, `;`, `@`,
-`\`, a comment, or a quote or a bracket that is not closed warns (E1425) and matches nothing, so the first view is light, as the map is. `renderElement` then
-gives the element the selector `:not(*)`.
-
-A selector that only the browser cannot read, such as `'..dark'`, gives no
-warning on the server, and it matches nothing in the first view and on the map, whose development build warns (E3232).
+A `darkModeSelector` that is not a string, that is longer than 200 characters, or that has `<`, `>`, `{`, `}`, `;`,
+`@`, `\`, a comment, or a quote or a bracket that is not closed matches nothing, with a warning, so the first view is
+light, as the map is. A selector that only the browser cannot read, such as `'..dark'`, matches nothing in the first
+view and on the map, with no warning on the server.
 
 ### `colorScheme: 'auto'`
 
@@ -1060,47 +850,33 @@ one SVG. The light scheme is what `colorScheme: 'light'` renders, and the dark s
 renders: the other style of a pair `{light, dark}`, and the other value of the global state `color-scheme`. A page
 with a dark color scheme shows the dark scheme from its first paint, and no script is needed.
 
-- An element that both schemes have is in the SVG once. A color, an opacity, a line width or a dash pattern that
-  differs is a CSS custom property with a name that starts with `--map-jr-`, whose value in the attribute is the light
-  one.
-- An element that only one scheme has, such as a layer of only one style of a pair, is in the SVG with a `display`
-  that the dark scheme changes.
+- What both schemes share is in the SVG once. The dark scheme adds about 1% to the SVG (gzip) for a style that
+  changes only its colors, and more than half for two styles with different layers.
 - One CSS rule has the values of the dark scheme. It is inside `@media (prefers-color-scheme: dark)`, which is what
-  the map follows for `'auto'`. It selects the box of the SVG by the attribute `data-map-jr-scheme`, whose value is
-  made from the rule, so two maps on one page do not share a rule unless their rules are equal.
+  the map follows for `'auto'`. Two maps on one page do not share a rule unless their rules are equal.
 - The rule is in a `<style>` element of `html`, which has the `nonce` when the options have one. A Content Security
   Policy that blocks the element leaves the light scheme.
 - With `darkModeSelector`, the rule has that selector in front in place of the media query. For example
   `darkModeSelector: '.dark'` shows the dark scheme inside an element with the class `dark`, whatever the scheme of the
   browser is. A list such as `'.dark, [data-theme="dark"]'` matches any of its selectors. The attribution and the
-  controls follow the same selector. The promise rejects for a selector that is empty, that has `<`, `>`, `{`, `}`,
-  `;`, `@`, `\` or `/*`, or that leaves a quote or a bracket open.
-- The value of `data-map-jr-scheme` is also made from `darkModeSelector`, and the controls and the attribution carry
-  an attribute `data-map-jr-dark` made from it, so that two maps with other selectors on one page do not take each
-  other's rules.
+  controls follow the same selector.
 - The rule is also in `css` of the result, for a page that writes its styles into the head or into a style sheet
   and uses `markup` in place of `html`.
 - When the two schemes do not differ, the picture is the one of `colorScheme: 'light'`, and there is no rule. This is
   also the case when `globalState` sets `color-scheme` for a style that is not a pair.
 
 The second render uses the responses of the first, so the server makes a request once when both schemes need it.
-`timeout` applies to each of the two renders, and `maxBytes` to each response. `tiles` and the attribution are those of both
-schemes. A warning that both renders give is written once.
-
-How much the dark scheme adds depends on how much the two schemes share: about 1% of the bytes of the SVG (gzip) for a
-style that changes only its colors, and more than half for two styles with different layers. The guide
-[Server rendering](../guide/server-rendering.md#follow-the-color-scheme-of-the-browser) has the numbers of four pairs of schemes.
+`timeout` applies to each of the two renders, and `maxBytes` to each response. `tiles` and the attribution are those
+of both schemes.
 
 Without `controls`, the HTML has the credits in a plain box and no controls. With `controls`, it has:
 
 - The markup of the attribution and the controls, in the corners and the look of the map, and the style sheet of the
   controls. The markup has no `style` attribute.
 - The scale with the length that it has at the center of the view, and the compass with the bearing of the view, also turned by the roll (unless `visualizeRoll` is `false`) and, with `visualizePitch: true`, tilted by the pitch, as the live control does.
-- The attribution in the form that the map shows at the width of the element. It is folded to a button when the
-  width of the element, rounded to a whole CSS pixel, is 640 or less (an element narrower than 640.5 pixels), and in
-  full otherwise. The HTML has both forms, and a container query shows one, so the form does not depend on `width`.
-  A browser without container queries shows the full form, at most as wide as the window less 30 pixels. With
-  `attributionOptions.compact`, the HTML has only the form that it sets.
+- The attribution in the form that the map shows at the width of the element, whatever `width` the render has: folded
+  to a button in an element narrower than 640.5 CSS pixels, and in full otherwise. A browser without container queries
+  shows the full form. With `attributionOptions.compact`, the HTML has only the form that it sets.
 - The attribute `data-map-jr-ssr` on the SVG, the style sheet and the markup. The map removes them together when it
   takes over. Until then the controls of the map are hidden, and they are in the same places as the markup.
 
@@ -1127,8 +903,7 @@ A file of `resources`. The list has each of these files once:
 - the glyph file of each font stack and range of 256 characters of the text of the labels in the tiles of the view, when the style has `glyphs`;
 - the JSON file and the image of each sheet of the sprite, at the pixel ratios 1 and 2, when the style has a sprite.
 
-The list has no style and no TileJSON file: in a measurement, preload links for them did not make the map idle sooner
-(see [Preload the first view](nuxt.md#preload-the-first-view)).
+The list has no style and no TileJSON file, because preload links for them do not make the map idle sooner.
 
 | Name | Type | Description |
 |---|---|---|
@@ -1165,10 +940,9 @@ const links = [...tiles.map(url => ({url})), ...resources].map(link).join('');
 // map.
 ```
 
-The map can request the tiles, the glyph files and the sprite from a worker, and the browser then gives the worker a
-preloaded file from its HTTP cache. These files need a `Cache-Control` header that allows caching. Chromium writes the warning
-"was preloaded using link preload but not used within a few seconds" for each of them, although it requests each file
-once.
+The files need a `Cache-Control` header that allows caching, because the map can request them from a worker, which
+reads a preloaded file from the HTTP cache. Chromium writes the warning "was preloaded using link preload but not used
+within a few seconds" for each of them, although it requests each file once.
 
 ### `css` and `markup`
 
@@ -1275,10 +1049,10 @@ the first view, and the console of the server has the error.
 `RenderOptions`. The element always has the style `display:block;position:relative;overflow:hidden`, and the text of
 `attributes.style` follows it.
 
-An entry of `attributes` whose name the element already has is left out, and the server
-warns once per name (E2404): the attribute that the description writes (such as `zoom` or `nonce`) keeps its value, and of two entries with
-the same name the first stays. Names are compared without letter case. Without `label`, the `aria-label` of the first view is `Map.Title` of the `locale` of
-the description, and `'Map'` when the locale has none, as in the map in the browser.
+An entry of `attributes` whose name the element already has, compared without letter case, is left out with a
+warning: the attribute that the description writes (such as `zoom` or `nonce`) keeps its value. Without `label`, the
+`aria-label` of the first view is `Map.Title` of the `locale` of the description, and `'Map'` when the locale has none,
+as in the map in the browser.
 
 ## `renderToImage`
 
@@ -1341,13 +1115,11 @@ decodeWebPLossless(bytes: Uint8Array): {
 type ImageDecoder = (bytes: Uint8Array) => Pixels | Promise<Pixels>;
 ```
 
-The decoders that `decodeImage` uses by default. `data` has the RGBA bytes of the image, and `bytes` is the file of
-an elevation tile. Each returns the pixels of an image as RGBA bytes. Call one of them
-from your own `decodeImage` to keep these formats and add another one.
+The decoders that the render uses when `decodeImage` is not set. `bytes` is the file of an image, and `data` of the
+result has its RGBA bytes. Call one of them from your own `decodeImage` to keep these formats and add another one.
 
-Each decoder fails on an image whose header gives more than 8192 pixels a side or 16 777 216 pixels in all, because
-another party writes the header. `decodePNG` also fails on an image whose data is shorter than its header needs, and it
-reads no more of the data than that.
+Each decoder fails on an image whose header gives more than 8192 pixels a side or 16 777 216 pixels in all.
+`decodePNG` also fails on an image whose data is shorter than its header needs.
 
 ## The `ssr` prop of `<MapJr>`
 
@@ -1369,7 +1141,7 @@ the first view, writes the error to the console of the server, and emits it as `
 | `allowHosts` | `string[]` | | The host names that the render can request, as `allowHosts` of `renderToSVG`. |
 | `tileZoomOffset` | `number` | `0` | The number of zoom levels below the zoom of the render at which the server loads vector tiles, as `tileZoomOffset` of `renderToSVG`. |
 | `precision` | `number` | `1` | The step in pixels to which the points of fills and lines are rounded, as `precision` of `renderFirstView`. |
-| `label` | `string` | the text `Map.Title` of the prop `locale`, as the canvas of the map has it, else `'Map'` | The `aria-label` of the SVG, as `label` of `renderToSVG`. |
+| `label` | `string` | `Map.Title` of the prop `locale`, else `'Map'` | The `aria-label` of the SVG, as `label` of `renderToSVG`. |
 | `fetch` | `typeof fetch` | `globalThis.fetch` | The function that the render uses for its requests, as `fetch` of `renderToSVG`. |
 | `maxTiles` | `number` | `1000` | The most tiles that the view can need from one source, as `maxTiles` of `renderToSVG`. |
 | `inlineImages` | `boolean` | `false` | Whether raster tiles and the images of `image` sources are embedded as data URIs, as `inlineImages` of `renderFirstView`. |
@@ -1381,9 +1153,8 @@ the first view, writes the error to the console of the server, and emits it as `
 
 The prop `:attribution="false"` overrides `attribution` and shows none.
 
-With `ssr: {terrain: null}`, the first view is flat, and the map keeps the 3D terrain of the prop `terrain`. A flat first view
-loads no elevation tiles, so the server answers sooner and sends a smaller page. A first view with pitch can then show
-a ridge a little away from where the map draws it.
+With `ssr: {terrain: null}`, the first view is flat, and the map keeps the 3D terrain of the prop `terrain`. A flat
+first view loads no elevation tiles, so the server answers sooner and sends a smaller page.
 
 The render uses the props `map-style`, `initial-view`, `view`, `sources`, `layers`, `terrain`, `sprite`, `data`,
 `images`, `font-family`, `color-scheme`, `dark-mode-selector`, `global-state`, `controls`, `locale`, `nonce`, `min-zoom`, `max-zoom`, `max-pitch`,

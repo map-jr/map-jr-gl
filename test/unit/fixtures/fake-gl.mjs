@@ -5,6 +5,8 @@ export const emptyTile = () => ({labels: Object.create(null), batches: Object.cr
 const calls = () => new Proxy({}, {get: (o, k) => k in o ? o[k] : () => undefined});
 export class GLRenderer {
     gl = calls();
+    // (Every program has linked, so that 3D terrain turns on: see `terrainPart` in src/engine/engine.ts.)
+    linked() { return true; }
     constructor() {
         return new Proxy(this, {get: (o, k) => k in o ? o[k] : () => undefined});
     }

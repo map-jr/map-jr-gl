@@ -7,7 +7,7 @@ import {headState, outOfQueue} from '../../scripts/agents/prs.mjs';
 type Job = {name: string, status: string, conclusion: string | null};
 const done = (name: string, conclusion = 'success'): Job => ({name, status: 'completed', conclusion});
 const queued = (name: string): Job => ({name, status: 'queued', conclusion: null});
-const parts = ['browser-interact-main', 'browser-interact-worker', 'browser-host-main', 'browser-host-worker'];
+const parts = ['browser-interact-main', 'browser-interact-main-slow', 'browser-interact-worker', 'browser-host-main', 'browser-host-worker'];
 
 /** Fixed REST answers: the CI runs of the head (newest first) and the jobs of the newest one. */
 function api(runs: {id: number, status: string}[], jobs: Job[]) {
@@ -25,7 +25,7 @@ test('prs: a head without a CI run is pending, and only the CI run counts (#2052
 
 test('prs: a queued or running CI run is pending, also when it lists no jobs yet or only some', () => {
     assert.equal(headState('abc', api([{id: 1, status: 'queued'}], [])).text, 'CI pending (0 of 2 jobs done)');
-    assert.equal(headState('abc', api([{id: 1, status: 'queued'}], [done('changes'), queued('checks'), queued('nuxt'), queued('render'), ...parts.map(queued)])).text, 'CI pending (1 of 8 jobs done)');
+    assert.equal(headState('abc', api([{id: 1, status: 'queued'}], [done('changes'), queued('checks'), queued('nuxt'), queued('render'), ...parts.map(queued)])).text, 'CI pending (1 of 9 jobs done)');
     assert.equal(headState('abc', api([{id: 1, status: 'in_progress'}], [done('changes'), done('checks')])).text, 'CI pending (2 of 3 jobs done)', 'nuxt is not listed yet');
     assert.equal(headState('abc', api([{id: 1, status: 'in_progress'}], [done('changes'), done('checks'), done('nuxt'), done('render'), ...parts.slice(1).map(p => done(p)), queued(parts[0])])).done, false);
 });

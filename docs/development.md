@@ -20,6 +20,8 @@ pnpm install
 | `pnpm test:loading` | Checks each method of loading the library. Start `pnpm demo` first. |
 | `pnpm test:jsc` | Runs the deopt checks of `test/unit/*-deopt.test.ts` in JavaScriptCore, the engine of Safari, as well as V8 (#3481). Each case of `test/unit/jsc/` is bundled with esbuild and run in the `jsc` shell of macOS (`/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc`; the variable `JSC` names another). A case fails when JavaScriptCore throws away the optimized code of the function that it checks (`reoptimizationRetryCount`) or never compiles it. `KNOWN` in `test/unit/jsc/run.mjs` lists the checks that fail on `main`, each with its issue, and a listed check that passes fails the run. `--verbose` also prints each speculation failure with its function, bytecode offset and reason. On a machine without the shell it says so and exits with 0. CI does not run it. |
 | `pnpm test:cloudflare` | Runs the server renderer in the Cloudflare runtime. Start `pnpm demo` first. |
+| `pnpm test:nuxt` | Builds a Nuxt application with the module (`test/nuxt-fixture/`), renders its pages on the server and loads them in Chromium. Run `pnpm build` first. It installs Nuxt from npm, so it needs the network. The job `nuxt` of CI runs it. |
+| `pnpm test:frameworks` | Builds a Next.js application with the React adapter (`test/next-fixture/`) and a SvelteKit application with the Svelte action (`test/sveltekit-fixture/`), renders the page of each on the server and loads it in Chromium (#701). `node test/frameworks.mjs next` or `node test/frameworks.mjs sveltekit` runs one of them. Run `pnpm build` first. It installs each framework from npm into a folder outside the repository, so it needs the network. CI runs it only if the job `frameworks` is kept. |
 | `pnpm test:render` | Runs the MapLibre render tests. This takes about 10 minutes. |
 | `pnpm test:render-server` | Compares the server render with the map for each render-test fixture that is a first view. This takes about 3 minutes. See [The server render against the map](#the-server-render-against-the-map). |
 | `pnpm test:size` | Prints the bytes (gzip) of each built file, and how far the page script and the worker file together are from their target, a third of what MapLibre GL JS downloads (#2596). The target of `@map-jr/map-jr-gl/maplibre-compat` is that third plus 9.5 KB for the page script that only the compat entry loads (#3166). Fails if they are more than 40% of it, or if another built file is larger than its ceiling in `scripts/size-check.mjs`. Run `pnpm build` first. |
@@ -31,7 +33,7 @@ pnpm install
 | `node test/conformance/styles.mjs --write` | Draws the free styles of the catalog of Make with MapLibre and those of `EXTRA` in the script with MapLibre GL JS and with the library, side by side, and writes how much each pair of images differs into `docs/ecosystem.md`. Start `pnpm demo` first. |
 | `pnpm status` | Writes the test results, the sizes and the speed into the README, and the same figures to `docs/status.json`, which the docs site can read. The package on npm does not have that file. Run it two times after a change of `scripts/status-tables.mjs`, because a unit test compares the README with the file. |
 | `pnpm screenshots` | Takes the screenshots in `docs/images` from the harness page of the examples. Start `pnpm demo` first. |
-| `pnpm bench` | Measures the library in the common uses of a web map (load, first visit, pan, zoom, turn and tilt, a flight, mouse drag, wheel, data layers, `setData` in each frame, hover with feature state, restyle, filter, queries, resize, two maps, make and remove), against MapLibre GL JS, with both renderers. It starts its own demo servers and needs `pnpm build`. `--base=<folder>` adds another build of the library (a copy of `dist/` of the commit to compare with) and the change from it; `--gl=software` is WebGL without a GPU, `--gl=gpu` the GPU of the machine with the frame rate not held to the screen's; `--only=<regex>` chooses scenarios, `--runs=<n>` the runs (3), `--profile=<folder>` records CPU profiles. Each camera move has a line "worst time between frames" next to the 95th percentile, because one long frame in a move does not change the percentile. The scenario `setdata` counts the frames that show a tile of the new data, and sends the next one without waiting for a frame of the page, because Chromium holds a frame that draws nothing when the frame rate is unlimited. The libraries take turns within each run, because the speed of a machine drifts: compare the columns of one table. The head of `test/bench/compare.mjs` has every option. |
+| `pnpm bench` | Measures the library in the common uses of a web map (load, first visit, pan, zoom, turn and tilt, a flight, a pan over 3D terrain, mouse drag, wheel, data layers, `setData` in each frame, hover with feature state, restyle, filter, queries, resize, two maps, make and remove), against MapLibre GL JS, with both renderers. It starts its own demo servers and needs `pnpm build`. `--base=<folder>` adds another build of the library (a copy of `dist/` of the commit to compare with) and the change from it; `--gl=software` is WebGL without a GPU, `--gl=gpu` the GPU of the machine with the frame rate not held to the screen's; `--only=<regex>` chooses scenarios, `--runs=<n>` the runs (3), `--profile=<folder>` records CPU profiles. Each camera move has a line "worst time between frames" next to the 95th percentile, because one long frame in a move does not change the percentile. The scenario `setdata` counts the frames that show a tile of the new data, and sends the next one without waiting for a frame of the page, because Chromium holds a frame that draws nothing when the frame rate is unlimited. The libraries take turns within each run, because the speed of a machine drifts: compare the columns of one table. The head of `test/bench/compare.mjs` has every option. |
 | `BROWSER=webkit node test/bench/browsers.mjs out` | Runs the benchmark page and a short check in one browser (`chromium`, `firefox` or `webkit`). Start `pnpm demo` first. Every tool that starts a browser through `test/launch.mjs` reads `BROWSER` this way; any other value, such as the `BROWSER=open` of macOS, uses `chromium` and prints one line that says so. |
 | `COMPILE_HINTS=page pnpm demo` | Builds with the explicit compile hint of V8 (`//# allFunctionsCalledOnLoad`) as the first line of each file that the page loads up front, for both entries (not the worker file), and starts the demo server. Chromium then compiles the functions of those files on a background thread when the file loads. The published files do not have the hint. To compare, open `/bench` once on a build without the variable and once on a build with it, on the same device, and compare the time to idle of the scenarios ([issue 1688](https://github.com/map-jr/map-jr-gl/issues/1688)). Other browsers ignore the comment. `node build.mjs` and `pnpm build` read the variable too. |
 | `PW_CHROMIUM=/path/to/chrome` | Names the Chromium executable that the tests, the benchmarks and `website/scripts/check.mjs` start (through `chromiumOptions()` in `test/launch.mjs`). Without it they use the build that Playwright pins (`pnpm exec playwright install chromium`, as CI does). When that build is missing and `/opt/pw-browsers/chromium` exists, as on the image of the cloud VM, they use that file. Firefox and WebKit are not affected. |
@@ -325,7 +327,9 @@ pnpm check                            # checks that output in Chromium (once: pn
 
 `pnpm check` opens a docs page, uses the navigation, the search and the color mode, loads the pages at the width
 of a phone (390 px), and waits until the map of the home page is idle. `--no-map` leaves the map out, as the
-workflow does, because the map needs the style and the tiles of other hosts. `--screenshots=<path>` also saves
+workflow does, because the map needs the style and the tiles of other hosts. `--only=/play,/ssr` runs only the groups
+of checks that open one of these pages (a full run takes longer than the limit of one command of an agent worker); a path
+that no group opens stops the run with the list of the paths there are. `--screenshots=<path>` also saves
 pictures of the home page and of one docs page. It also edits and runs the code of a recipe and of `/play`, in the
 browsers that `--browsers=chromium,firefox,webkit` names (Chromium by default; the workflow uses Chromium). Run it
 with all three after a change of the map frames or of the editor.
@@ -347,10 +351,20 @@ The home page is `website/app/pages/index.vue` with the components of `website/a
   the props of the map, and `website/app/utils/home-scenes.ts` has the props, the camera and the code of each demo.
   A demo that reads the map (the view, a query, a picture) calls the map that `HomeMap.vue` exposes.
 - `HomeCode.vue` draws the code of the page with the colors of the code blocks of the docs
-  (`website/app/utils/highlight.ts`), and `HomeShield.vue` draws a road shield from a copy of the SVG templates of
-  `map-jr/map-jr-styles`.
+  (`website/app/utils/highlight.ts`).
+- The switch "Live map | Server render" shows `HomeServerRender.vue`: the SVG of `renderToSVG` for the scene of the
+  panel, as an `<img>`. It loads the server renderer with `import()`, and `website/nuxt.config.ts` leaves that file out
+  of the prefetch of the site, so the page loads it only when a visitor uses the switch.
+  It keeps the two renders of the current scene (with and without the settings of the style for the server) in a cache.
 - The first paint of the map is a file of the repository that `pnpm first-paint` writes. Run it again when the first
   view of `home-scenes.ts` changes.
+- `HomeStyles.vue` shows pictures of a style in the light and the dark scheme. They are SVG files of the server
+  renderer in `website/public/home/`, which `pnpm style-previews` writes. Run it again when the styles change.
+- The sections below the map share one scale of text and spacing: the classes `home-title`, `home-lead`,
+  `home-heading`, `home-text`, `home-note` and `home-gap` of `index.vue`. A new section uses them and sets no size of its
+  own, and `website/scripts/check.mjs` checks the sizes and the widths at 375, 768 and 1440 px.
+- `HomeCopyPrompt.vue` is the button "Copy prompt" of the migration prompt, which the compat section and the install
+  block show. It and the copy of the install command use `useCopy()` of `website/app/composables/useCopy.ts`.
 - The page measures nothing. Each figure of the cards comes from `docs/status.json` through `site.home` of the app
   config (`website/nuxt.config.ts`), so `pnpm status` changes the figures of the page.
 
@@ -372,6 +386,12 @@ Where the design is:
   `survey` (the primary color), the fonts, the values of the semantic colors of Nuxt UI for the light and the dark
   mode with their contrast, and the classes for the contour lines and the contents list.
 - `website/app/app.config.ts` gives the scales to Nuxt UI and sets the classes of its components.
+- The body text uses the fonts of the system. The two web fonts, Besley for the headings and IBM Plex Mono for the
+  code, are in `fonts` of `website/nuxt.config.ts`. The page hides their text until the file arrives, for at most 3 s
+  (`font-display: block`). Their fallback faces in `main.css` each have a `size-adjust` measured against the web
+  font, so the text does not move when the web font arrives. When a font, a weight or the text of the pages changes
+  much, measure the faces again as the comment above them says. `pnpm check` holds the font files back for 1 s and
+  3.5 s and fails when the first view moves or the height of the page changes (#3864, #3875).
 - A component uses the semantic classes of Nuxt UI (`text-muted`, `bg-elevated`, `text-primary`), and not a shade of
   a scale.
 - `pnpm contours` draws `website/public/contours.svg` again (`website/scripts/contours.mjs`). Commit the result.
@@ -418,6 +438,7 @@ part of the library that they belong to (#104):
 | `src/server.ts` | The server functions (`@map-jr/map-jr-gl/server`) |
 | `src/worker.ts` | The worker file, and what the parts that load on demand take from it |
 | `src/page/host.ts` | The main API: a map from one description (`MapDescription`), changed by `update` |
+| `src/page/vue-host.ts` | What the adapter for Vue loads with `import()`, so that the main entry loads no helper of the bundler up front |
 | `src/page/store.ts` | The state store, a value that code can read and watch |
 | `src/page/map.ts` | The core map class, which the two entries use. It sends commands to the engine. |
 | `src/page/map-events.ts` | The events of `listen` that the Vue component and `<map-jr>` pass on |
@@ -633,7 +654,7 @@ GitLab.com shared runners, or CircleCI cloud, as self-hosted runners are not cur
 | Variable | Moves | Falls back to | Example value |
 |---|---|---|---|
 | `LINUX_RUNNER` | each job of `CI` and `Docs site`, the Linux rows of `Browsers`, and its job `publish` | `ubuntu-latest` | `nscloud-ubuntu-24.04-amd64-8x16` |
-| `BROWSER_RUNNER` | the job `browser-interact-main` of `CI`, the longest job (about 21 minutes) | `LINUX_RUNNER`, then `ubuntu-latest` | `nscloud-ubuntu-24.04-amd64-4x8` |
+| `BROWSER_RUNNER` | the job `browser-interact-main` of `CI`, the longest job (about 12 minutes since the split of #3115) | `LINUX_RUNNER`, then `ubuntu-latest` | `nscloud-ubuntu-24.04-amd64-4x8` |
 | `MACOS_RUNNER` | the macOS rows of `Browsers` and its job `safari` | `macos-latest` | `nscloud-macos-sequoia-arm64-6x14` |
 | `WINDOWS_RUNNER` | the Windows rows of `Browsers` | `windows-latest` | `nscloud-windows-2022-amd64-4x8` |
 
@@ -648,14 +669,15 @@ Every change goes through a pull request. The workflow `CI` (`.github/workflows/
 | Job | What it runs |
 |---|---|
 | `checks` | `pnpm build` (type check, build, type declarations), `pnpm test:package` (the tarball: `publint`, `arethetypeswrong`, each file that `package.json` names, the source maps, and an application that builds against it), and `pnpm test` (unit tests, expression and API floors, size budgets, examples, consistency of code and documentation) |
-| `browser` | Passes when the four browser jobs below passed, or when all were skipped (always, on a pull request). This is the name of the required check. |
-| `browser-interact-main` | In Chromium: `test/interact.mjs` with `RENDERER=main` (timeout 20 minutes) |
+| `browser` | Passes when the five browser jobs below passed, or when all were skipped (always, on a pull request). This is the name of the required check. |
+| `browser-interact-main` | In Chromium: `test/interact.mjs` with `RENDERER=main`, without the three slow areas of the next row (timeout 30 minutes) |
+| `browser-interact-main-slow` | In Chromium: `test/interact.mjs` with `RENDERER=main` and `--area=compat-camera,camera-events,style-and-errors` (timeout 22 minutes) |
 | `browser-interact-worker` | In Chromium: `test/interact.mjs` with `RENDERER=worker` (timeout 20 minutes) |
 | `browser-host-main` | In Chromium: `test/host.mjs` with `RENDERER=main` (timeout 20 minutes) |
 | `browser-host-worker` | In Chromium: `test/host.mjs` with `RENDERER=worker`, `test/vue.mjs`, `test/react.mjs`, `test/loading.mjs` (timeout 20 minutes) |
 | `render` | `pnpm test:render`: MapLibre's render tests against `test/conformance/render-tests.json`; it fails when a test is worse than its line or fewer tests match than the file has lines `match` |
 
-The four browser jobs run at the same time, and each starts its own demo server. `test/interact.mjs` and
+The five browser jobs run at the same time, and each starts its own demo server. `test/interact.mjs` and
 `test/host.mjs` run the checks of both renderers in a loop. The variable `RENDERER` (`main` or `worker`) makes a suite
 run one of them: `RENDERER=worker` runs only the checks in that loop for the worker renderer, and `RENDERER=main` runs
 the loop for the main renderer and every check after it. Without the variable a suite runs everything, so
@@ -717,7 +739,7 @@ and its name in `areas` or `after`.
 | `pages-terrain.mjs` | After the renderers, on pages of their own: 3D terrain (the camera over a plateau, `getBounds`, buildings on slopes, `idle` and the pictures of the ground) |
 | `pages-restart.mjs` | After the renderers, on pages of their own: a restart after a lost context, `refreshExpiredTiles`, the server-rendered SVG |
 
-The four browser jobs and `render` run only in the merge queue (`merge_group`), not on a pull request (#2902, #3558)
+The five browser jobs and `render` run only in the merge queue (`merge_group`), not on a pull request (#2902, #3558)
 and not on a push to `main` (#3213). A pull request runs `changes`, `checks` and `nuxt`. Run the suites that your
 change touches locally before you push (`node scripts/agents/suite.mjs test/host.mjs`), and the render tests of the
 groups that it touches (`node test/conformance/render.mjs --filter='<regex>'`).
@@ -958,6 +980,8 @@ the tag `v<version>`, and makes the release on GitHub. Nobody pushes a tag or ma
 
    `pnpm test:package` packs the tarball and checks it (see [Commands](#commands)). The last command prints the text
    of the release, and it fails when `CHANGELOG.md` has no section for the version.
+   The `site` job of the release pull request also checks the first paint of the home page. When it fails, run
+   `pnpm --dir website first-paint` and commit `website/app/assets/home-first-paint.html`.
 7. **Run the similarity scan** on the commit to release, as [the page of the scan](development/similarity-scan.md)
    describes (about ten minutes, and it uploads nothing). Update the versions in its table, and add the date, the
    commit, the longest similar runs and what each is to the page in the release pull request. For a block that looks

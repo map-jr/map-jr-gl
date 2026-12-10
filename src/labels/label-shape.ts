@@ -1,7 +1,7 @@
 import type {LabelSrc} from '../tiles/tile.ts';
 
 /** Every field of `LabelSrc`, in the order of `labelShape`. */
-const FIELDS = ['x', 'y', 'text', 'at', 'key', 'lift', 'liftAbs', 'reach', 'angle', 'len', 'path', 'pathIndex', 'line', 'center', 'lineSpacing', 'tpr', 'ov', 'window', 'tz', 'cut', 'size0', 'size1', 'color', 'halo', 'haloWidth', 'haloBlur', 'op', 'justify', 'rotate', 'lineHeight', 'font', 'maxWidth', 'spacing', 'offset', 'anchor', 'padding', 'overlap', 'upright', 'flat', 'keepUpright', 'textOptional', 'ignore', 'varAnchor', 'radial', 'writing', 'varOffset', 'maxAngle', 'justifyAuto', 'icon'] as const satisfies readonly (keyof LabelSrc)[];
+const FIELDS = ['x', 'y', 'text', 'at', 'key', 'lift', 'liftAbs', 'reach', 'angle', 'len', 'path', 'pathIndex', 'line', 'center', 'lineSpacing', 'tpr', 'ov', 'window', 'tz', 'cut', 'sizeMax', 'size0', 'size1', 'color', 'halo', 'haloWidth', 'haloBlur', 'op', 'justify', 'rotate', 'lineHeight', 'font', 'maxWidth', 'spacing', 'offset', 'anchor', 'padding', 'overlap', 'upright', 'flat', 'keepUpright', 'textOptional', 'ignore', 'varAnchor', 'radial', 'writing', 'varOffset', 'maxAngle', 'justifyAuto', 'icon', 'feat'] as const satisfies readonly (keyof LabelSrc)[];
 // (A field of `LabelSrc` that is not in `FIELDS` would be dropped from every label: the build fails on it here.)
 const everyField: Exclude<keyof LabelSrc, typeof FIELDS[number]> extends never ? true : false = true;
 void everyField;

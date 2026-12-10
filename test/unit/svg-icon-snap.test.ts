@@ -8,7 +8,7 @@ import {compileLayer} from '../../src/style/style.ts';
 
 const draw = (angle: number, color?: number[], layout?: Record<string, unknown>, text = '') => {
     const tr = new Transform(); tr.width = 200; tr.height = 100; tr.set([0, 0], 2, 0, 0);
-    const icon = {name: 'dot', custom: true, x: 100.3, y: 50.7, w: 11, h: 11, angle, color, opacity: 1, k: 1, rect: [0, 0, 11, 11]};
+    const icon = {name: 'dot', custom: true, x: 100.3, y: 50.7, w: 11, h: 11, angle, color, opacity: 1, k: 1, img: {x: 0, y: 0, width: 11, height: 11}};
     const src = {text, angle: null, icon: {halo: [0, 0, 0, 0], haloWidth: 0, haloBlur: 0, overlap: !!layout?.['icon-allow-overlap'], fit: 'none'}};
     const label = {x: 100.3, y: 50.7, angle, size: 16, key: 'k', layer: 'l', tile: 't', ax: 100.3, ay: 50.7, depth: 1, opacity: 1, icon, src};
     const layers = layout ? [compileLayer({id: 'l', type: 'symbol', source: 's', layout: {'icon-image': 'dot', ...layout}})!] : [];

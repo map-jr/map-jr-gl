@@ -34,14 +34,12 @@ These differences change the code of most applications:
   camera is below the ground unless the map center has a height: call `setCenterClampedToGround(false)` and then
   `setCenterElevation`, as in MapLibre GL JS.
 - The camera rolls with `setRoll`, the option `roll` of `jumpTo`, `easeTo` and `flyTo`, and the root `roll` of the
-  style, as in MapLibre GL JS. A drag with Ctrl and the right button does not roll the map, and the map option
-  `rollEnabled` has no effect.
+  style, as in MapLibre GL JS. The map option `rollEnabled: true` makes a drag with Ctrl and the
+  right button roll the map, 0.3 degrees for each pixel sideways, as in MapLibre GL JS.
 - The map has only the private members that wrappers read, such as `map.transform` (a copy of the camera), and not the others, such as `map.painter`. See [Private members that wrappers read](maplibre-differences.md#private-members-that-wrappers-read).
-- The production build does not validate the style. The development build checks the required fields of the layers
-  and sources, the types of the values (the values of sources and the stops and `default` of functions included), the structure of
-  functions and the types of expressions, and fires
-  `error` with the text of MapLibre GL JS; the map option `validateStyle: false` turns that check off. A property that the library does not read has
-  no effect: see
+- The production build does not validate the style. The development build checks the required fields, the types of
+  the values and the types of expressions, and fires `error` with the text of MapLibre GL JS; the map option
+  `validateStyle: false` turns that check off. A property that the library does not read has no effect: see
   [The style is not validated](../migrate/from-maplibre.md#the-style-is-not-validated).
 - When the browser cannot start WebGL2, the constructor does not throw a `GPUInitializationError`. The map fires
   `error` with that error and shows a message in the container. Call `supported()` before you create the map.
@@ -283,8 +281,7 @@ map.on('click', async event => {
 });
 ```
 
-When `remove()` is called before the answer, the promise rejects with the error
-`[map-jr-gl] E10022 The query has no answer: the map was removed.`
+When `remove()` is called before the answer, the promise rejects with the error [E10022](messages.md#e10022).
 
 ## `setStyle`
 
@@ -364,16 +361,15 @@ map.on('load', async () => {
 });
 ```
 
-An image whose `data` has `renderWithWebGL` (`StyleImageWebGLData`) draws itself with WebGL into its place in the
-texture of the images, as in MapLibre GL JS. Such an image needs the WebGL context of the map, so a map that draws in a
-worker starts again on the main thread at the first such image, as it does for a custom layer (see
+An image whose `data` has `renderWithWebGL` (`StyleImageWebGLData`) draws itself with WebGL, as in MapLibre GL JS. A
+map that draws in a worker starts again on the main thread at the first such image, as it does for a custom layer (see
 [`addImage` with an image that draws with WebGL](./maplibre-differences.md#addimage-with-an-image-that-draws-with-webgl)).
 
 ## Video and canvas sources
 
-`getSource(id)` of a source of the type `video` or `canvas` has these methods, as in MapLibre GL JS. They exist once the
-code of these sources has loaded, which the map requests when a style with such a source has loaded. Until then,
-`getSource(id)` returns the specification without them.
+`getSource(id)` of a source of the type `video` or `canvas` has these methods, as in MapLibre GL JS. They exist a
+moment after a style with such a source has loaded. Until then, `getSource(id)` returns the specification without
+them.
 
 | Method | Source | Description |
 |---|---|---|
@@ -406,7 +402,7 @@ code of these sources has loaded, which the map requests when a style with such 
 | `Evented`, `EXTENT` | The class of the events of `Marker`, `Popup`, `FullscreenControl` and `GeolocateControl`, whose `on` returns a `Subscription` as in MapLibre GL JS, and the tile size 8192. |
 | `createTileMesh(options, forceIndicesSize?)` | Returns the vertices and indices of a mesh that covers a tile, as in MapLibre GL JS 6.17. It throws when `forceIndicesSize` is `'16bit'` and the mesh needs 32-bit indices. |
 | `AJAXError`, `EdgeInsets`, `GeolocateEvent` | Classes of MapLibre GL JS 6.17 for `new` and `instanceof`. See [AJAXError, EdgeInsets and GeolocateEvent](#ajaxerror-edgeinsets-and-geolocateevent). |
-| `prewarm()`, `clearPrewarmedResources()` | They do nothing, because this library starts its workers with the first map. |
+| `prewarm()`, `clearPrewarmedResources()` | They do nothing. |
 | `GPUInitializationError` | The error of the `error` event when the map cannot start. The constructor does not throw it. |
 | `MapLibreMap` | Another name of `Map`. |
 | `InteractionHandler` | Only in this library: the class of `map.dragPan` and the other handlers. |
@@ -432,7 +428,7 @@ JS. The events that the map fires are plain objects, so `instanceof Event` is fa
   its `statusText` is empty, its `body` is an empty `Blob`, and its message is the message of this library. Other
   errors stay `Error` objects.
 - `new EdgeInsets(top, bottom, left, right)` has the four fields in pixels, each 0 by default. It has none of the
-  methods of MapLibre GL JS (`interpolate`, `getCenter`, `equals`, `clone`, `toJSON`), because no wrapper calls them.
+  methods of MapLibre GL JS (`interpolate`, `getCenter`, `equals`, `clone`, `toJSON`).
 - `new GeolocateEvent(type)` makes an event to pass to `fire`. `e instanceof GeolocateEvent` is true for an event of
   the type `trackuserlocationstart`, `trackuserlocationend`, `userlocationfocus` or `userlocationlostfocus`.
 
@@ -443,9 +439,8 @@ build their meshes with `createTileMesh`.
 ## Hash and config
 
 `new Hash(name?).addTo(map)` keeps the camera in the fragment of the URL (`#zoom/lat/lng/bearing/pitch`, or
-`#name=zoom/lat/lng` with a name), as the `hash` option does. `remove()` stops it. Wrappers use it. The code that reads
-and writes the fragment loads on demand, so the fragment moves the map a moment after `addTo`. `getHashString` does not
-exist.
+`#name=zoom/lat/lng` with a name), as the `hash` option does. `remove()` stops it. The fragment moves the map a moment
+after `addTo`. `getHashString` does not exist.
 
 `config` has three fields. `REGISTERED_PROTOCOLS` is a copy of the protocols that `addProtocol` added, so write with
 `addProtocol`. `MAX_PARALLEL_IMAGE_REQUESTS` has no effect, like `setMaxParallelImageRequests`. `WORKER_URL` sets the
@@ -466,9 +461,8 @@ page, also to the maps of `@map-jr/map-jr-gl` on the same page.
 - The icons of the controls and the marker, the attribution and the URLs of the worker files go through the policy
   too. Without one, the library uses its own policy `map-jr-gl` for them (see
   [Trusted Types](../guide/loading.md#trusted-types)).
-- The code in the workers does not see the policy: a worker uses its own policy `map-jr-gl` to load the parts of the
-  worker, so a `trusted-types` directive must allow `map-jr-gl` (see
-  [Trusted Types](../guide/loading.md#trusted-types)).
+- The workers do not use the policy of `setTrustedTypesPolicy`: they use the policy `map-jr-gl`, so a `trusted-types`
+  directive must allow `map-jr-gl` (see [Trusted Types](../guide/loading.md#trusted-types)).
 
 ## Exports of `maplibre-gl` that the entry lacks
 
