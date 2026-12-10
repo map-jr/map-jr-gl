@@ -347,6 +347,34 @@ test('images: a var in the params of an image is replaced by its let (#2826)', (
     assert.equal(compileExpr(['let', 'n', 'x', ['literal', {k: ['var', 'n']}]], flags)({zoom: 0, f}).k[0], 'var', 'a literal keeps its text');
 });
 
+test('expressions: a let binds its value once, so a chain of vars does not grow the work exponentially (security audit 2026-12-10)', () => {
+    // Each `let` doubles the value through two `var` references. Compiling by textual substitution duplicated the
+    // bound subtree at every step, so a short style of this shape read its one `get` 2^depth times in one evaluation
+    // and the compiler itself ran out of memory a few levels further on. Binding the value at evaluation reads it once.
+    const flags = {dd: false, zoom: false}, depth = 16;
+    let reads = 0;
+    const f = {type: 1, properties: Object.defineProperties({}, {x: {get() { reads++; return 2; }, enumerable: true}})};
+    let body: unknown = ['var', 'v' + depth];
+    for (let i = depth; i >= 1; i--) body = ['let', 'v' + i, ['+', ['var', 'v' + (i - 1)], ['var', 'v' + (i - 1)]], body];
+    body = ['let', 'v0', ['get', 'x'], body];
+    const value = compileExpr(body, flags)({zoom: 0, f});
+    assert.equal(value, 2 * 2 ** depth, 'the chain still computes x * 2^depth');
+    assert.equal(reads, 1, 'the one `get` is read once, not 2^depth times');
+});
+
+test('expressions: a var with no enclosing let is a mistake with a message, not a silent null (security audit 2026-12-10)', (t) => {
+    // Binding the value at evaluation lost the compile-time error that substitution gave for an unbound var. The
+    // library must not ignore a mistake in silence (the var case now warns, and the message names the variable).
+    const flags = {dd: false, zoom: false};
+    const warnings: string[] = [];
+    t.mock.method(console, 'warn', (m: string) => { warnings.push(m); });
+    assert.equal(compileExpr(['var', 'nowhere_bound'], flags)({zoom: 0, f: null}), null, 'it still gives null so the map does not crash');
+    assert.ok(warnings.some(w => /E2148/.test(w) && /\bvar\b/.test(w)), `an unbound var warns (${warnings.join(' | ')})`);
+    const before = warnings.length;
+    assert.equal(compileExpr(['let', 'x', 5, ['+', ['var', 'x'], ['var', 'x']]], flags)({zoom: 0, f: null}), 10, 'a bound var still works');
+    assert.equal(warnings.length, before, 'a bound var does not warn');
+});
+
 test('tiles: an icon name from data that is the name of a member of every object is no template', () => {
     const layer = (icon: unknown) => [compileLayer({id: 'poi', type: 'symbol', source: 's', 'source-layer': 'poi', layout: {'icon-image': icon}})!];
     for (const name of ['toString', 'constructor', '__proto__', 'valueOf']) {
@@ -701,6 +729,24 @@ test('pmtiles: a server that ignores Range is read once, and a file above 64 MB 
     assert.ok(pulls <= 66 && cancelled, `the stream is cancelled after the limit (${pulls} chunks read)`);
 });
 
+test('pmtiles: a directory whose entry count is larger than its bytes fails at once (security audit 2026-12-10)', async () => {
+    const {PMTiles} = await import('../../src/tiles/pmtiles.ts');
+    // A root directory of five bytes claims two billion entries. Without a bound the parser read a varint per claimed
+    // entry past the end of the buffer, so a handful of bytes drove a loop of two billion iterations.
+    const varint = (n: number) => { const o: number[] = []; do { let b = n % 128; n = Math.floor(n / 128); if (n) b |= 0x80; o.push(b); } while (n); return o; };
+    const dir = varint(2000000000);
+    const file = new Uint8Array(127 + dir.length), v = new DataView(file.buffer);
+    file.set(new TextEncoder().encode('PMTiles')); file[7] = 3;
+    v.setUint32(8, 127, true); v.setUint32(16, dir.length, true); v.setUint32(56, 127 + dir.length, true);
+    file[97] = 1; file[98] = 1; file[99] = 1; file[100] = 0; file[101] = 14;
+    file.set(dir, 127);
+    const fetch = (async (_url: any, init: any) => {
+        const [, a, b] = /bytes=(\d+)-(\d+)/.exec(init.headers.Range)!;
+        return new Response(file.subarray(+a, Math.min(file.length, +b + 1)), {status: 206});
+    }) as any;
+    await assert.rejects(new PMTiles('https://tiles.test/bomb.pmtiles', fetch).info(), /directory claims 2000000000 entries in \d+ bytes/);
+});
+
 test('geojson: sources are cut into tiles, clipped, and render and query like vector tiles', async () => {
     const {prepareGeoJSON, sliceGeoJSON} = await import('../../src/tiles/geojson.ts');
     const n = 2 ** 14, lng = (x: number) => x / n * 360 - 180, lat = (y: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI;
@@ -832,6 +878,42 @@ test('server: lossless WebP elevation tiles decode to the same pixels as a refer
     const px = decodeWebPLossless(readFileSync(new URL('../fixtures/dem-12-1205-1539.webp', import.meta.url)));
     assert.deepEqual([px.width, px.height], [512, 512]);
     assert.equal(createHash('sha256').update(px.data).digest('hex'), '99c838ff762322359f7cd2e06a8eb4bec1bd0b6ef02ede07ae09facfe22e956f');
+});
+
+test('server: a lossless WebP that is truncated, repeats a transform, or oversizes its color cache fails at once (security audit 2026-12-10)', () => {
+    // Write a VP8L bitstream, LSB first within each byte, matching the decoder's bit reader. Each case is a 1 x 1 image
+    // header (width and height each read as 0 then +1, then four bits of alpha hint and version) followed by the bytes
+    // that reach the guarded code.
+    const vp8l = (writes: [number, number][]) => {
+        const bits: number[] = [];
+        for (const [val, n] of writes) for (let i = 0; i < n; i++) bits.push((val >> i) & 1);
+        const payload = new Uint8Array(Math.ceil(bits.length / 8) || 1);
+        for (let i = 0; i < bits.length; i++) if (bits[i]) payload[i >> 3] |= 1 << (i & 7);
+        const file = new Uint8Array(21 + payload.length);
+        file.set(new TextEncoder().encode('RIFF')); file.set(new TextEncoder().encode('WEBP'), 8); file.set(new TextEncoder().encode('VP8L'), 12);
+        new DataView(file.buffer).setUint32(16, 1 + payload.length, true); file[20] = 0x2f; file.set(payload, 21);
+        return file;
+    };
+    const header: [number, number][] = [[0, 14], [0, 14], [0, 4]];
+    // The bits run out while the transform loop asks for its first bit: a steady read of zero bits would otherwise
+    // drive the prefix-code reader for seconds on a few bytes.
+    assert.throws(() => decodeWebPLossless(vp8l(header)), /Truncated WebP data/);
+    // Two color transforms (type 2) in a row. The format allows each transform at most once; without the bound each
+    // kept an image, so a few bytes exhausted the memory.
+    assert.throws(() => decodeWebPLossless(vp8l([...header, [1, 1], [2, 2], [1, 1], [2, 2]])), /WebP repeats a transform/);
+    // No transforms, then a color cache of 12 bits. The format allows at most 11; a larger value builds a code over
+    // tens of thousands of symbols per group.
+    assert.throws(() => decodeWebPLossless(vp8l([...header, [0, 1], [1, 1], [12, 4]])), /color cache is larger than the format allows/);
+    // No transforms, then a main image with a one-block group map whose single block names group 65535, so the count
+    // of prefix-code groups is 65536. Each group would build five prefix codes from data that need not exist.
+    const single = (symbol: number, bits: number): [number, number][] => [[1, 1], [0, 1], bits === 8 ? [1, 1] : [0, 1], [symbol, bits]];
+    const groupBomb: [number, number][] = [...header,
+        [0, 1],          // no transform
+        [0, 1],          // main image: no color cache
+        [1, 1], [0, 3],  // a group map, group size 2^2
+        [0, 1],          // the group map (1 x 1) has no color cache of its own
+        ...single(255, 8), ...single(255, 8), ...single(0, 1), ...single(0, 1), ...single(0, 1)]; // green=255, red=255 → index 0xffff
+    assert.throws(() => decodeWebPLossless(vp8l(groupBomb)), /more prefix-code groups than its group map has blocks/);
 });
 
 test('tiles: nothing is requested below a source\'s minimum zoom', () => {

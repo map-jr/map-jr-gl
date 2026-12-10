@@ -25,7 +25,7 @@ import {styleImages, STYLE_IMAGES} from './style/style-images.ts';
 import type {ImageDecoder} from './tiles/exact-pixels.ts';
 import {httpError, requestError} from './tiles/requests.ts';
 import {PM_PREFIX, fetchTile} from './tiles/tile-fetch.ts';
-import {decodeImage, decodePNG, decodeWebPLossless, pngTranslucent} from './server/webp.ts';
+import {decodeImage, decodePNG, imageSize, decodeWebPLossless, pngTranslucent} from './server/webp.ts';
 export {decodePNG, decodeWebPLossless, type ImageDecoder};
 // The server has no canvas to ask for the value of a color name: it takes the table (#72).
 useColorNames(NAMED);
@@ -532,6 +532,8 @@ const idPrefix = (svg: string) => 'm' + (1296 + parseInt(textKey(svg), 36) % 129
 const MAX_SIZE = 16384;
 // The most bytes of an SVG image that a URL gives, as the map reads an SVG file (`MAX_SVG` of `src/page/map.ts`).
 const MAX_SVG_BYTES = 200_000;
+/** The most pixels that the decoded images of one render hold together: 67 108 864, 256 MB of RGBA, which is 256 tiles of 512 pixels (#4079). */
+const PIXEL_BUDGET = 1 << 26;
 async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared, firstView?: boolean): Promise<RenderResult & {fonts: FontSource[]; parts: SVGParts; view: {lat: number; zoom: number; bearing: number; pitch: number; roll: number}; resources: FirstViewResource[]}> {
     // Wrapped, not passed by reference: Cloudflare Workers reject calls to a detached global `fetch`.
     // Without a view, the render would be at an undefined center and zoom, with no message (#1640).
@@ -697,7 +699,22 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         } catch (cause) { fetched.set(name, cause as Error); }
     }));
     builder.setTemplates(Object.fromEntries([...documents].map(([name, v]) => [name, templateSlots(v.image)] as const).filter(([, slots]) => slots.length)));
-    builder.decodeImage = o.decodeImage ?? decodeImage;
+    // The decoded images of one render (tiles, elevation tiles, image sources) hold at most `PIXEL_BUDGET` pixels together, which a
+    // view of real tiles does not reach: `maxBytes` counts the compressed bytes, and a small PNG can declare many pixels (#4079).
+    // A size that the header declares is counted before the image is decoded; the size of another image (from `decodeImage` of the
+    // caller) when it is decoded. An image past the budget fails alone, as an image that does not decode.
+    let pixels = 0;
+    const decodeOne = o.decodeImage ?? decodeImage, spend = (n: number) => {
+        if ((pixels += n) > PIXEL_BUDGET) throw new Error(`[map-jr-gl] E14079 server render: the decoded images of the render would hold more than ${PIXEL_BUDGET} pixels (256 MB of RGBA), so the image of ${n} pixels is not decoded. Use tiles of 512 pixels or fewer, or a smaller view.`);
+    };
+    builder.decodeImage = async bytes => {
+        const size = imageSize(bytes);
+        // (A size above the limit of one image is left to the decoder, whose message names it.)
+        if (size && size[0] * size[1] <= 1 << 24) spend(size[0] * size[1]);
+        const px = await decodeOne(bytes);
+        if (!(size && size[0] * size[1] <= 1 << 24)) spend(px.width * px.height);
+        return px;
+    };
     builder.setContours(Object.fromEntries(Object.entries(style.sources).filter(([, s]) => s.contour).map(([name, s]) => [name, s.contour!])), promoteIds(style), mltSources(style), geometrySeeds(style));
     for (const [name, src] of Object.entries(style.sources)) if (src.type === 'geojson') builder.setGeoJSON(name, src.data, src.options, src.maxzoom);
     const items = new Map<string, RenderItem<TileIR | TileImage>[]>(), all: RenderItem<TileIR>[] = [], urls: string[] = [];
@@ -1107,7 +1124,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         for (const [ext, type] of [['.json', 'SpriteJSON'], ['.png', 'SpriteImage']] as const) resources.push({url: url + (pixelRatio > 1 ? '@2x' : '') + ext, type, pixelRatio});
     }
     // (The credits are those of `getAttributions` of the map: only the sources that a visible layer uses at this zoom, so that they do not change when the map takes over.)
-    return {svg: joinSVG(parts), parts, fonts: [...(style.fonts ?? []), ...fontFaces(o.fonts)], tiles: urls, resources, attribution: [...new Set(Object.entries(style.sources).filter(([id]) => layers.some(l => l.source === id && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)).map(([, s]) => s.attribution?.trim()).filter((a): a is string => !!a))], view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll}};
+    return {svg: joinSVG(parts), parts, fonts: [...(style.fonts ?? []), ...fontFaces(o.fonts)], tiles: urls, resources, attribution: [...new Set(Object.entries(style.sources).filter(([id]) => layers.some(l => l.source === id && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)).map(([, s]) => s.attribution?.trim()).filter((a): a is string => !!a).map(cleanCredits).filter(Boolean))], view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll}};
 }
 
 /**

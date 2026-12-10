@@ -1860,7 +1860,11 @@ export class Engine {
             return this.invalidate();
         }
         // (A tile that is not built again in full gets the layers that read feature state, when that changed.)
-        if (!t.stale && (t.band === this.buildZoom(source, id) || (this.contourWait ||= this.frameTime - this.zoomMovedAt <= CONTOUR_WAIT))) return void (t.stateStale && this.rebuildState(source, id, key, t));
+        // A tile whose zoom has come to another whole level is built again at once, also while the zoom changes, as MapLibre
+        // GL JS loads the tile of that level: else the labels of a zoom past the level are those of the level before (the
+        // road names spaced and the layers chosen for it) until the zoom stops, and the placement at rest differs from
+        // the one during the zoom by 60 labels (#3067). A zoom between two levels (3D buildings) waits, and so do contour lines.
+        if (!t.stale && (t.band === band || (Math.floor(t.band) === Math.floor(band) || this.style.sources[source].contour) && (this.contourWait ||= this.frameTime - this.zoomMovedAt <= CONTOUR_WAIT))) return void (t.stateStale && this.rebuildState(source, id, key, t));
         const keep = t.stale || t.stateStale ? undefined : {band: t.band, rules: t.rules, seen: t.stateSeen};
         t.stale = t.stateStale = false;
         t.part = undefined;

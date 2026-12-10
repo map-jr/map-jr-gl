@@ -1317,8 +1317,13 @@ try {
             check('home page: the choice "Server render" is disabled in the demo "Worker"', await page.locator('[data-choice="stage-server"]').isDisabled());
             const framesAt = async () => Number((await page.locator('[data-home-frames]').textContent()).replace(/,/g, ''));
             const firstFrames = await framesAt();
-            await page.waitForTimeout(500);
-            check('home page: the bar of the demo "Worker" counts the frames of the page', await framesAt() > firstFrames, `${firstFrames} -> ${await framesAt()}`);
+            // Wait for the counter to change (up to 15 s) instead of a fixed time, because a loaded machine draws few frames.
+            let lastFrames = firstFrames;
+            for (const start = Date.now(); lastFrames <= firstFrames && Date.now() - start < 15000;) {
+                await page.waitForTimeout(100);
+                lastFrames = await framesAt();
+            }
+            check('home page: the bar of the demo "Worker" counts the frames of the page', lastFrames > firstFrames, `${firstFrames} -> ${lastFrames} (waited up to 15 s for the counter to change)`);
             await page.locator('[data-home-block]').click();
             const blockedText = await page.getByText('The page was busy for 2 seconds').waitFor({timeout: 15000}).then(() => true, () => false);
             check('home page: the button of the demo "Worker" blocks the page and reports it', blockedText);

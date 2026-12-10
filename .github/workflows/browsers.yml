@@ -30,8 +30,9 @@ on:
         type: choice
         options: [all, chromium, firefox, webkit]
         default: all
+# Only the job "publish" writes (the branch bench-results); it runs no code of the commit (#4072).
 permissions:
-  contents: write
+  contents: read
 # A run takes longer than the time between pushes, so a run that has started is left to finish. A newer push waits.
 # GitHub keeps one waiting run for each group, and a newer one replaces it. A run with safari_only does not write the
 # branch bench-results, so it has a group of its own: a push neither cancels it nor is cancelled by it (#1929). Every
@@ -222,8 +223,11 @@ jobs:
     needs: [bench, tests, safari]
     if: ${{ always() && !inputs.safari_only && !(inputs.only_os && inputs.only_os != 'all' || inputs.only_browser && inputs.only_browser != 'all') }}
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    permissions:
+      # The push to the branch bench-results.
+      contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: all
           merge-multiple: true

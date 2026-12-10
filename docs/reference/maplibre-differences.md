@@ -70,6 +70,10 @@ Unlike maplibre-contour, it leaves out a tile whose lines would cross the cells 
 
 A source URL that starts with `pmtiles://` reads a PMTiles archive. You do not need a plugin. The zoom range and the bounds in the header of the archive limit the tile requests; `minzoom`, `maxzoom` and `bounds` in the style take precedence over them.
 
+The reader asks for at most 64 MB in one range request, and it decompresses a directory, the metadata or a tile to at most
+64 MB. A larger part fails alone with the error E4079, which names the archive and the part; the other tiles of the
+archive still load. MapLibre GL JS with the `pmtiles` plugin has no such limit.
+
 ### Changes for the server in the style
 
 `metadata["map-jr:ssr"]` on a layer changes that layer only on the server. At the root of the style, it sets defaults of the server render for all layers. See [Defaults of the style](server.md#defaults-of-the-style).
@@ -113,6 +117,11 @@ off in `@map-jr/map-jr-gl/maplibre-compat`, where the option `loadingGrid` of `n
 
 - **MapLibre GL JS:** A source appears in the attribution when a `visibility` expression of the global state shows its layers. When the state hides them again, the source stays in the attribution until the next change of a source (MapLibre GL JS 6.17).
 - **This library:** The attribution names a source while one of its layers is visible, and drops it when the state hides its layers again.
+
+### The HTML of an attribution
+
+- **MapLibre GL JS:** The `attribution` of a source and the `customAttribution` option are HTML. The control removes the elements and attributes that are not on an allow list (formatting elements, `a`, `img` and others, with `http`, `https` and `mailto` URLs) and shows the rest.
+- **This library:** The attribution control keeps only the text and the links (`<a>`) to `http` and `https` URLs, and it removes every other element and attribute, so `<img>`, `<b>` and a `mailto:` link become plain text or disappear. A link opens in a new tab with `rel="noopener noreferrer"`. The attribution that `renderToSVG` returns is cleaned in the same way.
 
 ### Text
 
