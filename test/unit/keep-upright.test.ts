@@ -42,6 +42,18 @@ test('a label of one glyph follows its line, stays upright, and keeps text-offse
     // An offset along the line moves the glyph in the direction of the line, to the west.
     assert.ok(plain[0] - ahead[0] > 5, `text-offset [0.5, 0] moves the glyph west: ${ahead[0]}, ${plain[0]}`);
 });
+test('text-offset [2, 0] moves text along its line by 2 ems in the direction of the line, as in MapLibre GL JS (#4004)', () => {
+    // In MapLibre GL JS (`placeGlyphAlongLine`) the glyph is at its offset plus `text-offset[0]` along the line, and the
+    // text that turned over walks the line backwards from its offset minus `text-offset[0]`: both move it forwards.
+    const east = {type: 'LineString', coordinates: [...line.coordinates].reverse()};
+    for (const [geometry, sign, name] of [[line, -1, 'west'], [east, 1, 'east']] as const) {
+        const at = (offset: number[]) => place({'symbol-placement': 'line', 'text-offset': offset}, geometry);
+        const base = at([0, 0]), moved = at([2, 0]);
+        // The text size is 16 pixels, so 2 ems are 32 pixels. (`x` is the anchor, `curve` the glyphs from it.)
+        const dx = moved.x + moved.curve[0] - base.x - base.curve[0], dy = moved.y + moved.curve[1] - base.y - base.curve[1];
+        assert.ok(Math.abs(dx - sign * 32) < 0.01 && Math.abs(dy) < 0.01, `the line runs ${name}: moved by ${dx}, ${dy}`);
+    }
+});
 test('a line of text that does not bend follows text-keep-upright too', () => {
     const angle = (keep: boolean) => place({'symbol-placement': 'line', 'text-field': 'Main\nStreet', 'text-keep-upright': keep}).angle;
     assert.ok(Math.abs(angle(true)) < 1e-6, `upright: ${angle(true)}`);
