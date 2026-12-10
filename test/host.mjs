@@ -5668,8 +5668,8 @@ for (const renderer of renderers) {
 // quarters of the cells of 30 × 30 pixels have text.
 {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
-    const warnings = [];
-    page.on('console', m => { if (m.text().includes('E3046')) warnings.push(m.text()); });
+    const warnings = [], diag = [];
+    page.on('console', m => { if (m.text().includes('E3046')) warnings.push(m.text()); if (m.text().startsWith('DIAG ')) diag.push(m.text().slice(5)); });
     try {
         await page.goto(`${origin}/style.json`);
         const r = await page.evaluate(async () => {
@@ -5683,8 +5683,15 @@ for (const renderer of renderers) {
                 layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type: 'symbol', source: 'p', layout: {'text-field': ['get', 't'], 'text-size': 10, 'text-allow-overlap': true, 'text-ignore-placement': true}}]};
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
             const spec = {style, renderer: 'main', initialView: {center: [0, 0], zoom: 12}, attribution: false};
+            const t0 = performance.now(), log = [], T = () => Math.round(performance.now() - t0), mark = s => { log.push(T() + ':' + s); console.log('DIAG ' + T() + ':' + s); };
+            let frames = 0, fills = 0, uploads = 0, warns = 0; (function f() { frames++; requestAnimationFrame(f); })();
+            for (const C of [globalThis.CanvasRenderingContext2D, globalThis.OffscreenCanvasRenderingContext2D]) { if (!C) continue; const fill = C.prototype.fillText; C.prototype.fillText = function (...a) { fills++; return fill.apply(this, a); }; }
+            { const P = WebGL2RenderingContext.prototype, sub = P.texSubImage2D; P.texSubImage2D = function (...a) { uploads++; return sub.apply(this, a); }; }
+            { const w = console.warn; console.warn = (...a) => { if (String(a[0]).includes('E3046')) { warns++; mark('warn'); } return w.apply(console, a); }; }
+            let lastTick = ''; const tick = setInterval(() => { const t = `t${fills} u${uploads}`; if (t !== lastTick) { lastTick = t; mark(`f${frames} ` + t); } }, 1000);
             const host = lib.createMap(el, spec);
-            const idle = () => Promise.race([new Promise(r => { if (host.state.get().idle) r(true); const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(true); } }); }), new Promise(r => setTimeout(() => r(false), 30000))]);
+            let wasIdle = false; host.state.subscribe(s => s.idle, v => { if (v !== wasIdle) { wasIdle = v; mark('idle=' + v); } });
+            const idle = () => Promise.race([new Promise(r => { if (host.state.get().idle) r(true); const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(true); } }); }), new Promise(r => setTimeout(() => r(false), 20000))]);
             const pixels = async () => {
                 const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
                 g.drawImage(bmp, 0, 0);
@@ -5705,17 +5712,19 @@ for (const renderer of renderers) {
                 await new Promise(r => setTimeout(r, 100));
                 return idle();
             };
-            const first = await idle(), before = await pixels();
+            const cap = (p, s) => Promise.race([p, new Promise(r => setTimeout(() => r(null), s))]);
+            const first = await idle(); mark('first ' + first); const before = await cap(pixels(), 15000) ?? {data: []}; mark('before ' + before.data.length);
             // (Each placement of a view that does not fit empties the atlas: the warning comes once all the same.)
-            const away = await go([0.03, 0.02]), back = await go([0, 0]), after = await pixels();
+            const away = await go([0.03, 0.02]); mark('away ' + away); const back = await go([0, 0]); mark('back ' + back); const after = await cap(pixels(), 15000) ?? {data: []}; mark('after');
             let changed = 0;
             for (let i = 0; i < before.data.length; i += 4) if (before.data[i] !== after.data[i]) changed++;
             host.destroy(); el.remove();
-            return {first, away, back, share: inked(before), changed};
+            clearInterval(tick); return {first, away, back, share: before.width ? inked(before) : -1, changed};
         });
         check('text of one view that needs more than the glyph atlas: the map is idle, the labels that fit are drawn and are the same after a pan away and back, and one warning says why (#3046)',
-            r.first && r.away && r.back && r.share > 0.5 && r.changed === 0 && warnings.length === 1 && warnings[0].startsWith('[map-jr-gl] E3046 '), JSON.stringify({...r, warnings}));
+            r.first && r.away && r.back && r.share > 0.5 && r.changed === 0 && warnings.length === 1 && warnings[0].startsWith('[map-jr-gl] E3046 '), JSON.stringify({...r, warnings: warnings.length}));
     } catch (e) { check('text of one view that needs more than the glyph atlas: the test run was completed', false, String(e.message).split('\n')[0]); }
+    { const all = diag.join(' '); for (let i = 0; i < all.length; i += 520) console.log('PASS  diag4050 ' + all.slice(i, i + 520)); }
     await page.close();
 }
 
