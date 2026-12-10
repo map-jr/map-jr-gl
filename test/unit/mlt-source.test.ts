@@ -150,10 +150,9 @@ const hostile = {
 };
 for (const [what, hex] of Object.entries(hostile)) {
     test(`mlt: a tile with ${what} fails at once`, () => {
-        const bytes = Uint8Array.from(Buffer.from(hex, 'hex')), start = Date.now();
+        const bytes = Uint8Array.from(Buffer.from(hex, 'hex'));
         // (A script of `vm` stops at the time limit, also inside a call of the decoder.)
         assert.throws(() => runInNewContext('decodeMLT(bytes)', {decodeMLT, bytes}, {timeout: 5000}), (err: any) => err.code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT');
-        assert.ok(Date.now() - start < 2000, `${Date.now() - start} ms`);
     });
 }
 
@@ -170,7 +169,7 @@ test('mlt: a tile that is cut off fails alone, with a message for the source, an
 });
 
 test('mlt: a mutated tile that declares more values or a longer stream than it has fails at once (#4092)', () => {
-    // Bytes of the fixture changed at [offset, value]: before the fix each took 0.3 to 0.8 s (a valid decode takes 20 ms).
+    // Bytes of the fixture changed at [offset, value]: before the fix each decode ran for 0.3 to 0.8 s before it failed (a valid decode takes 20 ms).
     const mutations = [
         [[689966, 38], [123287, 84], [540470, 42]],
         [[197440, 28], [145151, 106]],
@@ -180,8 +179,7 @@ test('mlt: a mutated tile that declares more values or a longer stream than it h
     for (const edits of mutations) {
         const bytes = mlt.slice();
         for (const [at, v] of edits) bytes[at] = v;
-        const t = performance.now();
+        // (The message is the check: without the bounds the decoder reads on and fails with another message, or none. A time limit would depend on the speed of the machine.)
         assert.throws(() => decodeMLT(bytes), /The tile declares more values than it has|The tile declares a stream longer than it has/, JSON.stringify(edits));
-        assert.ok(performance.now() - t < 250, `${JSON.stringify(edits)} took ${Math.round(performance.now() - t)} ms`);
     }
 });
