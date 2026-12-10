@@ -49,10 +49,11 @@ subagent that still runs when the session ends is lost, with its report.
 - **Hand off at the next such point** after the first compaction of your context, after a restart of the container, or
   when the session is about a day old. The best point is not measured yet: write the age of the session and what
   went wrong into the entry of the handoff, so that the next change of this rule has numbers.
-- **Hand off after about 20 merged pull requests** (the owner, 2026-12-08, an experiment that starts overnight). Count
-  the pull requests of your row that merged since your session started. After the twentieth, hand off at the next point
-  where your batch ends. You may merge a few more, up to about 25, when a worker or a pull request is close to done and
-  a handoff would lose its context. Write the count into the entry of the handoff.
+- **Hand off after about 8 to 10 pull requests are ready** (the owner, 2026-12-10; from 2026-12-08 to 2026-12-10 the
+  limit was about 20). Count the pull requests of your row that merged or have auto-merge on since your session
+  started. After about the eighth to the tenth, hand off at the next point where your batch ends. You may finish a
+  few more when a worker or a pull request is close to done and a handoff would lose its context. Write the count
+  into the entry of the handoff.
 - **Write the handoff into the coordination issue,** under "Handoff": what the successor takes, each open pull request
   with what it waits for, each question to the owner that has no answer, and what you did not finish. Do not write it
   into a file: a cloud container loses `.cache/`, and "Where a document goes" of `docs/development.md` gives a
