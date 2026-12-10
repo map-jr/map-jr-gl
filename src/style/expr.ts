@@ -376,6 +376,7 @@ export function compileExpr(e: any, flags: Flags): Fn {
                 if (!k) {
                     const options: Intl.CollatorOptions = {sensitivity: cs ? (ds ? 'variant' : 'case') : ds ? 'accent' : 'base', usage: 'search'};
                     try { k = new Intl.Collator(lang ?? undefined, options); } catch { k = new Intl.Collator(undefined, options); } // a language tag that the browser does not know
+                    if (made.size >= 64) made.clear(); // (a locale from the data cannot grow it without limit)
                     made.set(key, k);
                 }
                 return k;
