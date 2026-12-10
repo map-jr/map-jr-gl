@@ -181,6 +181,7 @@ for (const renderer of renderers) {
         // renderer, the middle of the map is read with readPixels in each `render` event, and a frame whose red or green is
         // between 10 and 245 is a frame of a fade. The worker renderer has no drawing buffer on the page, so its frames from
         // the change to `idle` are counted: a few without a fade, one for each step of a fade of 3 s.
+        // (`loadingGrid` is off: its gray lines on a tile that has not arrived would read as a frame of a fade, #3945.)
         await page.route(/\/t3535h\//, route => route.fulfill({contentType: 'image/png', body: solidPNG(256, [[0, 0, 0], [0, 0, 0], [255, 0, 0]][+route.request().url().split('/t3535h/')[1].split('/')[0]] ?? [0, 255, 0])}));
         const added3535 = {};
         for (const part of ['style', 'added', 'set']) {
@@ -188,7 +189,7 @@ for (const renderer of renderers) {
                 const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:100px;height:80px'}));
                 const src = {r: {type: 'raster', tiles: [location.origin + `/t3535h/{z}/{x}/{y}.png?${renderer}-${part}`], tileSize: 256}};
                 const layer = fade => ({id: 'r', type: 'raster', source: 'r', paint: {'raster-fade-duration': fade}}), slow = 3000, bg = {id: 'bg', type: 'background', paint: {'background-color': '#000'}};
-                let spec = {style: {version: 8, sources: part === 'style' ? src : {}, layers: part === 'style' ? [bg, layer(slow)] : [bg]}, view: {center: [0, 0], zoom: 1}, renderer, attribution: false};
+                let spec = {style: {version: 8, sources: part === 'style' ? src : {}, layers: part === 'style' ? [bg, layer(slow)] : [bg]}, view: {center: [0, 0], zoom: 1}, renderer, attribution: false, loadingGrid: false};
                 const h = t.lib.createMap(el, spec);
                 const idle = () => Promise.race([h.once('idle').then(() => true), new Promise(r => setTimeout(() => r(false), 15000))]);
                 let fading = 0, drawn = 0, frames = 0;
