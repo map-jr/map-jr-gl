@@ -186,7 +186,7 @@ export function turnTo(tr: Transform, lng: number, lat: number, px: number, py: 
 }
 
 /**
- * Zooms to `zoom` around the screen point px, py, as MapLibre GL JS 6.17 does (`rollPitchBearingZoom` of its globe):
+ * Zooms to `zoom` around the screen point px, py, as MapLibre GL JS 6.21 does (`rollPitchBearingZoom` of `vertical_perspective_camera_motions.ts`):
  * the place under the point stays under it. Near the edge of the globe, off the globe, and for a place more than 45° of
  * longitude from the center, the center moves toward the place by a share of the zoom instead: there the exact turn
  * swings the globe by tens of degrees from one step to the next, and the zoom, which keeps the size of the planet,
