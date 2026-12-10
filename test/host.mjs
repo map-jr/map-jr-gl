@@ -5877,33 +5877,34 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
 // A `fill-extrusion-color` of the zoom and of the feature (composite) builds the tiles of its source for the zoom of the map
 // (see `buildZoom`). The labels of the other layers of the source are the same as with a constant color (#2964): at zoom 15
 // the tile of zoom 14 is over-zoomed, and the street names were found as if the tile were of zoom 15 (25 of 52 placed).
+// At zoom 15.3 the labels of the tile are found at zoom 15 and only their size at 15.3, as with a constant color (#2985).
 {
     const page = await browser.newPage({viewport: {width: 800, height: 600}});
     try {
         await page.goto(`${origin}/style.json`);
         const labels = await page.evaluate(async () => {
             const lib = await import('/dist/map-jr-gl.js'), style = await (await fetch('/style.json')).json(), out = {};
-            for (const [name, color] of [['constant', '#e6e3df'], ['composite', ['interpolate', ['linear'], ['zoom'], 14, '#e6e3df', 16, ['case', ['has', 'colour'], '#e0ddd9', '#e6e3df']]]]) {
+            for (const zoom of [15, 15.3]) for (const [name, color] of [['constant', '#e6e3df'], ['composite', ['interpolate', ['linear'], ['zoom'], 14, '#e6e3df', 16, ['case', ['has', 'colour'], '#e0ddd9', '#e6e3df']]]]) {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
                 const s = structuredClone(style);
                 s.layers.splice(s.layers.findIndex(l => l.type === 'symbol'), 0, {id: 'b3d', type: 'fill-extrusion', source: 'omt', 'source-layer': 'building', minzoom: 17, paint: {'fill-extrusion-color': color, 'fill-extrusion-height': 20}});
-                const host = lib.createMap(el, {style: s, initialView: {center: [-74.0065, 40.7085], zoom: 15}, attribution: false});
+                const host = lib.createMap(el, {style: s, initialView: {center: [-74.0065, 40.7085], zoom}, attribution: false});
                 await new Promise((resolve, reject) => {
-                    const timer = setTimeout(() => reject(new Error(`the map with a ${name} color was not idle after 15000 ms`)), 15000);
+                    const timer = setTimeout(() => reject(new Error(`the map with a ${name} color at zoom ${zoom} was not idle after 15000 ms`)), 15000);
                     const off = host.state.subscribe(x => x.idle, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
                 });
                 // (The names of the placed labels, read until two readings 300 ms apart agree: placement can follow idle.)
                 const read = async () => (await host.queryFeatures({layers: ['road-name']})).map(f => f.properties.name).sort().join('|');
                 let last = await read(), now;
                 for (let i = 0; i < 20 && (await new Promise(r => setTimeout(r, 300)), now = await read()) !== last; i++) last = now;
-                out[name] = now;
+                out[`${name} ${zoom}`] = now;
                 host.destroy(); el.remove();
             }
             return out;
         });
         const count = s => s ? s.split('|').length : 0;
-        check('a composite fill-extrusion-color places the same street names of another layer as a constant color (#2964)',
-            count(labels.constant) > 10 && labels.composite === labels.constant, JSON.stringify({constant: count(labels.constant), composite: count(labels.composite)}));
+        check('a composite fill-extrusion-color places the same street names of another layer as a constant color at zoom 15 and 15.3 (#2964, #2985)',
+            [15, 15.3].every(z => count(labels[`constant ${z}`]) > 10 && labels[`composite ${z}`] === labels[`constant ${z}`]), JSON.stringify(Object.fromEntries(Object.entries(labels).map(([k, v]) => [k, count(v)]))));
     } catch (e) { check('a composite fill-extrusion-color and the labels: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
