@@ -74,3 +74,13 @@ test('M7: an image tile above the bound fails before it is decoded', async () =>
     await assert.rejects(b.loadImage({id: 1, url: 'https://example.com/t.png'} as any), (e: any) => e.final && /8192 x 8192 pixels/.test(e.message));
     await assert.rejects(b.loadElevation({id: 2, url: 'https://example.com/d.png', encoding: 'mapbox'} as any), /8192 x 8192 pixels/);
 });
+
+test('M7: a DEM tile whose header is not read (AVIF) is checked once it is decoded', async () => {
+    const avif = new Uint8Array([0, 0, 0, 0x1c, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66]);
+    const big = {width: 8192, height: 8192, data: new Uint8Array(4)};
+    const b = new TileBuilder((async () => new Response(avif)) as unknown as typeof fetch);
+    b.decodeImage = () => big;
+    await assert.rejects(b.loadElevation({id: 3, url: 'https://example.com/d.avif', encoding: 'mapbox'} as any), (e: any) => /tile https:\/\/example.com\/d\.avif failed: the image has 8192 x 8192 pixels/.test(e.message));
+    const {decodeDEM} = await import('../../src/tiles/contour.ts');
+    await assert.rejects(decodeDEM(avif, 'mapbox', () => big, 'https://example.com/c.avif'), /tile https:\/\/example.com\/c\.avif failed: the image has 8192 x 8192 pixels/);
+});
