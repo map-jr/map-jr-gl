@@ -454,6 +454,53 @@ void main() {
   o = vec4(c.rgb, 1.0 - c.a) * u_halo.x;
 }`];
 
+// Space around the globe (#4108): the `space-color` of `sky` and the stars of `star-intensity`, drawn before the sky
+// where the ray of a pixel misses the sphere. The stars are fixed to the globe: a cell of a grid of 160 by 160 on each
+// face of a cube around it (with equal angles, so that the cells near the corners are not smaller) holds a star with a
+// probability of 0.4, at a place, a brightness and a tint from a hash of the cell. A star is a spot of 1 to 3 pixels
+// (w, in device pixels), so it keeps its size at every zoom; most are faint, and a lower intensity shows fewer of them.
+// The hash is lowbias32 of hash-prospector (public domain). u_halo is the change to the globe and the device pixels per
+// pixel.
+export const SPACE: [string, string] = [HALO[0], `
+uniform mat3 u_rays; uniform vec3 u_cam; uniform vec4 u_space; uniform float u_stars; uniform vec2 u_halo; uniform vec2 u_view; out vec4 o;
+uint mix32(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; return x ^ (x >> 16); }
+void main() {
+  vec3 q = u_rays * vec3(gl_FragCoord.x / u_halo.y, u_view.y - gl_FragCoord.y / u_halo.y, 1.0), r = normalize(q), m = abs(r);
+  float c = dot(r, -u_cam);
+  if (c > 0.0 && dot(u_cam, u_cam) - c * c < 1.0) discard;
+  o = u_space;
+  if (u_stars > 0.0) {
+    int a = m.x > m.y && m.x > m.z ? 0 : m.y > m.z ? 1 : 2;
+    vec2 g = (atan(a == 0 ? r.yz / m.x : a == 1 ? r.xz / m.y : r.xy / m.z) / 1.5707963 + 0.5) * 160.0;
+    uvec2 cell = uvec2(min(g, 159.0));
+    uint h = mix32(cell.x + 160u * cell.y + 25600u * uint(a * 2 + int(r[a] > 0.0)));
+    vec4 v = vec4((uvec4(h) >> uvec4(0, 8, 16, 24)) & 255u) / 255.0;
+    // (The size of a cell in radians, over the size of a device pixel in radians, gives the distance in device pixels.)
+    float l = pow(float(mix32(h) >> 8) / 16777216.0, 6.0), d = length(fract(g) - 0.25 - 0.5 * v.yz) * 0.0098175 * length(q) * u_halo.y / length(u_rays[0]), w = u_halo.y * (0.5 + l);
+    float t = v.x < 0.4 ? min(l * u_stars * exp(-d * d / (w * w)) * 4.0, 1.0) : 0.0;
+    o = vec4(t * mix(vec3(0.8, 0.87, 1.0), vec3(1.0, 0.9, 0.8), v.w), t) + (1.0 - t) * o;
+  }
+  o *= u_halo.x;
+}`];
+
+/**
+ * The space around the globe (`SPACE`) before the sky: only when the `sky` has a `space-color` that is not transparent
+ * or a `star-intensity` above 0, in proportion to the change to the globe.
+ */
+export function drawSpace(this: any, s: Scene, v: ReturnType<typeof skyValues>) {
+    const g = s.globe!, tr = s.tr, gl = this.gl;
+    if (!(v.space[3] > 0 || v.stars > 0) || !(g.t > 0)) return;
+    const u = this.use('space', tr);
+    gl.uniformMatrix3fv(u.u_rays, false, g.rays);
+    gl.uniform3fv(u.u_cam, g.cam);
+    // (The colors of `skyValues` are not premultiplied; the canvas is.)
+    gl.uniform4f(u.u_space, v.space[0] * v.space[3], v.space[1] * v.space[3], v.space[2] * v.space[3], v.space[3]);
+    gl.uniform1f(u.u_stars, v.stars);
+    gl.uniform2f(u.u_halo, g.t, this.canvas.height / tr.height);
+    gl.bindVertexArray(this.quad);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+
 /**
  * The direction to the sun for `HALO`, in the space of the unit sphere with the rays of the screen (`rays`; the ray
  * through x, y is A x + B y + C). `az` and `polar` are those of the light in degrees, and `onMap` is true for a light

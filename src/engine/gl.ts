@@ -621,11 +621,11 @@ void main() {
 };
 
 /**
- * The name of a program: a built-in one, `terrain`, which the part for elevation data adds (see terrain.ts), `halo`,
- * the atmosphere of the globe, which the renderer adds from the part of the globe (see `render`), or one of the
- * layer types that the part `layers` adds (see layers-more.ts).
+ * The name of a program: a built-in one, `terrain`, which the part for elevation data adds (see terrain.ts), `halo`
+ * and `space`, the atmosphere of the globe and the space around it, which the renderer adds from the part of the globe
+ * (see `linkGlobe`), or one of the layer types that the part `layers` adds (see layers-more.ts).
  */
-type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'sphere' | 'terrain' | 'halo' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
+type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'sphere' | 'terrain' | 'halo' | 'space' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
 /**
  * The second order of a frame on the globe (see `groundFrame` in placement.ts) at the point (u, v) of a symbol: for
  * x on the screen with k = 0, for y with k = 1. Without it (Mercator, a frame of four numbers, no frame) it is 0.
@@ -811,8 +811,8 @@ export interface Scene {
 }
 
 /**
- * The values of the `sky` of a style at a zoom, with the defaults of the specification: the colors (premultiplied
- * RGBA) and the blends. Fog has an opacity of 0 below a pitch of 60 that rises to 1 at 70, as in MapLibre GL JS.
+ * The values of the `sky` of a style at a zoom, with the defaults of the specification: the colors (RGBA, not
+ * premultiplied) and the blends. Fog has an opacity of 0 below a pitch of 60 that rises to 1 at 70, as in MapLibre GL JS.
  */
 /** Whether the light of the style turns with the map (`anchor` is `map`) at a zoom. `anchor` can be a zoom expression (#1699). */
 export const lightOnMap = (light: {anchor?: unknown}, zoom: number) => compileProp(light.anchor, 'string', 'viewport').eval(zoom) === 'map';
@@ -821,6 +821,7 @@ export function skyValues(sky: Sky, zoom: number, pitch: number) {
     const at = (k: keyof Sky, kind: 'number' | 'color', def: unknown) => compileProp(sky[k], kind, def).eval(zoom) as any;
     return {sky: at('sky-color', 'color', '#88c6fc') as number[], horizon: at('horizon-color', 'color', '#ffffff') as number[], fog: at('fog-color', 'color', '#ffffff') as number[],
         skyBlend: at('sky-horizon-blend', 'number', 0.8) as number, horizonFog: at('horizon-fog-blend', 'number', 0.8) as number, ground: at('fog-ground-blend', 'number', 0.5) as number, atmosphere: at('atmosphere-blend', 'number', 0.8) as number,
+        space: at('space-color', 'color', 'rgba(0,0,0,0)') as number[], stars: clamp(at('star-intensity', 'number', 0), 0, 1) as number,
         opacity: Math.min(1, Math.max(0, (pitch - 60) / 10))};
 }
 
@@ -1008,6 +1009,7 @@ export class GLRenderer {
             for (const p of Object.values(this.globePrograms)) this.gl.deleteProgram(p.prog);
             this.globePrograms = {};
             SHADERS.halo = (this.globeCode = code).HALO;
+            SHADERS.space = code.SPACE;
         }
         for (const n in this.programs) if (GLOBE_PROGRAMS.has(n) && !this.programs[n as ProgramName]!.shaders) this.globePrograms[n as ProgramName] ??= this.link(SHADERS[n as ProgramName]![0], SHADERS[n as ProgramName]![1], code.GLOBE_GLSL);
     }
@@ -2197,7 +2199,10 @@ export class GLRenderer {
     private drawSky(s: Scene) {
         const tr = s.tr, g = s.globe;
         if (!s.sky) return;
-        const v = skyValues(s.sky, tr.zoom, tr.pitch), gl = this.gl, k = this.canvas.height / tr.height, u = this.use('sky', tr);
+        const v = skyValues(s.sky, tr.zoom, tr.pitch), gl = this.gl, k = this.canvas.height / tr.height;
+        // (Space and its stars are behind the sky: the sky is drawn over them.)
+        if (g) this.globeCode!.drawSpace.call(this, s, v);
+        const u = this.use('sky', tr);
         if (g) {
             // atmosphere-blend fades as the camera rises, as in drawHalo (MapLibre's getAtmosphereAltitudeBlend).
             const h = 100 / 6371, x = clamp((Math.hypot(...g.cam) - 1 - h) / (9 * h), 0, 1);

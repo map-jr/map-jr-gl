@@ -1075,6 +1075,36 @@ for (const renderer of renderers) {
         check(flatName, flatOk, JSON.stringify(flat));
         }
 
+        // 3b1. Space around the globe (#4108): `space-color` of `sky` fills the space around the sphere, `star-intensity`
+        // draws stars there and not on the sphere, and a sky without them leaves the space transparent as before. The
+        // left 120 px of a 600 by 400 view at zoom 1 are space; the middle is the sphere.
+        const spaceName = `[${renderer}] sky: space-color fills the space around the globe, star-intensity draws stars there and not on the sphere, and a sky without them leaves it transparent (#4108)`;
+        if (!drawsInWorker) skip(spaceName, noWorkerRender);
+        else {
+        const space = await page.evaluate(async renderer => {
+            const out = {};
+            for (const [name, sky] of [['none', {}], ['color', {'space-color': '#203040'}], ['stars', {'space-color': '#000000', 'star-intensity': 1}]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const style = {version: 8, projection: {type: 'globe'}, sky, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#408060'}}]};
+                const host = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false});
+                try {
+                    await t.idle(host);
+                    const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                    c.drawImage(bmp, 0, 0);
+                    const k = bmp.width / 600, d = c.getImageData(0, 0, Math.round(120 * k), bmp.height).data;
+                    let bright = 0;
+                    for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 300) bright++;
+                    out[name] = {corner: [...c.getImageData(2, 2, 1, 1).data], middle: [...c.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data], bright};
+                } catch (e) { out[name] = String(e); }
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        const near = (px, want) => Array.isArray(px) && px.every((v, i) => Math.abs(v - want[i]) <= 3);
+        check(spaceName, space.none?.corner?.[3] === 0 && space.none.bright === 0 && near(space.color?.corner, [0x20, 0x30, 0x40, 255]) && space.color.bright === 0
+            && space.stars?.bright > 20 && near(space.stars.middle, [0x40, 0x80, 0x60, 255]), JSON.stringify(space));
+        }
+
         // 3b1a. In `identity` the world square is not stretched to fill a view that is larger (#2796): at zoom 0 the
         // 512 px world sits in the middle of an 800 by 300 px view, and the background is drawn on the square only, as in
         // MapLibre GL JS. (The pixels are read 20 px from the west edge of the view and in its middle, at the device ratio.)

@@ -26,6 +26,14 @@ test('atmosphere-blend has the default of the specification and follows zoom fun
     assert.equal(skyValues({'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 4, 1, 6, 0]}, 5, 0).atmosphere, 0.5);
 });
 
+test('space-color is transparent and star-intensity 0 by default, so a sky without them draws as before (#4108)', () => {
+    const v = skyValues({}, 3, 0);
+    assert.deepEqual([v.space, v.stars], [[0, 0, 0, 0], 0]);
+    assert.equal(skyValues({'star-intensity': ['interpolate', ['linear'], ['zoom'], 2, 1, 4, 0]}, 3, 0).stars, 0.5);
+    assert.deepEqual([skyValues({'star-intensity': 3}, 3, 0).stars, skyValues({'star-intensity': -1}, 3, 0).stars], [1, 0]);
+    assert.deepEqual(skyValues({'space-color': 'rgba(255, 0, 0, 0.5)'}, 3, 0).space, [1, 0, 0, 0.5]);
+});
+
 test('setSky(null) leaves getSky() at null, as in MapLibre GL JS 6.17 (#916)', () => {
     const map: any = {rawStyle: {sky: {'sky-color': '#ff0000'}}, editStyle(fn: (s: any) => void) { fn(this.rawStyle); return this; }};
     Map.prototype.setSky.call(map, null);
