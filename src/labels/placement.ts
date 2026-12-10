@@ -382,14 +382,21 @@ export const groundBorder = (i: PlacedIcon) => i.gx || i.gy || i.color ? [0, 0] 
  * content keeps the length of those parts: `scale` (1 or more) is how much longer than `target` it is. MapLibre GL JS
  * does this with `minFontScaleX` and `minFontScaleY` of `getIconQuads`, which scale the box about the anchor (#1772).
  */
-function fitAxis(size: number, zones: [number, number][] | undefined, c0: number, c1: number, target: number, unit: number) {
+export function fitAxis(size: number, zones: [number, number][] | undefined, c0: number, c1: number, target: number, unit: number) {
     const z = zones?.length ? zones : [[0, size] as [number, number]];
     const stretchIn = (a: number, b: number) => z.reduce((sum, [s, e]) => sum + Math.max(0, Math.min(b, e) - Math.max(a, s)), 0);
     const sIn = stretchIn(c0, c1), fixed = (c1 - c0 - sIn) * unit, scale = sIn > 0 && target > 0 && fixed > target ? fixed / target : 1;
     const k = sIn > 0 ? Math.max(0, (target * scale / unit - (c1 - c0 - sIn)) / sIn) : 1;
-    const map = (p: number) => { const st = stretchIn(0, p); return (p - st + st * k) * unit; };
+    const map = (p: number, st = stretchIn(0, p)) => (p - st + st * k) * unit;
+    // (The cuts take the stretch before each of them in one pass over the starts and ends of the zones, in order: a sum
+    // over the zones for each cut took 50 s for 64,000 zones; #4069.)
+    const ends = z.flatMap(([s, e]) => e > Math.max(0, s) ? [[Math.max(0, s), 1], [e, -1]] : []).sort((a, b) => a[0] - b[0]);
     const cuts: number[] = [];
-    for (const p of [...new Set([0, ...z.flat(), size])].sort((a, b) => a - b)) cuts.push(p, map(p));
+    let st = 0, at = 0, open = 0, i = 0;
+    for (const p of [...new Set([0, ...z.flat(), size])].sort((a, b) => a - b)) {
+        for (; i < ends.length && ends[i][0] <= p; i++) { st += open * (ends[i][0] - at); at = ends[i][0]; open += ends[i][1]; }
+        cuts.push(p, map(p, st + open * Math.max(0, p - at)));
+    }
     return {len: map(size), off: map(c0), cuts, scale};
 }
 

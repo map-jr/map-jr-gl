@@ -1,5 +1,5 @@
 import {heightsChanged} from '../geo/geo.ts';
-import {aboveSeaLevel, EXTENT, TILE_SIZE, Transform, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, projectionOf, type LngLatLike, type TileID} from '../geo/geo.ts';
+import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, Transform, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, projectionOf, type LngLatLike, type TileID} from '../geo/geo.ts';
 import {compileFor, geo, IMAGE_OR, mergeFeatureState, parseColor, pickImage, sizeT, type Feature, type MapStates} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 import {layerRules} from './rules.ts';
@@ -898,6 +898,7 @@ export class Engine {
      * carry their data. The engine does not keep the data: the tile workers have it.
      */
     /** The sources with `encoding: 'custom'` whose factors got the message of `setStyle`. */
+    /** The sources that were warned about: E590 by name, and E4069 by a space and the name. */
     private toldEncoding = new Set<string>();
     /** The `turn` of the last whole style that the page sent (see `imagemissing`). */
     private styleTurn?: number;
@@ -912,6 +913,8 @@ export class Engine {
         // `encoding: 'custom'` of a `raster-dem` source (#590): the factors and the shift come from the style or from a
         // TileJSON as they are. When one is not a finite number, the source and its contours are read as `mapbox`.
         for (const [name, src] of Object.entries(style.sources)) {
+            // (The tile cover takes a `tileSize` below 64 as 64; #4069.)
+            if (!(src.tileSize >= MIN_TILE_SIZE) && !this.toldEncoding.has(' ' + name)) { this.toldEncoding.add(' ' + name); console.warn(`[map-jr-gl] E4069 The source "${name}": a "tileSize" of ${JSON.stringify(src.tileSize)} counts as ${MIN_TILE_SIZE}. Give the size in pixels of the tiles of the source, for example 256 or 512.`); }
             const bad = (e?: string | number[]) => typeof e == 'object' && !e.every(Number.isFinite);
             if (src.contour && bad(src.contour.encoding)) src.contour.encoding = 'mapbox';
             if (!bad(src.encoding)) continue;
@@ -1783,7 +1786,7 @@ export class Engine {
             // A tile reports its failure once, at its first failed request, as MapLibre GL JS 6.17 fires one `error` for
             // each failed tile (and makes no request again). The retries below are silent (#2007).
             // (A failure of the browser itself, which is the same for each tile of a source, is reported once for the source, #3784.)
-            if (!t.tries && !(err.final && err.status === undefined && this.reportedFinal.size === this.reportedFinal.add(source + err.message).size)) this.emit({type: 'error', message: tileMessage(source, err), source, ...failed(err)});
+            if (!t.tries && !(err.final && !err.built && err.status === undefined && this.reportedFinal.size === this.reportedFinal.add(source + err.message).size)) this.emit({type: 'error', message: tileMessage(source, err), source, ...failed(err)});
             // A failed request (a lost connection, an HTTP status 5xx) is made again while the view needs the tile:
             // after 0.5 s, 1 s and 2 s. Without this, one failed request left a hole in the map until the tile left the view (#360).
             // A status 4xx other than 408 and 429, or a rejection by a protocol, would fail again, so it is final (#652). A `Retry-After` of the answer lengthens the wait (#1637).
