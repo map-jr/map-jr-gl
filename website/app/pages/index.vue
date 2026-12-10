@@ -29,6 +29,8 @@ const camera = shallowRef<Camera>(firstCamera);
 // The panel sets it when the page runs in the browser, before the map is made.
 const scheme = ref<'light' | 'dark'>('light');
 const renderer = ref('');
+// The state of the live map ("loading", "idle" or "error"): the panel is disabled until it is "idle" (#4120).
+const mapState = ref('loading');
 // What the stage shows (the choice of the panel): the live map, or the SVG of the server renderer in its place.
 const stageView = ref<StageView>('live');
 const tuned = ref(false);
@@ -54,11 +56,11 @@ const instance = () => map.value?.instance() ?? null;
         </div>
       </div>
       <div class="home-stage-map">
-        <HomeMap ref="map" :map-props="mapProps" :camera="camera" :scheme="scheme" @renderer="renderer = $event" @view="view = $event" @click="click = $event" />
+        <HomeMap ref="map" :map-props="mapProps" :camera="camera" :scheme="scheme" @state="mapState = $event" @renderer="renderer = $event" @view="view = $event" @click="click = $event" />
         <HomeServerRender v-if="serverUsed" v-show="stageView === 'server'" :active="stageView === 'server'" :tuned="tuned" :map-props="mapProps" :view="view" :camera="camera" :scheme="scheme" />
       </div>
       <div class="home-stage-panel">
-        <HomeDemo :map="instance" :view="view" :click="click" :renderer="renderer" @update:map-props="mapProps = $event" @update:camera="camera = $event" @update:scheme="scheme = $event" @update:stage-view="stageView = $event" @update:tuned="tuned = $event" />
+        <HomeDemo :map="instance" :view="view" :click="click" :renderer="renderer" :map-state="mapState" @update:map-props="mapProps = $event" @update:camera="camera = $event" @update:scheme="scheme = $event" @update:stage-view="stageView = $event" @update:tuned="tuned = $event" />
       </div>
     </div>
 
