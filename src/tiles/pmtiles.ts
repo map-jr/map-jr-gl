@@ -14,11 +14,29 @@ export interface PMHeader {
 
 const TILE_TYPES = ['', 'mvt', 'png', 'jpeg', 'webp', 'avif'];
 
-async function inflate(bytes: Uint8Array, compression: number): Promise<Uint8Array> {
+/**
+ * The most bytes that one range request asks for, and that one directory, the metadata or one tile decompresses to: 64 MB.
+ * The root directory has at most 16 KB, a leaf directory of a planet archive a few MB, and a tile a few MB. The sizes come
+ * from the header and the directories, which another party writes, so a larger part fails alone, before its memory is taken (#4079).
+ */
+const LIMIT = 64 << 20;
+const tooLargePart = (url: string, what: string) => new Error(`[map-jr-gl] E4079 PMTiles ${url}: the ${what} is larger than 64 MB, the most that the reader takes of one part of an archive. Check the archive, for example with "pmtiles verify".`);
+
+/** `url` and `what` name the part in the message when it decompresses to more than `LIMIT`. */
+async function inflate(bytes: Uint8Array, compression: number, url: string, what: string): Promise<Uint8Array> {
     if (compression <= 1) return bytes;
     if (compression !== 2) throw new Error('PMTiles: the archive must use gzip');
-    const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
+    // The stream is read with a running total and canceled above the limit: a few KB of gzip can expand to gigabytes.
+    const reader = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip')).getReader(), parts: Uint8Array[] = [];
+    let n = 0;
+    for (let r; !(r = await reader.read()).done;) {
+        parts.push(r.value);
+        if ((n += r.value.length) > LIMIT) { reader.cancel(); throw tooLargePart(url, what); }
+    }
+    const out = new Uint8Array(n);
+    n = 0;
+    for (const b of parts) out.set(b, n), n += b.length;
+    return out;
 }
 
 /** Tile z/x/y to its position along the archive's Hilbert curve. */
@@ -57,7 +75,6 @@ function parseDirectory(b: Uint8Array): Entry[] {
     return entries;
 }
 
-const LIMIT = 64 << 20;
 const tooLarge = (url: string, n: number) => new Error(`[map-jr-gl] E277 PMTiles ${url}: the server ignores Range requests, so each tile would download the whole file (${Math.round(n / 1048576)} MB). Serve the file from a server that supports Range requests.`);
 
 export class PMTiles {
@@ -74,6 +91,7 @@ export class PMTiles {
     /** `fetchFn`: the requests of one map follow the rules of that map, also for an archive that another map opened. */
     private async range(offset: number, length: number, signal?: AbortSignal, fetchFn = this.fetchFn): Promise<Uint8Array> {
         if (this.whole) return this.whole.subarray(offset, offset + length);
+        if (!(length >= 0 && length <= LIMIT)) throw tooLargePart(this.url, `range of ${length} bytes at ${offset}`);
         const res = await fetchFn(this.url, {headers: {Range: `bytes=${offset}-${offset + length - 1}`}, signal});
         if (res.status !== 206 && res.status !== 200) throw httpError('PMTiles archive', this.url, res.status);
         // A server that ignores Range sends the whole file with 200. Keep it (up to 64 MB) and answer later ranges
@@ -111,14 +129,14 @@ export class PMTiles {
             };
             const end = h.rootOffset + h.rootLength;
             const rootBytes = end <= first.length ? first.subarray(h.rootOffset, end) : await this.range(h.rootOffset, h.rootLength, undefined, fetchFn);
-            return {h, root: parseDirectory(await inflate(rootBytes, h.internalCompression)), first};
+            return {h, root: parseDirectory(await inflate(rootBytes, h.internalCompression, this.url, 'root directory')), first};
         })().catch(err => { this.header = undefined; throw err; });
     }
 
     async info() {
         const {h, first} = await this.open(), end = h.metaOffset + h.metaLength, rootEnd = h.rootOffset + h.rootLength;
         // (The metadata is in the first bytes too, for most archives: no second request.)
-        const meta = h.metaLength ? JSON.parse(new TextDecoder().decode(await inflate(end <= first.length ? first.subarray(h.metaOffset, end) : await this.range(h.metaOffset, h.metaLength), h.internalCompression))) : {};
+        const meta = h.metaLength ? JSON.parse(new TextDecoder().decode(await inflate(end <= first.length ? first.subarray(h.metaOffset, end) : await this.range(h.metaOffset, h.metaLength), h.internalCompression, this.url, 'metadata'))) : {};
         // The bounds of the header (bytes 102-117, int32 degrees × 10^7); all zero, empty, or across the antimeridian (west > east) means none: the tiles are not limited.
         const v = new DataView(first.buffer, first.byteOffset), b = [0, 4, 8, 12].map(o => v.getInt32(102 + o, true) / 1e7);
         return {type: TILE_TYPES[h.tileType] ?? '', minzoom: h.minZoom, maxzoom: h.maxZoom, bounds: b[0] < b[2] && b[1] < b[3] ? b : undefined, attribution: meta.attribution as string | undefined, metadata: meta,
@@ -136,11 +154,11 @@ export class PMTiles {
             while (lo <= hi) { const mid = (lo + hi) >> 1; if (dir[mid].id <= id) { found = mid; lo = mid + 1; } else hi = mid - 1; }
             if (found < 0) return null;
             const e = dir[found];
-            if (e.run > 0) return id < e.id + e.run ? inflate(await this.range(h.dataOffset + e.offset, e.length, signal, fetchFn), h.tileCompression) : null;
+            if (e.run > 0) return id < e.id + e.run ? inflate(await this.range(h.dataOffset + e.offset, e.length, signal, fetchFn), h.tileCompression, this.url, `tile ${z}/${x}/${y}`) : null;
             // A run of zero marks a pointer to a leaf directory covering this part of the curve.
             let leaf = this.leaves.get(e.offset);
             if (!leaf) {
-                leaf = this.range(h.leafOffset + e.offset, e.length, undefined, fetchFn).then(b => inflate(b, h.internalCompression)).then(parseDirectory);
+                leaf = this.range(h.leafOffset + e.offset, e.length, undefined, fetchFn).then(b => inflate(b, h.internalCompression, this.url, 'leaf directory')).then(parseDirectory);
                 this.leaves.set(e.offset, leaf);
                 leaf.catch(() => this.leaves.delete(e.offset));
                 if (this.leaves.size > 64) this.leaves.delete(this.leaves.keys().next().value!);

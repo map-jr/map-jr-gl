@@ -324,6 +324,16 @@ export async function decodePNG(bytes: Uint8Array): Promise<Pixels> {
     return {width, height, data};
 }
 
+/** The width and the height that the header of a PNG or a lossless WebP image declares, or undefined for another image. */
+export function imageSize(bytes: Uint8Array): [number, number] | undefined {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (bytes.length >= 24 && view.getUint32(0) === 0x89504e47) return [view.getUint32(16), view.getUint32(20)];
+    if (bytes.length >= 25 && view.getUint32(12) === 0x5650384c && bytes[20] === 0x2f) {
+        const b = view.getUint32(21, true);
+        return [(b & 0x3fff) + 1, (b >> 14 & 0x3fff) + 1];
+    }
+}
+
 /** Decodes a PNG or lossless WebP image by looking at its first bytes. */
 export function decodeImage(bytes: Uint8Array): Promise<Pixels> | Pixels {
     return bytes[0] === 0x52 && bytes[1] === 0x49 ? decodeWebPLossless(bytes) : decodePNG(bytes);

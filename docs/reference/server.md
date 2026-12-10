@@ -510,6 +510,17 @@ above 500 files, and keeps one cache for each party whose `fetch` can answer a U
 
 When a time limit ends, the renderer aborts the request. A time of `0` sets no limit.
 
+The decoded images of one render hold at most 67 108 864 pixels together (256 MB of RGBA, 256 tiles of 512 pixels). The
+images are the raster tiles that the render decodes, the elevation tiles and the image sources. `maxBytes` does not bound
+the pixels, because it counts the bytes of the body, and a small PNG can declare 16 777 216 pixels.
+
+The render counts the size in the header of a PNG or lossless WebP image before it decodes the image, and the size of
+another image when `decodeImage` returns it. An image past this budget fails with E14079 and the render goes on, as for an
+image that does not decode. An elevation tile warns with E3212, which names its URL and gives E14079 as the error.
+
+The PMTiles reader asks for at most 64 MB in one range request, and decompresses a directory, the metadata or a tile to at
+most 64 MB. A larger part fails alone with E4079, which names the archive and the part.
+
 Each name of `allowHosts` is compared with the complete host name of the URL, without the port and the scheme.
 `example.com` does not allow `tiles.example.com`. `allowHosts` compares names only, and not the IP address of a
 name. Without `inlineImages`, the SVG links to raster tiles and to the sprite, which the browser of the visitor
