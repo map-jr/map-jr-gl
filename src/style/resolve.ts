@@ -2,6 +2,7 @@
 // engine (its sources and sprite found, its layers checked). The page script loads this file, so it must not import
 // the expression compiler or the text shaper: those are for the engine and the tile workers.
 import {httpError} from '../tiles/requests.ts';
+import {MAX_GEOJSON_BYTES, MAX_JSON_BYTES, readJSON} from '../tiles/bounds.ts';
 import type {GeoJSONOptions} from '../tiles/geojson.ts';
 import {MERCATOR, projectionOf, type TileMatrixSet} from '../geo/geo.ts';
 // (The reader for PMTiles archives is loaded only for a style that has one: the page script stays small.)
@@ -212,7 +213,7 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
         const res = await fetchFn(url);
         if (!res.ok) throw httpError('style', url, res.status);
         base = url;
-        style = await res.json();
+        style = await readJSON(res, MAX_JSON_BYTES, 'style', url);
     }
     // A source or a layer that is not an object is left out with a message, and the rest of the style is used (#653).
     const isObject = (x: unknown) => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -233,7 +234,7 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
                 data = await get(raw, url, async () => {
                     const res = await fetchFn(url);
                     if (!res.ok) throw httpError('GeoJSON', url, res.status);
-                    return res.json();
+                    return readJSON(res, MAX_GEOJSON_BYTES, 'GeoJSON', url);
                 }, name);
                 if (data === SKIP) return;
             }
@@ -268,7 +269,7 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
             const json = await get(raw, url, async () => {
                 const res = await fetchFn(url);
                 if (!res.ok) throw httpError('source', url, res.status);
-                const j = await res.json();
+                const j = await readJSON(res, MAX_JSON_BYTES, 'source', url);
                 // (A TileJSON without a list of tile URLs fails here, so that only its source is left out; #4070.)
                 tileList(j?.tiles, url, name);
                 return j;

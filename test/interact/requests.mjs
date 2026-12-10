@@ -164,6 +164,30 @@ export default async function requests({page, mode}) {
             r.asked.load === image && r.asked.add === image && r.asked['sheet.png'] === image && r.asked.pic === image && r.asked['sheet.json']?.startsWith('json')
             && r.seen.load === '3x2' && r.seen.add === '255,0,0' && r.seen.sheet === '0,255,0' && r.seen.pic === '0,0,255' && !r.errors.length, JSON.stringify(r));
     }
+    // #4068: an image source whose PNG header says 20000 x 20000 pixels fails alone with a message that names it, before it
+    // is decoded, and the map stays idle.
+    {
+        const r = await page.evaluate(async () => {
+            const m = window.map, mod = await import('/dist/map-jr-gl-maplibre-compat.js'), errors = [];
+            const head = new Uint8Array(33), v = new DataView(head.buffer);
+            head.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+            v.setUint32(16, 20000); v.setUint32(20, 20000);
+            mod.addProtocol('big4068', async () => ({data: head.buffer.slice(0)}));
+            const onError = e => errors.push(String(e.error?.message ?? e.error));
+            m.on('error', onError);
+            const b = m.getBounds();
+            try {
+                m.addSource('i4068', {type: 'image', url: 'big4068://pic', coordinates: [[b.getWest(), b.getNorth()], [b.getEast(), b.getNorth()], [b.getEast(), b.getSouth()], [b.getWest(), b.getSouth()]]});
+                m.addLayer({id: 'i4068', type: 'raster', source: 'i4068'});
+                for (let i = 0; i < 80 && !errors.length; i++) await new Promise(r => setTimeout(r, 100));
+                const idle = await new Promise(r => { m.once('idle', () => r(true)); m.triggerRepaint(); setTimeout(() => r(false), 10000); });
+                m.removeLayer('i4068'); m.removeSource('i4068');
+                return {errors, idle};
+            } finally { m.off('error', onError); mod.removeProtocol('big4068'); }
+        });
+        check(`[${mode}] an image source of 20000 x 20000 pixels fails alone with a message that names it, and the map goes idle (#4068)`,
+            r.errors.length === 1 && r.errors[0].includes('big4068://pic') && /20000 x 20000/.test(r.errors[0]) && r.idle, JSON.stringify(r));
+    }
     // #1675: a range of glyphs and a font file of font-faces reach a protocol with the type `arrayBuffer`, as in MapLibre GL JS.
     {
         // The font file is a valid font, because Firefox reports a font that it rejects as a page error (#2260).
