@@ -4,6 +4,11 @@ import assert from 'node:assert/strict';
 
 (globalThis as any).OffscreenCanvas ??= class { getContext() { return {}; } };
 const {GlyphAtlas} = await import('../../src/labels/text.ts');
+/** What the fake canvas measures at the size of its font: `m` has the numbers at 24 px (EM). */
+const at = (ctx: {font: string}, m: Record<string, number>) => {
+    const k = parseFloat(/(\d+)px/.exec(ctx.font)![1]) / 24;
+    return Object.fromEntries(Object.entries(m).map(([n, v]) => [n, v * k]));
+};
 
 test('the glyph atlas starts small and grows, keeping the pixels it has', () => {
     const atlas = new GlyphAtlas('sans-serif') as any;
@@ -27,20 +32,40 @@ test('the glyph atlas starts small and grows, keeping the pixels it has', () => 
 test('glyphs drawn with the canvas wait for the renderer, which takes them when the canvas is full', () => {
     const atlas = new GlyphAtlas('sans-serif') as any, drawn: number[][] = [], taken: number[] = [];
     const fake = (height: number) => ({canvas: {width: 2048, height}, font: '', textBaseline: '', fillStyle: '',
-        measureText: () => ({width: 20, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 20, actualBoundingBoxAscent: 20, actualBoundingBoxDescent: 4}),
+        measureText() { return at(this, {width: 20, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 20, actualBoundingBoxAscent: 20, actualBoundingBoxDescent: 4}); },
         fillText: (_t: string, x: number, y: number) => drawn.push([x, y]), clearRect() {},
         getImageData() { throw new Error('getImageData'); }});
-    atlas.ctx = fake(128);
+    atlas.ctx = fake(256);
     atlas.newContext = fake;
     atlas.flush = () => { taken.push(atlas.drawn.length); atlas.drawnSent(); };
     const first = atlas.glyph('a', '400|x');
-    assert.deepEqual(atlas.drawn, [[0, 0, first.x, first.y, 28, 32]], 'a place on the canvas and one in the atlas');
-    assert.deepEqual(drawn[0], [4, 24], 'drawn with the border of SDF_BUFFER');
+    // (The canvas draws at 48 px, twice EM, as MapLibre GL JS does: #3960.)
+    assert.deepEqual(atlas.drawn, [[0, 0, first.x, first.y, 56, 64, 2]], 'a place on the canvas and one in the atlas');
+    assert.deepEqual(drawn[0], [8, 48], 'drawn with the border of SDF_BUFFER at twice EM');
     for (let i = 0; i < 400; i++) atlas.glyph(String.fromCharCode(0x100 + i), '400|x');
-    // 73 cells of 28 pixels fit in a row of 2048, and 4 rows of 32 in 128.
-    assert.deepEqual(taken, [292]);
-    assert.equal(atlas.drawn.length, 401 - 292);
+    // 36 cells of 56 pixels fit in a row of 2048, and 4 rows of 64 in 256.
+    assert.deepEqual(taken, [144, 144]);
+    assert.equal(atlas.drawn.length, 401 - 288);
     assert.deepEqual(atlas.dirty, [], 'no glyph of a file');
+});
+
+// MapLibre GL JS draws the glyphs of local fonts at 48 px, twice the size of a glyph file, so that their shapes and edges
+// are those of MapLibre (#3960). The measures of the glyph stay at EM (24 px), and only its place in the atlas is larger.
+// A line of complex text that is too wide for the atlas at 48 px is drawn at 24 px.
+test('the canvas draws a glyph at twice EM, and the glyph has its measures at EM', () => {
+    const atlas = new GlyphAtlas('sans-serif') as any, fonts: string[] = [];
+    const fake = (height: number) => ({canvas: {width: 2048, height}, font: '', textBaseline: '', fillStyle: '', clearRect() {},
+        measureText(t: string) { return at(this, {width: 13 * t.length, actualBoundingBoxLeft: 1, actualBoundingBoxRight: 12 * t.length, actualBoundingBoxAscent: 17, actualBoundingBoxDescent: 5}); },
+        fillText() { fonts.push(this.font); }});
+    atlas.ctx = fake(256); atlas.newContext = fake;
+    const g = atlas.glyph('a', '400|x');
+    assert.deepEqual(fonts, ['400 48px "x", sans-serif'], 'drawn at 48 px');
+    assert.deepEqual([g.w, g.h, g.res], [(1 + 12) * 2 + 16, (17 + 5) * 2 + 16, 2], 'a place in the atlas at twice EM');
+    assert.deepEqual([g.left, g.top, g.advance], [-1, 17, 13], 'the measures at EM');
+    const long = 'ရ'.repeat(100), line = atlas.glyph(long, '400|x');
+    assert.equal(fonts[1], '400 24px "x", sans-serif', 'a line that is too wide at 48 px is drawn at 24 px');
+    assert.deepEqual([line.w, line.res, line.advance], [12 * 100 + 1 + 8, 1, 13 * 100]);
+    assert.deepEqual(atlas.drawn.map((d: number[]) => d[6]), [2, 1], 'the renderer gets the scale of each glyph');
 });
 
 // When the atlas is full, it is emptied, and the canvas with it: the glyph that fills it is drawn after that, at its
@@ -48,7 +73,7 @@ test('glyphs drawn with the canvas wait for the renderer, which takes them when 
 test('a glyph that empties the full atlas is drawn on the emptied canvas, at a place of its own', () => {
     const atlas = new GlyphAtlas('sans-serif') as any, fills: number[][] = [];
     const fake = (height: number) => ({canvas: {width: 2048, height}, font: '', textBaseline: '', fillStyle: '', clearRect() {},
-        measureText: () => ({width: 100, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 100, actualBoundingBoxAscent: 100, actualBoundingBoxDescent: 20}),
+        measureText() { return at(this, {width: 50, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 50, actualBoundingBoxAscent: 50, actualBoundingBoxDescent: 10}); },
         fillText: (_t: string, x: number, y: number) => fills.push([x, y])});
     atlas.ctx = fake(128); atlas.newContext = fake;
     atlas.flush = () => atlas.drawnSent();
@@ -57,7 +82,7 @@ test('a glyph that empties the full atlas is drawn on the emptied canvas, at a p
     assert.equal(atlas.drawn.length, 1, 'the glyph that emptied the atlas waits for the renderer');
     const [sx, sy, x, y] = atlas.drawn[0];
     assert.deepEqual([sx, sy, x, y], [0, 0, 1, 1], 'at the start of the canvas and of the atlas');
-    assert.deepEqual(fills[fills.length - 1], [sx + 4, sy + 104], 'drawn after the canvas was emptied');
+    assert.deepEqual(fills[fills.length - 1], [sx + 8, sy + 108], 'drawn after the canvas was emptied');
     atlas.glyph(String.fromCodePoint(0x4e00 + i), '400|x');
     assert.notDeepEqual(atlas.drawn[1].slice(0, 2), atlas.drawn[0].slice(0, 2), 'the next glyph has another place on the canvas');
 });
@@ -67,7 +92,7 @@ test('a glyph that empties the full atlas is drawn on the emptied canvas, at a p
 test('text shaped while the atlas is emptied gets glyphs of the emptied atlas, and so does its cached copy', () => {
     const font = '400|x', text = 'မြန်မာ နိုင်ငံ ရန်ကုန်';
     const fake = (height: number) => ({canvas: {width: 2048, height}, font: '', textBaseline: '', fillStyle: '', clearRect() {}, fillText() {},
-        measureText: (t: string) => ({width: 20 * t.length, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 100, actualBoundingBoxAscent: 100, actualBoundingBoxDescent: 20})});
+        measureText(t: string) { return at(this, {width: 20 * t.length, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 46, actualBoundingBoxAscent: 54, actualBoundingBoxDescent: 6}); }});
     let across = 0;
     for (let fill = 250; fill < 275; fill++) {
         const atlas = new GlyphAtlas('sans-serif') as any;
@@ -102,7 +127,7 @@ test('warm() looks up each font of the style once, in later tasks, and not when 
     assert.deepEqual(measured, [], 'nothing is looked up in the task that asks');
     await until(() => measured.length >= 2);
     for (let i = 0; i < 5; i++) await turn();
-    assert.deepEqual(measured, ['700 24px "Noto Sans", sans-serif', 'italic 400 24px "Open Sans", "Arial Unicode MS", sans-serif']);
+    assert.deepEqual(measured, ['700 48px "Noto Sans", sans-serif', 'italic 400 48px "Open Sans", "Arial Unicode MS", sans-serif']);
     assert.equal(sameTask, 0, 'each font is looked up in a task of its own');
     atlas.setGlyphs('https://example.com/{fontstack}/{range}.pbf');
     atlas.fetchGlyphs = () => new Promise(() => {});

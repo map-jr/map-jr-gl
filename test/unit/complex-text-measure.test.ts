@@ -9,7 +9,8 @@ const {GlyphAtlas} = await import('../../src/labels/text.ts');
 test('a wrapped label of Burmese adds only its drawn lines to the atlas, at the widths that the lines are drawn at', () => {
     const atlas = new GlyphAtlas('sans-serif') as any, fills: string[] = [];
     const fake = (height: number) => ({canvas: {width: 2048, height}, font: '', textBaseline: '', fillStyle: '', clearRect() {},
-        measureText: (t: string) => ({width: 20 * t.length, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 20 * t.length, actualBoundingBoxAscent: 20, actualBoundingBoxDescent: 4}),
+        // (The numbers are those at 24 px, EM: the canvas draws at 48 px, #3960.)
+        measureText(t: string) { const k = Number(/(\d+)px/.exec(this.font)?.[1] ?? 24) / 24; return {width: 20 * t.length * k, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 20 * t.length * k, actualBoundingBoxAscent: 20 * k, actualBoundingBoxDescent: 4 * k}; },
         fillText: (t: string) => fills.push(t)});
     atlas.ctx = fake(128); atlas.newContext = fake;
     const word = 'ရန်ကုန်', text = Array(6).fill(word).join(' ');

@@ -12,7 +12,8 @@ function atlas() {
     const a = new GlyphAtlas('sans-serif') as any, drawn: [string, string][] = [];
     const fake = (height: number) => {
         const ctx: any = {canvas: {width: 2048, height}, font: '', textBaseline: '', fillStyle: '', direction: 'inherit', textAlign: 'start', clearRect() {},
-            measureText: (t: string) => ({width: 10 * t.length, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 10 * t.length, actualBoundingBoxAscent: 20, actualBoundingBoxDescent: 4}),
+            // (The numbers are those at 24 px, EM: the canvas draws at 48 px, #3960.)
+            measureText: (t: string) => { const k = Number(/(\d+)px/.exec(ctx.font)?.[1] ?? 24) / 24; return {width: 10 * t.length * k, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 10 * t.length * k, actualBoundingBoxAscent: 20 * k, actualBoundingBoxDescent: 4 * k}; },
             fillText: (t: string) => drawn.push([t.replace('‏', ''), ctx.direction])};
         return ctx;
     };

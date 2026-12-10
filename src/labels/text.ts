@@ -22,6 +22,11 @@ export const EM = 24;
 export {DEFAULT_FONT} from '../style/resolve.ts';
 export const SDF_BUFFER = 4;
 export const SDF_RADIUS = 8;
+/**
+ * The canvas draws a glyph at this many times EM (48 px), as MapLibre GL JS does (`textureScale`), and its distance field
+ * has SDF_BUFFER and SDF_RADIUS times this many pixels of the atlas. A glyph file has its glyphs at EM (#3960).
+ */
+export const CANVAS_SCALE = 2;
 const LINE_HEIGHT = 1.2 * EM;
 
 export interface Glyph {
@@ -34,6 +39,11 @@ export interface Glyph {
     align?: number; dy?: number;
     /** The glyph comes from a glyph file of the style, not from a local font. */
     file?: boolean;
+    /**
+     * The pixels of the atlas for each pixel at EM: `w` and `h` are pixels of the atlas, and the other measures pixels at
+     * EM. It is CANVAS_SCALE for a glyph that the canvas draws, and absent (1) for a glyph of a glyph file.
+     */
+    res?: number;
 }
 /** Images that can appear inside text: their size in pixels, or undefined while one is not available yet. */
 export type ImageSizes = (name: string) => {width: number; height: number; pixelRatio: number} | undefined;
@@ -542,8 +552,8 @@ export class GlyphAtlas extends BaseShaper {
      */
     dirty: number[][] = [];
     /**
-     * Glyphs drawn on the canvas (`canvas`) that wait for the renderer, each [x, y] on the canvas then [x, y, w, h] in
-     * the atlas. Nothing reads the pixels of the canvas back: in Firefox, `getImageData` in a worker waits until the
+     * Glyphs drawn on the canvas (`canvas`) that wait for the renderer, each [x, y] on the canvas, then [x, y, w, h] in
+     * the atlas, then its scale (`Glyph.res`). Nothing reads the pixels of the canvas back: in Firefox, `getImageData` in a worker waits until the
      * page thread is free (#1841). The renderer uploads the canvas into a texture and computes the distance field
      * of each glyph on the GPU, then calls `drawnSent`.
      */
@@ -578,8 +588,11 @@ export class GlyphAtlas extends BaseShaper {
         this.ctx = this.newContext();
     }
 
-    /** The canvas is as wide as the atlas, so that any glyph fits, and 128 rows high (1 MB), or as high as the highest glyph. */
-    private newContext(height = 128): Canvas2D {
+    /**
+     * The canvas is as wide as the atlas, so that any glyph fits, and 256 rows high (2 MB: three shelves of glyphs at
+     * CANVAS_SCALE), or as high as the highest glyph.
+     */
+    private newContext(height = 256): Canvas2D {
         const width = this.width;
         const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), {width, height});
         // (A canvas in memory, not on the GPU: the renderer uploads it into its own context.)
@@ -616,13 +629,13 @@ export class GlyphAtlas extends BaseShaper {
     }
 
     /** Label fonts arrive as "style weight|family|font stack" (see `fontKey`); each family of the stack is tried in order before the map default. */
-    private css(font: string) {
+    private css(font: string, scale = 1) {
         const [variant, family, stack] = splitFontKey(font), list = cssFamilies(stack ?? family);
         // (After web fonts load, a family that is never found ends the string: Chromium keeps, in a worker, the font that it
         // resolved for each font string, also for a new context, and a new string resolves the fonts again.)
         // (A family with web fonts of this map comes first under the name that its faces have in the browser, see `own`.)
         const families = `${list ? list + ', ' : ''}${this.family}`.replace(/"([^"]*)"/g, (q, f: string) => this.own.has(f.toLowerCase()) ? `"${this.own.get(f.toLowerCase())}", ${q}` : q);
-        return `${variant} ${EM}px ${families}${this.fontsRev ? `, "map-jr-${this.fontsRev}"` : ''}`;
+        return `${variant} ${EM * scale}px ${families}${this.fontsRev ? `, "map-jr-${this.fontsRev}"` : ''}`;
     }
     /**
      * The families of the web fonts of this map (`fonts`, `font-faces`), by family name in lower case (CSS family names ignore case), each with the name of the map's own faces. On the
@@ -642,7 +655,7 @@ export class GlyphAtlas extends BaseShaper {
         // With glyph files, the file of the first 256 characters of each font stack is requested now, before the tiles
         // arrive: nearly every label needs it, and otherwise its request would wait for the first placement (#371).
         if (this.glyphsURL) { for (const names of fonts) this.file(Array.isArray(names) ? names.join(',') : String(names), 0); return; }
-        const todo = [...new Set(fonts.map(names => this.css(fontKey(names))))];
+        const todo = [...new Set(fonts.map(names => this.css(fontKey(names), CANVAS_SCALE)))];
         const next = () => {
             const css = todo.shift();
             if (!css || this.glyphsURL) return;
@@ -786,17 +799,21 @@ export class GlyphAtlas extends BaseShaper {
             if (found) { this.glyphs.set(key, found); return found; }
             if (found === false) return this.full();
         }
-        const ctx = this.ctx, B = SDF_BUFFER;
-        const css = this.css(font), direction = text[0] === RLM ? 'rtl' : 'ltr';
-        ctx.font = css;
-        // (The base direction orders a line that mixes directions; `left` keeps the measured box where it is drawn.)
-        ctx.direction = direction; ctx.textAlign = 'left';
-        const m = ctx.measureText(text);
-        if (this.measuring && COMPLEX.test(text)) return {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: m.width};
-        const left = Math.ceil(m.actualBoundingBoxLeft), top = Math.ceil(m.actualBoundingBoxAscent);
-        const gw = Math.max(0, left + Math.ceil(m.actualBoundingBoxRight)), gh = Math.max(0, top + Math.ceil(m.actualBoundingBoxDescent));
-        const w = gw + 2 * B, h = gh + 2 * B;
-        g = {x: 0, y: 0, w, h, left: -left, top, advance: m.width};
+        const ctx = this.ctx, direction = text[0] === RLM ? 'rtl' : 'ltr';
+        // (A line of complex text that is too wide for the atlas at CANVAS_SCALE is drawn at EM.)
+        let r = CANVAS_SCALE, css, m, left, top, gw, gh, w, h;
+        do {
+            css = this.css(font, r);
+            ctx.font = css;
+            // (The base direction orders a line that mixes directions; `left` keeps the measured box where it is drawn.)
+            ctx.direction = direction; ctx.textAlign = 'left';
+            m = ctx.measureText(text);
+            if (this.measuring && COMPLEX.test(text)) return {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: m.width / r};
+            left = Math.ceil(m.actualBoundingBoxLeft); top = Math.ceil(m.actualBoundingBoxAscent);
+            gw = Math.max(0, left + Math.ceil(m.actualBoundingBoxRight)); gh = Math.max(0, top + Math.ceil(m.actualBoundingBoxDescent));
+            w = gw + 2 * SDF_BUFFER * r; h = gh + 2 * SDF_BUFFER * r;
+        } while (w >= this.width && r > 1 && (r = 1));
+        g = {x: 0, y: 0, w, h, left: -left / r, top: top / r, advance: m.width / r, res: r};
         if (gw && gh && w < this.width) {
             // (The place in the atlas comes first: when the atlas is full, it is emptied, and the canvas with it.)
             if (!this.pack(g, null, w, h)) return this.full();
@@ -804,8 +821,8 @@ export class GlyphAtlas extends BaseShaper {
             c.font = css; c.direction = direction; c.textAlign = 'left';
             c.textBaseline = 'alphabetic';
             c.fillStyle = '#000';
-            c.fillText(text, x + B + left, y + B + top);
-            this.drawn.push([x, y, g.x, g.y, w, h]);
+            c.fillText(text, x + SDF_BUFFER * r + left, y + SDF_BUFFER * r + top);
+            this.drawn.push([x, y, g.x, g.y, w, h, r]);
         } else { g.w = g.h = 0; }
         this.glyphs.set(key, g);
         return g;
