@@ -186,7 +186,13 @@ async function worker(queue) {
                         } else {
                             idle = false;
                             if (op[0] === 'addImage') map.addImage(op[1], await image(`${origin}/${op[2]}`), op[3] || {});
-                            else if (op[0] === 'addCustomLayer') map.addLayer(new window.customLayerImplementations[op[1]](), op[2]);
+                            else if (op[0] === 'addCustomLayer') {
+                                // This library starts a custom layer after the map has moved to the main thread and loaded its code, so the frames
+                                // right after addLayer have not drawn it yet. The map holds `idle` until a frame has drawn the layer (#4009).
+                                const drawn = map.once('idle');
+                                map.addLayer(new window.customLayerImplementations[op[1]](), op[2]);
+                                await drawn;
+                            }
                             else if (op[0] === 'setStyle') {
                                 // A style by URL is fetched here, so that it gets the font-faces of the run as a style object does (#664).
                                 const next = typeof op[1] === 'string' ? await (await fetch(op[1].replace('local://', origin + '/'))).json() : op[1];

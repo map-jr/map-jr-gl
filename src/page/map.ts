@@ -1868,7 +1868,11 @@ export class Map {
     }
 
     /** The values `global-state` expressions read: the style's `state` defaults with anything set since. */
-    getGlobalState(): Record<string, unknown> { return {...this.resolved?.state, ...this.globalState}; }
+    getGlobalState(): Record<string, unknown> {
+        // (The defaults come from the style itself: `resolved.state` already has the values set since, until the restyle, #3995.)
+        const raw: Record<string, any> | undefined = this.rawStyle ? this.rawStyle.state : this.resolved?.state;
+        return {...raw && Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, this.rawStyle && v && typeof v === 'object' && 'default' in v ? v.default : v])), ...this.globalState};
+    }
     /** Sets one global state value (`null` or `undefined` returns it to the style's default); layers that read it update. */
     setGlobalStateProperty(name: string, value: unknown) {
         if (value === null || value === undefined) delete this.globalState[name]; else this.globalState[name] = value;
