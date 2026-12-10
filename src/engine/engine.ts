@@ -188,15 +188,17 @@ function sourceSignature(style: ResolvedStyle, name: string, /** Gets the rules 
     const src = style.sources[name] as any;
     // (3D terrain is not part of this: an elevation tile keeps its heights, so that terrain goes on and off with the
     // tiles that are there. See `ground`. New data of a GeoJSON source is not part of it either: see `newData`.)
-    const source = JSON.stringify({...src, head: undefined, data: undefined});
+    // (The seed of `geometrySeed` is part of the build of a tile, not of its data: a style with another seed on the same
+    // tiles builds them again in place, as a change of the layers does, and does not start the source over; #4101.)
+    const source = JSON.stringify({...src, head: undefined, data: undefined, seed: undefined});
     if (!isGeometrySource(src)) return [source, '']; // image tiles do not depend on layers
     // (In the order of their ids: each layer is built on its own, so a new order of the layers draws the same tiles in
     // another order and needs no new tiles; #961.)
     const layers = style.layers.filter(l => l.source === name).map(l => layerRules(l)).sort((a, b) => (a[0] as string) < (b[0] as string) ? -1 : 1);
     // Layers that read global state are rebuilt when it changes. A tile for a globe is cut along a grid (subdivide.ts),
     // so a change between the globe and Mercator builds the tiles again.
-    const json = JSON.stringify(layers) + (globeStops(style.projection?.type) ? 'globe' : ''), text = json.includes('"global-state"') ? json + JSON.stringify(style.state ?? {}) : json;
-    parts?.({tail: (globeStops(style.projection?.type) ? 'globe' : '') + (json.includes('"global-state"') ? JSON.stringify(style.state ?? {}) : ''), byId: new Map(layers.map(l => [l[0] as string, [l[1] as string, JSON.stringify(l)]]))});
+    const seed = src.seed ? 'seed:' + src.seed : '', json = JSON.stringify(layers) + (globeStops(style.projection?.type) ? 'globe' : '') + seed, text = json.includes('"global-state"') ? json + JSON.stringify(style.state ?? {}) : json;
+    parts?.({tail: (globeStops(style.projection?.type) ? 'globe' : '') + seed + (json.includes('"global-state"') ? JSON.stringify(style.state ?? {}) : ''), byId: new Map(layers.map(l => [l[0] as string, [l[1] as string, JSON.stringify(l)]]))});
     return [source, text];
 }
 
@@ -214,6 +216,8 @@ const MAX_TILES = 160;
 const STATE_LOG = 256;
 /** How long the zoom must be still before new contour tiles are made, in milliseconds. */
 const CONTOUR_WAIT = 250;
+/** How long a new style keeps the picture of the style before it at most (see `styleHold`), in milliseconds. */
+const STYLE_HOLD = 2000;
 /** At most this many tiles of each source are requested early for one movement (#361). */
 const PREFETCH_TILES = 6;
 /** How often labels are re-decided while the map moves, and how long they take to fade. Between decisions they stay pinned to the map. */
@@ -869,6 +873,13 @@ export class Engine {
     private versions: Record<string, number> = Object.create(null);
     private sourceSigs = new Map<string, [string, string]>();
     /**
+     * A new style whose layers of a source are mostly new keeps the picture before it on screen (#4101): the tiles on
+     * screen are built again in place, and until then they have nothing for the new layers, so the map showed the
+     * background alone. The frames draw nothing (as `hold` of 3D terrain) until no tile of these sources waits for its
+     * build, the camera moves, or `STYLE_HOLD` ms have passed. `camera`: the camera of the first frame of the hold.
+     */
+    private styleHold?: {sources: Set<string>; at: number; camera?: string};
+    /**
      * A switch from Mercator to the globe that waits for the cut tiles: until then the map is drawn in Mercator. (A
      * tile without the cut has long triangles, which cut through the sphere near its edge, so that the background
      * showed through in wedges until the cut tiles arrived: #463.)
@@ -1044,6 +1055,12 @@ export class Engine {
                 }
             }
             this.sourceSigs = sigs;
+            // (More than half of the visible layers of the source are layers that the tiles on screen were not built with.)
+            const held = new Set([...sigs.keys()].filter(name => {
+                const mine = this.layers.filter(l => l.source === name && l.visible);
+                return mine.filter(l => olds.get(l.id)?.source !== name).length * 2 > mine.length && [...this.tiles].some(([key, t]) => key.slice(0, key.lastIndexOf('|')) === name && t.state === 'ok' && (t.stale || !!t.part) && t.used >= this.frameNo - 1);
+            }));
+            if (held.size) this.styleHold = {sources: held, at: performance.now()};
             for (const name in data) if (this.style.sources[name]) this.newData(name);
         }
         this.invalidate();
@@ -2625,7 +2642,10 @@ export class Engine {
         const mx0 = tr.mx - Math.floor(tr.mx);
         const unplaced = !!terrain && !globeness && (this.centreGiven && !cameraAnimating && !this.demTile(mx0, tr.my, 30) && !this.demNone(mx0, tr.my) || !this.terrainPart && !this.terrainFailed);
         if (!unplaced) this.unplacedSince = 0; else if (!this.unplacedSince) this.unplacedSince = now;
-        const hold = unplaced && !cameraAnimating && now - this.unplacedSince < 3000;
+        // A new style keeps the picture before it until its tiles on screen are built (`styleHold`, #4101).
+        const sh = this.styleHold;
+        if (sh && (cameraAnimating || (sh.camera ??= camera) !== camera || began - sh.at > STYLE_HOLD || ![...sh.sources].some(s => loading.has(s)))) this.styleHold = undefined;
+        const hold = unplaced && !cameraAnimating && now - this.unplacedSince < 3000 || !!this.styleHold;
         // For a moment after the camera stops, a frame is drawn as for a map that moves. One more frame comes after it:
         // the frame for the map at rest (sharp images). The map is not idle before that frame.
         const settling = began - this.cameraMovedAt < 200;
@@ -2658,7 +2678,7 @@ export class Engine {
         // The page always gets a `frame` event for the first frame that an engine has drawn to its end: a new engine that
         // sends none cannot draw (see `watch` in map.ts). The event comes after the drawing, because the drawing can fail,
         // and not while the context is lost, because a context can be lost with no event.
-        // A frame of the hold of 3D terrain (`hold`) draws nothing and keeps the old picture: as in MapLibre GL JS, `render`
+        // A frame of the hold of 3D terrain or of a new style (`hold`) draws nothing and keeps the old picture: as in MapLibre GL JS, `render`
         // comes only for a frame that was drawn (#3946). The map is busy during the hold, so it is not idle either.
         if (!this.renderer.gl.isContextLost()) {
             if (!hold && (this.reportFrames || !this.drew)) { this.drew = true; this.emit({type: 'frame'}); }

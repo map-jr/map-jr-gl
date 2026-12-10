@@ -539,6 +539,44 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
         check(`[${mode}] setStyle two times, the first answer last: the last style is the style, in getStyle, the layers and the pixels`, ok(later), JSON.stringify({...later, shot: later.shot.equals(wanted)}));
         check(`[${mode}] setStyle before the style of the constructor has come: the new style takes its place`, ok(first), JSON.stringify({...first, shot: first.shot.equals(wanted)}));
     }
+    // #4101: a style with other layer ids on the same vector source, or with another `geometrySeed`, keeps the picture
+    // before it until its tiles are built. The map showed the new background (magenta) alone for a few frames: the
+    // tiles on screen had nothing for the new layers, and a change of the seed started the source over. Each frame
+    // after `setStyle` has the old picture or the new one, in which the water (blue) covers about half of the view.
+    for (const [what, ids, seed] of [['other layer ids', true, false], ['another geometrySeed', false, true], ['both', true, true]]) {
+        const r = await page.evaluate(async ([mode, ids, seed]) => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:1000'}));
+            const style = (k, bg, water, seeded) => ({version: 8, sources: {v: {type: 'vector', tiles: [location.origin + '/tiles/{z}/{x}/{y}.pbf'], maxzoom: 0, ...seeded ? {geometrySeed: true} : {}}},
+                layers: [{id: k + 'bg', type: 'background', paint: {'background-color': bg}}, {id: k + 'water', type: 'fill', source: 'v', 'source-layer': 'water', paint: {'fill-color': water}}]});
+            const m = new mod.Map({container: el, style: style('a', '#fff', '#f00', seed), center: [0, 20], zoom: 1, renderer: mode, attributionControl: false});
+            await new Promise(res => { m.once('idle', res); setTimeout(res, 20000); });
+            const c = Object.assign(document.createElement('canvas'), {width: 100, height: 75}), cx = c.getContext('2d', {willReadFrequently: true}), frames = [];
+            // The shares of the new background and of the new water in the picture. (The page reads the canvas of a worker
+            // in its own frames, and the canvas of the main renderer in the event `render`, before the browser clears it.)
+            const sample = () => {
+                cx.clearRect(0, 0, 100, 75); cx.drawImage(m.getCanvas(), 0, 0, 100, 75);
+                const d = cx.getImageData(0, 0, 100, 75).data, n = d.length / 4; let bg = 0, water = 0;
+                for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] > 200) bg++; else if (d[i] < 60 && d[i + 1] < 60 && d[i + 2] > 200) water++;
+                frames.push([+(bg / n).toFixed(2), +(water / n).toFixed(2)]);
+            };
+            const worker = m.renderer === 'worker';
+            let done = false, idle = false;
+            m.on('render', () => { if (!done && !worker) sample(); });
+            const tick = () => { if (done) return; if (worker) sample(); requestAnimationFrame(tick); };
+            m.setStyle(style(ids ? 'b' : 'a', '#f0f', '#00f', !seed), {diff: true});
+            requestAnimationFrame(tick);
+            m.once('idle', () => idle = true);
+            const t0 = performance.now();
+            await new Promise(res => { const wait = () => idle && performance.now() - t0 > 500 || performance.now() - t0 > 20000 ? res() : setTimeout(wait, 50); wait(); });
+            done = true;
+            m.remove(); el.remove();
+            const last = frames[frames.length - 1] ?? [0, 0];
+            return {idle, last, flashes: frames.filter(f => f[0] > last[0] + 0.15).length, frames: frames.map(f => f.join('/')).join(' ')};
+        }, [mode, ids, seed]);
+        check(`[${mode}] setStyle with ${what} on the same vector source: no frame shows the new background alone between the old picture and the new (#4101)`,
+            r.idle && r.last[1] > 0.3 && !r.flashes, JSON.stringify(r));
+    }
     // #3577: the style before that `transformStyle` gets has ordinary objects, as in MapLibre GL JS, although the map
     // keeps its sources in an object without a prototype.
     {
