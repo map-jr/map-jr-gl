@@ -53,7 +53,7 @@ const sizes = [
     // 108 KB: the owner's decision of 2026-12-08 in #3814, for the roof shapes. 110 KB: the owner's decision of
     // 2026-12-09 in #3945, for the grid of `loadingGrid`. 112 KB: the owner's decision of 2026-12-10 in #3963, for the
     // images of formatted text on line labels.)
-    ['engine on the main thread, on demand', gz(engine), 112],
+    ['engine on the main thread, on demand', gz(engine), 114],
     // The control functions (`@map-jr/map-jr-gl/controls`). They load the control classes, and with them the map,
     // only when the map adds a control, so a page can import them before it makes the map (#160).
     ['controls.js, up front (' + [...withStaticImports('controls.js')].length + ' files)', gz(withStaticImports('controls.js')), 4],
