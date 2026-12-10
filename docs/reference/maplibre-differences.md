@@ -278,6 +278,12 @@ Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past it
 - **This library (`@map-jr/map-jr-gl/maplibre-compat`):** `addImage` throws an `Error` with the message `[map-jr-gl] E2233 addImage("name"): the data has 3 values, but an image of 1×1 needs 4 …` at once, before `onAdd` and `render()`, and it changes nothing. It also checks a `Uint8ClampedArray` and an `ImageData`.
 - **This library (`@map-jr/map-jr-gl`):** `addImage` returns a promise that rejects with the same message.
 
+### `addImage` of an image from another origin without CORS
+
+- **MapLibre GL JS:** `addImage` throws the `SecurityError` of the browser at once, because the pixels of the image cannot be read.
+- **This library (`@map-jr/map-jr-gl/maplibre-compat`):** `addImage` adds nothing and fires an `error` event with the message `[map-jr-gl] E24073 addImage("name"): the image comes from another origin without CORS …`. The promise that it returns resolves.
+- **This library (`@map-jr/map-jr-gl`):** the same message reaches `onError`.
+
 ### Images that draw themselves
 
 - **MapLibre GL JS:** An image with `render()` (`StyleImageInterface`) gets `onAdd(map, id)`, and `render()` before each frame that uses the image. A `true` result uploads `data` again without a repaint. `setStyle` does not call `onRemove()`: with the default `diff` the image stays, and with `diff: false` the image is gone (`hasImage` is `false`) and `onRemove()` is not called. `remove()` does not call `onRemove()` either.

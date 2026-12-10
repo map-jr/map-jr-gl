@@ -79,6 +79,7 @@ const valueNames = [
     ['loader.ts', 1630, 'n', 'tileWorkers'],
     ['loader.ts', 10017, "v ?? 'unknown'", 'workerVersion'],
     ['loader.ts', 10017, '__VERSION__', 'pageVersion'],
+    ['map.ts', 24073, 'name', 'image'],
     ['map.ts', 893, 'p', 'pitch'],
     ['map.ts', 1245, 'p', 'pitch'],
     ['map.ts', 238, 'JSON.stringify(t)', 'projection'],

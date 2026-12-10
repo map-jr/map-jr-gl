@@ -645,6 +645,46 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
         check(`[${mode}${fall ? ', fell back' : ''}${late ? ', the code of the images late' : ''}] compat: the images in metadata["map-jr:images"] of the style are drawn (a template with params, an image on demand), an image of the style wins over the sprite image of the same name (#1199), an image of addImage wins, a resolver of the page gets only other names, and setStyle without the key removes them (#759)`,
             (!fall || r.renderer === 'main') && r.pin === '255,0,0' && r.box === '255,0,255' && r.other === '0,255,0' && r.had.join() === 'true,true,false' && r.after.join() === 'false,true,true' && r.resolved.join() === 'other', JSON.stringify(r));
     }
+    // #4073: a picture that a template takes in through a slot (`<image href="{{u}}">`, the URL from a feature) is fetched
+    // through transformRequest with the kind `Image`, as the other images of the map are.
+    {
+        await page.route(/\/test-4073\//, r => r.fulfill({contentType: 'image/png', body: solidPNG(4, [0, 0, 255])}));
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const asked = [];
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, transformRequest: (url, kind) => { if (url.includes('test-4073')) asked.push(kind); return {url}; },
+                style: {version: 8, sources: {spot: {type: 'geojson', data: {type: 'Feature', properties: {u: '/test-4073/pic.png'}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                    layers: [{id: 'pic', type: 'symbol', source: 'spot', layout: {'icon-image': ['image', 'tpl', {params: {u: ['get', 'u']}}], 'icon-allow-overlap': true}}]}});
+            m.addImage('tpl', '<svg viewBox="0 0 4 4"><image href="{{u}}" width="4" height="4"/></svg>');
+            for (let i = 0; i < 50 && !asked.length; i++) await new Promise(res => setTimeout(res, 100));
+            m.remove(); el.remove();
+            return asked;
+        }, mode);
+        check(`[${mode}] compat: a picture that a template takes from a feature goes through transformRequest (#4073)`, r.join() === 'Image', JSON.stringify(r));
+    }
+    // #4073: addImage of an image of another origin without CORS, whose pixels cannot be read, fires `error` and leaves no
+    // unhandled rejection.
+    {
+        await page.route('https://cross-4073.test/pic.png', r => r.fulfill({contentType: 'image/png', body: solidPNG(4, [0, 0, 255])}));
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: []}});
+            const img = new Image();
+            img.src = 'https://cross-4073.test/pic.png';
+            await img.decode();
+            const errors = [], unhandled = [];
+            const caught = e => unhandled.push(String(e.reason?.message ?? e.reason));
+            addEventListener('unhandledrejection', caught);
+            m.on('error', e => errors.push(e.error.message));
+            await Promise.resolve(m.addImage('cross', img)).catch(e => unhandled.push('rejected: ' + e.message));
+            await new Promise(res => setTimeout(res, 300));
+            removeEventListener('unhandledrejection', caught);
+            const has = m.hasImage('cross');
+            m.remove(); el.remove();
+            return {errors, unhandled, has};
+        }, mode);
+        check(`[${mode}] compat: addImage of an image of another origin without CORS fires error (#4073)`, r.errors.length === 1 && r.errors[0].startsWith('[map-jr-gl] E24073 ') && r.errors[0].includes('cross') && !r.unhandled.length && !r.has, JSON.stringify(r));
+    }
     // #2381: hasImage and listImages count the icons of the sprites, with the prefix of the id for a sheet that is not `default`.
     {
         await page.route(/\/sprite2381\//, r => r.request().url().includes('.json') ? r.fulfill({contentType: 'application/json', body: JSON.stringify({box: {x: 0, y: 0, width: 4, height: 4, pixelRatio: 1}})}) : r.fulfill({contentType: 'image/png', body: solidPNG(4, [255, 0, 0])}));

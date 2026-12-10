@@ -213,9 +213,13 @@ export default async function elevationAndHash({page, mode, decodes}) {
         location.hash = '#6/10/20';
         await new Promise(r => setTimeout(r, 600));
         const moved = [m.getZoom(), m.getCenter().lat, m.getCenter().lng];
+        // A value that is not finite (`1e400`, `Infinity`) is no camera: the map stays where it is (#4073).
+        location.hash = '#1e400/10/Infinity';
+        await new Promise(r => setTimeout(r, 600));
+        const kept = [m.getZoom(), m.getCenter().lat, m.getCenter().lng];
         m.remove(); el.remove();
         history.replaceState(history.state, '', location.href.replace(/(#.*)?$/, before));
-        return {start, written, moved};
+        return {start, written, moved, kept};
     });
     // A map with `hash` that is removed before the file of the hash has loaded does not listen to the fragment (#22).
     const lateHash = await page.evaluate(async () => {
@@ -240,7 +244,7 @@ export default async function elevationAndHash({page, mode, decodes}) {
         return out;
     }, mode);
     check(`[${mode}] the bounds option of the constructor sets the first view`, fitted.inside && fitted.zoom > 6 && fitted.zoom < 8.5 && Math.abs(fitted.centre[0] - 8) < 0.05, JSON.stringify(fitted));
-    check(`[${mode}] the hash option reads and writes the camera in the URL`, hash.start.join() === '12,40.71,-74.01,30' && hash.written === '#5/48.25/2.5' && hash.moved.join() === '6,10,20', JSON.stringify(hash));
+    check(`[${mode}] the hash option reads and writes the camera in the URL`, hash.start.join() === '12,40.71,-74.01,30' && hash.written === '#5/48.25/2.5' && hash.moved.join() === '6,10,20' && hash.kept.join() === '6,10,20', JSON.stringify(hash));
 
     // Image tiles (raster, elevation) are not geometry: a change of zoom or of the style must not send them to be built
     // again as vector tiles (that gave "Unsupported protobuf wire type" errors).
