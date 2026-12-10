@@ -469,6 +469,31 @@ export default async function globe({page, mode, workerCan}) {
         const edgeOurs = await edgeDrag('ours'), edgeMl = await edgeDrag('ml');
         check(`[${mode}] the globe: the pointer moves of one frame turn the globe once, and a drag near its edge ends where MapLibre GL JS ends (#479)`,
             edgeOurs.length === 2 && edgeMl.length === 2 && Math.hypot(edgeOurs[0] - edgeMl[0], edgeOurs[1] - edgeMl[1]) < 0.1, JSON.stringify({edgeOurs, edgeMl}));
+        // A trackpad pinch (Ctrl + wheel with small deltas, one event in each frame) with the pointer 3 px inside the edge
+        // of the globe at zoom 1 zooms in at each frame. The exact turn swung the center between 49° and 10° of latitude
+        // from one frame to the next, and the zoom that keeps the size of the planet went down to 0.57 and back up by
+        // 1.07 in one frame (#4121); MapLibre GL JS moves the center toward the place there instead.
+        const edgeZoom = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 30], zoom: 1, attributionControl: false, style: {version: 8, projection: {type: 'globe'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            let x = 200;
+            while (x < 400) { const p = m.project(m.unproject([x + 1, 200])); if (Math.hypot(p.x - x - 1, p.y - 200) > 1) break; x++; }
+            const c = m.getCanvas(), r = c.getBoundingClientRect(), frame = () => new Promise(f => requestAnimationFrame(() => f()));
+            const zooms = [m.getZoom()];
+            for (let i = 0; i < 40; i++) {
+                c.dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, ctrlKey: true, deltaY: -3, deltaMode: 0, clientX: r.left + x - 3, clientY: r.top + 200}));
+                await frame();
+                zooms.push(m.getZoom());
+            }
+            for (let i = 0; i < 10; i++) { await frame(); zooms.push(m.getZoom()); }
+            m.remove(); el.remove();
+            const steps = zooms.slice(1).map((z, i) => z - zooms[i]);
+            return {edge: x, start: zooms[0], end: zooms.at(-1), down: Math.min(...steps), up: Math.max(...steps)};
+        }, mode);
+        check(`[${mode}] the globe: a trackpad pinch at the edge of the globe at zoom 1 zooms in at each frame, without a jump of the zoom (#4121)`,
+            edgeZoom.end > edgeZoom.start + 0.5 && edgeZoom.down > -0.01 && edgeZoom.up < 0.2, JSON.stringify(edgeZoom));
         // A flat projection keeps the world in view as Mercator does, on a map as tall as a phone. A drag down by 200 px
         // at zoom 0 and 1, by mouse and by touch, leaves the zoom as it is (#2816: it went to -2, and the world grew). A
         // zoom out by wheel and by pinch from zoom 2, several times and after a pan, ends with the world as small as at
