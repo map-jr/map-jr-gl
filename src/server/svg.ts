@@ -970,7 +970,7 @@ export function svgParts(s: SVGScene): SVGParts {
     const marks: [string, number, string?][] = [];
     const blurred = new Set<string>();
     let masks = 0;
-    // (The place of the atmosphere in `body`: before the first visible symbol layer, under the labels; #4097.)
+    // (The place of the atmosphere in `body`: before the first visible symbol layer with labels, as `first` in gl.ts; #4097.)
     let airAt = -1;
     // The opacity of a layer goes through an array of doubles, so that it is a double for V8 whatever the style wrote. Layers
     // of opacity 1 (a small integer) and then one of 0.5 made the compiled code leave at the first 0.5 (#3402).
@@ -979,7 +979,7 @@ export function svgParts(s: SVGScene): SVGParts {
         // (The path units of the fills and lines of the layer for each pixel: its own `precision`, else that of the scene; #3711.)
         const r = L.ssr?.precision ? 1 / L.ssr.precision : R;
         marks.push([L.id, body.length]);
-        if (L.type === 'symbol') { if (airAt < 0 && L.visible && zoom >= L.minzoom && zoom < L.maxzoom) airAt = body.length; symbols(byLayer.get(L.id) ?? [], L); byLayer.delete(L.id); continue; }
+        if (L.type === 'symbol') { if (airAt < 0 && byLayer.get(L.id)?.length && L.visible && zoom >= L.minzoom && zoom < L.maxzoom) airAt = body.length; symbols(byLayer.get(L.id) ?? [], L); byLayer.delete(L.id); continue; }
         if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom) continue;
         if (L.type === 'heatmap' || L.type === 'color-relief') { s.skipped?.(L.id, L.type + ' layers'); continue; } // drawn by the client only for now
         // (A `hillshade` layer is drawn as raster tiles, which the server shades, under the key `HILLSHADE` and its id; #3210.)

@@ -48,3 +48,30 @@ test('the atmosphere is drawn over the layers below the first symbol layer and u
     assert.ok(air > 0 && below >= 0 && above > 0, JSON.stringify({air, below, above}));
     assert.ok(below < air && air < above, `the atmosphere is at ${air}, the layer below at ${below} and the layer above at ${above}`);
 });
+
+test('the atmosphere is over all layers when the style has no visible symbol layer, and under the first visible one (#4097)', async () => {
+    const square = {type: 'Polygon', coordinates: [[[-20, -20], [20, -20], [20, 20], [-20, 20], [-20, -20]]]};
+    const at = async (layers: unknown[]) => {
+        const style = {version: 8, projection: {type: 'globe'}, sky: {'atmosphere-blend': 1}, sources: {s: {type: 'geojson', data: square}},
+            layers: [{id: 'background', type: 'background', paint: {'background-color': 'white'}}, ...layers]};
+        const svg = (await renderToSVG({style, fetch, width: 512, height: 512, center: [0, 0], zoom: 1} as any)).svg as string;
+        return {air: svg.search(/fill="url\(#[^"]*atmosphere/), top: svg.indexOf('data-layer="top"')};
+    };
+    const top = {id: 'top', type: 'fill', source: 's', paint: {'fill-color': 'red'}};
+    const none = await at([top]);
+    assert.ok(none.top > 0 && none.air > none.top, `no symbol layer: the atmosphere is at ${none.air}, the layer at ${none.top}`);
+    const hidden = await at([{id: 'hid', type: 'symbol', source: 's', layout: {'text-field': 'A', visibility: 'none'}}, top]);
+    assert.ok(hidden.top > 0 && hidden.air > hidden.top, `a hidden symbol layer: the atmosphere is at ${hidden.air}, the layer at ${hidden.top}`);
+});
+
+test('a visible symbol layer with no labels does not move the atmosphere: it goes under the first symbol layer with labels (#4097)', async () => {
+    const square = {type: 'Polygon', coordinates: [[[-20, -20], [20, -20], [20, 20], [-20, 20], [-20, -20]]]};
+    const style = {version: 8, projection: {type: 'globe'}, sky: {'atmosphere-blend': 1}, sources: {s: {type: 'geojson', data: square}, e: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}},
+        layers: [{id: 'background', type: 'background', paint: {'background-color': 'white'}},
+            {id: 'empty', type: 'symbol', source: 'e', layout: {'text-field': 'A'}},
+            {id: 'mid', type: 'fill', source: 's', paint: {'fill-color': 'red'}},
+            {id: 'labels', type: 'symbol', source: 's', layout: {'text-field': 'A'}}]};
+    const svg = (await renderToSVG({style, fetch, width: 512, height: 512, center: [0, 0], zoom: 1} as any)).svg as string;
+    const air = svg.search(/fill="url\(#[^"]*atmosphere/), mid = svg.indexOf('data-layer="mid"');
+    assert.ok(mid > 0 && air > 0 && mid < air, `the atmosphere is at ${air} and the fill under the labels at ${mid}`);
+});

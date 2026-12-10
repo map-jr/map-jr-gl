@@ -111,7 +111,7 @@ export default async function globe({page, mode, workerCan}) {
         check(`[${mode}] the globe: a label that turns behind the globe is not drawn in the next frame`, front > 50 && back === 0, JSON.stringify({front, back}));
         // The atmosphere of a `sky` is drawn under the labels (#4097): a black label in the bright band of the atmosphere near
         // the edge of the globe keeps the pixels of its letters as they are without a sky. (With the atmosphere over the
-        // labels, the letters were lighter by 145 of 255 on average, measured 2026-12-10.)
+        // labels, the letters were lighter by 119 of 255 on average, ran 2026-12-10.)
         {
             const shot = async sky => {
                 const at = await page.evaluate(async ({renderer, sky}) => {
