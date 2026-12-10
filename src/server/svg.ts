@@ -725,11 +725,24 @@ export function svgParts(s: SVGScene): SVGParts {
             // covers, as the map fills a triangle without smoothing its edge: the part is cut at whole device pixels, and
             // its view of the image with it, so that an edge on a fraction of a pixel and the seam of two parts are sharp, #3757.)
             const cut = (v: number) => whole ? Math.ceil(v * whole - 0.5) / whole : v;
+            const smooth = !fx.includes('pixelated'), fitted = !!(gx || gy);
             for (let a = 0; a + 3 < cx.length; a += 2) for (let b = 0; b + 3 < cy.length; b += 2) {
                 const u = cx[a + 2] - cx[a], v = cy[b + 2] - cy[b], pw = cx[a + 3] - cx[a + 1], ph = cy[b + 3] - cy[b + 1];
                 if (!(u > 0 && v > 0 && pw > 0 && ph > 0)) continue;
                 const x0 = x - w / 2 + cx[a + 1], y0 = y - h / 2 + cy[b + 1], l = cut(x0), t = cut(y0), cw = cut(x0 + pw) - l, ch = cut(y0 + ph) - t;
-                if (cw > 0 && ch > 0) icon += `<svg x="${num(l)}" y="${num(t)}" width="${num(cw)}" height="${num(ch)}" viewBox="${num(sx + cx[a] + (l - x0) * u / pw)} ${num(sy + cy[b] + (t - y0) * v / ph)} ${num(cw * u / pw)} ${num(ch * v / ph)}" preserveAspectRatio="none"><use href="#${id}"${fx}/></svg>`;
+                // (An icon that `icon-text-fit` stretches is not snapped (see `symbols`), so its cut can reach up to half a device
+                // pixel past a part. Chromium smooths a part that the map filters, and a part drawn at the size of the image or
+                // smaller also with `pixelated`. Such a part keeps its view inside the image at an edge of the image, where the map
+                // keeps its texture coordinates: else the pixels around the image are mixed into its edge; #3958. At a seam of two
+                // parts the view goes on into the next part, as the filter of the map reads across it. A part drawn pixelated and
+                // larger keeps its exact view, as each device pixel of the cut has its center in the part.)
+                const fit = (o: number, n: number, m: number, small: boolean, first: boolean, last: boolean) => {
+                    if (!fitted || !smooth && !small) return [o, n];
+                    const lo = first ? Math.max(0, o) : o;
+                    return [lo, (last ? Math.min(m, o + n) : o + n) - lo];
+                };
+                const [vx, vw] = fit((l - x0) * u / pw, cw * u / pw, u, pw * whole < u + 0.01, !cx[a], cx[a + 2] === sw), [vy, vh] = fit((t - y0) * v / ph, ch * v / ph, v, ph * whole < v + 0.01, !cy[b], cy[b + 2] === sh);
+                if (cw > 0 && ch > 0) icon += `<svg x="${num(l)}" y="${num(t)}" width="${num(cw)}" height="${num(ch)}" viewBox="${num(sx + cx[a] + vx)} ${num(sy + cy[b] + vy)} ${num(vw)} ${num(vh)}" preserveAspectRatio="none"><use href="#${id}"${fx}/></svg>`;
             }
             body.push(rot ? `<g${rot}>${icon}</g>` : icon);
         }
@@ -775,9 +788,10 @@ export function svgParts(s: SVGScene): SVGParts {
             // (An upright icon has its corner on a whole device pixel where the map puts it there, #3224: an image always (`up`
             // in gl.ts), and a distance field only when the map draws it from the buffers of the tile, whose shader `icon` snaps
             // it (`a == 0.0`); a distance field among the placed labels is drawn where it falls, #3327. A device pixel is half a
-            // pixel of the SVG at the density 2 of `highDensity`, #3771.)
+            // pixel of the SVG at the density 2 of `highDensity`, #3771. An axis that `icon-text-fit` stretches is not snapped,
+            // as in the map, #3958.)
             const d = s.density ?? 1, snap = (v: number) => Math.round(v * d) / d;
-            const up = i.angle === 0 && (!i.color || !!L && batchedLayer(L.p, zoom) && batchedIcon(src.icon!, src.text, src.angle !== null || !!src.line)), x = up ? snap(i.x - i.w / 2) + i.w / 2 : i.x, y = up ? snap(i.y - i.h / 2) + i.h / 2 : i.y;
+            const up = i.angle === 0 && (!i.color || !!L && batchedLayer(L.p, zoom) && batchedIcon(src.icon!, src.text, src.angle !== null || !!src.line)), x = up && !i.gx ? snap(i.x - i.w / 2) + i.w / 2 : i.x, y = up && !i.gy ? snap(i.y - i.h / 2) + i.h / 2 : i.y;
             // (The map reads single texels only for an image at its own pixel ratio; the SVG is for the density of its sheet,
             // which is `density`, 2 for the @2x sheet of `highDensity`. Every upright icon of the sheet is cut at whole device pixels.)
             const r = [i.img.x, i.img.y, i.img.width, i.img.height] as [number, number, number, number], si = s.sprite?.icons[i.name], pr = si?.pixelRatio || 1;

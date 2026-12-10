@@ -2514,9 +2514,11 @@ export class GLRenderer {
                 // MapLibre GL JS draws it where it falls. While the map moves, the icon of a label with text is drawn
                 // where it falls and filtered, so that it moves with its text, which is on fractions of a pixel: else
                 // the number of a road shield moves by up to one device pixel against its shield in a slow pan (#2884).
+                // An axis that `icon-text-fit` stretches is not snapped either: its size is a fraction of a pixel, and moving
+                // its top or left edge would move its bottom or right edge and its stretch cuts by up to one pixel (#3958).
                 const glide = !!s?.moving && !!labels[j].shaped, up = i.angle === 0 && !i.color && !glide;
                 const col = i.color ? P[5] ?? i.color : !glide && nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr ? still2 : i.gx || i.gy || ex ? [sx, sy, sw * 4096 + sh, ex ? -4 : -3] : plain, hw = i.w / 2, hh = i.h / 2;
-                const ox = up ? snap(i.x - hw) - (i.x - hw) : 0, oy = up ? snap(i.y - hh) - (i.y - hh) : 0;
+                const ox = up && !i.gx ? snap(i.x - hw) - (i.x - hw) : 0, oy = up && !i.gy ? snap(i.y - hh) - (i.y - hh) : 0;
                 const x = i.x + ox, y = i.y + oy;
                 // (On the globe a point of the icon is between its corners, which `groundCorners` projected: x, y, w and the side times w.)
                 const at = (px: number, py: number) => {
