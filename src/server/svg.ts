@@ -854,6 +854,17 @@ export function svgParts(s: SVGScene): SVGParts {
                     if (g) body.push(`<g text-anchor="start"${framed('')} ${common}>${chars.map((ch, i) => g[i * 3] === 0 ? '' : `<text transform="matrix(${[g[i * 3] * Math.cos(c[i * 3 + 2]), g[i * 3] * Math.sin(c[i * 3 + 2]), g[i * 3 + 1], g[i * 3 + 2]].map(num).join(' ')} ${X(c[i * 3] + l.x)} ${Y(c[i * 3 + 1] + l.y)})"${d(i) ? ` y="${num(d(i) * z)}"` : ''}>${span(gs ? look(gs[i]) : '', ch)}</text>`).join('')}</g>`);
                     else body.push(`<text text-anchor="start" xml:space="preserve" x="${at(0)}" y="${at(1)}"${framed('')} rotate="${chars.map((_, i) => num(c[i * 3 + 2] * 180 / Math.PI)).join(' ')}" ${common}>${sections(line, true)}</text>`);
                     soften();
+                    // An image inside the text has the place and the angle of its glyph on the line, one unit after its place and
+                    // centered on the middle of the line, as the map draws it (see `iconQuads`; #3963).
+                    if (shaped.images) chars.forEach((ch, i) => {
+                        const name = shaped.images![ch.charCodeAt(0) - 0xE100] ?? '', d = s.images?.get(name), r = s.sprite?.icons[name], along = g ? g[i * 3] : 1;
+                        if (!(d || r) || !along) return;
+                        const a = c[i * 3 + 2], ax = Math.cos(a) * along, ay = Math.sin(a) * along, px = g ? g[i * 3 + 1] : -ay, py = g ? g[i * 3 + 2] : ax;
+                        const w = line.advances[i] * k, h = d ? w * d.height / d.width : w * r!.height / r!.width, gl = line.glyphs?.[i];
+                        const u = (gl?.scale ?? 1) * k + w / 2, v = ((gl?.dy ?? 0) - EM * BASELINE * (line.scale ?? 1)) * k;
+                        const x = l.x + c[i * 3] + u * ax + v * px, y = l.y + c[i * 3 + 1] + u * ay + v * py;
+                        put(name, !d, undefined, x, y, w, h, turn(x, y, a, g && [ax, ay, px, py]), alpha('opacity', (l.alpha ?? 1) * (src.op ?? 1)));
+                    });
                     continue;
                 }
                 const rot = turn(l.x, l.y, l.angle, l.frame);
@@ -905,11 +916,12 @@ export function svgParts(s: SVGScene): SVGParts {
                 else shaped.lines.forEach((line, i) => {
                     const y = l.y + (lineMiddle(shaped, i) + EM * BASELINE * (line.scale ?? 1)) * k;
                     const x = l.x + (l.justify ?? src.justify) * (line.width - shaped.width) / 2 * k;
-                    // Images inside the text sit on the line where a glyph would, at their own size, as in the browser (see `iconQuads`).
+                    // Images inside the text sit on the line where a glyph would, one unit after its place, at their own size, as in the
+                    // browser (see `iconQuads`).
                     let pen = x - line.width / 2 * k;
                     if (shaped.images) line.chars.forEach((ch, j) => {
                         const name = shaped.images![ch.charCodeAt(0) - 0xE100] ?? '', a = line.advances[j] * k, d = s.images?.get(name), r = s.sprite?.icons[name];
-                        if (d || r) put(name, !d, undefined, pen + a / 2, l.y + lineMiddle(shaped, i) * k, a, d ? a * d.height / d.width : a * r!.height / r!.width, rot, alpha('opacity', (l.alpha ?? 1) * (src.op ?? 1)));
+                        if (d || r) put(name, !d, undefined, pen + (line.glyphs?.[j]?.scale ?? 1) * k + a / 2, l.y + lineMiddle(shaped, i) * k, a, d ? a * d.height / d.width : a * r!.height / r!.width, rot, alpha('opacity', (l.alpha ?? 1) * (src.op ?? 1)));
                         pen += a + src.spacing * l.size;
                     });
                     // Rich text: the line takes the size of its largest section, and each section is a <tspan> with its own size, color and font.
