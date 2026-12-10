@@ -1001,11 +1001,16 @@ const token = sessionStorage.getItem('tiles-token');
 createMap('map', {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   transformRequest: (url, resourceType) =>
-    resourceType === 'Tile' && url.startsWith('https://tiles.example.com/')
+    resourceType === 'Tile' && new URL(url, location.href).host === 'tiles.example.com'
       ? {url, headers: {Authorization: 'Bearer ' + token}}
       : undefined,
 });
 ```
+
+The URLs of tiles, glyphs, sprites and images come from the style and from TileJSON, which can be written by another
+party. Check the host of a URL before the function adds a token, so that the token goes only to the server that
+should have it. The example compares the host with `new URL(url).host`; a test with `startsWith` on a string that has
+no path, such as `'https://tiles.example.com'`, also accepts `https://tiles.example.com.evil.test/`.
 
 The kinds are `Style`, `Source`, `Tile`, `Glyphs`, `SpriteJSON`, `SpriteImage`, `Image` and `Font`. The second
 parameter has the type `ResourceType`, which `@map-jr/map-jr-gl` exports. The type also has the kind `Unknown`, as in
