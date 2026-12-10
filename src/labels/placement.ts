@@ -1596,7 +1596,7 @@ function followLine(
             if (k) { ground[ng++] = hidden ? 0 : Math.hypot(hx, hy); ground[ng++] = gx; ground[ng++] = gy; }
         } else { curve[nc++] = cx + bx * across + (hx * drop - gx * a / 2) * fit - ax; curve[nc++] = cy + by * across + (hy * drop - gy * a / 2) * fit - ay; curve[nc++] = upright ? Math.atan2(gy, gx) : angle; }
         if (k && !(col && F.vu[i])) { ground[ng++] = hidden ? 0 : Math.hypot(gx, gy); ground[ng++] = hx; ground[ng++] = hy; }
-        mids[nm++] = cx; mids[nm++] = cy; at[i] = mid;
+        mids[nm++] = cx + bx * across; mids[nm++] = cy + by * across; at[i] = mid;
         pen += a + spacing;
     }
     // (Here `text-padding` stays in pixels of the screen, as MapLibre GL JS adds it to the radius of the circles.)
@@ -1605,13 +1605,15 @@ function followLine(
     if (!circles) return {curve, ground: k ? ground : undefined, boxes: [], nc, ng};
     // As in MapLibre GL JS, the circles follow the line itself between the first and the last glyph, through its points,
     // and not the chords between the centers of the glyphs, which cut the corners of a bend (#3091). (With `text-offset`
-    // across the line the centers of the glyphs stay the path.) A single glyph has a path of one point, twice.
+    // across the line the path is the moved line (`px`, `py`), as MapLibre GL JS applies its line offset to the path, so
+    // that the circles lie at the text (#3977). On the ground the line is not moved, and the centers of the glyphs, moved
+    // across the line, are the path.) A single glyph has a path of one point, twice.
     const P = F.path;
     let np = 0;
-    if (most > 1 && !shift) {
+    if (most > 1 && (moved || !shift)) {
         const a0 = at[from], a1 = at[from + most - 1];
         P[np++] = mids[from * 2]; P[np++] = mids[from * 2 + 1];
-        for (let i = 1; i < n - 1; i++) if (cum[i] > a0 && cum[i] < a1) { P[np++] = xs[i]; P[np++] = ys[i]; }
+        for (let i = 1; i < n - 1; i++) if (cum[i] > a0 && cum[i] < a1) { P[np++] = px[i]; P[np++] = py[i]; }
         P[np++] = mids[(from + most) * 2 - 2]; P[np++] = mids[(from + most) * 2 - 1];
     } else {
         for (let i = from * 2; i < (from + most) * 2; i++) P[np++] = mids[i];
