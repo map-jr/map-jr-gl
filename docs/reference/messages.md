@@ -2835,6 +2835,22 @@ server render: "<option name>" is <size>. Pass the <option name> in CSS pixels a
 server render: "<option name>" is <size>. Pass the <option name> in CSS pixels as a number greater than 0, for example <option name>: 500.
 ```
 
+## E4070
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E4070 https://map-jr.org/e/4070 layer=… reason=…
+```
+
+`Development build`
+
+```text
+The layer "<layer>" is left out: <reason>. Correct its paint, layout or filter values.
+```
+
 ## E10070
 
 `Error` `Compat entry`
@@ -2851,6 +2867,22 @@ server render: "<option name>" is <size>. Pass the <option name> in CSS pixels a
 addLayer: the layer "<id>" names the source "<source>", which the style does not have. Add the source first.
 ```
 
+## E14070
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E14070 https://map-jr.org/e/14070 source=…
+```
+
+`Development build`
+
+```text
+The source "<source name>" has no list of tile URLs in "tiles". Give "tiles" as a list of URLs, in the style or in its TileJSON.
+```
+
 ## E20070
 
 `Error` `Compat entry`
@@ -2865,6 +2897,38 @@ addLayer: the layer "<id>" names the source "<source>", which the style does not
 
 ```text
 addSource: the style has a source with the id "<id>" already. Remove that source first, or use another id.
+```
+
+## E24070
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E24070 https://map-jr.org/e/24070 font=…
+```
+
+`Development build`
+
+```text
+font-faces: the face of "<font name>" has a "url" that is not a URL or a "unicode-range" that is not a list, and it is left out. Correct that face.
+```
+
+## E34070
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E34070 https://map-jr.org/e/34070 index=…
+```
+
+`Development build`
+
+```text
+The entry at index <index> of "sprite" has no "url", and it is left out. Give each entry an "id" and a "url".
 ```
 
 ## E2272
