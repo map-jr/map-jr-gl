@@ -351,7 +351,17 @@ const math1: Record<string, (a: number) => number> = Object.assign(Object.create
     round: (v: number) => v < 0 ? -Math.round(-v) : Math.round(v), // halves round away from zero
 });
 
+/** The depth of nesting that an expression may have; a deeper one is an error of its layer, not a stack overflow (#4070). */
+const MAX_DEPTH = 1000;
+let depth = 0;
 export function compileExpr(e: any, flags: Flags): Fn {
+    if (!Array.isArray(e)) return () => e;
+    if (depth >= MAX_DEPTH) throw new Error(`an expression is nested more than ${MAX_DEPTH} levels deep`);
+    depth++;
+    try { return compileArray(e, flags); } finally { depth--; }
+}
+
+function compileArray(e: any[], flags: Flags): Fn {
     if (!Array.isArray(e)) {
         return () => e;
     }
@@ -376,6 +386,7 @@ export function compileExpr(e: any, flags: Flags): Fn {
                 if (!k) {
                     const options: Intl.CollatorOptions = {sensitivity: cs ? (ds ? 'variant' : 'case') : ds ? 'accent' : 'base', usage: 'search'};
                     try { k = new Intl.Collator(lang ?? undefined, options); } catch { k = new Intl.Collator(undefined, options); } // a language tag that the browser does not know
+                    if (made.size >= 64) made.clear(); // (a locale from the data cannot grow it without limit)
                     made.set(key, k);
                 }
                 return k;
@@ -514,7 +525,7 @@ export function compileExpr(e: any, flags: Flags): Fn {
             const a = arg(1);
             return c => { const v = colorize(a(c)); return !Array.isArray(v) ? null : COLORS.has(v) ? [v[0] * 255, v[1] * 255, v[2] * 255, v[3]] : [v[0], v[1], v[2], v[3] ?? 1]; };
         }
-        case 'join': { const a = arg(1), b = arg(2); return c => (a(c) ?? []).join(b(c) ?? ''); }
+        case 'join': { const a = arg(1), b = arg(2); return c => { const v = a(c); return Array.isArray(v) ? v.join(b(c) ?? '') : null; }; }
         case 'split': { const a = arg(1), b = arg(2); return c => String(a(c) ?? '').split(b(c) ?? ''); }
         case 'ln2': return () => Math.LN2;
         case 'to-number': case 'number': {
@@ -587,7 +598,8 @@ export function compileExpr(e: any, flags: Flags): Fn {
             const a = arg(1), b = arg(2), from = e.length > 3 ? arg(3) : null;
             return c => {
                 const hay = b(c), needle = a(c), start = from ? from(c) : undefined;
-                if (typeof hay !== 'string' || !SURROGATE.test(hay)) return hay?.indexOf(needle, start) ?? -1;
+                if (!Array.isArray(hay) && typeof hay !== 'string') return -1;
+                if (typeof hay !== 'string' || !SURROGATE.test(hay)) return hay.indexOf(needle, start);
                 // Positions count whole characters, also for characters that take two code units.
                 const chars = [...hay], offset = chars.slice(0, start ?? 0).join('').length, at = hay.indexOf(needle, offset);
                 return at < 0 ? -1 : [...hay.slice(0, at)].length;
@@ -599,7 +611,7 @@ export function compileExpr(e: any, flags: Flags): Fn {
             return c => {
                 const v = a[0](c), from = a[1](c), to = a[2] ? a[2](c) : undefined;
                 if (typeof v === 'string' && SURROGATE.test(v)) return [...v].slice(from, to).join('');
-                return v?.slice(from, to) ?? null;
+                return typeof v === 'string' || Array.isArray(v) ? v.slice(from, to) : null;
             };
         }
         case '+': { const a = args(); return c => a.reduce((s, f) => s + f(c), 0); }
@@ -671,7 +683,9 @@ export function compileExpr(e: any, flags: Flags): Fn {
                         f = null;
                         if (!warned) {
                             warned = true;
-                            warnOnce(`E583 number-format: Intl.NumberFormat does not accept the options ${JSON.stringify({locale: l, 'min-fraction-digits': mn, 'max-fraction-digits': mx, currency: cur, unit: u})} (${(err as Error).message}). The expression gives the number as plain text. Pass a BCP 47 locale, an ISO 4217 currency and a unit that Intl.NumberFormat supports.`);
+                            // (Cut short: a locale from the data can be long.)
+                            const options = JSON.stringify({locale: l, 'min-fraction-digits': mn, 'max-fraction-digits': mx, currency: cur, unit: u}).slice(0, 200);
+                            warnOnce(`E583 number-format: Intl.NumberFormat does not accept the options ${options} (${(err as Error).message}). The expression gives the number as plain text. Pass a BCP 47 locale, an ISO 4217 currency and a unit that Intl.NumberFormat supports.`);
                         }
                     }
                     if (cache.size >= 64) cache.clear();
