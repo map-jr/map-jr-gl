@@ -181,6 +181,11 @@ The main API (`@map-jr/map-jr-gl`) has no option for the field of view and keeps
 - **MapLibre GL JS:** A line layer with `line-gradient` needs a GeoJSON source with `lineMetrics: true`. Without it, the style fails to load with the error "layer specifies a line-gradient, which requires a GeoJSON source with `lineMetrics` enabled", and the map draws nothing.
 - This library measures the lines of each GeoJSON source that a `line-gradient` layer uses, so the gradient is drawn whether `lineMetrics` is `true`, `false` or missing. It does not read `lineMetrics` and does not warn when it is missing.
 
+### A small `tileSize` and very large polygons
+
+- **MapLibre GL JS:** A source with a `tileSize` below 16 fails with the error "tileSize must be a number of at least 16". A polygon is triangulated however long that takes.
+- This library takes a `tileSize` below 64 (or one that is not a number) as 64, and warns once for each source. The triangulation of one polygon stops after a number of steps that grows with its points (30 million and 1,000 for each point). A valid polygon does not reach that limit, but a polygon of tens of thousands of points that crosses itself can, and its fill then has gaps. The cut of fills for the globe stops after 262,144 vertices in one tile, and the fills that are left in that tile are drawn without the cut.
+
 ### The pixel ratio
 
 Without the option `pixelRatio`, the canvas follows `devicePixelRatio` up to 3 in both entries, where MapLibre GL JS has no limit.

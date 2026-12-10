@@ -1,8 +1,8 @@
 diff --git a/src/earcut.js b/src/earcut.js
-index e71508d867332e0f6a2ccb9658f71f45f07d161d..771cf79cc6c7e0c87eaca4bb3560bf781b502416 100644
+index e71508d867332e0f6a2ccb9658f71f45f07d161d..0a833d65a8fba9224ebf4559502d0de981975109 100644
 --- a/src/earcut.js
 +++ b/src/earcut.js
-@@ -23,6 +23,25 @@ const steiners = new Set();
+@@ -23,6 +23,31 @@ const steiners = new Set();
  // handler to decide whether another clip pass is worth attempting before the costlier stages
  let filteredOut = false;
  
@@ -10,6 +10,12 @@ index e71508d867332e0f6a2ccb9658f71f45f07d161d..771cf79cc6c7e0c87eaca4bb3560bf78
 +const pool = [];
 +let poolUsed = 0;
 +const POOL_MAX = 65536;
++
++// (map-jr-gl) The steps that one call may still take. A ring that crosses itself sends earcut to `splitEarcut`, which
++// tests diagonals in time far worse than quadratic: 20,000 points took 25 s (#4069). A step is one point that a loop of
++// earcut looks at. When the steps run out, earcut stops and returns the triangles that it has. The limit grows with the
++// points: a valid ring of 20,000 points in a star took 4e7 steps, and a valid spiral of 40,000 points 6e7.
++let steps = 0;
 +
 +// (map-jr-gl) The triangles go into one array of 32-bit integers that grows and is reused, and `earcut` returns a view of
 +// it that is good until the next call, in place of a list of numbers that grows with `push` for each call.
@@ -28,11 +34,12 @@ index e71508d867332e0f6a2ccb9658f71f45f07d161d..771cf79cc6c7e0c87eaca4bb3560bf78
  /**
   * Triangulate a polygon given as a flat array of vertex coordinates.
   *
-@@ -37,12 +56,13 @@ export default function earcut(data, holeIndices, dim = 2) {
+@@ -37,12 +62,14 @@ export default function earcut(data, holeIndices, dim = 2) {
      const hasHoles = holeIndices && holeIndices.length;
      const outerLen = hasHoles ? holeIndices[0] * dim : data.length;
      if (steiners.size) steiners.clear();
 +    poolUsed = 0;
++    steps = 3e7 + 500 * data.length;
  
      let outerNode = linkedList(data, 0, outerLen, dim, true);
 -    /** @type {number[]} */
@@ -45,7 +52,7 @@ index e71508d867332e0f6a2ccb9658f71f45f07d161d..771cf79cc6c7e0c87eaca4bb3560bf78
  
      let minX = 0, minY = 0, invSize = 0;
  
-@@ -71,7 +91,7 @@ export default function earcut(data, holeIndices, dim = 2) {
+@@ -71,7 +98,7 @@ export default function earcut(data, holeIndices, dim = 2) {
  
      earcutLinked(outerNode, triangles, minX, minY, invSize);
  
@@ -54,7 +61,50 @@ index e71508d867332e0f6a2ccb9658f71f45f07d161d..771cf79cc6c7e0c87eaca4bb3560bf78
  }
  
  // create a circular doubly linked list from polygon points in the specified winding order
-@@ -790,8 +810,13 @@ function removeNode(p) {
+@@ -131,7 +158,7 @@ function earcutLinked(ear, triangles, minX, minY, invSize) {
+     let stop = ear, cured = false;
+ 
+     // iterate through ears, slicing them one by one
+-    while (ear.prev !== ear.next) {
++    while (ear.prev !== ear.next && --steps > 0) {
+         const prev = ear.prev;
+         /** @type {Node} */
+         const next = ear.next;
+@@ -204,13 +231,15 @@ function isEarHashed(ear, minX, minY, invSize) {
+         maxZ = zOrder(x1, y1, minX, minY, invSize);
+ 
+     let p = ear.prevZ;
+-    while (p && p.z >= minZ) { // look for points inside the triangle in decreasing z-order
++    while (p && p.z >= minZ) {
++        if (--steps <= 0) return false; // look for points inside the triangle in decreasing z-order
+         if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1 && p !== c && !(ax === p.x && ay === p.y) &&
+             pointInTriangle(ax, ay, bx, by, cx, cy, p.x, p.y) && area(p.prev, p, p.next) >= 0) return false;
+         p = p.prevZ;
+     }
+     let n = ear.nextZ;
+-    while (n && n.z <= maxZ) { // look for points in increasing z-order
++    while (n && n.z <= maxZ) {
++        if (--steps <= 0) return false; // look for points in increasing z-order
+         if (n.x >= x0 && n.x <= x1 && n.y >= y0 && n.y <= y1 && n !== c && !(ax === n.x && ay === n.y) &&
+             pointInTriangle(ax, ay, bx, by, cx, cy, n.x, n.y) && area(n.prev, n, n.next) >= 0) return false;
+         n = n.nextZ;
+@@ -252,6 +281,7 @@ function splitEarcut(start, triangles, minX, minY, invSize) {
+     do {
+         let b = a.next.next;
+         while (b !== a.prev) {
++            if (steps <= 0) return;
+             if (a.i !== b.i && isValidDiagonal(a, b)) {
+                 // split the polygon in two by the diagonal
+                 let c = splitPolygon(a, b);
+@@ -695,6 +725,7 @@ function intersectsPolygon(a, b) {
+ 
+     let p = a;
+     do {
++        if (--steps <= 0) return true;
+         const n = p.next;
+         if ((p.x > maxX && n.x > maxX) || (p.x < minX && n.x < minX) ||
+             (p.y > maxY && n.y > maxY) || (p.y < minY && n.y < minY)) {
+@@ -790,8 +821,13 @@ function removeNode(p) {
  
  /** @param {number} i @param {number} x @param {number} y @returns {Node} */
  function createNode(i, x, y) {
@@ -69,7 +119,7 @@ index e71508d867332e0f6a2ccb9658f71f45f07d161d..771cf79cc6c7e0c87eaca4bb3560bf78
          i, // vertex index in coordinates array
          x, y, // vertex coordinates
          prev: null, // previous and next vertex nodes in a polygon ring
-@@ -800,6 +825,10 @@ function createNode(i, x, y) {
+@@ -800,6 +836,10 @@ function createNode(i, x, y) {
          prevZ: null, // previous and next nodes in z-order
          nextZ: null
      }));

@@ -1,5 +1,7 @@
 export const EXTENT = 4096;
 export const TILE_SIZE = 512;
+/** The smallest `tileSize` of a source that the tile cover takes (#4069). */
+export const MIN_TILE_SIZE = 64;
 /** The circumference of the earth in meters, from the mean radius that MapLibre GL JS uses (6,371,008.8 m) for camera
  * heights, terrain and the scale bar. Tile coordinates use the EPSG:3857 radius instead (`src/style/resolve.ts`). */
 export const EARTH_CIRCUMFERENCE = 2 * Math.PI * 6371008.8;
@@ -823,6 +825,9 @@ export class Transform {
 
     /** `tileSize` shifts the zoom level chosen: 256px tiles are fetched one level deeper than 512px ones. */
     tileCover(minzoom: number, maxzoom: number, tileSize = TILE_SIZE, round = false, lod?: number[]): TileID[] {
+        // (A `tileSize` below 64 pixels counts as 64: a source with a `tileSize` of 1 asked for thousands of tiles and froze
+        // the page, and one of 0 never ended; #4069. `resolveStyle` warns about it.)
+        tileSize = Math.max(MIN_TILE_SIZE, tileSize) || TILE_SIZE;
         const all = this.cover(minzoom, maxzoom, tileSize, round, lod);
         // (With a flat projection of reproject.ts, a tile of another world is the part of the world past the meridian opposite the center, and not a copy.)
         return this.copies || this.globeness ? all : all.filter(t => !t.w);

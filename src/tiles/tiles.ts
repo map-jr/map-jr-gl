@@ -248,8 +248,14 @@ export class TileBuilder {
     /** The load of the code of `within` and `distance`, when the style of this map uses one of them. */
     private geo?: Promise<void>;
 
-    /** Builds a tile. (`within` and `distance` see the tile through `geo.tile`, which is set right before.) */
+    /**
+     * Builds a tile. (`within` and `distance` see the tile through `geo.tile`, which is set right before.) A build that
+     * fails would fail again on the same bytes, so its error is final: the engine does not build the tile again every 15 s (#4069).
+     */
     private build(data: TileLayers, req: TileRequest): TileIR {
+        try { return this.built(data, req); } catch (e) { throw final(e); }
+    }
+    private built(data: TileLayers, req: TileRequest): TileIR {
         geo.tile = req.at;
         let layers = this.bySource.get(req.source) ?? [];
         if (req.state) {
@@ -417,7 +423,7 @@ export class TileBuilder {
         let entry = this.asked.get(key);
         this.asked.delete(key);
         // (An entry is for the bytes that were fetched last, and for the `promoteId` of the sources: `setContours` drops all.)
-        if (entry?.bytes !== bytes) entry = {bytes, layers: decode(bytes, this.ids[source]), boxes: Object.create(null)};
+        if (entry?.bytes !== bytes) { let layers; try { layers = decode(bytes, this.ids[source]); } catch (e) { throw final(e); } entry = {bytes, layers, boxes: Object.create(null)}; }
         // (The entry that was asked last is the last of the map; the one asked longest ago goes.)
         this.asked.set(key, entry);
         if (this.asked.size > ASKED_TILES) this.asked.delete(this.asked.keys().next().value!);
@@ -426,6 +432,9 @@ export class TileBuilder {
 }
 
 type Decoder = (bytes: Uint8Array, promoteId?: string | Record<string, string>) => TileLayers;
+
+/** Marks the error of a decode or a build as final: the same bytes would fail again (#4069). The engine reports it for each tile (`built`). */
+const final = (e: unknown) => Object.assign(e instanceof Error ? e : new Error(String(e)), {final: true, built: true});
 
 /** What the engine needs from wherever tiles are built. */
 /** Feature states by "sourceLayer|id"; `null` means that the feature has no state any more. */
@@ -531,7 +540,7 @@ export class PortBackend implements TileBackend {
             const p = this.pending.get(e.data.id);
             if (!p) return;
             this.pending.delete(e.data.id);
-            if (e.data.error) p.reject(Object.assign(new Error(e.data.error), {final: e.data.final, retryAfter: e.data.retryAfter, status: e.data.status, url: e.data.url}));
+            if (e.data.error) p.reject(Object.assign(new Error(e.data.error), {final: e.data.final, built: e.data.built, retryAfter: e.data.retryAfter, status: e.data.status, url: e.data.url}));
             else if (e.data.tile) p.resolve({layers: e.data.tile.layers, labels: unpackLabels(e.data.tile.labels), icons: e.data.tile.icons, z: e.data.tile.z, expires: e.data.tile.expires, etag: e.data.tile.etag, unchanged: e.data.tile.unchanged, empty: e.data.tile.empty, fault: e.data.tile.fault, same: e.data.tile.same});
             else p.resolve(e.data.result);
         };
@@ -616,10 +625,10 @@ export function serveTiles(port: Port) {
                 err => port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, retryAfter: (err as {retryAfter?: number}).retryAfter, status: (err as {status?: number}).status, url: (err as {url?: string}).url}));
         } else if (m.type === 'load') {
             try {
-                const {tile, transfer} = await finish(await builder.loadIR(m.req), m.req);
+                const ir = await builder.loadIR(m.req), {tile, transfer} = await finish(ir, m.req).catch(e => { throw final(e); });
                 port.postMessage({id: m.req.id, tile: {layers: tile.layers, labels: packLabels(tile.labels), icons: tile.icons, z: tile.z, expires: tile.expires, etag: tile.etag, unchanged: tile.unchanged, empty: tile.empty, fault: tile.fault, same: tile.same}}, transfer);
             } catch (err) {
-                port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, retryAfter: (err as {retryAfter?: number}).retryAfter, status: (err as {status?: number}).status, url: (err as {url?: string}).url});
+                port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, built: (err as {built?: boolean}).built, retryAfter: (err as {retryAfter?: number}).retryAfter, status: (err as {status?: number}).status, url: (err as {url?: string}).url});
             }
         }
     };

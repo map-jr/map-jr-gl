@@ -2783,6 +2783,22 @@ addLayer: the layer "<id>" has a source object, and the style has a source with 
 hillshade-method: <hillshade method> is not a method, and the layer uses "standard". Write "standard", "basic", "combined", "igor" or "multidirectional".
 ```
 
+## E4069
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E4069 https://map-jr.org/e/4069 source=… size=… minTileSize=…
+```
+
+`Development build`
+
+```text
+The source "<source>": a "tileSize" of <size> counts as <MIN_TILE_SIZE>. Give the size in pixels of the tiles of the source, for example 256 or 512.
+```
+
 ## E10569
 
 `Warning` `Both entries`
