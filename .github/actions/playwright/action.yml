@@ -27,7 +27,10 @@ runs:
     # The system packages come from the Ubuntu mirror, which can be out of reach for a few minutes (#1091, #2865, #3060).
     # Each attempt of apt runs under a `timeout` as root that kills its whole process group, so a stalled attempt ends
     # and the next one finds no dpkg lock. The install of the system packages takes 3 attempts of at most 4 minutes,
-    # and the download of the browser 3 attempts of at most 3 minutes.
+    # and the download of the browser 3 attempts of at most 3 minutes. Some runners of the image ubuntu-26.04 20261207
+    # have no Ubuntu source in their package lists, only packages.microsoft.com, and every attempt then fails with
+    # "Unable to locate package" (#4023). Before each attempt the step refreshes the lists, and when none of them is an
+    # Ubuntu source it adds the archive of Ubuntu as a source.
     - name: Install Chromium and its system packages
       shell: bash
       run: |
@@ -37,6 +40,13 @@ runs:
         sudo cp ~/apt-debs/*.deb /var/cache/apt/archives/ 2>/dev/null || true
         ok=
         for i in 1 2 3; do
+          sudo timeout -k 15 120 apt-get update || echo "::warning::apt-get update failed (attempt $i of 3)"
+          if ! apt-cache policy | grep -q 'ubuntu\.com/ubuntu'; then
+            echo "::warning::the package lists have no Ubuntu source (attempt $i of 3): $(ls /etc/apt/sources.list.d | tr '\n' ' ')"
+            codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+            printf 'Types: deb\nURIs: http://archive.ubuntu.com/ubuntu\nSuites: %s %s-updates %s-security\nComponents: main universe restricted multiverse\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' "$codename" "$codename" "$codename" | sudo tee /etc/apt/sources.list.d/ci-ubuntu.sources
+            sudo timeout -k 15 120 apt-get update || true
+          fi
           if sudo timeout -k 15 240 env "PATH=$PATH" pnpm exec playwright install-deps chromium; then ok=1; break; fi
           echo "::warning::the install of the system packages failed or took more than 4 minutes (attempt $i of 3)"
           sudo pkill -x apt-get || true; sudo pkill -x dpkg || true; sudo dpkg --configure -a || true; sleep 10
