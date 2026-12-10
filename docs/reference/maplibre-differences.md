@@ -362,7 +362,7 @@ Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past it
 ### `setGlobalStateProperty`
 
 - **MapLibre GL JS:** Before the style has loaded, `setGlobalStateProperty` throws an error. A new style from `setStyle` resets the values that were set.
-- **This library:** `setGlobalStateProperty` works before the style has loaded, and the value applies when the style loads. The values stay across `setStyle` and take precedence over the `state` defaults of the new style. To return a name to the style's default, set it to `null`.
+- **This library:** The option `globalState` of `new Map()` and of `setStyle` sets values, and `setStyle` sets the value of `new Map()` again when it gets none, as MapLibre GL JS does. MapLibre GL JS also resets a value that `setGlobalStateProperty` set; here that value stays. `setGlobalStateProperty` works before the style has loaded, and the value applies when the style loads. The values stay across `setStyle` and take precedence over the `state` defaults of the new style. To return a name to the style's default, set it to `null`.
 
 ### `setFeatureState`, `getFeatureState` without an `id`
 
@@ -716,7 +716,7 @@ These types differ from MapLibre GL JS:
 | `CanvasSourceSpecification` | The type exists. The library draws canvas sources (see `canvas` in "Source methods"). |
 | `StyleImageInterface` | With the worker renderer, the pixels of `render` show one frame later. See [Images that draw themselves](#images-that-draw-themselves) and [`addImage` with an image that draws with WebGL](#addimage-with-an-image-that-draws-with-webgl). |
 | `StyleImageData` | It has only `data`, which is what `map.addImage` accepts. |
-| `StyleOptions` | `localIdeographFontFamily` and `globalState` have no effect in `map.setStyle`. For `localIdeographFontFamily`, this is a decision and will stay. `validate` works only in the development build. |
+| `StyleOptions` | `localIdeographFontFamily` has no effect in `map.setStyle`; this is a decision and will stay. `globalState` works (see `setGlobalStateProperty`). `validate` works only in the development build. |
 | `ResourceType` | It is a union of strings and not a `const enum`. It also has `Font`. |
 | `AddProtocolAction` | It is the type `ProtocolFunction` of this library: the request has `url`, `type` and `headers`, and the result has `data`. |
 | `CustomLayerProjectionData`, `ProjectionData` | `ProjectionData` has no type parameters, and the matrices are `Float32Array` or `Float64Array`. |

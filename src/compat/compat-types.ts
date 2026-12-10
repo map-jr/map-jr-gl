@@ -239,7 +239,7 @@ export type StyleSetterOptions = {validate?: boolean};
  * `validate: false` skips the check of this style, and `validate: true` checks it; without `validate`, the option
  * `validateStyle` of `new Map()` applies. The production build checks no style.
  */
-export type StyleSwapOptions = {diff?: boolean; validate?: boolean; /** No effect: ideographs use the font list of the style. */ localIdeographFontFamily?: string | false; transformStyle?: (previous: any, next: any) => any};
+export type StyleSwapOptions = {diff?: boolean; validate?: boolean; /** No effect: ideographs use the font list of the style. */ localIdeographFontFamily?: string | false; /** Values of `global-state` expressions, set for this style. */ globalState?: Record<string, any>; transformStyle?: (previous: any, next: any) => any};
 export type StyleImageMetadata = {pixelRatio?: number; sdf?: boolean; stretchX?: [number, number][]; stretchY?: [number, number][]; content?: [number, number, number, number]; textFitWidth?: string; textFitHeight?: string};
 
 /**
@@ -390,8 +390,9 @@ export type MissingStyleImageResolver = (id: string) => void | Promise<void>;
 /** The function of `transformStyle`: it gets the style before (`undefined` for the first style) and the new style, and returns the style to use. */
 export type TransformStyleFunction = (previous: StyleSpecification | undefined, next: StyleSpecification) => StyleSpecification;
 /**
- * The options of a style in MapLibre GL JS. They have no effect in `map.setStyle`, which reads only `transformStyle`
- * of its options. Set the global state with `map.setGlobalStateProperty` or with `state` in the style.
+ * The options of a style in MapLibre GL JS. In `map.setStyle`, `globalState` sets the values of `global-state`
+ * expressions, and `localIdeographFontFamily` has no effect. `validate` works only in the development build. Set the
+ * global state also with `map.setGlobalStateProperty` or with `state` in the style.
  */
 export type StyleOptions = {validate?: boolean; localIdeographFontFamily?: string | false; globalState?: Record<string, any>};
 /**
