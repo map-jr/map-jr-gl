@@ -2476,8 +2476,9 @@ export class GLRenderer {
         const layers = s ? this.indexOf(s.layers).byId : undefined, stills = [new Map<string, boolean>(), new Map<string, boolean>()];
         /** Whether the icons of a layer, or the images in its text, read single texels (`iconNearest`). */
         const nearest = (id: string, inText: boolean) => {
+            // (A label that fades out can belong to a removed layer whose id now names a layer of another type: false.)
             const L = layers?.get(id), still = stills[+inText];
-            if (!L || !s) return false;
+            if (L?.type !== 'symbol' || !s) return false;
             if (!still.has(id)) still.set(id, inText ? !this.turning && !s.tr.pitch && !s.tr.globeness && !this.pitchesWithMap(L, s.tr.zoom, L.p.textPitch.eval(s.tr.zoom), L.p.textAlign.eval(s.tr.zoom)) && !L.p.size.dd && !L.p.size.zoom : this.iconNearest(L, s.tr, this.turning));
             return still.get(id)!;
         };
@@ -2531,7 +2532,7 @@ export class GLRenderer {
                 // from pixel to pixel at its own moment of a zoom, and the icons wiggle against the map (#4078).
                 // An axis that `icon-text-fit` stretches is not snapped either: its size is a fraction of a pixel, and moving
                 // its top or left edge would move its bottom or right edge and its stretch cuts by up to one pixel (#3958).
-                const sharp = nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr, glide = !!s?.moving && (!!labels[j].shaped || !sharp), up = i.angle === 0 && !i.color && !glide;
+                const sharp = !i.color && nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr, glide = !!s?.moving && (!!labels[j].shaped || !sharp), up = i.angle === 0 && !i.color && !glide;
                 const col = i.color ? P[5] ?? i.color : !glide && sharp ? still2 : i.gx || i.gy || ex ? [sx, sy, sw * 4096 + sh, ex ? -4 : -3] : plain, hw = i.w / 2, hh = i.h / 2;
                 const ox = up && !i.gx ? snap(i.x - hw) - (i.x - hw) : 0, oy = up && !i.gy ? snap(i.y - hh) - (i.y - hh) : 0;
                 const x = i.x + ox, y = i.y + oy;
