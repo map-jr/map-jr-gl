@@ -11,6 +11,12 @@
 # settings of the package on npmjs.com), and the job proves its identity with OpenID Connect. npm then adds a
 # provenance statement, which names the commit and the run of this workflow.
 #
+# The work is split by the token that each part needs (#4072). The job "build" checks out the commit, builds, tests and
+# packs the tarball with a read-only token, and uploads the tarball. The job "publish" holds the identity token of
+# OpenID Connect and publishes that tarball; the job "release" holds a token that can write and makes the tag and the
+# release on GitHub. These two jobs run no code of the commit (no checkout, no install), and their actions are pinned
+# by commit SHA.
+#
 # If you rename this file, change the trusted publisher on npmjs.com: npm compares the file name.
 name: Release
 on:
@@ -24,27 +30,27 @@ concurrency:
   group: release
   cancel-in-progress: false
 jobs:
-  publish:
-    # (Trusted publishing needs a runner that GitHub hosts.)
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      # The job pushes the tag and makes the release on GitHub.
-      contents: write
-      # The job may ask GitHub for the identity token that npm checks.
-      id-token: write
+      contents: read
+    outputs:
+      version: ${{ steps.what.outputs.version }}
+      publish: ${{ steps.what.outputs.publish }}
+      release: ${{ steps.what.outputs.release }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: pnpm/action-setup@v6
-      # Trusted publishing needs Node.js 22.14.0 or later and npm 11.5.1 or later. Node.js 24 has such an npm. No
-      # cache of the package manager is used for a release, as the documentation of npm advises.
+      # No cache of the package manager is used for a release, as the documentation of npm advises.
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
       - name: What is to do for this version?
+        id: what
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -54,53 +60,102 @@ jobs:
           fi
           version=$(node -p "require('./package.json').version")
           name=$(node -p "require('./package.json').name")
-          echo "version=$version" >> "$GITHUB_ENV"
-          echo "name=$name" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/release"
           # Stops with a message when CHANGELOG.md has no section for the version.
-          node scripts/release-notes.mjs "$version" > "$RUNNER_TEMP/notes.md"
+          node scripts/release-notes.mjs "$version" > "$RUNNER_TEMP/release/notes.md"
           tag=no; if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then tag=yes; fi
           npm=no; if [ "$(npm view "$name@$version" version 2>/dev/null)" = "$version" ]; then npm=yes; fi
           release=no; if gh release view "v$version" >/dev/null 2>&1; then release=yes; fi
           echo "Tag v$version: $tag. $name $version on npm: $npm. Release on GitHub: $release."
           if [ "$tag" = no ] && [ "$npm" = no ]; then
-            echo "publish=yes" >> "$GITHUB_ENV"
-            echo "release=yes" >> "$GITHUB_ENV"
+            echo "publish=yes" >> "$GITHUB_OUTPUT"
+            echo "release=yes" >> "$GITHUB_OUTPUT"
           elif [ "$tag" = no ]; then
             echo "::error::npm has $name $version, and the tag v$version does not exist. Push the tag on the commit that was published, then run this workflow again."
             exit 1
           elif [ "$release" = no ]; then
             echo "::notice::The tag v$version exists, and the release on GitHub does not. Only the release is made."
-            echo "release=yes" >> "$GITHUB_ENV"
+            echo "release=yes" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::The tag v$version and its release on GitHub exist. Nothing is done."
           fi
-      - name: npm is new enough for trusted publishing
-        if: env.publish == 'yes'
-        run: |
-          node -e "const [a, b, c] = process.argv[1].split('.').map(Number); if (a < 11 || (a === 11 && (b < 5 || (b === 5 && c < 1)))) { console.error('::error::npm ' + process.argv[1] + ' is older than 11.5.1, which trusted publishing needs.'); process.exit(1); }" "$(npm --version)"
-      - if: env.publish == 'yes'
+      - if: steps.what.outputs.publish == 'yes'
         run: pnpm install --frozen-lockfile
       # Prettier of website/, which `pnpm test` imports (test/unit/comment-reflow.test.ts), as ci.yml installs it (#1494).
-      - if: env.publish == 'yes'
+      - if: steps.what.outputs.publish == 'yes'
         run: pnpm --dir website install --frozen-lockfile
-      - if: env.publish == 'yes'
+      - if: steps.what.outputs.publish == 'yes'
         run: pnpm build
-      - if: env.publish == 'yes'
+      - if: steps.what.outputs.publish == 'yes'
         run: pnpm test
       # The tarball as npm publishes it: publint, arethetypeswrong, the source maps, and an application that installs it.
-      - if: env.publish == 'yes'
+      - if: steps.what.outputs.publish == 'yes'
         run: pnpm test:package
-      - name: Publish
-        if: env.publish == 'yes'
-        run: npm publish --provenance --access public
-      # A tag pushed with the token of the workflow starts no other workflow.
-      - name: Tag the commit
-        if: env.publish == 'yes'
+      # The tarball that the job "publish" publishes, packed by npm from this tested build.
+      - name: Pack the tarball
+        if: steps.what.outputs.publish == 'yes'
         run: |
-          git tag "v$version" "$GITHUB_SHA"
-          git push origin "v$version"
+          npm pack --pack-destination "$RUNNER_TEMP/release"
+          ls "$RUNNER_TEMP"/release/*.tgz
+      - uses: actions/upload-artifact@v7
+        if: steps.what.outputs.release == 'yes'
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: needs.build.outputs.publish == 'yes'
+    # (Trusted publishing needs a runner that GitHub hosts.)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # The job asks GitHub for the identity token that npm checks.
+      id-token: write
+    steps:
+      # Trusted publishing needs Node.js 22.14.0 or later and npm 11.5.1 or later. Node.js 24 has such an npm.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - name: npm is new enough for trusted publishing
+        run: |
+          node -e "const [a, b, c] = process.argv[1].split('.').map(Number); if (a < 11 || (a === 11 && (b < 5 || (b === 5 && c < 1)))) { console.error('::error::npm ' + process.argv[1] + ' is older than 11.5.1, which trusted publishing needs.'); process.exit(1); }" "$(npm --version)"
+      # The tarball of the job "build"; npm runs no script of the package for a tarball.
+      - name: Publish
+        run: |
+          set -- release/*.tgz
+          if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then echo "::error::the artifact release has no single tarball"; exit 1; fi
+          npm publish "$1" --provenance --access public --ignore-scripts
+
+  release:
+    needs: [build, publish]
+    # After a publish, or without one when only the release on GitHub is missing.
+    if: ${{ always() && needs.build.result == 'success' && needs.build.outputs.release == 'yes' && (needs.publish.result == 'success' || needs.publish.result == 'skipped' && needs.build.outputs.publish != 'yes') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # The job makes the tag and the release on GitHub.
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.build.outputs.version }}
+      PUBLISHED: ${{ needs.build.outputs.publish }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      # A tag made with the token of the workflow starts no other workflow. (A lightweight tag, as `git tag` made before.)
+      - name: Tag the commit
+        if: env.PUBLISHED == 'yes'
+        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$GITHUB_SHA" > /dev/null
       - name: Make the release on GitHub
-        if: env.release == 'yes'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "v$version" --verify-tag --title "v$version" --notes-file "$RUNNER_TEMP/notes.md"
+        run: gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --title "v$VERSION" --notes-file release/notes.md
