@@ -85,6 +85,12 @@ export interface MapOptions extends CameraOptions, LoadOptions {
     /** Multisample antialiasing for the whole canvas. Smoother polygon edges, at a real cost in fill rate. */
     antialias?: boolean;
     /**
+     * Only in this library: a faint grid where the map has no tile to draw yet, so that a movement
+     * shows before the tiles arrive. `true` takes the color from the background of the style, and a CSS color sets it.
+     * The default is `false`; the main API turns it on (`loadingGrid` of the description).
+     */
+    loadingGrid?: boolean | string;
+    /**
      * The nonce of a Content Security Policy with `style-src 'nonce-…'`. The map sets it on the `<style>` element of
      * its style sheet, which it uses where the browser cannot adopt a constructed style sheet.
      */
@@ -517,7 +523,7 @@ export class Map {
         const engineOptions = {
             style: {...this.resolved, ...this.fades(), flat: flatSpec(this.resolved.projection?.type)}, width: tr.width, height: tr.height, dpr: this.dpr, fontFamily: o.fontFamily ?? DEFAULT_FONT, fonts: fontFaces(o.fonts, document.baseURI),
             center: [tr.lng, tr.lat] as [number, number], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll,
-            minZoom: tr.minZoom, maxZoom: tr.maxZoom, maxPitch: tr.maxPitch, worldCopies: tr.worldCopies, antialias: o.antialias,
+            minZoom: tr.minZoom, maxZoom: tr.maxZoom, maxPitch: tr.maxPitch, worldCopies: tr.worldCopies, antialias: o.antialias, grid: o.loadingGrid,
             // (A new engine, after a fall back or a restart too, gets the rules with the style: otherwise its first tiles
             // would be fetched before `resend` sends them, without `transformRequest`; #355.)
             requests: this.rulesSent ? this.requestRules() : undefined, early, noExpiry: this.noExpiry(), bySource: this.bySource, noSkirt: this.noSkirt,
@@ -1447,6 +1453,15 @@ export class Map {
     }
     /** Returns whether copies of the world are drawn beside it. */
     getRenderWorldCopies() { return this.tr.worldCopies; }
+    /**
+     * Only in this library: sets the faint grid where the map has no tile to draw yet (the
+     * option `loadingGrid`). `true` takes the color from the background of the style, a CSS color sets it, and `false` turns it off.
+     */
+    setLoadingGrid(grid: boolean | string) {
+        this.options = {...this.options, loadingGrid: grid};
+        this.post({type: 'grid', grid});
+        return this;
+    }
     /**
      * Sets the smallest zoom level that the user can reach.
      * @param z The zoom level. `undefined` or `null` restores the default, -2.

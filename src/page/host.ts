@@ -361,6 +361,14 @@ export interface MapDescription extends MapSetup {
      * @default true
      */
     renderWorldCopies?: boolean | null;
+    /**
+     * Whether the map draws a faint grid where it has no tile to draw yet, nor a tile of another
+     * zoom level that stands in, so that a movement shows while the tiles load. `true` takes the color of the lines from the
+     * background of the style (darker on a light background, lighter on a dark one), a CSS color sets it, and `false`
+     * turns the grid off. The grid follows the pitch, the globe and 3D terrain, and a style without a source of tiles has none.
+     * @default true
+     */
+    loadingGrid?: boolean | string | null;
     /** A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. Without this field, the view has no limit. */
     maxBounds?: Bounds | null;
     /**
@@ -930,7 +938,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         container, style: spec.style, center: first.center, zoom: first.zoom, bearing: first.bearing, pitch: first.pitch, roll: first.roll,
         // (A `view` from the state has `bounds` too: it is a view, and only `initialView` gives a box to fit.)
         startPadding: spec.padding as PaddingInput | undefined, bounds: spec.view ? undefined : bounds as LngLatBoundsInput, fitBoundsOptions: {padding: fitPadding, maxZoom: fitMaxZoom}, renderer: spec.renderer, fontFamily: spec.fontFamily, interactive: spec.interactive !== false, ...gestureFlags(spec.interactive), antialias: spec.antialias, hash: spec.hash, nonce: spec.nonce, css: GLASS_CSS + LAST_CSS,
-        attributionControl: spec.attribution, minZoom: spec.minZoom, maxZoom: spec.maxZoom, maxPitch: spec.maxPitch, renderWorldCopies: spec.renderWorldCopies,
+        attributionControl: spec.attribution, minZoom: spec.minZoom, maxZoom: spec.maxZoom, maxPitch: spec.maxPitch, renderWorldCopies: spec.renderWorldCopies, loadingGrid: spec.loadingGrid ?? true,
     };
     for (const k in options) if ((options as any)[k] === undefined) delete (options as any)[k];
     // (The style is given after the map is made, with a function that adds the `sources`, `layers` and `terrain` of the description when it has loaded.)
@@ -1328,6 +1336,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             // (A view that the map reported is not applied. A view of the latest movement can be a late echo of a slow application, so only a view of an earlier movement is a stored view: #1190.)
             else if (__DEV__ && !state.get().moving && !same(next.view, state.get().view) && !(run && reported.slice(-run).some(v => same(next.view, v)))) check(1190);
         }
+        if ((next.loadingGrid ?? true) !== (before?.loadingGrid ?? true) && before) map.setLoadingGrid(next.loadingGrid ?? true);
         if (next.minZoom !== before?.minZoom && before) map.setMinZoom(next.minZoom);
         if (next.maxZoom !== before?.maxZoom && before) map.setMaxZoom(next.maxZoom);
         if (next.maxPitch !== before?.maxPitch && before) map.setMaxPitch(next.maxPitch);
