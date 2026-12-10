@@ -36,3 +36,10 @@ test('a label along a line keeps its shape in a frame with the same view, and is
     frame(tr2);
     assert.equal(d.curve[0], first, 'a frame without a view (a map with terrain) lays it out each time');
 });
+
+test('a change that invalidates the labels (a style or paint change) gives the next frame a new view', async () => {
+    const {Engine} = await import('../../src/engine/engine.ts');
+    const e: any = Object.assign(Object.create(Engine.prototype), {viewId: 0, placeDirty: false, repaint() {}});
+    e.invalidate();
+    assert.equal(e.viewId, 1, 'the labels along a line are laid out again, as `text-translate` can have changed with the same camera');
+});

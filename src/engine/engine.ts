@@ -567,7 +567,7 @@ export class Engine {
     private styleVersion = 0;
     /** The parameters of `setSourceTileLodParams` by source. */
     private lod: Record<string, number[]> = Object.create(null);
-    private invalidate() { this.placeDirty = true; this.repaint(); }
+    private invalidate() { this.placeDirty = true; this.viewId++; this.repaint(); }
 
     /**
      * Places the labels of `job` again, to the end, from an empty glyph atlas, after the atlas was emptied part-way
@@ -2467,11 +2467,11 @@ export class Engine {
             if (!m) { const L = this.layers.find(l => l.id === id), z = tr.zoom; moves.set(id, m = L?.type === 'symbol' ? [[L.p.translate.eval(z), L.p.translateAnchor.eval(z)], [L.p.iconTranslate.eval(z), L.p.iconTranslateAnchor.eval(z)]] : []); }
             return m;
         };
-        // (A label along a line is laid out again only in a frame with a new `view`: see `moveLabel`. With terrain the heights
-        // can change without the camera, so each frame is new.)
-        const sig = `${camera},${tr.width},${tr.height},${tr.globeness},${this.placeAngle}`;
+        // (A label along a line is laid out again only in a frame with a new `view`: see `moveLabel`. A change of the style bumps it. With terrain the heights
+        // can change without the camera, and a transition of a paint property does too, so each such frame is new.)
+        const sig = `${camera},${tr.width},${tr.height},${tr.globeness},${this.placeAngle},${this.styleVersion}`;
         if (sig !== this.viewSig || this.viewLayers !== this.layers) { this.viewSig = sig; this.viewLayers = this.layers; this.viewId++; }
-        const viewNo = tr.heightAt ? undefined : this.viewId;
+        const viewNo = tr.heightAt || this.transitionEnd ? undefined : this.viewId;
         for (const [key, st] of this.labels) {
             if (st.opacity !== st.target) {
                 st.opacity = fadeStep(st.opacity, st.target, dt, this.fade, !this.wentIdle);
