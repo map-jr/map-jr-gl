@@ -1,0 +1,61 @@
+// Text along a line that `text-offset` moves across the line is spaced along the moved line, as MapLibre GL JS does
+// (`placeGlyphAlongLine`, `findOffsetIntersectionPoint`): inside a bend the moved line is shorter, and outside it longer.
+// Before, the glyphs were spaced along the line itself and then moved across it, so that they crowded inside a bend and
+// spread outside it, and their collision circles stayed on the line (#3961).
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {Transform} from '../../src/geo/geo.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {CollisionGrid, placeLabels, renderItems} from '../../src/labels/placement.ts';
+import {BASELINE, EM, EstimateShaper} from '../../src/labels/text.ts';
+
+const z = 14, tx = 8000, ty = 5000, n = 2 ** z;
+const lngOf = (x: number) => x / n * 360 - 180, latOf = (y: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI;
+const id = {z, x: tx, y: ty, w: 0, key: `${z}/${tx}/${ty}`};
+// An arc of a circle in the tile, from the left to the right through its lowest point (the middle of the tile), with
+// a point every 3 degrees. A tile is 512 pixels at the zoom of the tile, so the radius is 153.6 pixels.
+const R = 0.3, cu = 0.5, cv = 0.5 - R, px = 512 * R;
+const arc = Array.from({length: 41}, (_, i) => (150 - i * 3) * Math.PI / 180).map(t => [lngOf(tx + cu + R * Math.cos(t)), latOf(ty + cv + R * Math.sin(t))]);
+
+function place(offset: number) {
+    const layer = compileLayer({id: 'r', type: 'symbol', source: 'g', layout: {'symbol-placement': 'line-center', 'text-field': 'Main Street', 'text-size': 16, 'text-offset': [0, offset]}})!;
+    const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: arc}} as any), z, tx, ty);
+    const labels = buildTile(data, z, [layer], false).labels;
+    const tr = new Transform();
+    tr.width = 800; tr.height = 600;
+    tr.set([lngOf(tx + 0.5), latOf(ty + 0.5)], z, 0, 0);
+    const placed = (placeLabels as any)(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), new CollisionGrid());
+    assert.equal(placed.length, 1, `text-offset [0, ${offset}]: the text is placed once`);
+    return placed[0];
+}
+
+for (const offset of [-2, 0, 2]) test(`text along a bent line with text-offset [0, ${offset}] is spaced along the moved line, as in MapLibre GL JS (#3961)`, () => {
+    const p = place(offset);
+    assert.ok(p.curve && !p.ground, 'the text follows the line on the screen');
+    // The center of the arc on the screen: the anchor is the lowest point of the arc, in the middle of the view.
+    assert.ok(Math.abs(p.ax - 400) < 1 && Math.abs(p.ay - 300) < 1, `the anchor is at ${p.ax}, ${p.ay}`);
+    const ox = p.ax, oy = p.ay - px, s = p.size / EM, drop = BASELINE * p.size, adv: number[] = p.shaped.lines[0].advances;
+    // The center of each glyph on the screen (see `followLine`: a glyph starts half its advance before its center, and
+    // its baseline is `drop` below it).
+    const c: number[][] = [];
+    for (let i = 0; i < adv.length; i++) {
+        const a = p.curve[i * 3 + 2], half = adv[i] * s / 2;
+        c.push([p.ax + p.curve[i * 3] + Math.cos(a) * half + Math.sin(a) * drop, p.ay + p.curve[i * 3 + 1] + Math.sin(a) * half - Math.cos(a) * drop]);
+    }
+    // Each center is on the moved line: positive `text-offset` moves the text down, away from the center of the arc.
+    const radius = px + offset * 16;
+    for (const [x, y] of c) assert.ok(Math.abs(Math.hypot(x - ox, y - oy) - radius) < 0.5, `a glyph is ${Math.hypot(x - ox, y - oy).toFixed(2)} px from the center of the arc, not ${radius}`);
+    // Two neighboring centers are half of each advance apart on the moved line.
+    for (let i = 1; i < adv.length; i++) {
+        const d = Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]), want = (adv[i - 1] + adv[i]) / 2 * s;
+        assert.ok(Math.abs(d - want) < want * 0.01 + 0.05, `glyphs ${i - 1} and ${i} are ${d.toFixed(2)} px apart, not ${want.toFixed(2)}`);
+    }
+    // The collision circles are at the text, on the moved line, as in MapLibre GL JS.
+    assert.ok(p.boxes.length > 1, `${p.boxes.length} circles`);
+    for (const b of p.boxes) {
+        const d = Math.hypot((b[0] + b[2]) / 2 - ox, (b[1] + b[3]) / 2 - oy);
+        assert.ok(Math.abs(d - radius) < 0.5, `a circle is ${d.toFixed(2)} px from the center of the arc, not ${radius}`);
+    }
+});
