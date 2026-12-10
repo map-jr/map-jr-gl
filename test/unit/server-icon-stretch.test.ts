@@ -23,8 +23,10 @@ test('a stretched sprite icon is nine parts whose corners keep their size, and w
     const parts = [...svg.matchAll(/<svg x="([\d.-]+)" y="([\d.-]+)" width="([\d.]+)" height="([\d.]+)" viewBox="([\d. ]+)" preserveAspectRatio="none"><use href="#sprite"\/><\/svg>/g)]
         .map(m => ({x: +m[1], y: +m[2], w: +m[3], h: +m[4], viewBox: m[5]}));
     assert.equal(parts.length, 9);
-    // (The parts are cut at whole pixels, and their views of the image move with the cut by less than a pixel, #3757.)
-    const near = (viewBox: string, want: string) => viewBox.split(' ').every((v, i) => Math.abs(+v - +want.split(' ')[i]) < 0.5);
+    // (The parts are cut at whole pixels, and their views of the image move with the cut, #3757. A fitted icon is not snapped,
+    // so each end of a view moves by up to half a device pixel, which is less than one pixel of the image in a part that is
+    // drawn larger, #3958.)
+    const near = (viewBox: string, want: string) => viewBox.split(' ').every((v, i) => Math.abs(+v - +want.split(' ')[i]) < 1);
     // The four corners are 4 by 4 pixels of the image, drawn 4 by 4 pixels.
     for (const viewBox of ['8 4 4 4', '20 4 4 4', '8 16 4 4', '20 16 4 4']) {
         const p = parts.find(q => near(q.viewBox, viewBox));

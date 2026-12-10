@@ -45,7 +45,9 @@ export default async function drawing({page, mode}) {
     // #3945: the compat entry draws no grid on the tiles that have not arrived (the tiles of `v` never answer), unless
     // `setLoadingGrid(true)` or the option `loadingGrid` turns it on. The map is never idle, so `toBlob` would wait: the map
     // is read from screenshots of the page, once its corner has the color of the background (#f0e8d8).
-    await page.route(/\/t3945c\//, () => {});
+    // The held requests are answered (an empty tile) before the route goes, so that none reaches the server: it would answer 404.
+    const held = [];
+    await page.route(/\/t3945c\//, route => { held.push(route); });
     const grid = {};
     try {
         const make = loadingGrid => page.evaluate(async ([renderer, loadingGrid]) => {
@@ -73,6 +75,7 @@ export default async function drawing({page, mode}) {
         grid.option = await until(n => n > 100) > 100;
     } catch (e) { grid.error = String(e); }
     await page.evaluate(() => { window.grid3945?.remove(); window.grid3945El?.remove(); window.grid3945 = window.grid3945El = undefined; });
+    await Promise.all(held.map(route => route.fulfill({status: 200, body: ''}).catch(() => {})));
     await page.unroute(/\/t3945c\//);
     check(`[${mode}] the compat entry draws no grid where tiles have not arrived, unless setLoadingGrid(true) or the option loadingGrid turns it on (#3945)`,
         JSON.stringify(grid) === JSON.stringify({default: 0, set: true, option: true}), JSON.stringify(grid));
@@ -342,6 +345,35 @@ export default async function drawing({page, mode}) {
     }, mode).catch(e => ({error: String(e)}));
     check(`[${mode}] text along a line on the ground at pitch 85 has the soft glyph edges of MapLibre GL JS (#2668)`,
         groundEdge[0]?.ink > 300 && groundEdge[85]?.ink > 100 && groundEdge[85].ratio > 2 && groundEdge[0].ratio < 1.7, JSON.stringify(groundEdge));
+    // The halo of a section of `format` with a font-scale is wider by that scale, as in MapLibre GL JS, whose `halo_edge`
+    // comes from the size of the label and not from the font-scale of the section (#4028). The halo left of each green
+    // "I" is counted on the row through its middle: 3 and 6 pixels measured. Before, the "I" at scale 2 had 2 pixels.
+    const sectionHalo = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json();
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+        const font = style.layers.find(l => l.layout?.['text-font'])?.layout['text-font'];
+        const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, canvasContextAttributes: {preserveDrawingBuffer: true}, style: {version: 8, glyphs: style.glyphs,
+            sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}},
+                {id: 't', type: 'symbol', source: 'p', layout: {'text-field': ['format', 'I    ', {}, 'I', {'font-scale': 2}], 'text-font': font, 'text-size': 24, 'text-allow-overlap': true},
+                    paint: {'text-color': '#0f0', 'text-halo-color': '#f00', 'text-halo-width': 4}}]}});
+        await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+        await new Promise(r => setTimeout(r, 300));
+        const c = m.getCanvas(), w = c.width, h = c.height, cv = Object.assign(document.createElement('canvas'), {width: w, height: h}).getContext('2d');
+        cv.drawImage(c, 0, 0);
+        const d = cv.getImageData(0, 0, w, h).data, at = (x, y, k) => d[(y * w + x) * 4 + k], cl = [];
+        for (let x = 0; x < w; x++) {
+            let n = 0, ys = 0;
+            for (let y = 0; y < h; y++) if (at(x, y, 1) > 128) { n++; ys += y; }
+            if (!n) continue;
+            const last = cl.at(-1);
+            if (last && x - last.x1 <= 2) { last.x1 = x; last.y.push(ys / n); } else cl.push({x0: x, x1: x, y: [ys / n]});
+        }
+        m.remove(); el.remove();
+        return cl.map(({x0, y}) => { const row = Math.round(y.reduce((a, b) => a + b) / y.length); let n = 0; for (let x = x0 - 1; x >= 0 && at(x, row, 0) > 40; x--) n++; return n; });
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] the halo of a format section with font-scale 2 is twice as wide as at scale 1, as in MapLibre GL JS (#4028)`,
+        sectionHalo.length === 2 && sectionHalo[0] > 0 && sectionHalo[1] >= sectionHalo[0] * 1.6, JSON.stringify(sectionHalo));
     // Text along a line on a pitched map that rotates stays along its line in each frame, as in MapLibre GL JS, which lays
     // it along the line in each frame (#3981). The bearing goes up by 3 degrees 20 times, and each picture is read two
     // frames later. The angle of the text (the main axis of its dark pixels) is that of the line on the screen within

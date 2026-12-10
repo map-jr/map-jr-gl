@@ -43,6 +43,21 @@ test('glyphs drawn with the canvas wait for the renderer, which takes them when 
     assert.deepEqual(atlas.dirty, [], 'no glyph of a file');
 });
 
+// Without glyphs in the style, MapLibre GL JS draws every glyph from a local font, 0.88 units lower than a glyph of a
+// glyph file with the same ascent (#3960). With glyphs, a glyph from a local font stands in for one of the file and stays.
+test('a glyph from a local font sits as low as MapLibre GL JS draws it when the style has no glyphs', () => {
+    const fake = () => ({canvas: {width: 2048, height: 128}, font: '', textBaseline: '', fillStyle: '', clearRect() {}, fillText() {},
+        measureText: () => ({width: 20, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 20, actualBoundingBoxAscent: 17.2, actualBoundingBoxDescent: 4})});
+    const local = new GlyphAtlas('sans-serif') as any, standIn = new GlyphAtlas('sans-serif') as any;
+    for (const atlas of [local, standIn]) { atlas.ctx = fake(); atlas.newContext = fake; atlas.flush = () => atlas.drawnSent(); }
+    standIn.glyphsURL = 'https://example.com/{fontstack}/{range}.pbf';
+    const a = local.glyph('a', '400|x'), b = standIn.glyph('a', '400|x');
+    assert.equal(b.top, 18, 'the ascent, rounded up');
+    assert.ok(Math.abs(a.top - (18 - 0.88)) < 1e-9, `top ${a.top}`);
+    assert.equal(a.local, true);
+    assert.equal(b.local, undefined);
+});
+
 // When the atlas is full, it is emptied, and the canvas with it: the glyph that fills it is drawn after that, at its
 // own place on the emptied canvas, and no other glyph is drawn over it.
 test('a glyph that empties the full atlas is drawn on the emptied canvas, at a place of its own', () => {

@@ -637,6 +637,9 @@ export class Map extends CoreMap {
         // (A transformConstrain function runs in the engine, so without a renderer the map draws on the main thread.)
         super({...options, ...context?.antialias !== undefined && {antialias: context.antialias}, ...o.transformConstrain && !o.renderer && {renderer: 'main'}});
         this.strict = !!o.strict;
+        // (#3991: `globalState` sets the values of `global-state` expressions, and `setStyle` sets them again, as in MapLibre GL JS.)
+        this.initialState = o.globalState;
+        this.applyState(o.globalState);
         this.mainThread = (o.transformConstrain && !o.renderer ? 'main' : o.renderer ?? loadDefaults.renderer) === 'main';
         // (The core constrained the camera of the options already: it is set again with the function.)
         if (o.transformConstrain) { this.setTransformConstrain(o.transformConstrain); this.jumpTo({center: o.center, zoom: o.zoom}); }
@@ -901,6 +904,7 @@ export class Map extends CoreMap {
      * With `diff`, a style equal to this one (apart from the camera) fires no event, as in MapLibre GL JS 6.17.
      */
     setStyle(style: unknown, options: StyleSwapOptions = {}) {
+        this.applyState(options.globalState ?? this.initialState);
         this.styleUrl = typeof style === 'string' ? style : null;
         // (Development build) As in MapLibre GL JS, `validate` of this call wins over the option `validateStyle` of `new Map()` (#1748).
         if (__DEV__) this.noValidate = options.validate === undefined ? this.noValidateMap : !options.validate;
@@ -921,6 +925,8 @@ export class Map extends CoreMap {
             return {...next, layers};
         }});
     }
+    private initialState?: Record<string, unknown>;
+    private applyState(state?: Record<string, unknown>) { for (const name in state) this.setGlobalStateProperty(name, state[name]); }
     /** Adds a source to the style, as in MapLibre GL JS. */
     addSource(id: string, source: object) {
         return this.rawStyle?.sources[id] ? this.refused(`E20070 addSource: the style has a source with the id "${id}" already. Remove that source first, or use another id.`) : super.addSource(id, source);

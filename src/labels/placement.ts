@@ -1,7 +1,7 @@
 import {type Mat, type Transform, type TileID, EXTENT, tileOrder} from '../geo/geo.ts';
 import {mapTranslate, type CompiledLayer, type SpriteIcon} from '../style/style.ts';
 import {anchors as lineAnchors, justification, withRings, type LabelSrc} from '../tiles/tile.ts';
-import {BASELINE, EM, type Shaped, type Shaper} from './text.ts';
+import {BASELINE, EM, UPRIGHT, type Shaped, type ShapedLine, type Shaper} from './text.ts';
 import {CollisionGrid} from './collision.ts';
 import {labelShape} from './label-shape.ts';
 import {geo, sizeT, type Feature} from '../style/expr.ts';
@@ -493,7 +493,8 @@ function squaresInView(tr: Transform, id: TileID, k: number, cover: Map<number, 
         const d = z - t.z, m = 2 ** Math.max(0, d), x = d >= 0 ? t.x * m - id.x * k : Math.floor(t.x / 2 ** -d) - id.x * k, y = d >= 0 ? t.y * m - id.y * k : Math.floor(t.y / 2 ** -d) - id.y * k;
         for (let i = Math.max(0, x); i < Math.min(k, x + m); i++) for (let j = Math.max(0, y); j < Math.min(k, y + m); j++) out.add(i * k + j);
     }
-    return [...out];
+    // (In the order in which MapLibre GL JS places the tiles: x, then y (#1738).)
+    return [...out].sort((a, b) => a - b);
 }
 
 /**
@@ -1014,7 +1015,8 @@ export function* placing(
                 const lift = liftOf(tr, it.id, l), pa = tr.projectTile(it.id, l.x, l.y, lift, pt), ax = pa[0], ay = pa[1], depth = pa[2];
                 // (`ox` and `oy`: how far the anchor is outside the grown view.)
                 const ox = Math.max(-margin - ax, ax - tr.width - margin), oy = Math.max(-margin - ay, ay - tr.height - margin), outside = ox > 0 || oy > 0;
-                if (outside && (l.angle !== null || ox > band || oy > band)) continue;
+                // (An icon along a line without text is tried as at a point: MapLibre GL JS places it when its box reaches into the view (#1738).)
+                if (outside && (l.angle !== null && l.text || ox > band || oy > band)) continue;
                 // On the globe, a label behind the horizon is not placed, also when it may overlap (as in MapLibre GL JS).
                 // Text without an icon that follows its line on the ground has no test of its anchor, as in MapLibre GL JS
                 // (`placeCollisionCircles`): `followLine` keeps the longest run of its glyphs in front of the horizon (#2686).
@@ -1075,7 +1077,7 @@ export function* placing(
                 let bent: Placed | undefined, bentBoxes: readonly Circle[] = NO_CIRCLES;
                 let anchors = NO_ANCHORS;
                 if (hasText) {
-                    if (line && !l.upright && l.path && shaped!.lines.length === 1 && shaped!.lines[0].chars.length > 1) {
+                    if (line && !l.upright && l.path && shaped!.lines.length === 1 && shaped!.lines[0].chars.length) {
                         // Follow the line: each glyph sits on the path at its own distance from the anchor, turned to the path's direction.
                         // (On a tilted map the text lies on the ground, and the ground gives it the whole perspective. As in MapLibre,
                         // the spacing of its glyphs on the ground takes half of that away again.)
@@ -1345,6 +1347,8 @@ export class LineLists {
     /** The points of the line on the screen moved across it by `text-offset` (see `followLine`). */
     ox: number[] = []; oy: number[] = [];
     curve: number[] = []; ground: number[] = []; mids: number[] = []; at: number[] = []; turns: number[] = []; path: number[] = []; along: number[] = [];
+    /** Text in a column (see `columnSteps`): the step of each glyph down the column, and 1 for a glyph that stands upright. */
+    va: number[] = []; vu: number[] = [];
     pt: [number, number, number] = [0, 0, 0];
     /** The tile of `moveLabel`, written for each label. */
     it = {id: undefined as unknown as TileID, scale: 1};
@@ -1361,7 +1365,33 @@ function onGround(tr: Transform, it: RenderItem<unknown>, sm: number[] | undefin
     const d = Math.hypot(du, dv), g = sm && d ? groundSteps(stretchIn(tr, it, u + du / 2, v + dv / 2), du / d, dv / d) : undefined;
     return d / (g ? Math.hypot(g[0], g[1]) : 1);
 }
-/** The x on the screen of the point at the distance `d` along the first `n` points of the line (`xs`, with the distances `cum`). */
+/**
+ * Text along a line in a column (#3967), as the vertical shaping of a line label of MapLibre GL JS (`determineLineVerticals`):
+ * writes into `vu` 1 for each glyph of `line` that stands upright, and into `va` the step of each glyph down the column.
+ * An ideograph, kana or Hangul stands upright, and so do the digits and the capitals of a run of other characters between
+ * them that is a number ("21", "1-2") or a code of up to three capitals and digits ("JR", "A1"). An upright glyph takes one em
+ * (times its "font-scale"), and a glyph on its side its advance. Returns false when no glyph stands upright.
+ */
+function columnSteps(line: ShapedLine, va: number[], vu: number[]): boolean {
+    const cs = line.chars, n = cs.length;
+    let any = false;
+    for (let i = 0; i < n; i++) { vu[i] = UPRIGHT.test(cs[i]) ? 1 : 0; if (vu[i]) any = true; }
+    if (!any) return false;
+    // (A run ends at an upright character, at whitespace and at an image of the text, which is a private-use character.)
+    for (let i = 0, j = 0; i < n; i = Math.max(j, i + 1)) {
+        for (j = i; j < n && !vu[j] && !/[\s\uE000-\uF8FF]/.test(cs[j]); j++);
+        let digit = false, number = true, code = j - i <= 3;
+        for (let k = i; k < j; k++) {
+            const d = /\p{Nd}/u.test(cs[k]);
+            digit ||= d; number &&= d || /[\p{P}\p{S}]/u.test(cs[k]); code &&= d || /\p{Lu}/u.test(cs[k]);
+        }
+        if ((digit && number) || code) for (let k = i; k < j; k++) if (/[\p{Nd}\p{Lu}]/u.test(cs[k])) vu[k] = 1;
+    }
+    va.length = vu.length = n;
+    for (let i = 0; i < n; i++) va[i] = vu[i] ? EM * (line.glyphs?.[i]?.scale ?? 1) : line.advances[i];
+    return true;
+}
+/** The x on the screen of the point at the distance `d` along the first `n` points of the line (`xs`, with the distances `cum`; also the y with `ys`). */
 function xAt(xs: readonly number[], cum: readonly number[], n: number, d: number) {
     let i = 1;
     while (i < n - 1 && cum[i] < d) i++;
@@ -1381,7 +1411,7 @@ const hiddenAt = (tr: Transform, id: TileID, u: number, v: number) => {
  * writes into (see `LineLists`). Without `circles` the result has no circles (a frame between placements, see `moveLabel`).
  */
 function followLine(
-    tr: Transform, it: RenderItem<unknown>, l: LabelSrc, line: {advances: number[]}, s: number, ax: number, ay: number, w: number, h: number, flat = 0, fit = 1, up = false,
+    tr: Transform, it: RenderItem<unknown>, l: LabelSrc, line: ShapedLine, s: number, ax: number, ay: number, w: number, h: number, flat = 0, fit = 1, up = false,
     F = new LineLists(), circles = true,
 ): {curve: number[]; ground?: number[]; boxes: Circle[]; nc?: number; ng?: number} | null {
     const path = l.path!, n = path.length / 2;
@@ -1402,10 +1432,11 @@ function followLine(
     // their outer edges (#2662).
     let before = 0, total = 0;
     for (let i = 1; i < n; i++) { const d = Math.hypot(path[i * 2] - path[i * 2 - 2], path[i * 2 + 1] - path[i * 2 - 1]); total += d; if (i <= l.pathIndex!) before += d; }
-    const ad = line.advances, edge = Math.min(ad[0], ad[ad.length - 1]) * s;
+    let ad = line.advances;
+    const edge = Math.min(ad[0], ad[ad.length - 1]) * s;
     // (Text that `text-offset` moves across the line on the screen follows the moved line, which is longer than the line
     // outside a bend: the exact test below decides it.)
-    if ((flat || !l.offset[1]) && Math.min(before, total - before) * it.scale * g * reach < (w - edge) * (flat || s) / s / 2 - 1e-3) return null;
+    if ((flat || !l.offset[1]) && !l.offset[0] && Math.min(before, total - before) * it.scale * g * reach < (w - edge) * (flat || s) / s / 2 - 1e-3) return null;
     // The points of the line: on the screen, and in the tile (for lengths on the ground). (The lists of `F` have the first
     // `n` points; they are written by index and never shortened, so that they keep their room from one label to the next.)
     const xs = F.xs, ys = F.ys, us = F.us, vs = F.vs, cum = F.cum;
@@ -1418,15 +1449,32 @@ function followLine(
     for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + (k ? onGround(tr, it, sm, us[i - 1], vs[i - 1], us[i] - us[i - 1], vs[i] - vs[i - 1]) * k : Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]));
     w *= size / s;
     // (`text-anchor` left or right puts the text after or before the anchor on the line, as `shapeText` of MapLibre GL JS does with its horizontal alignment, #2698.)
-    const lead = w * (l.anchor.includes('left') ? 0 : l.anchor.includes('right') ? 1 : .5), spacing = l.spacing * EM * size;
-    let span = (ad[ad.length - 1] - ad[0]) * size / 2;
+    const at0 = l.anchor.includes('left') ? 0 : l.anchor.includes('right') ? 1 : .5, spacing = l.spacing * EM * size;
+    let lead = w * at0, span = (ad[ad.length - 1] - ad[0]) * size / 2;
     for (let i = 0; i < ad.length - 1; i++) span += ad[i] * size + spacing;
     // Text should read left to right (`text-keep-upright`): as in MapLibre GL JS (`requiresOrientationChange`), the path
     // runs the other way when the center of the last glyph is left of that of the first on the screen (#3091).
     // Without it, the text follows the direction of the line.
+    // Text with a character that stands upright in a column goes into a column where the line is steeper than 45 degrees
+    // between those two centers on the screen, as in MapLibre GL JS (#3967; there |dy| > |dx| times the aspect ratio in clip
+    // space, which is the same test in pixels). Its upright glyphs then stand upright on the line, one em apart (see
+    // `columnSteps`), and the column reads down: the path runs the other way when the first glyph is below the last.
+    // A single glyph has one center: as in MapLibre GL JS, its direction is that of the line from the anchor to the next
+    // point of the line (#4005).
+    let col = false, flip = false;
     if (l.keepUpright) {
-        const first = cum[anchorIndex] - lead + ad[0] * size / 2;
-        if (xAt(xs, cum, n, first + span) < xAt(xs, cum, n, first)) {
+        const one = ad.length === 1;
+        let first = cum[anchorIndex] - lead + ad[0] * size / 2, dir = xs, p0 = one ? cum[anchorIndex] : first, p1 = one ? cum[Math.min(anchorIndex + 1, n - 1)] : first + span;
+        const x0 = xAt(xs, cum, n, p0), x1 = xAt(xs, cum, n, p1);
+        if (!up && Math.abs(xAt(ys, cum, n, p1) - xAt(ys, cum, n, p0)) > Math.abs(x1 - x0) && columnSteps(line, F.va, F.vu)) {
+            col = true; ad = F.va; dir = ys;
+            let len = 0;
+            for (let i = 0; i < ad.length; i++) len += ad[i] * size + (i ? spacing : 0);
+            span = len - (ad[0] + ad[ad.length - 1]) * size / 2; lead = len * at0; first = cum[anchorIndex] - lead + ad[0] * size / 2;
+            if (!one) { p0 = first; p1 = first + span; }
+        }
+        if (xAt(dir, cum, n, p1) < xAt(dir, cum, n, p0)) {
+            flip = true;
             reverseFirst(xs, n); reverseFirst(ys, n); reverseFirst(us, n); reverseFirst(vs, n); anchorIndex = n - 1 - anchorIndex;
             const end = cum[n - 1];
             reverseFirst(cum, n);
@@ -1437,7 +1485,9 @@ function followLine(
     // along the moved line (`px`, `py`), which is shorter than the line inside a bend and longer outside it. Each glyph
     // keeps the direction of its piece of the line. (Text on the ground of a tilted map or of the globe is still spaced along
     // the line and moved across it at each glyph.)
-    const shift = l.offset[1] * EM * size, moved = !k && shift !== 0;
+    // (`text-offset` keeps its side of the line and its direction along it when the path runs the other way, as in
+    // MapLibre GL JS, where the offset is that of the line and not of the text (#4005).)
+    const em = (flip ? -EM : EM) * size, shift = l.offset[1] * em, moved = !k && shift !== 0;
     let px = xs, py = ys;
     // (Each piece of the line moves across itself, to the right of its direction for a positive `text-offset`, and at a
     // point of the line two moved pieces meet where they cross. As in MapLibre GL JS (`findOffsetIntersectionPoint`), a
@@ -1458,7 +1508,7 @@ function followLine(
             if (i) cum[i] = cum[i - 1] + Math.hypot(px[i] - px[i - 1], py[i] - py[i - 1]);
         }
     }
-    const start = cum[anchorIndex] - lead, lastStart = start + span - (ad[ad.length - 1] - ad[0]) * size / 2;
+    const start = cum[anchorIndex] - lead + l.offset[0] * em, lastStart = start + span - (ad[ad.length - 1] - ad[0]) * size / 2;
     // (Not enough line for the text at this zoom: the center of the first or of the last glyph is beyond an end of the line.)
     if (start + ad[0] * size / 2 < 0 || lastStart + ad[ad.length - 1] * size / 2 > cum[n - 1]) return null;
     // On the globe, text on the screen with a glyph behind the horizon is hidden, as in MapLibre GL JS (#1996). MapLibre
@@ -1535,8 +1585,17 @@ function followLine(
         // (On the ground its baseline and its half advance are on the axes of `upright`.)
         const gx = upright ? upright[0] : dx, gy = upright ? upright[1] : dy, hx = upright ? upright[2] : bx, hy = upright ? upright[3] : by;
         if (up && !k) { curve[nc++] = cx + bx * across - a / 2 * fit - ax; curve[nc++] = cy + by * across + drop * fit - ay; curve[nc++] = 0; }
-        else { curve[nc++] = cx + bx * across + (hx * drop - gx * a / 2) * fit - ax; curve[nc++] = cy + by * across + (hy * drop - gy * a / 2) * fit - ay; curve[nc++] = upright ? Math.atan2(gy, gx) : angle; }
-        if (k) { ground[ng++] = hidden ? 0 : Math.hypot(gx, gy); ground[ng++] = hx; ground[ng++] = hy; }
+        else if (col && F.vu[i]) {
+            // (A glyph that stands upright in a column is turned a quarter turn back from the line: its baseline runs against
+            // the step across the line, and the step along the line goes down the glyph. The middle of its advance is on the
+            // line, and the middle of its em is 10/24 em down its step of one em, 2/24 em before the middle of the step. That
+            // is where MapLibre GL JS draws it (`getGlyphQuads`), measured in its images of the render tests of #3967: 0.07 em
+            // and 0.12 em gave 35% and 70% more pixels that differ.)
+            const half = line.advances[i] * size / 2, dn = drop - EM / 12 * size;
+            curve[nc++] = cx + bx * across + (gx * dn + hx * half) * fit - ax; curve[nc++] = cy + by * across + (gy * dn + hy * half) * fit - ay; curve[nc++] = Math.atan2(-hy, -hx);
+            if (k) { ground[ng++] = hidden ? 0 : Math.hypot(hx, hy); ground[ng++] = gx; ground[ng++] = gy; }
+        } else { curve[nc++] = cx + bx * across + (hx * drop - gx * a / 2) * fit - ax; curve[nc++] = cy + by * across + (hy * drop - gy * a / 2) * fit - ay; curve[nc++] = upright ? Math.atan2(gy, gx) : angle; }
+        if (k && !(col && F.vu[i])) { ground[ng++] = hidden ? 0 : Math.hypot(gx, gy); ground[ng++] = hx; ground[ng++] = hy; }
         mids[nm++] = cx; mids[nm++] = cy; at[i] = mid;
         pen += a + spacing;
     }

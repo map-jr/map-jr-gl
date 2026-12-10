@@ -53,3 +53,22 @@ test('text kept upright turns over by the places of its first and last glyph, as
     const c = placed[0].curve;
     assert.ok(c[1] < c[c.length - 2], `the first glyph is at y ${c[1].toFixed(1)} and the last at y ${c[c.length - 2].toFixed(1)}`);
 });
+
+test('CJK text kept upright on a line steeper than 45 degrees stands in a column that reads down, as in MapLibre GL JS', () => {
+    // As in MapLibre GL JS (`requiresOrientationChange` with its vertical shaping of line labels, #3967), each ideograph
+    // stands upright one em (16 pixels) below the one before it, whichever way the line runs. Text without an ideograph,
+    // and CJK text on a line less steep than 45 degrees, keep their glyphs along the line.
+    const glyphs = (points: number[][], text: string) => {
+        const placed = place(points, {'text-field': text});
+        assert.equal(placed.length, 1);
+        const c = placed[0].curve;
+        return Array.from({length: c.length / 3}, (_, i) => ({y: c[i * 3 + 1], angle: c[i * 3 + 2]}));
+    };
+    for (const points of [[[0.5, 0.2], [0.52, 0.8]], [[0.52, 0.8], [0.5, 0.2]]]) {
+        const g = glyphs(points, '高速公路');
+        for (const {angle} of g) assert.ok(Math.abs(angle) < 0.1, `a glyph is turned ${(angle * 180 / Math.PI).toFixed(0)} degrees`);
+        for (let i = 1; i < g.length; i++) assert.ok(Math.abs(g[i].y - g[i - 1].y - 16) < 0.5, `glyph ${i} is ${(g[i].y - g[i - 1].y).toFixed(1)} pixels below the one before it`);
+    }
+    for (const {angle} of glyphs([[0.5, 0.2], [0.52, 0.8]], 'Main St')) assert.ok(Math.abs(Math.abs(angle) - Math.PI / 2) < 0.1);
+    for (const {angle} of glyphs([[0.2, 0.3], [0.8, 0.6]], '高速公路')) assert.ok(Math.abs(angle - Math.atan2(0.3, 0.6)) < 0.01);
+});

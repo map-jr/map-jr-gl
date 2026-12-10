@@ -403,11 +403,20 @@ void main() {
     // or 2 or more pixels in, has the value 0 or 255, so the search goes no farther. A pixel that is less than half
     // covered looks for the nearest ink, ring by ring, and stops at a ring that cannot be nearer; the others look for
     // the nearest pixel that is not covered.
+    // The coverage is raised to the power u_cover. For a style without glyphs, MapLibre GL JS draws the glyphs from local
+    // fonts too (TinySDF at 48 px), and puts the edge where the coverage to the power 1 / 2.2 is a half: 0.28 pixels out at
+    // 48 px. At 24 px, the power 0.75 moves the edge by about as much, and the glyphs have the weight of MapLibre's (#3960).
+    // A glyph that stands in for a glyph file keeps the power 1, as the edge of a glyph file is where the coverage is a half.
     glyphSdf: [`uniform vec2 u_size; layout(location=0) in vec4 a_v; layout(location=1) in vec4 a_box; out vec2 v_src; flat out vec4 v_box;
 void main() { v_src = a_v.zw; v_box = a_box; gl_Position = vec4(a_v.xy / u_size * 2.0 - 1.0, 0.0, 1.0); }`, `
-uniform sampler2D u_cov; in vec2 v_src; flat in vec4 v_box; out vec4 o;
+uniform sampler2D u_cov; uniform float u_cover; in vec2 v_src; flat in vec4 v_box; out vec4 o;
 ivec2 lo, hi;
-float cov(ivec2 q) { return any(lessThan(q, lo)) || any(greaterThan(q, hi)) ? -1.0 : texelFetch(u_cov, q, 0).a; }
+// (pow of 0 is not 0 on every GPU, and SwiftShader gives each empty pixel a little ink: an empty pixel stays 0.)
+float cov(ivec2 q) {
+  if (any(lessThan(q, lo)) || any(greaterThan(q, hi))) return -1.0;
+  float a = texelFetch(u_cov, q, 0).a;
+  return a > 0.0 ? pow(a, u_cover) : 0.0;
+}
 void main() {
   ivec2 p = ivec2(floor(v_src));
   lo = ivec2(v_box.xy); hi = ivec2(v_box.zw) - 1;
@@ -2428,6 +2437,7 @@ export class GLRenderer {
             this.current = null;
             gl.uniform2f(u.u.u_size, a.width, a.height);
             gl.uniform1i(u.u.u_cov, 0);
+            gl.uniform1f(u.u.u_cover, a.glyphsURL ? 1 : 0.75);
             gl.bindVertexArray(this.sdfVao!);
             gl.bindBuffer(gl.ARRAY_BUFFER, this.sdfBuf!);
             gl.bufferData(gl.ARRAY_BUFFER, v, gl.DYNAMIC_DRAW);
@@ -2514,9 +2524,11 @@ export class GLRenderer {
                 // MapLibre GL JS draws it where it falls. While the map moves, the icon of a label with text is drawn
                 // where it falls and filtered, so that it moves with its text, which is on fractions of a pixel: else
                 // the number of a road shield moves by up to one device pixel against its shield in a slow pan (#2884).
+                // An axis that `icon-text-fit` stretches is not snapped either: its size is a fraction of a pixel, and moving
+                // its top or left edge would move its bottom or right edge and its stretch cuts by up to one pixel (#3958).
                 const glide = !!s?.moving && !!labels[j].shaped, up = i.angle === 0 && !i.color && !glide;
                 const col = i.color ? P[5] ?? i.color : !glide && nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr ? still2 : i.gx || i.gy || ex ? [sx, sy, sw * 4096 + sh, ex ? -4 : -3] : plain, hw = i.w / 2, hh = i.h / 2;
-                const ox = up ? snap(i.x - hw) - (i.x - hw) : 0, oy = up ? snap(i.y - hh) - (i.y - hh) : 0;
+                const ox = up && !i.gx ? snap(i.x - hw) - (i.x - hw) : 0, oy = up && !i.gy ? snap(i.y - hh) - (i.y - hh) : 0;
                 const x = i.x + ox, y = i.y + oy;
                 // (On the globe a point of the icon is between its corners, which `groundCorners` projected: x, y, w and the side times w.)
                 const at = (px: number, py: number) => {
@@ -2552,18 +2564,20 @@ export class GLRenderer {
                 // moves, the images of a label with an icon move with its text and its icon, as the icon does above. An image
                 // takes `text-opacity`, also a value for each feature (`LabelSrc.op`), as in MapLibre GL JS; #3515.)
                 const glide = !!s?.moving && !!l.icon, fade = Math.min(1, l.opacity) * Math.min(1, (this.paint.get(l.layer) ?? NO_PAINT)[4] ?? (l.alpha ?? 1) * (l.src.op ?? 1)) * 0.999, near = !glide && nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr && !glide;
-                // One image of the text, centered at (cx, cy) from the anchor of the label, w by h pixels.
+                // One image of the text, centered at (cx, cy) from the anchor of the label, w by h pixels. Where MapLibre GL JS
+                // reads single texels of the images in text (`near`), it does so at any pixel ratio of the image and does not
+                // round their place to a pixel, so neither does this (#1738).
                 const quad = (img: NonNullable<ReturnType<typeof lookup>>, cx: number, cy: number, w: number, h: number) => {
-                    const x0 = flat ? snap(l.x + cx - w / 2) - l.x : cx - w / 2, y0 = flat ? snap(l.y + cy - h / 2) - l.y : cy - h / 2;
+                    const x0 = flat && !near ? snap(l.x + cx - w / 2) - l.x : cx - w / 2, y0 = flat && !near ? snap(l.y + cy - h / 2) - l.y : cy - h / 2;
                     room(60);
                     for (const [ux, uy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
                         const dx = x0 + ux * w, dy = y0 + uy * h;
-                        vertex(l.x + dx * cos + dy * nx + second(fr, 0, dx, dy), l.y + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, fade, near && img.pixelRatio === dpr ? still2 : plain);
+                        vertex(l.x + dx * cos + dy * nx + second(fr, 0, dx, dy), l.y + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, fade, near ? still2 : plain);
                     }
                 };
                 if (l.curve) {
                     // Text along a line: an image has its own place and angle on the line, as a glyph has (see `textQuads`),
-                    // and sits where it sits in horizontal text relative to the baseline (one unit after its place, see below), as
+                    // and sits where it sits in horizontal text relative to the baseline (one pixel times its font-scale after its place, see below), as
                     // in MapLibre GL JS (`getGlyphQuads`); #3963.
                     const glyphs = shaped.lines[0].glyphs!, curve = l.curve, up = EM * BASELINE * (shaped.lines[0].scale ?? 1);
                     for (let i = 0; i < glyphs.length; i++) {
@@ -2575,7 +2589,7 @@ export class GLRenderer {
                         const tint = [img.x, img.y, img.width * 4096 + img.height, -3];
                         room(60);
                         for (const [ux, uy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
-                            const dx = (g.scale ?? 1) * k + ux * w, dy = y0 + uy * h;
+                            const dx = (g.scale ?? 1) + ux * w, dy = y0 + uy * h;
                             vertex(ox + dx * gcos + dy * px, oy + dx * gsin + dy * py, img.x + ux * img.width, img.y + uy * img.height, fade, tint);
                         }
                     }
@@ -2596,11 +2610,13 @@ export class GLRenderer {
                     const justify = l.justify ?? l.src.justify;
                     let pen = justify < 0 ? -shaped.width / 2 : justify > 0 ? shaped.width / 2 - line.width : -line.width / 2;
                     const mid = lineMiddle(shaped, row);
-                    // (An image starts one unit of its text after its place, as in MapLibre GL JS, where the metrics of an image
-                    // have "left" 1 (`shapeImageSection`); #3963.)
+                    // (An image starts one pixel times its font-scale after its place and sits 3 such pixels lower, as in MapLibre
+                    // GL JS, where the metrics of an image have "left" 1 and "top" -3 (`shapeImageSection`), which `getGlyphQuads`
+                    // multiplies by a scale that the text size cancels; #3963, #1738. MapLibre GL JS also puts the bottom of an
+                    // image 7 units below the middle of its line (`-17` in `shapeLines`), where the shaping here puts it 12.)
                     for (const g of line.glyphs) {
-                        const img = g.image ? lookup(g.image) : undefined;
-                        if (img && !!img.custom === custom) quad(img, (pen + (g.scale ?? 1) + g.advance / 2) * k, (mid + (g.dy ?? 0)) * k, g.advance * k, g.imageHeight! * k);
+                        const img = g.image ? lookup(g.image) : undefined, fs = g.scale ?? 1;
+                        if (img && !!img.custom === custom) quad(img, (pen + g.advance / 2) * k + fs, (mid + (g.dy ?? 0) - 5) * k + 3 * fs, g.advance * k, g.imageHeight! * k);
                         pen += g.advance + l.src.spacing * EM;
                     }
                 });
@@ -2688,9 +2704,8 @@ export class GLRenderer {
                     if (!g.w) continue;
                     const k = s * (g.scale ?? 1), ga = curve[i * 3 + 2], x0 = (g.left - B) * k, y0 = (-g.top - B) * k + (g.dy ?? 0) * s, along = l.ground?.[i * 3] ?? 1;
                     // Rich text: this glyph has its own color or size. The label's values come back after it.
-                    const keep = [c0, c1, c2, gamma, haloGamma, hedge], gs = g.scale ?? 1;
+                    const keep = [c0, c1, c2, gamma, haloGamma, hedge];
                     if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
-                    if (gs !== 1) { gamma /= gs; haloGamma /= gs; if (hedge < 2) hedge = 0.75 - hw / (s * gs) / SDF_RADIUS; }
                     const gcos = Math.cos(ga) * along, gsin = Math.sin(ga) * along;
                     G[OX] = l.x + curve[i * 3]; G[OY] = l.y + curve[i * 3 + 1]; G[COS] = gcos; G[SIN] = gsin; G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w * k; G[Y1] = y0 + g.h * k;
                     G[PX] = l.ground?.[i * 3 + 1] ?? -gsin; G[PY] = l.ground?.[i * 3 + 2] ?? gcos; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
@@ -2710,10 +2725,9 @@ export class GLRenderer {
                     for (let j = 0; j < glyphs.length; j++) {
                         const g = glyphs[j];
                         if (!g.w) continue;
-                        const k = g.scale ?? 1, t = at[j] - shaped.height / 2, x0 = (up[j] ? -mid - g.advance / 2 + (g.left - B) * k : t + (g.left - B) * k) * s, y0 = ((up[j] ? t + (10 + EM * BASELINE) * k - ((g.file ? 17 + BASELINE * EM : 27.5) - EM) * (k - 1) : mid + EM * BASELINE * k - EM * (k - 1) / 2) - (g.top + B) * k) * s;
+                        const k = g.scale ?? 1, t = at[j] - shaped.height / 2, x0 = (up[j] ? -mid - g.advance / 2 + (g.left - B) * k : t + (g.left - B) * k) * s, y0 = ((up[j] ? t + (10 + EM * BASELINE) * k - ((g.file || g.local ? 17 + BASELINE * EM : 27.5) - EM) * (k - 1) : mid + EM * BASELINE * k - EM * (k - 1) / 2) - (g.top + B) * k) * s;
                         const keep = [c0, c1, c2, gamma, haloGamma, hedge];
                         if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
-                        if (k !== 1) { gamma /= k; haloGamma /= k; if (hedge < 2) hedge = 0.75 - hw / (s * k) / SDF_RADIUS; }
                         G[OX] = l.x; G[OY] = l.y; G[COS] = up[j] ? cos : nx; G[SIN] = up[j] ? sin : ny; G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w * k * s; G[Y1] = y0 + g.h * k * s;
                         G[PX] = up[j] ? nx : -cos; G[PY] = up[j] ? ny : -sin; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
                         glyph(g);
@@ -2734,9 +2748,11 @@ export class GLRenderer {
                     if (g.w) {
                         if (g.scale || g.color || g.dy) {
                             // Rich text: this glyph has its own size or color. The label's values come back after it.
+                            // (The edge and the halo keep the label's place in the distance field, as in MapLibre GL JS, whose
+                            // `halo_edge` and gamma come from the size of the label and not from the font-scale of the section, so
+                            // that the halo of a section is wider by its font-scale; #3960, #4028.)
                             const k = g.scale ?? 1, x0 = (pen + (g.left - B) * k) * s, y0 = (baseline + (g.dy ?? 0) - (g.top + B) * k) * s, keep = [c0, c1, c2, gamma, haloGamma, hedge];
                             if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
-                            gamma /= k; haloGamma /= k; if (hedge < 2) hedge = 0.75 - hw / (s * k) / SDF_RADIUS;
                             G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w * k * s; G[Y1] = y0 + g.h * k * s; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
                             glyph(g);
                             [c0, c1, c2, gamma, haloGamma, hedge] = keep;

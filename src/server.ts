@@ -1118,7 +1118,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
  */
 class NotingShaper extends EstimateShaper {
     files = new Map<string, [stack: string, range: number, advances: number[] | undefined, url: string | undefined]>();
-    constructor(private glyphs?: string) { super(); }
+    constructor(private glyphs?: string) { super(); this.local = !glyphs; }
     /**
      * By font stack: the median middle of the ink of the kana and ideographs of its glyph files, in pixels at 24 px above the
      * baseline of the files (`top` minus half the height; #3674).
