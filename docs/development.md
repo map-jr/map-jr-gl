@@ -342,10 +342,10 @@ The maps of the recipes and of `/play` run code that the reader can change:
   `/lib/`. `website/public/_headers` gives those files the CORS header that the opaque origin needs.
 - `website/app/components/content/LiveExample.vue` shows the map of the code of an example above the code.
   `website/build/markdown.ts` makes it from the marks `example:<id>:start` and `example:<id>:end` of a recipe.
-  An example whose only form is a Nuxt page with `<MapJrImage>` (`static-image`) has `website/app/components/ImageExample.vue` in the
+  An example whose only form is a Nuxt page with `<MapJrImage>` (`static-image`) has `website/app/components/ImageExample.vue` (it renders `examples/static-image.nuxt.vue` itself) in the
   box in place of a frame: `nuxt generate` renders the image through the module for Nuxt (`@takumi-rs/core` is a dependency of the
   site for this) and writes it under `/_map-jr/`. The box has no button "Edit" then. A new example of this kind is listed in
-  `imageExamples` of `LiveExample.vue` and has a branch in `ImageExample.vue`.
+  `imageExamples` of `LiveExample.vue` and has its file in the glob of `ImageExample.vue`.
 - `website/app/components/CodeEditor.vue` is the editor (CodeMirror 6). The pages load it as `<LazyCodeEditor>`, so
   that its code is a file of its own that a page loads only when the editor shows.
 
