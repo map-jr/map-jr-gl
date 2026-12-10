@@ -32,7 +32,7 @@ const groupPages = {
     10: ['/reference/map'], 11: ['/reference/server'], 12: [installPage, '/reference/server'], 13: ['/reference/map', '/reference/description'],
     14: ['/guide/view-and-camera'], 15: ['/guide/globe', '/guide/view-and-camera', '/play'], 16: ['/reference/map'], 17: ['/play'],
     18: ['/recipes/query'], 19: ['/', '/llms.txt'], 20: ['/'], 21: ['/'], 22: ['/'], 23: ['/'], 24: ['/'], 25: ['/'], 26: ['/'],
-    27: ['/styles'], 28: ['/ssr'], 29: [],
+    27: ['/styles'], 28: ['/ssr'], 29: [], 30: ['/'],
 };
 const knownPages = [...new Set(Object.values(groupPages).flat())].sort();
 if (only) {
@@ -102,7 +102,7 @@ async function homeStopped(page) {
         return !!state && !state.moving && state.idle;
     }, null, {timeout: 30000, polling: 200}).catch(() => {});
 }
-async function open(path, {width = 1440, height = 900, scheme = 'light', reducedMotion = 'no-preference', init = ''} = {}) {
+async function open(path, {width = 1440, height = 900, scheme = 'light', reducedMotion = 'no-preference', init = '', before} = {}) {
     const context = await browser.newContext({viewport: {width, height}, deviceScaleFactor: 2, colorScheme: scheme, reducedMotion});
     const page = await context.newPage();
     if (init) await page.addInitScript(init);
@@ -110,6 +110,7 @@ async function open(path, {width = 1440, height = 900, scheme = 'light', reduced
     page.on('pageerror', error => problems.push('error: ' + error.message.slice(0, 200)));
     page.on('console', message => { if (message.type() === 'error' && !emptyTile(message)) problems.push('console: ' + message.text().slice(0, 200)); });
     page.on('response', response => { if (response.status() >= 400 && response.url().startsWith(base)) problems.push(response.status() + ' ' + response.url().slice(base.length)); });
+    if (before) await before(page);
     // The map of the home page can load tiles for a long time, so that page does not wait for a quiet network.
     await page.goto(base + path, {waitUntil: path === '/' ? 'load' : 'networkidle'});
     return {page, problems, close: () => context.close()};
@@ -1890,6 +1891,58 @@ try {
             check('/ssr: a stage of 800 by 500 suggests no precision', await item.count() === 0);
         } finally {
             await context.close();
+        }
+    });
+
+    // The home page while its map loads (#4120): the requests to other hosts (the style, the tiles) wait until the check lets
+    // them go. The controls of the panel are disabled and the stage has the sign of loading while `data-map-state` is
+    // "loading", and the controls work when it is "idle". The panel keeps its place: its box has the same size in both states.
+    await runGroup('30 home page: the loading state', async () => {
+        if (!withMap) return;
+        for (const [width, height] of [[1440, 900], [390, 844]]) {
+            for (const scheme of ['light', 'dark']) {
+                const name = `home page ${width} ${scheme}`;
+                let release;
+                const gate = new Promise(resolve => { release = resolve; });
+                const {page, close} = await open('/', {width, height, scheme, before: page => page.route(url => !url.href.startsWith(base) && !url.protocol.startsWith('data'), async route => { await gate; await route.continue().catch(() => {}); })});
+                try {
+                    await page.locator('[data-home-demo]').waitFor();
+                    // `data-map-state` is "loading" until the map is idle; wait for the page to be hydrated (the sign shows).
+                    await page.locator('[data-home-loading]').waitFor({timeout: 30000}).catch(() => {});
+                    const read = () => page.evaluate(() => {
+                        const panel = document.querySelector('[data-home-demo]');
+                        const controls = [...panel.querySelectorAll('[data-home-fields] button, [data-home-fields] input')].filter(element => element.closest('[data-home-code]') === null && !element.closest('[data-home-tuned-info]'));
+                        const box = panel.getBoundingClientRect();
+                        return {
+                            state: document.querySelector('[data-home-map]').getAttribute('data-map-state'),
+                            sign: document.querySelector('[data-home-loading]')?.getBoundingClientRect().width > 0,
+                            // The controls that the demo itself disables (a choice that does not apply) are counted as they are, so that this compares
+                            // only the buttons of the tabs and of the first demo.
+                            enabled: controls.filter(element => !element.matches(':disabled')).length,
+                            total: controls.length,
+                            height: Math.round(box.height),
+                            waiting: document.querySelector('[data-home-waiting]').textContent.trim(),
+                            overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                        };
+                    });
+                    const before = await read();
+                    check(`${name}: while the map loads, the state is "loading" and the stage has the sign of loading`, before.state === 'loading' && before.sign, JSON.stringify(before));
+                    check(`${name}: while the map loads, every control of the panel is disabled and a line says why`, before.total > 10 && before.enabled === 0 && /loading/.test(before.waiting), `${before.enabled} of ${before.total} enabled, "${before.waiting}"`);
+                    if (screenshots) await page.screenshot({path: `${screenshots}-loading-${scheme}-${width}.png`});
+                    release();
+                    const idle = await page.locator('[data-home-map][data-map-state="idle"]').waitFor({timeout: 90000}).then(() => true, () => false);
+                    check(`${name}: the map reaches idle after the requests are let go`, idle);
+                    await page.waitForTimeout(300);
+                    const after = await read();
+                    check(`${name}: when the map is idle, the sign has gone and the controls are enabled`, after.state === 'idle' && !after.sign && after.enabled > 10 && after.waiting === '', JSON.stringify(after));
+                    check(`${name}: the panel keeps its height when the map has loaded`, after.height === before.height, `${before.height} px while loading, ${after.height} px after`);
+                    check(`${name}: the page does not overflow sideways in either state`, before.overflow <= 0 && after.overflow <= 0, `${before.overflow}, ${after.overflow}`);
+                    if (screenshots) await page.screenshot({path: `${screenshots}-loaded-${scheme}-${width}.png`});
+                } finally {
+                    release();
+                    await close();
+                }
+            }
         }
     });
 
