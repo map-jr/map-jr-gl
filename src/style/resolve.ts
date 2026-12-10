@@ -393,7 +393,7 @@ export async function loadSprite(url: string, highDensity: boolean, fetchFn: typ
     if (!res.ok) throw httpError('sprite', base + '.json', res.status);
     const icons: Record<string, SpriteIcon> = Object.create(null);
     // (An icon that is not an object with numbers is left out, and the other icons of the sprite are used; #4070.)
-    const json = await res.json();
+    const json = await readJSON(res, MAX_JSON_BYTES, 'sprite', base + '.json');
     for (const [name, i] of Object.entries(json && typeof json === 'object' ? json : {}) as [string, SpriteIcon][]) if (i && typeof i === 'object' && [i.x, i.y, i.width, i.height].every(Number.isFinite)) icons[name] = i;
     let width = 0, height = 0;
     for (const i of Object.values(icons)) { width = Math.max(width, i.x + i.width); height = Math.max(height, i.y + i.height); }
