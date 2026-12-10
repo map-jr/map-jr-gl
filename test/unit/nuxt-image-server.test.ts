@@ -39,7 +39,7 @@ const warns = () => { const seen: string[] = [], warn = console.warn; console.wa
 
 test('the credit SVG of the route .json and of a server render waits in the queue of the images (#4071 L12)', async () => {
     items.clear(); most = 0;
-    const keys = await Promise.all(Array.from({length: 8}, async (_, i) => { const e = entry(100 + i); await request().register(imageKey(e), {...e}); return imageKey(e); }));
+    const keys = await Promise.all(Array.from({length: 8}, async (_, i) => (await request().register(entry(100 + i))).key));
     for (const k of keys) { const e = items.get(k) as any; delete e.credits; }
     const answers = await Promise.all(keys.map(k => request(`/_map-jr/${k}.json`).serve()));
     assert.deepEqual(answers[0], {attribution: ['© A']});
@@ -48,14 +48,26 @@ test('the credit SVG of the route .json and of a server render waits in the queu
 
 test('an entry of another description under the same hash is replaced with its images, not kept (#4071 L14)', async () => {
     items.clear();
-    const e = entry(3), key = imageKey(e);
+    const e = entry(3), key = await imageKey(e);
     // (Another entry that the registry has under the hash of `e`, as a collision of the hash would give.)
     items.set(key, {...entry(4), pixelRatios: [1], credits: ['© B']});
     items.set(`${key}:1`, new Uint8Array([9]));
-    assert.deepEqual(await request().register(key, e), ['© A']);
+    assert.deepEqual(await request().register(e), {key, credits: ['© A']});
     assert.deepEqual((items.get(key) as any).description, e.description);
     assert.equal(items.has(`${key}:1`), false);
     assert.equal(imagePath(key, 'jpeg', 1), `/_map-jr/${key}.jpg`);
+});
+
+test('a request registers an entry only under the key that the server computes, so it cannot replace the entry of another page (#4082)', async () => {
+    items.clear();
+    const page = entry(6), visitor = entry(7), {key} = await request().register(page);
+    assert.match(key, /^[0-9a-f]{32}$/);
+    // (A page whose props depend on the request registers the visitor's entry, with the key of the page's entry forced on it, as a
+    // collision of the hash would give. Before #4082 the component passed the key, and the visitor's entry replaced the page's.)
+    await (request().register as Function)(key, visitor).catch(() => {});
+    assert.notEqual((await request().register(visitor)).key, key);
+    assert.deepEqual((items.get(key) as any).description, page.description);
+    assert.deepEqual(await request(`/_map-jr/${key}.json`).serve(), {attribution: ['© A']});
 });
 
 test('the registry takes no entry above the bounds, and the route answers 404 for it (#4071 L13)', async () => {
@@ -63,15 +75,15 @@ test('the registry takes no entry above the bounds, and the route answers 404 fo
     const w = warns();
     try {
         const big = entry(1, {description: {style: 'x'.repeat(100_001)}}), ratios = entry(2, {pixelRatios: [1, 2, 3, 4, 5]});
-        assert.deepEqual(await request().register(imageKey(big), big), []);
-        assert.deepEqual(await request().register(imageKey(ratios), ratios), []);
+        assert.deepEqual((await request().register(big)).credits, []);
+        assert.deepEqual((await request().register(ratios)).credits, []);
         assert.equal(items.size, 0);
-        await assert.rejects(request(`/_map-jr/${imageKey(ratios)}.json`).serve(), {statusCode: 404});
-        for (let i = 0; i < 1000; i++) { const e = entry(1000 + i); await request().register(imageKey(e), e); }
+        await assert.rejects(request(`/_map-jr/${await imageKey(ratios)}.json`).serve(), {statusCode: 404});
+        for (let i = 0; i < 1000; i++) { const e = entry(1000 + i); await request().register(e); }
         const kept = entry(1000), over = entry(5000);
-        assert.deepEqual(await request().register(imageKey(kept), kept), ['© A']);
-        assert.deepEqual(await request().register(imageKey(over), over), []);
-        assert.equal(await items.get(imageKey(over)), undefined);
+        assert.deepEqual((await request().register(kept)).credits, ['© A']);
+        assert.deepEqual((await request().register(over)).credits, []);
+        assert.equal(await items.get(await imageKey(over)), undefined);
         assert.equal(w.seen.length, 1);
         assert.match(w.seen[0], /^\[map-jr-gl\] E4071 <MapJrImage>: /);
     } finally { w.done(); }
