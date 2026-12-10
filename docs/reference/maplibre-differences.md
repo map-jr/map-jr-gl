@@ -116,7 +116,7 @@ off in `@map-jr/map-jr-gl/maplibre-compat`, where the option `loadingGrid` of `n
 
 ### The HTML of an attribution
 
-- **MapLibre GL JS:** The `attribution` of a source and the `customAttribution` option are HTML. The control removes the elements and attributes that are not on an allow list (6.17: formatting elements, `a`, `img` and others, with `http`, `https` and `mailto` URLs) and shows the rest.
+- **MapLibre GL JS:** The `attribution` of a source and the `customAttribution` option are HTML. The control removes the elements and attributes that are not on an allow list (formatting elements, `a`, `img` and others, with `http`, `https` and `mailto` URLs) and shows the rest.
 - **This library:** The attribution control keeps only the text and the links (`<a>`) to `http` and `https` URLs, and it removes every other element and attribute, so `<img>`, `<b>` and a `mailto:` link become plain text or disappear. A link opens in a new tab with `rel="noopener noreferrer"`. The attribution that `renderToSVG` returns is cleaned in the same way.
 
 ### Text
