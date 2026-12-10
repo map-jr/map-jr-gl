@@ -47,3 +47,8 @@ test('an input with a location is written with the macro L of HEAD in src/engine
     const head = /const HEAD = '([^']*)'/.exec(readFileSync(new URL('../../src/engine/gl.ts', import.meta.url), 'utf8'))?.[1] ?? '';
     assert.match(head, /\\n#define L\(n\) layout\(location=n\) in\\n/);
 });
+
+test('a piece of a shader without a declaration, which ends with discard, is minified too (#2861)', () => {
+    const code = 'const clip = `{ vec3 g = u_s * vec3(gl_FragCoord.xy, 1.0); if (g.x < 0.0) { ${A} } else if (g.y >= 1.0) discard; }`; const t = `a  b`;';
+    assert.equal(apply(code), 'const clip = `{vec3 g=u_s*vec3(gl_FragCoord.xy,1.);if(g.x<0.){${A}}else if(g.y>=1.)discard;}`; const t = `a  b`;');
+});

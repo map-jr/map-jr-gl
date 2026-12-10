@@ -26,7 +26,7 @@ vec4 toClip(vec2 t) { return u_matrix * vec4(t, 0.0, 1.0); }
 #define shown(c) true
 #endif
 `;
-const FS_CLIP = 'if (v_tile.x < u_clip.x || v_tile.y < u_clip.y || v_tile.x > u_clip.z || v_tile.y > u_clip.w) discard;';
+const FS_CLIP = `if (v_tile.x < u_clip.x || v_tile.y < u_clip.y || v_tile.x > u_clip.z || v_tile.y > u_clip.w) discard;`;
 // On a flat map the tile of a pixel comes from its place on the screen (u_screen takes it to the units of one tile of the
 // layer, and u_clip is in those units), as the stencil of MapLibre GL JS does: each pixel then belongs to one tile
 // exactly. Two neighbor tiles that both draw across their edge would otherwise both keep or both drop some pixels of the
