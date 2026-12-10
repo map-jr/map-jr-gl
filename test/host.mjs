@@ -3887,7 +3887,11 @@ for (const renderer of renderers) {
                 const el = document.createElement('div'); el.textContent = 'x';
                 made.push(t.host.overlay(el, {lngLat, popup: true, anchor: 'bottom', ...options}));
                 await wait(300);
-                return el.closest('.map-jr-popup-content').getBoundingClientRect().top;
+                // The popup grows from 92% in 180 ms (an animation of the outer element), and a loaded page starts it late: the
+                // rectangle is the final one only when the animations have ended (#4035).
+                const box = el.closest('.map-jr-popup-content');
+                await Promise.all(box.parentElement.getAnimations({subtree: true}).map(a => a.finished.catch(() => {})));
+                return box.getBoundingClientRect().top;
             };
             const zero = await top({}), number = await top({offset: 20}), pair = await top({offset: [0, -10]}), perAnchor = await top({offset: {bottom: [0, -30], top: [0, 5]}}), otherSide = await top({offset: {top: [0, 5]}});
             const el = document.createElement('div'); el.textContent = 'y';

@@ -493,7 +493,8 @@ function squaresInView(tr: Transform, id: TileID, k: number, cover: Map<number, 
         const d = z - t.z, m = 2 ** Math.max(0, d), x = d >= 0 ? t.x * m - id.x * k : Math.floor(t.x / 2 ** -d) - id.x * k, y = d >= 0 ? t.y * m - id.y * k : Math.floor(t.y / 2 ** -d) - id.y * k;
         for (let i = Math.max(0, x); i < Math.min(k, x + m); i++) for (let j = Math.max(0, y); j < Math.min(k, y + m); j++) out.add(i * k + j);
     }
-    return [...out];
+    // (In the order in which MapLibre GL JS places the tiles: x, then y (#1738).)
+    return [...out].sort((a, b) => a - b);
 }
 
 /**
@@ -1014,7 +1015,8 @@ export function* placing(
                 const lift = liftOf(tr, it.id, l), pa = tr.projectTile(it.id, l.x, l.y, lift, pt), ax = pa[0], ay = pa[1], depth = pa[2];
                 // (`ox` and `oy`: how far the anchor is outside the grown view.)
                 const ox = Math.max(-margin - ax, ax - tr.width - margin), oy = Math.max(-margin - ay, ay - tr.height - margin), outside = ox > 0 || oy > 0;
-                if (outside && (l.angle !== null || ox > band || oy > band)) continue;
+                // (An icon along a line without text is tried as at a point: MapLibre GL JS places it when its box reaches into the view (#1738).)
+                if (outside && (l.angle !== null && l.text || ox > band || oy > band)) continue;
                 // On the globe, a label behind the horizon is not placed, also when it may overlap (as in MapLibre GL JS).
                 // Text without an icon that follows its line on the ground has no test of its anchor, as in MapLibre GL JS
                 // (`placeCollisionCircles`): `followLine` keeps the longest run of its glyphs in front of the horizon (#2686).
