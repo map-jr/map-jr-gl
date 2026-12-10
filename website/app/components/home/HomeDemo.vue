@@ -115,9 +115,10 @@ watch(() => props.click, async click => {
 
 // The demo "camera".
 const set = (field: 'zoom' | 'pitch' | 'bearing', event: Event) => props.map()?.moveTo({[field]: Number((event.target as HTMLInputElement).value)});
-// A flight of 5 seconds. (`fly: {maxDuration}` would jump to a place that is farther than that.) The library jumps when the
-// system asks for reduced motion.
-const flyTo = (camera: Camera) => props.map()?.moveTo({center: camera.center, zoom: camera.zoom, pitch: camera.pitch ?? 0, bearing: camera.bearing ?? 0, fly: true, duration: 5000});
+// A flight of 5 seconds. (`fly: {maxDuration}` would jump to a place that is farther than that.) With `preload: true` the
+// camera waits up to 2 s at the start for the coarse tiles of the path, so that the frames of the flight have tiles to draw.
+// The library jumps when the system asks for reduced motion.
+const flyTo = (camera: Camera) => props.map()?.moveTo({center: camera.center, zoom: camera.zoom, pitch: camera.pitch ?? 0, bearing: camera.bearing ?? 0, fly: {preload: true}, duration: 5000});
 const sliders = [
     {field: 'zoom', label: 'Zoom', min: 1, max: 18, step: 0.1, unit: ''},
     {field: 'pitch', label: 'Pitch', min: 0, max: 85, step: 1, unit: '°'},
