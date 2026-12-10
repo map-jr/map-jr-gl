@@ -59,10 +59,16 @@ function parseDirectory(b: Uint8Array): Entry[] {
     let pos = 0;
     const varint = () => {
         let v = 0, mul = 1, byte;
-        do { byte = b[pos++]; v += (byte & 0x7f) * mul; mul *= 128; } while (byte & 0x80);
+        // A read past the end is a truncated or hostile directory, not zeros: without this a count below could be met
+        // by reading undefined bytes as zeros (security audit 2026-12-10).
+        do { if (pos >= b.length) throw new Error(`PMTiles: the directory of ${b.length} bytes ends inside a number`); byte = b[pos++]; v += (byte & 0x7f) * mul; mul *= 128; } while (byte & 0x80);
         return v;
     };
+    // Each entry has at least four one-byte varints (its id delta, run, length and offset), so a count above the length
+    // of the buffer cannot be real. Refuse it before allocating, or a few bytes could ask for billions of entries and
+    // exhaust the heap (security audit 2026-12-10).
     const n = varint(), entries: Entry[] = [];
+    if (n > b.length) throw new Error(`PMTiles: the directory claims ${n} entries in ${b.length} bytes`);
     let id = 0;
     for (let i = 0; i < n; i++) { id += varint(); entries.push({id, offset: 0, length: 0, run: 0}); }
     for (const e of entries) e.run = varint();
