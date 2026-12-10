@@ -593,7 +593,7 @@ everything when it takes over in the browser.
 | The projections `equal-earth`, `equirectangular` and those of `addProjection`, below the zoom where the map turns them into Mercator | The view in Mercator. The projection `identity` is drawn as the map draws it, and the globe as [The globe](#the-globe) says. |
 | `raster` layers on `video` and `canvas` sources | Nothing for that layer. |
 | `raster` layers on an `image` source whose `coordinates` are not a parallelogram in Mercator | Nothing for that layer. The render draws an `image` source when its third corner is within a pixel of where the map of the first, second and fourth corners puts it, at the zoom of the view. |
-| `raster` layers on a PMTiles archive (`url: "pmtiles://…"`), in `renderFirstView` and `renderElement` without `inlineImages` | Nothing for that layer, and the render reads only the header of the archive. `renderToSVG` and `renderToImage` embed the tiles. |
+| `raster` layers on a PMTiles archive (`url: "….pmtiles"`), in `renderFirstView` and `renderElement` without `inlineImages` | Nothing for that layer, and the render reads only the header of the archive. `renderToSVG` and `renderToImage` embed the tiles. |
 | `fill-extrusion` layers with a height above 0 | The flat footprint, without walls and a roof. The first render with such a layer writes one warning (`E3194`) for the process. |
 | `line-pattern` | Nothing for that layer. |
 | Images that a page adds with `map.addImage` of `@map-jr/map-jr-gl/maplibre-compat` | Nothing. Pass them as [`images`](#images), or return them from `resolveImage`. |

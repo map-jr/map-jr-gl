@@ -6,6 +6,8 @@ import type {GeoJSONOptions} from '../tiles/geojson.ts';
 import {MERCATOR, projectionOf, type TileMatrixSet} from '../geo/geo.ts';
 // (The reader for PMTiles archives is loaded only for a style that has one: the page script stays small.)
 const PM_PREFIX = 'pmtiles://';
+/** Whether a source `url` names a PMTiles archive: it starts with `pmtiles://`, or its path (without query and hash) ends in `.pmtiles`. */
+export const isPmtiles = (url: string) => url.startsWith(PM_PREFIX) || !CUSTOM.test(url) && /\.pmtiles$/i.test(url.split(/[?#]/)[0]);
 /** A URL of a custom protocol (`addProtocol`), which can have another URL inside: `cog://https://example.com/a.tif`. */
 const CUSTOM = /^(?!https?:\/\/)[a-z][a-z0-9+.-]*:\/\//i;
 /**
@@ -257,9 +259,9 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
         // `emptyResponse`. The value "missing" warns one time for each source object (#1695).
         if (raw.emptyResponse === 'missing' && !noMissing.has(raw)) { noMissing.add(raw); console.warn(`[map-jr-gl] E1695 The source "${name}": "emptyResponse": "missing" has no effect, and an empty tile draws nothing, as in MapLibre GL JS. Remove "emptyResponse".`); }
         let src = raw;
-        if (typeof src.url === 'string' && src.url.startsWith(PM_PREFIX)) {
+        if (typeof src.url === 'string' && isPmtiles(src.url)) {
             // A PMTiles archive: its header supplies the zoom range, and tiles are addressed inside the archive.
-            const at = src.url.slice(PM_PREFIX.length), file = base ? new URL(at, base).href : at;
+            const at = src.url.startsWith(PM_PREFIX) ? src.url.slice(PM_PREFIX.length) : src.url, file = base ? new URL(at, base).href : at;
             const info = await get(raw, file, async () => (await import('../tiles/pmtiles-info.ts')).archive(file, fetchFn).info(), name);
             if (info === SKIP) return;
             src = {minzoom: info.minzoom, maxzoom: info.maxzoom, ...info.bounds && {bounds: info.bounds}, attribution: info.attribution, ...raw, tiles: [`${PM_PREFIX}${file}/{z}/{x}/{y}`], head: info.head && {url: file, bytes: info.head}};

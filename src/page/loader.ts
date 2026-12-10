@@ -6,6 +6,7 @@ import type {Renderer} from './host.ts';
 import {LOSE_CONTEXT, RARE_LAYERS} from '../engine/gl-names.ts';
 import {flatName, globeStops} from '../geo/geo.ts';
 import {trustedScriptURL} from './trusted.ts';
+import {isPmtiles} from '../style/resolve.ts';
 
 declare const __WORKER_SRC__: string; // the worker's source, embedded only in the standalone build
 declare const __VERSION__: string; // the version of package.json, set by the build
@@ -147,7 +148,7 @@ export function prefetchParts(o: LoadOptions, style: {sources?: Record<string, {
     const urls = partUrls(o);
     if (!urls) return;
     const names: string[] = Object.values(style?.sources ?? {}).map(s => s?.type === 'geojson' ? 'geojson' : s?.type === 'contour' ? 'dem'
-        : [s?.url, ...(Array.isArray(s?.tiles) ? s.tiles : [])].some(u => typeof u === 'string' && u.startsWith('pmtiles://')) ? 'pmtiles' : s?.encoding === 'mlt' ? 'mlt' : '');
+        : typeof s?.url === 'string' && isPmtiles(s.url) || (Array.isArray(s?.tiles) ? s.tiles : []).some(u => typeof u === 'string' && u.startsWith('pmtiles://')) ? 'pmtiles' : s?.encoding === 'mlt' ? 'mlt' : '');
     if (style?.terrain && engineWorker) names.push('dem');
     if (engineWorker && Array.isArray(style?.layers) && style.layers.some(l => RARE_LAYERS.test(l?.type))) names.push('layers');
     // (The tile workers cut the tiles of a globe with the part `subdivide`, also when the engine is on the page.)
