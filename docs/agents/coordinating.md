@@ -49,10 +49,11 @@ subagent that still runs when the session ends is lost, with its report.
 - **Hand off at the next such point** after the first compaction of your context, after a restart of the container, or
   when the session is about a day old. The best point is not measured yet: write the age of the session and what
   went wrong into the entry of the handoff, so that the next change of this rule has numbers.
-- **Hand off after about 20 merged pull requests** (the owner, 2026-12-08, an experiment that starts overnight). Count
-  the pull requests of your row that merged since your session started. After the twentieth, hand off at the next point
-  where your batch ends. You may merge a few more, up to about 25, when a worker or a pull request is close to done and
-  a handoff would lose its context. Write the count into the entry of the handoff.
+- **Hand off after about 8 to 10 pull requests are ready** (the owner, 2026-12-10; from 2026-12-08 to 2026-12-10 the
+  limit was about 20). Count the pull requests of your row that merged or have auto-merge on since your session
+  started. After about the eighth to the tenth, hand off at the next point where your batch ends. You may finish a
+  few more when a worker or a pull request is close to done and a handoff would lose its context. Write the count
+  into the entry of the handoff.
 - **Write the handoff into the coordination issue,** under "Handoff": what the successor takes, each open pull request
   with what it waits for, each question to the owner that has no answer, and what you did not finish. Do not write it
   into a file: a cloud container loses `.cache/`, and "Where a document goes" of `docs/development.md` gives a
@@ -440,19 +441,20 @@ alone cannot.
 
 ## After a batch
 
-1. Run `pnpm status` once on `main` and open one pull request with the result.
-2. Check that each issue that the batch touched is closed, or has a title and a body that say what is left.
-3. Read the results of the `Browsers` workflow on the last merged commit
+A coordinator does not run `pnpm status` after a batch and opens no pull request of the status (the owner, 2026-12-10).
+
+1. Check that each issue that the batch touched is closed, or has a title and a body that say what is left.
+2. Read the results of the `Browsers` workflow on the last merged commit
    (`git fetch origin bench-results && git show origin/bench-results:README.md`, and `<system>-<browser>-tests.txt`
    for the names of failing checks). CI runs only Chromium.
-4. On the owner's Mac only, clean the worktrees. A session runs there when `uname` prints `Darwin` and the variable
+3. On the owner's Mac only, clean the worktrees. A session runs there when `uname` prints `Darwin` and the variable
    `CLAUDE_CODE_REMOTE` is not set. A cloud session (`CLAUDE_CODE_REMOTE=true`) skips this step, because its container
    and its worktrees are removed when the session ends. `node scripts/agents/clean-worktrees.mjs` prints what it would
    remove and what it keeps, and why; `--apply` removes them. It keeps a worktree that is locked by a live session, has
    changes, or has a commit that is not merged. It also lists the worktrees of other sessions (`bridge-*`,
    `remote-control-*`) when their commit is merged; remove only the `agent-*` worktrees of your workers unless you know
    that no session uses the others.
-5. List the files of `docs/development/design/` and read the state of the issue in each name. A design whose issue
+4. List the files of `docs/development/design/` and read the state of the issue in each name. A design whose issue
    is closed gets an issue for its removal ("Where a document goes" in `docs/development.md`).
 
 ## Traps of the shell and of `gh`

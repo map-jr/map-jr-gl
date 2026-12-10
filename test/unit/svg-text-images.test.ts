@@ -18,6 +18,7 @@ test('renderToSVG draws images inside format text', () => {
     assert.ok(use, 'the image is drawn: ' + svg);
     const [x, y, w, h] = use.slice(1).map(Number), line = shaped.lines[0], k = 16 / EM;
     assert.deepEqual([w, h], [20, 10], 'the image keeps its own size');
-    assert.ok(Math.abs(x + w - (100 + line.width / 2 * k)) < 0.5, `the image ends the line: x ${x}, line ends at ${100 + line.width / 2 * k}`);
+    // (An image starts one unit of its text after its place, as in MapLibre GL JS, so it ends one unit after the line; #3963.)
+    assert.ok(Math.abs(x + w - (100 + (line.width / 2 + 1) * k)) < 0.1, `the image ends one unit after the line: x ${x}, line ends at ${100 + line.width / 2 * k}`);
     assert.ok(Math.abs(y + h / 2 - 50) < 0.5, 'the image is in the middle of the line');
 });

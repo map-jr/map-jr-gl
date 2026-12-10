@@ -2606,7 +2606,8 @@ export class Map {
     private wheelDone?: () => void;
     set gate(fn) { this.gated = fn; this.holdTouch?.(); }
     private bindInput() {
-        const el = this.canvas, pointers = new globalThis.Map<number, {x: number; y: number}>();
+        // (`fingers`: the ids of the pointers of `pointers` that are touches.)
+        const el = this.canvas, pointers = new globalThis.Map<number, {x: number; y: number}>(), fingers = new Set<number>();
         const listen = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, opts?: AddEventListenerOptions) => {
             el.addEventListener(type, fn, opts);
             this.inputCleanup.push(() => el.removeEventListener(type, fn, opts));
@@ -2714,6 +2715,7 @@ export class Map {
             const p = pos(e), now = performance.now();
             lastPointerType = e.pointerType;
             pointers.set(e.pointerId, p);
+            if (e.pointerType === 'touch') fingers.add(e.pointerId);
             afterPinch = false;
             if (pointers.size === 1) touches = {two: false, t: now};
             else touches.two = true;
@@ -2934,7 +2936,7 @@ export class Map {
             this.held = null;
             rest();
             if (e.type !== 'blur') pointerEvent(e.type === 'pointerup' ? 'end' : 'cancel', e);
-            pointers.delete(e.pointerId);
+            pointers.delete(e.pointerId); fingers.delete(e.pointerId);
             if (inert) { if (!pointers.size) inert = false; return; }
             if (box) {
                 const b = box, at = e.type === 'blur' ? b : pos(e);
@@ -3036,6 +3038,23 @@ export class Map {
         this.dropGesture = () => { inert = pointers.size > 0; gesture = tapDrag = movePan = pendingPan = null; rotating = false; samples = []; this.held = null; this.dragMove = undefined; cancelAnimationFrame(panFrame); panFrame = 0; rest(); };
         listen('pointercancel', up);
         listen('lostpointercapture', up);
+        // A touch can end with no `pointerup` or `pointercancel` (Safari on iOS, #3837). Its pointer would then stay down, and
+        // every later gesture would count one finger more. The touch events say which fingers are down on the canvas, as
+        // MapLibre GL JS reads them: after the pointer events of the same input (the next task), a touch pointer that is
+        // more than they count ends with `pointercancel`. When each touch that they list has a pointer of that id (WebKit uses
+        // the touch identifier as pointer id), the pointers that they do not list end; otherwise the oldest ones do.
+        let onCanvas: number[] = [], recount: ReturnType<typeof setTimeout> | undefined;
+        const count = (e: TouchEvent) => { onCanvas = [...e.targetTouches].map(t => t.identifier); recount ??= setTimeout(drop); };
+        const drop = () => {
+            recount = undefined;
+            const ids = [...fingers], listed = onCanvas.length > 0 && onCanvas.every(id => fingers.has(id));
+            for (const id of listed ? ids.filter(id => !onCanvas.includes(id)) : ids.slice(0, Math.max(0, ids.length - onCanvas.length))) {
+                const p = pointers.get(id), c = this.container, r = c.getBoundingClientRect(), sx = r.width / c.offsetWidth || 1, sy = r.height / c.offsetHeight || 1;
+                if (p) up(new PointerEvent('pointercancel', {pointerId: id, pointerType: 'touch', clientX: (p.x + c.clientLeft) * sx + r.left, clientY: (p.y + c.clientTop) * sy + r.top}));
+            }
+        };
+        for (const type of ['touchstart', 'touchend', 'touchcancel'] as const) listen(type, count, {passive: true});
+        this.inputCleanup.push(() => clearTimeout(recount));
         const blur = () => { for (const id of [...pointers.keys()]) up({pointerId: id, type: 'blur'} as PointerEvent); };
         window.addEventListener('blur', blur);
         this.inputCleanup.push(() => window.removeEventListener('blur', blur));

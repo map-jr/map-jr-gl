@@ -16,7 +16,6 @@
 - [ ] A mistake by the user gets a clear message, and no input is ignored in silence
 - [ ] No map-specific state at module level; untrusted input is bounded and never reaches `innerHTML`
 - [ ] `pnpm test:size` passes, and the bytes before and after are in "How it was checked"
-- [ ] `pnpm status` run and committed if results or sizes changed
 - [ ] `ACKNOWLEDGEMENTS.md` / `THIRD-PARTY-LICENSES.md` still correct
 
 ## Needs the owner?
