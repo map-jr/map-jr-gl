@@ -822,6 +822,7 @@ export function skyValues(sky: Sky, zoom: number, pitch: number) {
     return {sky: at('sky-color', 'color', '#88c6fc') as number[], horizon: at('horizon-color', 'color', '#ffffff') as number[], fog: at('fog-color', 'color', '#ffffff') as number[],
         skyBlend: at('sky-horizon-blend', 'number', 0.8) as number, horizonFog: at('horizon-fog-blend', 'number', 0.8) as number, ground: at('fog-ground-blend', 'number', 0.5) as number, atmosphere: at('atmosphere-blend', 'number', 0.8) as number,
         space: at('space-color', 'color', 'rgba(0,0,0,0)') as number[], stars: clamp(at('star-intensity', 'number', 0), 0, 1) as number,
+        milkyWay: clamp(at('milky-way-intensity', 'number', 0), 0, 1) as number,
         opacity: Math.min(1, Math.max(0, (pitch - 60) / 10))};
 }
 

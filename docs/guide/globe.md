@@ -356,15 +356,17 @@ transparent. To fill it, set the CSS `background` of the container, the element 
 
 ## Stars and the color of space
 
-Two properties of the `sky` of the style fill the space around the globe. Both entries read them. They are
+Three properties of the `sky` of the style fill the space around the globe. Both entries read them. They are
 extensions of this library: the MapLibre style specification does not have them, and MapLibre GL JS rejects a style
-that has them (`unknown property "star-intensity"`). The names and their meaning follow the properties of the same
-names of the root property `fog` of the Mapbox style specification.
+that has them (`unknown property "star-intensity"`). `space-color` and `star-intensity` follow the properties of the
+same names of the root property `fog` of the Mapbox style specification. `milky-way-intensity` is a property of this
+library alone.
 
 | Property | Type | Default | What it does |
 |---|---|---|---|
 | `space-color` | color | `'rgba(0, 0, 0, 0)'` | The color of the space around the sphere. The default leaves the space transparent, so the CSS `background` of the container shows. |
 | `star-intensity` | number, 0 to 1 | `0` | The brightness of the stars. At `0` the map draws no stars. A lower value shows fewer stars, because the faint ones fade out first. |
+| `milky-way-intensity` | number, 0 to 1 | `0` | The brightness of the Milky Way. At `0` the map draws none. Above `0` the map also draws more stars near the band when `star-intensity` is above `0`. |
 
 **Map Jr**
 
@@ -416,18 +418,23 @@ map.on('style.load', () => {
 });
 ```
 
-- Both values can be zoom functions and expressions with global state. A change takes effect at once, with no
+- The values can be zoom functions and expressions with global state. A change takes effect at once, with no
   transition.
-- The map draws space and stars only where the ray of a pixel misses the sphere. The sky and the atmosphere are drawn
-  over them, so the stars fade near the edge of the globe and are hidden when the camera is low in the atmosphere.
-- The stars are fixed to the globe: they turn when the globe turns, and they keep their place and their size when the
-  map zooms. A star is 1 to 3 CSS pixels wide at any pixel ratio. The stars do not twinkle, so a map at
-  rest draws no frames for them.
-- While the map changes from the globe to Mercator, space and the stars fade out with the globe. On the flat map
-  they are not drawn.
-- `space-color` and `star-intensity` have no effect in the projections `equal-earth` and `equirectangular`, in which
-  the `sky` has no effect.
-- The [server renderer](server-rendering.md) draws neither.
+- The map draws space, the stars and the Milky Way only where the ray of a pixel misses the sphere. The sky and the
+  atmosphere are drawn over them, so they fade near the edge of the globe and are hidden when the camera is low in the
+  atmosphere.
+- The stars are a random pattern, and not the stars of a catalog. The Milky Way lies where it is in the real sky, with
+  the sky turned so that right ascension 0 is over longitude 0, as at a sidereal time of 0 at Greenwich. Its shape is
+  made up: a band about 7 degrees wide that widens and brightens toward the galactic center in Sagittarius, with
+  clumps and a dark lane from Cygnus to Centaurus. It does not change with the time of day.
+- The stars and the Milky Way are fixed to the globe: they turn when the globe turns, and they keep their place and
+  their size when the map zooms. A star is 1 to 3 CSS pixels wide at any pixel ratio. Nothing twinkles or moves, so a
+  map at rest draws no frames for them.
+- While the map changes from the globe to Mercator, space, the stars and the Milky Way fade out with the globe. On the
+  flat map they are not drawn.
+- The three properties have no effect in the projections `equal-earth` and `equirectangular`, in which the `sky` has
+  no effect.
+- The [server renderer](server-rendering.md) draws none of them.
 
 The defaults differ from those of Mapbox GL JS, which draws a dark blue space at low zoom and faint stars below zoom 6
 when a style sets `fog`. Here a `sky` without the two properties draws as it did before, as in MapLibre GL JS.

@@ -34,6 +34,12 @@ test('space-color is transparent and star-intensity 0 by default, so a sky witho
     assert.deepEqual(skyValues({'space-color': 'rgba(255, 0, 0, 0.5)'}, 3, 0).space, [1, 0, 0, 0.5]);
 });
 
+test('milky-way-intensity is 0 by default, follows zoom functions and is clamped to 0 to 1 (#4108)', () => {
+    assert.equal(skyValues({}, 3, 0).milkyWay, 0);
+    assert.equal(skyValues({'milky-way-intensity': ['interpolate', ['linear'], ['zoom'], 2, 1, 4, 0]}, 3, 0).milkyWay, 0.5);
+    assert.deepEqual([skyValues({'milky-way-intensity': 2}, 3, 0).milkyWay, skyValues({'milky-way-intensity': -1}, 3, 0).milkyWay], [1, 0]);
+});
+
 test('setSky(null) leaves getSky() at null, as in MapLibre GL JS 6.17 (#916)', () => {
     const map: any = {rawStyle: {sky: {'sky-color': '#ff0000'}}, editStyle(fn: (s: any) => void) { fn(this.rawStyle); return this; }};
     Map.prototype.setSky.call(map, null);
