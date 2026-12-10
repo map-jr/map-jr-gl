@@ -107,6 +107,8 @@ export interface Placed {
     line?: number;
     /** For text that follows its line: its size without the perspective ratio, to lay it along the line again in each frame (see `moveLabel`). */
     follow?: number;
+    /** On the copy that is drawn: the `view` of `moveLabel` for which its text along a line was laid out. */
+    view?: number;
     opacity: number;
     /**
      * The collision boxes of the text in pixels of the screen at the placement (one box, or the box of each circle of text
@@ -281,7 +283,11 @@ function moved(tr: Transform, p: Placed, ax: number, ay: number, was: unknown[] 
  * `now` has the `text-translate` and the `icon-translate` of the layer in this frame, each with its anchor (see `moved`).
  * Returns whether the copy is turned.
  */
-export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: number, depth: number, turn: number, turned: boolean, now: (unknown[] | undefined)[] = [], F?: LineLists): boolean {
+export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: number, depth: number, turn: number, turned: boolean, now: (unknown[] | undefined)[] = [], F?: LineLists, view?: number): boolean {
+    // (A label along a line, in a frame with the view of the frame that laid it out: nothing in it has changed, so it keeps
+    // its shape and does not project its line again. The engine gives a new `view` when the camera, the size of the map,
+    // the globe, the turn of the placement or the layers change.)
+    if (view !== undefined && p.follow && d.view === view) return turned;
     const grow = perspective(tr, depth) / perspective(tr, p.depth);
     const far = depth > 0 ? p.depth / depth : 1, k = p.fixedSize ? p.frame || p.ground ? far : 1
         : p.frame || p.ground ? flatGrow(tr, p.depth, depth) : grow;
@@ -305,14 +311,22 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     // does not fit its line in this frame, it keeps its shape of the placement, turned and scaled.)
     const persp = perspective(tr, depth), l = p.src, flat = !!(tr.pitch || tr.globeness) && l.flat, fit = flat ? persp * (p.fixedSize ? 1 : flatSize(tr, depth)) : p.fixedSize ? 1 / persp : 1;
     const size = (p.follow ?? 0) * persp, s = size / EM;
-    const c = p.follow && F && sh ? followLine(tr, {id: p.tile, scale: tr.tileScale(p.tile.z)} as RenderItem<unknown>, l, sh.lines[0], s, ax, ay, Math.max(0, sh.width * s), sh.height * s, flat ? s / persp / persp : 0, fit, !!p.glyphsUp, F, false) : null;
-    if (c) { d.curve = c.curve; d.ground = c.ground; d.size = (flat ? size / persp / persp : size) * fit; }
+    const it = F?.it;
+    if (it) { it.id = p.tile; it.scale = tr.tileScale(p.tile.z); }
+    const c = p.follow && F && sh ? followLine(tr, it as RenderItem<unknown>, l, sh.lines[0], s, ax, ay, Math.max(0, sh.width * s), sh.height * s, flat ? s / persp / persp : 0, fit, !!p.glyphsUp, F, false) : null;
+    if (c) {
+        // (Into the arrays of the copy, so that a frame makes none.)
+        const nc = c.nc!, dcv = d.curve && d.curve.length === nc ? d.curve : (d.curve = new Array(nc));
+        for (let i = 0; i < nc; i++) dcv[i] = c.curve[i];
+        if (c.ground) { const ng = c.ng!, dgr = d.ground && d.ground.length === ng ? d.ground : (d.ground = new Array(ng)); for (let i = 0; i < ng; i++) dgr[i] = c.ground[i]; } else d.ground = undefined;
+        d.size = (flat ? size / persp / persp : size) * fit; }
     else {
         // (Ground text: the size above gives the length of the glyphs, and the triples of `ground` only their direction.)
         const cc = sc * kc, cs = ss * kc;
         if (curve && dc) for (let i = 0; i < curve.length; i += 3) { const cx = curve[i], cy = curve[i + 1]; dc[i] = cx * cc - cy * cs; dc[i + 1] = cx * cs + cy * cc; dc[i + 2] = curve[i + 2] + (rotate && !p.glyphsUp ? st : 0); }
         if (ground && dg && (rotate || turned)) for (let i = 0; i < ground.length; i += 3) { const cx = ground[i + 1], cy = ground[i + 2], tg = p.glyphsUp ? 0 : ss, cg = p.glyphsUp ? 1 : sc; dg[i] = ground[i]; dg[i + 1] = cx * cg - cy * tg; dg[i + 2] = cx * tg + cy * cg; }
     }
+    if (view !== undefined && p.follow) d.view = view;
     if (p.frame && d.frame && (rotate || turned)) turnFrame(p.frame, d.frame, gc, gs);
     if (p.icon && d.icon) {
         // (The icon's offset from the anchor grows as the icon does, which is not as its text does: see `fixedSize`.)
@@ -1330,6 +1344,8 @@ export class LineLists {
     xs: number[] = []; ys: number[] = []; us: number[] = []; vs: number[] = []; cum: number[] = [];
     curve: number[] = []; ground: number[] = []; mids: number[] = []; at: number[] = []; turns: number[] = []; path: number[] = []; along: number[] = [];
     pt: [number, number, number] = [0, 0, 0];
+    /** The tile of `moveLabel`, written for each label. */
+    it = {id: undefined as unknown as TileID, scale: 1};
 }
 /** Reverses the first `n` numbers of `a`. */
 const reverseFirst = (a: number[], n: number) => { for (let i = 0, j = n - 1; i < j; i++, j--) { const v = a[i]; a[i] = a[j]; a[j] = v; } };
@@ -1365,7 +1381,7 @@ const hiddenAt = (tr: Transform, id: TileID, u: number, v: number) => {
 function followLine(
     tr: Transform, it: RenderItem<unknown>, l: LabelSrc, line: {advances: number[]}, s: number, ax: number, ay: number, w: number, h: number, flat = 0, fit = 1, up = false,
     F = new LineLists(), circles = true,
-): {curve: number[]; ground?: number[]; boxes: Circle[]} | null {
+): {curve: number[]; ground?: number[]; boxes: Circle[]; nc?: number; ng?: number} | null {
     const path = l.path!, n = path.length / 2;
     // On the globe the ground has the scale of the sphere at the anchor (MapLibre GL JS's `getPitchedTextCorrection`):
     // the cosine of the latitude of the anchor over that of the center, mixed with Mercator by the globeness.
@@ -1497,7 +1513,7 @@ function followLine(
     // (Here `text-padding` stays in pixels of the screen, as MapLibre GL JS adds it to the radius of the circles.)
     if (!most) return null;
     // (In a frame between placements the circles are not needed: see `moveLabel`.)
-    if (!circles) return {curve: curve.slice(0, nc), ground: k ? ground.slice(0, ng) : undefined, boxes: []};
+    if (!circles) return {curve, ground: k ? ground : undefined, boxes: [], nc, ng};
     // As in MapLibre GL JS, the circles follow the line itself between the first and the last glyph, through its points,
     // and not the chords between the centers of the glyphs, which cut the corners of a bend (#3091). (With `text-offset`
     // across the line the centers of the glyphs stay the path.) A single glyph has a path of one point, twice.

@@ -443,6 +443,8 @@ export class Engine {
     private placeAngle = 0;
     /** The lists in which `moveLabel` lays text along its line in each frame. */
     private lineLists = new LineLists();
+    /** The view of the last frame (`moveLabel` keeps a label along a line while it stays): its signature, its layers and its number. */
+    private viewSig = ''; private viewLayers: unknown = null; private viewId = 0;
     private placeZoom = 0;
     /** The lowest zoom of the camera since it was last at rest (see `low` of `placing`). */
     private lowZoom = 0;
@@ -2465,6 +2467,11 @@ export class Engine {
             if (!m) { const L = this.layers.find(l => l.id === id), z = tr.zoom; moves.set(id, m = L?.type === 'symbol' ? [[L.p.translate.eval(z), L.p.translateAnchor.eval(z)], [L.p.iconTranslate.eval(z), L.p.iconTranslateAnchor.eval(z)]] : []); }
             return m;
         };
+        // (A label along a line is laid out again only in a frame with a new `view`: see `moveLabel`. With terrain the heights
+        // can change without the camera, so each frame is new.)
+        const sig = `${camera},${tr.width},${tr.height},${tr.globeness},${this.placeAngle}`;
+        if (sig !== this.viewSig || this.viewLayers !== this.layers) { this.viewSig = sig; this.viewLayers = this.layers; this.viewId++; }
+        const viewNo = tr.heightAt ? undefined : this.viewId;
         for (const [key, st] of this.labels) {
             if (st.opacity !== st.target) {
                 st.opacity = fadeStep(st.opacity, st.target, dt, this.fade, !this.wentIdle);
@@ -2493,7 +2500,7 @@ export class Engine {
             // (A symbol at a point that is aligned with the map turns with the map between placements, and a label along a
             // line follows its line (see `moveLabel`); otherwise they would hold the old angle and then snap, which reads as
             // rocking while the map rotates.)
-            st.turned = moveLabel(tr, p, d, q[0], q[1], q[2], turn, !!st.turned, movesOf(p.layer), this.lineLists);
+            st.turned = moveLabel(tr, p, d, q[0], q[1], q[2], turn, !!st.turned, movesOf(p.layer), this.lineLists, viewNo);
             if (p.icon?.merc) d.icon!.corners = globeness ? groundCorners(tr, p, q[2]) : undefined;
         }
         // Labels are drawn in the order of the layers, as in MapLibre GL JS: placement puts the top layer first, and an
