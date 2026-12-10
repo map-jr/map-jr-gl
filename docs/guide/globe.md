@@ -356,11 +356,8 @@ transparent. To fill it, set the CSS `background` of the container, the element 
 
 ## Stars and the color of space
 
-Three properties of the `sky` of the style fill the space around the globe. Both entries read them. They are
-extensions of this library: the MapLibre style specification does not have them, and MapLibre GL JS rejects a style
-that has them (`unknown property "star-intensity"`). `space-color` and `star-intensity` follow the properties of the
-same names of the root property `fog` of the Mapbox style specification. `milky-way-intensity` is a property of this
-library alone.
+Three properties of the `sky` of the style fill the space around the globe. Both entries read them. `space-color` and
+`star-intensity` follow the properties of the same names of the root property `fog` of the Mapbox style specification.
 
 | Property | Type | Default | What it does |
 |---|---|---|---|
@@ -423,10 +420,16 @@ map.on('style.load', () => {
 - The map draws space, the stars and the Milky Way only where the ray of a pixel misses the sphere. The sky and the
   atmosphere are drawn over them, so they fade near the edge of the globe and are hidden when the camera is low in the
   atmosphere.
-- The stars are a random pattern, and not the stars of a catalog. The Milky Way lies where it is in the real sky, with
-  the sky turned so that right ascension 0 is over longitude 0, as at a sidereal time of 0 at Greenwich. Its shape is
-  made up: a band about 7 degrees wide that widens and brightens toward the galactic center in Sagittarius, with
-  clumps and a dark lane from Cygnus to Centaurus. It does not change with the time of day.
+- The stars are a random pattern, and not the stars of a catalog.
+- The Milky Way and its parts are where they are in the real sky, with the sky turned so that right ascension 0 is
+  over longitude 0, as at a sidereal time of 0 at Greenwich. It does not change with the time of day. The details
+  inside its parts are generated, so the image is not a photograph of the sky. The map draws these parts:
+  - the band, which is brightest and widest toward the galactic center;
+  - the bulge and the star clouds of Sagittarius and Scutum;
+  - the dust of the Great Rift from Cygnus to Centaurus, the dark clouds of Ophiuchus and the Coalsack, which also
+    hide most of the stars behind them;
+  - the red glow of the nebulae of Sagittarius, Carina and Cygnus;
+  - the Magellanic Clouds and the Andromeda galaxy.
 - The stars and the Milky Way are fixed to the globe: they turn when the globe turns, and they keep their place and
   their size when the map zooms. A star is 1 to 3 CSS pixels wide at any pixel ratio. Nothing twinkles or moves, so a
   map at rest draws no frames for them.

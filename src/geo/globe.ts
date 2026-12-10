@@ -460,16 +460,22 @@ void main() {
 // are not smaller) holds a star with a probability of 0.4, at a place, a brightness and a tint from a hash of the cell.
 // A star is a spot of 1 to 3 pixels (w, in device pixels), so it keeps its size at every zoom; most are faint, and a
 // lower intensity shows fewer of them. The hash is lowbias32 of hash-prospector (public domain).
-// The Milky Way lies along the galactic plane of the real sky, with the sky turned so that right ascension 0 is over
-// longitude 0 (G is the galactic center, Y the direction of galactic longitude 90 and N the galactic north pole, J2000):
-// a band about 7 degrees wide that widens and brightens toward the center, with clumps of value noise and a dark lane
-// (the Great Rift) from Cygnus to Centaurus, and more stars near it. The band is made up; only its place is real.
-// u_halo is the change to the globe and the device pixels per pixel; u_stars has the two intensities.
+// The Milky Way lies where it is in the real sky, turned so that right ascension 0 is over longitude 0 (G is the
+// galactic center, Y the direction of galactic longitude 90 and N the galactic north pole, J2000). Its light is a model
+// of what a dark sky shows, with the places of its parts from their galactic coordinates: a disk that is brightest and
+// thickest toward the center and has wings of light on each side; the bulge with the star clouds of Sagittarius and
+// Scutum; the brighter parts in Cygnus, Carina and Norma; the Magellanic Clouds and the Andromeda galaxy; and the red
+// glow of the nebulae of Sagittarius, Carina and Cygnus. Large star clouds and the grain of unresolved stars come from
+// value noise. Dust dims and reddens it in filaments (ridged value noise) along the whole plane, most in one lane north
+// of the plane, the Great Rift from Cygnus to Centaurus, north of the bulge in Ophiuchus and in the Coalsack, and it
+// hides most of the stars behind it. The light saturates as 1 - e^-x. The details are made up, so it
+// is not a picture of the sky. u_halo is the change to the globe and the device pixels per pixel; u_stars has the
+// intensity of the stars and of the Milky Way.
 export const SPACE: [string, string] = [HALO[0], `
 uniform mat3 u_rays; uniform vec3 u_cam; uniform vec4 u_space; uniform vec2 u_stars; uniform vec2 u_halo; uniform vec2 u_view; out vec4 o;
 const vec3 G = vec3(-0.87344, -0.48384, -0.05488), Y = vec3(-0.44483, 0.74698, 0.49411), N = vec3(-0.19808, 0.45598, -0.86767);
 uint mix32(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; return x ^ (x >> 16); }
-float hash(vec3 i) { uvec3 u = uvec3(ivec3(i) + 4096); return float(mix32(u.x + mix32(u.y + mix32(u.z))) >> 8) / 16777216.0; }
+float hash(vec3 i) { uvec3 u = uvec3(ivec3(i) + 4096); return float(mix32(u.x + 8192u * (u.y + 8192u * u.z)) >> 8) / 16777216.0; }
 float noise(vec3 p) {
   vec3 i = floor(p), f = fract(p), e = vec3(1.0, 0.0, 0.0);
   f = f * f * (3.0 - 2.0 * f);
@@ -477,18 +483,36 @@ float noise(vec3 p) {
     mix(mix(hash(i + e.yyx), hash(i + e.xyx), f.x), mix(hash(i + e.yxx), hash(i + e.xxx), f.x), f.y), f.z);
 }
 float fbm(vec3 p) { return 0.5 * noise(p) + 0.25 * noise(p * 2.03) + 0.125 * noise(p * 4.01) + 0.0625 * noise(p * 8.05); }
+// A Gaussian of the angle from the galactic longitude and latitude e.xy, with the sizes e.zw in radians.
+float blob(float l, float b, vec4 e) { vec2 d = vec2((mod(l - e.x + 3.1415927, 6.2831853) - 3.1415927) * cos(b), b - e.y) / e.zw; return exp(-dot(d, d)); }
 void main() {
   vec3 q = u_rays * vec3(gl_FragCoord.x / u_halo.y, u_view.y - gl_FragCoord.y / u_halo.y, 1.0), r = normalize(q), m = abs(r);
-  float c = dot(r, -u_cam), band = 0.0;
+  float c = dot(r, -u_cam), band = 0.0, dim = 1.0;
   if (c > 0.0 && dot(u_cam, u_cam) - c * c < 1.0) discard;
   o = u_space;
   if (u_stars.y > 0.0) {
-    // (b and l: the galactic latitude and longitude in radians; k: the light near the center, which also widens the band.)
-    float b = asin(dot(r, N)), l = atan(dot(r, Y), dot(r, G)), k = exp(-l * l / 1.4), wb = b / (0.1 + 0.1 * k), n = fbm(r * 14.0);
-    band = exp(-wb * wb);
-    float lane = exp(-pow((b - 0.012) / (0.025 + 0.02 * n), 2.0)) * smoothstep(-0.7, -0.3, l) * smoothstep(1.5, 0.9, l);
-    float t = clamp(u_stars.y * (band * (0.25 + 0.75 * k) * (0.25 + 1.4 * n * n) * (0.7 + 0.6 * noise(r * 90.0)) + 0.5 * exp(-(l * l + 4.0 * b * b) / 0.06)) * (1.0 - 0.8 * lane) * 0.6, 0.0, 1.0);
-    o = vec4(t * mix(vec3(0.75, 0.8, 1.0), vec3(1.0, 0.88, 0.72), k), t) + (1.0 - t) * o;
+    // (b and l: the galactic latitude and longitude in radians; h: the half height of the disk.)
+    float b = asin(clamp(dot(r, N), -1.0, 1.0)), l = atan(dot(r, Y), dot(r, G)), al = abs(l), h = 0.07 + 0.11 * exp(-al / 0.6);
+    float n = fbm(r * 12.0), big = fbm(r * 4.0 + 3.0), ridge = pow(1.0 - abs(2.0 * fbm(r * 27.0 + 7.0) - 1.0), 3.0);
+    float disk = (0.55 * exp(-b * b / (h * h)) + 0.45 * exp(-abs(b) / (1.5 * h))) * (0.3 + 0.7 * exp(-al / 1.2)
+      + 0.35 * blob(l, b, vec4(1.31, 0.0, 0.25, 0.1)) + 0.35 * blob(l, b, vec4(-1.27, -0.01, 0.22, 0.1)) + 0.25 * blob(l, b, vec4(-0.5, 0.0, 0.3, 0.1)));
+    float bulge = 0.9 * blob(l, b, vec4(0.0, -0.04, 0.3, 0.2)) + 0.7 * blob(l, b, vec4(0.03, -0.07, 0.09, 0.06))
+      + 0.5 * blob(l, b, vec4(0.21, -0.02, 0.035, 0.03)) + 0.45 * blob(l, b, vec4(0.47, -0.035, 0.06, 0.045));
+    float far = (0.5 * blob(l, b, vec4(-1.388, -0.574, 0.09, 0.075)) + 0.25 * blob(l, b, vec4(-1.39, -0.58, 0.05, 0.02)) + 0.35 * blob(l, b, vec4(-0.998, -0.773, 0.04, 0.025))) * (0.4 + 1.2 * n)
+      + 0.6 * blob(l, b, vec4(2.115, -0.3765, 0.03, 0.008));
+    float red = 0.3 * blob(l, b, vec4(0.1, -0.02, 0.02, 0.015)) + 0.35 * blob(l, b, vec4(-1.27, -0.01, 0.03, 0.02)) + 0.25 * blob(l, b, vec4(1.49, -0.01, 0.04, 0.03));
+    // (The Great Rift: one lane north of the plane that splits the band from Cygnus to Sagittarius and fades into Centaurus.)
+    float rift = smoothstep(-0.75, -0.3, l) * smoothstep(1.45, 1.05, l), lb = b - 0.025 - 0.02 * sin(3.0 * l), lw = 0.018 + 0.022 * rift + 0.015 * n;
+    float dust = (exp(-lb * lb / (lw * lw)) * (0.3 + 1.1 * rift) + 0.35 * exp(-b * b / 0.0003)) * (0.1 + 1.3 * ridge) * (0.5 + big)
+      + ridge * (0.9 * blob(l, b, vec4(-0.03, 0.12, 0.06, 0.07)) + 0.6 * blob(l, b, vec4(-0.1, 0.28, 0.04, 0.05))) + 1.5 * blob(l, b, vec4(-1.03, -0.017, 0.055, 0.04)) * (0.3 + 1.2 * n);
+    float light = (disk + bulge) * (0.3 + 0.9 * n) * (0.4 + 1.2 * big) * (0.7 + 0.35 * noise(r * 120.0) + 0.25 * noise(r * 330.0)) + far;
+    dim = exp(-1.8 * dust);
+    band = min(light * dim, 1.0);
+    vec3 col = mix(vec3(0.8, 0.87, 1.0), vec3(1.0, 0.8, 0.58), min(bulge + 0.25 * exp(-al / 0.6), 1.0)) * mix(vec3(1.0, 0.72, 0.55), vec3(1.0), dim);
+    vec3 e = 1.0 - exp(-u_stars.y * 1.5 * (col * light * dim + vec3(1.0, 0.4, 0.55) * red * n));
+    float t = max(e.r, max(e.g, e.b));
+    o = vec4(e, t) + (1.0 - t) * o;
+    dim = mix(1.0, dim, 0.8);
   }
   if (u_stars.x > 0.0) {
     int a = m.x > m.y && m.x > m.z ? 0 : m.y > m.z ? 1 : 2;
@@ -498,7 +522,7 @@ void main() {
     vec4 v = vec4((uvec4(h) >> uvec4(0, 8, 16, 24)) & 255u) / 255.0;
     // (The size of a cell in radians, over the size of a device pixel in radians, gives the distance in device pixels.)
     float l = pow(float(mix32(h) >> 8) / 16777216.0, 6.0), d = length(fract(g) - 0.25 - 0.5 * v.yz) * 0.0098175 * length(q) * u_halo.y / length(u_rays[0]), w = u_halo.y * (0.5 + l);
-    float t = v.x < 0.4 + 0.4 * band ? min(l * u_stars.x * exp(-d * d / (w * w)) * 4.0, 1.0) : 0.0;
+    float t = v.x < (0.4 + 0.45 * band) * dim ? min(l * dim * u_stars.x * exp(-d * d / (w * w)) * 4.0, 1.0) : 0.0;
     o = vec4(t * mix(vec3(0.8, 0.87, 1.0), vec3(1.0, 0.9, 0.8), v.w), t) + (1.0 - t) * o;
   }
   o *= u_halo.x;
