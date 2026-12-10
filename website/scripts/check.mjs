@@ -1276,19 +1276,30 @@ try {
             const pitched = await page.waitForFunction(() => Math.round(document.querySelector('[data-home-map]').__homeMap.state.get().view.pitch) === 20, null, {timeout: 5000}).then(() => true, () => false);
             check('home page: the slider "Pitch" of the demo "Camera" sets the pitch of the map', pitched);
             // A place of "Fly to" is a flight, also when it is far: on the way the map is between the two places. The flight
-            // starts after `preload: true` has waited up to 2 s for tiles, and in software WebGL the frames are slow, so the
-            // samples run until the map is at Tokyo, for at most 20 s.
+            // starts after `preload: true` has waited up to 2 s for tiles and lasts 5 s. The samples run until the map has
+            // stopped at Tokyo, for at most 30 s. In software WebGL on a busy machine a frame can take longer than the whole
+            // flight, and then the view changes once, at the end (#4018); the map is "moving" for the time of the flight all
+            // the same, and a jump or an ease of 500 ms is not. So the flight shows in a view between the places, or in
+            // 4.5 s of `moving` when the samples show fewer than 3 places (rounded to degrees).
             await page.locator('[data-choice="place-Tokyo"]').click();
             const flying = await page.evaluate(() => new Promise(done => {
                 const map = document.querySelector('[data-home-map]').__homeMap;
                 const start = map.state.get().view.center[0], seen = [];
+                let from = 0, took = 0;
+                const began = performance.now();
                 const timer = setInterval(() => {
-                    const x = map.state.get().view.center[0];
+                    const {moving, view} = map.state.get(), x = view.center[0];
                     seen.push(Math.round(x));
-                    if (Math.abs(x - 139.77) < 1 || seen.length >= 200) { clearInterval(timer); done({between: seen.some(each => Math.abs(each - start) > 1 && Math.abs(each - 139.77) > 1), seen: [...new Set(seen)].join(' ')}); }
-                }, 100);
+                    if (moving && !from) from = performance.now();
+                    const arrived = Math.abs(x - 139.77) < 1 && !moving && from;
+                    if (arrived || performance.now() - began > 30000) {
+                        clearInterval(timer);
+                        took = from ? performance.now() - from : 0;
+                        done({between: seen.some(each => Math.abs(each - start) > 1 && Math.abs(each - 139.77) > 1), views: new Set(seen).size, took, seen: [...new Set(seen)].join(' ')});
+                    }
+                }, 50);
             }));
-            check('home page: "Fly to" Tokyo flies and does not jump', flying.between, flying.seen);
+            check('home page: "Fly to" Tokyo flies and does not jump', flying.between || flying.views < 3 && flying.took >= 4500, `${flying.seen}, ${flying.views} places, moving for ${Math.round(flying.took)} ms`);
             // The demo "Query": a click asks the map, and the panel shows the answer.
             await page.locator('[data-demo-tab="query"]').click();
             const answerHeight = () => page.locator('[data-home-answer]').evaluate(element => element.getBoundingClientRect().height);
