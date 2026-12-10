@@ -2386,7 +2386,8 @@ export class Engine {
                     const v = this.tiles.get(source + '|' + id.key), failed = v?.state === 'error' && !v.missing;
                     // (Between its first retries, it waits for its next request, as a tile of the view does (#1644).)
                     if (failed && t && (t.state === 'loading' && !background(t) || t.retryAt && t.tries! < TILE_RETRIES)) { complete = false; if (t.used < 0) t.used = frameNo; }
-                    if (!t) { if (failed || (this.wentIdle || complete && performance.now() - this.born > 3000) && (!soon || later.has(k))) { this.request(source, oid, key); const made = this.tiles.get(key); if (made) made.used = failed ? frameNo : -1, made.quiet = true; if (failed) complete = false; } } else {
+                    // (During an animation, the overview of a tile that the view at the arrival draws is requested as at other times.)
+                    if (!t) { if (failed || (this.wentIdle || complete && performance.now() - this.born > 3000) && (!soon || later.has(id.key))) { this.request(source, oid, key); const made = this.tiles.get(key); if (made) made.used = failed ? frameNo : -1, made.quiet = true; if (failed) complete = false; } } else {
                         if (t.state !== 'loading') t.used = frameNo;
                         // Keep the overview current too, or it would flash old data when it stands in for a missing tile.
                         this.refresh(source, oid, key, t);
