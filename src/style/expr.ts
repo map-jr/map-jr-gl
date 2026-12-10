@@ -672,7 +672,9 @@ export function compileExpr(e: any, flags: Flags): Fn {
                         f = null;
                         if (!warned) {
                             warned = true;
-                            warnOnce(`E583 number-format: Intl.NumberFormat does not accept the options ${JSON.stringify({locale: l, 'min-fraction-digits': mn, 'max-fraction-digits': mx, currency: cur, unit: u})} (${(err as Error).message}). The expression gives the number as plain text. Pass a BCP 47 locale, an ISO 4217 currency and a unit that Intl.NumberFormat supports.`);
+                            // (Cut short: a locale from the data can be long.)
+                            const options = JSON.stringify({locale: l, 'min-fraction-digits': mn, 'max-fraction-digits': mx, currency: cur, unit: u}).slice(0, 200);
+                            warnOnce(`E583 number-format: Intl.NumberFormat does not accept the options ${options} (${(err as Error).message}). The expression gives the number as plain text. Pass a BCP 47 locale, an ISO 4217 currency and a unit that Intl.NumberFormat supports.`);
                         }
                     }
                     if (cache.size >= 64) cache.clear();
