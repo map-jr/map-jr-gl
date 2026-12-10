@@ -2875,6 +2875,60 @@ addSource: the style has a source with the id "<id>" already. Remove that source
 new Map(): "<member>" is not an option of the map, so it has no effect. Did you mean "<near>"? Check the spelling against the options of MapLibre GL JS, or remove "<member>".
 ```
 
+## E4073
+
+`Error` `Server renderer`
+
+```text
+the PMTiles archive <at> is not JSON. Check that the URL gives the PMTiles archive and not a page of HTML or an error.
+```
+
+```text
+the PMTiles archive <at> is not JSON. Check that the URL gives the <kind> and not a page of HTML or an error.
+```
+
+```text
+the <kind> <at> is not JSON. Check that the URL gives the PMTiles archive and not a page of HTML or an error.
+```
+
+```text
+the <kind> <at> is not JSON. Check that the URL gives the <kind> and not a page of HTML or an error.
+```
+
+## E14073
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E14073 https://map-jr.org/e/14073 url=… megabytes=…
+```
+
+`Development build`
+
+```text
+The picture <url> in an SVG image is larger than <megabytes> MB, so it is left out. Give a smaller picture.
+```
+
+## E24073
+
+Removed after 0.13.0.
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E24073 https://map-jr.org/e/24073 image=…
+```
+
+`Development build`
+
+```text
+addImage("<image name>"): the image comes from another origin without CORS, so its pixels cannot be read. Load it with crossOrigin = "anonymous" from a server that sends Access-Control-Allow-Origin, or pass its URL to addImage().
+```
+
 ## E277
 
 `Error` `Both entries`

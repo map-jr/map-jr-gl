@@ -2500,9 +2500,14 @@ export class Map {
         for (const url of urls) {
             let data = this.embedded.get(url);
             if (!data) {
-                data = fetch(url.replace(/&#38;|&amp;/g, '&')).then(async res => {
+                // (The URL can come from a feature, through a slot: it goes through `transformRequest` and the protocols with the
+                // kind `Image`, and a picture above the limit is not read, #4073.)
+                data = this.fetchAs('Image')(url.replace(/&#38;|&amp;/g, '&')).then(async res => {
                     if (!res.ok) throw httpError('marker image', url, res.status);
+                    const megabytes = EMBED_LIMIT / 1048576, tooLarge = () => new Error(`[map-jr-gl] E14073 The picture ${url} in an SVG image is larger than ${megabytes} MB, so it is left out. Give a smaller picture.`);
+                    if (+(res.headers.get('content-length') ?? 0) > EMBED_LIMIT) { res.body?.cancel(); throw tooLarge(); }
                     const blob = await res.blob();
+                    if (blob.size > EMBED_LIMIT) throw tooLarge();
                     return new Promise<string>((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result as string); r.onerror = () => reject(r.error); r.readAsDataURL(blob); });
                 });
                 this.embedded.set(url, data);
@@ -3177,6 +3182,8 @@ function paddingOf(p: PaddingInput): [number, number, number, number] {
 
 /** The largest number of variants of one SVG template that a map draws. The values come from data, and the texture of the images has a fixed size. */
 const MAX_VARIANTS = 1000;
+/** The largest picture, in bytes, that an SVG image (a template or a marker) takes into itself (#4073). */
+const EMBED_LIMIT = 10 * 1048576;
 /** The longest SVG file (in bytes) that `addImage` reads as text to find its size; a longer one is drawn at its natural size (#2828). */
 const MAX_SVG = 200_000;
 /** The style sheet of the controls, constructed once for each document (see `styles`). */
