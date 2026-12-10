@@ -140,6 +140,7 @@ http.createServer(async (req, res) => {
         // MapLibre GL JS itself, for the side-by-side benchmark page.
         if (url.pathname.startsWith('/ml/')) {
             const file = path.join(root, 'node_modules/maplibre-gl/dist', path.basename(url.pathname));
+            if (!existsSync(file)) return send(404, 'text/plain', 'Not found');
             return send(200, file.endsWith('.css') ? 'text/css' : 'text/javascript', await readFile(file));
         }
         // The static pages that `pnpm site` builds into site-dist/: the harness page of the examples at /site/examples/run.html,
