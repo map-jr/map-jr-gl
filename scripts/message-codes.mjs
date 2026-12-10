@@ -72,7 +72,6 @@ const valueNames = [
     ['control-specs.ts', 160, 'name', 'control'],
     ['engine.ts', 590, 'name', 'source'],
     ['engine.ts', 494, 'f.name ?? f.family', 'font'],
-    ['expr.ts', 583, "JSON.stringify({locale: l, 'min-fraction-digits': mn, 'max-fraction-digits': mx, currency: cur, unit: u})", 'options'],
     ['gpu-error.ts', 10205, "status ? ` (${status}).` : '.'", 'status'],
     ['host.ts', 20121, 'name', 'image'],
     ['host.ts', 50121, 'name', 'image'],

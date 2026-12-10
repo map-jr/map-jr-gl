@@ -386,6 +386,7 @@ function compileArray(e: any[], flags: Flags): Fn {
                 if (!k) {
                     const options: Intl.CollatorOptions = {sensitivity: cs ? (ds ? 'variant' : 'case') : ds ? 'accent' : 'base', usage: 'search'};
                     try { k = new Intl.Collator(lang ?? undefined, options); } catch { k = new Intl.Collator(undefined, options); } // a language tag that the browser does not know
+                    if (made.size >= 64) made.clear(); // (a locale from the data cannot grow it without limit)
                     made.set(key, k);
                 }
                 return k;
@@ -682,7 +683,9 @@ function compileArray(e: any[], flags: Flags): Fn {
                         f = null;
                         if (!warned) {
                             warned = true;
-                            warnOnce(`E583 number-format: Intl.NumberFormat does not accept the options ${JSON.stringify({locale: l, 'min-fraction-digits': mn, 'max-fraction-digits': mx, currency: cur, unit: u})} (${(err as Error).message}). The expression gives the number as plain text. Pass a BCP 47 locale, an ISO 4217 currency and a unit that Intl.NumberFormat supports.`);
+                            // (Cut short: a locale from the data can be long.)
+                            const options = JSON.stringify({locale: l, 'min-fraction-digits': mn, 'max-fraction-digits': mx, currency: cur, unit: u}).slice(0, 200);
+                            warnOnce(`E583 number-format: Intl.NumberFormat does not accept the options ${options} (${(err as Error).message}). The expression gives the number as plain text. Pass a BCP 47 locale, an ISO 4217 currency and a unit that Intl.NumberFormat supports.`);
                         }
                     }
                     if (cache.size >= 64) cache.clear();

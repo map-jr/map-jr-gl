@@ -332,8 +332,8 @@ export class Map {
     private loadedSources = new Set<string>();
     private sourceRules = new globalThis.Map<string, {text: string; data: unknown; v: number}>();
     private sourceVersion = 0;
-    /** Global state values set at runtime, on top of the style's defaults. */
-    private globalState: Record<string, unknown> = {};
+    /** Global state values set at runtime, on top of the style's defaults. (No prototype: "__proto__" is a name like any other, #3577.) */
+    private globalState: Record<string, unknown> = Object.create(null);
     protected zooming = false; protected rotating = false; protected pitching = false; protected rolling = false;
     /** Whether a drag with Ctrl and the right button rolls the map (the compat option `rollEnabled`). */
     protected rollEnabled = false;

@@ -303,6 +303,10 @@ test('expressions: number-format with an option that Intl.NumberFormat rejects g
         assert.equal(run(['number-format', 1234.5, {locale: 7}]), '1234.5');
         assert.equal(warnings.length, 1);
         assert.match(warnings[0], /"locale":7/);
+        // A long locale from the data does not reach the message whole (#4076).
+        warnings.length = 0;
+        assert.equal(run(['number-format', 1234.5, {locale: 'x'.repeat(100000)}]), '1234.5');
+        assert.ok(warnings[0].length < 600, `${warnings[0].length} characters`);
         // One expression warns once, however many values of a property are wrong, and a good value still formats.
         warnings.length = 0;
         const f = compileExpr(['number-format', 2, {locale: 'en-US', currency: ['get', 'c']}], {dd: false, zoom: false});
