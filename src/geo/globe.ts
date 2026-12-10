@@ -536,7 +536,7 @@ void main() {
   o *= u_halo.x;
 }`];
 
-// The real stars of the Yale Bright Star Catalog down to magnitude 5 (bright-stars.ts, the part `stars`), as points
+// The real stars of the Yale Bright Star Catalog down to magnitude 3.5 (bright-stars.ts, the part `stars`), as points
 // over SPACE, on the same turned sky as the Milky Way. a_star has the right ascension and the declination in radians,
 // the magnitude and B-V. u_inv takes a direction to the screen (the inverse of u_rays). A star of magnitude 2.4 has the
 // full light at star-intensity 1, and each magnitude below that has 2.5 times less. A brighter star is also wider (with
@@ -562,12 +562,15 @@ function invert3(m: number[]): number[] {
     return [A, c * h - b * i, b * f - c * e, B, a * i - c * g, c * d - a * f, C, b * g - a * h, a * e - b * d].map(v => v / det);
 }
 
-/** The vertex array of the stars of bright-stars.ts on the context gl: four floats for each star (see `STARS`). */
+/**
+ * The vertex array of the stars of bright-stars.ts on the context gl: four floats for each star (see `STARS`), from the
+ * four numbers in base 36 of each star there (see scripts/bright-stars.mjs).
+ */
 function starArray(gl: WebGL2RenderingContext, data: string) {
-    const bytes = Uint8Array.from(atob(data), ch => ch.charCodeAt(0)), n = bytes.length / 6, a = new Float32Array(n * 4);
-    for (let i = 0; i < n; i++) {
-        const k = i * 6;
-        a.set([(bytes[k] << 8 | bytes[k + 1]) / 65536 * 2 * PI, ((bytes[k + 2] << 8 | bytes[k + 3]) / 65535 - 0.5) * PI, bytes[k + 4] / 20 - 2, bytes[k + 5] / 80 - 0.5], i * 4);
+    const f = data.split(',').map(s => parseInt(s, 36)), n = f.length / 4, a = new Float32Array(n * 4);
+    for (let i = 0, dec = 0; i < n; i++) {
+        dec += f[i * 4];
+        a.set([f[i * 4 + 1] / 8192 * 2 * PI, (dec / 30 - 90) * RAD, f[i * 4 + 2] / 10 - 2, f[i * 4 + 3] / 10 - 0.5], i * 4);
     }
     const vao = gl.createVertexArray()!, buffer = gl.createBuffer();
     gl.bindVertexArray(vao);

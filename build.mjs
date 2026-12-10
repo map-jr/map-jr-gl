@@ -192,7 +192,7 @@ const noColorsOnPage = {
 };
 /**
  * The standalone files have no real stars (#4108): their worker copy and their page code do not contain the part
- * `stars`, the catalog of the stars around the globe, which would add about 10 KB (gzip) to each copy. A map there draws
+ * `stars`, the catalog of the stars around the globe, which would add about 1.6 KB (gzip) to each copy. A map there draws
  * the generated stars only, as when the part fails to load.
  */
 const noStars = {

@@ -218,7 +218,7 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
   shifts and two multipliers the shader copies. The rest of the shader is new.
 - The Yale Bright Star Catalog, 5th edition (Hoffleit and Warren, 1991), as distributed by the Harvard-Smithsonian
   Center for Astrophysics (tdc-www.harvard.edu/catalogs/bsc5.html), NASA HEASARC and CDS (catalog V/50): the
-  positions, magnitudes and colors of the stars down to magnitude 5 around the globe (`src/geo/bright-stars.ts`, which
+  positions, magnitudes and colors of the stars down to magnitude 3.5 around the globe (`src/geo/bright-stars.ts`, which
   `scripts/bright-stars.mjs` writes from the catalog). The distributors state no license; the values are measurements.
 - The Mapbox style specification (docs.mapbox.com/style-spec, the root property `fog`): the names `star-intensity` and
   `space-color` of `sky` and their meaning come from its documentation. No code of Mapbox was read, and the stars are
