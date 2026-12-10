@@ -70,8 +70,9 @@ const sizes = [
     ...readdirSync('dist').filter(f => /^map-jr-gl-worker-\w+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), f === 'map-jr-gl-worker-mlt.js' ? 20 : 12]),
     // The standalone files (everything in one file, for a page without a bundler or an import map), the module for Nuxt,
     // the adapter for Svelte and the on-demand chunks that are not parts of the worker. Their ceilings are about 15%
-    // above their size on 2026-12-03 (#693, the owner's decision), and they only catch an accident.
-    ['map-jr-gl-standalone.js', gz(['map-jr-gl-standalone.js']), 440],
+    // above their size on 2026-12-03 (#693, the owner's decision), and they only catch an accident. The owner raised the
+    // ceiling of map-jr-gl-standalone.js to 450 KB for space around the globe (#4108, 2026-12-10).
+    ['map-jr-gl-standalone.js', gz(['map-jr-gl-standalone.js']), 450],
     ['map-jr-gl-maplibre-compat-standalone.js', gz(['map-jr-gl-maplibre-compat-standalone.js']), 425],
     // The module for Nuxt and the files that it adds to an application (`nuxt-*.js`: the Nitro plugin of the cache, the
     // image route, `<MapJrImage>`). They run in Nuxt at build time or on the server, or load only on a page with an image.
