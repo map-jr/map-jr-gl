@@ -2991,22 +2991,18 @@ new Map(): "<member>" is not an option of the map, so it has no effect. Did you 
 
 ## E4073
 
-`Error` `Server renderer`
+`Error` `Both entries`
+
+`Production build`
 
 ```text
-the PMTiles archive <at> is not JSON. Check that the URL gives the PMTiles archive and not a page of HTML or an error.
+[map-jr-gl] E4073 https://map-jr.org/e/4073 what=… url=…
 ```
 
-```text
-the PMTiles archive <at> is not JSON. Check that the URL gives the <kind> and not a page of HTML or an error.
-```
+`Development build`
 
 ```text
-the <kind> <at> is not JSON. Check that the URL gives the PMTiles archive and not a page of HTML or an error.
-```
-
-```text
-the <kind> <at> is not JSON. Check that the URL gives the <kind> and not a page of HTML or an error.
+the <what> <url> is not JSON. Check that the URL gives the <what> and not a page of HTML or an error.
 ```
 
 ## E14073

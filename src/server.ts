@@ -24,6 +24,7 @@ import {NAMED} from './style/color-names.ts';
 import {styleImages, STYLE_IMAGES} from './style/style-images.ts';
 import type {ImageDecoder} from './tiles/exact-pixels.ts';
 import {httpError, requestError} from './tiles/requests.ts';
+import {notJSON} from './tiles/bounds.ts';
 import {PM_PREFIX, fetchTile} from './tiles/tile-fetch.ts';
 import {decodeImage, decodePNG, imageSize, decodeWebPLossless, pngTranslucent} from './server/webp.ts';
 export {decodePNG, decodeWebPLossless, type ImageDecoder};
@@ -570,7 +571,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         if (!empty && (!res.ok || res.status === 204)) throw httpError(what, show(at), res.status);
         // A body that is not JSON rejects with a message of its own, not with the SyntaxError, which quotes its first bytes (#4073).
         const json = res.json.bind(res);
-        res.json = () => json().catch((cause: unknown) => { throw new Error(`[map-jr-gl] E4073 the ${what} ${show(at)} is not JSON. Check that the URL gives the ${what} and not a page of HTML or an error.`, {cause}); });
+        res.json = () => json().catch((cause: unknown) => { throw notJSON(what, show(at), cause); });
         return res;
     };
     // (`sources`, `layers` and `data` are added to the style. A style from a URL is fetched here, to add them to it and to read its images.)

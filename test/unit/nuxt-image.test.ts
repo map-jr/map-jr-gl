@@ -17,7 +17,7 @@ async function render(file: string, props: Record<string, unknown>) {
 
 test('the image has src and srcset of the route for each pixel ratio, and its alt (#3395)', async () => {
     const {html} = await render('../../dist/nuxt-image.js', {mapStyle: 'https://example.com/style.json', initialView: {center: [7.44, 46.95], zoom: 13}, alt: 'Map of Bern', width: 400, height: 300});
-    const key = /src="\/_map-jr\/([0-9a-f]{16})\.jpg"/.exec(html)?.[1];
+    const key = /src="\/_map-jr\/([0-9a-f]{32})\.jpg"/.exec(html)?.[1];
     assert.ok(key, html);
     assert.ok(html.includes(`srcset="/_map-jr/${key}.jpg 1x, /_map-jr/${key}-2x.jpg 2x"`), html);
     assert.match(html, /alt="Map of Bern"/);
