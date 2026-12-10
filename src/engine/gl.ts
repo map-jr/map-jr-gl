@@ -565,7 +565,7 @@ void main() {
     // from the center of the icon in pixels at size 1, and 1 for a distance-field icon.
     icon: [`${VS_COMMON}${TERRAIN_GLSL}
 layout(location=0) in vec4 a_v; layout(location=1) in vec3 a_d; layout(location=2) in float a_angle; layout(location=3) in vec2 a_size; layout(location=4) in float a_alpha;
-uniform float u_zt; uniform float u_size; uniform float u_north; uniform float u_persp; uniform float u_dpr; uniform float u_opacity;
+uniform float u_zt; uniform float u_size; uniform float u_north; uniform float u_persp; uniform float u_dpr; uniform float u_opacity; uniform float u_nearest; uniform float u_moving;
 uniform vec2 u_offset; uniform vec2 u_anchor; uniform vec2 u_translate; uniform vec2 u_tex; uniform vec4 u_clip;
 out vec2 v_uv; out float v_alpha; out float v_sdf;
 void main() {
@@ -576,8 +576,9 @@ void main() {
   // (icon-offset and the shift of icon-anchor turn with the icon, as in placeLabels.)
   mat2 turn = mat2(cos(a), sin(a), -sin(a), cos(a));
   vec2 ext = abs(a_d.xy) * s, centre = (c.xy / c.w * vec2(0.5, -0.5) + 0.5) * u_view + turn * (u_offset + u_anchor * abs(a_d.xy) * 2.0) * s + u_translate;
-  // An upright icon is put on whole device pixels: between pixels, the texture filter smears fine detail.
-  if (a == 0.0) { vec2 corner = centre - ext; centre += floor(corner * u_dpr + 0.5) / u_dpr - corner; }
+  // An upright icon is put on whole device pixels: between pixels, the texture filter smears fine detail. While the map
+  // moves, an icon that does not read single texels is drawn where it falls, as in MapLibre GL JS (see \`iconQuads\`; #4078).
+  if (a == 0.0 && (u_moving < 0.5 || u_nearest > 0.5 && a_d.z > -0.5)) { vec2 corner = centre - ext; centre += floor(corner * u_dpr + 0.5) / u_dpr - corner; }
   vec2 p = centre + turn * a_d.xy * s;
   v_uv = a_v.zw / u_tex; v_alpha = clamp(a_alpha * u_opacity, 0.0, 1.0); v_sdf = a_d.z;
   bool inside = a_v.x >= u_clip.x && a_v.y >= u_clip.y && a_v.x < u_clip.z && a_v.y < u_clip.w;
@@ -1276,6 +1277,7 @@ export class GLRenderer {
                     gl.uniform4f(u.u_color, color[0], color[1], color[2], color[3]);
                     gl.uniform1i(u.u_img, 0);
                     gl.uniform1f(u.u_nearest, this.iconNearest(L, tr, this.turning) ? 1 : 0);
+                    gl.uniform1f(u.u_moving, s.moving ? 1 : 0);
                 }
                 this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
                 this.placeTile(u, it.id, moveTile(it, move[0], move[1]), [move[0] / it.scale, move[1] / it.scale]);
@@ -2474,8 +2476,9 @@ export class GLRenderer {
         const layers = s ? this.indexOf(s.layers).byId : undefined, stills = [new Map<string, boolean>(), new Map<string, boolean>()];
         /** Whether the icons of a layer, or the images in its text, read single texels (`iconNearest`). */
         const nearest = (id: string, inText: boolean) => {
+            // (A label that fades out can belong to a removed layer whose id now names a layer of another type: false.)
             const L = layers?.get(id), still = stills[+inText];
-            if (!L || !s) return false;
+            if (L?.type !== 'symbol' || !s) return false;
             if (!still.has(id)) still.set(id, inText ? !this.turning && !s.tr.pitch && !s.tr.globeness && !this.pitchesWithMap(L, s.tr.zoom, L.p.textPitch.eval(s.tr.zoom), L.p.textAlign.eval(s.tr.zoom)) && !L.p.size.dd && !L.p.size.zoom : this.iconNearest(L, s.tr, this.turning));
             return still.get(id)!;
         };
@@ -2524,10 +2527,13 @@ export class GLRenderer {
                 // MapLibre GL JS draws it where it falls. While the map moves, the icon of a label with text is drawn
                 // where it falls and filtered, so that it moves with its text, which is on fractions of a pixel: else
                 // the number of a road shield moves by up to one device pixel against its shield in a slow pan (#2884).
+                // So is an icon that does not read single texels while the map moves (it zooms, turns or is tilted, or the
+                // icon is scaled), as MapLibre GL JS filters it then and does not round its place: else each icon jumps
+                // from pixel to pixel at its own moment of a zoom, and the icons wiggle against the map (#4078).
                 // An axis that `icon-text-fit` stretches is not snapped either: its size is a fraction of a pixel, and moving
                 // its top or left edge would move its bottom or right edge and its stretch cuts by up to one pixel (#3958).
-                const glide = !!s?.moving && !!labels[j].shaped, up = i.angle === 0 && !i.color && !glide;
-                const col = i.color ? P[5] ?? i.color : !glide && nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr ? still2 : i.gx || i.gy || ex ? [sx, sy, sw * 4096 + sh, ex ? -4 : -3] : plain, hw = i.w / 2, hh = i.h / 2;
+                const sharp = !i.color && nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr, glide = !!s?.moving && (!!labels[j].shaped || !sharp), up = i.angle === 0 && !i.color && !glide;
+                const col = i.color ? P[5] ?? i.color : !glide && sharp ? still2 : i.gx || i.gy || ex ? [sx, sy, sw * 4096 + sh, ex ? -4 : -3] : plain, hw = i.w / 2, hh = i.h / 2;
                 const ox = up && !i.gx ? snap(i.x - hw) - (i.x - hw) : 0, oy = up && !i.gy ? snap(i.y - hh) - (i.y - hh) : 0;
                 const x = i.x + ox, y = i.y + oy;
                 // (On the globe a point of the icon is between its corners, which `groundCorners` projected: x, y, w and the side times w.)
@@ -2561,9 +2567,10 @@ export class GLRenderer {
                 const l = labels[j], shaped = l.shaped;
                 if (!shaped || l.opacity <= 0) continue;
                 // (On the ground of a tilted map the images use the frame of their label, as its glyphs do. While the map
-                // moves, the images of a label with an icon move with its text and its icon, as the icon does above. An image
-                // takes `text-opacity`, also a value for each feature (`LabelSrc.op`), as in MapLibre GL JS; #3515.)
-                const glide = !!s?.moving && !!l.icon, fade = Math.min(1, l.opacity) * Math.min(1, (this.paint.get(l.layer) ?? NO_PAINT)[4] ?? (l.alpha ?? 1) * (l.src.op ?? 1)) * 0.999, near = !glide && nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr && !glide;
+                // moves, the images of a label with an icon move with its text and its icon, as the icon does above, and so do
+                // the images that do not read single texels then, as their glyphs do (#4078). An image takes `text-opacity`,
+                // also a value for each feature (`LabelSrc.op`), as in MapLibre GL JS; #3515.)
+                const glide = !!s?.moving && (!!l.icon || !nearest(l.layer, true)), fade = Math.min(1, l.opacity) * Math.min(1, (this.paint.get(l.layer) ?? NO_PAINT)[4] ?? (l.alpha ?? 1) * (l.src.op ?? 1)) * 0.999, near = !glide && nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr && !glide;
                 // One image of the text, centered at (cx, cy) from the anchor of the label, w by h pixels. Where MapLibre GL JS
                 // reads single texels of the images in text (`near`), it does so at any pixel ratio of the image and does not
                 // round their place to a pixel, so neither does this (#1738).
