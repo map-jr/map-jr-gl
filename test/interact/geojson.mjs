@@ -335,5 +335,28 @@ export default async function geojson({page, mode, canWorker}) {
     });
     check(`[${mode}] A style edit sends no GeoJSON data, and the tile workers get only rules that changed`, Object.values(edit.paint).every(n => n === 0) && edit.filter.geojson === 0 && edit.filter.data === 0 && (mode === 'worker' || edit.filter.rules > 0), JSON.stringify(edit));
     check(`[${mode}] 100 style edits in one task compare the style once`, edit.stringify.one > 0 && edit.stringify.hundred < edit.stringify.one * 2, JSON.stringify(edit.stringify));
+    // A tile past the `maxzoom` of its source keeps its build for the zoom before: a zoom that crosses one level back and
+    // forth four times builds each tile once (for the new level), and the second crossing takes the old build again, as
+    // MapLibre GL JS keeps a tile for each overscaled zoom (#4025). Before, each tile was built again at each settle.
+    const crossed = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+        const m = new mod.Map({container: el, renderer, center: [0.0005, 0.0005], zoom: 11.5, attributionControl: false, style: {version: 8,
+            sources: {g: {type: 'geojson', maxzoom: 10, data: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[0.0001, 0.0001], [0.0009, 0.0009]]}}}},
+            layers: [{id: 'l', type: 'line', source: 'g', paint: {'line-width': 4}}]}});
+        const wait = ms => new Promise(r => setTimeout(r, ms));
+        const idle = () => new Promise(r => { if (m.loaded()) return r(); m.once('idle', r); setTimeout(r, 8000); });
+        try {
+            await idle(); await wait(400);
+            const builds = {};
+            m._tileReport(true);
+            m.on('tile', e => { if (e.kind === 'rebuild') for (const k of [e.key].flat()) builds[k] = (builds[k] ?? 0) + 1; });
+            for (let i = 0; i < 4; i++) { m.jumpTo({zoom: i % 2 ? 11.5 : 12.5}); await wait(400); await idle(); }
+            await wait(400);
+            return builds;
+        } finally { m._tileReport(false); m.remove(); el.remove(); }
+    }, mode);
+    check(`[${mode}] a zoom that crosses a level past the maxzoom of a source back and forth builds each tile once (#4025)`,
+        Object.keys(crossed).length > 0 && Object.values(crossed).every(n => n === 1), JSON.stringify(crossed));
     await page.evaluate(() => { window.map.removeLayer('zones-fill'); window.map.removeSource('zones'); });
 }
