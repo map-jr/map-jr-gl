@@ -263,7 +263,7 @@ test.
 like the map that replaces it (#3301). It draws each fixture of the render tests twice in Chromium, at the size, the
 camera and the pixel ratio of the fixture:
 
-- the SVG of `renderToSVG` of `dist/server.js`, which runs in Node and loads the style, the tiles and the sprite from
+- the SVG of `renderToSVG` of `dist/server.js` with `inlineImages: true`, as the first view of a page that has no reach to the tile server (the tiles and icons are embedded), which runs in Node and loads the style, the tiles and the sprite from
   the server of the render tests (`test/conformance/render-fixtures.mjs`, which `render.mjs` uses too);
 - the map of the entry `@map-jr/map-jr-gl` (`createMap` of `dist/map-jr-gl.js`) with the same style, until `idle`.
 
