@@ -30,7 +30,8 @@ const failure = ref('');
 // What the renderer draws in another way than the map, for the props of a scene (docs/reference/server.md).
 const note = computed(() => {
     const projection = (props.mapProps.projection as {type?: string} | undefined)?.type;
-    if (projection === 'equal-earth') return 'The server renderer draws Equal Earth as Mercator.';
+    const flat = {'equal-earth': 'Equal Earth', albers: 'Albers', 'lambert-conformal-conic': 'Lambert conformal conic'}[projection ?? ''];
+    if (flat) return `The server renderer draws ${flat} as Mercator.`;
     const layers = (props.mapProps.layers as {type?: string}[] | undefined) ?? [];
     if (layers.some(layer => layer.type === 'fill-extrusion')) return 'The server renderer draws buildings flat, without walls and roofs.';
     return '';

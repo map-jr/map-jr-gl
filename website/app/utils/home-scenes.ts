@@ -74,11 +74,21 @@ const levelColor = ['step', ['get', 'level'], '#d6453d', 40, '#e08a1e', 70, '#2e
 const byKind = (values: readonly string[]) => ['match', ['get', 'kind'], 0, values[0], 1, values[1], 2, values[2], 3, values[3], values[4]];
 /** The most markers that the panel adds. */
 export const markerLimit = 200000;
+// The projections. The two conic projections are set for the contiguous United States (docs/reference/description.md,
+// `projection`): Albers with its defaults, Lambert with the parallels of the example of the reference. Both turn into
+// Mercator between zoom 4 and 8. `flat` says that the server renderer draws the projection as Mercator.
 export const projectionChoices = [
-    {id: 'mercator', label: 'Mercator'},
-    {id: 'globe', label: 'Globe'},
-    {id: 'equal-earth', label: 'Equal Earth'},
+    {id: 'mercator', label: 'Mercator', flat: false},
+    {id: 'globe', label: 'Globe', flat: false},
+    {id: 'equal-earth', label: 'Equal Earth', flat: true},
+    {id: 'albers', label: 'Albers', flat: true, spec: {center: [-96, 37.5], parallels: [29.5, 45.5]}},
+    {id: 'lambert-conformal-conic', label: 'Lambert', flat: true, spec: {center: [-96, 37.5], parallels: [33, 45]}},
 ] as const;
+/** The `projection` of the description for a choice. */
+export function projectionSpec(id: typeof projectionChoices[number]['id']): Record<string, unknown> {
+    const choice = projectionChoices.find(item => item.id === id)!;
+    return {type: id, ...('spec' in choice ? choice.spec : {})};
+}
 export const roofChoices = [
     {id: 'flat', label: 'Flat'},
     {id: 'hipped', label: 'Hipped'},
@@ -163,9 +173,17 @@ export function equalEarthCamera(): Camera {
     const width = typeof innerWidth !== 'number' ? 1024 : innerWidth < 1024 ? innerWidth : innerWidth - 496;
     return {center: [10, 15], zoom: Math.min(0.9, Math.floor(Math.log2(width * 0.95 / 512) * 10) / 10)};
 }
+// The contiguous United States in a conic projection: about 58 degrees of longitude take 90% of the width of the stage, at
+// most zoom 3.5. Below zoom 4 the zoom gives the scale of Mercator at the latitude of the center (37.5).
+function conicCamera(): Camera {
+    const width = typeof innerWidth !== 'number' ? 1024 : innerWidth < 1024 ? innerWidth : innerWidth - 496;
+    const zoom = Math.log2(width * 0.9 * 360 / 58 / 512 * Math.cos(37.5 * Math.PI / 180));
+    return {center: [-96, 38.5], zoom: Math.min(3.5, Math.floor(zoom * 10) / 10)};
+}
 /** The camera that a projection starts at. */
 export const projectionCamera = (projection: SceneState['projection']): Camera =>
-    projection === 'globe' ? globeCamera : projection === 'equal-earth' ? equalEarthCamera() : firstCamera;
+    projection === 'globe' ? globeCamera : projection === 'equal-earth' ? equalEarthCamera()
+        : projection === 'albers' || projection === 'lambert-conformal-conic' ? conicCamera() : firstCamera;
 
 // The points of each group, made once by a deterministic generator and kept, so that a group that grows frame by frame
 // only shows more of them. The points are a jittered grid: the bounds are cut into about `total` cells of the same size,
@@ -253,7 +271,7 @@ export function sceneProps(state: SceneState, styleSky?: Record<string, unknown>
     const props: Record<string, unknown> = {mapStyle: styleUrl(state.style)};
     const globalState = sceneGlobalState(state);
     if (Object.keys(globalState).length) props.globalState = globalState;
-    if (state.projection !== (style.globe ? 'globe' : 'mercator')) props.projection = {type: state.projection};
+    if (state.projection !== (style.globe ? 'globe' : 'mercator')) props.projection = projectionSpec(state.projection);
     if (style.terrain) props.terrain = state.terrain ? {source: 'terrarium', exaggeration: state.exaggeration} : null;
     const stars = sceneStars(state);
     if (stars && styleSky !== undefined) props.sky = {...styleSky, ...stars};
@@ -301,7 +319,7 @@ export function sceneCode(state: SceneState, scheme: 'light' | 'dark', view: Cam
     add(`colorScheme: '${scheme}',`);
     const globalState = sceneGlobalState(state);
     if (Object.keys(globalState).length) add(`globalState: {${Object.entries(globalState).map(([name, value]) => `${key(name)}: ${literal(value)}`).join(', ')}},`);
-    if (state.projection !== (style.globe ? 'globe' : 'mercator')) add(`projection: {type: '${state.projection}'},`);
+    if (state.projection !== (style.globe ? 'globe' : 'mercator')) add(`projection: ${JSON.stringify(projectionSpec(state.projection)).replace(/"([a-z]+)":/g, '$1: ').replace(/"/g, "'").replace(/,/g, ', ')},`);
     if (style.terrain && state.terrain) add(`terrain: {source: 'terrarium', exaggeration: ${state.exaggeration}},`);
     else if (style.terrain) add('terrain: null,');
     const stars = sceneStars(state);

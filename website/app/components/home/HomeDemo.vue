@@ -309,11 +309,11 @@ const note = 'text-xs text-pretty text-muted';
         </template>
 
         <template #view-body>
-          <div :class="row">
-            <span :class="rowLabel">Projection</span>
+          <div class="space-y-2.5">
+            <div :class="rowLabel">Projection</div>
             <span class="flex min-w-0 items-center gap-2">
               <SegmentedControl
-                :model-value="state.projection" :items="projectionChoices.map(item => ({value: item.id, label: item.label, disabled: server && item.id === 'equal-earth'}))" label="Projection"
+                :model-value="state.projection" :items="projectionChoices.map(item => ({value: item.id, label: item.label, disabled: server && item.flat, title: item.id === 'lambert-conformal-conic' ? 'Lambert conformal conic' : item.id === 'albers' ? 'Albers equal-area conic' : undefined}))" label="Projection"
                 @update:model-value="setProjection"
               />
               <UButton class="rounded-full" v-if="state.projection === 'globe' && !server" size="xs" color="neutral" variant="ghost" icon="i-lucide-rotate-3d" aria-label="Spin the globe" data-choice="spin" @click="spin" />
