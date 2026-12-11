@@ -337,6 +337,11 @@ Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past it
 - **MapLibre GL JS:** `drag` fires once in each frame in which the drag moved the camera.
 - **This library:** With the worker renderer, `drag` fires once for each camera update from the worker, after the `move` of that update. When frames are slow, several pointer moves can share one update, so the map fires fewer `drag` events than MapLibre GL JS. Each `drag` carries the camera of its update. With the main renderer, `drag` fires once for each frame, as in MapLibre GL JS.
 
+### `render` events with the worker renderer
+
+- **MapLibre GL JS:** `render` fires once for each frame. A `render` listener that takes longer than a frame slows the drawing of the map to the pace of the listener.
+- **This library:** With the worker renderer, the worker goes on drawing while the `render` listeners of the last frame run, and the page then fires one `render` for the frames that the worker drew in that time. A listener that takes longer than a frame gets fewer `render` events than the map draws frames. In each `render`, the camera of the page (`project()`, `getZoom()`, the markers) is that of the last frame that the worker reported. With the main renderer, `render` fires once for each frame, as in MapLibre GL JS.
+
 ### Data events of tiles
 
 - **MapLibre GL JS:** `data` and `sourcedata` fire with `dataType: 'source'` and `e.tile` for each tile that loads. `e.tile` is a `Tile` object.

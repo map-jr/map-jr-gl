@@ -262,7 +262,8 @@ export default async function workerFallback({page, mode, workerCan}) {
             'one loss, one restore, then a worker that cannot draw: the map goes to the main thread after 5 seconds, warns once, and load and idle fire',
             'one loss, one restore, then a worker that stops after its first frame: the map goes to the main thread after 5 seconds, warns once, and load and idle fire',
             'the same while the page is hidden for 8 seconds: the map stays with the worker for that time, and goes to the main thread 5 seconds later',
-            'a worker that stops after its first frame at its first start, with no lost context: the map goes to the main thread after 5 seconds, warns once, and load and idle fire']) skip(`[worker] ${name}`, noWorkerRender);
+            'a worker that stops after its first frame at its first start, with no lost context: the map goes to the main thread after 5 seconds, warns once, and load and idle fire',
+            'a second map after an engine worker that stopped: with the same createWorker, it draws on the main thread at once and starts no engine worker; with another, it draws in a worker (#4196)']) skip(`[worker] ${name}`, noWorkerRender);
     } else if (mode === 'worker') {
         // (One run of a case: the page script returns what it saw. `slowStart` says that the first worker did not draw in time.)
         const runKind = kind => page.evaluate(async kind => {
@@ -325,5 +326,33 @@ export default async function workerFallback({page, mode, workerCan}) {
             else if (kind === 'first') check('[worker] a worker that stops after its first frame at its first start, with no lost context: the map goes to the main thread after 5 seconds, warns once, and load and idle fire', ok && fell.lost === 1 && fell.toMain >= 5000 && fell.toMain < 10000, JSON.stringify(fell));
             else check('[worker] the same while the page is hidden for 8 seconds: the map stays with the worker for that time, and goes to the main thread 5 seconds later', ok && fell.lost === 2 && fell.whileHidden === 'worker' && fell.waited >= 13000, JSON.stringify(fell));
         }
+        // Safari 27.2 on the macOS runner hangs each engine worker, and it ended the page after a few of them (#4196). After
+        // the first hang, a map of the page with the same way of making workers goes to the main thread at once, and a map
+        // with another way of making workers still draws in a worker.
+        const again = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const file = JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js');
+            // (A worker of this URL stops 50 ms after the message of its first frame, as the case `first` above; a tile worker sends no frame.)
+            const hang = URL.createObjectURL(new Blob([`const post = self.postMessage; self.postMessage = function (m, ...rest) { post.call(this, m, ...rest); if (m && m.type === 'frame') setTimeout(() => { for (;;); }, 50); }; importScripts(${file});`], {type: 'text/javascript'}));
+            const plainUrl = URL.createObjectURL(new Blob([`importScripts(${file});`], {type: 'text/javascript'}));
+            let made = 0;
+            const hanging = () => (made++, new Worker(hang)), plain = () => new Worker(plainUrl);
+            const one = async createWorker => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+                const warnings = [], warn = console.warn, start = performance.now();
+                console.warn = (...a) => warnings.push(a.join(' '));
+                const m = new mod.Map({container: el, style: '/style.json', center: [-74.0065, 40.7085], zoom: 14, attributionControl: false, renderer: 'worker', createWorker});
+                const idle = await Promise.race([m.once('idle').then(() => true), new Promise(r => setTimeout(() => r(false), 60000))]);
+                console.warn = warn;
+                const out = {idle, renderer: m.renderer, ms: Math.round(performance.now() - start), why: (warnings.map(w => /^\[map-jr-gl\] E798 \S+ why="([^"]*)"/.exec(w)).find(Boolean) || [])[1]};
+                m.remove(); el.remove();
+                return out;
+            };
+            const first = await one(hanging), before = made, second = await one(hanging), other = await one(plain);
+            return {first, second, other, workersOfSecond: made - before};
+        });
+        check('[worker] a second map after an engine worker that stopped: with the same createWorker, it draws on the main thread at once and starts no engine worker; with another, it draws in a worker (#4196)',
+            again.first.renderer === 'main' && again.first.ms >= 5000 && again.second.idle && again.second.renderer === 'main' && /did not draw or answer within 5 seconds before/.test(again.second.why ?? '')
+                && again.workersOfSecond === 0 && again.other.idle && again.other.renderer === 'worker', JSON.stringify(again));
     }
 }
