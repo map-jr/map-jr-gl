@@ -550,6 +550,8 @@ export default async function globe({page, mode, workerCan}) {
                 const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:390px;height:680px;z-index:99'}));
                 const m = window.flatLow = new mod.Map({container: el, renderer, center: [10, 30], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8, projection: {type: 'equal-earth'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                window.flatLowWheels = 0;
+                el.addEventListener('wheel', () => window.flatLowWheels++, {capture: true});
                 await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
             }, mode);
             const cdp = browserName === 'chromium' && await page.context().newCDPSession(page);
@@ -570,15 +572,29 @@ export default async function globe({page, mode, workerCan}) {
                 await rest();
                 drags[`${by} at zoom ${zoom}`] = [before, await state()];
             }
+            // A turn of the wheel by n steps over a point near the top, which moved the center toward the south pole. In Firefox
+            // `mouse.wheel` returns before the page has the event (Juggler sends it and does not wait), so the turn waits until
+            // the map has all of its events, and then for the end of the zoom (#3058).
+            const turn = async n => {
+                const before = await page.evaluate(() => window.flatLowWheels);
+                await page.mouse.move(195, 60);
+                for (let i = 0; i < n; i++) { await page.mouse.wheel(0, 200); await page.waitForTimeout(30); }
+                await page.waitForFunction(k => window.flatLowWheels >= k, before + n, {polling: 20, timeout: 10000}).catch(() => {});
+                await rest();
+            };
             const pan = async () => { await page.mouse.move(195, 340); await page.mouse.down(); await page.mouse.move(235, 400, {steps: 5}); await page.mouse.up(); await rest(); };
             const outs = {};
             for (const by of cdp ? ['wheel', 'pinch'] : ['wheel']) {
                 await jump(2); await rest();
                 outs[by] = [];
                 for (let k = 0; k < 3; k++) {
-                    // (The wheel turns over a point near the top, which moved the center toward the south pole.)
-                    if (by === 'wheel') { await page.mouse.move(195, 60); for (let i = 0; i < 15; i++) { await page.mouse.wheel(0, 200); await page.waitForTimeout(30); } }
-                    else for (let i = 0; i < 3; i++) { await touch(() => [{x: 45, y: 340, id: 1}, {x: 345, y: 340, id: 2}], t => [{x: 45 + 130 * t, y: 340, id: 1}, {x: 345 - 130 * t, y: 340, id: 2}]); await rest(); }
+                    // (15 steps zoom out by 4.28 levels when each step has a frame of its own, but less when several steps
+                    // arrive in one frame, as in MapLibre GL JS: 1, 7 and 7 steps in three frames zoom out by 2.16 levels. So
+                    // the wheel turns on, 5 steps at a time, until the zoom is at minZoom or stops changing; #3058.)
+                    if (by === 'wheel') {
+                        await turn(15);
+                        for (let more = 0; more < 4; more++) { const [z] = await state(); if (z <= -2) break; await turn(5); if ((await state())[0] === z) break; }
+                    } else for (let i = 0; i < 3; i++) { await touch(() => [{x: 45, y: 340, id: 1}, {x: 345, y: 340, id: 2}], t => [{x: 45 + 130 * t, y: 340, id: 1}, {x: 345 - 130 * t, y: 340, id: 2}]); await rest(); }
                     await rest();
                     outs[by].push(await state());
                     await pan();
