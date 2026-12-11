@@ -18,15 +18,14 @@ const sizeRow = (start: string) => {
     if (!row) throw new Error(`[map-jr-gl site] docs/status.json has no size row that starts with "${start}". Run \`pnpm status\`, or change website/nuxt.config.ts.`);
     return row as {bytes: number; maplibreBytes: number};
 };
-const worker = sizeRow('Worker file');
-const entrySizes = (name: string) => ({page: sizeRow(`Page script of \`${name}\``).bytes, worker: worker.bytes, total: sizeRow(`Page script and worker file of \`${name}\``).bytes});
+const entrySizes = (name: string) => ({total: sizeRow(`Page script and worker file of \`${name}\``).bytes});
 const range = (values: number[]) => [Math.min(...values), Math.max(...values)];
 const speedRows = status.speed.rows as {system: string; load: Record<string, number>}[];
 const home = {
     sizes: {
         main: entrySizes('@map-jr/map-jr-gl'),
         compat: entrySizes('@map-jr/map-jr-gl/maplibre-compat'),
-        maplibre: {page: sizeRow('Page script of `@map-jr/map-jr-gl`').maplibreBytes, worker: worker.maplibreBytes, total: sizeRow('Page script and worker file of `@map-jr/map-jr-gl`').maplibreBytes},
+        maplibre: {total: sizeRow('Page script and worker file of `@map-jr/map-jr-gl`').maplibreBytes},
     },
     checks: (status.compatibility as {area: string; passing: number; total: number}[]).map(({area, passing, total}) => ({area, passing, total})),
     speed: {

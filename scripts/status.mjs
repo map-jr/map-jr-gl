@@ -36,7 +36,7 @@ const api = run('node test/conformance/api.mjs --write');
 const spec = run('node test/conformance/spec.mjs');
 // The totals follow from the status of each test and the labels, so they are computed here and not committed (#1861, #1915).
 const render = existsSync(root + 'test/conformance/render-tests.json') ? trackedSummary(new URL('../test/conformance/', import.meta.url)).totals : null;
-// The sizes are the bytes that `pnpm test:size` prints (scripts/size-check.mjs), which has the target and the limit.
+// The sizes are the bytes that `pnpm test:size` prints (scripts/size-check.mjs), which has the limits.
 const bytes = (dir, files) => [...files].reduce((n, f) => n + gzipSync(readFileSync(root + dir + f)).length, 0);
 // A page script is the file of the entry and the files that it imports when it loads (not the ones that it imports on demand).
 const upFront = (file, seen = new Set()) => {
@@ -67,14 +67,11 @@ const jsonFile = root + 'docs/status.json', before = existsSync(jsonFile) ? JSON
 const figures = withServer({
     maplibre: ml,
     unitTests: {pass: num(unit, /# pass (\d+)/), fail: num(unit, /# fail (\d+)/)},
-    // In bytes (gzip).
+    // In bytes (gzip). What a map downloads (the page script up front and the worker file) for each entry, and the server
+    // renderer (the owner, 2026-12-11 in #2255, removed the rows of each file alone and the row of the target).
     sizes: [
-        {file: 'Page script of `@map-jr/map-jr-gl`', bytes: page, maplibreBytes: mlPage},
-        {file: 'Page script of `@map-jr/map-jr-gl/maplibre-compat`', bytes: compat, maplibreBytes: mlPage},
-        {file: 'Worker file', bytes: worker, maplibreBytes: mlWorker},
         {file: 'Page script and worker file of `@map-jr/map-jr-gl`', bytes: page + worker, maplibreBytes: mlPage + mlWorker},
         {file: 'Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat`', bytes: compat + worker, maplibreBytes: mlPage + mlWorker},
-        {file: 'Target for the page script and the worker file (a third of MapLibre GL JS)', bytes: Math.floor((mlPage + mlWorker) / 3), maplibreBytes: mlPage + mlWorker},
         {file: 'Server renderer', bytes: bytes('dist/', upFront('server.js')), maplibreBytes: null},
     ],
     compatibility: [
