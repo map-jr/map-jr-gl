@@ -530,10 +530,20 @@ const description = {
   style: 'https://styles.map-jr.org/1/elevation.json',
   initialView: {center: [7.6586, 45.9763], zoom: 13},
   sources: {
-    contours: {type: 'contour', source: 'terrarium', thresholds: {11: [100, 500]}},
+    contours: {
+      type: 'contour',
+      source: 'terrarium',
+      thresholds: {11: [100, 500]},
+    },
   },
   layers: [
-    {id: 'contour-lines', type: 'line', source: 'contours', 'source-layer': 'contours', before: 'water'},
+    {
+      id: 'contour-lines',
+      type: 'line',
+      source: 'contours',
+      'source-layer': 'contours',
+      before: 'water',
+    },
   ],
 };
 const map = createMap('map', description);
@@ -542,7 +552,11 @@ const map = createMap('map', description);
 map.update({
   ...description,
   sources: {
-    contours: {type: 'contour', source: 'terrarium', thresholds: {11: [50, 250]}},
+    contours: {
+      type: 'contour',
+      source: 'terrarium',
+      thresholds: {11: [50, 250]},
+    },
   },
 });
 ```
@@ -560,14 +574,38 @@ const map = new Map({
 });
 
 map.on('load', () => {
-  map.addSource('contours', {type: 'contour', source: 'terrarium', thresholds: {11: [100, 500]}});
-  map.addLayer({id: 'contour-lines', type: 'line', source: 'contours', 'source-layer': 'contours'}, 'water');
+  map.addSource('contours', {
+    type: 'contour',
+    source: 'terrarium',
+    thresholds: {11: [100, 500]},
+  });
+  map.addLayer(
+    {
+      id: 'contour-lines',
+      type: 'line',
+      source: 'contours',
+      'source-layer': 'contours',
+    },
+    'water',
+  );
 
   // A line every 50 meters instead of every 100 meters.
   map.removeLayer('contour-lines');
   map.removeSource('contours');
-  map.addSource('contours', {type: 'contour', source: 'terrarium', thresholds: {11: [50, 250]}});
-  map.addLayer({id: 'contour-lines', type: 'line', source: 'contours', 'source-layer': 'contours'}, 'water');
+  map.addSource('contours', {
+    type: 'contour',
+    source: 'terrarium',
+    thresholds: {11: [50, 250]},
+  });
+  map.addLayer(
+    {
+      id: 'contour-lines',
+      type: 'line',
+      source: 'contours',
+      'source-layer': 'contours',
+    },
+    'water',
+  );
 });
 ```
 
