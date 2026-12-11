@@ -646,8 +646,15 @@ export default async function linesPatterns({page, mode, decodes}) {
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
             const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
             await new Promise(res => m.once('load', res));
-            const chunk = () => performance.getEntriesByType('resource').some(e => /map-jr-gl-video-/.test(e.name));
-            const early = chunk();
+            // The page is shared by the areas before this one, and the buffer of resource timing keeps 250 entries: in
+            // WebKit on macOS the main renderer fills it, and the request of the chunk was not in it (#3917). An observer
+            // gets each entry even when the buffer is full.
+            const chunkName = /map-jr-gl-video-/, buffered = performance.getEntriesByType('resource').length;
+            const early = performance.getEntriesByType('resource').some(e => chunkName.test(e.name));
+            let fetched = false;
+            const observer = new PerformanceObserver(list => { if (list.getEntries().some(e => chunkName.test(e.name))) fetched = true; });
+            observer.observe({type: 'resource'});
+            const chunk = () => fetched;
             const centre = async () => {
                 const blob = await Promise.race([m.toBlob(), new Promise(res => setTimeout(() => res(null), 5000))]);
                 if (!blob) return null;
@@ -677,7 +684,8 @@ export default async function linesPatterns({page, mode, decodes}) {
             const paused = await centre();
             await new Promise(res => setTimeout(res, 700));
             const still = await centre();
-            const result = {early, whilePlaying, afterPause, loaded: chunk(), seen: [...seen], isVideo: video instanceof HTMLVideoElement, wasPaused: video?.paused, paused, still};
+            observer.disconnect();
+            const result = {buffered, early, whilePlaying, afterPause, loaded: chunk(), seen: [...seen], isVideo: video instanceof HTMLVideoElement, wasPaused: video?.paused, paused, still};
             m.remove(); el.remove(); URL.revokeObjectURL(url);
             result.stopped = video?.paused && !video.childElementCount;
             return result;
