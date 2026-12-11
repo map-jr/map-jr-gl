@@ -5,7 +5,7 @@
 import {mercX, mercY, EARTH_CIRCUMFERENCE as EARTH, type TileID, type Transform} from '../geo/geo.ts';
 import type {GLRenderer, Scene} from '../engine/gl.ts';
 import type {Map} from './compat-map.ts';
-import type {CustomLayerInterface, CustomRenderMethodInput, ProjectionData, StyleImageInterface, StyleImageWebGLData} from './compat-types.ts';
+import type {CustomLayerInterface, CustomRenderMethodInput, ProjectionData, StyleImageInterface, StyleImageWebGLData, TerrainHeightMapTarget} from './compat-types.ts';
 
 /** The units of a tile in MapLibre GL JS (`getProjectionData`) for each unit of a tile here (`tileMatrix4`). */
 const UNIT = 4096 / 8192;
@@ -188,6 +188,57 @@ function base(gl: WebGL2RenderingContext, align: number) {
     for (const name of [gl.UNPACK_ROW_LENGTH, gl.UNPACK_IMAGE_HEIGHT, gl.UNPACK_SKIP_ROWS, gl.UNPACK_SKIP_PIXELS, gl.UNPACK_SKIP_IMAGES, gl.PACK_ROW_LENGTH, gl.PACK_SKIP_ROWS, gl.PACK_SKIP_PIXELS]) gl.pixelStorei(name, 0);
 }
 
+// The program of `renderTerrainHeightMap`: a square for each ground tile at its place in the texture, whose fragments
+// read the height from the elevation tile under it as the shaders of the engine do (`TERRAIN_GLSL` of gl.ts, whose
+// names the build shortens). `t` is the place of the tile (x, y, width and height, as parts of the texture), `r` the
+// part of the elevation image (`DemRef.rect`), `k` its unpacking and `e` the exaggeration. (Written without spaces:
+// the build does not minify the GLSL of this file.)
+const HEIGHT_VS = '#version 300 es\nuniform vec4 t;out vec2 v;' +
+    'void main(){v=vec2(gl_VertexID&1,gl_VertexID>>1);vec2 p=t.xy+v*t.zw;gl_Position=vec4(p.x*2.-1.,1.-p.y*2.,0,1);}';
+const HEIGHT_FS = '#version 300 es\nprecision highp float;uniform highp sampler2D d;uniform vec4 r,k;uniform float e;in vec2 v;out vec4 o;' +
+    'float h(ivec2 p){return dot(texelFetch(d,clamp(p,ivec2(0),ivec2(int(r.w)+3)),0).rgb*255.,k.rgb)-k.a;}' +
+    'void main(){vec2 p=(r.xy+v*r.z)*r.w+1.5,f=fract(p);ivec2 i=ivec2(floor(p)),x=ivec2(1,0),y=ivec2(0,1);' +
+    'o=vec4(mix(mix(h(i),h(i+x),f.x),mix(h(i+y),h(i+x+y),f.x),f.y)*e,0,0,1);}';
+type HeightMapGL = {gl?: WebGL2RenderingContext; p?: WebGLProgram; f?: WebGLFramebuffer | null; a?: WebGLVertexArrayObject | null};
+
+/**
+ * Draws the heights of the ground tiles of the frame into the texture of a custom layer, as `drawTerrainHeightMap` of
+ * MapLibre GL JS 6.21 does for `renderTerrainHeightMap`: red is the height in meters with the exaggeration, alpha is 1
+ * where a tile has heights, and the first row is the south edge of `bounds`. `made` keeps the program, the framebuffer
+ * and the vertex array of one context.
+ */
+function heightMap(gl: WebGL2RenderingContext, s: Scene, target: TerrainHeightMapTarget, made: HeightMapGL) {
+    if (made.gl !== gl) {
+        const p = gl.createProgram()!;
+        for (const [type, source] of [[gl.VERTEX_SHADER, HEIGHT_VS], [gl.FRAGMENT_SHADER, HEIGHT_FS]] as const) { const sh = gl.createShader(type)!; gl.shaderSource(sh, source); gl.compileShader(sh); gl.attachShader(p, sh); }
+        gl.linkProgram(p);
+        Object.assign(made, {gl, p, f: gl.createFramebuffer(), a: gl.createVertexArray()});
+    }
+    const p = made.p!, [x0, y0, x1, y1] = target.bounds, at = (name: string) => gl.getUniformLocation(p, name);
+    base(gl, 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, made.f!);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target.texture, 0);
+    gl.viewport(0, 0, target.width, target.height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.disable(gl.BLEND);
+    gl.useProgram(p);
+    gl.bindVertexArray(made.a!);
+    gl.uniform1i(at('d'), 0);
+    gl.uniform1f(at('e'), s.terrain!.exaggeration);
+    for (const {id, dem} of s.terrain!.tiles) {
+        if (!dem) continue;
+        const n = 2 ** -id.z;
+        gl.uniform4f(at('t'), (id.x * n + id.w - x0) / (x1 - x0), (id.y * n - y0) / (y1 - y0), n / (x1 - x0), n / (y1 - y0));
+        gl.uniform4fv(at('r'), dem.rect);
+        gl.uniform4fv(at('k'), dem.unpack);
+        gl.bindTexture(gl.TEXTURE_2D, dem.tex);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+    base(gl, 4);
+}
+
 /**
  * Starts the custom layers of one map. `connect` gives the engine the function that draws them and answers with the
  * WebGL context; it is called again after the map has restored a lost context.
@@ -195,6 +246,7 @@ function base(gl: WebGL2RenderingContext, align: number) {
 export function customLayers(map: Map, connect: (draw: NonNullable<GLRenderer['custom']>) => Promise<WebGL2RenderingContext>) {
     let gl: WebGL2RenderingContext | undefined, removed = false, added = new globalThis.Map<string, CustomLayerInterface>();
     let scene: Scene | undefined, args: CustomRenderMethodInput, cleared = false;
+    const made: HeightMapGL = {};
     const report = (error: unknown) => map.fire('error', {error});
     /** Calls `onAdd` for the custom layers that are new in the style, and `onRemove` for those that left it. */
     const sync = () => {
@@ -230,7 +282,9 @@ export function customLayers(map: Map, connect: (draw: NonNullable<GLRenderer['c
         if (s !== scene) { scene = s; args = inputs(s.tr, s.globe?.t ?? 0); cleared = false; }
         try {
             base(gl, 4);
-            if (layer.prerender) { layer.prerender(gl, args); base(gl, 4); }
+            // (With 3D terrain, `prerender` gets `renderTerrainHeightMap` and `render` does not, as in MapLibre GL JS.)
+            const g = gl;
+            if (layer.prerender) { layer.prerender(gl, s.terrain ? {...args, renderTerrainHeightMap: target => heightMap(g, s, target, made)} : args); base(gl, 4); }
             // (With 3D terrain, a layer that draws into the ground tiles does not draw on the screen.)
             if (drape) return;
             if (layer.renderingMode === '3d') {
