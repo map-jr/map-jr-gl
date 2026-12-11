@@ -127,6 +127,8 @@ off in `@map-jr/map-jr-gl/maplibre-compat`, where the option `loadingGrid` of `n
 
 - **MapLibre GL JS:** Text uses the glyph files of the style (`glyphs`), Arabic included.
 - **This library:** Text uses the glyph files too. Characters that the files do not have (most ideographs, emoji) and the scripts that the browser shapes (Arabic, Hebrew, Indic scripts) use a font of the browser, or a web font of `fonts`. A label in Arabic can therefore be wider than in MapLibre GL JS and break into more lines with `text-max-width`. The option `localIdeographFontFamily` of `new Map()` and of `setStyle` (`@map-jr/map-jr-gl/maplibre-compat`) has no effect.
+- **Web fonts in `font-faces`, malformed range:** MapLibre GL JS skips a malformed part of a `unicode-range` with a warning and keeps the valid parts. This library drops the whole face (an `error` event, E494), and the glyph files draw its characters.
+- **Web fonts in `font-faces`, no answer:** A label that a face covers stays blank while the face loads. MapLibre GL JS waits for a face that never answers. This library waits 30 s, then fires `error` (E10494), and the glyph files draw the label.
 
 ### A pattern or a `line-dasharray` for each feature
 
