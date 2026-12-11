@@ -12,10 +12,13 @@ no pull requests.
 ### Breaking changes
 
 - `@map-jr/map-jr-gl`: a `vector` source is sparse by default. Where the server answers a tile with HTTP 404, the map
-  draws the nearest ancestor tile in its place and requests that ancestor, where it drew nothing. A page whose tiles
-  answer 404 can see features at a coarser level there and make more tile requests. To keep the earlier behavior, set
-  `sparse: false` on the source in the style, in `sources` or in its TileJSON. A tile that answers 204 still draws
-  nothing, and `@map-jr/map-jr-gl/maplibre-compat` keeps `false` as the default, as MapLibre GL JS does ([#4317]).
+  draws the nearest ancestor tile in its place, where it drew nothing, so a page can see features at a coarser level
+  there. The map requests the ancestors one zoom level at a time until one answers, so a server that answers 404 for
+  empty tiles gets more tile requests. To keep the earlier behavior, set `sparse: false` on the source in the style, in
+  `sources` or in its TileJSON. A tile that answers 204 still draws nothing, and `@map-jr/map-jr-gl/maplibre-compat`
+  keeps `false` as the default, as MapLibre GL JS does ([#4317]).
+- Both entries: a key of a source with a `url` whose value is `undefined` in the style or in `sources` no longer hides
+  the value of the TileJSON, so the TileJSON gives it, as for a key that is missing ([#4317]).
 
 [#4317]: https://github.com/map-jr/map-jr-gl/pull/4317
 
