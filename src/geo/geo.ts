@@ -225,9 +225,10 @@ export const typeOf = (p?: {type?: unknown; center?: unknown; parallels?: unknow
  * a vec2. A projection of `addProjection` that reprojects Mercator tiles (see `flatOf` of reproject.ts) also has the inverse
  * `i` (x and y in radii to `l` and `p`), the GLSL `pre` that comes before that body, and its `definition` `d`. A conic
  * projection (`conic` of reproject.ts) has the fixed central meridian `m` and the latitude `p0` of its `center` in
- * degrees; the others take the longitude of the center of the view.
+ * degrees; the others take the longitude of the center of the view. A Lambert conformal conic projection draws only the
+ * hemisphere of its parallels, which `cut` names: 1 for the north and -1 for the south (see `cutAt` of reproject.ts).
  */
-export interface Flat { f(l: number, p: number): number[]; glsl: string; i?(x: number, y: number): [number, number]; pre?: string; d?: string; m?: number; p0?: number }
+export interface Flat { f(l: number, p: number): number[]; glsl: string; i?(x: number, y: number): [number, number]; pre?: string; d?: string; m?: number; p0?: number; cut?: number }
 /**
  * The projections of `addProjection` without a `tileMatrixSet`, which the map draws from Mercator tiles, by name: on the
  * page those that crs-page.ts has checked, and in an engine worker those that it made from their `definition` with the
