@@ -220,7 +220,8 @@ const md = [`### ${name} (${result.browser} ${result.version}${result.device ? '
     ...result.checks.map(c => `- ${c.mode}: ${(c.error ? 'FAILED: ' + c.error + ' — the map says ' + JSON.stringify(c.state) : `loaded, renderer ${c.renderer}, canvas ${c.canvas}`) + (c.closer ? '; a second map with listeners, after 15 s: ' + JSON.stringify({...c.closer, debug: undefined}) : '')}`),
     // What the map of the development build wrote about its WebGL context, one line for each entry.
     ...result.checks.filter(c => c.closer?.debug).flatMap(c => ['', `The debug record of the second map (${c.mode}, ${c.closer.debug.length} entries):`, '', '```', ...c.closer.debug, '```']), '',
-    ...(rows.length ? [`| ${rows[0].join(' | ')} |`, `|${rows[0].map(() => '---').join('|')}|`, ...rows.slice(1).map(r => `| ${r.join(' | ')} |`)] : ['(no benchmark results)']),
+    // (rows[0] is the header: a page that measured nothing has only that row, and it is no result, #3926.)
+    ...(rows.length > 1 ? [`| ${rows[0].join(' | ')} |`, `|${rows[0].map(() => '---').join('|')}|`, ...rows.slice(1).map(r => `| ${r.join(' | ')} |`)] : ['(no benchmark results)']),
     ...failedRows.map(r => `- ${r[0]}`),
     // (The page marks a run that it measured while the map was not in view, #973.)
     ...(() => { const n = (result.bench ?? []).reduce((k, r) => k + (r.runs ?? []).filter(x => x.outOfView).length, 0); return n ? ['', `Out of view: ${n} runs were measured while the map was less than 90 % in view or the tab was not in front; their numbers are not comparable.`] : []; })(),
@@ -229,6 +230,6 @@ writeFileSync(path.join(out, `${name}.md`), md);
 console.log(md);
 // (A run with no benchmark results, or in which the browser stopped, is a failure for the caller, which records it. The file
 // `<name>-failed.txt` says why; the job "safari" of the workflow "Browsers" prints it.)
-const failed = stopped ? `the benchmark did not finish: ${stopped}` : rows.length ? null : 'the benchmark did not finish: no benchmark results';
+const failed = stopped ? `the benchmark did not finish: ${stopped}` : rows.length > 1 ? null : `the benchmark did not finish: no benchmark results${result.errors.length ? ' (' + result.errors.join(' | ') + ')' : ''}`;
 if (failed) { writeFileSync(path.join(out, `${name}-failed.txt`), failed + '\n'); if (process.env.GITHUB_ACTIONS) console.log(`::error::${name}: ${failed}`); }
 process.exit(failed ? 1 : 0);

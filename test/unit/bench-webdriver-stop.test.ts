@@ -12,7 +12,7 @@ import path from 'node:path';
 const STATUS = 'Running 7 of 21, run 1 of 1: Pitch 85 with sky: MapLibre GL JS';
 
 /** A fake WebDriver server: the page answers twice, and then the third question gets `then`. */
-function fakeDriver(then: 'hang' | 'end') {
+function fakeDriver(then: 'hang' | 'end' | 'empty') {
     let polls = 0;
     const hung: ServerResponse[] = [];
     const server = createServer((req, res) => {
@@ -20,6 +20,13 @@ function fakeDriver(then: 'hang' | 'end') {
         if (req.method === 'POST' && req.url === '/session') return send({sessionId: 's1', capabilities: {browserName: 'Safari', browserVersion: '27.2'}});
         if (req.url?.endsWith('/execute/async')) return send({page: {}, worker: {}});
         if (req.url?.endsWith('/execute/sync')) {
+            // ('empty': the page says that it has finished, and its table has only the header row.)
+            if (then === 'empty') {
+                let body = '';
+                req.on('data', d => { body += d; });
+                req.on('end', () => { const {script} = JSON.parse(body); send(/status/.test(script) ? {error: null, done: true, status: 'Done'} : /benchResults/.test(script) ? [] : /#results tr/.test(script) ? [['Scenario', 'Library', 'Measure']] : 'env'); });
+                return;
+            }
             if (++polls <= 2) return send({error: null, done: false, status: STATUS});
             if (then === 'end') return send({error: 'invalid session id', message: 'invalid session id'}, 404);
             hung.push(res);
@@ -30,7 +37,7 @@ function fakeDriver(then: 'hang' | 'end') {
     return {server, end: () => { for (const r of hung) r.destroy(); server.close(); }};
 }
 
-async function runBench(then: 'hang' | 'end') {
+async function runBench(then: 'hang' | 'end' | 'empty') {
     const {server, end} = fakeDriver(then);
     await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
     const port = (server.address() as {port: number}).port;
@@ -67,4 +74,12 @@ test('a browser that ends the session: the run names the scenario', async () => 
     const r = await runBench('end');
     assert.equal(r.code, 1, r.stdout);
     assert.match(r.failed, new RegExp(`Safari ended the session during "${STATUS}"`));
+});
+
+test('a page whose table has only the header row is no result: the run fails', async () => {
+    const r = await runBench('empty');
+    assert.equal(r.code, 1, r.stdout);
+    assert.match(r.failed, /no benchmark results/);
+    assert.match(r.md, /\(no benchmark results\)/);
+    assert.doesNotMatch(r.md, /^\| Scenario/m);
 });
