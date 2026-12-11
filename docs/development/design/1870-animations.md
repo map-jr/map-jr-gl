@@ -87,7 +87,7 @@ const describe = positions => ({
 
 ### 3. A camera that follows a point: `follow`
 
-```js
+```js uses=map,description
 map.update({...description, follow: {source: 'vehicles', id: 'bus-12'}});
 ```
 

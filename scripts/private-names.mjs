@@ -169,8 +169,12 @@ export function shortenShaderLocals(code, files = [code]) {
         : '`' + text.split(hole).map((part, i) => i % 2 ? part : part.replace(words, name => short.get(name))).join('') + '`') : code;
 }
 
-/** The files that have shaders, by file name, in src/ or a subfolder of it. */
-const SHADER_FILES = ['gl.ts', 'terrain.ts', 'globe.ts', 'space.ts', 'layers-more.ts', 'reproject.ts', 'debug-draw.ts'];
+/**
+ * The files that have shaders or set the uniforms of a shader, by file name, in src/ or a subfolder of it. (animate.ts
+ * sets the uniforms of the circle program of gl.ts: without it here, its `u.u_color` would name a uniform that the
+ * build has renamed, and the live points would not be drawn; #1870.)
+ */
+const SHADER_FILES = ['gl.ts', 'terrain.ts', 'globe.ts', 'space.ts', 'layers-more.ts', 'reproject.ts', 'debug-draw.ts', 'animate.ts'];
 const shaderPaths = () => SHADER_FILES.map(f => {
     const at = srcPath(f, src);
     if (!at) throw new Error(`[map-jr-gl] private-names: src/ has no file ${f}. Change SHADER_FILES in scripts/private-names.mjs.`);
