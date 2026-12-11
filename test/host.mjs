@@ -1187,8 +1187,8 @@ for (const renderer of renderers) {
         }
 
         // 3b1d. The Lambert conformal conic projection draws only the hemisphere of its parallels while the map is conic (#4250).
-        // A red fill of the whole world on a 390 × 600 view: at the lowest zoom no pixel south of the equator is red, and the
-        // red fan fills the view along one axis without passing an edge; at zoom 6, where the map is half Mercator and the cut
+        // A red fill of the whole world on a 390 × 600 view: at the lowest zoom no pixel south of the equator or above the ends
+        // of the fan is red, and the red fan fills the view along one axis without passing an edge; at zoom 6, where the map is half Mercator and the cut
         // is at 45.8° S, and at zoom 9 (Mercator) the fill is drawn at the center of a view in the south.
         const cutName = `[${renderer}] lambert-conformal-conic draws the hemisphere of its parallels: the fan fits a phone at the lowest zoom, and the south draws at zoom 6 and 9 (#4250)`;
         if (!decodes || !drawsInWorker) skip(cutName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
@@ -1214,7 +1214,9 @@ for (const renderer of renderers) {
                     // (A pixel outside the fan gives a place of its edge, far in the south: no such pixel is red either.)
                     if (host.unproject([x, y])[1] < -1) south++;
                 }
-                out.lowest = {zoom: +host.state.get().view.zoom.toFixed(2), south, box: [x0, y0, x1, y1], nearEquator: red(...Object.values(host.project([-96, 2])))};
+                // (The top of the fan is at the ends of the equator; the copy of the world west of the meridian opposite the center
+                // was drawn above them, in the gap between the edges of the fan.)
+                out.lowest = {zoom: +host.state.get().view.zoom.toFixed(2), south, box: [x0, y0, x1, y1], top: Math.round(Math.min(host.project([83.9, 0]).y, host.project([-275.9, 0]).y)), nearEquator: red(...Object.values(host.project([-96, 2])))};
                 for (const [center, zoom] of [[[-60, -30], 6], [[-58.4, -34.6], 9]]) {
                     host.moveTo({center, zoom});
                     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -1226,7 +1228,7 @@ for (const renderer of renderers) {
             return out;
         }, renderer).catch(e => ({error: String(e)}));
         const low = cut.lowest, fits = low && low.box[0] >= 0 && low.box[2] <= 390 && low.box[1] >= 0 && low.box[3] <= 600 && (low.box[0] <= 3 && low.box[2] >= 387 || low.box[1] <= 3 && low.box[3] >= 597);
-        check(cutName, !cut.error && low.south === 0 && low.nearEquator && fits && low.zoom > -2 && cut[6]?.center && cut[6].zoom === 6 && cut[9]?.center && cut[9].zoom === 9, JSON.stringify(cut));
+        check(cutName, !cut.error && low.south === 0 && low.box[1] >= low.top - 3 && low.nearEquator && fits && low.zoom > -2 && cut[6]?.center && cut[6].zoom === 6 && cut[9]?.center && cut[9].zoom === 9, JSON.stringify(cut));
         }
 
         // 3b1. Space around the globe (#4108): `space-color` of `sky` fills the space around the sphere, `star-intensity`
