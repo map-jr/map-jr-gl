@@ -4,7 +4,7 @@
 import {httpError} from '../tiles/requests.ts';
 import {MAX_GEOJSON_BYTES, MAX_JSON_BYTES, readJSON} from '../tiles/bounds.ts';
 import type {GeoJSONOptions} from '../tiles/geojson.ts';
-import {MERCATOR, projectionOf, type TileMatrixSet} from '../geo/geo.ts';
+import {MERCATOR, projectionOf, typeOf, type TileMatrixSet} from '../geo/geo.ts';
 // (The reader for PMTiles archives is loaded only for a style that has one: the page script stays small.)
 import {isPmtiles} from './pmtiles-url.ts';
 export {isPmtiles};
@@ -83,7 +83,7 @@ export interface ResolvedStyle { layers: LayerJSON[]; /** The `raster-fade-durat
     own?: string[];
     /** 3D terrain: the raster-dem source that shapes the ground, and how much to exaggerate it. */
     terrain?: {source: string; exaggeration: number};
-    /** The root property `projection` of the style, as it is (see `globeStops` in geo.ts). */
+    /** The root property `projection` of the style, with the `type` of `typeOf` of geo.ts (see `globeStops` there). */
     projection?: {type?: unknown};
     /** For an engine in a worker: the GLSL and the `definition` of the projection of `addProjection` that reprojects Mercator tiles (see `flatOf` of reproject.ts). */
     flat?: {name: string; pre?: string; glsl: string; d?: string};
@@ -243,7 +243,7 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
             // (`geojsonBuffer` is the buffer of a source that gives none: 128 in the compat entry, as in MapLibre GL JS.)
             // (The tile workers cut the features in the projection of the map. A projection of `addProjection` goes with its
             // `definition`, from which the projection handler of the workers makes it: see projection-handler.ts.)
-            const P = projectionOf(style.projection?.type), crs = P.c, projection = P === MERCATOR ? undefined : P.name;
+            const P = projectionOf(typeOf(style.projection)), crs = P.c, projection = P === MERCATOR ? undefined : P.name;
             const buffer = raw.buffer ?? geojsonBuffer, tolerance = raw.tolerance;
             return {type: 'geojson', data, options: raw.cluster || raw.promoteId || raw.filter || raw.generateId || buffer !== undefined || tolerance !== undefined || projection ? {projection, crs, filter: raw.filter, buffer, tolerance, cluster: raw.cluster, clusterRadius: raw.clusterRadius, clusterMaxZoom: raw.clusterMaxZoom, clusterMinPoints: raw.clusterMinPoints, clusterProperties: raw.clusterProperties, promoteId: raw.promoteId, generateId: raw.generateId} : undefined, tiles: [`geojson://${name}/{z}/{x}/{y}`], minzoom: 0, maxzoom: raw.maxzoom ?? 18, tileSize: 512, attribution: raw.attribution};
         }
@@ -345,7 +345,7 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
     // (A relative URL: joined by hand, because `{fontstack}` must stay as it is.)
     const g = style.glyphs, glyphs = typeof g !== 'string' ? undefined : /^[a-z][a-z0-9+.-]*:/i.test(g) || !base ? g : g.startsWith('//') ? new URL(base).protocol + g : g[0] === '/' ? new URL(base).origin + g : base.replace(/[?#].*$/, '').replace(/[^/]*$/, '') + g;
     const given = (style as any).metadata?.['map-jr:images'], own = given && typeof given === 'object' && !Array.isArray(given) ? Object.keys(given).slice(0, 500) : undefined;
-    return {layers, sources, unsupported: [...unsupported], sprite, own, glyphs, fonts, terrain, state, light: (style as any).light, sky: (style as any).sky, transition: (style as any).transition, projection: (style as any).projection, waiting: partial && Object.keys(style.sources ?? {}).some(id => !sources[id] && cache.get(style.sources[id]) && !cache.get(style.sources[id])!.err)};
+    return {layers, sources, unsupported: [...unsupported], sprite, own, glyphs, fonts, terrain, state, light: (style as any).light, sky: (style as any).sky, transition: (style as any).transition, projection: style.projection && {...style.projection, type: typeOf(style.projection)}, waiting: partial && Object.keys(style.sources ?? {}).some(id => !sources[id] && cache.get(style.sources[id]) && !cache.get(style.sources[id])!.err)};
 }
 
 /** `url` joined to `base`, or undefined when it is not a URL. */

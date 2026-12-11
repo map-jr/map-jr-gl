@@ -293,6 +293,22 @@ server render: the layer "<id>" has a line-blur that differs between features, a
 <member> is not available in @map-jr/map-jr-gl/maplibre-compat. Remove the use, or see docs/reference/maplibre-differences.md for what replaces it.
 ```
 
+## E4107
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E4107 https://map-jr.org/e/4107 projection=… center=… parallels=… defaultCenter=… defaultParallels=…
+```
+
+`Development build`
+
+```text
+The projection "<projection>" cannot take the center [<center>] and the parallels [<parallels>], so it uses the center [<defaultCenter>] and the parallels [<defaultParallels>]. Give "center" as [longitude, latitude] and "parallels" as two latitudes between -90 and 90 whose sum is not 0.
+```
+
 ## E8
 
 `Warning` `Main API` `Development build only`
