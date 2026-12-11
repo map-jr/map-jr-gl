@@ -261,6 +261,9 @@ host, for the first 100 hosts in the process. A character that has no glyph in i
 Hebrew, Arabic, Syriac, Thaana, the scripts of India, Thai, Lao, Tibetan, Myanmar or Khmer has estimated widths for
 all its characters, because the map draws such a line with a font of the system.
 
+The line breaks of Hebrew, Arabic, Syriac and Thaana come from the glyph files, with each Arabic letter in the form
+that its neighbors give it, as in the map, when the files have each character of the text.
+
 Without a glyph file, the estimated width of a letter, digit or sign of ASCII or Latin is that of Open Sans (that of
 San Francisco, Segoe UI and Roboto when the first name of `text-font` has the family `system-ui`), a CJK character
 is 1 em, and a character of any other script is 0.54 em.

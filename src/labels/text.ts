@@ -127,6 +127,10 @@ export const verticalText = (text: string) => UPRIGHT.test(text);
 let columnsCode: typeof import('./vertical.ts') | undefined;
 /** Loads the part of vertical text. `part` keeps it once it has loaded, and asks again after a failure (#2950). */
 export const loadColumns = () => part('vertical').then(m => { columnsCode = m; });
+/** The Arabic shaping of line breaking (arabic-forms.ts, the part `arabic`), once it has loaded on this thread. */
+let formsCode: typeof import('./arabic-forms.ts') | undefined;
+/** Loads the part of Arabic shaping, which the line breaks of Arabic in a style with glyphs need (#4144). */
+export const loadForms = () => part('arabic').then(m => { formsCode = m; });
 export const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, RLM = '\u200F', PS = '\u2029', MIXED = /[^\s\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, RUNS = /([\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]+(?:\s+[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]+)*|\s+)/;
 // Where a line can break, as in MapLibre: after a space, a hyphen or a dash, "/", "&", "+", ")", a soft hyphen, a middle
 // dot, a zero-width space, an image in the text or an ideograph (the set of MapLibre, without Hangul); before "("; and between two
@@ -410,6 +414,21 @@ abstract class BaseShaper implements Shaper {
     }
     /** The part of vertical text did not load for this shaper: vertical text is horizontal. */
     noColumns = false;
+    /**
+     * The characters of text as MapLibre GL JS measures them in the glyph files: Arabic in presentation forms (the part `arabic`). While
+     * the part loads, undefined, and the text waits. After a failure, undefined, and the text keeps the width of the canvas.
+     */
+    protected forms(text: string): string[] | undefined {
+        if (!/[\u0600-\u06FF\u0750-\u077F\u0870-\u08FF]/.test(text)) return [...text];
+        if (formsCode) return formsCode.presentationForms(text);
+        if (this.noForms) return;
+        this.waiting = true;
+        if (this.formsWait) return;
+        this.loading++;
+        this.formsWait = loadForms().catch((err: Error) => { this.noForms = true; this.onPartError?.(err); }).finally(() => { this.loading--; this.generation++; this.measures++; this.onGlyphs?.(); });
+    }
+    private noForms = false;
+    private formsWait?: Promise<unknown>;
     /** Called once when the part of vertical text fails to load. */
     onPartError?: (err: Error) => void;
     private columnsWait?: Promise<unknown>;
@@ -523,6 +542,13 @@ export class EstimateShaper extends BaseShaper {
      * glyph of text that the canvas shapes except Hebrew and Arabic (`GlyphAtlas.glyph`; #4027), and `local` follows that.
      */
     withGlyphs = false;
+    /** In a style with glyphs, line breaking measures plain Hebrew and Arabic with the glyph files, as the map does (`GlyphAtlas.fileWidth`; #4144). */
+    protected measure(text: string, font: string, spacing: number) {
+        if (!this.withGlyphs || !COMPLEX.test(text) || LOCAL_SCRIPTS.test(text) || /[\uE000-\uEFFF]/.test(text)) return super.measure(text, font, spacing);
+        // (Each character notes its file, also after one that the render does not have.)
+        const advances = this.forms(text)?.map(ch => /\p{Cf}/u.test(ch) ? 0 : this.exact(ch, font));
+        return advances?.every(a => a !== undefined) ? advances.reduce((s: number, a) => s + a!, spacing) : super.measure(text, font, spacing);
+    }
     protected line(text: string, font: string, spacing: number, rtl?: boolean): ShapedLine {
         // The map draws a line that the browser must shape with the canvas, not with the glyph files (see `GlyphAtlas`).
         // Such a line asks for no glyph file, unless it is one character, which the map takes from its file (`fromFile`; #3695).
@@ -774,6 +800,23 @@ export class GlyphAtlas extends BaseShaper {
                 this.generation++; this.measures++; this.onGlyphs?.();
             });
     }
+    /**
+     * The width that MapLibre GL JS gives text for line breaking: the sum of the advances of its characters in the glyph files, with Arabic
+     * in presentation forms (`forms`). Undefined when a file does not have a character, or while a file is on its way (the
+     * text waits for it, see `waiting`). A format character, such as a bidi mark, has no width.
+     */
+    private fileWidth(text: string, stack: string): number | undefined {
+        const chars = this.forms(text);
+        if (!chars) return;
+        let w = 0;
+        for (const ch of chars) {
+            const code = ch.codePointAt(0)!, glyphs = this.file(stack, code >> 8), f = glyphs ? glyphs.get(code) : undefined;
+            if (glyphs === 0) { this.waiting = true; return; }
+            if (!f && !/\p{Cf}/u.test(ch)) return;
+            w += f?.[7] ?? 0;
+        }
+        return w;
+    }
     /** A glyph that does not fit in the full atlas (see `keep`): the text waits, and the glyph is not kept. */
     private full(): Glyph { this.waiting = true; return {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: EM / 2}; }
     private fromFile(text: string, stack: string): Glyph | null | undefined | false {
@@ -835,10 +878,14 @@ export class GlyphAtlas extends BaseShaper {
     }
 
     private glyph(text: string, font: string): Glyph {
+        const stack = this.glyphsURL && splitFontKey(font)[2];
+        // In a style with glyphs, line breaking measures Hebrew and Arabic with the glyph files, as MapLibre GL JS does, although the
+        // canvas draws them (#4144). (A face of `font-faces` that covers the text draws and measures it.)
+        const filed = this.measuring && stack && COMPLEX.test(text) && !LOCAL_SCRIPTS.test(text) && this.face(stack, text.codePointAt(0)!) === undefined && this.fileWidth(text, stack);
+        if (filed) return {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: filed};
         const key = font + '|' + text;
         let g = this.glyphs.get(key);
         if (g) return g;
-        const stack = this.glyphsURL && splitFontKey(font)[2];
         // A face of `font-faces` that covers the character draws it before the glyph file, as in MapLibre GL JS; while the face
         // loads, the text waits for it (#4139).
         const face = stack && this.face(stack, text.codePointAt(0)!);

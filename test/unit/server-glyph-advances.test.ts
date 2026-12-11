@@ -255,16 +255,21 @@ test('a glyph file is read up to 1 MB of its decoded bytes, and the request is a
 test('resources have the glyph file 0-255 of each font of the view, which the map requests at its start, also for Arabic text only (#3730)', async () => {
     const fetch = (async () => new Response(glyphFile([], () => 10))) as typeof globalThis.fetch;
     const {resources} = await renderFirstView({style: style('glyphs-warm.test', 'القاهرة'), ...view, fetch});
-    assert.deepEqual(resources.filter(r => r.type === 'Glyphs').map(r => r.url), ['https://glyphs-warm.test/Test%20Sans/0-255.pbf']);
+    // (The map measures the Arabic for its line breaks with the file of its presentation forms, U+FE00 to U+FEFF; #4144.)
+    assert.deepEqual(resources.filter(r => r.type === 'Glyphs').map(r => r.url), ['https://glyphs-warm.test/Test%20Sans/0-255.pbf', 'https://glyphs-warm.test/Test%20Sans/65024-65279.pbf']);
 });
 
-test('a line that the map draws with the canvas (Arabic, Hebrew, Devanagari) lists and requests no glyph file of its range (#3695)', async () => {
-    for (const [text, range] of [['القاهرة', '1536-1791'], ['ירושלים', '1280-1535'], ['दिल्ली', '2304-2559'], ['Cairo القاهرة', '1536-1791']]) {
+// The map draws a line of Arabic, Hebrew or Devanagari with the canvas (#3695). It measures Arabic and Hebrew for its line breaks with the
+// glyph files, Arabic in presentation forms, as MapLibre GL JS does, so it requests the file of the Hebrew letters and that of the forms
+// of Arabic, and not that of the Arabic letters (#4144). It requests no file of Devanagari, which MapLibre GL JS draws with a local font.
+test('a line that the map draws with the canvas lists and requests the glyph files that its line breaks measure, and no other of its script (#3695, #4144)', async () => {
+    for (const [text, range, measured] of [['القاهرة', '1536-1791', '65024-65279'], ['ירושלים', '', '1280-1535'], ['दिल्ली', '2304-2559', ''], ['Cairo القاهرة', '1536-1791', '65024-65279']]) {
         const urls: string[] = [];
         const fetch = (async (url: string) => { urls.push(url); return new Response(glyphFile([], () => 10)); }) as typeof globalThis.fetch;
         const {resources} = await renderFirstView({style: style('glyphs-complex.test', text), ...view, fetch});
         const glyphs = resources.filter(r => r.type === 'Glyphs').map(r => r.url);
-        assert.ok(!glyphs.some(u => u.includes(range)), `${text}: ${glyphs.join(', ')}`);
-        assert.ok(!urls.some(u => u.includes(range)), `${text}: ${urls.join(', ')}`);
+        if (range) assert.ok(!glyphs.some(u => u.includes(range)) && !urls.some(u => u.includes(range)), `${text}: ${glyphs.join(', ')}; ${urls.join(', ')}`);
+        if (measured) assert.ok(glyphs.some(u => u.includes(measured)) && urls.some(u => u.includes(measured)), `${text}: ${glyphs.join(', ')}; ${urls.join(', ')}`);
+        else assert.deepEqual(glyphs, ['https://glyphs-complex.test/Test%20Sans/0-255.pbf'], text);
     }
 });

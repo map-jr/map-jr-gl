@@ -123,6 +123,7 @@ export function partUrls(o: LoadOptions): Record<string, string> | undefined {
         corners: at('corners', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-corners.js?no-inline', import.meta.url)),
         roofs: at('roofs', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-roofs.js?no-inline', import.meta.url)),
         vertical: at('vertical', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-vertical.js?no-inline', import.meta.url)),
+        arabic: at('arabic', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-arabic.js?no-inline', import.meta.url)),
         space: at('space', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-space.js?no-inline', import.meta.url)),
     };
     if (!out.geojson && !warnedParts) {

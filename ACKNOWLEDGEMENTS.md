@@ -39,6 +39,10 @@ BSD-3-Clause.
   the code point ranges of cursive scripts (`CURSIVE` in `src/tiles/tile.ts`) are copied from
   `codePointAllowsIdeographicBreaking` and `codePointIsInCursiveScript` of `util/script_detection.ts` in MapLibre GL JS
   (BSD-3-Clause). `THIRD-PARTY-LICENSES.md` has its license text.
+- The width of Hebrew and Arabic for line breaking in a style with glyphs (`presentationForms` in `src/labels/arabic-forms.ts`) follows
+  `arabic_shaping.ts` of MapLibre GL JS 6.21 (BSD-3-Clause): the form of each letter from the joining types of its neighbors, the
+  form of a vowel mark from its letter, and the ligature of lam with alef. Its table of joining types (`JOINING`) is copied from
+  that file, and the presentation forms come from Unicode. `THIRD-PARTY-LICENSES.md` has its license text. The code is new.
 - The colors `oklab()` and `oklch()`, the expressions `interpolate-oklab` and `interpolate-oklch`, and the `colorSpace`
   values `oklab` and `oklch` of legacy functions (`src/style/expr.ts`) follow `parse_css_color.ts`, `color_spaces.ts` and
   `Color.interpolate` of the MapLibre style specification (BSD-3-Clause): the grammar of the two colors, the matrices

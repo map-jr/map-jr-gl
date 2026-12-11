@@ -104,6 +104,7 @@ when a map needs it, from the folder of the worker file.
 | `map-jr-gl-worker-corners.js` | The layout property `fill-extrusion-rounded-corner-distance` or the paint property `fill-rounded-corner-distance` with a value other than 0 |
 | `map-jr-gl-worker-roofs.js` | The layout property `fill-extrusion-roof-shape` with a value other than `flat` |
 | `map-jr-gl-worker-vertical.js` | A label whose `text-writing-mode` has `"vertical"` and whose text has ideographs, kana or Hangul. When the part does not load, the map warns once and writes the text horizontally. |
+| `map-jr-gl-worker-arabic.js` | A label with an Arabic letter in a style with `glyphs`, whose line breaks measure Arabic in the glyph files. When it does not load, the map warns once and measures with the browser's font. |
 | `map-jr-gl-worker-mlt.js` | A vector source with `encoding: 'mlt'` (MapLibre Tiles) |
 | `map-jr-gl-worker-globe.js` | A style whose `projection` draws a globe. With `renderer: 'main'`, the page loads the globe as a chunk of the library instead. |
 | `map-jr-gl-worker-space.js` | A globe whose `sky` has `space-color`, `star-intensity` or `milky-way-intensity`: space, the stars and the Milky Way. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |
