@@ -146,8 +146,9 @@ export class ClusterIndex {
         if (!n) throw new Error('No cluster with the specified id.');
         return n.children!.map(c => this.toGeoJSON(c));
     }
-    /** The points of a cluster. As in supercluster, the walk stops only when the result has exactly `limit` points, so -1, 0 and Infinity return all of them. */
+    /** The points of a cluster. As in supercluster, a `limit` of 0 or none means 10, and the walk stops only when the result has exactly `limit` points, so -1 and Infinity return all of them. */
     leaves(id: number, limit = 10, offset = 0) {
+        limit ||= 10;
         const n = this.byId.get(id), out: ClusterNode[] = [];
         if (!n) throw new Error('No cluster with the specified id.');
         let skipped = 0;
