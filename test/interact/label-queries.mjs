@@ -896,11 +896,12 @@ export default async function labelQueries({page, mode}) {
         });
         check('[compat] while the camera zooms in, a symbol layer shows a quarter of a level past its minzoom or when the camera stops, and not at its minzoom, with both renderers (#3057)',
             ['main', 'worker'].every(r => minzoomWait[r].far.first >= 15.25 && minzoomWait[r].far.atRest && minzoomWait[r].near.first === null && minzoomWait[r].near.atRest), JSON.stringify(minzoomWait));
-        // A tile of the deepest level of its source is built for another level only when the zoom is still for a moment
-        // (`CONTOUR_WAIT`), not at each whole level that a zoom reaches: else the labels swap at each level of a fast zoom
-        // (#4292; MapLibre GL JS keeps the tile of the level before, #3067 is the gap that remains). The source has `maxzoom` 14,
-        // and the layer `deep` (minzoom 16) is in the tiles built for 15 and up only: its red icon is read from the canvas in
-        // each `render` event of a zoom from 14.5 to 16.8, and then once the camera has stopped.
+        // A tile of the deepest level of its source is built for the next level during a zoom, but the new build is shown only
+        // once the zoom has been still for a moment (`CONTOUR_WAIT`, 250 ms), so that the labels do not swap at each level of
+        // a fast zoom (#4292; MapLibre GL JS shows each level at once, #3067 is the gap that remains). It is then shown at once,
+        // not built after the stop. The source has `maxzoom` 14, and the layer `deep` (minzoom 16) is in the tiles built for
+        // 15 and up only: its red icon is read from the canvas in each `render` event of a zoom from 14.5 to 16.8, and then
+        // until the first frame that shows it after the camera has stopped.
         const levelBuilt = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const out = {};
@@ -915,20 +916,21 @@ export default async function labelQueries({page, mode}) {
                 for (let i = 0; i < red.length; i += 4) red.set([255, 0, 0, 255], i);
                 m.addImage('red', {width: 40, height: 40, data: red});
                 await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
-                let moving = true, atRest = false;
+                let moving = true, atRest;
                 const shown = [];
-                m.on('render', () => { const c = m.getCanvas(); pad.drawImage(c, c.width / 2, c.height / 2, 1, 1, 0, 0, 1, 1); if (pad.getImageData(0, 0, 1, 1).data[1] < 230) { if (moving) shown.push(+m.getZoom().toFixed(3)); else atRest = true; } });
+                m.on('render', () => { const c = m.getCanvas(); pad.drawImage(c, c.width / 2, c.height / 2, 1, 1, 0, 0, 1, 1); if (pad.getImageData(0, 0, 1, 1).data[1] < 230) { if (moving) shown.push(+m.getZoom().toFixed(3)); else atRest ??= performance.now(); } });
                 const ended = new Promise(r => m.once('moveend', r));
                 m.easeTo({zoom: 16.8, duration: 2000, easing: t => t});
                 await ended; moving = false;
-                for (let i = 0; i < 60 && !atRest; i++) await new Promise(r => setTimeout(r, 100));
-                out[renderer] = {during: shown[0] ?? null, atRest};
+                const stopped = performance.now();
+                for (let i = 0; i < 60 && atRest === undefined; i++) await new Promise(r => setTimeout(r, 50));
+                out[renderer] = {during: shown[0] ?? null, after: atRest === undefined ? null : Math.round(atRest - stopped)};
                 m.remove(); el.remove();
             }
             return out;
         });
-        check('[compat] while the camera zooms past the maxzoom of a source, a tile is not built for the next level, and it is when the camera stops, with both renderers (#4292)',
-            ['main', 'worker'].every(r => levelBuilt[r].during === null && levelBuilt[r].atRest), JSON.stringify(levelBuilt));
+        check('[compat] while the camera zooms past the maxzoom of a source, the build of the next level is not shown, and it is shown within 700 ms of the stop, with both renderers (#4292)',
+            ['main', 'worker'].every(r => levelBuilt[r].during === null && levelBuilt[r].after !== null && levelBuilt[r].after < 700), JSON.stringify(levelBuilt));
         // A label with an icon and text on a curved line draws both, as MapLibre GL JS does: the icon at the anchor and
         // the text bent along the line (#1732). The line is an arc of about 180 pixels radius with the label at its top
         // (`line-center`), inside one tile so that no tile cuts it, and the ends of the text are lower on the screen than its middle.
