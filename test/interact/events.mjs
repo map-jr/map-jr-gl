@@ -9,18 +9,20 @@ export default async function events({page, mode}) {
         const {Marker, Popup, Point} = await import('/dist/map-jr-gl-maplibre-compat.js'), m = window.map;
         const marker = new Marker({color: '#c00'}).setLngLat([-74.0065, 40.7085]).setPopup(new Popup({offset: 30}).setText('Hello')).addTo(m);
         marker.togglePopup();
-        const tip = marker.getElement().getBoundingClientRect(), at = m.project([-74.0065, 40.7085]);
+        // The default pin of the compat entry has its tip 35 of 41 pixels from the top of its box, as in MapLibre GL JS (#4312).
+        const box = marker.getElement().getBoundingClientRect(), tip = {left: box.left, right: box.right, bottom: box.top + box.height * 35 / 41}, at = m.project([-74.0065, 40.7085]);
         const open = document.querySelector('.maplibregl-popup-content')?.textContent;
-        // `offset` is a `PointLike`: `{x, y}` moves the marker as `[x, y]` does (#208).
+        // `offset` is a `PointLike`: `{x, y}` moves the marker as `[x, y]` does (#208). It replaces the default offset
+        // [0, -14] of the pin, as in MapLibre GL JS, so the marker moves by [7, -5] - [0, -14] = [7, 9].
         const moved = new Marker({color: '#c00', offset: {x: 7, y: -5}}).setLngLat([-74.0065, 40.7085]).addTo(m), r = moved.getElement().getBoundingClientRect();
-        const shift = [(r.left + r.right) / 2 - (tip.left + tip.right) / 2, r.bottom - tip.bottom], got = moved.setOffset([3, 4]).getOffset(), isPoint = got instanceof Point;
+        const shift = [(r.left + r.right) / 2 - (box.left + box.right) / 2, r.bottom - box.bottom], got = moved.setOffset([3, 4]).getOffset(), isPoint = got instanceof Point;
         moved.remove();
         marker.remove();
         // The popup plays a short closing animation before it is removed. (A slow machine can take longer than the animation.)
         for (let i = 0; i < 30 && document.querySelector('.maplibregl-marker, .maplibregl-popup'); i++) await new Promise(r => setTimeout(r, 100));
         return {dx: Math.abs((tip.left + tip.right) / 2 - at.x), dy: Math.abs(tip.bottom - at.y), shift, got, isPoint, open, gone: !document.querySelector('.maplibregl-marker, .maplibregl-popup')};
     });
-    check(`[${mode}] DOM Marker and Popup`, dom.dx < 1 && dom.dy < 1 && Math.abs(dom.shift[0] - 7) < 1 && Math.abs(dom.shift[1] + 5) < 1 && dom.got.x === 3 && dom.got.y === 4 && dom.isPoint && dom.open.startsWith('Hello') && dom.gone, JSON.stringify(dom));
+    check(`[${mode}] DOM Marker and Popup`, dom.dx < 1 && dom.dy < 1 && Math.abs(dom.shift[0] - 7) < 1 && Math.abs(dom.shift[1] - 9) < 1 && dom.got.x === 3 && dom.got.y === 4 && dom.isPoint && dom.open.startsWith('Hello') && dom.gone, JSON.stringify(dom));
     // #672: a popup `offset` that is `{x, y}`, a `Point` or a point per anchor moves the popup as `[x, y]` does.
     const popOffset = await page.evaluate(async () => {
         const {Popup, Point} = await import('/dist/map-jr-gl-maplibre-compat.js'), m = window.map;
