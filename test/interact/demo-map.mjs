@@ -93,7 +93,7 @@ export default async function demoMap({page, mode, workerCan}) {
     // milliseconds on a fast machine. On a loaded one with software WebGL it can make one frame, or none, in a block of
     // 1 s, as many as the main thread gets after the block; #4221. So the block starts when the animation runs (two frames
     // have reached the page), blocks for four frame intervals of the worker (at least 1 s), and counts the frames that
-    // arrive in one batch after the block. A frame after that batch is made after the block, and a fixed wait counted
+    // arrive before the next animation frame after the block. A frame after that batch is made after the block, and a fixed wait counted
     // such frames for the main thread.
     const frames = await page.evaluate(async () => {
         const stamps = [];
@@ -105,12 +105,16 @@ export default async function demoMap({page, mode, workerCan}) {
             const interval = stamps.length >= 2 ? stamps[1] - stamps[0] : 0, block = Math.min(3000, Math.max(1000, 4 * interval));
             const start = stamps.length, t0 = performance.now();
             while (performance.now() - t0 < block) { /* simulate a busy page */ }
-            // (The frames that the worker made during the block arrive as messages after it. The first of them is awaited,
-            // and the frames that come within 5 ms of it are the batch.)
+            // (The frames that the worker made during the block arrive as messages after it, and the messages are tasks that
+            // run before the next animation frame of the page. The frames that have arrived at that animation frame are
+            // the ones of the block. The animation frame is requested at the end of the block, so that it runs after the
+            // frame that the main renderer draws first. If no frame has arrived yet, the first one and its batch are awaited.)
+            await new Promise(r => requestAnimationFrame(r));
             await waitFor(() => stamps.length > start, 5000);
+            const frames = stamps.length - start;
             await new Promise(r => setTimeout(r, 100));
             window.blockInfo = {interval, block, stamps: stamps.map(t => Math.round(t - t0))};
-            return stamps.filter((t, k) => k >= start && t - stamps[start] < 5).length;
+            return frames;
         }
     });
     console.log(`INFO  [${mode}] camera frames rendered during a main-thread block: ${frames} ${JSON.stringify(await page.evaluate(() => window.blockInfo))}`);
