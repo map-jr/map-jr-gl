@@ -123,6 +123,42 @@ export default async function demoMap({page, mode, workerCan}) {
     else if (!workerCan || browserName === 'firefox') console.log(`INFO  [worker] not tested in this browser: keeps animating while the main thread is blocked (${frames} frames vs ${shared.mainFrames})`);
     else check('[worker] keeps animating while the main thread is blocked', frames > shared.mainFrames, `${frames} frames vs ${shared.mainFrames} on the main thread`);
 
+    // #4063: on a slow page (a `render` listener that is busy for 40 ms, about 24 frames per second) the camera of the page
+    // follows the drawn picture during a wheel zoom. In each `render` the red circle of the canvas is where `project()`
+    // puts its point. With the worker renderer, the `frame` reports of the worker queued up behind the busy listener, so
+    // that `project()` trailed the picture by up to 100 px (Chromium, 3 runs) and the page's zoom settled up to 1 s after
+    // the picture. The circle's center is the centroid of its red pixels. (In WebKit a read in `render` gets the frame
+    // before, #4169: the camera of the `render` before counts too, and the smaller offset counts.)
+    const trail = await (async () => {
+        await page.evaluate(async renderer => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'trail-4063', style: 'position:fixed;left:0;top:0;width:800px;height:500px;z-index:10000'}));
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), P = [10.02, 50.01];
+            const m = window.trailMap = new mod.Map({container: el, renderer, attributionControl: false, center: [10, 50], zoom: 11, fadeDuration: 0,
+                style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: P}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'c', type: 'circle', source: 'p', paint: {'circle-color': '#f00', 'circle-radius': 6}}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            const cv = m.getCanvas(), g = new OffscreenCanvas(cv.width, cv.height).getContext('2d', {willReadFrequently: true}), r = cv.width / el.clientWidth, z0 = m.getZoom();
+            const offs = window.trailOffs = [];
+            let last;
+            m.on('render', () => {
+                const was = last; last = m.project(P);
+                if (m.getZoom() === z0) return;
+                g.clearRect(0, 0, cv.width, cv.height); g.drawImage(cv, 0, 0);
+                const d = g.getImageData(0, 0, cv.width, cv.height).data, p = last;
+                let sw = 0, sx = 0, sy = 0;
+                for (let i = 0; i < d.length; i += 4) { const w = Math.max(0, d[i] - d[i + 1]) / 255; if (w > 0.1) { const k = i / 4; sw += w; sx += w * (k % cv.width + 0.5); sy += w * (Math.floor(k / cv.width) + 0.5); } }
+                offs.push(sw < 5 ? Infinity : Math.min(...[p, was ?? p].map(q => Math.hypot(sx / sw / r - q.x, sy / sw / r - q.y))));
+            });
+            m.on('render', () => { const t = performance.now(); while (performance.now() - t < 40) { /* a slow page */ } });
+        }, mode);
+        await page.mouse.move(400, 250);
+        for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, -100); await page.waitForTimeout(40); }
+        await page.waitForFunction(() => !window.trailMap.isMoving(), null, {polling: 100, timeout: 30000}).catch(() => {});
+        return page.evaluate(() => { const offs = window.trailOffs; window.trailMap.remove(); document.getElementById('trail-4063').remove(); return {frames: offs.length, over2px: offs.filter(v => v > 2).length, worst: +Math.max(0, ...offs).toFixed(2)}; });
+    })().catch(e => ({error: String(e)}));
+    check(`[${mode}] on a page whose render listener is busy for 40 ms, project() puts a circle within 2 px of where the canvas shows it in the frames of a wheel zoom (#4063)`,
+        trail.frames >= 3 && trail.over2px <= trail.frames / 10, JSON.stringify(trail));
+
     // Queries read tile data directly: no layer needs to draw the feature, and the place need not be on screen.
     await settle(page);
     const q = await page.evaluate(async () => {
