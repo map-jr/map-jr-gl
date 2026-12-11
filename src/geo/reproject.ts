@@ -439,9 +439,9 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
     /**
      * The box on the plane, [x0, y0, x1, y1] in radii, of the world of a conic projection: the fan up to the latitudes of
      * Mercator, and in a projection that draws one hemisphere, from the latitude `lo` of its cut (radians, toward that
-     * hemisphere; see `cutAt`). The last box is kept.
+     * hemisphere; see `cutAt`). The last box is kept, and `hemisphere` keeps the box at the cut of the equator.
      */
-    let kept: [number, number[]] | undefined;
+    let kept: [number, number[]] | undefined, hemisphere: number[] | undefined;
     const world = (lo: number) => {
         if (kept?.[0] === lo) return kept[1];
         const pts: number[][] = [], q = P.cut ?? 1, top = MAX_LAT * RAD;
@@ -461,7 +461,7 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
     function keep(tr: Transform, keepZoom: boolean) {
         const low = -MAX_LAT * RAD;
         if (P.cut) {
-            const [a, b, c, d] = world(0), z = Math.log2(Math.min(tr.width / (c - a), tr.height / (d - b)) * 2 * PI * Math.cos(Math.min(Math.abs(P.p0!), MAX_LAT) * RAD) / TILE_SIZE);
+            const [a, b, c, d] = hemisphere ??= world(0), z = Math.log2(Math.min(tr.width / (c - a), tr.height / (d - b)) * 2 * PI * Math.cos(Math.min(Math.abs(P.p0!), MAX_LAT) * RAD) / TILE_SIZE);
             tr.zoom = Math.max(tr.zoom, Math.min(z, tr.maxZoom));
         }
         const box = world(P.cut ? Math.max(low, cutAt(tr.globeness)) : low);
