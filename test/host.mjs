@@ -7966,6 +7966,47 @@ for (const renderer of ['worker', 'main']) {
     } catch (e) { check('the frames of a worker map at rest during the questions of its first 5 s were counted', false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
+// An engine in a worker that answers a question after its first frame and then answers late is busy, and the map keeps
+// it (#3541). Firefox on the macOS runner of CI blocked its worker for more than 3 seconds while it linked shader programs,
+// and the map went to the main thread. Here the page answers the first question after the first frame and holds the
+// questions after it for 4 seconds, as a busy worker leaves them: before the fix the watch failed at 5 s.
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 300}});
+    try {
+        await page.goto(`${origin}/bench`);
+        const name = 'a worker map whose engine answers a question after its first frame and then answers late for 4 s stays with the worker (#3541)';
+        if (!await workerRenders(page)) skip(name, noWorkerRender);
+        else {
+        const out = await page.evaluate(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms)), warnings = [], warn = console.warn;
+            console.warn = (...a) => { warnings.push(a.join(' ')); warn(...a); };
+            const Real = Worker, held = [];
+            let drew = false, passed = 0, heldAt = 0;
+            window.Worker = function (...a) {
+                const w = new Real(...a), post = w.postMessage.bind(w);
+                w.addEventListener('message', e => { if (e.data?.type === 'frame') drew = true; });
+                w.postMessage = (m, ...rest) => {
+                    if (!m || m.type !== 'ping' || !drew || !passed++) return post(m, ...rest);
+                    if (!heldAt) { heldAt = performance.now(); setTimeout(() => { for (const [hm, hr] of held.splice(0)) post(hm, ...hr); heldAt = -1; }, 4000); }
+                    if (heldAt > 0) held.push([m, rest]); else post(m, ...rest);
+                };
+                return w;
+            };
+            const lib = await import('/dist/map-jr-gl.dev.js');
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ff0000'}}]};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px'}));
+            const map = lib.createMap(el, {style, renderer: 'worker', attribution: false}), seen = [];
+            map.state.subscribe(s => s.renderer, r => seen.push(r));
+            await wait(12000);
+            const out = {renderer: map.state.get().renderer, seen, held: heldAt === -1, fellBack: warnings.filter(w => /E798/.test(w))};
+            map.destroy(); console.warn = warn; window.Worker = Real;
+            return out;
+        });
+        check(name, out.renderer === 'worker' && out.held && !out.seen.includes('main') && out.fellBack.length === 0, JSON.stringify(out));
+        }
+    } catch (e) { check('a worker map whose engine answers late after its first frame was watched', false, String(e.message).split('\n')[0]); }
+    finally { await page.close(); }
+}
 // The style sheet goes into the root node of the container (#47): a map in a shadow root has styled controls, also when
 // its container is attached to the shadow root after the map is made. A page with `style-src 'nonce-x'` and the option
 // `nonce: 'x'` has styled controls, with a constructed style sheet and with a `<style>` element (no adoptedStyleSheets).

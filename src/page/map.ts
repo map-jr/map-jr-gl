@@ -730,9 +730,15 @@ export class Map {
     /**
      * Watches a new engine. With `limit`, the engine must show for that many seconds that it draws: it reports its first
      * frame, and it answers the question of each second (`ping`) in an animation frame, which draws nothing when the
-     * map is at rest (#2562). An engine that has no first frame at the end, or has not answered the question that it got
-     * 3 seconds before the end, counts as an engine without a WebGL context. (Safari on a machine without a GPU: a worker draws one frame and then takes no messages and draws
-     * nothing, and no event says so.)
+     * map is at rest (#2562). At the end, an engine that has no first frame counts as an engine without a WebGL context.
+     * So does an engine that has answered no question that it got after its first frame. (Safari on a machine without a
+     * GPU: a worker draws one frame and then takes no messages and draws nothing, and no event says so.)
+     *
+     * An engine that has answered such a question but not yet the question of 2 seconds before is busy, not lost: the
+     * watch goes on until it answers that question, and fails when a question waits for more than `2 * limit` seconds. It
+     * ends after `3 * limit` seconds. (Firefox on the macOS runner of CI waits for the link of each new shader program
+     * in the frame that needs it. The frames after the first blocked its worker for 3.2 s and for more than 4 s in two
+     * runs while the questions waited, and a move to this thread would compile the same programs again; #3541.)
      *
      * A second counts only while the page is visible and the map has a size, because an engine draws no frame without
      * them. The clock is a timer and not the frames of the page.
@@ -741,13 +747,19 @@ export class Map {
         const turn = ++this.watchTurn;
         this.drew = false;
         this.pong = 0;
-        let n = 0;
+        // (`atFrame`: the questions that went out before the first frame was seen. The question `pong + 1` went out `n - pong` seconds ago.)
+        let n = 0, atFrame = 0;
         if (__DEV__) this.note('watch', {limit, renderer: this.renderer});
         const tick = () => {
             if (__DEV__) this.note('tick', {drew: this.drew, pong: this.pong, asked: n, replaced: turn !== this.watchTurn, hidden: document.hidden, width: this.tr.width, height: this.tr.height});
             if (turn !== this.watchTurn || this.removed) return;
             if (!document.hidden && this.tr.width && this.tr.height) {
-                if (n === limit) { if (!this.drew || this.pong < n - 2) this.contextLost(true); return; }
+                if (this.drew) atFrame ||= n;
+                if (n >= limit) {
+                    if (this.drew && this.pong >= n - 2) return;
+                    if (!this.drew || this.pong <= atFrame || n - this.pong > 2 * limit) { this.contextLost(true); return; }
+                    if (n >= 3 * limit) return;
+                }
                 this.send({type: 'ping', n: ++n});
             }
             setTimeout(tick, 1000);
