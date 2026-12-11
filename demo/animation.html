@@ -51,7 +51,7 @@ const hud = document.getElementById('hud');
 const map = createMap('map', {
   style: '/style.json',
   renderer: q.get('renderer') ?? 'auto',
-  projection: q.get('projection') ?? undefined,
+  projection: q.has('projection') ? {type: q.get('projection')} : undefined,
   initialView: {center: START, zoom: num('zoom', 15.5), pitch: num('pitch', 0)},
   data: {
     me: {type: 'FeatureCollection', features: []},
