@@ -20,9 +20,10 @@ import {SHADERS, type Scene, type skyValues} from '../engine/gl.ts';
 // of the plane, the Great Rift from Cygnus to Centaurus, north of the bulge in Ophiuchus and in the Coalsack, and it
 // hides most of the stars behind it. The light saturates as 1 - e^-x. The details are made up, so it
 // is not a picture of the sky. u_halo is the change to the globe and the device pixels per pixel; u_stars has the
-// intensity of the stars and of the Milky Way.
+// intensity of the stars and of the Milky Way. u_inner is the square of the radius of the sphere inside which nothing is
+// drawn: a little less than 1, so that space reaches under the edge of the globe (see drawSpace).
 export const SPACE: [string, string] = [`layout(location=0) in vec2 a_pos; void main() { gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
-uniform mat3 u_rays; uniform vec3 u_cam; uniform vec4 u_space; uniform vec2 u_stars; uniform vec2 u_halo; uniform vec2 u_view; out vec4 o;
+uniform mat3 u_rays; uniform vec3 u_cam; uniform vec4 u_space; uniform vec2 u_stars; uniform vec2 u_halo; uniform vec2 u_view; uniform float u_inner; out vec4 o;
 const vec3 G = vec3(-0.87344, -0.48384, -0.05488), Y = vec3(-0.44483, 0.74698, 0.49411), N = vec3(-0.19808, 0.45598, -0.86767);
 uint mix32(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; return x ^ (x >> 16); }
 float hash(vec3 i) { uvec3 u = uvec3(ivec3(i) + 4096); return float(mix32(u.x + 8192u * (u.y + 8192u * u.z)) >> 8) / 16777216.0; }
@@ -40,7 +41,7 @@ float tilted(float l, float b, vec4 e, float a) { vec2 d = vec2((mod(l - e.x + 3
 void main() {
   vec3 q = u_rays * vec3(gl_FragCoord.x / u_halo.y, u_view.y - gl_FragCoord.y / u_halo.y, 1.0), r = normalize(q), m = abs(r);
   float c = dot(r, -u_cam), band = 0.0, dim = 1.0;
-  if (c > 0.0 && dot(u_cam, u_cam) - c * c < 1.0) discard;
+  if (c > 0.0 && dot(u_cam, u_cam) - c * c < u_inner) discard;
   o = u_space;
   if (u_stars.y > 0.0) {
     // (b and l: the galactic latitude and longitude in radians; h: the half height of the disk.)
@@ -154,6 +155,11 @@ export function drawSpace(this: any, s: Scene, v: ReturnType<typeof skyValues>) 
     gl.uniform4f(u.u_space, v.space[0] * v.space[3], v.space[1] * v.space[3], v.space[2] * v.space[3], v.space[3]);
     gl.uniform2f(u.u_stars, v.stars, v.milkyWay);
     gl.uniform2f(u.u_halo, g.t, this.canvas.height / tr.height);
+    // Space reaches 2 pixels under the edge of the globe. The edge of the mesh of the globe and the edge of the sphere
+    // differ by up to half a device pixel, and a pixel that neither covers stays transparent: the page shows through
+    // it, as white dots on most pages (#4305). Near the edge, one pixel is sqrt(d^2 - 1) / cameraDistance of the radius.
+    const d = Math.hypot(...g.cam), e = 1 - 2 * Math.sqrt(Math.max(d * d - 1, 0)) / tr.cameraDistance;
+    gl.uniform1f(u.u_inner, e > 0 ? e * e : 0);
     gl.bindVertexArray(this.quad);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     if (!(v.stars > 0)) return;

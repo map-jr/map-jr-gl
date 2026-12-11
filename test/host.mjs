@@ -1176,6 +1176,42 @@ for (const renderer of renderers) {
             && space.stars?.bright > 20 && near(space.stars.middle, [0x40, 0x80, 0x60, 255]), JSON.stringify(space));
         }
 
+        // 3b1·. The edge of the globe against space (#4305): the mesh of the globe and the sphere of the space pass end
+        // within half a pixel of each other, and a pixel that neither covered stayed transparent, so that a white page
+        // showed through as dots along the edge. The map is put on white, as a page shows it, and no pixel may be
+        // brighter than its neighbors on both sides (left and right, or above and below), at zoom 1 and 2.5.
+        const edgeName = `[${renderer}] sky: space-color reaches under the edge of the globe, and no pixel along the edge is transparent or brighter than both its neighbors (#4305)`;
+        if (!drawsInWorker) skip(edgeName, noWorkerRender);
+        else {
+        const edge = await page.evaluate(async renderer => {
+            const out = {};
+            for (const zoom of [1, 2.5]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const style = {version: 8, projection: {type: 'globe'}, sky: {'space-color': '#102030', 'atmosphere-blend': 0}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#080810'}}]};
+                const host = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom}, renderer, attribution: false});
+                try {
+                    await t.idle(host);
+                    const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                    const raw = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                    raw.drawImage(bmp, 0, 0);
+                    c.fillStyle = '#fff'; c.fillRect(0, 0, bmp.width, bmp.height); c.drawImage(bmp, 0, 0);
+                    const w = bmp.width, h = bmp.height, a = raw.getImageData(0, 0, w, h).data, d = c.getImageData(0, 0, w, h).data;
+                    const L = (x, y) => d[(y * w + x) * 4] + d[(y * w + x) * 4 + 1] + d[(y * w + x) * 4 + 2];
+                    let transparent = 0, dots = 0;
+                    for (let i = 3; i < a.length; i += 4) if (a[i] < 255) transparent++;
+                    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+                        const v = L(x, y) - 60;
+                        if (v > L(x - 1, y) && v > L(x + 1, y) || v > L(x, y - 1) && v > L(x, y + 1)) dots++;
+                    }
+                    out[zoom] = {transparent, dots};
+                } catch (e) { out[zoom] = String(e); }
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(edgeName, [1, 2.5].every(z => edge[z]?.transparent === 0 && edge[z].dots === 0), JSON.stringify(edge));
+        }
+
         // 3b1a. In `identity` the world square is not stretched to fill a view that is larger (#2796): at zoom 0 the
         // 512 px world sits in the middle of an 800 by 300 px view, and the background is drawn on the square only, as in
         // MapLibre GL JS. (The pixels are read 20 px from the west edge of the view and in its middle, at the device ratio.)
@@ -1262,11 +1298,31 @@ for (const renderer of renderers) {
             loadingGrid.tiles = (await lines()).n;
             await grid('#f0e8d8', null);
             loadingGrid.none = (await lines()).n;
+            // #4102: a tile of a hillshade source does not cover a slot while the vector tiles are missing, so the grid stays
+            // after the elevation tile has arrived. A map whose only source is the elevation source draws no grid once the
+            // tile is there. (The elevation tile is flat, and the hillshade draws nothing on it.)
+            for (const only of [false, true]) {
+                let served = false;
+                await page.route(/\/t4102\//, route => { const png = new PNG({width: 256, height: 256}); for (let i = 0; i < png.data.length; i += 4) png.data.set([128, 0, 0, 255], i); served = true; return route.fulfill({contentType: 'image/png', body: PNG.sync.write(png)}); });
+                await page.evaluate(([renderer, only]) => {
+                    const t = window.t;
+                    t.grid?.destroy();
+                    const sources = {dem: {type: 'raster-dem', tiles: [location.origin + '/t4102/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 1}, ...only ? {} : {v: {type: 'vector', tiles: [location.origin + '/t3945/{z}/{x}/{y}.pbf']}}};
+                    const layers = [{id: 'bg', type: 'background', paint: {'background-color': '#f0e8d8'}}, ...only ? [] : [{id: 'f', type: 'fill', source: 'v', 'source-layer': 'water', paint: {'fill-opacity': 0}}], {id: 'h', type: 'hillshade', source: 'dem'}];
+                    t.grid = t.lib.createMap(t.gridEl, t.gridSpec = {style: {version: 8, sources, layers}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false});
+                }, [renderer, only]);
+                for (const end = performance.now() + 6000; !served && performance.now() < end;) await new Promise(f => setTimeout(f, 100));
+                // (One reading 3 s after the elevation tile was served, so that the tile has been drawn: a reading before it
+                // would see the grid without the fix too.)
+                await new Promise(f => setTimeout(f, 3000));
+                loadingGrid[only ? 'hillOnly' : 'hillshade'] = !served ? 'not served' : only ? (await until(r => r.n === 0)).n : (await lines()).n > 100;
+                await page.unroute(/\/t4102\//);
+            }
         } catch (e) { loadingGrid.error = String(e); }
         await page.evaluate(() => { const t = window.t; t.grid?.destroy(); t.gridEl?.remove(); t.grid = t.gridEl = undefined; });
         await page.unroute(/\/t3945\//);
-        check(`[${renderer}] loadingGrid: a map without tiles draws the grid by default, darker on a light background and lighter on a dark one; false turns it off, a color sets it, and a map with its tiles or without sources draws none (#3945)`,
-            JSON.stringify(loadingGrid) === JSON.stringify({light: true, off: 0, red: true, dark: true, tiles: 0, none: 0}), JSON.stringify(loadingGrid));
+        check(`[${renderer}] loadingGrid: a map without tiles draws the grid by default, darker on a light background and lighter on a dark one; false turns it off, a color sets it, and a map with its tiles or without sources draws none (#3945); a hillshade tile covers no slot unless the map has no other source (#4102)`,
+            JSON.stringify(loadingGrid) === JSON.stringify({light: true, off: 0, red: true, dark: true, tiles: 0, none: 0, hillshade: true, hillOnly: 0}), JSON.stringify(loadingGrid));
         // #1085: in the main entry, a GeoJSON source without `buffer` keeps 16 pixels past the edges of a tile (the compat
         // entry keeps 128). A line 40 pixels right of a tile edge, 120 pixels wide, is cut at that edge: the tile to the
         // left does not have it. With buffer 128 the tile to the left draws its part.
