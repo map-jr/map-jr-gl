@@ -71,6 +71,7 @@ const valueNames = [
     ['compat-style-images.ts', 121, 'name', 'image'],
     ['control-specs.ts', 160, 'name', 'control'],
     ['engine.ts', 590, 'name', 'source'],
+    ['engine.ts', 4069, 'name', 'source'],
     ['engine.ts', 494, 'f.name ?? f.family', 'font'],
     ['gpu-error.ts', 10205, "status ? ` (${status}).` : '.'", 'status'],
     ['host.ts', 20121, 'name', 'image'],

@@ -168,3 +168,20 @@ test('mlt: a tile that is cut off fails alone, with a message for the source, an
     const good = toGL(await b.loadIR(req)).tile;
     assert.deepEqual(Object.keys(good.layers).sort(), ['poi', 'roads', 'tall', 'water']);
 });
+
+test('mlt: a mutated tile that declares more values or a longer stream than it has fails at once (#4092)', () => {
+    // Bytes of the fixture changed at [offset, value]: before the fix each took 0.3 to 0.8 s (a valid decode takes 20 ms).
+    const mutations = [
+        [[689966, 38], [123287, 84], [540470, 42]],
+        [[197440, 28], [145151, 106]],
+        [[127368, 3], [402090, 105], [381000, 12]],
+        [[511261, 69], [175317, 169], [182232, 146], [111193, 4]],
+    ];
+    for (const edits of mutations) {
+        const bytes = mlt.slice();
+        for (const [at, v] of edits) bytes[at] = v;
+        const t = performance.now();
+        assert.throws(() => decodeMLT(bytes), /The tile declares more values than it has|The tile declares a stream longer than it has/, JSON.stringify(edits));
+        assert.ok(performance.now() - t < 250, `${JSON.stringify(edits)} took ${Math.round(performance.now() - t)} ms`);
+    }
+});

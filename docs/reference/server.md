@@ -593,7 +593,7 @@ everything when it takes over in the browser.
 | The projections `equal-earth`, `equirectangular` and those of `addProjection`, below the zoom where the map turns them into Mercator | The view in Mercator. The projection `identity` is drawn as the map draws it, and the globe as [The globe](#the-globe) says. |
 | `raster` layers on `video` and `canvas` sources | Nothing for that layer. |
 | `raster` layers on an `image` source whose `coordinates` are not a parallelogram in Mercator | Nothing for that layer. The render draws an `image` source when its third corner is within a pixel of where the map of the first, second and fourth corners puts it, at the zoom of the view. |
-| `raster` layers on a PMTiles archive (`url: "pmtiles://…"`), in `renderFirstView` and `renderElement` without `inlineImages` | Nothing for that layer, and the render reads only the header of the archive. `renderToSVG` and `renderToImage` embed the tiles. |
+| `raster` layers on a PMTiles archive (`url: "….pmtiles"`), in `renderFirstView` and `renderElement` without `inlineImages` | Nothing for that layer, and the render reads only the header of the archive. `renderToSVG` and `renderToImage` embed the tiles. |
 | `fill-extrusion` layers with a height above 0 | The flat footprint, without walls and a roof. The first render with such a layer writes one warning (`E3194`) for the process. |
 | `line-pattern` | Nothing for that layer. |
 | Images that a page adds with `map.addImage` of `@map-jr/map-jr-gl/maplibre-compat` | Nothing. Pass them as [`images`](#images), or return them from `resolveImage`. |
@@ -741,9 +741,11 @@ above that zoom.
 - The `background` layer fills the globe. Around the globe the SVG is transparent, as the canvas of the map is.
 - `bounds` fits the box on the globe, as `cameraForBounds` of the map does.
 - With a `sky` in the style, the render draws the atmosphere over the globe with its `atmosphere-blend` and the
-  `position` and `anchor` of `light`. Without a `sky`, it draws no atmosphere, as the map. A viewer of SVG that does not
-  support `mix-blend-mode: plus-lighter` draws the light of the atmosphere over the colors under it, more opaque than
-  the map does.
+  `position` and `anchor` of `light`. It draws the atmosphere under the first symbol layer that has labels in view and
+  under the layers above it, as the map does (see
+  [MapLibre differences](maplibre-differences.md#the-atmosphere-of-the-globe-and-the-labels)). Without a `sky`, it
+  draws no atmosphere, as the map. A viewer of SVG that does not support `mix-blend-mode: plus-lighter` draws the light
+  of the atmosphere over the colors under it, more opaque than the map does.
 - With 3D terrain, each point is at the height of the ground on the sphere, as in a Mercator view.
 - A fill that reaches the north or south edge of the world (85.05°) goes on to the pole, as the map draws the caps of
   the poles.

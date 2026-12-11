@@ -68,7 +68,7 @@ Unlike maplibre-contour, it leaves out a tile whose lines would cross the cells 
 
 ### PMTiles
 
-A source URL that starts with `pmtiles://` reads a PMTiles archive. You do not need a plugin. The zoom range and the bounds in the header of the archive limit the tile requests; `minzoom`, `maxzoom` and `bounds` in the style take precedence over them.
+A source URL that ends in `.pmtiles` reads a PMTiles archive. You do not need a plugin. The form `pmtiles://https://example.com/world.pmtiles` still works, and it is the only form that MapLibre GL JS with the `pmtiles` protocol reads, so a style that must also run there keeps the prefix. The zoom range and the bounds in the header of the archive limit the tile requests; `minzoom`, `maxzoom` and `bounds` in the style take precedence over them.
 
 The reader asks for at most 64 MB in one range request, and it decompresses a directory, the metadata or a tile to at most
 64 MB. A larger part fails alone with the error E4079, which names the archive and the part; the other tiles of the
@@ -137,6 +137,13 @@ off in `@map-jr/map-jr-gl/maplibre-compat`, where the option `loadingGrid` of `n
 
 With 3D terrain, the labels of all symbol layers draw above every layer on the ground, where MapLibre GL JS draws each symbol layer at its position in the layer list.
 
+### The atmosphere of the globe and the labels
+
+On the globe with a `sky`, both entries and the server render draw the atmosphere after the layers below the first
+symbol layer that has labels or icons in view. The labels, the icons and the layers above that symbol layer draw over
+it. MapLibre GL JS draws the atmosphere after all layers, so it lightens the labels near the edge of the globe. With 3D
+terrain, the map draws the atmosphere over all layers on the ground and under the labels.
+
 ### A heatmap below an opaque layer
 
 A heatmap is drawn over an opaque fill or background layer above it, as in MapLibre GL JS, but the layers between the heatmap and that opaque layer are drawn below the heatmap, where MapLibre GL JS draws them over it.
@@ -168,6 +175,13 @@ A heatmap is drawn over an opaque fill or background layer above it, as in MapLi
 - **MapLibre GL JS:** Applied step by step.
 - **This library:** A paint value that is the same for all of a layer is applied immediately. Other changes build the tiles of that source again. The old tiles stay on the screen until the new tiles are ready.
 
+### A new style with other layer ids
+
+This applies to both entries: `update()` with another `style`, a change of `colorScheme` between two styles, and `setStyle`.
+
+- **MapLibre GL JS:** The map draws the new style at once. The tiles on the screen have nothing for its new layers, so the map shows the background of the new style alone until the tiles are built again (1 or 2 frames in Chromium for a source of one tile).
+- **This library:** When more than half of the layers of the new style are new layers that draw a source, the map keeps the last picture until the tiles in the view are built again, the camera moves, or 2 s have passed. The map fires no `render` event and no `idle` event while it keeps the picture. A tile that the map still loads from the server does not hold the picture. A new `geometrySeed` on the same source builds its tiles again in place, without a new request for them.
+
 ### 3D terrain
 
 While the elevation tile under the center loads, this library keeps the last picture for up to 3 s, where MapLibre GL JS draws the map at height 0 at once. The map fires no `render` event and no `idle` event while it keeps the picture. An elevation tile whose request fails is requested again, and MapLibre GL JS does not request it again.
@@ -189,6 +203,11 @@ The main API (`@map-jr/map-jr-gl`) has no option for the field of view and keeps
 
 - **MapLibre GL JS:** A line layer with `line-gradient` needs a GeoJSON source with `lineMetrics: true`. Without it, the style fails to load with the error "layer specifies a line-gradient, which requires a GeoJSON source with `lineMetrics` enabled", and the map draws nothing.
 - This library measures the lines of each GeoJSON source that a `line-gradient` layer uses, so the gradient is drawn whether `lineMetrics` is `true`, `false` or missing. It does not read `lineMetrics` and does not warn when it is missing.
+
+### A small `tileSize` and very large polygons
+
+- **MapLibre GL JS:** A source with a `tileSize` below 16 fails with the error "tileSize must be a number of at least 16". A polygon is triangulated however long that takes.
+- This library takes a `tileSize` below 64 (or one that is not a number) as 64, and warns once for each source. The triangulation of one polygon stops after a number of steps that grows with its points (30 million and 1,000 for each point). A valid polygon does not reach that limit, but a polygon of tens of thousands of points that crosses itself can, and its fill then has gaps. The cut of fills for the globe stops after 262,144 vertices in one tile, and the fills that are left in that tile are drawn without the cut.
 
 ### The pixel ratio
 
@@ -431,7 +450,7 @@ Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past it
 ### `setTransformCameraUpdate`
 
 - MapLibre GL JS calls the function when the camera changes and draws the camera that it returns. A function that always returns a different camera (for example `bearing + 1`) runs once for each change, so the map still goes idle. react-map-gl 8 gives every map such a function, so that a controlled map (`viewState` with `onMove`) never draws a camera that differs from `viewState`.
-- This library does the same when the map draws on the main thread (`renderer: 'main'`): it calls the function before a frame in which the camera changed and draws the camera that it returns, so a controlled react-map-gl map whose `onMove` limits the latitude never draws a camera past the limit. A drag also ends at that camera: the `move` and `dragend` events of the release and `getCenter()` give the camera that the function returned. At the `moveend` of a drag, a wheel zoom, a pinch or an ease, this library calls the function again with the camera that it was given in the last frame. When the result differs from the camera of that frame, the map jumps to it and fires a second `moveend`. A controlled map whose state changed in the listener of the last `move` therefore ends at that state, where MapLibre GL JS 6.21 ends at the camera of the last frame, one step behind the state. A function that returns `bearing + 1` returns the camera of the last frame again, so it causes no jump. A state that changes a task after the last `move` arrives after the `moveend`, and the map goes there at the next change of the camera, as in MapLibre GL JS.
+- This library does the same when the map draws on the main thread (`renderer: 'main'`): it calls the function before a frame in which the camera changed and draws the camera that it returns, so a controlled react-map-gl map whose `onMove` limits the latitude never draws a camera past the limit. Each step of a drag and of its inertia starts from the camera that the gesture asked for, and the function is applied to that camera, so a function that returns `bearing + 1` turns the map by 1 degree during a drag and not by 1 degree for each step. A pause of 300 ms in a drag ends the movement, and the next step starts from the camera that was drawn. A drag also ends at that camera: the `move` and `dragend` events of the release and `getCenter()` give the camera that the function returned. At the `moveend` of a drag, a wheel zoom, a pinch or an ease, this library calls the function again with the camera that it was given in the last frame. When the result differs from the camera of that frame, the map jumps to it and fires a second `moveend`. A controlled map whose state changed in the listener of the last `move` therefore ends at that state, where MapLibre GL JS 6.21 ends at the camera of the last frame, one step behind the state. A function that returns `bearing + 1` returns the camera of the last frame again, so it causes no jump. A state that changes a task after the last `move` arrives after the `moveend`, and the map goes there at the next change of the camera, as in MapLibre GL JS.
 - With the worker renderer (the default), the camera is in the worker. A jump (`jumpTo`, `setCenter`, `setZoom`, `setBearing`, `setPitch`, `setRoll`, `setPadding`, and `easeTo` or `flyTo` with no animation) applies the function to its camera before its events fire, as in MapLibre GL JS, so it fires one `moveend` and a function that returns `bearing + 1` turns the map by 1 degree at each jump, also at a jump to the same camera or one that changes only the padding or the roll. During an animation or a gesture, this library calls the function after each `move` event and does not apply what it returns. When that movement ends (`moveend`), it calls the function again and jumps to the camera that it returns, with a second `moveend`, where MapLibre GL JS fires one. The `moveend` of that jump does not call the function again, so a function that returns `bearing + 1` turns the map by 1 degree at the end of such a movement. A resize also ends a movement here, so each call of `resize()` and each change of the size of the container turns such a map by 1 degree, where MapLibre GL JS does not call the function. A controlled react-map-gl map works when `onMove` sets `viewState` to `e.viewState`, and a change of `viewState` from outside moves the map. When `onMove` changes the camera (for example when it limits the latitude), the map draws the camera of the gesture, and goes to the camera of `viewState` when the movement ends. The map writes one warning the first time the function changes the camera, and no warning for a map where it does not. Pass `renderer: 'main'`, or use the option `maxBounds` to keep the map in a region.
 - When the function throws, or returns a camera with a `center`, `zoom`, `bearing`, `pitch` or `roll` that is not a finite number (for example `NaN`), this library ignores that result and writes one warning in the development build. MapLibre GL JS lets the error of a function that throws leave the call, and throws "Invalid LngLat" for a center that is `NaN`.
 

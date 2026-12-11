@@ -9,7 +9,7 @@ const boundaryFile = 'https://styles.map-jr.org/data/natural-earth-5.1.2.pmtiles
 // range requests.
 const boundaries = {
   sources: {
-    admin: {type: 'vector', url: 'pmtiles://' + boundaryFile},
+    admin: {type: 'vector', url: boundaryFile},
   },
   layers: [
     {id: 'states', type: 'line', source: 'admin', 'source-layer': 'states', minzoom: 3,

@@ -346,8 +346,11 @@ transparent. To fill it, set the CSS `background` of the container, the element 
   so the buildings of the styles of `https://styles.map-jr.org/1/` stand on the globe as they do on the flat map.
 - A custom layer (the type `custom` of `@map-jr/map-jr-gl/maplibre-compat`) receives the projection data of the
   globe in `render` (`shaderData`, `defaultProjectionData` and `getProjectionData`), as in MapLibre GL JS.
-- With a `sky` in the style, the map draws the sky and the atmosphere around the globe, as MapLibre GL JS does. The
-  property `atmosphere-blend` of `sky` sets the opacity of the atmosphere. The map draws no fog on the globe.
+- With a `sky` in the style, the map draws the sky and the atmosphere around the globe. The property
+  `atmosphere-blend` of `sky` sets the opacity of the atmosphere. The map draws the atmosphere under the labels and the
+  icons, so that the labels near the edge of the globe keep their color. MapLibre GL JS draws it over them (see
+  [MapLibre differences](../reference/maplibre-differences.md#the-atmosphere-of-the-globe-and-the-labels)). The map
+  draws no fog on the globe.
 - With `space-color` or `star-intensity` in the `sky` of the style, the map fills the space around the globe and draws
   stars there. See [Stars and the color of space](#stars-and-the-color-of-space).
 - A label whose anchor turns to the far side of the globe is hidden. A `Marker` of the MapLibre compat entry on the far

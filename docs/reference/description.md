@@ -148,6 +148,8 @@ of a source with its layer.
 A source has one of the types of the MapLibre style specification, `video` and `canvas` included. See
 [Show a video or a canvas](../guide/data.md#show-a-video-or-a-canvas).
 
+A `url` of a `vector`, `raster` or `raster-dem` source that ends in `.pmtiles` (the query and the hash are ignored, and the case does not matter) reads a PMTiles archive, for example `url: 'https://example.com/world.pmtiles'`. See [PMTiles](../recipes/pmtiles.md).
+
 To change the features of a GeoJSON source, set them in [`data`](#data). A changed source in `sources` [loads the style again](#style).
 
 ### Size bounds of files
