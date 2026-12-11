@@ -701,4 +701,59 @@ export default async function popupsMarkers({page, mode}) {
         const spun = await page.evaluate(() => { const b = window.turnMap.getBearing(); window.turnMap.remove(); window.turnEl.remove(); window.turnMap = undefined; return b; });
         check(`[${mode}] compat: a rotate drag released while it moves turns on with inertia (#679)`, spun - atRelease > 3, JSON.stringify({atRelease, end: spun}));
     } catch (e) { check(`[${mode}] the rotate drags of #557: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await markerGestures({page, mode});
+}
+
+// A drag, a wheel and a double-click that start on a Marker move the map as on the canvas, as in MapLibre GL JS, where the
+// marker is inside the element that the handlers listen on (#4310). A draggable marker keeps its own drag, and a click on
+// a marker still reaches the marker after a press that did not move.
+async function markerGestures({page, mode}) {
+    try {
+        await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = window.mgEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:1000'}));
+            const m = window.mgMap = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 3, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            window.mgPlain = new mod.Marker().setLngLat([0, 0]).addTo(m);
+            window.mgDrag = new mod.Marker({draggable: true}).setLngLat([10, 0]).addTo(m);
+            window.mgClicks = 0;
+            window.mgPlain.getElement().addEventListener('click', () => window.mgClicks++);
+            await new Promise(r => m.once('load', r));
+        }, mode);
+        const centre = () => page.evaluate(() => { const c = window.mgMap.getCenter(); return {lng: c.lng, zoom: window.mgMap.getZoom()}; });
+        const at = name => page.evaluate(n => { const r = window[n].getElement().getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }, name);
+        const settle = () => page.waitForTimeout(700);
+        const p = await at('mgPlain');
+        await page.mouse.move(p.x, p.y); await page.mouse.down();
+        for (let i = 1; i <= 10; i++) await page.mouse.move(p.x + i * 8, p.y);
+        await page.waitForTimeout(300);
+        await page.mouse.up(); await settle();
+        const dragged = await centre();
+        check(`[${mode}] compat: a drag that starts on a marker pans the map (#4310)`, dragged.lng < -5, JSON.stringify(dragged));
+        const after = await at('mgPlain');
+        await page.mouse.move(after.x, after.y); await page.mouse.wheel(0, -100); await settle();
+        const wheeled = await centre();
+        check(`[${mode}] compat: a wheel on a marker zooms the map (#4310)`, wheeled.zoom > dragged.zoom, JSON.stringify({dragged, wheeled}));
+        const again = await at('mgPlain');
+        await page.mouse.dblclick(again.x, again.y); await settle();
+        const doubled = await centre();
+        check(`[${mode}] compat: a double-click on a marker zooms the map (#4310)`, doubled.zoom > wheeled.zoom, JSON.stringify({wheeled, doubled}));
+        // A press that does not move is a click of the marker, and the map does not move.
+        await page.evaluate(() => window.mgMap.jumpTo({center: [0, 0], zoom: 3}));
+        await settle();
+        const q = await at('mgPlain');
+        await page.evaluate(() => { window.mgClicks = 0; });
+        await page.mouse.move(q.x, q.y); await page.mouse.down(); await page.mouse.move(q.x + 1, q.y); await page.mouse.up(); await settle();
+        const still = await centre(), clicks = await page.evaluate(() => window.mgClicks);
+        check(`[${mode}] compat: a click on a marker still reaches the marker and does not move the map (#4310)`, clicks === 1 && Math.abs(still.lng) < 0.5, JSON.stringify({clicks, still}));
+        // A draggable marker drags itself, and the map stays.
+        await page.evaluate(() => window.mgMap.jumpTo({center: [0, 0], zoom: 3}));
+        await settle();
+        const d = await at('mgDrag');
+        await page.mouse.move(d.x, d.y); await page.mouse.down();
+        for (let i = 1; i <= 8; i++) await page.mouse.move(d.x + i * 6, d.y + 10);
+        await page.mouse.up(); await settle();
+        const own = await page.evaluate(() => ({lng: window.mgDrag.getLngLat().lng, center: window.mgMap.getCenter().lng}));
+        check(`[${mode}] compat: a draggable marker still drags itself and the map stays (#4310)`, own.lng > 10 && Math.abs(own.center) < 0.01, JSON.stringify(own));
+    } catch (e) { check(`[${mode}] the marker gestures of #4310: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    finally { await page.evaluate(() => { window.mgMap?.remove(); window.mgEl?.remove(); }).catch(() => {}); }
 }
