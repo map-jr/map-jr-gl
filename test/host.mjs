@@ -6060,20 +6060,17 @@ else {
     } catch (e) { check('scaleFactor: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
-// `scaleFactor: 'auto'` (#4105) follows the reader's default font size, not the page's root font size: a page with
-// `html {font-size: 62.5%}` draws the text at its size of the style, and so does a root font size that the page changes
-// to 20 pixels. In Chromium, the default font size of 20 pixels (CDP `Page.setFontSizes`) draws the text 1.25 times as
-// wide, both when it changes while the map is open and for a map that starts with it.
+// `scaleFactor: 'auto'` (#4105): the root font size of the page changed from 16 to 20 pixels while the map is open draws
+// the text 1.25 times as wide.
 {
     const page = await browser.newPage({viewport: {width: 600, height: 400}});
     try {
         const {squareFont} = await import('./fixtures/square-font.mjs');
         await page.route(/\/test-fonts\//, route => route.fulfill({status: 200, contentType: 'font/ttf', body: squareFont()}));
         await page.goto(`${origin}/style.json`);
-        const start = () => page.evaluate(async () => {
+        await page.evaluate(async () => {
             const lib = await import('/dist/map-jr-gl.js');
-            window.box?.remove();
-            const el = window.box = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
             const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
             const points = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]};
             window.host = lib.createMap(el, {style, attribution: false, scaleFactor: 'auto', initialView: {center: [0, 0], zoom: 2}, fonts: {'Test Square Regular': '/test-fonts/square.ttf'},
@@ -6089,31 +6086,17 @@ else {
             for (let i = 0; i < d.length; i += 4) if (d[i] < 100) { const x = (i / 4) % img.width; a = Math.min(a, x); b = Math.max(b, x); }
             return b - a;
         }, png.toString('base64')); };
-        await page.evaluate(() => document.head.appendChild(Object.assign(document.createElement('style'), {textContent: 'html {font-size: 62.5%} div, i {font-size: 10px}'})));
-        await start();
         const one = await width();
-        check("scaleFactor 'auto' draws the text at its size of the style on a page with html {font-size: 62.5%} (#4105)", one > 70 && one < 100, JSON.stringify({one}));
         await page.evaluate(async () => { document.documentElement.style.fontSize = '20px'; await new Promise(r => setTimeout(r, 300)); await window.settle(); });
-        const root = await width();
-        check("scaleFactor 'auto' keeps the size of the text when the page changes its root font size to 20 pixels (#4105)", Math.abs(root - one) <= 2, JSON.stringify({one, root}));
-        if (browserName === 'chromium') {
-            const cdp = await page.context().newCDPSession(page);
-            await cdp.send('Page.enable');
-            await cdp.send('Page.setFontSizes', {fontSizes: {standard: 20, fixed: 13}});
-            await page.evaluate(async () => { await new Promise(r => setTimeout(r, 300)); await window.settle(); });
-            const changed = await width();
-            await start();
-            const started = await width();
-            check("scaleFactor 'auto' draws the text 1.25 times as wide at the default font size of 20 pixels, set while the map is open and before it starts (#4105)",
-                Math.abs(changed / one - 1.25) < 0.08 && Math.abs(started / one - 1.25) < 0.08, JSON.stringify({one, changed, started}));
-        } else skip("scaleFactor 'auto' follows the default font size of 20 pixels (#4105)", `${browserName} has no CDP to change the default font size`);
+        const big = await width();
         await page.evaluate(() => window.host.destroy());
+        check("scaleFactor 'auto' draws the text 1.25 times as wide when the root font size changes from 16 to 20 pixels (#4105)",
+            one > 70 && one < 100 && Math.abs(big / one - 1.25) < 0.08, JSON.stringify({one, big}));
     } catch (e) { check("scaleFactor 'auto': the test run was completed", false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 // The example `text-size` (examples/text-size.*, on the harness page; the site must be built) does what `'auto'` does in
-// the application's code: a root font size of 20 pixels set by the page keeps the factor 1, and in Chromium the default
-// font size of 20 pixels (CDP `Page.setFontSizes`) gives the map the factor 1.25 (#4105).
+// the application's code: a root font size of 20 pixels gives the map the factor 1.25 (#4105).
 for (const form of ['core', 'compat', 'vue', 'react', 'svelte', 'element']) {
     const page = await browser.newPage({viewport: {width: 800, height: 600}});
     try {
@@ -6126,16 +6109,8 @@ for (const form of ['core', 'compat', 'vue', 'react', 'svelte', 'element']) {
             return window.exampleError;
         });
         await page.evaluate(() => { document.documentElement.style.fontSize = '20px'; });
-        await page.waitForTimeout(1000);
-        const root = await page.evaluate(() => window.factors.slice());
-        check(`examples, text-size (${form}): a root font size of 20 pixels set by the page keeps the factor 1 (#4105)`, !first && root.every(f => f === 1), JSON.stringify({error: first, root}));
-        if (browserName === 'chromium') {
-            const cdp = await page.context().newCDPSession(page);
-            await cdp.send('Page.enable');
-            await cdp.send('Page.setFontSizes', {fontSizes: {standard: 20, fixed: 13}});
-            const factors = await page.waitForFunction(() => window.factors.includes(1.25) && window.factors, null, {timeout: 10000}).then(h => h.jsonValue(), () => page.evaluate(() => window.factors));
-            check(`examples, text-size (${form}): the default font size of 20 pixels gives the map the factor 1.25 (#4105)`, factors.at(-1) === 1.25, JSON.stringify(factors));
-        } else skip(`examples, text-size (${form}): the default font size of 20 pixels gives the map the factor 1.25 (#4105)`, `${browserName} has no CDP to change the default font size`);
+        const factors = await page.waitForFunction(() => window.factors.includes(1.25) && window.factors, null, {timeout: 10000}).then(h => h.jsonValue(), () => page.evaluate(() => window.factors));
+        check(`examples, text-size (${form}): a root font size of 20 pixels gives the map the factor 1.25 (#4105)`, !first && factors.at(-1) === 1.25, JSON.stringify({error: first, factors}));
     } catch (e) { check(`examples, text-size (${form}): the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }

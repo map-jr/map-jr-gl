@@ -1,6 +1,6 @@
-// The map fills its parent element, so give the parent a height. The labels follow the reader's default font
-// size in the browser: 20 pixels draw them 1.25 times as large as the style's 16. The page's own root font size does
-// not count. A line of text below the map has the default font size and names the factor.
+// The map fills its parent element, so give the parent a height. The labels follow the root font size of the
+// page: 20 pixels draw them 1.25 times as large as the style's 16. A line of text below the map has that font size
+// and names the factor.
 import {useEffect, useRef, useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 
@@ -11,9 +11,9 @@ export default function TextSizeMap() {
   const [scale, setScale] = useState(1);
   const readout = useRef(null);
   useEffect(() => {
-    // The line changes its size when the reader changes the setting. The observer also runs once at the start.
+    // The line changes its size when the root font size changes. The observer also runs once at the start.
     const observer = new ResizeObserver(() => {
-      setScale(parseFloat(getComputedStyle(readout.current).fontSize) / 16);
+      setScale(parseFloat(getComputedStyle(document.documentElement).fontSize) / 16);
     });
     observer.observe(readout.current);
     return () => observer.disconnect();
@@ -21,10 +21,8 @@ export default function TextSizeMap() {
   return (
     <>
       <MapJr mapStyle={style} initialView={view} scaleFactor={scale} />
-      {/* `medium` is the reader's default font size, which the page's CSS
-          for `html` does not change. A monospace font would make it smaller,
-          so the line names a family. */}
-      <p ref={readout} style={{font: 'medium sans-serif'}}>Label scale: {scale}</p>
+      {/* `1rem` is the root font size, which follows the browser's default font size unless the page's CSS sets it. */}
+      <p ref={readout} style={{fontSize: '1rem'}}>Label scale: {scale}</p>
     </>
   );
 }

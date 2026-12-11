@@ -1,15 +1,14 @@
 <script>
-  // The labels follow the reader's default font size in the browser: 20 pixels draw them 1.25 times as large as the
-  // style's 16. The page's own root font size does not count. A line of text below the map has the default font size
-  // and names the factor.
+  // The labels follow the root font size of the page: 20 pixels draw them 1.25 times as large as the style's 16. A
+  // line of text below the map has that font size and names the factor.
   import {mapJr} from '@map-jr/map-jr-gl/svelte';
 
   let scale = $state(1);
   let readout;
   $effect(() => {
-    // The line changes its size when the reader changes the setting. The observer also runs once at the start.
+    // The line changes its size when the root font size changes. The observer also runs once at the start.
     const observer = new ResizeObserver(() => {
-      scale = parseFloat(getComputedStyle(readout).fontSize) / 16;
+      scale = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
     });
     observer.observe(readout);
     return () => observer.disconnect();
@@ -23,6 +22,5 @@
 </script>
 
 <div use:mapJr={{description}} style="height: 500px"></div>
-<!-- `medium` is the reader's default font size, which the page's CSS for `html` does not change. A monospace font
-       would make it smaller, so the line names a family. -->
-<p bind:this={readout} style="font: medium sans-serif">Label scale: {scale}</p>
+<!-- `1rem` is the root font size, which follows the browser's default font size unless the page's CSS sets it. -->
+<p bind:this={readout} style="font-size: 1rem">Label scale: {scale}</p>

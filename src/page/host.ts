@@ -397,8 +397,8 @@ export interface MapDescription extends MapSetup {
      * labels. A change places the labels again at the new size and does not reload the style. A value that is not a
      * number above 0 counts as 1.
      *
-     * `'auto'` follows the reader's setting of the default font size in the browser: the factor is that size over 16
-     * pixels, and 20 pixels give 1.25. The page's own root font size (`html {font-size: 62.5%}`) does not count.
+     * `'auto'` follows the root font size of the page (the font size of `html`, which follows the browser's setting of the
+     * default font size unless the page's CSS sets it): the factor is that size over 16 pixels, and 20 pixels give 1.25.
      * @default 1
      */
     scaleFactor?: number | 'auto' | null;
@@ -994,14 +994,13 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const input = (e: Event) => { keyAt = e.type === 'keydown' ? performance.now() : -1e9; };
     box.addEventListener('keydown', input, true); box.addEventListener('pointerdown', input, true);
     box.classList.add('map-jr-glass');
-    // `scaleFactor: 'auto'` (#4105): the reader's default font size over 16 pixels. An element in the container has the
-    // initial font size (`medium`, the browser's setting) by an inline style that the page's CSS cannot override, so the
-    // page's own root font size does not count. Its observer fires when the reader changes the setting.
+    // `scaleFactor: 'auto'` (#4105): the root font size over 16 pixels. The observer of an element 1rem wide in the
+    // container fires when the root font size changes (by the browser's setting or by the page).
     let probe: HTMLElement | undefined, probeWatch: ResizeObserver | undefined, probed = 1;
     const follow = (on: boolean) => {
         if (!on) return probeWatch?.disconnect(), probe?.remove(), probe = undefined;
-        if (!probe) (probeWatch ??= new ResizeObserver(() => follow(alive))).observe(probe = box.appendChild(Object.assign(document.createElement('i'), {style: 'all:initial!important;position:absolute!important;visibility:hidden!important;width:1em!important'})));
-        if (probed !== (probed = parseFloat(getComputedStyle(probe).fontSize) / 16 || 1)) map.setScaleFactor(probed);
+        if (!probe) (probeWatch ??= new ResizeObserver(() => follow(alive))).observe(probe = box.appendChild(Object.assign(document.createElement('i'), {style: 'position:absolute;visibility:hidden;width:1rem'})));
+        if (probed !== (probed = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16 || 1)) map.setScaleFactor(probed);
     };
     if (spec.scaleFactor === 'auto') follow(true);
     // The checks for mistakes of the user, and the texts of their warnings, are in a file that is loaded after the map

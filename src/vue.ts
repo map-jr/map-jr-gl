@@ -372,7 +372,7 @@ const MapJrComponent = defineComponent({
          */
         loadingGrid: {type: [Boolean, String] as PropType<boolean | string | null>, default: undefined},
         /**
-         * How many times larger the map draws the text and the icons of every symbol layer, or `'auto'` for the reader's default font size in the browser over 16 pixels, not the page's root font size. A change places the labels again and does not reload the style.
+         * How many times larger the map draws the text and the icons of every symbol layer. A change places the labels again and does not reload the style. `'auto'` follows the root font size of the page (its size over 16 pixels).
          * @default 1
          */
         scaleFactor: {type: [Number, String] as PropType<number | 'auto' | null>, default: undefined},
