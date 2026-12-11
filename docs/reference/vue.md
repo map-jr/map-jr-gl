@@ -356,6 +356,7 @@ const popupOpen = ref(true);
 | `closeButton` | `boolean` | true when `onClose` is set, else false | Whether the popup has a button to close it. |
 | `closeOnClick` | `boolean` | `false` | Whether a click on the map closes the popup. |
 | `draggable` | `boolean` | `false` | Whether the user can drag the content. |
+| `occludedOpacity` | `number` | `0.2` | The opacity of a marker, from 0 to 1, while its position is hidden: by 3D terrain in front of it, or on the far side of the globe. |
 | `color` | `string` | `'#3fb1ce'` | The color of the default pin, a CSS color. |
 <!-- ref:VueMapOverlayProps:end -->
 

@@ -4218,6 +4218,20 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] a popup of overlay() takes offset as a number, a pair, and a pair for each anchor, and a marker with a number warns`,
             popupOffset.up.join() === '20,10,30,0' && popupOffset.warned.length === 1 && popupOffset.warned[0].includes('E214') && popupOffset.warned[0].includes('overlay()'), JSON.stringify(popupOffset));
+        // #4104: `occludedOpacity` is an option of a marker: a marker takes it without a warning, and a popup with it warns once.
+        const occluded = await page.evaluate(async () => {
+            const t = window.t, lngLat = t.host.state.get().view.center, warned = [], log = console.warn, made = [];
+            console.warn = m => { warned.push(String(m)); log(m); };
+            // (The check of the development build loads on demand.)
+            try {
+                for (const popup of [false, true, true]) made.push(t.host.overlay(Object.assign(document.createElement('div'), {textContent: 'z'}), {lngLat, popup, occludedOpacity: 0.5}));
+                await new Promise(r => setTimeout(r, 500));
+            } finally { console.warn = log; }
+            for (const o of made) o.remove();
+            return warned.filter(m => m.includes('occludedOpacity'));
+        });
+        check(`[${renderer}] occludedOpacity of overlay(): a marker takes it without a warning, and a popup with it warns once (E4104)`,
+            occluded.length === 1 && occluded[0].includes('E4104') && occluded[0].includes('overlay()'), JSON.stringify(occluded));
         const closeOnClick = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), lngLat = t.host.state.get().view.center, closes = [];
             const make = (name, options) => { const el = document.createElement('div'); el.textContent = name; const o = t.host.overlay(el, {lngLat, popup: true, anchor: 'bottom', onClose: () => closes.push(name), ...options}); return {el, o}; };

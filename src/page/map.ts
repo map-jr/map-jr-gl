@@ -1319,10 +1319,14 @@ export class Map {
         const [lng, lat] = this.tr.unproject(x, y, true);
         return lngLat(lng, lat);
     }
-    /** Only in this library: whether the far side of the globe hides a position from the camera, or the Lambert conformal conic projection does not draw it (the other hemisphere). It is always `false` for Mercator. */
+    /**
+     * Only in this library: whether the far side of the globe or 3D terrain in front of it occludes a position from the
+     * camera, or the Lambert conformal conic projection does not draw it (the other hemisphere). It is `false` on a
+     * Mercator map without 3D terrain.
+     */
     isLocationOccluded(lngLat: LngLatLike) {
-        const [lng, lat] = toLngLat(lngLat);
-        return !!this.tr.globeness && this.tr.globe!.hidden(this.tr, mercX(lng), mercY(lat));
+        const [lng, lat] = toLngLat(lngLat), tr = this.tr;
+        return tr.globeness ? tr.globe!.hidden(tr, mercX(lng), mercY(lat)) : tr.occluded(tr.proj.x(lng, lat), tr.proj.y(lng, lat));
     }
     /** Returns the smallest box that contains the visible map. */
     getBounds() {

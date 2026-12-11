@@ -876,6 +876,8 @@ The user drags the pin, and a line of text below the map shows its position whil
 - `onDrag` receives the position as `[lng, lat]` at each move, and `onDragEnd` receives the position where the pin was
   dropped. See [`OverlayOptions`](../reference/map.md#overlayoptions) for every option.
 - In the compat entry, a `Marker` of MapLibre GL JS with `draggable: true` fires `drag` and `dragend`.
+- A pin behind 3D terrain or on the far side of the globe is drawn at the opacity `occludedOpacity` (default 0.2). See
+  [`OverlayOptions`](../reference/map.md#overlayoptions).
 
 After a drag, the pin stays where the user dropped it until `lngLat` changes. So store the position that the drag
 reports and pass it back, as the examples do. With Svelte and with the custom element `<map-jr>`, call `map.overlay` as in the main API. See

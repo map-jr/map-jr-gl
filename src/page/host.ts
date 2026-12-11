@@ -556,6 +556,12 @@ export interface OverlayOptions {
     onDrag?: (lngLat: Position) => void;
     /** Called with the position where the element was dropped, `[lng, lat]`. */
     onDragEnd?: (lngLat: Position) => void;
+    /**
+     * The opacity of a marker, from 0 to 1, while its position is hidden: by 3D terrain in front of it, or on the far side
+     * of the globe. `1` keeps it fully shown. A popup keeps its full opacity.
+     * @default 0.2
+     */
+    occludedOpacity?: number;
 }
 /** An element that `overlay` placed on the map. */
 export interface MapOverlay {
@@ -1552,7 +1558,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             let now = o;
             const make = () => {
                 if (!now.popup) {
-                    const m = new Marker({element, anchor: now.anchor, offset: Array.isArray(now.offset) ? now.offset : undefined, draggable: now.draggable}).setLngLat(now.lngLat).addTo(map);
+                    const m = new Marker({element, anchor: now.anchor, offset: Array.isArray(now.offset) ? now.offset : undefined, draggable: now.draggable, opacityWhenCovered: now.occludedOpacity}).setLngLat(now.lngLat).addTo(map);
                     // (The callbacks of the latest options run, so that a framework can pass a new function each render.)
                     const at = (): Position => { const p = m.getLngLat(); return [p.lng, p.lat]; };
                     m.on('dragstart', () => now.onDragStart?.(at())); m.on('drag', () => now.onDrag?.(at())); m.on('dragend', () => now.onDragEnd?.(at()));
@@ -1575,7 +1581,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
                 now = next;
                 if (!made) return;
                 if (again) { const old = made; made = null; old.remove(); made = make(); return; }
-                if (made instanceof Marker) made.setDraggable(!!next.draggable);
+                if (made instanceof Marker) made.setDraggable(!!next.draggable).setOpacity(undefined, next.occludedOpacity ?? 0.2);
                 if (moved) made.setLngLat(next.lngLat);
             };
             const overlay: MapOverlay = {

@@ -137,6 +137,12 @@ export const MapOverlay = defineComponent({
          */
         draggable: Boolean,
         /**
+         * The opacity of a marker, from 0 to 1, while its position is hidden: by 3D terrain in front of it, or on the far side
+         * of the globe. `1` keeps it fully shown. A popup keeps its full opacity.
+         * @default 0.2
+         */
+        occludedOpacity: Number,
+        /**
          * The color of the default pin, a CSS color. A `MapOverlay` with no content shows the default pin (`defaultPin` of the main API), and `color` has an effect only then.
          * @default `'#3fb1ce'`
          */
@@ -148,7 +154,7 @@ export const MapOverlay = defineComponent({
         const host = useMapInstance(), el = shallowRef<HTMLElement | null>(null), shown = shallowRef(false);
         let overlay: Overlay | null = null;
         const options = (): OverlayOptions => ({lngLat: [props.lngLat[0], props.lngLat[1]], anchor: props.anchor, offset: Array.isArray(props.offset) ? [props.offset[0], props.offset[1]] : props.offset, popup: props.popup, onClose: props.onClose, closeButton: props.closeButton, closeOnClick: props.closeOnClick,
-            draggable: props.draggable, onDragStart: p => emit('dragstart', p), onDrag: p => emit('drag', p), onDragEnd: p => emit('dragend', p)});
+            draggable: props.draggable, occludedOpacity: props.occludedOpacity, onDragStart: p => emit('dragstart', p), onDrag: p => emit('drag', p), onDragEnd: p => emit('dragend', p)});
         // The map starts after this component is there, so the element is put on the map when the two exist.
         watch([host, el, options], ([map, element, o]) => {
             if (!map || !element) return;
