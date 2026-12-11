@@ -82,6 +82,8 @@ export interface Batch {
     /** Lines whose `line-cap` depends on the feature: the cap of each feature, as its index in `LINE_CAPS`. */
     caps?: Uint8Array;
     join?: string;
+    /** Lines whose `line-join` depends on the feature: the join of each feature, as its index in `LINE_JOINS`. */
+    joins?: Uint8Array;
     /** `line-miter-limit` and `line-round-limit`: the longest miter (in line widths) drawn as a miter or kept sharp instead of rounded. */
     miterLimit?: number;
     roundLimit?: number;
@@ -592,7 +594,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const ddRoof = extrude && !!L.roofed && p.roof.dd, roofColors: number[] = [];
             let grows = false;
             const most = [0, 0, 0];
-            const progress: number[] | null = ramp ? [] : null, caps: number[] | null = line && p.cap.dd ? [] : null;
+            const progress: number[] | null = ramp ? [] : null, caps: number[] | null = line && p.cap.dd ? [] : null, joins: number[] | null = line && p.join.dd ? [] : null;
             const scalarProp = line ? p.width : heat ? p.weight : L.type === 'circle' ? p.radius : null;
             // fill-extrusion-rounded-corner-distance and fill-rounded-corner-distance, in units of the tile.
             const round = (extrude || L.type === 'fill') && corners.code && geo.tile ? corners.code.units(p.round.eval(zs), geo.tile) : 0;
@@ -631,6 +633,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 }
                 featEnd(line && f.type === 3 ? 1 : 0);
                 caps?.push(Math.max(0, LINE_CAPS.indexOf(p.cap.eval(zs, f))));
+                joins?.push(Math.max(0, LINE_JOINS.indexOf(p.join.eval(zs, f))));
                 if (ddColor) { featureColor(color, zs); if (color1) featureColor(color1, z1); }
                 if (ddRoof) { const c = p.roof.eval(zs, f); pushColor(roofColors, [c[0] * c[3], c[1] * c[3], c[2] * c[3], 1], 1); }
                 if (ddOpacity) opacity.push(Math.round((p.opacity.dd ? p.opacity.eval(zs, f) : 1) * 255));
@@ -674,6 +677,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (progress) batch.progress = Float32Array.from(progress);
             if (line && bcl.subarray(0, nf).includes(1)) batch.closed = bcl.slice(0, nf);
             if (caps) batch.caps = Uint8Array.from(caps);
+            if (joins) batch.joins = Uint8Array.from(joins);
             if (scalarProp?.dd) batch[line ? 'width' : 'radius'] = Float32Array.from(scalar);
             if (scalarProp?.dd && grows) batch[line ? 'width1' : 'radius1'] = Float32Array.from(scalar1);
             if (line && (scalarProp!.dd || p.gap.dd || p.offset.dd)) batch.most = most;
@@ -1230,6 +1234,8 @@ const COS_SHARP = Math.cos(75 / 2 * Math.PI / 180);
 
 /** The values of `line-cap`, in the order of `Batch.caps`. */
 export const LINE_CAPS = ['butt', 'round', 'square'];
+/** The values of `line-join`, in the order of `Batch.joins`. */
+export const LINE_JOINS = ['miter', 'bevel', 'round'];
 
 /**
  * A line of a tile that MapLibre GL JS cuts into k by k tiles of a deeper zoom, cut at the edges of those tiles (`xs`,
@@ -1299,10 +1305,12 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
     // of this function.) The buffer has room for four vertices a point, and grows for a line with many round joins.
     let packed = new ArrayBuffer(Math.max(64, coords.length * 2) * LINE_VERTEX), view = new DataView(packed);
     const half = (t: number) => Math.max(-32768, Math.min(32767, Math.round(t)));
-    const round = b.join === 'round';
     // As in MapLibre GL JS: a corner whose miter is longer than the limit (1 / cos of half the turn, in line widths)
-    // gets a bevel or a round join; a bevel join keeps sharp the corners whose miter is shorter than 1.05.
-    const limit = round ? b.roundLimit ?? 1.05 : b.join === 'bevel' ? 1.05 : b.miterLimit ?? 2, minCos = 1 / Math.max(1, limit);
+    // gets a bevel or a round join; a bevel join keeps sharp the corners whose miter is shorter than 1.05. A `line-join`
+    // of each feature (`joins`) sets them for each feature.
+    let round = false, minCos = 1;
+    const joinOf = (join?: string) => { round = join === 'round'; minCos = 1 / Math.max(1, round ? b.roundLimit ?? 1.05 : join === 'bevel' ? 1.05 : b.miterLimit ?? 2); };
+    joinOf(b.join);
     let count = 0, f = 0, ringLength = 1;
     const vert = (x: number, y: number, nx: number, ny: number, side: number, dist: number) => {
         if (b.progress) {
@@ -1478,6 +1486,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
                 if (!n || x !== xs[n - 1] || y !== ys[n - 1]) { xs[n] = x; ys[n++] = y; }
             }
             const cap = b.caps ? LINE_CAPS[b.caps[f]] : b.cap;
+            if (b.joins) joinOf(LINE_JOINS[b.joins[f]]);
             closed = !!b.closed?.[f];
             if (n < (closed ? 3 : 2)) continue;
             // A tile that is shown deeper than its zoom is cut into the tiles of a deeper zoom in MapLibre GL JS, and the
