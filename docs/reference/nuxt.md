@@ -279,9 +279,9 @@ attribution of the sources as HTML under it, and it loads no map code. The compo
 | `attribution` | `false \| AttributionOptions` | | `false` shows no attribution. `customAttribution` adds credits after those of the sources. `compact` has no effect. |
 
 The other props are fields of the description, as the props of [`MapJr`](vue.md) with the same names: `map-style`
-(required), `initial-view`, `view`, `sources`, `layers`, `terrain`, `images`, `sprite`, `data`, `fonts`, `font-family`,
+(required), `initial-view`, `view`, `sources`, `layers`, `terrain`, `sky`, `light`, `projection`, `images`, `sprite`, `data`, `fonts`, `font-family`,
 `color-scheme`, `global-state`, `max-pitch`, `padding`, `render-world-copies`, `max-bounds` and `center-elevation`.
-The server renders `color-scheme="auto"` as `'light'`.
+The server renders `color-scheme="auto"` as `'light'`. It draws the `projection` `globe`, `mercator` and `identity`, and the other projections as Mercator with the warning [E13208](messages.md#e13208).
 
 The component renders this HTML. The class names are for the CSS of the application.
 

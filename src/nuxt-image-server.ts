@@ -15,7 +15,7 @@ import {appendResponseHeader, createError, getRequestHeader, setResponseHeader, 
 interface Saved extends ImageEntry { credits?: string[] }
 const STORAGE = 'map-jr-image';
 // (The fields of `firstViewOptions` that `renderToImage` does not read.)
-const NOT_IMAGE = ['attribution', 'controls', 'locale', 'nonce', 'minZoom', 'maxZoom', 'projection', 'attributionOptions', 'darkModeSelector'];
+const NOT_IMAGE = ['attribution', 'controls', 'locale', 'nonce', 'minZoom', 'maxZoom', 'attributionOptions', 'darkModeSelector'];
 
 // One image render at a time in a process, because each render that runs beside another adds about 60 MB (the section
 // "Memory" of docs/guide/server-rendering.md). The queue holds no state of a map.
