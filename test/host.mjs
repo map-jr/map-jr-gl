@@ -5068,6 +5068,37 @@ for (const renderer of ['worker', 'main']) {
                     await checkDecoding(rare, `[${renderer}] a heatmap on 3D terrain${globe ? ' on the globe' : ''} has the size that it has without terrain (#2590)`,
                         flat.idle && raised.idle && !flat.errors.length && !raised.errors.length && flat.n > 20 && flat.m > 20 && Math.abs(raised.n / flat.n - 1) < 0.15 && Math.abs(raised.m / flat.m - 1) < 0.15, JSON.stringify({flat, raised}));
                 }
+                // A raster layer with `raster-color` draws with the part `layers` too (#4106). A gray tile (128 in each
+                // channel, a value of 0.502 with the default `raster-color-mix`) on a ramp from blue at 0 to red at 1 gives
+                // the color halfway. A `raster-color-range` of [0, 0.25] then clamps the value to 0.25, a quarter of the way along.
+                // The change of the range draws again and requests no tile.
+                let grayAsked = 0;
+                await rare.route(/\/raster-color-gray\//, route => { grayAsked++; route.fulfill({contentType: 'image/png', body: solidPNG(256, [128, 128, 128])}); });
+                // (Two steps: the map stays on the page between them, so that the tile requests of each step are counted.)
+                const step = range => rare.evaluate(async ({renderer, range}) => {
+                    const style = range => ({version: 8, sources: {gray: {type: 'raster', tiles: [location.origin + '/raster-color-gray/{z}/{x}/{y}.png'], tileSize: 256}},
+                        layers: [{id: 'gray', type: 'raster', source: 'gray', paint: {'raster-color': ['interpolate', ['linear'], ['raster-value'], 0, 'rgb(0,0,255)', 1, 'rgb(255,0,0)'], ...range ? {'raster-color-range': range} : {}}}]});
+                    const until = async (f, ms) => { for (let t = 0; t < ms && !f(); t += 50) await new Promise(r => setTimeout(r, 50)); return f(); };
+                    let m = window.rasterColorMap;
+                    if (!m) {
+                        const lib = await import('/dist/map-jr-gl.js'), errors = [], el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'}));
+                        const description = {style: style(), initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false, onError: e => errors.push(e.message)};
+                        m = window.rasterColorMap = {host: lib.createMap(el, description), description, errors, el};
+                    } else {
+                        m.host.update({...m.description, style: style(range)});
+                        await until(() => !m.host.state.get().idle, 1000);
+                    }
+                    const idle = await until(() => m.host.state.get().idle, 15000);
+                    const bmp = await createImageBitmap(await m.host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d');
+                    g.drawImage(bmp, 0, 0);
+                    const centre = Array.from(g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data), errors = m.errors.slice();
+                    if (range) { m.host.destroy(); m.el.remove(); window.rasterColorMap = undefined; }
+                    return {idle, centre, errors};
+                }, {renderer, range});
+                const half = await step(), askedFirst = grayAsked, quarter = await step([0, 0.25]), askedAgain = grayAsked - askedFirst;
+                const near = (px, want) => want.every((v, i) => Math.abs(px[i] - v) <= 8);
+                check(`[${renderer}] raster-color colors a gray tile from its value, and a new raster-color-range clamps the value and requests no tile (#4106)`,
+                    half.idle && quarter.idle && !quarter.errors.length && askedFirst > 0 && askedAgain === 0 && near(half.centre, [128, 0, 127, 255]) && near(quarter.centre, [64, 0, 191, 255]), JSON.stringify({half, quarter, askedFirst, askedAgain}));
                 await rare.context().route(file, route => route.fulfill({status: 404, body: ''}));
                 // (A new page: it has not loaded the part.)
                 await rare.goto(origin + '/bench');

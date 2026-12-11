@@ -100,6 +100,9 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
         rasterResampling: ['raster-resampling', 'string', 'linear'],
         layerBlend: ['raster-layer-blend', 'string', 'normal'],
         fadeDuration: ['raster-fade-duration', 'number', 0],
+        // (Read with `raster-color`, which layers-more.ts tabulates over `raster-color-range`; #4106. Mapbox GL JS documents them.)
+        colorMix: ['raster-color-mix', 'string', [0.2126, 0.7152, 0.0722, 0]],
+        colorRange: ['raster-color-range', 'string', [0, 1]],
     },
     hillshade: {
         shadow: ['hillshade-shadow-color', 'colorArray', '#000'],
@@ -260,8 +263,13 @@ export interface CompiledLayer {
     /** Fill-extrusion layers: the style sets `fill-extrusion-roof-color`. Unset, the roofs take `fill-extrusion-color`. */
     roofed?: boolean;
     ssr?: SSROverrides;
-    /** Heatmap layers: the color for each density (see colorRamp). Line layers: the colors of `line-gradient` along the line. */
+    /**
+     * Heatmap layers: the color for each density (see colorRamp). Line layers: the colors of `line-gradient` along the line.
+     * Raster layers with `raster-color`: its colors at 256 values over `raster-color-range` (`rampAt`), made when drawn.
+     */
     ramp?: Uint8Array;
+    /** Raster layers with `raster-color`: the `raster-color-range` of `ramp`. */
+    rampAt?: string;
     /**
      * `color-relief` layers: the elevations in meters of the stops of `color-relief-color`, in rising order. `ramp` has
      * the color at each. As in MapLibre GL JS, only an `interpolate` expression gives stops, and the color between two
@@ -358,6 +366,8 @@ function compileOne(l: LayerJSON): CompiledLayer | null {
         steps = Float32Array.from(at);
         ramp = colorRamp(g, at);
     }
+    // (A `raster-color` that cannot be compiled leaves the layer out here, and not in a frame: see rasterColor in layers-more.ts.)
+    if (l.type === 'raster' && l.paint?.['raster-color'] != null) colorRamp(l.paint['raster-color'], [0]);
     if (l.type === 'color-relief') {
         const e = l.paint?.['color-relief-color'], stops = Array.isArray(e) && /^interpolate/.test(e[0]) ? e.slice(3).filter((v, i) => i % 2 < 1 && typeof v === 'number').slice(0, 2048) : []; // (a texture of 2048 pixels is the most that every browser has)
         relief = Float32Array.from(stops.length > 1 ? stops : [stops[0] ?? 0, (stops[0] ?? 0) + 1]);

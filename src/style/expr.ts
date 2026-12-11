@@ -423,7 +423,7 @@ function compileArray(e: any[], flags: Flags): Fn {
         case 'zoom': flags.zoom = true; return c => c.zoom;
         case 'pitch': flags.camera = true; return c => c.pitch ?? 0;
         case 'bearing': flags.camera = true; return c => c.bearing ?? 0;
-        case 'heatmap-density': case 'line-progress': case 'elevation': return c => c.density ?? 0;
+        case 'heatmap-density': case 'line-progress': case 'elevation': case 'raster-value': return c => c.density ?? 0;
         case 'feature-state': { const key = arg(1), k = e[1]; flags.dd = true; return inherited(k) ? c => own(c.f?.state, key(c)) ?? null : c => c.f?.state?.[k] ?? null; }
         case 'global-state': {
             // Read when evaluated, so one compiled style follows later changes. Marked like a zoom dependency so the
