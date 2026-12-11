@@ -320,26 +320,29 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] update() with the description object that the map has warns once in the development build (#1144)`, same.fresh === 0 && same.same === 1, JSON.stringify(same));
 
-        // 2a. moveTo with `fly` (#43) zooms out and back in on the way, as flyTo of MapLibre GL JS. (For these 1650 pixels
-        // at zoom 13.5 in a view of 900 pixels, the curve goes down by 1.07 zoom levels; the state sees some frames of it.)
+        // 2a. moveTo with `fly` (#43) zooms out and back in on the way, as flyTo of MapLibre GL JS. (For these 1960 pixels
+        // at zoom 13.75 in a view of 900 pixels, the curve goes down to zoom 12.33; the state sees the frames that the engine draws.)
         const fly = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
             // (The new view of check 2 can still be moving on a slow machine, and its end would replace the flight, #532.)
             for (let i = 0, last = ''; i < 100; i++) { const s = t.host.state.get(), now = s.view.center.join() + s.view.zoom; if (!s.moving && now === last) break; last = now; await wait(100); }
             const start = t.host.state.get().view;
-            let low = 99;
-            const off = t.host.state.subscribe(s => s.view.zoom, z => { low = Math.min(low, z); });
-            t.host.moveTo({center: [-73.9, 40.75], zoom: start.zoom, fly: {speed: 0.6}});
-            // (The state sees the flight when the engine has drawn its first frame, which on a slow machine without a GPU comes
-            // more than 200 ms after the command: wait for the start, as for the end, and report how long it took, #1335.)
+            // (The engine in a worker on a loaded machine without a GPU can draw no frame for more than a second while the
+            // tiles of the lower zoom arrive, and the flight goes on in that time: at the speed 0.6 (3.5 s) such a gap hid
+            // the lowest part of the flight from the state in CI (#4205). At the speed 0.2 the flight takes about 11 s, and the
+            // state sees zoom levels below 13.25 for about half of it. `gap` is the longest time without a view, in ms.)
+            let low = 99, views = 0, gap = 0, last = performance.now();
+            const off = t.host.state.subscribe(s => s.view.zoom, z => { const now = performance.now(); low = Math.min(low, z); views++; gap = Math.max(gap, now - last); last = now; });
+            t.host.moveTo({center: [-73.9, 40.75], zoom: start.zoom, fly: {speed: 0.2}});
+            // (`moving` can come with the first frame of the engine and not with the call: wait for it, and report how long it took, #1335.)
             const began = performance.now();
             for (let i = 0; i < 250 && !t.host.state.get().moving; i++) await wait(20);
             const first = Math.round(performance.now() - began);
-            for (let i = 0; i < 100 && t.host.state.get().moving; i++) await wait(100);
+            for (let i = 0; i < 300 && t.host.state.get().moving; i++) await wait(100);
             off();
             const end = t.host.state.get().view;
             t.host.moveTo({center: start.center, zoom: start.zoom});
-            return {low, start: start.zoom, end: [+end.center[0].toFixed(3), end.zoom], first};
+            return {low, start: start.zoom, end: [+end.center[0].toFixed(3), end.zoom], views, gap: Math.round(gap), first};
         });
         check(`[${renderer}] moveTo with fly zooms out on the way and ends at the view (#43)`,
             fly.low < fly.start - 0.5 && fly.end[0] === -73.9 && fly.end[1] === fly.start, JSON.stringify(fly));
