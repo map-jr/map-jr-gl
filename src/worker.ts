@@ -142,10 +142,23 @@ scope.onmessage = e => {
     else if (m.role === 'drop') { const p = tilePorts.get(m.id); tilePorts.delete(m.id); if (p) { p.onmessage = null; p.close(); } }
     else if (m.role === 'engine') {
         relayWarnings(msg => scope.postMessage({type: 'warn', msg}));
-        let engine: Engine;
+        // The page fires `render` for each `frame` and then answers with the message 0. While a `frame` has no answer, the
+        // next ones wait here as one (`frames` is 0 with none on the way, 1 with one on the way and 2 with one more here):
+        // a page whose `render` listeners take longer than a frame of the worker got a queue of frames that grew during a
+        // move, and its camera (`project()`, the markers) trailed the drawn picture by up to a second (#4063). A `frame`
+        // that waits goes before `idle`, because `render` comes before `idle`.
+        let engine: Engine, frames = 0;
+        const emit = (ev: {type: string}) => {
+            if (ev.type == 'idle') seen();
+            if (ev.type != 'frame' || !frames++) scope.postMessage(ev); else frames = 2;
+        };
+        const seen = () => { if (frames > 1) { frames = 0; emit({type: 'frame'}); } };
         // (The code of a part that the page fetched still comes after the engine has started: #1849.)
-        scope.onmessage = ev => { if (ev.data.role === 'part') given(ev.data.name).done(ev.data.code); else after(ev.data.style, () => engine.command(ev.data)); };
-        after(m.options.style, () => { try { engine = new Engine(m.canvas, m.options, m.ports.map((p: MessagePort) => new PortBackend(p)), ev => scope.postMessage(ev)); } catch (err) { fatal(err as Error); } });
+        scope.onmessage = ev => {
+            if (ev.data === 0) { if (frames > 1) seen(); else frames = 0; }
+            else if (ev.data.role === 'part') given(ev.data.name).done(ev.data.code); else after(ev.data.style, () => engine.command(ev.data));
+        };
+        after(m.options.style, () => { try { engine = new Engine(m.canvas, m.options, m.ports.map((p: MessagePort) => new PortBackend(p)), emit); } catch (err) { fatal(err as Error); } });
     }
 };
 
