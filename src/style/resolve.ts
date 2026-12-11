@@ -194,7 +194,7 @@ function once(fetched: Fetched, raw: object, url: string, load: () => Promise<an
  * With `fail`, a source that cannot be used (its request failed, or it has no tiles) is reported to that function and
  * left out: the other sources and their layers are drawn. Without it, such a source makes the whole style fail.
  */
-export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) => fetch(...a), base?: string, partial?: Partial, fail = partial?.fail, geojsonBuffer?: number, cache = fetched): Promise<ResolvedStyle> {
+export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) => fetch(...a), base?: string, partial?: Partial, fail = partial?.fail, geojsonBuffer?: number, sparse = true, cache = fetched): Promise<ResolvedStyle> {
     const bad = (error: unknown): typeof SKIP => { if (!fail) throw error; fail(error); return SKIP; };
     // A source that cannot be used: each map (its `fail`) hears of it one time for the source object.
     const badOnce = (raw: object, error: () => Error) => {
@@ -277,7 +277,8 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
                 return j;
             }, name);
             if (json === SKIP) return;
-            src = {...json, ...Object.fromEntries(Object.entries(raw).filter(([k]) => k !== 'url'))};
+            // (A key of the source that is undefined is not set, so the TileJSON's value stays, for example its `sparse: false`.)
+            src = {...json, ...Object.fromEntries(Object.entries(raw).filter(([k, v]) => k !== 'url' && v !== undefined))};
             src.tiles = tileList(src.tiles, url, name);
         } else {
             try { src = {...src, tiles: tileList(src.tiles, base, name)}; } catch (err) { badOnce(raw, () => err as Error); return; }
@@ -293,7 +294,9 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
             mlt: raw.type === 'vector' && src.encoding === 'mlt' || undefined,
             promoteId: raw.type === 'vector' ? raw.promoteId : undefined,
             seed: raw.type !== 'vector' ? undefined : raw.geometrySeed === true ? '$seed' : typeof raw.geometrySeed === 'string' && raw.geometrySeed || undefined,
-            sparse: raw.type === 'vector' && src.sparse === true || undefined,
+            // (`sparse` is the default of a vector source that does not set it, from the style or its TileJSON: true in the main entry
+            // and false in the compat entry, as in the style specification and MapLibre GL JS; #4316.)
+            sparse: raw.type === 'vector' && (src.sparse ?? sparse) === true || undefined,
             layerIds: Array.isArray(src.vector_layers) ? src.vector_layers.map((l: any) => String(l?.id)) : undefined,
         };
     }));

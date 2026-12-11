@@ -157,6 +157,25 @@ A `url` of a `vector`, `raster` or `raster-dem` source that ends in `.pmtiles` (
 
 To change the features of a GeoJSON source, set them in [`data`](#data). A changed source in `sources` [loads the style again](#style).
 
+### `sparse`
+
+A `vector` source is sparse by default in `@map-jr/map-jr-gl`: where the server answers a tile with HTTP 404, the map
+draws the part of the nearest ancestor tile that the server has, so a tileset that leaves out empty tiles (open ocean,
+for example) shows no holes.
+
+The map requests the ancestors one zoom level at a time until one answers with the tile, so a tile that answers 404
+costs more requests, which the tiles of one view share. A tile that answers 204 is empty on purpose and draws nothing. A source whose server answers 404 for many tiles and that needs no stand-in sets `sparse: false`.
+
+| Value | Result |
+|---|---|
+| `true` or not set | A tile that answers 404 draws its nearest ancestor. This is the default. |
+| `false` | A tile that answers 404 draws nothing. |
+
+`sparse` of the source in the style or in `sources` comes first, then `sparse` of its TileJSON. A value of `undefined`
+counts as not set. The entry `@map-jr/map-jr-gl/maplibre-compat` keeps `false` as the default, as the style
+specification and MapLibre GL JS do. See
+[A vector tile that the server does not have](maplibre-differences.md#a-vector-tile-that-the-server-does-not-have-and-the-source-property-sparse).
+
 ### Size bounds of files
 
 The map bounds the size of each file that a style, a source or an image names, in both entries. A file above its bound
