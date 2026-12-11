@@ -176,7 +176,8 @@ export function prepareSource(data: unknown, o: GeoJSONOptions = {}, sourceMaxZo
     if (tolerance) for (const f of all) if (f.type !== 1) f.keep = f.rings.map(r => importance(r, f.type === 3));
     if (!o.cluster) return {features: all, buffer, tolerance, maxzoom: sourceMaxZoom, wraps};
     // Clusters are made of single points. Other features stay as they are.
-    const points = all.filter(f => f.type === 1 && f.rings.length === 1), rest = all.filter(f => !(f.type === 1 && f.rings.length === 1));
+    // Each position of a MultiPoint is a point of its own with the id and properties of its feature, as in MapLibre GL JS.
+    const points = all.filter(f => f.type === 1).flatMap(f => f.rings.map((r): Prepared => ({...f, rings: [r], bbox: [r[0], r[1], r[0], r[1]]}))), rest = all.filter(f => f.type !== 1);
     return {features: rest, points, clusters: new ClusterIndex(points, o, sourceMaxZoom), buffer, tolerance, maxzoom: sourceMaxZoom, wraps};
 }
 
