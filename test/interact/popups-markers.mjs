@@ -702,6 +702,7 @@ export default async function popupsMarkers({page, mode}) {
         check(`[${mode}] compat: a rotate drag released while it moves turns on with inertia (#679)`, spun - atRelease > 3, JSON.stringify({atRelease, end: spun}));
     } catch (e) { check(`[${mode}] the rotate drags of #557: the test run was completed`, false, String(e.message).split('\n')[0]); }
     await markerGestures({page, mode});
+    await popupOffset({page, mode});
 }
 
 // A drag, a wheel and a double-click that start on a Marker move the map as on the canvas, as in MapLibre GL JS, where the
@@ -756,4 +757,34 @@ async function markerGestures({page, mode}) {
         check(`[${mode}] compat: a draggable marker still drags itself and the map stays (#4310)`, own.lng > 10 && Math.abs(own.center) < 0.01, JSON.stringify(own));
     } catch (e) { check(`[${mode}] the marker gestures of #4310: the test run was completed`, false, String(e.message).split('\n')[0]); }
     finally { await page.evaluate(() => { window.mgMap?.remove(); window.mgEl?.remove(); }).catch(() => {}); }
+}
+
+// #4309: setPopup gives a popup that has no offset of its own the offsets of MapLibre GL JS: for the default pin one for each
+// anchor (the box ends 48 px above the point), for another
+// element the offset of the marker, and a popup with an offset keeps it. A drag that starts on the pin with its popup open moves the marker.
+async function popupOffset({page, mode}) {
+    try {
+        const out = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = window.poEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:1000'}));
+            const m = window.poMap = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 3, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            const pin = window.poPin = new mod.Marker({draggable: true}).setLngLat([0, 0]).setPopup(new mod.Popup({closeButton: false}).setText('Pin')).addTo(m);
+            pin.togglePopup();
+            const own = new mod.Marker().setLngLat([10, 0]).setPopup(new mod.Popup({offset: 7}).setText('Own')).addTo(m);
+            const custom = new mod.Marker({element: Object.assign(document.createElement('div'), {style: 'width:10px;height:10px'}), offset: [3, 4]}).setLngLat([-10, 0]).setPopup(new mod.Popup().setText('Custom')).addTo(m);
+            await new Promise(r => setTimeout(r, 400));
+            const p = m.project([0, 0]), r = el.getBoundingClientRect(), box = pin.getPopup().getElement().firstElementChild.getBoundingClientRect();
+            return {gap: Math.round(p.y + r.top - box.bottom), own: own.getPopup().options.offset, custom: custom.getPopup().options.offset};
+        }, mode);
+        check(`[${mode}] compat: a popup with no offset of its own gets the offsets of MapLibre GL JS from Marker.setPopup (#4309)`,
+            Math.abs(out.gap - 48) <= 2 && out.own === 7 && JSON.stringify(out.custom) === '[3,4]', JSON.stringify(out));
+        const at = await page.evaluate(() => { const r = window.poPin.getElement().getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; });
+        await page.mouse.move(at.x, at.y); await page.mouse.down();
+        for (let i = 1; i <= 8; i++) await page.mouse.move(at.x + i * 6, at.y + 10);
+        await page.mouse.up(); await page.waitForTimeout(400);
+        const moved = await page.evaluate(() => window.poPin.getLngLat().lng);
+        check(`[${mode}] compat: a drag that starts on the pin of a marker with an open popup moves the marker (#4309)`, moved > 3, String(moved));
+    } catch (e) { check(`[${mode}] the popup offset of #4309: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    finally { await page.evaluate(() => { window.poMap?.remove(); window.poEl?.remove(); }).catch(() => {}); }
 }

@@ -389,6 +389,9 @@ export class Marker extends Overlay {
     setPopup(popup?: Popup | null) {
         this.popup?.remove(); this.popup = popup;
         if (popup) {
+            // A popup with no offset of its own clears the marker, as in MapLibre GL JS: the default pin gets an offset for each
+            // anchor, and another element gets the offset of the marker (#4309).
+            if (!('offset' in popup.options)) popup.setOffset(this.ownPin ? {top: [0, 0], 'top-left': [0, 0], 'top-right': [0, 0], bottom: [0, -38.1], 'bottom-left': [9.55, -34.15], 'bottom-right': [-9.55, -34.15], left: [13.5, -24.6], right: [-13.5, -24.6]} : [this.offset[0], this.offset[1]]);
             popup.opener = this.el;
             if (!this.el.hasAttribute('tabindex')) this.el.tabIndex = 0;
             if (!this.el.hasAttribute('role')) this.el.setAttribute('role', 'button');
