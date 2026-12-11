@@ -35,8 +35,8 @@ export interface Glyph {
     /** The glyph comes from a glyph file of the style, not from a local font. */
     file?: boolean;
     /**
-     * The style has no glyphs, so MapLibre GL JS draws this glyph from a local font too, and `top` places it as MapLibre
-     * places such a glyph (see `LOCAL_DROP`).
+     * MapLibre GL JS draws this glyph from a local font too (a style without glyphs, CJK, a cluster, Indic or Thai text), and
+     * `top` places it as MapLibre places such a glyph (see `LOCAL_DROP`).
      */
     local?: boolean;
 }
@@ -44,7 +44,8 @@ export interface Glyph {
  * How much lower (in units of a 24 px em) MapLibre GL JS draws a glyph from a local font than a glyph of a glyph file
  * with the same ascent. It puts the baseline of a local glyph 27.5 units below the top of the glyph box (`topAdjustment`)
  * and draws its bitmap half a unit lower than its metrics say (the padding of the atlas), where the baseline of a glyph
- * file is 26.12 units below that top (#3960). A glyph that stands in for a glyph file does not move.
+ * file is 26.12 units below that top (#3960). MapLibre places each glyph that it draws from a local font this way, also in
+ * a style with glyphs (#4027). A glyph that stands in for a glyph file (Hebrew, Arabic) does not move.
  */
 export const LOCAL_DROP = 27.5 - 0.5 - (17 + BASELINE * EM);
 /** Images that can appear inside text: their size in pixels, or undefined while one is not available yet. */
@@ -95,6 +96,9 @@ export interface Shaper {
     vertical?(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number): Shaped | null }
 
 const COMPLEX = /[֐-ࣿऀ-႟ក-៿יִ-﷿ﹰ-﻿]/;
+// The scripts of COMPLEX that MapLibre GL JS draws from a local font also in a style with glyphs (Indic, Thai, Myanmar, Khmer;
+// `codePointIsInComplexShapingScript`). It draws Hebrew and Arabic from the glyph files.
+const LOCAL_SCRIPTS = /[\u0900-\u109F\u1780-\u17FF]/;
 // The characters that take 1 em: ideographs, kana, Hangul, fullwidth forms and the vertical forms of CJK punctuation (U+FE10
 // to U+FE1F, U+FE30 to U+FE4F), which vertical text puts in place of the horizontal ones (#3463).
 const IDEOGRAPH = /[\uFE10-\uFE1F\uFE30-\uFE4F⺀-鿿가-힯豈-﫿＀-￯]/;
@@ -344,7 +348,7 @@ abstract class BaseShaper implements Shaper {
                         // local glyph and 26.12 above that of a glyph file, and places that box as if it were 24 units tall: a
                         // section of font-scale s sits lower by (top - 24) * (s - 1) units. It also puts the baseline of a line of
                         // scale l 0.4 * 24 * l units below its top, where this library puts it BASELINE * 24 * l (#3042). A glyph
-                        // of a style without glyphs has the difference in its `top` (LOCAL_DROP), which scales with it (#3960).
+                        // from a local font has the difference in its `top` (LOCAL_DROP), which scales with it (#3960, #4027).
                         if (!g.image) g.dy = (g.dy ?? 0) + ((g.file || g.local ? 17 + BASELINE * EM : 27.5) - EM) * ((g.scale ?? 1) - 1) + (0.4 - BASELINE) * EM * (l.scale - 1);
                     }
                     tallest = Math.max(tallest, h - EM * l.scale + LINE_HEIGHT * l.scale);
@@ -811,7 +815,11 @@ export class GlyphAtlas extends BaseShaper {
         const left = Math.ceil(m.actualBoundingBoxLeft), top = Math.ceil(m.actualBoundingBoxAscent);
         const gw = Math.max(0, left + Math.ceil(m.actualBoundingBoxRight)), gh = Math.max(0, top + Math.ceil(m.actualBoundingBoxDescent));
         const w = gw + 2 * B, h = gh + 2 * B;
-        g = {x: 0, y: 0, w, h, left: -left, top: this.glyphsURL ? top : top - LOCAL_DROP, advance: m.width, local: !this.glyphsURL || undefined};
+        // MapLibre GL JS draws a glyph from a local font lower (LOCAL_DROP): each glyph of a style without glyphs, and in a style
+        // with glyphs a grapheme that it does not take from a file (CJK, a cluster, a file that failed) and the scripts of
+        // LOCAL_SCRIPTS (#4027). A run of Hebrew or Arabic stands in for the glyphs of a file and does not move.
+        const local = !this.glyphsURL || !COMPLEX.test(text) || LOCAL_SCRIPTS.test(text);
+        g = {x: 0, y: 0, w, h, left: -left, top: local ? top - LOCAL_DROP : top, advance: m.width, local: local || undefined};
         if (gw && gh && w < this.width) {
             // (The place in the atlas comes first: when the atlas is full, it is emptied, and the canvas with it.)
             if (!this.pack(g, null, w, h)) return this.full();

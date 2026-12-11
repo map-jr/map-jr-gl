@@ -43,19 +43,23 @@ test('glyphs drawn with the canvas wait for the renderer, which takes them when 
     assert.deepEqual(atlas.dirty, [], 'no glyph of a file');
 });
 
-// Without glyphs in the style, MapLibre GL JS draws every glyph from a local font, 0.88 units lower than a glyph of a
-// glyph file with the same ascent (#3960). With glyphs, a glyph from a local font stands in for one of the file and stays.
-test('a glyph from a local font sits as low as MapLibre GL JS draws it when the style has no glyphs', () => {
+// MapLibre GL JS draws a glyph from a local font 0.88 units lower than a glyph of a glyph file with the same ascent: every
+// glyph of a style without glyphs (#3960), and in a style with glyphs each glyph that it draws locally, such as CJK or Thai
+// (#4027). It draws Hebrew from the glyph files, so a run of Hebrew that the canvas draws in its place stays.
+test('a glyph from a local font sits as low as MapLibre GL JS draws it, with and without glyphs in the style', () => {
     const fake = () => ({canvas: {width: 2048, height: 128}, font: '', textBaseline: '', fillStyle: '', clearRect() {}, fillText() {},
         measureText: () => ({width: 20, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 20, actualBoundingBoxAscent: 17.2, actualBoundingBoxDescent: 4})});
-    const local = new GlyphAtlas('sans-serif') as any, standIn = new GlyphAtlas('sans-serif') as any;
-    for (const atlas of [local, standIn]) { atlas.ctx = fake(); atlas.newContext = fake; atlas.flush = () => atlas.drawnSent(); }
-    standIn.glyphsURL = 'https://example.com/{fontstack}/{range}.pbf';
-    const a = local.glyph('a', '400|x'), b = standIn.glyph('a', '400|x');
-    assert.equal(b.top, 18, 'the ascent, rounded up');
-    assert.ok(Math.abs(a.top - (18 - 0.88)) < 1e-9, `top ${a.top}`);
-    assert.equal(a.local, true);
-    assert.equal(b.local, undefined);
+    const noGlyphs = new GlyphAtlas('sans-serif') as any, withGlyphs = new GlyphAtlas('sans-serif') as any;
+    for (const atlas of [noGlyphs, withGlyphs]) { atlas.ctx = fake(); atlas.newContext = fake; atlas.flush = () => atlas.drawnSent(); }
+    withGlyphs.glyphsURL = 'https://example.com/{fontstack}/{range}.pbf';
+    // (A font key without a stack asks for no glyph file, so the canvas draws the glyph in both atlases.)
+    for (const g of [noGlyphs.glyph('中', '400|x'), withGlyphs.glyph('中', '400|x'), withGlyphs.glyph('ไทย', '400|x'), noGlyphs.glyph('שלום', '400|x')]) {
+        assert.ok(Math.abs(g.top - (18 - 0.88)) < 1e-9, `top ${g.top}: the ascent rounded up, 0.88 lower`);
+        assert.equal(g.local, true);
+    }
+    const standIn = withGlyphs.glyph('שלום', '400|x');
+    assert.equal(standIn.top, 18, 'the ascent, rounded up');
+    assert.equal(standIn.local, undefined);
 });
 
 // When the atlas is full, it is emptied, and the canvas with it: the glyph that fills it is drawn after that, at its
