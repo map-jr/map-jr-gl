@@ -10,8 +10,8 @@ const doc = readFileSync(new URL('../../docs/reference/server.md', import.meta.u
 
 test('each rule of the fixtures that the server does not draw names a row of the table of server.md, and each row has a rule', () => {
     assert.deepEqual(docMismatches(doc, unruled), {missing: [], unknown: []});
-    const changed = doc.replace('| `color-relief` and `heatmap` layers |', '| `color-relief` layers |');
-    assert.deepEqual(docMismatches(changed, unruled), {missing: [notDrawn[0].row], unknown: ['`color-relief` layers']});
+    const changed = doc.replace('| `heatmap` layers |', '| `color-relief` and `heatmap` layers |');
+    assert.deepEqual(docMismatches(changed, unruled), {missing: [notDrawn[0].row], unknown: ['`color-relief` and `heatmap` layers']});
 });
 
 test('a fixture is left out for an operation, a debug view or a feature that the server does not draw', () => {
