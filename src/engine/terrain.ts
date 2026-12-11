@@ -87,7 +87,7 @@ export function groundSources(this: any, id: TileID, zt: number, stamp: string) 
     const cover = new Transform();
     Object.assign(cover, {lng: view.lng, lat: view.lat});
     const items = new Map<string, RenderItem<GLTile>[]>(), around = new Map<string, RenderItem<GLTile>[]>();
-    let complete = true;
+    let complete = true, labels = '';
     let signature = `${zt}|${this.styleVersion}`;
     for (const source in this.style.sources) {
         const src = this.style.sources[source];
@@ -136,6 +136,9 @@ export function groundSources(this: any, id: TileID, zt: number, stamp: string) 
         items.set(source, list);
         // The picture depends on exactly these tiles (and which build of each), so that is what identifies it.
         for (const it of list) signature += `,${it.id.key}:${it.tile.uid}`;
+        // (The tiles of a source that also has labels: the labels are drawn on the screen as soon as a tile arrives, so its
+        // picture is made at once and not after the wait for more data in updateDrapes, #4300.)
+        if (this.layers.some((l: CompiledLayer) => l.source === source && l.type === 'symbol' && l.visible)) for (const it of list) labels += `,${it.id.key}:${it.tile.uid}`;
         if (!wide.length) continue;
         const all = renderItems(view, wide, get);
         around.set(source, all);
@@ -145,7 +148,7 @@ export function groundSources(this: any, id: TileID, zt: number, stamp: string) 
     // (A tile that waits to be requested, as contour tiles do while the zoom changes, is not there yet: the picture is not complete.)
     let revs = 0;
     for (const k of keys) { const t = this.tiles.get(k); if (t) { t.used = this.frameNo; revs += t.rev!; } else { revs = NaN; complete = false; } }
-    return {stamp, view, items, around, signature, complete, keys, revs, version: this.tilesVersion};
+    return {stamp, view, items, around, signature, labels, complete, keys, revs, version: this.tilesVersion};
 }
 
 /** Whether a layer of the ground is moved by fill-translate or line-translate at the zoom of the pictures. */
@@ -195,7 +198,7 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         made.used = this.frameNo;
         for (const k of made.keys) wanted.add(k);
         if (!made.complete) this.groundWaits = true;
-        const {view, items, around, signature, complete} = made;
+        const {view, items, around, signature, labels, complete} = made;
         // The heights themselves: make sure the elevation tiles for this ground tile are on their way. They are those of
         // `demLevel` that cover the tiles that the view selects for the source (which relief shading of the same source draws),
         // or those tiles themselves where they are coarser. Where the source has no tile at a level (the request failed),
@@ -239,7 +242,7 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         mesh.used = this.frameNo;
         // Relief shading that is lit from the viewer's side turns with the map: the picture is drawn again when the
         // map has turned a dozen degrees (the renderer waits until the map is still, see updateDrapes).
-        out.push({id, key: tkey, matrix: tr.tileMatrix4(id), view, items, signature, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: this.demRef(id), heights: mesh.data, heightsVersion: mesh.version});
+        out.push({id, key: tkey, matrix: tr.tileMatrix4(id), view, items, signature, labels, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: this.demRef(id), heights: mesh.data, heightsVersion: mesh.version});
     }
     return out;
 }
@@ -338,7 +341,8 @@ export function updateDrapes(this: any, s: Scene) {
         // A picture whose data is not complete is made again as more of its data arrives, but at most two times in a
         // second: the ground fills in step by step (the map, then the relief, then the contour lines), and a tile
         // does not wait for its slowest part. (On a slow device the contour lines can take seconds.)
-        if (d && !t.complete && now - d.at! < 500 && !sharpen) { d.used = this.frame; behind = true; continue; }
+        // (Except when a tile of a source with labels has come: its labels show at once, and its fills and lines with them, #4300.)
+        if (d && !t.complete && now - d.at! < 500 && !sharpen && d.labels === t.labels) { d.used = this.frame; behind = true; continue; }
         const rough = !!s.moving && !quick && (!d || !!d.rough) && full > 256, size = rough ? full >> 1 : full;
         if (d && budget-- <= 0) { d.used = this.frame; behind = true; continue; }
         if (!d && !t.complete && fresh < Infinity) {
@@ -346,7 +350,7 @@ export function updateDrapes(this: any, s: Scene) {
             // place. Most tiles are complete in that time, and their picture is then made once, not twice.
             const since = this.drapeWaits.get(t.key) ?? now;
             this.drapeWaits.set(t.key, since);
-            if (now - since < 300 && coarserDrape.call(this, t.id)) { behind = true; continue; }
+            if (now - since < 300 && !t.labels && coarserDrape.call(this, t.id)) { behind = true; continue; }
         }
         // (Ground with no picture of its own and none of a coarser tile is a hole in the map: it does not wait its turn.)
         if (!d && coarserDrape.call(this, t.id) && fresh-- <= 0) { behind = true; continue; }
@@ -367,7 +371,7 @@ export function updateDrapes(this: any, s: Scene) {
             this.drapes.set(t.key, d);
         }
         d.rough = rough;
-        d.signature = t.signature + custom; d.light = t.light; d.shift = t.shift; d.used = this.frame; d.at = now;
+        d.signature = t.signature + custom; d.labels = t.labels; d.light = t.light; d.shift = t.shift; d.used = this.frame; d.at = now;
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, d.tex, 0);
         // (The picture can still be bound from the mesh of the last frame or from its mipmaps. A draw into it is then a
