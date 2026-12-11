@@ -599,24 +599,32 @@ out vec2 v_uv; out float v_alpha; flat out vec4 v_color;
 // (a_w is the distance of an icon on the ground of the globe from the camera, so that its picture is drawn in perspective; else 1.)
 void main() { v_uv = a_v.zw / u_tex; v_alpha = a_alpha; v_color = a_color; vec2 c = a_v.xy / u_view * 2.0 - 1.0; gl_Position = vec4(c.x, -c.y, 0.0, 1.0) * a_w; }`, `
 uniform sampler2D u_img; uniform vec2 u_tex; in vec2 v_uv; in float v_alpha; flat in vec4 v_color; out vec4 o;
+// The image whose corner in the sheet is lo and whose size is wh (width * 4096 + height), with a transparent border of
+// one texel around it, as the padding of MapLibre GL JS's atlas: the filter fades the edge into it and does not read the next image of a sprite sheet.
+// (fade is the share of the image in the sample, and the result is the sample of the image alone, which the caller multiplies by fade.)
+vec4 bordered(vec2 lo, float wh, out float fade) { vec2 size = vec2(floor(wh / 4096.0), mod(wh, 4096.0)), p = v_uv * u_tex - lo, k = clamp(min(p, size - p) + 0.5, 0.0, 1.0); fade = k.x * k.y; return texture(u_img, clamp(v_uv, (lo + 0.5) / u_tex, (lo + size - 0.5) / u_tex)); }
 void main() {
-  vec4 t = texture(u_img, v_uv);
-  // A color alpha of -3 marks a stretched image: its color holds the corner of its place in the sheet and its size (width * 4096 + height).
-  // A color alpha of -4 marks an icon on the ground of the globe, whose quad has a border of one texel (see groundBorder):
-  // the border is transparent, as in MapLibre GL JS, and the filter does not read the next image of a sprite sheet.
-  if (v_color.a < -3.5) { vec2 lo = v_color.rg, size = vec2(floor(v_color.b / 4096.0), mod(v_color.b, 4096.0)), p = v_uv * u_tex - lo, k = clamp(min(p, size - p) + 0.5, 0.0, 1.0); o = texture(u_img, clamp(v_uv, (lo + 0.5) / u_tex, (lo + size - 0.5) / u_tex)) * k.x * k.y * fract(v_alpha) / 0.999; return; }
+  vec4 t = texture(u_img, v_uv), c = v_color; float fade = 1.0;
+  // A color alpha below -9.5 marks a distance-field icon that icon-text-fit stretches, whose quad has the border (see
+  // iconQuads): red holds the color (r * 65536 + g * 256 + b, of 0 to 255), green and blue the corner, and the alpha -10 - wh.
+  if (c.a < -9.5) { t = bordered(c.gb, -10.0 - c.a, fade); c = vec4(floor(c.r / 65536.0), mod(floor(c.r / 256.0), 256.0), mod(c.r, 256.0), 255.0) / 255.0; }
+  // A color alpha of -3 marks an image inside text (see iconQuads): its color holds the corner of its place in the sheet and its size (width * 4096 + height).
+  // A color alpha of -4 marks an image whose quad has the border: an icon on the ground of the globe (see groundBorder)
+  // and an icon that icon-text-fit stretches (see iconQuads).
+  else if (c.a < -3.5) { o = bordered(c.rg, c.b, fade) * fade * fract(v_alpha) / 0.999; return; }
   // The texture coordinates stay inside the image by half a texel, as the padding of 1 px of MapLibre GL JS does, so that the filter never reads the next image.
-  if (v_color.a < -2.5) { vec2 lo = v_color.rg + 0.5, size = vec2(floor(v_color.b / 4096.0), mod(v_color.b, 4096.0)); o = texture(u_img, clamp(v_uv, lo / u_tex, (lo + size - 1.0) / u_tex)) * fract(v_alpha) / 0.999; return; }
+  if (c.a < -2.5) { vec2 lo = c.rg + 0.5, size = vec2(floor(c.b / 4096.0), mod(c.b, 4096.0)); o = texture(u_img, clamp(v_uv, lo / u_tex, (lo + size - 1.0) / u_tex)) * fract(v_alpha) / 0.999; return; }
   // A color alpha of -2 (rather than -1) asks for single texels (see iconNearest).
-  if (v_color.a < 0.0) { if (v_color.a < -1.5) t = texelFetch(u_img, ivec2(floor(v_uv * u_tex)), 0); o = t * fract(v_alpha) / 0.999; return; }
+  if (c.a < 0.0) { if (c.a < -1.5) t = texelFetch(u_img, ivec2(floor(v_uv * u_tex)), 0); o = t * fract(v_alpha) / 0.999; return; }
   // The whole part of the alpha value is the blur (above 100) and the reach (below 100) of a halo, in hundredths of
   // the distance field; the rest is the opacity.
   float w = floor(v_alpha), reach = mod(w, 100.0) / 100.0, alpha = fract(v_alpha) / 0.999, edge = 0.75 - reach;
-  float g = max(fwidth(t.a) * 0.7, 0.01) + floor(w / 100.0) / 100.0, a = smoothstep(edge - g, edge + g, t.a);
+  // (In the border the field falls to 0 within one texel, as in MapLibre GL JS, whose edge keeps its width there: the width comes from the field of the image alone.)
+  float g = max(fwidth(t.a) * 0.7, 0.01) + floor(w / 100.0) / 100.0, d = t.a * fade, a = smoothstep(edge - g, edge + g, d);
   // A halo (w > 0) stops where the icon starts, as in MapLibre GL JS: the inner cut is the edge of the icon, moved out by the blur.
-  if (w > 0.0) a = min(a, 1.0 - smoothstep(0.75, 0.75 + 2.0 * g, t.a));
-  a *= v_color.a * alpha;
-  o = vec4(v_color.rgb * a, a);
+  if (w > 0.0) a = min(a, 1.0 - smoothstep(0.75, 0.75 + 2.0 * g, d));
+  a *= c.a * alpha;
+  o = vec4(c.rgb * a, a);
 }`],
 };
 
@@ -2537,8 +2545,21 @@ export class GLRenderer {
                 const fr = i.frame, cos = fr ? fr[0] : Math.cos(i.angle), sin = fr ? fr[1] : Math.sin(i.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, {x: sx, y: sy, width: sw, height: sh} = i.img;
                 // Plain icons are one quad; stretched ones are a grid whose fixed cells keep their size.
                 // (On the globe a plain icon has a border of one transparent pixel of the image: see `groundBorder`.)
-                const gc = i.corners, ex = gc && !i.gx && !i.gy && !i.color ? 1 / sw : 0, ey = ex && 1 / sh;
-                const gx = i.gx ?? [-sw * ex, -i.w * ex, sw * (1 + ex), i.w * (1 + ex)], gy = i.gy ?? [-sh * ey, -i.h * ey, sh * (1 + ey), i.h * (1 + ey)];
+                const sharp = !i.color && nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr, glide = !!s?.moving && (!!labels[j].shaped || !sharp), up = i.angle === 0 && !i.color && !glide;
+                const gc = i.corners, fit = !!(i.gx || i.gy) && (glide || !sharp), ex = gc && !i.gx && !i.gy && !i.color ? 1 / sw : 0, ey = ex && 1 / sh;
+                let gx = i.gx ?? [-sw * ex, -i.w * ex, sw * (1 + ex), i.w * (1 + ex)], gy = i.gy ?? [-sh * ey, -i.h * ey, sh * (1 + ey), i.h * (1 + ey)];
+                // An icon that `icon-text-fit` stretches has a cell of one transparent texel on each side, as the padding of
+                // MapLibre GL JS's atlas (`getIconQuads`): the filter fades its edge into it, and the halo of a distance field
+                // reaches into it. The cell is stretched with the icon when the image has no stretch zones, and else it is one
+                // pixel of the image (#3957). An icon that reads single texels (see below) has none, as MapLibre GL JS reads the
+                // padding with the filter NEAREST then, and its edge is sharp.
+                if (fit) {
+                    const zones = !!(i.img.stretchX || i.img.stretchY), border = (g: number[], n: number, own: boolean) => {
+                        const end = g[g.length - 1], p = zones && own ? i.k : (end - g[1]) / n;
+                        return [-1, g[1] - p, ...g, n + 1, end + p];
+                    };
+                    gx = border(gx, sw, !!i.gx); gy = border(gy, sh, !!i.gy);
+                }
                 // Upright icons are placed on whole device pixels. Between pixels, the texture filter would smear fine
                 // detail such as a one-pixel outline into its neighbors. A distance field has no such detail, and
                 // MapLibre GL JS draws it where it falls. While the map moves, the icon of a label with text is drawn
@@ -2549,8 +2570,7 @@ export class GLRenderer {
                 // from pixel to pixel at its own moment of a zoom, and the icons wiggle against the map (#4078).
                 // An axis that `icon-text-fit` stretches is not snapped either: its size is a fraction of a pixel, and moving
                 // its top or left edge would move its bottom or right edge and its stretch cuts by up to one pixel (#3958).
-                const sharp = !i.color && nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr, glide = !!s?.moving && (!!labels[j].shaped || !sharp), up = i.angle === 0 && !i.color && !glide;
-                const col = i.color ? P[5] ?? i.color : !glide && sharp ? still2 : i.gx || i.gy || ex ? [sx, sy, sw * 4096 + sh, ex ? -4 : -3] : plain, hw = i.w / 2, hh = i.h / 2;
+                const col = i.color ? P[5] ?? i.color : !glide && sharp ? still2 : fit || ex ? [sx, sy, sw * 4096 + sh, -4] : plain, hw = i.w / 2, hh = i.h / 2;
                 const ox = up && !i.gx ? snap(i.x - hw) - (i.x - hw) : 0, oy = up && !i.gy ? snap(i.y - hh) - (i.y - hh) : 0;
                 const x = i.x + ox, y = i.y + oy;
                 // (On the globe a point of the icon is between its corners, which `groundCorners` projected: x, y, w and the side times w.)
@@ -2561,7 +2581,9 @@ export class GLRenderer {
                 room((ring ? 2 : 1) * ((gx.length - 2) >> 1) * ((gy.length - 2) >> 1) * (gc ? 120 : 60));
                 // A halo is the same picture drawn first, in the halo color and out to a lower level of the distance field.
                 for (let pass = ring ? 0 : 1; pass < 2; pass++) {
-                    const halo = pass === 0, tint = halo ? hc : col, alpha = Math.min(1, Math.max(0, opacity * i.opacity * (P[9] ?? 1))) * 0.999 + (halo ? Math.round(Math.min(0.7, haw / i.k / 8) * 100) + 100 * Math.round(Math.min(0.99, (P[8] ?? ic.haloBlur) * 1.19 / i.k / 8) * 100) : 0);
+                    // (The color of a distance-field icon with the border is packed, and its alpha goes into the opacity: see the shader `sprite`.)
+                    const halo = pass === 0, c = halo ? hc : col, sdf = fit && !!i.color, tint = sdf ? [[0, 1, 2].reduce((n, k) => n * 256 + Math.round(Math.min(1, Math.max(0, c[k])) * 255), 0), sx, sy, -10 - (sw * 4096 + sh)] : c;
+                    const alpha = Math.min(1, Math.max(0, opacity * i.opacity * (P[9] ?? 1) * (sdf ? c[3] : 1))) * 0.999 + (halo ? Math.round(Math.min(0.7, haw / i.k / 8) * 100) + 100 * Math.round(Math.min(0.99, (P[8] ?? ic.haloBlur) * 1.19 / i.k / 8) * 100) : 0);
                     for (let a = 0; a + 3 < gx.length; a += 2) for (let b = 0; b + 3 < gy.length; b += 2) {
                         // The two triangles of a cell: corners (0, 0), (1, 0), (0, 1) and (1, 0), (1, 1), (0, 1).
                         const x0 = gx[a + 1] - hw, x1 = gx[a + 3] - hw, y0 = gy[b + 1] - hh, y1 = gy[b + 3] - hh;
