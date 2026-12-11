@@ -612,9 +612,10 @@ export class Engine {
     /**
      * Places the labels of `job` again, to the end, from an empty glyph atlas, after the atlas was emptied part-way
      * through the placement. When the text of the view does not fit in the atlas even then (#3046), the labels are
-     * placed a third time from an empty atlas, and only the text that fits is shaped: the text of the labels that come
-     * first in the order of placement. The labels after them are not shown, and the map warns once. (Before, the result of the
-     * second placement was used, and its first labels pointed at glyphs that the atlas no longer had.)
+     * placed again from an empty atlas, and then a last time, in which only the text that fits is shaped: the text of the
+     * labels that come first in the order of placement. The labels after them are not shown, and the map warns once.
+     * (Before, the result of the second placement was used, and its first labels pointed at glyphs that the atlas no
+     * longer had.)
      */
     private placeAgain(job: PlaceJob): Placed[] {
         const atlas = this.atlas, wait: Shaped = {lines: [], width: 0, height: 0, lineHeight: 0, wait: true};
@@ -631,15 +632,25 @@ export class Engine {
         };
         const shaper: Shaper = {
             get generation() { return atlas.generation; },
+            get measures() { return atlas.measures; },
             shape: (...a) => call(() => atlas.shape(...a)),
             vertical: (...a) => call(() => atlas.vertical(...a)),
         };
-        atlas.clear(); atlas.onReset!();
+        // (The atlas is emptied because it is full, or for another view: the text keeps its sizes, and the labels outside
+        // the view whose text cannot reach into it are still skipped before they are shaped; see `LabelSrc.reach`.)
+        atlas.clear(false, true); atlas.onReset!();
         let placed = job.again(shaper);
+        if (full < 0) return placed;
+        // The first placement shaped the text of the labels outside the view whose reach was not known yet, and its glyphs
+        // took places in the atlas. Placed again, these labels are skipped, as in each later placement of this view, so that
+        // the labels of the view do not depend on what the placements before knew (#3919).
+        atlas.clear(false, true); atlas.onReset!();
+        calls = 0; full = -1;
+        placed = job.again(shaper);
         if (full < 0) return placed;
         // The text of this view needs more than the whole atlas: the same placement from an empty atlas shapes the same
         // texts in the same order, and it stops before the text that emptied the atlas.
-        atlas.clear(); atlas.onReset!();
+        atlas.clear(false, true); atlas.onReset!();
         calls = 0; limit = full; full = -1;
         placed = job.again(shaper).filter(p => !p.shaped || made.get(p.shaped) === atlas.resets);
         // Until the camera stops at another view, the atlas keeps these glyphs and is not emptied when it is full: the
@@ -2589,8 +2600,9 @@ export class Engine {
             // again, to the end; the fresh atlas only has to hold this view's text.
             if (this.atlas.resets !== job.glyphGen) placed = this.placeAgain(job);
             // (When the camera has stopped at another view while the atlas keeps the glyphs of an earlier one, the atlas is
-            // filled again for this view.)
-            else if (placed && this.atlas.keep && !sliced && job.camera !== this.fittedCamera) placed = this.placeAgain(job);
+            // filled again for this view. A placement in slices that ends there before the camera counts as stopped is
+            // placed again after the stop, or the labels whose glyphs did not fit would wait until the next movement; #3919.)
+            else if (placed && this.atlas.keep && job.camera !== this.fittedCamera) { if (!sliced) placed = this.placeAgain(job); else this.placeDirty = true; }
             job.cost += performance.now() - start;
             if (placed) {
                 this.placeJob = null;

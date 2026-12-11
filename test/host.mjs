@@ -5760,10 +5760,13 @@ const glyphAtlasRenderer = await appleSoftware();
 const glyphAtlasSkip = glyphAtlasRenderer.includes('Apple Software Renderer') ? `WebGL is "${glyphAtlasRenderer}": each fill of the glyph atlas takes about 70 s there (#4050)` : '';
 
 // Text of one view that needs more glyphs than the glyph atlas holds (#3046): 9000 different ideographs, about two and
-// a half atlases. The map shows the labels whose text fits, warns once, and is idle. After a pan away and back, the view
-// is the same to the pixel. (Before, the atlas was emptied twice in each placement, and the first labels of the result
-// pointed at glyphs that it no longer had: what they showed depended on what the atlas held before.) About three
-// quarters of the cells of 30 × 30 pixels have text.
+// a half atlases. The map shows the labels whose text fits, warns once, and is idle. After each of three pans away and
+// back, the view is the same to the pixel. (Before, the atlas was emptied twice in each placement, and the first labels of
+// the result pointed at glyphs that it no longer had: what they showed depended on what the atlas held before. Until
+// #3919, the labels just outside the view took places in the atlas in the first placement of a view and not in a later
+// one, and a placement in slices that ended as the camera stopped was kept with the glyphs of the view before: the view
+// changed after the second pan in Chromium and often after the first in WebKit.) About three quarters of the cells of
+// 30 × 30 pixels have text.
 if (glyphAtlasSkip) skip('text of one view that needs more than the glyph atlas (#3046)', glyphAtlasSkip);
 else {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
@@ -5804,16 +5807,20 @@ else {
                 await new Promise(r => setTimeout(r, 100));
                 return idle();
             };
-            const first = await idle(), before = await pixels();
+            const first = await idle(), before = await pixels(), idles = [], changed = [];
             // (Each placement of a view that does not fit empties the atlas: the warning comes once all the same.)
-            const away = await go([0.03, 0.02]), back = await go([0, 0]), after = await pixels();
-            let changed = 0;
-            for (let i = 0; i < before.data.length; i += 4) if (before.data[i] !== after.data[i]) changed++;
+            for (let k = 0; k < 3; k++) {
+                idles.push(await go([0.03, 0.02]), await go([0, 0]));
+                const after = await pixels();
+                let n = 0;
+                for (let i = 0; i < before.data.length; i += 4) if (before.data[i] !== after.data[i]) n++;
+                changed.push(n);
+            }
             host.destroy(); el.remove();
-            return {first, away, back, share: inked(before), changed};
+            return {first, idles, share: inked(before), changed};
         });
-        check('text of one view that needs more than the glyph atlas: the map is idle, the labels that fit are drawn and are the same after a pan away and back, and one warning says why (#3046)',
-            r.first && r.away && r.back && r.share > 0.5 && r.changed === 0 && warnings.length === 1 && warnings[0].startsWith('[map-jr-gl] E3046 '), JSON.stringify({...r, warnings}));
+        check('text of one view that needs more than the glyph atlas: the map is idle, the labels that fit are drawn and are the same after each of three pans away and back, and one warning says why (#3046, #3919)',
+            r.first && r.idles.every(Boolean) && r.share > 0.5 && r.changed.every(n => n === 0) && warnings.length === 1 && warnings[0].startsWith('[map-jr-gl] E3046 '), JSON.stringify({...r, warnings: warnings.map(w => w.slice(0, 40))}));
     } catch (e) { check('text of one view that needs more than the glyph atlas: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
