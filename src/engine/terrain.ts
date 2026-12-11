@@ -136,9 +136,13 @@ export function groundSources(this: any, id: TileID, zt: number, stamp: string) 
         items.set(source, list);
         // The picture depends on exactly these tiles (and which build of each), so that is what identifies it.
         for (const it of list) signature += `,${it.id.key}:${it.tile.uid}`;
-        // (The tiles of a source that also has labels: the labels are drawn on the screen as soon as a tile arrives, so its
-        // picture is made at once and not after the wait for more data in updateDrapes, #4300.)
-        if (this.layers.some((l: CompiledLayer) => l.source === source && l.type === 'symbol' && l.visible)) for (const it of list) labels += `,${it.id.key}:${it.tile.uid}`;
+        // (The tiles of this level of a source that also has labels: the labels are drawn on the screen as soon as such a tile
+        // arrives, so its picture is made at once and not after the wait for more data in updateDrapes, #4300. A stand-in of
+        // another level does not count: a picture made from it is made again when the tile itself arrives.)
+        if (this.layers.some((l: CompiledLayer) => l.source === source && l.type === 'symbol' && l.visible && zt >= l.minzoom && zt < l.maxzoom)) {
+            const own = new Set(ideal.map((t: TileID) => t.key));
+            for (const it of list) if (own.has(it.id.key)) labels += `,${it.id.key}:${it.tile.uid}`;
+        }
         if (!wide.length) continue;
         const all = renderItems(view, wide, get);
         around.set(source, all);
