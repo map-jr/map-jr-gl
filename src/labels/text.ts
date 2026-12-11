@@ -678,8 +678,8 @@ export class GlyphAtlas extends BaseShaper {
     warm(fonts: unknown[]) {
         // With glyph files, the file of the first 256 characters of each font stack is requested now, before the tiles
         // arrive: nearly every label needs it, and otherwise its request would wait for the first placement (#371).
-        // (A font stack whose Latin letters come from a face of `font-faces` needs no such file; #4139.)
-        if (this.glyphsURL) { for (const names of fonts) { const stack = Array.isArray(names) ? names.join(',') : String(names); this.face(stack, 97) ?? this.file(stack, 0); } return; }
+        // (A font stack whose face of `font-faces` covers all of 0-255 needs no such file; #4139.)
+        if (this.glyphsURL) { for (const names of fonts) { const stack = Array.isArray(names) ? names.join(',') : String(names); this.face(stack, 0, 255) ?? this.file(stack, 0); } return; }
         const todo = [...new Set(fonts.map(names => this.css(fontKey(names))))];
         const next = () => {
             const css = todo.shift();
@@ -716,8 +716,8 @@ export class GlyphAtlas extends BaseShaper {
      */
     faces = new Map<string, {name: string; ranges: number[][]; face?: unknown; dropped?: boolean}>();
     /** Whether a face of a name of the stack covers a code point: true when it has loaded, 0 while it loads (see `faces`). */
-    private face(stack: string, code: number) {
-        for (const name of stack.split(',')) for (const f of this.faces.values()) if (!f.dropped && f.name === name.trim() && f.ranges.some(([a, b]) => code >= a && code <= b)) return !!f.face || 0;
+    private face(stack: string, code: number, last = code) {
+        for (const name of stack.split(',')) for (const f of this.faces.values()) if (!f.dropped && f.name === name.trim() && f.ranges.some(([a, b]) => code >= a && last <= b)) return !!f.face || 0;
     }
     /** Gives the atlas another URL for the glyph files: the files of the URL before are forgotten. */
     setGlyphs(url?: string) { this.glyphsURL = url; this.ranges = new Map(); this.clear(); }
