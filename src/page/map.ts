@@ -1814,10 +1814,10 @@ export class Map {
         console.warn(`[map-jr-gl] E238 The style has the projection ${JSON.stringify(t)}, which is not supported, so the map uses "mercator".`);
     }
     /**
-     * Sets the projection of the style to `'mercator'`, `'globe'`, `'identity'`, `'equal-earth'`, `'equirectangular'`
-     * or the name of a projection of `addProjection`. As in MapLibre GL JS, `null` is the default (Mercator), and the
+     * Sets the projection of the style to `'mercator'`, `'globe'`, `'identity'`, `'equal-earth'`, `'equirectangular'`,
+     * `'albers'`, `'lambert-conformal-conic'` or the name of a projection of `addProjection`. As in MapLibre GL JS, `null` is the default (Mercator), and the
      * call fires `projectiontransition` when the name of the projection changes. MapLibre GL JS does not have
-     * `equal-earth` and `equirectangular`.
+     * `equal-earth`, `equirectangular`, `albers` and `lambert-conformal-conic`.
      */
     setProjection(projection?: ProjectionSpecification | null) {
         const name = projectionName(typeOf(projection));

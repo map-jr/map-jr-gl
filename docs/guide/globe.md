@@ -77,7 +77,7 @@ export default function World() {
 }
 ```
 
-The map accepts six built-in projections, and the projections that the page registers:
+The map accepts eight built-in projections, and the projections that the page registers:
 
 | `type` | The map draws |
 |---|---|
@@ -85,6 +85,7 @@ The map accepts six built-in projections, and the projections that the page regi
 | `'globe'` | A globe, which turns into the flat map between zoom 11 and zoom 12, as in MapLibre GL JS. |
 | `'vertical-perspective'` | A globe at every zoom. |
 | `'equal-earth'`, `'equirectangular'` | The whole world as a flat map in that projection, which turns into Mercator between zoom 4 and 8: see [Equal Earth and equirectangular](../recipes/equal-earth.md). |
+| `'albers'`, `'lambert-conformal-conic'` | A conic projection for a map of one country, which turns into Mercator between zoom 4 and 8, with the fields `center` and `parallels`: see [`projection`](../reference/description.md#projection). |
 | `'identity'` | The flat map in the projection `identity` of MapLibre GL JS 6, for image-space maps: see [`projection`](../reference/description.md#projection). |
 | A name with a colon, such as `'EPSG:3413'` | The flat map in a coordinate reference system that the page registered with [`addProjection`](../reference/exports.md#addprojection). |
 | A name with a colon, such as `'ESRI:54009'`, of a projection without a tile grid | The whole world as a flat map in a projection that the page registered with [`addProjection`](../reference/exports.md#a-projection-of-the-world-without-a-tile-grid), drawn from Mercator tiles as `'equal-earth'` is. |
@@ -445,7 +446,7 @@ map.on('style.load', () => {
   to about 12. Nothing twinkles or moves, so a map at rest draws no frames for them.
 - While the map changes from the globe to Mercator, space, the stars and the Milky Way fade out with the globe. On the
   flat map they are not drawn.
-- The three properties have no effect in the projections `equal-earth` and `equirectangular`, in which the `sky` has
+- The three properties have no effect in the flat projections (`equal-earth`, `equirectangular`, `albers` and `lambert-conformal-conic`), in which the `sky` has
   no effect.
 - The [server renderer](server-rendering.md) draws none of them.
 
