@@ -55,6 +55,8 @@ const server = http.createServer((req, res) => {
 const origin = `http://localhost:${server.address().port}`;
 
 const names = readdirSync(pages).filter(f => f.endsWith('.html')).map(f => f.slice(0, -5)).filter(n => filter.test(n)); // the filter sees the name without ".html"
+/** Pages that turn the camera by the timestamp that `requestAnimationFrame` passes (`rotateTo(timestamp / 100 % 360)`). */
+const fixedClock = new Set(['animate-map-camera-around-a-point']);
 const again = process.argv.includes('--again');
 const browser = again ? null : await launch(), rows = again ? JSON.parse(readFileSync(path.join(out, 'result.json'), 'utf8')) : [], queue = again ? [] : [...names];
 /** Loads one variant of a page, waits until the network is quiet and the map has had time to draw, and takes an image. */
@@ -76,6 +78,13 @@ async function shoot(context, name, variant) {
         // A page that asks random.org for numbers (add-live-realtime-data) gets the same numbers in both runs, so that
         // both images show the same place (#669).
         await page.route(/^https:\/\/(www\.)?random\.org\//, r => r.fulfill({status: 200, contentType: 'text/plain', headers: {'access-control-allow-origin': '*'}, body: '0.3141592654\n0.2718281828'}));
+        // A page whose animation takes its camera from the timestamp of `requestAnimationFrame` is captured at one moment in
+        // both libraries (#4152). Otherwise each library is captured at another bearing, because the two pages load and
+        // wait for different times.
+        if (fixedClock.has(name)) await page.addInitScript(time => {
+            const raf = window.requestAnimationFrame.bind(window);
+            window.requestAnimationFrame = callback => raf(() => callback(time));
+        }, 20000);
         await page.goto(`${origin}/${variant}/test/examples/${name}.html`, {waitUntil: 'load', timeout: 30000});
         await page.waitForLoadState('networkidle', {timeout: 15000}).catch(() => {});
         // The map has loaded, all its tiles are there and it does not move. The first wait (for a map that has loaded, or
