@@ -1,19 +1,22 @@
-// Temporary probe of #4254: where headed Firefox delivers a pointer event to the lowest row of a 1000 x 700 page.
+// Temporary probe of #4254: where headed Firefox delivers pointer events near the lowest row of a 1000 x 700 page.
 import {createRequire} from 'module';
 const require = createRequire(import.meta.url);
 const {firefox} = require('playwright');
 const h = Number(process.env.PROBE_H || 700);
 const firefoxUserPrefs = {'webgl.force-enabled': true, 'webgl.disable-fail-if-major-performance-caveat': true, 'webgl.enable-webgl2': true, 'gfx.webrender.software': true};
-for (const [name, args] of [['plain', []], ['kiosk', ['-kiosk']]]) {
-    const browser = await firefox.launch({firefoxUserPrefs, headless: false, args});
+const browser = await firefox.launch({firefoxUserPrefs, headless: false});
+const sequences = {
+    check: [['move', 500, h - 1], ['move', 5, h - 1], ['move', 500, 5]],
+    drag: [['move', 500, h - 1], ['move', 500, 300], ['down'], ['move', 500, 50], ['up'], ['move', 500, 300], ['down'], ['move', 500, h - 1], ['up']],
+};
+for (const [name, steps] of Object.entries(sequences)) {
     const page = await browser.newPage({viewport: {width: 1000, height: h}});
-    await page.setContent('<body style="margin:0;height:100vh"></body>');
-    await page.evaluate(() => { window.seen = []; addEventListener('pointermove', e => window.seen.push([e.clientX, e.clientY]), true); addEventListener('wheel', e => window.seen.push(['wheel', e.clientX, e.clientY]), true); });
-    const sizes = await page.evaluate(() => ({screen: [screen.width, screen.height, screen.availHeight], outer: [outerWidth, outerHeight], inner: [innerWidth, innerHeight], visual: [visualViewport.width, visualViewport.height]}));
-    const sent = [[500, 5], [500, h - 1], [500, 5], [10, h - 1], [500, h / 2]];
-    for (const [x, y] of sent) { await page.mouse.move(x, y); await page.waitForTimeout(150); }
-    await page.mouse.move(600, h - 2); await page.mouse.wheel(0, 50); await page.waitForTimeout(300);
+    await page.setContent('<body style="margin:0">');
+    await page.evaluate(() => { window.seen = []; for (const t of ['pointermove', 'pointerdown', 'pointerup']) addEventListener(t, e => window.seen.push([t.slice(7), e.clientX, e.clientY]), true); });
+    const sizes = await page.evaluate(() => ({screen: [screen.width, screen.height, screen.availHeight], outer: [outerWidth, outerHeight], inner: [innerWidth, innerHeight]}));
+    for (const [s, x, y] of steps) { if (s === 'move') await page.mouse.move(x, y); else await page.mouse[s](); await page.waitForTimeout(100); }
     const seen = await page.evaluate(() => window.seen);
-    console.log(`PROBE ${name}: ${JSON.stringify({sizes, sent, seen})}`);
-    await browser.close();
+    console.log(`PROBE ${name}: ${JSON.stringify({sizes, steps: steps.map(s => s.join(':')).join(' '), seen: seen.map(s => s.join(':')).join(' ')})}`);
+    await page.close();
 }
+await browser.close();

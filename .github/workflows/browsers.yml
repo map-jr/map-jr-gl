@@ -126,21 +126,25 @@ jobs:
         shell: bash
         run: for i in 1 2 3; do pnpm exec playwright install --with-deps ${{ matrix.browser }} && exit 0; echo "::warning::the install failed (attempt $i of 3)"; sleep 30; done; exit 1
       - run: node build.mjs && node scripts/site.mjs
-      - name: Screen of the macOS runner (diagnostic of #4254)
+      # The screen of the macOS runner is 1024 x 768. Firefox runs there with a window (HEADED=1), and its window showed
+      # 592 of the 700 px of the page of test/interact.mjs, so Playwright delivered some pointer events 108 px away from
+      # where they were sent (#4254). The display offers taller modes (up to 1600 x 1200 on 2026-12-11), and the
+      # tallest one gives each page of the suites room in the window.
+      - name: Raise the screen resolution (macOS)
         if: runner.os == 'macOS'
         run: |
-          system_profiler SPDisplaysDataType || true
-          node test/screen-probe.mjs || true
-          brew install jakehilborn/jakehilborn/displayplacer || true
-          displayplacer list || true
-          id=$(displayplacer list | awk '/^Persistent screen id:/ {print $4; exit}')
-          mode=$(displayplacer list | awk '/^ *mode [0-9]+:/ { if (match($0, /res:[0-9]+x[0-9]+/)) { split(substr($0, RSTART+4, RLENGTH-4), r, "x"); if (r[2]+0 > best) { best = r[2]+0; m = $2 } } } END { sub(":", "", m); print m }')
-          echo "screen $id, tallest mode $mode"
-          if [ -n "$id" ] && [ -n "$mode" ]; then displayplacer "id:$id mode:$mode" || true; fi
-          sleep 2
-          system_profiler SPDisplaysDataType || true
-          displayplacer list | grep -E "current|Resolution:" || true
-          node test/screen-probe.mjs || true
+          node test/screen-probe.mjs || true # (temporary, #4254)
+          for i in 1 2 3; do brew install jakehilborn/jakehilborn/displayplacer && break; echo "::warning::the install of displayplacer failed (attempt $i of 3)"; sleep 10; done
+          list=$(displayplacer list) || { echo "::warning::displayplacer does not run; the screen stays at its size"; exit 0; }
+          id=$(awk '/^Persistent screen id:/ {print $4; exit}' <<< "$list")
+          # (The tallest mode of the list, by the height of "res:<width>x<height>".)
+          mode=$(awk '/^ *mode [0-9]+:/ && match($0, /res:[0-9]+x[0-9]+/) { split(substr($0, RSTART + 4, RLENGTH - 4), r, "x"); if (r[2] + 0 > best) { best = r[2] + 0; m = $2 } } END { sub(":", "", m); print m }' <<< "$list")
+          displayplacer "id:$id mode:$mode" || true
+          height=$(displayplacer list | awk '/^Resolution:/ { split($2, r, "x"); print r[2]; exit }')
+          echo "screen $id: mode $mode, height $height"
+          # (A page of 700 px needs about 810 px of screen: the menu bar and the toolbars of Firefox take about 110.)
+          if [ "${height:-0}" -lt 900 ]; then echo "::warning::the screen is ${height:-of unknown height} px high; Firefox can deliver pointer events away from where they were sent (#4254)"; fi
+          node test/screen-probe.mjs || true # (temporary, #4254)
       - name: Behavior tests
         run: |
           PORT=8080 node demo/serve.mjs &
