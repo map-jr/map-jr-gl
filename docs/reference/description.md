@@ -931,8 +931,8 @@ flight shows its movement before the tiles arrive.
 
 The grid is drawn only on the tiles of the view where no source has a tile to draw, nor a tile of another zoom level
 that stands in for it. A tile of a source that only `hillshade` or `color-relief` layers use does not count, so the grid
-also shows where the shading has arrived and the other tiles have not. In a style whose only source of tiles is such a
-source, its tiles count.
+also shows where the shading has arrived and the other tiles have not. When the map draws no other source of tiles at
+the current zoom, the tiles of such a source count.
 
 The grid is drawn over the `background` layers and below the other layers, and it follows the pitch,
 the globe and 3D terrain. A map whose style has no source of tiles draws no grid.

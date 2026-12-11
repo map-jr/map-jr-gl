@@ -1276,8 +1276,10 @@ for (const renderer of renderers) {
                     t.grid = t.lib.createMap(t.gridEl, t.gridSpec = {style: {version: 8, sources, layers}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false});
                 }, [renderer, only]);
                 for (const end = performance.now() + 6000; !served && performance.now() < end;) await new Promise(f => setTimeout(f, 100));
-                await new Promise(f => setTimeout(f, 1000));
-                loadingGrid[only ? 'hillOnly' : 'hillshade'] = !served ? 'not served' : only ? (await until(r => r.n === 0)).n : (await until(r => r.n > 100)).n > 100;
+                // (One reading 3 s after the elevation tile was served, so that the tile has been drawn: a reading before it
+                // would see the grid without the fix too.)
+                await new Promise(f => setTimeout(f, 3000));
+                loadingGrid[only ? 'hillOnly' : 'hillshade'] = !served ? 'not served' : only ? (await until(r => r.n === 0)).n : (await lines()).n > 100;
                 await page.unroute(/\/t4102\//);
             }
         } catch (e) { loadingGrid.error = String(e); }
