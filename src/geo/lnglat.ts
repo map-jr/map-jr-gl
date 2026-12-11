@@ -90,28 +90,6 @@ export class LngLatBounds {
     static convert(v: LngLatBoundsInput): LngLatBounds;
     static convert(v: null | undefined): null | undefined;
     static convert(v: LngLatBoundsInput | null | undefined): LngLatBounds | null | undefined { return !v || v instanceof LngLatBounds ? v as LngLatBounds | null | undefined : new LngLatBounds(v); }
-    /** The bounds of a circle around a position with a radius in meters. */
-    static fromLngLat(center: LngLat, radius = 0) {
-        const lat = 360 * radius / 40075017, lng = lat / Math.cos(Math.PI / 180 * center.lat);
-        return new LngLatBounds(new LngLat(center.lng - lng, center.lat - lat), new LngLat(center.lng + lng, center.lat + lat));
-    }
-    /** Copies of the bounds with the east edge increased by 360 degrees when it is west of the west edge. */
-    adjustAntiMeridian() {
-        const sw = new LngLat(this.sw!.lng, this.sw!.lat), ne = new LngLat(this.ne!.lng, this.ne!.lat);
-        return new LngLatBounds(sw, sw.lng > ne.lng ? new LngLat(ne.lng + 360, ne.lat) : ne);
-    }
-    /** Whether the bounds share an area with other bounds, also across the antimeridian. */
-    intersects(other: LngLatBoundsInput) {
-        const o = LngLatBounds.convert(other);
-        if (!(o.getNorth() >= this.getSouth() && o.getSouth() <= this.getNorth())) return false;
-        if (Math.abs(this.getEast() - this.getWest()) >= 360 || Math.abs(o.getEast() - o.getWest()) >= 360) return true;
-        const w = (n: number) => { const x = ((n + 180) % 360 + 360) % 360 - 180; return x === -180 ? 180 : x; };
-        const tw = w(this.getWest()), te = w(this.getEast()), ow = w(o.getWest()), oe = w(o.getEast()), tWraps = tw > te, oWraps = ow > oe;
-        if (tWraps && oWraps) return true;
-        if (tWraps) return oe >= tw || ow <= te;
-        if (oWraps) return te >= ow || tw <= oe;
-        return ow <= te && oe >= tw;
-    }
     // The four sides as plain values, which earlier versions of this library returned from getBounds().
     get west() { return this.getWest(); }
     get south() { return this.getSouth(); }
