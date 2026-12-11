@@ -8,7 +8,7 @@
 // the members of the engine, as the functions of 3D terrain do (src/engine/terrain.ts). The build gives each `this.name` the
 // same short name in every file (scripts/private-names.mjs). They answer from tile data, independent of what is drawn.
 import {EXTENT, clamp} from '../geo/geo.ts';
-import {pickImage, textOf, type Feature} from '../style/expr.ts';
+import {own as ownProperty, pickImage, textOf, type Feature} from '../style/expr.ts';
 import {overlaps} from '../tiles/tile.ts';
 import {isGeometrySource, screenTranslate, tileURL, type CompiledLayer, type SourceInfo} from '../style/style.ts';
 import {VARIANT} from '../style/markers.ts';
@@ -256,10 +256,11 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
     }
     if (own.length) return false;
     const points = g?.type === 'Point' ? [g.coordinates as number[]] : g?.type === 'MultiPoint' ? g.coordinates as number[][] : null;
-    // (A `{name}` token of the text is replaced as the tiles replace it, so that the text is the one that is drawn.)
-    const field = textOf(L.p.field.eval(z, f), L.id), text = L.p.field.tokens ? field.replace(/\{([^}]+)\}/g, (_, k) => textOf(f.properties[k], L.id)) : field;
+    // (A `{name}` token of the text is replaced as the tiles replace it, so that the text is the one that is drawn: a name that
+    // every object has, such as `constructor`, is a property only when the feature has it. #4268.)
+    const field = textOf(L.p.field.eval(z, f), L.id), text = L.p.field.tokens ? field.replace(/\{([^}]+)\}/g, (_, k) => textOf(ownProperty(f.properties, k), L.id)) : field;
     const name = pickImage(textOf(L.p.icon.eval(z, f), L.id), n => imageNamed.call(this, n.split(VARIANT)[0])).split(VARIANT)[0];
-    const image = imageNamed.call(this, (L.p.icon.tokens ? name.replace(/\{([^}]+)\}/g, (_, k) => textOf(f.properties[k], L.id)) : name).trim());
+    const image = imageNamed.call(this, (L.p.icon.tokens ? name.replace(/\{([^}]+)\}/g, (_, k) => textOf(ownProperty(f.properties, k), L.id)) : name).trim());
     // (A line or a polygon with an icon and no text is found only on its shown labels, as in MapLibre GL JS: its icon is always
     // placed among the labels (see `batchedIcon`). #2243, #3509.)
     if (!points) return !!g && !!text && labelInPolygon.call(this, g, box, shown, text.toLowerCase().replace(/\s/g, ''));
