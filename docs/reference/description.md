@@ -792,7 +792,15 @@ list above, with these differences:
 - The central meridian stays at the longitude of `center`, so north is up only there. Away from it, north leans toward
   the apex of the cone: at 21 degrees east of the central meridian of the default `albers`, by 12.7 degrees. The view
   does not turn as it pans.
-- The view keeps its center where it is put; the rule of the top and the bottom of the world does not apply.
+- The view keeps the world in view, as Equal Earth does, but on the plane of the cone: along each axis, the center
+  stays at the middle of the world while the world is smaller than the view, and the edge of the world does not come
+  inside the view while it is larger. The world goes up to the latitudes of Mercator (85.05 degrees) here. The lowest
+  zoom is `minZoom` (-2 by default), where the world is small in the middle of the view.
+- Below zoom 4, the zoom gives the scale of Mercator at the latitude of `center`, wherever the center of the view is: a
+  pan does not change the size of the world, and each step of a zoom changes it by the same amount. Between zoom 4 and
+  8 the scale goes over to that of Mercator at the center of the view.
+- Below zoom 8, the longitude of the center in the state (`view.center`) stays within 180 degrees of the central
+  meridian, and can be past -180 or 180: `-186` for 174 degrees east with the central meridian -96.
 - `albers` keeps areas. `lambert-conformal-conic` keeps shapes and cannot show the pole on the side away from the
   parallels: it draws that side of the world up to 89.9 degrees of latitude.
 - A `center` or `parallels` that is not two numbers, a latitude past 90, or parallels whose sum is 0 (a cylinder and not

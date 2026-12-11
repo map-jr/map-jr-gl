@@ -75,7 +75,7 @@ export function conic(type: string): Flat {
     const rho = albers ? (p: number) => Math.sqrt(Math.max(C - 2 * n * Math.sin(p), 0)) / n : (p: number) => F / t(clamp(p, -LCC_MAX, LCC_MAX)) ** n;
     const r0 = rho(p0), s = Math.sign(n);
     return {
-        m: l0 / RAD,
+        m: l0 / RAD, p0: p0 / RAD,
         // (14-4, 14-1, 14-2)
         f(l, p) { const r = rho(p), a = n * l; return [r * Math.sin(a), r0 - r * Math.cos(a)]; },
         // (The local names have one letter, so that the build does not rename them.)
@@ -240,7 +240,7 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
         if (k && k[0] === tr.width && k[1] === tr.height && k[2] === tr.lng && k[3] === tr.lat && k[4] === tr.zoom && k[5] === tr.bearing && k[6] === tr.pitch && k[7] === tr.elevation && k[8] === pad[0] && k[9] === pad[1] && k[10] === pad[2] && k[11] === pad[3] && k[12] === tr.roll) return kept.f;
         const key = [tr.width, tr.height, tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.elevation, pad[0], pad[1], pad[2], pad[3], tr.roll];
         // The radius in pixels: the scale at the center of the view is that of Mercator at the same zoom, as on the globe.
-        const R = tr.worldSize / (2 * PI * Math.cos(Math.min(Math.abs(tr.lat), MAX_LAT) * RAD)), d = tr.cameraDistance, w = tr.width, h = tr.height, c = P.f(wrap(tr.lng - cm(tr)) * RAD, tr.lat * RAD);
+        const R = tr.worldSize / (2 * PI * Math.cos(Math.min(Math.abs(tr.scaleLat()), MAX_LAT) * RAD)), d = tr.cameraDistance, w = tr.width, h = tr.height, c = P.f(wrap(tr.lng - cm(tr)) * RAD, tr.lat * RAD);
         const proj = [2 * d / w, 0, 0, 0, 0, 2 * d / h, 0, 0, -(tr.cx - w / 2) * 2 / w, (tr.cy - h / 2) * 2 / h, -1, -1, 0, 0, 0, 0];
         const view = [[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -d, 1], rot(2, tr.roll * RAD), rot(0, -tr.pitch * RAD), rot(2, tr.bearing * RAD), [R, 0, 0, 0, 0, R, 0, 0, 0, 0, R, 0, -R * c[0], -R * c[1], -R * tr.elevation / EARTH, 1]].reduce(mul);
         const f: Frame = {m: mul(proj, view), cam: [0, 0, 0], horizon: [cm(tr) * RAD, d / 100, 0, 0], radius: R};
@@ -317,7 +317,7 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
             tr.lng = l; tr.lat = clamp(p, -MAX_LAT, MAX_LAT);
             // (Below minZoom too: `constrain` keeps the world in view and moves the center back from the pole, and with it
             // the zoom, before it applies the floor. A floor here would make the world larger with each step; #2816.)
-            if (keep) tr.zoom = Math.min(zoom0 + keepSize(lat0, tr.lat), tr.maxZoom);
+            if (keep) tr.zoom = Math.min(zoom0 + keepSize(tr.scaleLat(lat0), tr.scaleLat()), tr.maxZoom);
             const s = screenOf(tr, lng, lat);
             return [s[0] - px, s[1] - py];
         };
@@ -402,6 +402,40 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
         return out.sort((a, b) => a.near - b.near).slice(0, cap).map(({near: _, ...t}) => t);
     }
 
+    /** The box of the world of a conic projection on the plane, [x0, y0, x1, y1] in radii: the fan up to the latitudes of Mercator. */
+    let world: number[] | undefined;
+    /**
+     * Keeps the world of a conic projection in view, as `constrain` of geo.ts keeps that of Equal Earth: along each axis
+     * of the plane, the center stays at the middle of the world while the world is smaller than the view, and the edge
+     * of the world does not come inside the view while it is larger. With `keepZoom` the zoom stays; otherwise the size
+     * of the world stays, and the zoom changes with the latitude of the center. Without this, a zoom around the pointer
+     * moved the center off the world at a low zoom, and the zoom, which follows the latitude of the center, jumped.
+     */
+    function keep(tr: Transform, keepZoom: boolean) {
+        if (!world) {
+            const pts: number[][] = [];
+            for (let i = 0; i <= 64; i++) { const l = (i / 32 - 1) * PI, p = (i / 32 - 1) * MAX_LAT * RAD; pts.push(P.f(l, MAX_LAT * RAD), P.f(l, -MAX_LAT * RAD), P.f(PI, p), P.f(-PI, p)); }
+            world = [0, 1, 0, 1].map((k, i) => (i < 2 ? Math.min : Math.max)(...pts.map(q => q[k])));
+        }
+        // (The longitude of the center stays within half a turn of the central meridian, so that the Mercator position of
+        // a tile, which the mix with Mercator takes, is in the same copy of the world as its place on the plane.)
+        tr.lng = P.m! + wrap(tr.lng - P.m!);
+        const r = (lat: number) => tr.worldSize / (2 * PI * Math.cos(Math.min(Math.abs(tr.scaleLat(lat)), MAX_LAT) * RAD)), c = P.f((tr.lng - P.m!) * RAD, tr.lat * RAD);
+        const fit = (v: number, a: number, b: number, half: number) => b - a < 2 * half ? (a + b) / 2 : clamp(v, a + half, b - half);
+        let R = r(tr.lat), at: V2 | undefined;
+        // (With `keepZoom` the scale of the plane follows the latitude of the new center: a few steps find that center.)
+        for (let i = 0; i < (keepZoom ? 6 : 1); i++) {
+            const x = fit(c[0], world[0], world[2], tr.width / 2 / R), y = fit(c[1], world[1], world[3], tr.height / 2 / R);
+            if (x === c[0] && y === c[1]) break;
+            at = inverse(P, x, y);
+            R = r(at[1] / RAD);
+        }
+        if (!at) return;
+        const lat = at[1] / RAD;
+        if (!keepZoom) tr.zoom += keepSize(tr.scaleLat(), tr.scaleLat(lat));
+        tr.lng = P.m! + at[0] / RAD; tr.lat = lat;
+    }
+
     /**
      * The shape of the plane at the Mercator position (mx, my), for a symbol on the ground (#2775): the matrix
      * [a, b, c, d] (by rows) that takes a step east and a step south on the sphere to the plane (x east, y south), in
@@ -415,7 +449,7 @@ export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
     }
 
     return {
-        frame, toScreen, toLngLat, toMerc, turnTo, drag, bounds, covering, stretch, fit, GLOBE_GLSL: glslOf(P),
+        frame, toScreen, toLngLat, toMerc, turnTo, drag, bounds, covering, stretch, fit, GLOBE_GLSL: glslOf(P), p0: P.p0, keep: P.m === undefined ? undefined : keep,
         /** The plane: `f` of `Flat`. */
         plane: P.f,
         /** The GLSL of the projection alone (`flatOf(l, p)`), for the prelude of custom layers (compat/custom-layers.ts). */

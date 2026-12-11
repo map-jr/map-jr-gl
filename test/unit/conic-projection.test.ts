@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {Transform, flatName, globeStops, typeOf} from '../../src/geo/geo.ts';
 import {conic, of} from '../../src/geo/reproject.ts';
 
-const RAD = Math.PI / 180, W = 1000, H = 640;
+const RAD = Math.PI / 180, W = 1000, H = 640, MAX_LAT = 85.051129;
 const near = (a: number, b: number, eps: number, what: string) => assert.ok(Math.abs(a - b) <= eps, `${what}: ${a} is not ${b}`);
 
 test('albers: forward and inverse give the numerical example of Snyder (φ1 29.5°, φ2 45.5°, φ0 23°, λ0 -96°)', () => {
@@ -90,5 +90,59 @@ for (const type of ['albers', 'lambert-conformal-conic']) {
         // Snyder's example) and 12.83° in the Lambert projection with these parallels.)
         near(north(map(-75, 37.5, 2)), type === 'albers' ? -12.6596 : -12.8260, 1e-3, 'the meridian -75');
         near(north(map(-75, 37.5, 8)), 0, 1e-6, 'Mercator at zoom 8');
+    });
+
+    // (The zoom of a wheel or a pinch around the pointer, as `zoomAround` of engine.ts does it: around the center of the
+    // view when the pointer is outside the world.)
+    const zoomAround = (tr: Transform, zoom: number, x: number, y: number) => {
+        let [lng, lat] = tr.unproject(x, y);
+        const [sx, sy] = tr.project(lng, lat);
+        if (!(Math.hypot(sx - x, sy - y) < 1)) { x = tr.cx; y = tr.cy; [lng, lat] = tr.unproject(x, y); }
+        tr.set(undefined, zoom);
+        tr.setLocationAt(lng, lat, x, y);
+    };
+
+    test(`${type}: a zoom around the pointer out to the lowest zoom and back in moves the zoom by each step and the center without a jump`, () => {
+        // From the view of the playground of the draft (zoom 2.4), with the pointer up and to the left of the center, down to
+        // the floor (-2) and back in to zoom 6, in steps of 0.05. The zoom went the wrong way and the center jumped by up to
+        // 90° in one step below zoom 1, because the scale of the plane followed the latitude of the center.
+        for (const [w, h, x, y] of [[W, H, 0.35 * W, 0.4 * H], [390, 844, 120, 300]]) {
+            const tr = map(-96, 38, 2.4);
+            tr.width = w; tr.height = h;
+            const zooms = [...Array.from({length: 92}, (_, i) => 2.4 - (i + 1) * 0.05), ...Array.from({length: 160}, (_, i) => -2.2 + (i + 1) * 0.05)];
+            for (const zoom of zooms) {
+                const before = [tr.lng, tr.lat, tr.zoom];
+                zoomAround(tr, zoom, x, y);
+                const what = `${w}×${h}, zoom ${zoom.toFixed(2)}: from ${before.map(v => v.toFixed(2))} to ${[tr.lng, tr.lat, tr.zoom].map(v => v.toFixed(2))}`;
+                assert.ok(Math.abs(tr.lat - before[1]) < 5 && Math.abs(tr.lng - before[0]) < 15, `a jump: ${what}`);
+                assert.ok(tr.zoom === -2 || (tr.zoom - before[2]) * (zoom - before[2]) > 0, `the wrong way: ${what}`);
+                // (Below zoom 4 the map is all conic, and the zoom is the one asked for; in the mix with Mercator the latitude of the center moves it a little.)
+                near(tr.zoom, Math.max(zoom, -2), zoom < 4 ? 1e-9 : 0.02, what);
+            }
+        }
+    });
+
+    test(`${type}: at the lowest zoom the world is in the middle of the view, and the place under the pointer stays under it while the world is larger than the view`, () => {
+        const tr = map(-96, 38, 2.4), [lng, lat] = tr.unproject(0.35 * W, 0.4 * H);
+        for (let zoom = 2.35; zoom > 1.6; zoom -= 0.05) {
+            zoomAround(tr, zoom, 0.35 * W, 0.4 * H);
+            const [x, y] = tr.project(lng, lat);
+            assert.ok(Math.hypot(x - 0.35 * W, y - 0.4 * H) < 1, `zoom ${zoom.toFixed(2)}: ${x}, ${y}`);
+        }
+        tr.set(undefined, -2);
+        // The ends of the fan of the world up to the latitude of Mercator (the meridian opposite the central one at 85.05° S and
+        // 0°, and the central meridian at 85.05° S and 85.05° N) are as far from the middle of the view on each side.
+        const xs = [[83.9, -MAX_LAT], [-275.9, -MAX_LAT], [83.9, 0], [-275.9, 0], [-96, -MAX_LAT], [-96, MAX_LAT]].map(([l, p]) => tr.project(l, p));
+        const box = [0, 1].map(k => [Math.min(...xs.map(q => q[k])), Math.max(...xs.map(q => q[k]))]);
+        near(box[0][0] + box[0][1], W, 1, 'left and right'); near(box[1][0] + box[1][1], H, 1, 'top and bottom');
+    });
+
+    test(`${type}: in the mix with Mercator, a center across the antimeridian has its tile in the same copy of the world on the plane and in Mercator`, () => {
+        // (The map drew nothing at 174° E, 56.8° N between zoom 4 and 8: its tile was the copy west of the central meridian
+        // -96, and the Mercator position of that copy, which the mix takes, is a world away from the center.)
+        const tr = map(174, 56.8, 5.5), tile = tr.tileCover(0, 14).find(t => t.x === Math.floor((174 + 180) / 360 * 2 ** t.z) && t.y === Math.floor(tr.my * 2 ** t.z));
+        assert.ok(tile, 'the tile of the center is covered');
+        const m = tr.tileMatrix(tile!), size = tr.worldSize / 2 ** tile!.z;
+        assert.ok(Math.abs(m[4] - W / 2) < size && Math.abs(m[5] - H / 2) < size, `the tile ${tile!.key} (copy ${tile!.w}) is at ${m[4]}, ${m[5]} in Mercator`);
     });
 }
