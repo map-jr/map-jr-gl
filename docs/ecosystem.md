@@ -219,8 +219,10 @@ timestamp of `requestAnimationFrame`, so the tool gives both libraries the same 
 differed by 1.3% in 3 of 3 runs, and the 47.6% in the table comes from two different bearings. The page
 set-center-point-above-ground differed by 1.7% in 3 of 3 runs alone, so its 18.6% in the table is probably a capture
 under load (the full run kept no images). The page raycast-3d-tiles-using-threejs gave 0.5%, 95.3% and 16.2% in three runs
-alone; in the two runs that differed, the terrain tiles at `tiles.mapterhorn.com` were answered with status 404 for
-this library, so the difference comes from missing data in the capture and not from drawing. The table values were not
+alone, and 93.9%, 12% and 12% in three more. The 404 answers for the z17 terrain tiles at `tiles.mapterhorn.com` come
+for both libraries in every run, because that server has no z17 tiles, so they are not the cause. The share depends on
+when each library draws the 3D tiles model: at 93.9% MapLibre had not drawn the model yet, and at 12% both had drawn
+it and the model of this library is sharper (#4162). The table values were not
 measured again.
 
 ## What is missing most often
