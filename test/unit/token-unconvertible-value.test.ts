@@ -1,0 +1,47 @@
+// A property of a GeoJSON feature that cannot become text (an object whose own "toString" and "valueOf" are not
+// functions) and that the text or the image of a symbol layer reads gives that feature no text or image from it, with a
+// warning. It made the build of the tile throw, so that the whole source failed (E2106), in the map and in the server
+// render (#4272).
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {renderToSVG} from '../../src/server.ts';
+
+const bad = JSON.parse('{"toString": 1, "valueOf": 1}');
+const collection = {type: 'FeatureCollection', features: [
+    {type: 'Feature', properties: {o: bad}, geometry: {type: 'Point', coordinates: [0, 0]}},
+    {type: 'Feature', properties: {o: 'ok'}, geometry: {type: 'Point', coordinates: [20, 0]}},
+]};
+
+/** Runs `run` with the warnings of the console collected. */
+async function warnings<T>(run: () => T | Promise<T>): Promise<[T, string[]]> {
+    const warn = console.warn, seen: string[] = [];
+    console.warn = (...a: unknown[]) => { seen.push(a.join(' ')); };
+    try { return [await run(), seen]; } finally { console.warn = warn; }
+}
+
+test('a token or a "get" of text-field or icon-image that reads a value that cannot become text gives that feature none, and the tile is built (#4272)', async () => {
+    const data = sliceGeoJSON(prepareGeoJSON(collection as any), 0, 0, 0);
+    // (Each case has a layer of its own, because a warning is shown once.)
+    for (const [i, layout] of [{'text-field': '{o}'}, {'text-field': 'x {o} y'}, {'text-field': ['get', 'o']}, {'text-field': 'A', 'icon-image': '{o}'}, {'text-field': 'A', 'icon-image': ['get', 'o']}].entries()) {
+        const id = `s${i}`, [ir, seen] = await warnings(() => buildTile(data, 0, [compileLayer({id, type: 'symbol', source: 'g', layout})!], false));
+        const labels = (ir.labels[id] ?? []).map(l => [l.text, l.icon?.name ?? '']);
+        const want = 'icon-image' in layout ? [['A', ''], ['A', 'ok']] : layout['text-field'] === 'x {o} y' ? [['x  y', ''], ['x ok y', '']] : [['ok', '']];
+        assert.deepEqual(labels.sort(), want, JSON.stringify(layout));
+        assert.ok(seen.some(m => m.includes(`E4272 layer "${id}"`)), `${JSON.stringify(layout)}: a warning E4272: ${seen.join(' | ')}`);
+    }
+});
+
+test('the server render draws a source with such a value, and the label of the other feature (#4272)', async () => {
+    const style = {version: 8, sources: {g: {type: 'geojson', data: collection}}, layers: [
+        {id: 'dots', type: 'circle', source: 'g', paint: {'circle-radius': 4}},
+        {id: 'server', type: 'symbol', source: 'g', layout: {'text-field': '{o}', 'text-allow-overlap': true}},
+    ]};
+    const [{svg}, seen] = await warnings(() => renderToSVG({style: style as any, center: [10, 0], zoom: 2, width: 400, height: 200}));
+    assert.equal(svg.match(/<circle\b/g)?.length, 2, 'both circles are drawn');
+    assert.match(svg, />ok</, 'the label "ok" is drawn');
+    assert.ok(seen.some(m => m.includes('E4272 layer "server"')), `a warning E4272: ${seen.join(' | ')}`);
+    assert.ok(!seen.some(m => m.includes('E2106')), `no failure of the source: ${seen.join(' | ')}`);
+});

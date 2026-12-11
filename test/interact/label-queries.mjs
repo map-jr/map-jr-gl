@@ -328,6 +328,35 @@ export default async function labelQueries({page, mode}) {
         });
         check('[main] queryRenderedFeatures finds a polygon whose text-field has a {token} on its label, with both renderers (#2324)',
             ['main', 'worker'].every(r => tokenLabel[r].join() === '1,0'), JSON.stringify(tokenLabel));
+        // A property that cannot become text (an object whose own "toString" and "valueOf" are not functions), read by a
+        // `{name}` token of text-field, gives that feature no text: the source is drawn, the map has no error event, and the
+        // page has no error (#4272). (The values: the circles found at the two points, the error events, the page errors.)
+        const badToken = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const out = {}, pageErrors = [], onError = e => pageErrors.push(String(e.message ?? e.reason?.message ?? e.reason));
+            addEventListener('error', onError); addEventListener('unhandledrejection', onError);
+            const warn = console.warn;
+            console.warn = () => {};
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+                const point = (x, o) => ({type: 'Feature', properties: {o}, geometry: {type: 'Point', coordinates: [x, 0]}});
+                const m = new mod.Map({container: el, renderer, center: [10, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [point(0, JSON.parse('{"toString": 1, "valueOf": 1}')), point(20, 'ok')]}}},
+                    layers: [{id: 'c', type: 'circle', source: 'p', paint: {'circle-radius': 6}}, {id: 't', type: 'symbol', source: 'p', layout: {'text-field': '{o}', 'text-size': 16, 'text-offset': [0, 2]}}]}});
+                const errors = [];
+                m.on('error', e => errors.push(String(e.error?.message ?? e.error)));
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const ask = async lng => (await m.queryRenderedFeatures(m.project([lng, 0]), {layers: ['c']})).length;
+                out[renderer] = [await ask(0), await ask(20), errors.join(' | ') || 0];
+                m.remove(); el.remove();
+            }
+            console.warn = warn;
+            removeEventListener('error', onError); removeEventListener('unhandledrejection', onError);
+            out.page = pageErrors.join(' | ') || 0;
+            return out;
+        });
+        check('[main] a {token} of text-field that reads a property that cannot become text leaves the source drawn, with no error, with both renderers (#4272)',
+            ['main', 'worker'].every(r => badToken[r].join() === '1,1,0') && badToken.page === 0, JSON.stringify(badToken));
         // With `icon-optional`, the wide icon of B collides with the text of A and is hidden, and the text of B is shown. A
         // query at the point of A, under the hidden icon, finds only A, as MapLibre GL JS 6.17 does (#2089).
         const hiddenIcon = await page.evaluate(async () => {

@@ -131,6 +131,21 @@ const GEOM = ['Unknown', 'Point', 'LineString', 'Polygon'];
  */
 export const own = (o: any, k: any) => o != null && Object.hasOwn(o, k) ? o[k] : undefined;
 /**
+ * The value `v` of the text or the image of a feature as text, as `String` gives it (`null` and `undefined` are no text).
+ * A value that cannot become text is no text, with a warning, so that one feature does not fail its source (#4272).
+ */
+export function textOf(v: unknown, layer: string): string {
+    if (typeof v === 'string') return v;
+    try { return String(v ?? ''); }
+    catch {
+        // E4272: A property of a GeoJSON feature is an object whose own "toString" and "valueOf" are not functions (for
+        // example {"toString": 1, "valueOf": 1}), and "text-field" or "icon-image" reads it with a token or an expression.
+        // Such a value cannot become text. The feature gets no text or image from it, and the other features are drawn.
+        warnOnce(`E4272 layer "${layer}": a feature has a value for "text-field" or "icon-image" that cannot become text, so the feature has no text or image from it. Give the property a string or a number.`);
+        return '';
+    }
+}
+/**
  * A name that every object has: a read of a property of this name takes `Object.hasOwn`. A read of any other name stays
  * one lookup, because it runs for each feature (`Object.hasOwn` in each read made the expressions 25 to 35 % slower).
  */
