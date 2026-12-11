@@ -69,6 +69,10 @@ export default async function lostContext({page, mode, workerCan}) {
     // machine): the camera still ends at the target, and not where the old engine stopped (#1757). The page is busy for
     // 1500 ms, which is longer than the 1000 ms of the ease: at the loss, or before the loss is seen (`loseContext()`
     // can block that long on software WebGL, so the time of the ease runs out while the old engine still has it).
+    // When the page was blocked before the loss is seen, a frame can run before the event `webglcontextlost`: in WebKit
+    // its time is after the end of the ease, so the old engine ends the ease at the target with `moveend`, and the restart
+    // finds the map at rest, so `resize()` fires `moveend` once more before `webglcontextrestored`, as MapLibre GL JS does
+    // (#3159). In Chromium the time of that frame is from before the block, and the new engine ends the ease (#4047).
     if (mode === 'main') for (const before of [false, true]) {
         const slow = await page.evaluate(async before => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
@@ -87,6 +91,6 @@ export default async function lostContext({page, mode, workerCan}) {
             return out;
         }, before);
         check(`[${mode}] a lost WebGL context during an easeTo and a restart slower than the ease${before ? ', with the page blocked before the loss is seen' : ''}: the camera ends at the target (#1757)`,
-            slow.events.includes('webglcontextrestored') && slow.events.filter(e => e === 'moveend').length === 1 && Math.abs(slow.lng - 20) < 1e-6 && Math.abs(slow.lat - 10) < 1e-6 && Math.abs(slow.zoom - 4) < 1e-6, JSON.stringify(slow));
+            (slow.events.join() === 'webglcontextlost,webglcontextrestored,moveend' || before && slow.events.join() === 'moveend,webglcontextlost,moveend,webglcontextrestored') && Math.abs(slow.lng - 20) < 1e-6 && Math.abs(slow.lat - 10) < 1e-6 && Math.abs(slow.zoom - 4) < 1e-6, JSON.stringify(slow));
     }
 }
