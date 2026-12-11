@@ -14,7 +14,7 @@ import type {QueriedFeature, QuerySet} from '../tiles/query.ts';
 import type {ProjectionSpecification, ResourceType} from '../compat/compat-types.ts';
 import type {TileBackend} from '../tiles/tiles.ts';
 import type {AttributionOptions, GeoJSONGeometry, Renderer, SpriteInput} from './host.ts';
-import {acquireTileWorkers, defaults as loadDefaults, pageReferrer, partUrls, partsComing, poolStarts, prefetchParts, startWorker, type LoadOptions} from './loader.ts';
+import {acquireTileWorkers, defaults as loadDefaults, pageReferrer, partUrls, partsComing, poolStarts, prefetchParts, startWorker, workerStalled, type LoadOptions} from './loader.ts';
 import {fillTemplate, sizedSVG, svgSize, templateSlots, VARIANT} from '../style/markers.ts';
 import {AttributionControl, CONTROL_CSS, LAST_CSS, adoptClasses, cls, type Control, type ControlPosition} from '../controls/controls.ts';
 // The warnings of the engine workers, each once on the page, as each thread warns once (expr.ts, #1141).
@@ -468,7 +468,10 @@ export class Map {
             if (__DEV__ && !(o.workerUrl ?? loadDefaults.workerUrl ?? o.createWorker ?? loadDefaults.createWorker) && import.meta.url.includes('/node_modules/.vite/deps/'))
                 console.warn("[map-jr-gl] E10387 Vite's dependency cache does not contain the worker file. Add optimizeDeps: {exclude: ['@map-jr/map-jr-gl', 'maplibre-gl']} to vite.config and restart the dev server.");
         });
-        const engine = want !== 'main' && 'transferControlToOffscreen' in this.canvas ? startWorker(o).catch(() => null) : null;
+        // (A worker engine of this page that hung before means that this one would hang too: the map then draws here, #4196.)
+        const hung = want !== 'main' && workerStalled(o);
+        if (hung) this.fellBack('an engine worker of this page did not draw or answer within 5 seconds before');
+        const engine = want !== 'main' && !hung && 'transferControlToOffscreen' in this.canvas ? startWorker(o).catch(() => null) : null;
         if (engine) engine.then(w => w || (down = true, preload())); else preload();
         // (When the style fails, or the map is removed, the workers of this start are given back.)
         const giveBack = () => { pool.then(p => p?.release()); engine?.then(w => w?.terminate()); };
@@ -794,6 +797,7 @@ export class Map {
         if (__DEV__) this.note('decision', drew || worker || !this.retried ? toMain ? 'restart on the main thread' : 'restart with the same renderer' : 'error, no restart');
         if (drew || worker || !this.retried) {
             if (toMain && !this.partFailed) this.fellBack(silent ? 'the worker did not draw or answer within 5 seconds' : 'the WebGL context was lost');
+            if (worker && silent && !this.partFailed) workerStalled(this.options, true);
             this.partFailed = false;
             this.restart(toMain);
         } else {
@@ -1012,6 +1016,8 @@ export class Map {
             if (!this.drew) this.firstRead();
             this.drew = true; // (an engine reports its first frame also when the page did not ask for frames)
             this.fire('render');
+            // (The engine worker sends the next `frame` after this answer, #4063: see `emit` in worker.ts.)
+            this.workers[0]?.postMessage(0);
         } else if (e.type === 'source') {
             if (!e.loaded) this.loadedSources.delete(e.source);
             else if (e.v === this.sourceRules.get(e.source)?.v) {
@@ -1180,6 +1186,8 @@ export class Map {
     /** The `mouseenter` and `mouseleave` listeners whose layers are under the pointer. */
     private hovered = new WeakSet<object>();
     private hoverBusy = false;
+    /** The last mousemove that came while a hover query ran: it runs when that query has answered, so that the pointer's last position counts. */
+    private hoverNext?: Record<string, unknown>;
     /** Counts the times that the pointer left the canvas: a hover query sent before the last time fires nothing. */
     private leftCount = 0;
 
@@ -1187,7 +1195,8 @@ export class Map {
         const point = data.point as {x: number; y: number};
         const wanted = kind === 'click' ? ['click'] : ['mousemove', 'mouseenter', 'mouseleave'];
         const listening = this.layerListeners.filter(l => wanted.includes(l.type)), layers = [...new Set(listening.flatMap(l => l.layers))];
-        if (!layers.length || (kind === 'mousemove' && this.hoverBusy)) return;
+        if (!layers.length) return;
+        if (kind === 'mousemove' && this.hoverBusy) { this.hoverNext = data; return; }
         this.hoverBusy = kind === 'mousemove';
         const left = this.leftCount;
         try {
@@ -1206,7 +1215,13 @@ export class Map {
                 } else if (!hit) continue;
                 l.fn({type, target: this, ...data, features});
             }
-        } finally { if (kind === 'mousemove') this.hoverBusy = false; }
+        } finally {
+            if (kind === 'mousemove') {
+                const next = this.hoverNext;
+                this.hoverBusy = false; this.hoverNext = undefined;
+                if (next) await this.dispatchLayerEvents(kind, next);
+            }
+        }
     }
     once(type: string, fn: Listener) {
         const wrap: Listener = e => { this.off(type, wrap); fn(e); };
@@ -1230,7 +1245,7 @@ export class Map {
         if ((type === 'click' || type === 'mousemove') && this.layerListeners.length && data.point) this.dispatchLayerEvents(type, data).catch(error => this.removed || this.restarting || this.fire('error', {error}));
         // As in MapLibre GL JS, the pointer that leaves the canvas leaves the layers that it was over.
         if (type === 'mouseout') {
-            this.leftCount++;
+            this.leftCount++; this.hoverNext = undefined;
             for (const l of [...this.layerListeners]) if ((l.type === 'mouseleave' || l.type === 'mouseenter') && this.hovered.delete(l) && l.type === 'mouseleave') l.fn({type: 'mouseleave', target: this, ...data, features: []});
         }
     }

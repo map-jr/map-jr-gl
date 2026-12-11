@@ -1049,10 +1049,13 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const absolute = (faces: FontFaces | undefined) => { const out: FontFaces = {}; for (const f of fontFaces(faces, document.baseURI)) ((out[f.name!] ??= []) as {url: string; 'unicode-range'?: string[]}[]).push({url: f.src, ...(f.unicodeRange ? {'unicode-range': f.unicodeRange.split(', ')} : {})}); return out; };
     const typeError = (id: string, type: string) => setTimeout(() => { if (alive) map.fire('error', {error: dataTypeError(id, type)}); });
     // `style: {light, dark}`: the scheme of the style that the map has (`colorScheme` resolved), and the last description.
-    let styledDark = false, latest = spec;
+    // `held`: a change of the scheme (class, state and global state) that waits for the style of the new scheme (#4113).
+    let styledDark = false, latest = spec, held = false, release = () => {};
     const darkOf = (d: Given) => d.colorScheme === 'dark' || d.colorScheme === 'auto' && autoDark(box, d.darkModeSelector);
     const restyle = (next: Given) => { styled = false; styledDark = darkOf(next); map.setStyle(styleFor(next.style, styledDark) as MapOptions['style'], {transformStyle: (_, style) => {
         styled = true;
+        // (The old style stays in its old scheme until this one is applied; the new scheme reaches the map in the same step.)
+        if (held) { held = false; release(); }
         baseSources = style.sources ?? {};
         styleTerrain = style.terrain ?? null;
         styleRoot = {sky: style.sky, light: style.light, transition: style.transition};
@@ -1095,12 +1098,20 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     let dark: MediaQueryList | undefined, watcher: MutationObserver | undefined;
     // The resolved scheme is also the global state property `color-scheme` (#492), unless `globalState` gives that name.
     let forced = false, schemeSent: string | undefined;
-    const paint = () => {
-        const on = darkOf(latest);
+    const showScheme = (on: boolean) => {
         box.classList.toggle('map-jr-dark', on);
         state.set({colorScheme: on ? 'dark' : 'light'});
         if (!forced && schemeSent !== (schemeSent = on ? 'dark' : 'light')) map.setGlobalStateProperty('color-scheme', schemeSent);
-        if (isStylePair(latest.style) && on !== styledDark && alive) { state.set({idle: false}); sent.clear(); restyle(latest); }
+    };
+    release = () => showScheme(styledDark);
+    const paint = () => {
+        const on = darkOf(latest);
+        // (With `style: {light, dark}` the scheme changes when the style of the other scheme is applied: `restyle` calls `paint` again; #4113.)
+        if (isStylePair(latest.style) && on !== styledDark && alive) { held = true; state.set({idle: false}); sent.clear(); return restyle(latest); }
+        if (held) return;
+        box.classList.toggle('map-jr-dark', on);
+        state.set({colorScheme: on ? 'dark' : 'light'});
+        if (!forced && schemeSent !== (schemeSent = on ? 'dark' : 'light')) map.setGlobalStateProperty('color-scheme', schemeSent);
     };
     const watchPage = () => {
         watcher ??= new MutationObserver(records => { if (records.some(r => r.type === 'childList')) watchPage(); paint(); });

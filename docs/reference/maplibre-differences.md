@@ -132,6 +132,8 @@ off in `@map-jr/map-jr-gl/maplibre-compat`, where the option `loadingGrid` of `n
 
 - **MapLibre GL JS:** Text uses the glyph files of the style (`glyphs`), Arabic included.
 - **This library:** Text uses the glyph files too. Characters that the files do not have (most ideographs, emoji) and the scripts that the browser shapes (Arabic, Hebrew, Indic scripts) use a font of the browser, or a web font of `fonts`. A label in Arabic can therefore be wider than in MapLibre GL JS and break into more lines with `text-max-width`. The option `localIdeographFontFamily` of `new Map()` and of `setStyle` (`@map-jr/map-jr-gl/maplibre-compat`) has no effect.
+- **Web fonts in `font-faces`, malformed range:** MapLibre GL JS skips a malformed part of a `unicode-range` with a warning and keeps the valid parts. This library drops the whole face (an `error` event, E494), and the glyph files draw its characters.
+- **Web fonts in `font-faces`, no answer:** A label that a face covers stays blank while the face loads. MapLibre GL JS waits for a face that never answers. This library waits 30 s, then fires `error` (E10494), and the glyph files draw the label.
 
 ### A pattern or a `line-dasharray` for each feature
 
@@ -339,6 +341,11 @@ Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past it
 
 - **MapLibre GL JS:** `drag` fires once in each frame in which the drag moved the camera.
 - **This library:** With the worker renderer, `drag` fires once for each camera update from the worker, after the `move` of that update. When frames are slow, several pointer moves can share one update, so the map fires fewer `drag` events than MapLibre GL JS. Each `drag` carries the camera of its update. With the main renderer, `drag` fires once for each frame, as in MapLibre GL JS.
+
+### `render` events with the worker renderer
+
+- **MapLibre GL JS:** `render` fires once for each frame. A `render` listener that takes longer than a frame slows the drawing of the map to the pace of the listener.
+- **This library:** With the worker renderer, the worker goes on drawing while the `render` listeners of the last frame run, and the page then fires one `render` for the frames that the worker drew in that time. A listener that takes longer than a frame gets fewer `render` events than the map draws frames. In each `render`, the camera of the page (`project()`, `getZoom()`, the markers) is that of the last frame that the worker reported. With the main renderer, `render` fires once for each frame, as in MapLibre GL JS.
 
 ### Data events of tiles
 
@@ -724,6 +731,12 @@ The events differ from MapLibre GL JS in these ways:
 
 - **Available:** `setTiles(tiles)`, `setUrl(url)`. Each one replaces the tiles of the source (the other of `tiles` and `url` is removed) and loads them again. A TileJSON that fails to load gives an `error` event, and the layers of the source are not drawn. An argument of the wrong type throws an error. `reload()` loads the tiles of the source again, as `map.refreshTiles(id)` does, and returns nothing. MapLibre GL JS 6.17 has no `reload`: the method is here for code that was written for Mapbox GL JS. `loaded()` gives what `map.isSourceLoaded(id)` gives, and `serialize()` gives a copy of the specification. `minzoom`, `maxzoom` and `tiles` have the values of the specification. A source with a TileJSON `url` has the values of its TileJSON after that has loaded, and `undefined` before.
 - **Not available:** `load`, `hasTile`, `setSourceProperty`, `setPremultiplyAlpha`, `loadTile`, `abortTile`, `unloadTile`, `hasTransition`, `bounds`, `tileBounds`, `scheme` and `map`. For `load`, `hasTile`, `loadTile`, `abortTile`, `unloadTile`, `hasTransition` and `map`, this is a decision and will stay. The members that the specification does not give (`scheme`, `tileSize`, `encoding`) have no default value.
+
+### `contour`
+
+MapLibre GL JS has no `contour` source. The object of `getSource(id)` has the members of the specification, `loaded()`, `serialize()` and the event methods `on`, `once`, `off` and `fire`. It has no `setTiles`, `setUrl` or other method that changes the options (`thresholds`, `multiplier`, `overzoom`, `maxzoom`).
+
+In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), call `map.setStyle()` with the new options, or call `removeLayer` for each layer of the source and `removeSource`, and then call `addSource` and `addLayer` again. Each of these draws the lines again. In the main entry (`@map-jr/map-jr-gl`), call `update()` with the new options of the source. See [Draw contour lines](../guide/terrain.md#draw-contour-lines).
 
 ### `geojson`
 

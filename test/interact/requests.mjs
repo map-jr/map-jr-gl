@@ -2,6 +2,7 @@
 // MapLibre GL JS, aborted requests, a detached container. test/interact.mjs runs them in each renderer, on the page(
 // )of the demo (see docs/development.md).
 import {browser, origin, check} from './setup.mjs';
+import {readFileSync} from 'node:fs';
 
 export default async function requests({page, mode}) {
     // transformRequest and addProtocol: the functions are on the page, and the requests are made in workers.
@@ -351,6 +352,38 @@ export default async function requests({page, mode}) {
         const ok = r => r.first === 1 && r.without === 0 && r.kept === 0 && r.back === 1;
         check('fonts: a style with other font-faces takes the old faces out, and a style that goes back loads them again, on both renderers (#3907)',
             ok(fonts3907.main) && ok(fonts3907.worker) && fonts3907.left === 0, JSON.stringify(fonts3907));
+    }
+    // #4139: in a style with glyphs, a face of font-faces whose unicode-range covers a Latin letter draws it, and the glyph file of
+    // that range is not requested, as in MapLibre GL JS. A face whose range does not cover it leaves it to the glyph file. The
+    // square font draws "HHHH" at text-size 20 about 88 pixels wide, the glyph file of Open Sans Semibold about 64 (see #3907).
+    if (mode === 'main') {
+        const {squareFont} = await import('../fixtures/square-font.mjs');
+        const pbf = readFileSync(new URL('../fixtures/glyphs/open-sans-semibold-0-255.pbf', import.meta.url)), asked = [];
+        await page.route(/\/fonts4139\//, route => route.fulfill({status: 200, contentType: 'font/ttf', body: squareFont()}));
+        await page.route(/\/glyphs4139\//, route => { asked.push(new URL(route.request().url()).pathname); route.fulfill({status: 200, contentType: 'application/x-protobuf', body: pbf}); });
+        const fonts4139 = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+            const style = range => ({version: 8, glyphs: '/glyphs4139/{fontstack}/{range}.pbf', 'font-faces': {'Open Sans Semibold': [{url: '/fonts4139/square.ttf', 'unicode-range': [range]}]},
+                sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                layers: [{id: 'label', type: 'symbol', source: 'p', layout: {'text-field': 'HHHH', 'text-size': 20, 'text-font': ['Open Sans Semibold']}}]});
+            for (const renderer of ['main', 'worker']) for (const range of ['U+0000-00FF', 'U+0400-04FF']) {
+                const m = new mod.Map({container: document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'})),
+                    style: style(range), center: [0, 0], zoom: 2, renderer, attributionControl: false, fadeDuration: 0});
+                const at = async () => { const c = m.project([0, 0]); return (await m.queryRenderedFeatures([c.x + 38, c.y], {layers: ['label']})).length; };
+                await new Promise(r => m.once('idle', r));
+                // (Waits for the wanted result: 1 for the square font, 0 for the glyph file.)
+                const want = range === 'U+0000-00FF' ? 1 : 0;
+                for (let i = 0; i < 30 && await at() !== want; i++) await new Promise(r => setTimeout(r, 100));
+                out[renderer + ' ' + range] = await at();
+                const el = m.getContainer(); m.remove(); el.remove();
+            }
+            return out;
+        });
+        await page.unroute(/\/fonts4139\//); await page.unroute(/\/glyphs4139\//);
+        // (Two maps of four have a face that does not cover "H": the file 0-255 is requested twice, once by each.)
+        check('fonts: in a style with glyphs, a face of font-faces that covers a Latin letter draws it instead of the glyph file, on both renderers (#4139)',
+            fonts4139['main U+0000-00FF'] === 1 && fonts4139['worker U+0000-00FF'] === 1 && fonts4139['main U+0400-04FF'] === 0 && fonts4139['worker U+0400-04FF'] === 0 && asked.length === 2,
+            JSON.stringify({...fonts4139, asked}));
     }
     // map.painter (#205): the development build warns once per map, and the value is undefined; the production build does not warn.
     const painter = await page.evaluate(async () => {

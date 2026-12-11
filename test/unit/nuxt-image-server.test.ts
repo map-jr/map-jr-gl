@@ -8,7 +8,7 @@ const fakes: Record<string, string> = {
     '#imports': `const g = globalThis.__nitro; export const useStorage = () => g.storage, appendResponseHeader = () => {}, getRequestHeader = () => undefined,
         setResponseHeader = () => {}, createError = e => Object.assign(new Error(e.statusMessage), e);`,
     '@map-jr/map-jr-gl/server': `const g = globalThis.__nitro; export const firstViewOptions = d => ({...d});
-        export const renderToSVG = async () => g.render('svg'), renderToImage = async () => g.render('image');`,
+        export const renderToSVG = async () => g.render('svg'), renderToImage = async o => { g.options = o; return g.render('image'); };`,
     '#map-jr-gl/image-rasteriser': `export const getRasteriser = async () => ({registerFont: async () => {}});`,
     '#map-jr-gl/image-fonts': `export const fonts = [];`,
 };
@@ -36,6 +36,15 @@ plugin({hooks: {hook: (_: string, fn: Function) => hooks.push(fn)}});
 const request = (path = '/') => { const event: any = {path, context: {}}; hooks[0](event); return event.context.mapJrImage; };
 const entry = (zoom: number, more = {}) => ({description: {style: 's', initialView: {center: [0, 0], zoom}}, width: 10, height: 10, format: 'jpeg' as const, quality: 75, pixelRatios: [1], ...more});
 const warns = () => { const seen: string[] = [], warn = console.warn; console.warn = (m: string) => seen.push(m); return {seen, done: () => { console.warn = warn; }}; };
+
+test('the sky, the light and the projection of an entry reach renderToImage (#4157)', async () => {
+    items.clear();
+    const description = {style: 's', initialView: {center: [0, 0], zoom: 1}, sky: {'sky-color': '#123456'}, light: {anchor: 'map'}, projection: {type: 'globe'}};
+    const {key} = await request().register(entry(1, {description}));
+    await request(`/_map-jr/${key}.jpg`).serve();
+    const o = (globalThis as any).__nitro.options;
+    assert.deepEqual([o.sky, o.light, o.projection], [description.sky, description.light, description.projection]);
+});
 
 test('the credit SVG of the route .json and of a server render waits in the queue of the images (#4071 L12)', async () => {
     items.clear(); most = 0;

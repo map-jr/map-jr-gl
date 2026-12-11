@@ -58,7 +58,7 @@ for (const id of ids) {
 const selected = drawn.filter(id => !filter || filter.test(id));
 
 // The page has the two fonts of the run as web fonts, for the text of the SVG; the map gets them as `fonts`.
-const fontCss = [...new Set(Object.entries(fontFaces).map(([name, url]) => `@font-face{font-family:"${name.replace(/ (Regular|Semibold|Bold|Latin)$/, '')}";src:url(${url});font-weight:100 900}`))].join('');
+const fontCss = [...new Set(Object.entries(fontFaces).filter(([name]) => !name.endsWith(' Book')).map(([name, face]) => [name, typeof face === 'string' ? face : face[0].url]).map(([name, url]) => `@font-face{font-family:"${name.replace(/ (Regular|Semibold|Bold|Latin)$/, '')}";src:url(${url});font-weight:100 900}`))].join('');
 
 /**
  * The sfnt (TrueType) file of a WOFF 1 file: each table inflated, in a new table directory (the format of WOFF 1.0,
