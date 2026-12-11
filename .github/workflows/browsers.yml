@@ -179,12 +179,23 @@ jobs:
           mkdir -p results
           sw_vers; safaridriver --version || true
       # (Without markers and terrain: the GPU of this machine is virtual, so more scenarios would say nothing more.)
+      # (A benchmark that fails writes results/<name>-failed.txt itself, with the scenario in which Safari stopped, #3926.)
       - name: Safari on macOS
-        run: BENCH_QUERY="nomarkers&noterrain" WD_NAME=darwin-safari node test/bench/webdriver.mjs results || echo "the benchmark did not finish" > results/darwin-safari-failed.txt
+        run: BENCH_QUERY="nomarkers&noterrain" WD_NAME=darwin-safari node test/bench/webdriver.mjs results || [ -s results/darwin-safari-failed.txt ] || echo "the benchmark did not finish" > results/darwin-safari-failed.txt
+      # Safari that stopped answering keeps its WebDriver session, and the next session then fails at once with "already
+      # paired" (#3926). Safari and safaridriver start again, so that the second benchmark runs in each case.
+      - name: Start Safari and safaridriver again
+        if: always()
+        run: |
+          pkill -x Safari || true
+          pkill -x safaridriver || true
+          sleep 2
+          safaridriver -p 4444 &
+          sleep 3
       # The same benchmark page as the docs site has it at https://map-jr.org/bench/ (site-dist/bench/), so that the
       # page that devices open is tested too.
       - name: Safari on macOS, the benchmark page of the docs site
-        run: BENCH_URL=http://localhost:8080/site/bench/ BENCH_QUERY="nomarkers&noterrain" WD_NAME=darwin-safari-site-page node test/bench/webdriver.mjs results || echo "the benchmark did not finish" > results/darwin-safari-site-page-failed.txt
+        run: BENCH_URL=http://localhost:8080/site/bench/ BENCH_QUERY="nomarkers&noterrain" WD_NAME=darwin-safari-site-page node test/bench/webdriver.mjs results || [ -s results/darwin-safari-site-page-failed.txt ] || echo "the benchmark did not finish" > results/darwin-safari-site-page-failed.txt
       # Safari of the iOS Simulator: the WebKit of that iOS version on the GPU of the host. It shows what iOS Safari can
       # do and which renderer the map takes. It does not show the speed or the memory limits of a phone.
       - name: Safari in the iOS Simulator
@@ -196,7 +207,7 @@ jobs:
           xcrun simctl boot "$udid" || true
           xcrun simctl bootstatus "$udid" || true
           WD_CAPS="{\"browserName\":\"safari\",\"platformName\":\"iOS\",\"safari:useSimulator\":true,\"safari:deviceUDID\":\"$udid\"}" BENCH_QUERY="nomarkers&noterrain" WD_NAME=ios-simulator-safari \
-            node test/bench/webdriver.mjs results || echo "the benchmark did not finish" > results/ios-simulator-safari-failed.txt
+            node test/bench/webdriver.mjs results || [ -s results/ios-simulator-safari-failed.txt ] || echo "the benchmark did not finish" > results/ios-simulator-safari-failed.txt
       - run: cat results/*.md >> "$GITHUB_STEP_SUMMARY" || true
         if: always()
       - uses: actions/upload-artifact@v7
