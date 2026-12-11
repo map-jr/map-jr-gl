@@ -122,13 +122,11 @@ Each decision has the recommendation first.
    scrolled out of view (an `IntersectionObserver`; `src/` has none today, read on `main` f5d947cc), and a hidden page
    draws none because the browser stops `requestAnimationFrame`. That the worker renderer stops in a hidden page too
    is read in the browsers' documentation, not run.
-6. **The size.** The port adds 1,412 bytes to the worker file and 160 to the page script, and it puts the standalone
-   file 2,248 bytes over its ceiling of 450.0 KB, which needs the owner. Recommended: raise the ceiling of
-   `map-jr-gl-standalone.js` to 455 KB in the first pull request, and keep the paint loops, the live points and the
-   follow in the files that load up front, because a location dot is common and an on-demand part would make such a
-   map wait for one more request. The engine on the main thread then has 146 bytes left under its ceiling, so the
-   fields of the description will need that ceiling raised too. The other choice is to build only the paint loops
-   and the follow first; their share of the bytes was not measured apart.
+6. **The size.** Decided by the owner on 2026-12-11: the code of the three parts is the part `animate`, which loads at
+   the first call of one of the methods (see "Numbers"). A map without animations requests nothing more, and the worker
+   file grows by 182 bytes and the page script by 184 for the hooks and the methods, against 1,402 and 158 when the
+   code was in the files that load up front. The cost is one request at the first call. The standalone files contain
+   every part, and they stay under their ceilings: `map-jr-gl-standalone.js` has 5,479 bytes left under 460.0 KB.
 7. **The location dot of `GeolocateControl`.** It draws its dot and its accuracy circle as elements of the page, so
    they jump at each position. Recommended: keep the elements in the compat entry, because pages style them with the
    `maplibregl-user-location-*` classes, and decide for the main entry after the first version ships.

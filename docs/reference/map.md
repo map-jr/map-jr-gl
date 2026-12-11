@@ -1067,6 +1067,11 @@ number or a color is animated, and only a value for the whole layer, unless the 
 `repeat` is `true` (the default; each pass starts again), `'alternate'` (back and forth) or `false` (one pass), and
 `easing` is `'linear'` (the default), `'ease'` or `'ease-out'`.
 
+The code of `setAnimations`, [`setLivePoints`](#setlivepoints) and [`followLivePoint`](#followlivepoint) loads on
+demand. The first call of one of them requests one more file (`map-jr-gl-worker-animate.js`, or a chunk of the library
+with `renderer: 'main'`), and the map applies the call when the file has loaded. A map that calls none of them does not
+request it. When the file does not load, the map reports an error through `onError` and draws without the animations.
+
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
 
