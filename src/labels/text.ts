@@ -91,6 +91,11 @@ export function lineMiddle(shaped: Shaped, i: number): number {
 export interface Shaper {
     /** A number that changes when the shaper has new glyphs or images, so that text shaped before can come out different. */
     generation?: number;
+    /**
+     * A number that changes when text shaped before can come out with other sizes (new glyph files, fonts or parts), and
+     * not when only the places of its glyphs change (a full atlas that is emptied). `LabelSrc.reach` holds while it is the same.
+     */
+    measures?: number;
     shape(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number): Shaped;
     /** The text in vertical writing (see `Shaped.columns`), or null when it has no character that stands upright in a column. */
     vertical?(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number): Shaped | null }
@@ -301,6 +306,7 @@ abstract class BaseShaper implements Shaper {
     /** The text in work is shaped a second time, because the atlas was emptied during the first (see `shape`). */
     private again = false;
     generation = 0;
+    measures = 0;
     /** `rtl`: the paragraph of the line is right-to-left, which decides the order of a line that mixes directions. */
     protected abstract line(text: string, font: string, spacing: number, rtl?: boolean): ShapedLine;
     /** The width of a piece of text for line breaking, with the letter spacing after its last glyph too. */
@@ -397,7 +403,7 @@ abstract class BaseShaper implements Shaper {
     private loadColumns() {
         if (this.columnsWait) return;
         this.loading++;
-        this.columnsWait = loadColumns().catch((err: Error) => { this.noColumns = true; this.onPartError?.(err); }).finally(() => { this.loading--; this.generation++; this.onGlyphs?.(); });
+        this.columnsWait = loadColumns().catch((err: Error) => { this.noColumns = true; this.onPartError?.(err); }).finally(() => { this.loading--; this.generation++; this.measures++; this.onGlyphs?.(); });
     }
     /** The part of vertical text did not load for this shaper: vertical text is horizontal. */
     noColumns = false;
@@ -459,7 +465,8 @@ abstract class BaseShaper implements Shaper {
         const k = this.imageScale / img.pixelRatio;
         return {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: img.width * k, image: name, imageHeight: img.height * k};
     }
-    reset() { this.cache.clear(); this.generation++; }
+    /** Forgets the shaped text. With `sizes` false, only the places of the glyphs change, and their sizes stay (see `measures`). */
+    reset(sizes = true) { this.cache.clear(); this.generation++; if (sizes) this.measures++; }
 }
 
 /**
@@ -693,12 +700,15 @@ export class GlyphAtlas extends BaseShaper {
     /** The number of times that web fonts were loaded (see `css`). */
     private fontsRev = 0;
 
-    /** Forgets every glyph, e.g. after a web font finishes loading and text must be redrawn with it. */
-    clear(fontsChanged = false) {
+    /**
+     * Forgets every glyph, e.g. after a web font finishes loading and text must be redrawn with it. With `full`, the atlas
+     * is emptied only because it is full: the text keeps its sizes (see `measures`).
+     */
+    clear(fontsChanged = false, full = false) {
         // A canvas context remembers which font it resolved for a given font string, so after new fonts load it
         // would keep drawing with the old fallback. A fresh context resolves them again.
         if (fontsChanged) { this.ctx = this.newContext(); this.warmed.clear(); this.fontsRev++; }
-        this.data.fill(0); this.glyphs.clear(); this.reset(); this.drawnSent();
+        this.data.fill(0); this.glyphs.clear(); this.reset(!full); this.drawnSent();
         this.penX = this.penY = 1; this.shelf = 0;
         this.version++; this.resets++; this.dirty = []; this.keep = false;
     }
@@ -758,7 +768,7 @@ export class GlyphAtlas extends BaseShaper {
                 else if (!found || ranges !== this.ranges) return;
                 // (A file that arrives at a later request replaces the glyphs that the canvas drew for its characters.)
                 else { ranges.set(key, found); this.clear(); this.onReset?.(); }
-                this.generation++; this.onGlyphs?.();
+                this.generation++; this.measures++; this.onGlyphs?.();
             });
     }
     /** A glyph that does not fit in the full atlas (see `keep`): the text waits, and the glyph is not kept. */
@@ -792,7 +802,7 @@ export class GlyphAtlas extends BaseShaper {
         if (this.penY + h + 1 > this.height) {
             if (this.keep) return false;
             // Atlas full: start over. Shaped text holds glyph references, so drop those too.
-            this.clear();
+            this.clear(false, true);
             this.onReset?.();
         }
         g.x = this.penX; g.y = this.penY; g.w = w; g.h = h;
