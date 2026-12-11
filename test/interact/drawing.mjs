@@ -175,6 +175,74 @@ export default async function drawing({page, mode}) {
     check(`[${mode}] compat: a pitched map at rest draws a raster image on whole pixels, as MapLibre GL JS does (#1953)`,
         pitchSnap.differ < 1, JSON.stringify(pitchSnap));
 
+    // #4078: while the map zooms and turns, an icon without text is drawn where it falls, as in MapLibre GL JS, and not
+    // on whole device pixels, where each icon jumps at its own moment and the icons wiggle against the map. At rest it
+    // is on whole device pixels again. The icon is a magenta square of 9 pixels in a white border on white, so its
+    // center is the centroid of its magenta (a pixel between magenta and white counts by its share of magenta), and on
+    // whole pixels that centroid is on the middle of a device pixel. Three layers are checked: icons that the GPU places
+    // (`icon-allow-overlap` and `icon-ignore-placement`), icons that are placed among the labels, and the same image in
+    // text (`format` with `image`), which sits a few pixels off its point, so that its offset is the mean of its offsets
+    // in the frames of the move. Without the fix nearly every frame is more than 0.25 px off (about 0.75 px at worst),
+    // and with it none was. A few frames may be over: the worker renderer on a loaded machine can show a frame of the
+    // transform before.
+    const iconGlide = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+        for (const kind of ['gpu', 'placed', 'text']) {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:400px;height:300px'}));
+            const C = [-74.0065, 40.7085], feats = [];
+            for (let i = -2; i <= 2; i++) for (let j = -1; j <= 1; j++) feats.push({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [C[0] + i * 0.0011 + 0.00013 * j, C[1] + j * 0.0008 + 0.00007 * i]}});
+            const m = new mod.Map({container: el, renderer, attributionControl: false, center: C, zoom: 14.3, fadeDuration: 0, canvasContextAttributes: {preserveDrawingBuffer: true},
+                style: {version: 8, sources: {pts: {type: 'geojson', data: {type: 'FeatureCollection', features: feats}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+            await new Promise(r => { m.once('load', r); setTimeout(r, 15000); });
+            const r = devicePixelRatio, n = 11 * r, data = new Uint8Array(n * n * 4);
+            for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) data.set(x < r || y < r || x >= n - r || y >= n - r ? [255, 255, 255, 255] : [255, 0, 255, 255], (y * n + x) * 4);
+            m.addImage('sq', {width: n, height: n, data}, {pixelRatio: r});
+            m.addLayer({id: 'sq', type: 'symbol', source: 'pts', layout: kind === 'text' ? {'text-field': ['format', ['image', 'sq']], 'text-allow-overlap': true, 'text-ignore-placement': true}
+                : {'icon-image': 'sq', ...kind === 'gpu' ? {'icon-allow-overlap': true, 'icon-ignore-placement': true} : {}}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            const cv = m.getCanvas(), g = new OffscreenCanvas(cv.width, cv.height).getContext('2d', {willReadFrequently: true});
+            /** The centroid of the magenta of each icon in device pixels, and its distance in CSS pixels from where `project()` puts its point. */
+            const read = () => {
+                g.clearRect(0, 0, cv.width, cv.height); g.drawImage(cv, 0, 0);
+                return feats.map(f => {
+                    const p = m.project(f.geometry.coordinates), px = p.x * r, py = p.y * r, R = Math.ceil(12 * r), x0 = Math.round(px) - R, y0 = Math.round(py) - R;
+                    if (x0 < 0 || y0 < 0 || x0 + 2 * R >= cv.width || y0 + 2 * R >= cv.height) return null;
+                    const d = g.getImageData(x0, y0, 2 * R + 1, 2 * R + 1).data;
+                    let sw = 0, sx = 0, sy = 0;
+                    for (let y = 0; y <= 2 * R; y++) for (let x = 0; x <= 2 * R; x++) {
+                        const k = (y * (2 * R + 1) + x) * 4, w = Math.max(0, (Math.min(d[k], d[k + 2]) - d[k + 1]) / 255);
+                        sw += w; sx += w * (x0 + x + 0.5); sy += w * (y0 + y + 0.5);
+                    }
+                    return sw < 5 ? null : {f, cx: sx / sw, cy: sy / sw, dx: (sx / sw - px) / r, dy: (sy / sw - py) / r};
+                });
+            };
+            // (Only the frames in which the zoom or the bearing changed: the first frame of the move draws the map as at rest.)
+            const seen = [];
+            let before = m.getZoom() + ',' + m.getBearing();
+            const on = () => {
+                const now = m.getZoom() + ',' + m.getBearing();
+                if (now !== before) seen.push(read().filter(Boolean));
+                before = now;
+            };
+            m.on('render', on);
+            m.easeTo({zoom: 15.2, bearing: 40, duration: 1000});
+            await new Promise(r => { m.once('moveend', r); setTimeout(r, 5000); });
+            m.off('render', on);
+            const mean = new Map();
+            if (kind === 'text') for (const f of feats) { const all = seen.flat().filter(i => i.f === f); mean.set(f, [all.reduce((a, i) => a + i.dx, 0) / all.length, all.reduce((a, i) => a + i.dy, 0) / all.length]); }
+            const offs = seen.map(frame => Math.max(0, ...frame.map(i => Math.hypot(i.dx - (mean.get(i.f)?.[0] ?? 0), i.dy - (mean.get(i.f)?.[1] ?? 0))))), frames = offs.length, over = offs.filter(v => v > 0.25).length, worst = Math.max(0, ...offs);
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            await new Promise(r => { m.once('render', r); m.triggerRepaint(); setTimeout(r, 2000); });
+            const still = read().filter(Boolean), half = v => Math.abs(v - Math.floor(v) - 0.5);
+            out[kind] = {frames, over, worst: +worst.toFixed(3), icons: still.length, restOff: +Math.max(...still.map(i => Math.max(half(i.cx), half(i.cy)))).toFixed(3)};
+            m.remove(); el.remove();
+        }
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    // (The place of an image in text at rest is not what this check is about: only the icons are checked at rest.)
+    check(`[${mode}] compat: icons and images in text follow their point within 0.25 px in the frames of a zoom with a turn, and icons are on whole device pixels at rest (#4078)`,
+        ['gpu', 'placed', 'text'].every(k => iconGlide[k]?.frames > 5 && iconGlide[k].over <= iconGlide[k].frames / 10 && iconGlide[k].icons >= 10 && (k === 'text' || iconGlide[k].restOff < 0.05)), JSON.stringify(iconGlide));
+
     // Paint transitions (#960), as in MapLibre GL JS: setPaintProperty and setStyle with `diff` move a colour over the
     // layer's `*-transition` (here 3 s), `idle` waits for the end, and setStyle with `diff: false` changes it at once.
     // (`toBlob` waits for `idle`, so a screenshot of the page reads the colour in the middle.)
@@ -345,6 +413,35 @@ export default async function drawing({page, mode}) {
     }, mode).catch(e => ({error: String(e)}));
     check(`[${mode}] text along a line on the ground at pitch 85 has the soft glyph edges of MapLibre GL JS (#2668)`,
         groundEdge[0]?.ink > 300 && groundEdge[85]?.ink > 100 && groundEdge[85].ratio > 2 && groundEdge[0].ratio < 1.7, JSON.stringify(groundEdge));
+    // The halo of a section of `format` with a font-scale is wider by that scale, as in MapLibre GL JS, whose `halo_edge`
+    // comes from the size of the label and not from the font-scale of the section (#4028). The halo left of each green
+    // "I" is counted on the row through its middle: 3 and 6 pixels measured. Before, the "I" at scale 2 had 2 pixels.
+    const sectionHalo = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json();
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+        const font = style.layers.find(l => l.layout?.['text-font'])?.layout['text-font'];
+        const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, canvasContextAttributes: {preserveDrawingBuffer: true}, style: {version: 8, glyphs: style.glyphs,
+            sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}},
+                {id: 't', type: 'symbol', source: 'p', layout: {'text-field': ['format', 'I    ', {}, 'I', {'font-scale': 2}], 'text-font': font, 'text-size': 24, 'text-allow-overlap': true},
+                    paint: {'text-color': '#0f0', 'text-halo-color': '#f00', 'text-halo-width': 4}}]}});
+        await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+        await new Promise(r => setTimeout(r, 300));
+        const c = m.getCanvas(), w = c.width, h = c.height, cv = Object.assign(document.createElement('canvas'), {width: w, height: h}).getContext('2d');
+        cv.drawImage(c, 0, 0);
+        const d = cv.getImageData(0, 0, w, h).data, at = (x, y, k) => d[(y * w + x) * 4 + k], cl = [];
+        for (let x = 0; x < w; x++) {
+            let n = 0, ys = 0;
+            for (let y = 0; y < h; y++) if (at(x, y, 1) > 128) { n++; ys += y; }
+            if (!n) continue;
+            const last = cl.at(-1);
+            if (last && x - last.x1 <= 2) { last.x1 = x; last.y.push(ys / n); } else cl.push({x0: x, x1: x, y: [ys / n]});
+        }
+        m.remove(); el.remove();
+        return cl.map(({x0, y}) => { const row = Math.round(y.reduce((a, b) => a + b) / y.length); let n = 0; for (let x = x0 - 1; x >= 0 && at(x, row, 0) > 40; x--) n++; return n; });
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] the halo of a format section with font-scale 2 is twice as wide as at scale 1, as in MapLibre GL JS (#4028)`,
+        sectionHalo.length === 2 && sectionHalo[0] > 0 && sectionHalo[1] >= sectionHalo[0] * 1.6, JSON.stringify(sectionHalo));
     // Text along a line on a pitched map that rotates stays along its line in each frame, as in MapLibre GL JS, which lays
     // it along the line in each frame (#3981). The bearing goes up by 3 degrees 20 times, and each picture is read two
     // frames later. The angle of the text (the main axis of its dark pixels) is that of the line on the screen within

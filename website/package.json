@@ -24,6 +24,7 @@
     "@map-jr/map-jr-gl": "link:..",
     "@nuxt/content": "3.17.0",
     "@nuxt/ui": "4.13.0",
+    "@takumi-rs/core": "2.20.0",
     "codemirror": "6.0.2",
     "nuxt": "4.6.4",
     "nuxt-llms": "0.3.2",

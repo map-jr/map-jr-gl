@@ -165,7 +165,7 @@ type ProtocolFunction = (
 | A style, a TileJSON, GeoJSON, the JSON of a sprite | `'json'` | An object, a string or bytes. |
 
 The protocols are the same for every map of the page, and a map that exists already uses a protocol added later. The
-map reads `pmtiles://` URLs itself, and `addProtocol('pmtiles', fn)` has no effect.
+map reads PMTiles URLs (`….pmtiles` and `pmtiles://…`) itself, and `addProtocol('pmtiles', fn)` has no effect.
 
 ```js
 import {addProtocol, createMap} from '@map-jr/map-jr-gl';

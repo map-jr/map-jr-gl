@@ -169,7 +169,7 @@ BSD-3-Clause.
   A drag on the globe (`drag` in `src/geo/globe.ts`) follows `versorSetLocationAtPoint` and `panSurfaceLocation` in
   `globe_utils.ts`: the rotation from the last pointer to the new one, the eased curve near the edge of the globe, and
   the dial near a pole. The fling follows `computeGlobePanCenter` in the same file, and the latitude that the center
-  can reach follows `_getMaxLatitude` in `vertical_perspective_transform.ts`. The size of the globe during `jumpTo`, `easeTo` and `flyTo` follows `getZoomAdjustment` and `VerticalPerspectiveCameraHelper` (`vertical_perspective_camera_helper.ts`): the zoom of the same size at the equator, the length of a flight on the great circle, and the way of the center (`interpolateLngLatForGlobe`). The size of text along a line on the globe follows `getPitchedTextCorrection` in `vertical_perspective_transform.ts`. The code is new, except two pieces of `src/geo/globe.ts` that are close translations of MapLibre GL JS 6.20 (BSD-3-Clause), the notice being in `THIRD-PARTY-LICENSES.md`: the handover from the exact pointer ray to the eased angle near the edge of the globe (the constants and the formula of the lines after `handoverAngle` in `vertical_perspective_camera_solver.ts`, in the function that finds the location of a screen point), and the solution for the scale that fits a point against one side of the padding, with its test of the sides and of an invalid result (`vertical_perspective_camera_motions.ts`, the function that solves `t` for a vector).
+  can reach follows `_getMaxLatitude` in `vertical_perspective_transform.ts`. The size of the globe during `jumpTo`, `easeTo` and `flyTo` follows `getZoomAdjustment` and `VerticalPerspectiveCameraHelper` (`vertical_perspective_camera_helper.ts`): the zoom of the same size at the equator, the length of a flight on the great circle, and the way of the center (`interpolateLngLatForGlobe`). The size of text along a line on the globe follows `getPitchedTextCorrection` in `vertical_perspective_transform.ts`. The code is new, except three pieces of `src/geo/globe.ts` that are close translations of MapLibre GL JS (BSD-3-Clause), the notice being in `THIRD-PARTY-LICENSES.md`: the zoom around a point (`zoomAround`, the constants and the blend of the exact turn with the heuristic center of `rollPitchBearingZoom` in `vertical_perspective_camera_motions.ts` of 6.21), the handover from the exact pointer ray to the eased angle near the edge of the globe (the constants and the formula of the lines after `handoverAngle` in `vertical_perspective_camera_solver.ts`, in the function that finds the location of a screen point, of 6.20), and the solution for the scale that fits a point against one side of the padding, with its test of the sides and of an invalid result (`vertical_perspective_camera_motions.ts`, the function that solves `t` for a vector, of 6.20).
 - The tests of MapLibre GL JS and of the MapLibre style specification measure the compatibility of this library.
   The tests are not part of this repository. The test commands download them. `test/conformance/render.mjs` applies
   the operations of a render test in the order and with the arguments of `applyOperations` in
@@ -213,6 +213,16 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
 - [nuxt-og-image](https://github.com/nuxt-modules/og-image) (MIT): the idea of `<MapJrImage>` of the module for Nuxt,
   a component whose image a route of the server renders and `nuxt generate` writes as a file. The code in this library is
   new and copies no file of nuxt-og-image.
+- [hash-prospector](https://github.com/skeeto/hash-prospector) (Unlicense, public domain), by Chris Wellons: the
+  stars around the globe (`SPACE` in `src/geo/space.ts`) take the hash of each cell from its function `lowbias32`, whose
+  shifts and two multipliers the shader copies. The rest of the shader is new.
+- The Yale Bright Star Catalog, 5th edition (Hoffleit and Warren, 1991), as distributed by the Harvard-Smithsonian
+  Center for Astrophysics (tdc-www.harvard.edu/catalogs/bsc5.html), NASA HEASARC and CDS (catalog V/50): the
+  positions, magnitudes and colors of the stars down to magnitude 3.5 around the globe (`src/geo/bright-stars.ts`, which
+  `scripts/bright-stars.mjs` writes from the catalog). The distributors state no license; the values are measurements.
+- The Mapbox style specification (docs.mapbox.com/style-spec, the root property `fog`): the names `star-intensity` and
+  `space-color` of `sky` and their meaning come from its documentation. No code of Mapbox was read, and the stars are
+  drawn with a method of this library.
 - [maplibre-contour](https://github.com/onthegomap/maplibre-contour) (BSD-3-Clause): the form of the `thresholds`
   option of a contour source is the same as in this plugin. The code in this library is new.
 - Šavrič, Patterson and Jenny, "The Equal Earth map projection", International Journal of Geographical Information

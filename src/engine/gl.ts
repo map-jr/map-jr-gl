@@ -565,7 +565,7 @@ void main() {
     // from the center of the icon in pixels at size 1, and 1 for a distance-field icon.
     icon: [`${VS_COMMON}${TERRAIN_GLSL}
 layout(location=0) in vec4 a_v; layout(location=1) in vec3 a_d; layout(location=2) in float a_angle; layout(location=3) in vec2 a_size; layout(location=4) in float a_alpha;
-uniform float u_zt; uniform float u_size; uniform float u_north; uniform float u_persp; uniform float u_dpr; uniform float u_opacity;
+uniform float u_zt; uniform float u_size; uniform float u_north; uniform float u_persp; uniform float u_dpr; uniform float u_opacity; uniform float u_nearest; uniform float u_moving;
 uniform vec2 u_offset; uniform vec2 u_anchor; uniform vec2 u_translate; uniform vec2 u_tex; uniform vec4 u_clip;
 out vec2 v_uv; out float v_alpha; out float v_sdf;
 void main() {
@@ -576,8 +576,9 @@ void main() {
   // (icon-offset and the shift of icon-anchor turn with the icon, as in placeLabels.)
   mat2 turn = mat2(cos(a), sin(a), -sin(a), cos(a));
   vec2 ext = abs(a_d.xy) * s, centre = (c.xy / c.w * vec2(0.5, -0.5) + 0.5) * u_view + turn * (u_offset + u_anchor * abs(a_d.xy) * 2.0) * s + u_translate;
-  // An upright icon is put on whole device pixels: between pixels, the texture filter smears fine detail.
-  if (a == 0.0) { vec2 corner = centre - ext; centre += floor(corner * u_dpr + 0.5) / u_dpr - corner; }
+  // An upright icon is put on whole device pixels: between pixels, the texture filter smears fine detail. While the map
+  // moves, an icon that does not read single texels is drawn where it falls, as in MapLibre GL JS (see \`iconQuads\`; #4078).
+  if (a == 0.0 && (u_moving < 0.5 || u_nearest > 0.5 && a_d.z > -0.5)) { vec2 corner = centre - ext; centre += floor(corner * u_dpr + 0.5) / u_dpr - corner; }
   vec2 p = centre + turn * a_d.xy * s;
   v_uv = a_v.zw / u_tex; v_alpha = clamp(a_alpha * u_opacity, 0.0, 1.0); v_sdf = a_d.z;
   bool inside = a_v.x >= u_clip.x && a_v.y >= u_clip.y && a_v.x < u_clip.z && a_v.y < u_clip.w;
@@ -621,10 +622,10 @@ void main() {
 
 /**
  * The name of a program: a built-in one, `terrain`, which the part for elevation data adds (see terrain.ts), `halo`,
- * the atmosphere of the globe, which the renderer adds from the part of the globe (see `render`), or one of the
- * layer types that the part `layers` adds (see layers-more.ts).
+ * the atmosphere of the globe, which the renderer adds from the part of the globe (see `linkGlobe`), `space` and `stars`,
+ * the space around it, which it adds from the part `space` (see `drawSky`), or one of the layer types that the part `layers` adds (see layers-more.ts).
  */
-type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'sphere' | 'terrain' | 'halo' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
+type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'sphere' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
 /**
  * The second order of a frame on the globe (see `groundFrame` in placement.ts) at the point (u, v) of a symbol: for
  * x on the screen with k = 0, for y with k = 1. Without it (Mercator, a frame of four numbers, no frame) it is 0.
@@ -791,6 +792,8 @@ export interface Scene {
     clock: number;
     /** The code of the layer types heatmap, hillshade and color-relief, which loads on demand (layers-more.ts). */
     layerCode?: typeof import('./layers-more.ts');
+    /** The code of space around the globe, which loads on demand (space.ts). */
+    spaceCode?: typeof import('../geo/space.ts');
     /** 3D terrain: the ground tiles to draw, and a lookup of the heights under any tile (for buildings). */
     terrain?: {exaggeration: number; tiles: TerrainTile[]; dem(id: TileID): DemRef | null; /** The code of 3D terrain, which loads on demand (terrain.ts). */ code: typeof import('./terrain.ts'); /** No skirts (`terrainSkirtLength: "none"` of the compat entry). */ noSkirt?: boolean};
     /** The light on buildings. */
@@ -810,8 +813,8 @@ export interface Scene {
 }
 
 /**
- * The values of the `sky` of a style at a zoom, with the defaults of the specification: the colors (premultiplied
- * RGBA) and the blends. Fog has an opacity of 0 below a pitch of 60 that rises to 1 at 70, as in MapLibre GL JS.
+ * The values of the `sky` of a style at a zoom, with the defaults of the specification: the colors (RGBA, not
+ * premultiplied) and the blends. Fog has an opacity of 0 below a pitch of 60 that rises to 1 at 70, as in MapLibre GL JS.
  */
 /** Whether the light of the style turns with the map (`anchor` is `map`) at a zoom. `anchor` can be a zoom expression (#1699). */
 export const lightOnMap = (light: {anchor?: unknown}, zoom: number) => compileProp(light.anchor, 'string', 'viewport').eval(zoom) === 'map';
@@ -820,6 +823,9 @@ export function skyValues(sky: Sky, zoom: number, pitch: number) {
     const at = (k: keyof Sky, kind: 'number' | 'color', def: unknown) => compileProp(sky[k], kind, def).eval(zoom) as any;
     return {sky: at('sky-color', 'color', '#88c6fc') as number[], horizon: at('horizon-color', 'color', '#ffffff') as number[], fog: at('fog-color', 'color', '#ffffff') as number[],
         skyBlend: at('sky-horizon-blend', 'number', 0.8) as number, horizonFog: at('horizon-fog-blend', 'number', 0.8) as number, ground: at('fog-ground-blend', 'number', 0.5) as number, atmosphere: at('atmosphere-blend', 'number', 0.8) as number,
+        space: at('space-color', 'color', 'rgba(0,0,0,0)') as number[], stars: clamp(at('star-intensity', 'number', 0), 0, 1) as number,
+        // (Without its own value, the Milky Way takes half of star-intensity: a style with stars gets a faint one, #4108.)
+        milkyWay: clamp(sky['milky-way-intensity'] == null ? at('star-intensity', 'number', 0) / 2 : at('milky-way-intensity', 'number', 0), 0, 1) as number,
         opacity: Math.min(1, Math.max(0, (pitch - 60) / 10))};
 }
 
@@ -888,6 +894,8 @@ export class GLRenderer {
     private dpr = 1;
     /** The largest anisotropy of a texture filter (EXT_texture_filter_anisotropic), or 0 without the extension. */
     private aniso: number;
+    /** The longest side of a texture (MAX_TEXTURE_SIZE): a longer image is refused before it is sent to the GPU (#4068). */
+    readonly maxTexture: number;
 
     constructor(private canvas: HTMLCanvasElement | OffscreenCanvas, antialias = false) {
         const gl = canvas.getContext('webgl2', {antialias, alpha: true, premultipliedAlpha: true, stencil: true, depth: true}) as WebGL2RenderingContext | null;
@@ -896,6 +904,7 @@ export class GLRenderer {
         this.parallel = !!gl.getExtension('KHR_parallel_shader_compile');
         // (0x84FF is MAX_TEXTURE_MAX_ANISOTROPY_EXT.)
         this.aniso = gl.getExtension('EXT_texture_filter_anisotropic') ? gl.getParameter(0x84FF) : 0;
+        this.maxTexture = gl.getParameter(gl.MAX_TEXTURE_SIZE);
         const buf = (data: BufferSource | null, usage: number = gl.STATIC_DRAW) => {
             const b = gl.createBuffer()!;
             gl.bindBuffer(gl.ARRAY_BUFFER, b);
@@ -1276,6 +1285,7 @@ export class GLRenderer {
                     gl.uniform4f(u.u_color, color[0], color[1], color[2], color[3]);
                     gl.uniform1i(u.u_img, 0);
                     gl.uniform1f(u.u_nearest, this.iconNearest(L, tr, this.turning) ? 1 : 0);
+                    gl.uniform1f(u.u_moving, s.moving ? 1 : 0);
                 }
                 this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
                 this.placeTile(u, it.id, moveTile(it, move[0], move[1]), [move[0] / it.scale, move[1] / it.scale]);
@@ -2192,7 +2202,10 @@ export class GLRenderer {
     private drawSky(s: Scene) {
         const tr = s.tr, g = s.globe;
         if (!s.sky) return;
-        const v = skyValues(s.sky, tr.zoom, tr.pitch), gl = this.gl, k = this.canvas.height / tr.height, u = this.use('sky', tr);
+        const v = skyValues(s.sky, tr.zoom, tr.pitch), gl = this.gl, k = this.canvas.height / tr.height;
+        // (Space and its stars are behind the sky: the sky is drawn over them.)
+        if (g) s.spaceCode?.drawSpace.call(this, s, v);
+        const u = this.use('sky', tr);
         if (g) {
             // atmosphere-blend fades as the camera rises, as in drawHalo (MapLibre's getAtmosphereAltitudeBlend).
             const h = 100 / 6371, x = clamp((Math.hypot(...g.cam) - 1 - h) / (9 * h), 0, 1);
@@ -2270,8 +2283,14 @@ export class GLRenderer {
             const m = this.heatLate ??= new Map();
             m.set(-1 - i, []).set(last, [...m.get(last) ?? [], H]);
         });
+        // The halo of the globe (its atmosphere) is drawn over the layers below the first symbol layer and under the
+        // labels and the icons, so that it does not fade the labels near the edge of the globe (#4097). MapLibre GL JS
+        // draws it after all layers. (The code of the halo is in the part of the globe, #2596.)
+        let halo = !!(s.globe && s.sky);
+        const drawHalo = () => { if (halo) this.globeCode!.drawHalo.call(this, s); halo = false; };
         if (s.terrain) {
             s.terrain.code.drawTerrain.call(this, s); s.terrain.code.terrainDepth.call(this, s); this.drawLayers(s, tr, s.items, target, 'buildings');
+            drawHalo();
             this.drawLabels(s, s.labels, 0, above);
         } else {
             // The starts of the parts: each visible layer of another type after the first symbol layer with labels.
@@ -2285,18 +2304,18 @@ export class GLRenderer {
             }
             for (let k = 0; k + 1 < cuts.length; k++) {
                 this.drawLayers(s, tr, s.items, target, 'all', undefined, cuts[k], cuts[k + 1]);
+                if (first >= 0) drawHalo();
                 this.drawLabels(s, part ? s.labels.filter(l => (part.get(l.layer) ?? cuts.length - 2) === k) : s.labels, cuts[k], cuts[k + 1]);
             }
         }
 
         // The layers above the labels, each in its place: icons of symbol layers and, without terrain, other layers.
         for (let i = above; i < s.layers.length; i++) {
-            if (s.layers[i].type === 'symbol') this.drawIcons(s, tr, i, i + 1);
+            if (s.layers[i].type === 'symbol') { if (shown(s.layers[i])) drawHalo(); this.drawIcons(s, tr, i, i + 1); }
             else if (!s.terrain) this.drawLayers(s, tr, s.items, target, 'all', undefined, i, i + 1);
         }
 
-        // (The halo of the globe is in the part of the globe, #2596.)
-        if (s.globe && s.sky) this.globeCode!.drawHalo.call(this, s);
+        drawHalo();
         this.debug?.code.end.call(this, s);
         gl.bindVertexArray(null);
         const fading = this.fading; this.fading = false;
@@ -2474,8 +2493,9 @@ export class GLRenderer {
         const layers = s ? this.indexOf(s.layers).byId : undefined, stills = [new Map<string, boolean>(), new Map<string, boolean>()];
         /** Whether the icons of a layer, or the images in its text, read single texels (`iconNearest`). */
         const nearest = (id: string, inText: boolean) => {
+            // (A label that fades out can belong to a removed layer whose id now names a layer of another type: false.)
             const L = layers?.get(id), still = stills[+inText];
-            if (!L || !s) return false;
+            if (L?.type !== 'symbol' || !s) return false;
             if (!still.has(id)) still.set(id, inText ? !this.turning && !s.tr.pitch && !s.tr.globeness && !this.pitchesWithMap(L, s.tr.zoom, L.p.textPitch.eval(s.tr.zoom), L.p.textAlign.eval(s.tr.zoom)) && !L.p.size.dd && !L.p.size.zoom : this.iconNearest(L, s.tr, this.turning));
             return still.get(id)!;
         };
@@ -2524,10 +2544,13 @@ export class GLRenderer {
                 // MapLibre GL JS draws it where it falls. While the map moves, the icon of a label with text is drawn
                 // where it falls and filtered, so that it moves with its text, which is on fractions of a pixel: else
                 // the number of a road shield moves by up to one device pixel against its shield in a slow pan (#2884).
+                // So is an icon that does not read single texels while the map moves (it zooms, turns or is tilted, or the
+                // icon is scaled), as MapLibre GL JS filters it then and does not round its place: else each icon jumps
+                // from pixel to pixel at its own moment of a zoom, and the icons wiggle against the map (#4078).
                 // An axis that `icon-text-fit` stretches is not snapped either: its size is a fraction of a pixel, and moving
                 // its top or left edge would move its bottom or right edge and its stretch cuts by up to one pixel (#3958).
-                const glide = !!s?.moving && !!labels[j].shaped, up = i.angle === 0 && !i.color && !glide;
-                const col = i.color ? P[5] ?? i.color : !glide && nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr ? still2 : i.gx || i.gy || ex ? [sx, sy, sw * 4096 + sh, ex ? -4 : -3] : plain, hw = i.w / 2, hh = i.h / 2;
+                const sharp = !i.color && nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr, glide = !!s?.moving && (!!labels[j].shaped || !sharp), up = i.angle === 0 && !i.color && !glide;
+                const col = i.color ? P[5] ?? i.color : !glide && sharp ? still2 : i.gx || i.gy || ex ? [sx, sy, sw * 4096 + sh, ex ? -4 : -3] : plain, hw = i.w / 2, hh = i.h / 2;
                 const ox = up && !i.gx ? snap(i.x - hw) - (i.x - hw) : 0, oy = up && !i.gy ? snap(i.y - hh) - (i.y - hh) : 0;
                 const x = i.x + ox, y = i.y + oy;
                 // (On the globe a point of the icon is between its corners, which `groundCorners` projected: x, y, w and the side times w.)
@@ -2561,9 +2584,10 @@ export class GLRenderer {
                 const l = labels[j], shaped = l.shaped;
                 if (!shaped || l.opacity <= 0) continue;
                 // (On the ground of a tilted map the images use the frame of their label, as its glyphs do. While the map
-                // moves, the images of a label with an icon move with its text and its icon, as the icon does above. An image
-                // takes `text-opacity`, also a value for each feature (`LabelSrc.op`), as in MapLibre GL JS; #3515.)
-                const glide = !!s?.moving && !!l.icon, fade = Math.min(1, l.opacity) * Math.min(1, (this.paint.get(l.layer) ?? NO_PAINT)[4] ?? (l.alpha ?? 1) * (l.src.op ?? 1)) * 0.999, near = !glide && nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr && !glide;
+                // moves, the images of a label with an icon move with its text and its icon, as the icon does above, and so do
+                // the images that do not read single texels then, as their glyphs do (#4078). An image takes `text-opacity`,
+                // also a value for each feature (`LabelSrc.op`), as in MapLibre GL JS; #3515.)
+                const glide = !!s?.moving && (!!l.icon || !nearest(l.layer, true)), fade = Math.min(1, l.opacity) * Math.min(1, (this.paint.get(l.layer) ?? NO_PAINT)[4] ?? (l.alpha ?? 1) * (l.src.op ?? 1)) * 0.999, near = !glide && nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr && !glide;
                 // One image of the text, centered at (cx, cy) from the anchor of the label, w by h pixels. Where MapLibre GL JS
                 // reads single texels of the images in text (`near`), it does so at any pixel ratio of the image and does not
                 // round their place to a pixel, so neither does this (#1738).
@@ -2704,9 +2728,8 @@ export class GLRenderer {
                     if (!g.w) continue;
                     const k = s * (g.scale ?? 1), ga = curve[i * 3 + 2], x0 = (g.left - B) * k, y0 = (-g.top - B) * k + (g.dy ?? 0) * s, along = l.ground?.[i * 3] ?? 1;
                     // Rich text: this glyph has its own color or size. The label's values come back after it.
-                    const keep = [c0, c1, c2, gamma, haloGamma, hedge], gs = g.scale ?? 1;
+                    const keep = [c0, c1, c2, gamma, haloGamma, hedge];
                     if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
-                    if (gs !== 1 && hedge < 2) hedge = 0.75 - hw / (s * gs) / SDF_RADIUS;
                     const gcos = Math.cos(ga) * along, gsin = Math.sin(ga) * along;
                     G[OX] = l.x + curve[i * 3]; G[OY] = l.y + curve[i * 3 + 1]; G[COS] = gcos; G[SIN] = gsin; G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w * k; G[Y1] = y0 + g.h * k;
                     G[PX] = l.ground?.[i * 3 + 1] ?? -gsin; G[PY] = l.ground?.[i * 3 + 2] ?? gcos; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
@@ -2729,7 +2752,6 @@ export class GLRenderer {
                         const k = g.scale ?? 1, t = at[j] - shaped.height / 2, x0 = (up[j] ? -mid - g.advance / 2 + (g.left - B) * k : t + (g.left - B) * k) * s, y0 = ((up[j] ? t + (10 + EM * BASELINE) * k - ((g.file || g.local ? 17 + BASELINE * EM : 27.5) - EM) * (k - 1) : mid + EM * BASELINE * k - EM * (k - 1) / 2) - (g.top + B) * k) * s;
                         const keep = [c0, c1, c2, gamma, haloGamma, hedge];
                         if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
-                        if (k !== 1 && hedge < 2) hedge = 0.75 - hw / (s * k) / SDF_RADIUS;
                         G[OX] = l.x; G[OY] = l.y; G[COS] = up[j] ? cos : nx; G[SIN] = up[j] ? sin : ny; G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w * k * s; G[Y1] = y0 + g.h * k * s;
                         G[PX] = up[j] ? nx : -cos; G[PY] = up[j] ? ny : -sin; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
                         glyph(g);
@@ -2750,11 +2772,11 @@ export class GLRenderer {
                     if (g.w) {
                         if (g.scale || g.color || g.dy) {
                             // Rich text: this glyph has its own size or color. The label's values come back after it.
-                            // (The edge keeps the width of the label's, as in MapLibre GL JS, whose edge comes from the size of the
-                            // label and not from the font-scale of the section; #3960.)
+                            // (The edge and the halo keep the label's place in the distance field, as in MapLibre GL JS, whose
+                            // `halo_edge` and gamma come from the size of the label and not from the font-scale of the section, so
+                            // that the halo of a section is wider by its font-scale; #3960, #4028.)
                             const k = g.scale ?? 1, x0 = (pen + (g.left - B) * k) * s, y0 = (baseline + (g.dy ?? 0) - (g.top + B) * k) * s, keep = [c0, c1, c2, gamma, haloGamma, hedge];
                             if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
-                            if (hedge < 2) hedge = 0.75 - hw / (s * k) / SDF_RADIUS;
                             G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w * k * s; G[Y1] = y0 + g.h * k * s; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
                             glyph(g);
                             [c0, c1, c2, gamma, haloGamma, hedge] = keep;

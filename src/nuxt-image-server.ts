@@ -6,7 +6,7 @@
  * The registry is the storage `map-jr-image` of Nitro: under the hash, the options of the image and its attribution, and
  * under `<hash>:<ratio>`, the bytes of each image that the route rendered.
  */
-import {imagePath, type ImageEntry} from './nuxt-image-key.ts';
+import {imageKey, imagePath, stable, type ImageEntry} from './nuxt-image-key.ts';
 import type {ImageFontFace} from './nuxt-fonts.ts';
 import {cleanCredits} from './server/credits.ts';
 // @ts-ignore: the virtual module `#imports` of Nitro, in the server of the application
@@ -25,6 +25,12 @@ const oneAtATime = <T>(render: () => Promise<T>): Promise<T> => {
     queue = run.catch(() => {});
     return run;
 };
+
+// The bounds of the registry in a process (#4071), for a page whose props depend on the request: the new hashes that it writes, the
+// length of the JSON of an entry, and the pixel ratios of an entry (each one image in the storage).
+const MAX_NEW = 1000, MAX_JSON = 100_000, MAX_RATIOS = 4;
+const added = new Set<string>();
+let warned = false;
 
 /** The options of `renderToImage` for the description of an entry, without the rasterizer and the pixel ratio. */
 async function imageOptions(entry: Saved) {
@@ -76,10 +82,15 @@ async function credits(key: string, entry: Saved): Promise<string[]> {
     if (entry.credits) return entry.credits;
     if (entry.description.attribution === false) return [];
     try {
-        const {server, options} = await imageOptions(entry);
-        entry.credits = pageCredits(entry, (await server.renderToSVG(options)).attribution);
-        await useStorage(STORAGE).setItem(key, entry);
-        return entry.credits;
+        // (Through the queue of the images, and another request may have found them while this one waited.)
+        return await oneAtATime(async () => {
+            const saved = await useStorage(STORAGE).getItem(key) as Saved | null;
+            if (saved?.credits && stable({...saved, credits: undefined}) === stable({...entry, credits: undefined})) return entry.credits = saved.credits;
+            const {server, options} = await imageOptions(entry);
+            entry.credits = pageCredits(entry, (await server.renderToSVG(options)).attribution);
+            await useStorage(STORAGE).setItem(key, entry);
+            return entry.credits;
+        });
     } catch (cause) {
         // E23395: The server renders the SVG of a `<MapJrImage>` once to find the credits of its sources, and that render failed, for
         // example because the style did not load. The page shows the image without the credits, and the next server render of the page
@@ -89,23 +100,39 @@ async function credits(key: string, entry: Saved): Promise<string[]> {
     }
 }
 
-/** Writes the options of an image into the registry, and returns its attribution as HTML. In `nuxt generate`, the image files are prerendered too. */
-async function register(event: any, key: string, entry: ImageEntry): Promise<string[]> {
-    const storage = useStorage(STORAGE);
+/**
+ * Writes the options of an image into the registry under the key that this function computes from them (#4082), and returns the key
+ * and the attribution as HTML. In `nuxt generate`, the image files are prerendered too.
+ */
+async function register(event: any, entry: ImageEntry): Promise<{key: string; credits: string[]}> {
+    const storage = useStorage(STORAGE), key = await imageKey(entry);
     let saved = await storage.getItem(key) as Saved | null;
-    if (!saved) await storage.setItem(key, saved = entry);
+    const json = stable({...entry, credits: undefined});
+    if (!saved || stable({...saved, credits: undefined}) !== json) {
+        if (!added.has(key) && (added.size >= MAX_NEW || json.length > MAX_JSON || entry.pixelRatios.length > MAX_RATIOS)) {
+            // E4071: The registry of `<MapJrImage>` in this server process is full (1000 new images), or the options of an image are
+            // larger than 100 000 characters of JSON or have more than 4 pixel ratios. The image is not registered: the route answers 404
+            // for it, and the browser draws the map instead. Props that depend on the request make a new image for each request.
+            if (!warned) { warned = true; console.warn('[map-jr-gl] E4071 <MapJrImage>: the server does not register this image, because the registry has 1000 new images in this process, or the options have more than 100 000 characters of JSON or more than 4 pixelRatios. The browser draws the map instead. Do not make the props depend on the request.'); }
+            return {key, credits: []};
+        }
+        // (Another entry under the same key, which only a collision of SHA-256 makes: the entry of this render replaces it and its images.)
+        if (saved) await Promise.all(saved.pixelRatios.map(r => storage.removeItem(`${key}:${r}`)));
+        added.add(key);
+        await storage.setItem(key, saved = entry);
+    }
     // (The prerenderer of Nitro sends this header with each request, and it reads the same header of the response for more routes,
     // as `prerenderRoutes()` of Nuxt writes it.)
     if (getRequestHeader(event, 'x-nitro-prerender')) {
         const paths = [...saved.pixelRatios.map(r => imagePath(key, saved!.format, r)), `/_map-jr/${key}.json`];
         appendResponseHeader(event, 'x-nitro-prerender', paths.map(encodeURIComponent).join(', '));
     }
-    return credits(key, saved);
+    return {key, credits: await credits(key, saved)};
 }
 
 /** The route `/_map-jr/<hash>.<ext>`, `/_map-jr/<hash>-<ratio>x.<ext>` and `/_map-jr/<hash>.json`: only a hash that a page registered. */
 async function serve(event: any) {
-    const m = /^([0-9a-f]{16})(?:-(\d+(?:\.\d+)?)x)?\.(jpg|png|webp|json)$/.exec(String(event.path).split('?')[0].split('/').pop()!);
+    const m = /^([0-9a-f]{32})(?:-(\d+(?:\.\d+)?)x)?\.(jpg|png|webp|json)$/.exec(String(event.path).split('?')[0].split('/').pop()!);
     const storage = useStorage(STORAGE), key = m?.[1], entry = key && await storage.getItem(key) as Saved | null;
     const ratio = Number(m?.[2] ?? 1), json = m?.[3] === 'json';
     if (!entry || !json && (imagePath(key!, entry.format, ratio) !== `/_map-jr/${m![0]}` || !entry.pixelRatios.includes(ratio))) {
@@ -139,6 +166,6 @@ async function serve(event: any) {
  */
 export default function mapJrImagePlugin(nitroApp: any) {
     nitroApp.hooks.hook('request', (event: any) => {
-        event.context.mapJrImage = {register: (key: string, entry: ImageEntry) => register(event, key, entry), serve: () => serve(event)};
+        event.context.mapJrImage = {register: (entry: ImageEntry) => register(event, entry), serve: () => serve(event)};
     });
 }

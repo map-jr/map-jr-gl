@@ -13,6 +13,17 @@ export type RGBA = [number, number, number, number];
 import {bezier} from '../geo/geo.ts';
 import {VARIANT} from './markers.ts';
 
+/**
+ * The values of the variables of `let`, while a `let` expression is being evaluated; `var` reads them. It has a null
+ * prototype, so a variable named `__proto__` or `constructor` is an ordinary entry. Evaluation is synchronous and
+ * JavaScript is single-threaded, so one shared object is safe: each `let` saves the names it binds and restores them
+ * afterwards, which also gives an inner `let` its own values for a name that an outer one bound.
+ */
+const scope: Record<string, unknown> = Object.create(null);
+// The names that an enclosing `let` binds, counted while an expression compiles, so that a `var` with no binding is a
+// mistake with a message rather than a silent null (the old substitution of values into each `var` caught this).
+const declared = new Map<string, number>();
+
 const colorCache = new Map<string, RGBA | null>();
 /**
  * The value of a CSS color name (#72). A thread with a 2d canvas asks the browser, which knows the same 148 names as
@@ -340,7 +351,17 @@ const math1: Record<string, (a: number) => number> = Object.assign(Object.create
     round: (v: number) => v < 0 ? -Math.round(-v) : Math.round(v), // halves round away from zero
 });
 
+/** The depth of nesting that an expression may have; a deeper one is an error of its layer, not a stack overflow (#4070). */
+const MAX_DEPTH = 1000;
+let depth = 0;
 export function compileExpr(e: any, flags: Flags): Fn {
+    if (!Array.isArray(e)) return () => e;
+    if (depth >= MAX_DEPTH) throw new Error(`an expression is nested more than ${MAX_DEPTH} levels deep`);
+    depth++;
+    try { return compileArray(e, flags); } finally { depth--; }
+}
+
+function compileArray(e: any[], flags: Flags): Fn {
     if (!Array.isArray(e)) {
         return () => e;
     }
@@ -352,6 +373,8 @@ export function compileExpr(e: any, flags: Flags): Fn {
     const op = e[0];
     const arg = (i: number) => compileExpr(e[i], flags);
     const args = (from = 1) => e.slice(from).map((x: any) => compileExpr(x, flags)) as Fn[];
+    // An operator with no case, and a `var` that no `let` binds, are both mistakes with the same message.
+    const unsupported = (): Fn => { warnOnce(`E2148 Unsupported expression "${op}"`); return () => null; };
     switch (op) {
         case 'literal': { const v = e[1]; return () => v; }
         case 'collator': {
@@ -363,6 +386,7 @@ export function compileExpr(e: any, flags: Flags): Fn {
                 if (!k) {
                     const options: Intl.CollatorOptions = {sensitivity: cs ? (ds ? 'variant' : 'case') : ds ? 'accent' : 'base', usage: 'search'};
                     try { k = new Intl.Collator(lang ?? undefined, options); } catch { k = new Intl.Collator(undefined, options); } // a language tag that the browser does not know
+                    if (made.size >= 64) made.clear(); // (a locale from the data cannot grow it without limit)
                     made.set(key, k);
                 }
                 return k;
@@ -501,7 +525,7 @@ export function compileExpr(e: any, flags: Flags): Fn {
             const a = arg(1);
             return c => { const v = colorize(a(c)); return !Array.isArray(v) ? null : COLORS.has(v) ? [v[0] * 255, v[1] * 255, v[2] * 255, v[3]] : [v[0], v[1], v[2], v[3] ?? 1]; };
         }
-        case 'join': { const a = arg(1), b = arg(2); return c => (a(c) ?? []).join(b(c) ?? ''); }
+        case 'join': { const a = arg(1), b = arg(2); return c => { const v = a(c); return Array.isArray(v) ? v.join(b(c) ?? '') : null; }; }
         case 'split': { const a = arg(1), b = arg(2); return c => String(a(c) ?? '').split(b(c) ?? ''); }
         case 'ln2': return () => Math.LN2;
         case 'to-number': case 'number': {
@@ -574,7 +598,8 @@ export function compileExpr(e: any, flags: Flags): Fn {
             const a = arg(1), b = arg(2), from = e.length > 3 ? arg(3) : null;
             return c => {
                 const hay = b(c), needle = a(c), start = from ? from(c) : undefined;
-                if (typeof hay !== 'string' || !SURROGATE.test(hay)) return hay?.indexOf(needle, start) ?? -1;
+                if (!Array.isArray(hay) && typeof hay !== 'string') return -1;
+                if (typeof hay !== 'string' || !SURROGATE.test(hay)) return hay.indexOf(needle, start);
                 // Positions count whole characters, also for characters that take two code units.
                 const chars = [...hay], offset = chars.slice(0, start ?? 0).join('').length, at = hay.indexOf(needle, offset);
                 return at < 0 ? -1 : [...hay.slice(0, at)].length;
@@ -586,7 +611,7 @@ export function compileExpr(e: any, flags: Flags): Fn {
             return c => {
                 const v = a[0](c), from = a[1](c), to = a[2] ? a[2](c) : undefined;
                 if (typeof v === 'string' && SURROGATE.test(v)) return [...v].slice(from, to).join('');
-                return v?.slice(from, to) ?? null;
+                return typeof v === 'string' || Array.isArray(v) ? v.slice(from, to) : null;
             };
         }
         case '+': { const a = args(); return c => a.reduce((s, f) => s + f(c), 0); }
@@ -658,7 +683,9 @@ export function compileExpr(e: any, flags: Flags): Fn {
                         f = null;
                         if (!warned) {
                             warned = true;
-                            warnOnce(`E583 number-format: Intl.NumberFormat does not accept the options ${JSON.stringify({locale: l, 'min-fraction-digits': mn, 'max-fraction-digits': mx, currency: cur, unit: u})} (${(err as Error).message}). The expression gives the number as plain text. Pass a BCP 47 locale, an ISO 4217 currency and a unit that Intl.NumberFormat supports.`);
+                            // (Cut short: a locale from the data can be long.)
+                            const options = JSON.stringify({locale: l, 'min-fraction-digits': mn, 'max-fraction-digits': mx, currency: cur, unit: u}).slice(0, 200);
+                            warnOnce(`E583 number-format: Intl.NumberFormat does not accept the options ${options} (${(err as Error).message}). The expression gives the number as plain text. Pass a BCP 47 locale, an ISO 4217 currency and a unit that Intl.NumberFormat supports.`);
                         }
                     }
                     if (cache.size >= 64) cache.clear();
@@ -668,10 +695,28 @@ export function compileExpr(e: any, flags: Flags): Fn {
             };
         }
         case 'let': {
-            // Variables are substituted structurally at compile time.
-            let body = e[e.length - 1];
-            for (let i = e.length - 3; i >= 1; i -= 2) body = substitute(body, e[i], e[i + 1]);
-            return compileExpr(body, flags);
+            // Each binding is compiled once, and its value is put into `scope` at evaluation, where `var` reads it.
+            // Substituting the value into each `var` of the body at compile time is exponential for a chain where each
+            // binding uses the one before it twice, which a style of about 1 KB can make (security audit 2026-12-10).
+            const names: string[] = [], values: Fn[] = [];
+            // A binding is in scope for the bindings after it and for the body, so its name is counted once its value
+            // has compiled and uncounted once the body has.
+            for (let i = 1; i + 1 < e.length; i += 2) { const name = e[i]; values.push(compileExpr(e[i + 1], flags)); names.push(name); declared.set(name, (declared.get(name) ?? 0) + 1); }
+            const body = compileExpr(e[e.length - 1], flags);
+            for (const name of names) { const n = declared.get(name)! - 1; if (n) declared.set(name, n); else declared.delete(name); }
+            return c => {
+                const saved = names.map(n => scope[n]);
+                // In order, so that a binding can read an earlier one of the same `let`.
+                for (let i = 0; i < names.length; i++) scope[names[i]] = values[i](c);
+                try { return body(c); } finally { for (let i = 0; i < names.length; i++) scope[names[i]] = saved[i]; }
+            };
+        }
+        case 'var': {
+            const name = e[1];
+            // A `var` outside any `let` that binds its name is a mistake, as in MapLibre; warn (as for any unsupported
+            // expression) and give null, instead of a silent null.
+            if (!declared.has(name)) return unsupported();
+            return c => scope[name] ?? null;
         }
         case 'within': case 'distance': {
             geo.wanted = flags.dd = true;
@@ -681,21 +726,10 @@ export function compileExpr(e: any, flags: Flags): Fn {
         default:
             if (math1[op]) { const a = arg(1), f = math1[op]; return c => f(a(c)); }
             if (e === flags.list) return () => e;
-            warnOnce(`E2148 Unsupported expression "${op}"`);
-            return () => null;
+            return unsupported();
     }
 }
 
-function substitute(body: any, name: string, value: any): any {
-    // The options of `image`, `format` and `number-format` are objects of expressions, `params` among them (#2826).
-    if (body && typeof body === 'object' && !Array.isArray(body)) return Object.fromEntries(Object.entries(body).map(([k, v]) => [k, substitute(v, name, value)]));
-    if (!Array.isArray(body)) return body;
-    if (body[0] === 'var' && body[1] === name) return value;
-    if (body[0] === 'literal') return body;
-    // An inner `let` that gives the name a new value hides the outer one in its body (but not in its own values).
-    if (body[0] === 'let') { for (let i = 1; i + 1 < body.length; i += 2) if (body[i] === name) return body.map((x, k) => k % 2 === 0 && k > 0 && k < body.length - 1 ? substitute(x, name, value) : x); }
-    return body.map(x => substitute(x, name, value));
-}
 
 export function isExpressionFilter(f: any): boolean {
     if (f === true || f === false) return true;

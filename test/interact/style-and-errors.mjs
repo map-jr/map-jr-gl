@@ -92,6 +92,27 @@ export default async function styleAndErrors({page, mode, errors}) {
         check(`[${mode}] visibility: an expression of the global state hides a hillshade and a line layer, loads no DEM tiles, and setGlobalStateProperty shows them (#998)`,
             vis.hidden === 0 && vis.foundHidden === 0 && vis.shown && vis.found > 0, JSON.stringify(vis));
     }
+    // #3991: the option globalState of new Map() sets the global state, and setStyle sets it again (or sets the value of its own options).
+    {
+        const gs = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:1000'}));
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#00f'}}]};
+            const map = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style, globalState: {a: 7}});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 10000); });
+            const out = {first: map.getGlobalState().a};
+            map.setStyle({...style});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 5000); });
+            out.again = map.getGlobalState().a;
+            map.setStyle({...style}, {globalState: {a: 9}});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 5000); });
+            out.option = map.getGlobalState().a;
+            map.remove(); el.remove();
+            return out;
+        }, mode).catch(e => ({error: String(e)}));
+        check(`[${mode}] compat: globalState of new Map() and of setStyle sets the global state (#3991)`,
+            gs.first === 7 && gs.again === 7 && gs.option === 9, JSON.stringify(gs));
+    }
     // #3995: getGlobalState() returns the default of the style in the same task as setGlobalStateProperty(name, null), as MapLibre GL JS does.
     {
         const gs = await page.evaluate(async mode => {
@@ -111,6 +132,22 @@ export default async function styleAndErrors({page, mode, errors}) {
         }, mode).catch(e => ({error: String(e)}));
         check(`[${mode}] compat: getGlobalState() returns the default of the style straight after setGlobalStateProperty(name, null) (#3995)`,
             gs.now === 2 && gs.later === 2, JSON.stringify(gs));
+    }
+    // #4076: setGlobalStateProperty("__proto__", value) sets a value like any other name, and does not change the prototype of the state.
+    {
+        const gs = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:1000'}));
+            const map = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1,
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#00f'}}]}});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 10000); });
+            map.setGlobalStateProperty('__proto__', {x: 1});
+            const state = map.getGlobalState(), out = {own: Object.hasOwn(state, '__proto__'), x: state.__proto__?.x, inherited: state.x};
+            map.remove(); el.remove();
+            return out;
+        }, mode).catch(e => ({error: String(e)}));
+        check(`[${mode}] compat: setGlobalStateProperty("__proto__", value) sets a value of that name (#4076)`,
+            gs.own === true && gs.x === 1 && gs.inherited === undefined, JSON.stringify(gs));
     }
     // Two maps on one page with the same source name: each has its own feature state and its own global state.
     {

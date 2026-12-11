@@ -11,20 +11,20 @@ export interface ImageEntry {
 }
 
 /** The JSON of a value with the keys of each object sorted and the fields that are `null` or `undefined` left out. */
-const stable = (v: unknown): string => Array.isArray(v) ? `[${v.map(stable).join(',')}]`
+export const stable = (v: unknown): string => Array.isArray(v) ? `[${v.map(stable).join(',')}]`
     : v && typeof v === 'object' ? `{${Object.keys(v).sort().filter(k => (v as any)[k] != null).map(k => JSON.stringify(k) + ':' + stable((v as any)[k])).join(',')}}`
     : JSON.stringify(v) ?? 'null';
 
-/** A hash of 64 bits as 16 hexadecimal digits: two 32-bit hashes of the text (FNV-1a and a multiply-xorshift). */
-export function imageKey(entry: ImageEntry): string {
-    const s = stable(entry);
-    let a = 0x811c9dc5, b = 0x9747b28c;
-    for (let i = 0; i < s.length; i++) {
-        const c = s.charCodeAt(i);
-        a = Math.imul(a ^ c, 16777619);
-        b = Math.imul(b ^ c, 0x5bd1e995); b ^= b >>> 15;
-    }
-    return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0');
+/**
+ * The key of an entry: the first 128 bits of the SHA-256 of its JSON, as 32 hexadecimal digits (#4082). The server computes the key
+ * of each entry that it registers, so that a request cannot register an entry under the key of another one. In a page that is not
+ * a secure context, the browser has no `crypto.subtle`, and the key is `''`, which the route does not know.
+ */
+export async function imageKey(entry: ImageEntry): Promise<string> {
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle) return '';
+    const hash = new Uint8Array(await subtle.digest('SHA-256', new TextEncoder().encode(stable(entry))));
+    return [...hash.subarray(0, 16)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
 /** The path of the image of `key` at `ratio`, under the `baseURL` of the application: `/_map-jr/<hash>.jpg`, `/_map-jr/<hash>-2x.jpg`. */

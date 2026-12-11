@@ -177,12 +177,40 @@ function surface(tr: Transform, px: number, py: number, r = 1): V3 {
 export function turnTo(tr: Transform, lng: number, lat: number, px: number, py: number, keepSize = true) {
     const lat0 = tr.lat, zoom0 = tr.zoom;
     for (let i = 0; i < 12; i++) {
-        const [mx, my] = toMerc(tr, px, py), dl = ((lng - lngFromMerc(mx)) % 360 + 540) % 360 - 180, dp = lat - latFromMerc(my);
+        // (Not through Mercator, which ends at 85.05°: a place past it could never come under the point; #4132.)
+        const [at, ap] = toLngLat(tr, px, py), dl = ((lng - at) % 360 + 540) % 360 - 180, dp = lat - ap;
         if (Math.abs(dl) < 1e-9 && Math.abs(dp) < 1e-9) break;
         tr.lng = ((tr.lng + dl + 540) % 360 + 360) % 360 - 180;
         tr.lat = clamp(tr.lat + dp, -85.051129, 85.051129);
         if (keepSize) tr.zoom = clamp(zoom0 + sizeZoom(lat0, tr.lat), tr.minZoom, tr.maxZoom);
     }
+}
+
+/**
+ * Zooms to `zoom` around the screen point px, py, as MapLibre GL JS 6.21 does (`rollPitchBearingZoom` of `vertical_perspective_camera_motions.ts`):
+ * the place under the point stays under it. Near the edge of the globe, off the globe, and for a place more than 45° of
+ * longitude from the center, the center moves toward the place by a share of the zoom instead: there the exact turn
+ * swings the globe by tens of degrees from one step to the next, and the zoom, which keeps the size of the planet,
+ * jumped with the latitude (#4121).
+ */
+export function zoomAround(tr: Transform, zoom: number, px: number, py: number) {
+    const [lng, lat] = tr.unproject(px, py), before = tr.zoom;
+    tr.set(undefined, zoom);
+    const dz = tr.zoom - before, lng0 = tr.lng, lat0 = tr.lat, zoom0 = tr.zoom;
+    if (!dz) return;
+    const diff = (a: number, b: number) => ((b - a) % 360 + 540) % 360 - 180, remap = (v: number, a: number, b: number, c: number, d: number) => c + (d - c) * clamp((v - a) / (b - a), 0, 1);
+    // The distance from the center of the globe to the ray through the point, in radii: below 1 the ray meets the globe.
+    const {cam} = frame(tr), dir = ray(tr, px, py), b = dot(cam, dir), dist = Math.hypot(...cam.map((v, i) => v - dir[i] * b));
+    const dLng = diff(lng0, lng), horizon = remap(dist, 0.95, 0.999, 0, 1);
+    const big = remap(tr.worldSize / (2 * PI) / Math.cos(Math.min(Math.abs(lat0), 85.051129) * RAD) / Math.min(tr.width, tr.height), 0.9, 0.5, 1, 0.25);
+    const k = (1 - 2 ** -dz) * Math.min(Math.exp(-Math.max(dist - 1.3, 0) * 0.5), 1 + (big - 1) * horizon);
+    const toLng = lng0 + dLng / (Math.abs(dLng / 180) + 1) * k, toLat = clamp(lat0 + diff(lat0, lat) * k, -90, 90);
+    turnTo(tr, lng, lat, px, py);
+    const w = Math.max(remap(Math.abs(dLng), 45, 85, 0, 1), horizon) ** 0.25;
+    tr.lng = ((tr.lng + diff(tr.lng, toLng) * w) % 360 + 540) % 360 - 180;
+    tr.lat = clamp(tr.lat + diff(tr.lat, toLat) * w, -90, 90);
+    tr.zoom = clamp(zoom0 + sizeZoom(lat0, tr.lat), tr.minZoom, tr.maxZoom);
+    tr.constrain();
 }
 
 /**
@@ -575,10 +603,11 @@ export function holdGlobe(this: any, wanted: Set<string>, frameNo: number) {
 }
 
 /**
- * The atmosphere around the globe, over the layers, as MapLibre GL JS's drawAtmosphere does: only for a style with a
- * `sky`. The blend is atmosphere-blend times the change to the globe, and it fades out as the camera comes within ten
- * heights of the atmosphere (100 km) of the ground. The sun comes from the position of `light`: with the anchor
- * `map` it stays over one place of the globe, with `viewport` (the default) it turns with the view.
+ * The atmosphere around the globe, as MapLibre GL JS's drawAtmosphere draws it: only for a style with a `sky`. The
+ * engine draws it under the labels and the icons (#4097), where MapLibre GL JS draws it over all layers. The blend is
+ * atmosphere-blend times the change to the globe, and it fades out as the camera comes within ten heights of the
+ * atmosphere (100 km) of the ground. The sun comes from the position of `light`: with the anchor `map` it stays over
+ * one place of the globe, with `viewport` (the default) it turns with the view.
  */
 export function drawHalo(this: any, s: Scene) {
     const g = s.globe, tr = s.tr;

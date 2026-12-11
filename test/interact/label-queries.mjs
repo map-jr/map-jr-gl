@@ -896,6 +896,38 @@ export default async function labelQueries({page, mode}) {
         });
         check('[compat] while the camera zooms in, a symbol layer shows a quarter of a level past its minzoom or when the camera stops, and not at its minzoom, with both renderers (#3057)',
             ['main', 'worker'].every(r => minzoomWait[r].far.first >= 15.25 && minzoomWait[r].far.atRest && minzoomWait[r].near.first === null && minzoomWait[r].near.atRest), JSON.stringify(minzoomWait));
+        // A tile of the deepest level of its source is built again for each whole level that a zoom reaches, while the
+        // zoom goes on, as MapLibre GL JS loads the tile of that level. Before, it kept the labels of the level of the start
+        // until the camera stopped, and the placement during a zoom of Liberty differed from the one at rest by 60 labels
+        // (#3067). The source has `maxzoom` 14, and the layer `deep` (minzoom 16) is in the tiles built for 15 and up only:
+        // its red icon is read from the canvas in each `render` event of a zoom from 14.5 to 16.8.
+        const levelBuilt = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const out = {};
+            const pad = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true});
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+                const m = new mod.Map({container: el, renderer, center: [10, 50], zoom: 14.5, attributionControl: false, style: {version: 8,
+                    sources: {p: {type: 'geojson', maxzoom: 14, data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [10, 50]}}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 'deep', type: 'symbol', source: 'p', minzoom: 16, layout: {'icon-image': 'red'}}]}});
+                const red = new Uint8Array(40 * 40 * 4);
+                for (let i = 0; i < red.length; i += 4) red.set([255, 0, 0, 255], i);
+                m.addImage('red', {width: 40, height: 40, data: red});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                let moving = true;
+                const shown = [];
+                m.on('render', () => { const c = m.getCanvas(); pad.drawImage(c, c.width / 2, c.height / 2, 1, 1, 0, 0, 1, 1); if (moving && pad.getImageData(0, 0, 1, 1).data[1] < 230) shown.push(+m.getZoom().toFixed(3)); });
+                const ended = new Promise(r => m.once('moveend', r));
+                m.easeTo({zoom: 16.8, duration: 2000, easing: t => t});
+                await ended; moving = false;
+                out[renderer] = shown[0] ?? null;
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[compat] while the camera zooms past the maxzoom of a source, a symbol layer of a deeper minzoom shows before the zoom stops, with both renderers (#3067)',
+            ['main', 'worker'].every(r => levelBuilt[r] >= 16.25 && levelBuilt[r] < 16.8), JSON.stringify(levelBuilt));
         // A label with an icon and text on a curved line draws both, as MapLibre GL JS does: the icon at the anchor and
         // the text bent along the line (#1732). The line is an arc of about 180 pixels radius with the label at its top
         // (`line-center`), inside one tile so that no tile cuts it, and the ends of the text are lower on the screen than its middle.
@@ -1005,16 +1037,17 @@ export default async function labelQueries({page, mode}) {
         };
         await page.route(/\/test-glyphs-1796\//, route => { const m = /\/test-glyphs-1796\/([^/]+)\/(\d+-\d+)\.pbf/.exec(route.request().url()); return m ? route.fulfill({status: 200, contentType: 'application/x-protobuf', body: boxGlyphs(decodeURIComponent(m[1]), m[2])}) : route.abort(); });
         // The ink of a map that draws `layout` for `feature`, in a 400 x 300 container: the number of lines of ink, and the box of the ink.
-        const inkOf = async (lib, feature, layout) => {
-            await page.evaluate(async ([lib, feature, layout]) => {
+        // (`glyphs` names the route of the glyph files.)
+        const inkOf = async (lib, feature, layout, glyphs = 'test-glyphs-1796') => {
+            await page.evaluate(async ([lib, feature, layout, glyphs]) => {
                 const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
                 if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
                 const el = window.inkEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
-                const m = window.inkMap = new mod.Map({container: el, renderer: 'main', center: feature.geometry.type === 'Point' ? [0, 0] : [45, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8, glyphs: location.origin + '/test-glyphs-1796/{fontstack}/{range}.pbf',
+                const m = window.inkMap = new mod.Map({container: el, renderer: 'main', center: feature.geometry.type === 'Point' ? [0, 0] : [45, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8, glyphs: location.origin + `/${glyphs}/{fontstack}/{range}.pbf`,
                     sources: {s: {type: 'geojson', data: feature}},
                     layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}}, {id: 't', type: 'symbol', source: 's', layout: {'text-font': ['Box'], 'text-size': 24, 'text-allow-overlap': true, ...layout}, paint: {'text-color': '#fff'}}]}});
                 await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
-            }, [lib, feature, layout]);
+            }, [lib, feature, layout, glyphs]);
             // MapLibre GL JS draws after its idle event too, so the screenshot waits for a frame.
             await page.waitForTimeout(300);
             const shot = (await page.screenshot({clip: {x: 0, y: 0, width: 400, height: 300}})).toString('base64');
@@ -1054,5 +1087,12 @@ export default async function labelQueries({page, mode}) {
         check('[main] Thai text without spaces breaks between words into lines of the same box as in MapLibre GL JS (#1796)',
             tall(thaiBreakMl) && tall(thaiBreakOurs) && Math.abs(thaiBreakOurs.y1 - thaiBreakOurs.y0 - (thaiBreakMl.y1 - thaiBreakMl.y0)) <= 6
                 && Math.abs(centerX(thaiBreakOurs) - centerX(thaiBreakMl)) <= 4 && Math.abs((thaiBreakOurs.x1 - thaiBreakOurs.x0) - (thaiBreakMl.x1 - thaiBreakMl.x0)) <= 12, JSON.stringify({thaiBreakOurs, thaiBreakMl}));
+        // CJK in a style with glyphs: the glyph file of Open Sans Semibold (route /test-glyphs-2942/) does not have it, so both libraries
+        // draw it from a local font, and MapLibre GL JS puts such a glyph 0.88 units of a 24 px em lower than a glyph of a file
+        // (2.6 pixels at size 72). The top and the bottom of the ink are where MapLibre GL JS draws them, within 1 pixel (#4027).
+        const cjk = {'text-field': '中国', 'text-size': 72, 'text-font': ['Open Sans Semibold']};
+        const cjkOurs = await inkOf('ours', point, cjk, 'test-glyphs-2942'), cjkMl = await inkOf('ml', point, cjk, 'test-glyphs-2942');
+        check('[main] CJK text drawn from a local font in a style with glyphs has the height of MapLibre GL JS, within 1 pixel (#4027)',
+            cjkMl.lines === 1 && cjkMl.y1 - cjkMl.y0 > 40 && Math.abs(cjkOurs.y0 - cjkMl.y0) <= 1 && Math.abs(cjkOurs.y1 - cjkMl.y1) <= 1, JSON.stringify({cjkOurs, cjkMl}));
     }
 }

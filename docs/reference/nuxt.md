@@ -303,14 +303,23 @@ The component renders this HTML. The class names are for the CSS of the applicat
 How the image is made:
 
 - When the server renders the page, the component writes its options into the Nitro storage `map-jr-image`, under a
-  hash of the options. The hash is the name of the image in `/_map-jr/<hash>.jpg`, `/_map-jr/<hash>-2x.jpg` and so on.
+  hash of the options that the server computes: the first 128 bits of the SHA-256 of their JSON, as 32 hexadecimal
+  digits. The hash is the name of the image in `/_map-jr/<hash>.jpg`, `/_map-jr/<hash>-2x.jpg` and so on.
 - The route `/_map-jr/**` renders an image with [`renderToImage`](server.md#rendertoimage) at the first request, and it
   keeps the bytes in the same storage. A later request reads them from there. The response has
   `cache-control: public, max-age=86400`.
 - The route renders only a hash that a page has written into the storage. It answers 404 for any other hash, and for a
-  pixel ratio or a format that the page did not ask for. A visitor cannot make the server render other maps.
+  pixel ratio or a format that the page did not ask for. With fixed props, a visitor cannot make the server render other
+  maps. When the props depend on the request (a query parameter, for example), each request can register a new image.
+- A server process registers at most 1000 new images, and it does not register options with more than 100 000
+  characters of JSON or more than 4 pixel ratios. It prints [E4071](messages.md#e4071) once and registers no more, the
+  route answers 404 for such an image, and the browser draws the map instead.
+- A request cannot choose the hash under which its options are registered, so a page whose props depend on the request
+  cannot replace the image of another page. Under a hash that has the entry of other options, which only a collision of
+  SHA-256 can give, a server render replaces that entry and removes its images.
 - One image renders at a time in a server process, to bound the memory (see
-  [Memory](../guide/server-rendering.md#memory)). The first request of an image takes from a fraction of a second to a
+  [Memory](../guide/server-rendering.md#memory)). The server render that finds the attribution of an image waits in the
+  same queue. The first request of an image takes from a fraction of a second to a
   few seconds, so prerender the pages or keep the storage.
 - `nuxt generate` writes each image of a prerendered page as a file of `.output/public/_map-jr/`.
 
@@ -321,8 +330,9 @@ Limits:
   an edge preset, an instance does not see what another one has written: mount the storage on a shared driver there,
   such as Redis or Cloudflare KV.
 - When the browser renders the component without a server render, after a navigation in the application or after a
-  change of a prop, the route knows the hash only if a server render has written the same options before. The component
-  asks `/_map-jr/<hash>.json` first, and it sets no `src` on the `<img>` before the answer, so that no broken image shows.
+  change of a prop, the route knows the hash only if a server render has written the same options before. The browser
+  computes the hash with `crypto.subtle`, which a page has only in a secure context (HTTPS or `localhost`): on a page of
+  plain HTTP the component always draws the map. The component asks `/_map-jr/<hash>.json` first, and it sets no `src` on the `<img>` before the answer, so that no broken image shows.
   - When the route answers 404, the component loads the map code and draws the same description as a map with
     `interactive: false` (no gesture) in a box of the same width and height. The box has `role="img"` and `alt` as
     its `aria-label`, and the attribution is the one that the map draws.

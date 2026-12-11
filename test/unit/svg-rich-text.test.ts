@@ -7,12 +7,12 @@ import {compileExpr} from '../../src/style/expr.ts';
 import {EstimateShaper, loadColumns} from '../../src/labels/text.ts';
 import {renderSVG} from '../../src/server/svg.ts';
 
-const draw = (format: unknown[]) => {
+const draw = (format: unknown[], halo = 0) => {
     const tr = new Transform(); tr.width = 200; tr.height = 100; tr.set([0, 0], 3, 0, 0);
     const L = compileLayer({id: 'l', type: 'symbol', source: 's', layout: {'text-field': format}} as any)!;
     const text = compileExpr(format as any, {dd: false, zoom: false})({zoom: 0, f: null} as any) as string;
     const shaped = new EstimateShaper().shape(text, '400|Open Sans', 10, 0);
-    const src = {font: '400|Open Sans', color: [0, 0, 0, 1], halo: [0, 0, 0, 0], haloWidth: 0, haloBlur: 0, spacing: 0, justify: 0.5};
+    const src = {font: '400|Open Sans', color: [0, 0, 0, 1], halo: [1, 1, 1, halo ? 1 : 0], haloWidth: halo, haloBlur: 0, spacing: 0, justify: 0.5};
     return renderSVG({tr, layers: [L], items: new Map(), labels: [{shaped, src, size: 16, x: 100, y: 50, angle: 0} as any], fontFamily: 'sans-serif'});
 };
 
@@ -28,6 +28,15 @@ test('the font of a section is mapped as the font of the layer, and the text is 
     const svg = draw(['format', 'a<b', {'text-font': ['literal', ['Arial Bold']]}, '&c', {'text-color': '#00ff00'}]);
     assert.match(svg, /<tspan font-size="16" font-family="[^"]*Arial[^"]*"[^>]*>a&#60;b<\/tspan>/);
     assert.match(svg, />&#38;c<\/tspan>/);
+});
+
+// As in MapLibre GL JS, the halo of a section is wider by its font-scale (#4028).
+test('the halo of a section with a font-scale is wider by that scale', () => {
+    const svg = draw(['format', 'Big', {'font-scale': 2}, ' small', {}], 4);
+    const spans = [...svg.matchAll(/<tspan([^>]*)>([^<]*)<\/tspan>/g)];
+    assert.match(spans[0][1], /stroke-width="16"/, svg);
+    assert.doesNotMatch(spans[1][1], /stroke-width/, svg);
+    assert.match(svg, /<text[^>]* stroke-width="8"/, svg);
 });
 
 test('a label without sections has no tspan', () => {

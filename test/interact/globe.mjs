@@ -109,6 +109,41 @@ export default async function globe({page, mode, workerCan}) {
         const back = await redPixels();
         await page.evaluate(() => { const el = window.farMap.getContainer(); window.farMap.remove(); el.remove(); });
         check(`[${mode}] the globe: a label that turns behind the globe is not drawn in the next frame`, front > 50 && back === 0, JSON.stringify({front, back}));
+        // The atmosphere of a `sky` is drawn under the labels (#4097): a black label in the bright band of the atmosphere near
+        // the edge of the globe keeps the pixels of its letters as they are without a sky. (With the atmosphere over the
+        // labels, the letters were lighter by 119 of 255 on average, ran 2026-12-10.)
+        {
+            const shot = async sky => {
+                const at = await page.evaluate(async ({renderer, sky}) => {
+                    const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:600px;z-index:60;background:#fff'}));
+                    const style = {version: 8, projection: {type: 'globe'}, ...sky ? {sky: {'atmosphere-blend': 1}} : {}, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [-51, 55]}}},
+                        layers: [{id: 'bg', type: 'background', paint: {'background-color': '#0000ff'}}, {id: 'l', type: 'symbol', source: 'p', layout: {'text-field': 'W', 'text-size': 32, 'text-allow-overlap': true}, paint: {'text-color': '#000000'}}]};
+                    const map = window.haloMap = new mod.Map({container: el, style, center: [0, 0], zoom: 1.6, renderer, attributionControl: false});
+                    await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+                    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                    const p = map.project([-51, 55]);
+                    return [Math.round(p.x), Math.round(p.y)];
+                }, {renderer: mode, sky});
+                const png = PNG.sync.read(await page.screenshot({clip: {x: 0, y: 0, width: 600, height: 600}}));
+                await page.evaluate(() => { const el = window.haloMap.getContainer(); window.haloMap.remove(); el.remove(); });
+                return {at, png};
+            };
+            const lit = await shot(true), plain = await shot(false);
+            // (The pixels that are black or nearly black without the sky are the inside of the letter; its edges blend with
+            // the color under them, which the atmosphere changes.)
+            // (`band` is how much the sky lightens the blue ground around the letter: without it, the check proves nothing.)
+            let n = 0, sum = 0, worst = 0, band = 0;
+            const [cx, cy] = plain.at, w = plain.png.width;
+            for (let y = cy - 20; y < cy + 20; y++) for (let x = cx - 20; x < cx + 20; x++) {
+                const i = (y * w + x) * 4, was = plain.png.data.subarray(i, i + 3), now = lit.png.data.subarray(i, i + 3);
+                if (was.join() === '0,0,255') band = Math.max(band, now[0] - was[0]);
+                if (was[2] > 8) continue;
+                const d = Math.max(...[0, 1, 2].map(k => now[k] - was[k]));
+                n++; sum += d; worst = Math.max(worst, d);
+            }
+            check(`[${mode}] the globe: the atmosphere of a sky is drawn under the labels, so a label near the edge of the globe keeps its color (#4097)`,
+                lit.at.join() === plain.at.join() && n > 50 && sum / n < 10 && band > 40, JSON.stringify({at: plain.at, n, mean: +(sum / n).toFixed(1), worst, band}));
+        }
         // A fill-extrusion layer draws on the globe at zoom 4, with its height along the normal of the sphere, and not
         // when it is on the far side (#1429).
         const towers = await page.evaluate(async renderer => {
@@ -434,6 +469,78 @@ export default async function globe({page, mode, workerCan}) {
         const edgeOurs = await edgeDrag('ours'), edgeMl = await edgeDrag('ml');
         check(`[${mode}] the globe: the pointer moves of one frame turn the globe once, and a drag near its edge ends where MapLibre GL JS ends (#479)`,
             edgeOurs.length === 2 && edgeMl.length === 2 && Math.hypot(edgeOurs[0] - edgeMl[0], edgeOurs[1] - edgeMl[1]) < 0.1, JSON.stringify({edgeOurs, edgeMl}));
+        // A trackpad pinch (Ctrl + wheel with small deltas, one event in each frame) with the pointer 3 px inside the edge
+        // of the globe at zoom 1 zooms in at each frame. The exact turn swung the center between 49° and 10° of latitude
+        // from one frame to the next, and the zoom that keeps the size of the planet went down to 0.57 and back up by
+        // 1.07 in one frame (#4121); MapLibre GL JS moves the center toward the place there instead.
+        const edgeZoom = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 30], zoom: 1, attributionControl: false, style: {version: 8, projection: {type: 'globe'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            let x = 200;
+            while (x < 400) { const p = m.project(m.unproject([x + 1, 200])); if (Math.hypot(p.x - x - 1, p.y - 200) > 1) break; x++; }
+            const c = m.getCanvas(), r = c.getBoundingClientRect(), frame = () => new Promise(f => requestAnimationFrame(() => f()));
+            const zooms = [m.getZoom()];
+            for (let i = 0; i < 40; i++) {
+                c.dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, ctrlKey: true, deltaY: -3, deltaMode: 0, clientX: r.left + x - 3, clientY: r.top + 200}));
+                await frame();
+                zooms.push(m.getZoom());
+            }
+            for (let i = 0; i < 10; i++) { await frame(); zooms.push(m.getZoom()); }
+            m.remove(); el.remove();
+            const steps = zooms.slice(1).map((z, i) => z - zooms[i]);
+            return {edge: x, start: zooms[0], end: zooms.at(-1), down: Math.min(...steps), up: Math.max(...steps)};
+        }, mode);
+        check(`[${mode}] the globe: a trackpad pinch at the edge of the globe at zoom 1 zooms in at each frame, without a jump of the zoom (#4121)`,
+            edgeZoom.end > edgeZoom.start + 0.5 && edgeZoom.down > -0.01 && edgeZoom.up < 0.2, JSON.stringify(edgeZoom));
+        // On the open part of the globe the same pinch keeps the place under the pointer, as MapLibre GL JS does: also
+        // with a pitch and a bearing. (A change of zoom for the latitude after the turn moved the place by 15 and 21 px.)
+        const keptPlace = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 30], zoom: 1, attributionControl: false, style: {version: 8, projection: {type: 'globe'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            const c = m.getCanvas(), r = c.getBoundingClientRect(), frame = () => new Promise(f => requestAnimationFrame(() => f())), out = {};
+            for (const [name, camera, [x, y]] of [['zoom 1', {zoom: 1}, [200, 140]], ['zoom 3, pitch 45, bearing 60', {zoom: 3, pitch: 45, bearing: 60}, [100, 120]]]) {
+                m.jumpTo({center: [10, 30], bearing: 0, pitch: 0, ...camera});
+                await new Promise(f => setTimeout(f, 300));
+                const place = m.unproject([x, y]), zoom = m.getZoom();
+                for (let i = 0; i < 40; i++) {
+                    c.dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, ctrlKey: true, deltaY: -3, deltaMode: 0, clientX: r.left + x, clientY: r.top + y}));
+                    await frame();
+                }
+                await new Promise(f => setTimeout(f, 300));
+                const p = m.project(place);
+                out[name] = {zoomed: +(m.getZoom() - zoom).toFixed(3), off: +Math.hypot(p.x - x, p.y - y).toFixed(2)};
+            }
+            m.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] the globe: a trackpad pinch on the open globe keeps the place under the pointer within 1 px, also with a pitch and a bearing (#4121)`,
+            Object.values(keptPlace).every(k => k.zoomed > 0.5 && k.off < 1), JSON.stringify(keptPlace));
+        // A pinch around a place past 85.05° of latitude (-85.19 here) zooms in at each frame and keeps the place under the
+        // pointer, as MapLibre GL JS does (+0.018 in each frame, the center to -84.09). The turn measured the place through
+        // Mercator, which ends at 85.05°: the first frame pulled the center to the clamp and dropped the zoom by 0.256 (#4132).
+        const pastClamp = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+            const m = new mod.Map({container: el, renderer, center: [10, -84], zoom: 2.5, attributionControl: false, style: {version: 8, projection: {type: 'globe'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            const c = m.getCanvas(), r = c.getBoundingClientRect(), frame = () => new Promise(f => requestAnimationFrame(() => f()));
+            const place = m.unproject([120, 300]), zooms = [m.getZoom()];
+            for (let i = 0; i < 6; i++) {
+                c.dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, ctrlKey: true, deltaY: -3, deltaMode: 0, clientX: r.left + 120, clientY: r.top + 300}));
+                await frame(); await frame();
+                zooms.push(m.getZoom());
+            }
+            await new Promise(f => setTimeout(f, 300));
+            const p = m.project(place), out = {placeLat: +place.lat.toFixed(3), down: Math.min(...zooms.slice(1).map((z, i) => z - zooms[i])), zoomed: +(m.getZoom() - zooms[0]).toFixed(3), lat: +m.getCenter().lat.toFixed(3), off: +Math.hypot(p.x - 120, p.y - 300).toFixed(2)};
+            m.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] the globe: a pinch around a place past 85.05° zooms in at each frame and keeps the place under the pointer (#4132)`,
+            pastClamp.placeLat < -85.06 && pastClamp.down > -0.01 && pastClamp.zoomed > 0.05 && pastClamp.lat > -85 && pastClamp.off < 1, JSON.stringify(pastClamp));
         // A flat projection keeps the world in view as Mercator does, on a map as tall as a phone. A drag down by 200 px
         // at zoom 0 and 1, by mouse and by touch, leaves the zoom as it is (#2816: it went to -2, and the world grew). A
         // zoom out by wheel and by pinch from zoom 2, several times and after a pan, ends with the world as small as at

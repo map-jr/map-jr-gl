@@ -2,3 +2,5 @@
 export const LOSE_CONTEXT = 'WEBGL_lose_context';
 /** The layer types whose shaders and drawing code are the part `layers`, which loads on demand (layers-more.ts, #2215). */
 export const RARE_LAYERS = /^(heatmap|hillshade|color-relief)$/;
+/** Whether the `sky` of a style draws space around the globe, whose code is the part `space` (#4108). */
+export const hasSpace = (sky: unknown) => !!sky && typeof sky === 'object' && ['space-color', 'star-intensity', 'milky-way-intensity'].some(k => (sky as Record<string, unknown>)[k] !== undefined);

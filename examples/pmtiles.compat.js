@@ -11,7 +11,7 @@ map.getContainer().after(readout);
 
 map.on('load', () => {
   // A PMTiles file on a usual file host. You do not need the pmtiles library or `addProtocol`.
-  map.addSource('admin', {type: 'vector', url: 'pmtiles://' + boundaryFile});
+  map.addSource('admin', {type: 'vector', url: boundaryFile});
   map.addLayer({id: 'states', type: 'line', source: 'admin', 'source-layer': 'states', minzoom: 3,
     paint: {'line-color': '#7c66dc', 'line-width': 0.6, 'line-opacity': 0.6}});
   map.addLayer({id: 'countries', type: 'line', source: 'admin', 'source-layer': 'countries',

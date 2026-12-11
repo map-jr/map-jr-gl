@@ -148,7 +148,27 @@ of a source with its layer.
 A source has one of the types of the MapLibre style specification, `video` and `canvas` included. See
 [Show a video or a canvas](../guide/data.md#show-a-video-or-a-canvas).
 
+A `url` of a `vector`, `raster` or `raster-dem` source that ends in `.pmtiles` (the query and the hash are ignored, and the case does not matter) reads a PMTiles archive, for example `url: 'https://example.com/world.pmtiles'`. See [PMTiles](../recipes/pmtiles.md).
+
 To change the features of a GeoJSON source, set them in [`data`](#data). A changed source in `sources` [loads the style again](#style).
+
+### Size bounds of files
+
+The map bounds the size of each file that a style, a source or an image names, in both entries. A file above its bound
+fails alone, as a failed request of that file does: the message E1163 names the file and its URL, and the map goes on without it. A
+tile above its bound is not requested again.
+
+| File | Bound |
+| --- | --- |
+| A tile (vector, `raster`, `raster-dem`), after the browser has removed the `Content-Encoding` | 32 MiB (33,554,432 bytes) |
+| A style or a TileJSON file | 32 MiB |
+| A GeoJSON file | 500,000,000 bytes |
+| The image of a `raster` or `raster-dem` tile | 16,777,216 pixels (4096 × 4096) |
+| A sprite sheet, the image of an `image` source, or an image of `images` or `addImage` (also the size that its `width` and `height` give) | 67,108,864 pixels (8192 × 8192), and for a sprite sheet and an `image` source no side longer than the `MAX_TEXTURE_SIZE` of the GPU |
+| An attribution of a source | 10,000 characters; a longer one is left out with the warning E14068 |
+
+The map reads the size of a PNG, JPEG, GIF or WebP image from its header, so an image above its bound is not decoded. An
+image of another format is checked once it is decoded. An image of `images` or `addImage` above its bound fails with E4068.
 
 ### `geometrySeed`
 
@@ -1001,11 +1021,16 @@ const token = sessionStorage.getItem('tiles-token');
 createMap('map', {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   transformRequest: (url, resourceType) =>
-    resourceType === 'Tile' && url.startsWith('https://tiles.example.com/')
+    resourceType === 'Tile' && new URL(url, location.href).host === 'tiles.example.com'
       ? {url, headers: {Authorization: 'Bearer ' + token}}
       : undefined,
 });
 ```
+
+The URLs of tiles, glyphs, sprites and images come from the style and from TileJSON, which can be written by another
+party. Check the host of a URL before the function adds a token, so that the token goes only to the server that
+should have it. The example compares the host with `new URL(url).host`; a test with `startsWith` on a string that has
+no path, such as `'https://tiles.example.com'`, also accepts `https://tiles.example.com.evil.test/`.
 
 The kinds are `Style`, `Source`, `Tile`, `Glyphs`, `SpriteJSON`, `SpriteImage`, `Image` and `Font`. The second
 parameter has the type `ResourceType`, which `@map-jr/map-jr-gl` exports. The type also has the kind `Unknown`, as in

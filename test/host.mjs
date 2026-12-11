@@ -1075,6 +1075,36 @@ for (const renderer of renderers) {
         check(flatName, flatOk, JSON.stringify(flat));
         }
 
+        // 3b1. Space around the globe (#4108): `space-color` of `sky` fills the space around the sphere, `star-intensity`
+        // draws stars there and not on the sphere, and a sky without them leaves the space transparent as before. The
+        // left 120 px of a 600 by 400 view at zoom 1 are space; the middle is the sphere.
+        const spaceName = `[${renderer}] sky: space-color fills the space around the globe, star-intensity draws stars there and not on the sphere, and a sky without them leaves it transparent (#4108)`;
+        if (!drawsInWorker) skip(spaceName, noWorkerRender);
+        else {
+        const space = await page.evaluate(async renderer => {
+            const out = {};
+            for (const [name, sky] of [['none', {}], ['color', {'space-color': '#203040'}], ['stars', {'space-color': '#000000', 'star-intensity': 1}]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const style = {version: 8, projection: {type: 'globe'}, sky, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#408060'}}]};
+                const host = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false});
+                try {
+                    await t.idle(host);
+                    const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                    c.drawImage(bmp, 0, 0);
+                    const k = bmp.width / 600, d = c.getImageData(0, 0, Math.round(120 * k), bmp.height).data;
+                    let bright = 0;
+                    for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 300) bright++;
+                    out[name] = {corner: [...c.getImageData(2, 2, 1, 1).data], middle: [...c.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data], bright};
+                } catch (e) { out[name] = String(e); }
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        const near = (px, want) => Array.isArray(px) && px.every((v, i) => Math.abs(v - want[i]) <= 3);
+        check(spaceName, space.none?.corner?.[3] === 0 && space.none.bright === 0 && near(space.color?.corner, [0x20, 0x30, 0x40, 255]) && space.color.bright === 0
+            && space.stars?.bright > 20 && near(space.stars.middle, [0x40, 0x80, 0x60, 255]), JSON.stringify(space));
+        }
+
         // 3b1a. In `identity` the world square is not stretched to fill a view that is larger (#2796): at zoom 0 the
         // 512 px world sits in the middle of an 800 by 300 px view, and the background is drawn on the square only, as in
         // MapLibre GL JS. (The pixels are read 20 px from the west edge of the view and in its middle, at the device ratio.)
@@ -2932,7 +2962,7 @@ for (const renderer of renderers) {
         // Icons that need no place among the labels are drawn from buffers of the tiles. The picture is the same as for
         // icons that are placed with the labels (a sort key makes the layer use that way). The style has no labels here:
         // a label is drawn over a placed icon.
-        const shot = async () => { await page.evaluate(() => window.t.settle()); return (await page.screenshot()).toString('base64'); };
+        const shot = async view => { await page.evaluate(view => window.t.settle(view), view); return (await page.screenshot()).toString('base64'); };
         await page.evaluate(() => {
             const t = window.t, c = t.host.state.get().view.center;
             let seed = 7; const rand = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
@@ -2941,32 +2971,41 @@ for (const renderer of renderers) {
             t.arrows = more => ({...t.style, sources: {...t.style.sources, arrows: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
                 layers: [...t.style.layers.filter(l => l.type !== 'symbol'), {id: 'arrows', type: 'symbol', source: 'arrows', paint: {'icon-opacity': ['get', 'alpha'], 'icon-translate': [7, 3]},
                     layout: {'icon-image': 'arrow', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-anchor': 'top-left', 'icon-offset': [6, -4], 'icon-size': ['get', 'size'], 'icon-rotate': ['get', 'turn'], ...more}}]});
-            // (The map is idle and stays idle for a second. The store calls back only on a change, so a map that is
-            // already idle counts from now: a change that the map makes without leaving idle would otherwise wait 30 s.)
-            t.settle = () => new Promise(done => { let at = t.host.state.get().idle ? performance.now() : 0; const off = t.host.state.subscribe(s => s.idle, idle => { at = idle ? performance.now() : 0; }), timer = setInterval(() => { if (at && performance.now() - at > 1000) { clearInterval(timer); off(); done(); } }, 100); setTimeout(done, 30000); });
+            // (The state has the bearing and the pitch of `view`, and the map is idle and stays idle for a second. The store
+            // calls back only on a change, so a map that is already idle counts from now: a change that the map makes
+            // without leaving idle would otherwise wait 30 s. The state keeps the view before a moveTo() until the engine
+            // reports the new one, and on the macOS runner that report came more than a second late: without the view,
+            // the second was counted on the old state, and the picture was taken before the turn (#3621).)
+            t.settle = view => new Promise(done => {
+                const there = () => { const v = t.host.state.get().view; return !view || Math.abs(v.bearing - view.bearing) < 0.01 && Math.abs(v.pitch - view.pitch) < 0.01; };
+                let at = t.host.state.get().idle && there() ? performance.now() : 0;
+                const off = t.host.state.subscribe(s => s.idle, idle => { at = idle && there() ? performance.now() : 0; });
+                const timer = setInterval(() => { if (!at && t.host.state.get().idle && there()) at = performance.now(); if (at && performance.now() - at > 1000) { clearInterval(timer); off(); done(); } }, 100);
+                setTimeout(done, 30000);
+            });
             t.host.moveTo({bearing: 0, pitch: 0}); // (an earlier test turned the map)
             t.host.update(t.spec = {...t.spec, style: t.arrows({}), images: {arrow: '<svg viewBox="0 0 24 30"><path d="M12 1 23 29 12 22 1 29z" fill="#d6453d" stroke="#fff" stroke-width="1.5"/></svg>'}});
         });
         // (While the map moves, the engine says how many icons it placed among the labels: none of those of the buffers.)
         await page.evaluate(() => { const t = window.t; t.placed = []; t.host.listen('stats', e => t.placed.push(e.labels)); });
-        const flat = await shot();
+        const flat = await shot({bearing: 0, pitch: 0});
         // (The count starts when the new style has settled: a `stats` of the first frames after the update also counts
         // the labels of the style before while they fade out. The first count was 25 on the macOS Firefox runner; #4052.)
         await page.evaluate(() => window.t.placed.splice(0));
         // (A turn in one step: the frame of the turn keeps the old order of the icons, and the frame after it, which
         // nothing else asks for, has the order of symbol-z-order.)
         await page.evaluate(() => window.t.host.moveTo({bearing: 40, pitch: 50}));
-        const jumped = await shot();
+        const jumped = await shot({bearing: 40, pitch: 50});
         await page.evaluate(() => window.t.host.moveTo({bearing: 0, pitch: 0}));
-        await shot();
+        await shot({bearing: 0, pitch: 0});
         await page.evaluate(() => window.t.host.moveTo({bearing: 40, pitch: 50, duration: 2500}));
-        const tilted = await shot();
+        const tilted = await shot({bearing: 40, pitch: 50});
         const placedFromBuffers = await page.evaluate(() => window.t.placed.splice(0));
         await page.evaluate(() => { const t = window.t; t.host.update(t.spec = {...t.spec, style: t.arrows({'symbol-sort-key': 1})}); });
-        const tiltedPlaced = await shot();
+        const tiltedPlaced = await shot({bearing: 40, pitch: 50});
         await page.evaluate(() => window.t.placed.splice(0));
         await page.evaluate(() => window.t.host.moveTo({bearing: 0, pitch: 0, duration: 2500}));
-        const flatPlaced = await shot();
+        const flatPlaced = await shot({bearing: 0, pitch: 0});
         const placedWithLabels = await page.evaluate(() => window.t.placed.splice(0));
         const same = await page.evaluate(async pairs => {
             const pixels = async png => { const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bitmap.width, height: bitmap.height}).getContext('2d'); c.drawImage(bitmap, 0, 0); return c.getImageData(0, 0, bitmap.width, bitmap.height).data; };
@@ -4563,7 +4602,12 @@ for (const renderer of renderers) {
 
         // 5b. One method to find features, and the same question kept up to date.
         const found = await page.evaluate(async () => {
-            const h = window.t.host, c = h.state.get().view.center, wait = ms => new Promise(r => setTimeout(r, ms));
+            const h = window.t.host, wait = ms => new Promise(r => setTimeout(r, ms));
+            // Earlier checks leave the view anywhere, so the check sets its starting view and waits until the map is still and idle (#3812).
+            const start = window.t.spec.initialView;
+            h.moveTo({center: start.center, zoom: start.zoom, bearing: 0, pitch: 0, duration: 0});
+            for (let i = 0, end = Date.now() + 8000; Date.now() < end; i = h.state.get().idle ? i + 1 : 0) { if (i >= 6) break; await wait(100); }
+            const c = h.state.get().view.center;
             const sources = Object.keys(window.t.spec.style.sources).filter(id => window.t.spec.style.sources[id].type === 'vector');
             const drawnAtPoint = await h.queryFeatures({x: 450, y: 300}), drawnAtPosition = await h.queryFeatures(c), drawnAll = await h.queryFeatures();
             const layers = [...new Set(drawnAll.map(f => f.layer.id))].slice(0, 1), drawnInLayer = await h.queryFeatures({layers}), drawnInLayerToo = await h.queryFeatures(undefined, {layers});
@@ -5664,12 +5708,30 @@ for (const renderer of renderers) {
     await page.close();
 }
 
+// Apple's software renderer (macOS runner, no GPU) takes 70 s for each fill of the glyph atlas, so the two checks below
+// that fill it two or three times time out there (#4050). They are skipped only when WebGL reports that renderer. When
+// no WebGL context can be made, the checks run as before.
+const appleSoftware = async () => {
+    const page = await browser.newPage();
+    try {
+        return await page.evaluate(() => {
+            const gl = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
+            if (!gl) return '';
+            const info = gl.getExtension('WEBGL_debug_renderer_info');
+            return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+        });
+    } catch { return ''; } finally { await page.close(); }
+};
+const glyphAtlasRenderer = await appleSoftware();
+const glyphAtlasSkip = glyphAtlasRenderer.includes('Apple Software Renderer') ? `WebGL is "${glyphAtlasRenderer}": each fill of the glyph atlas takes about 70 s there (#4050)` : '';
+
 // Text of one view that needs more glyphs than the glyph atlas holds (#3046): 9000 different ideographs, about two and
 // a half atlases. The map shows the labels whose text fits, warns once, and is idle. After a pan away and back, the view
 // is the same to the pixel. (Before, the atlas was emptied twice in each placement, and the first labels of the result
 // pointed at glyphs that it no longer had: what they showed depended on what the atlas held before.) About three
 // quarters of the cells of 30 × 30 pixels have text.
-{
+if (glyphAtlasSkip) skip('text of one view that needs more than the glyph atlas (#3046)', glyphAtlasSkip);
+else {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     const warnings = [];
     page.on('console', m => { if (m.text().includes('E3046')) warnings.push(m.text()); });
@@ -5726,7 +5788,8 @@ for (const renderer of renderers) {
 // glyphs of the atlas and do not draw them again. (Before, each placement emptied the atlas, placed three times and drew
 // every glyph of the view again with the canvas, and the zoom lagged.) The count is of the calls of `fillText` during a
 // zoom of 2 s, against the glyphs of one view (about 7500).
-{
+if (glyphAtlasSkip) skip('a slow zoom over text that needs more than the glyph atlas (#3096)', glyphAtlasSkip);
+else {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     try {
         await page.goto(`${origin}/style.json`);
@@ -6788,7 +6851,8 @@ for (const code of ['core', 'compat', 'svelte', 'element']) {
     const readout = () => page.evaluate(() => document.querySelector('.readout').textContent);
     const open = async id => { await page.goto(`${origin}/site/examples/run.html?id=${id}&form=${code}`); await settled(id); await page.waitForTimeout(300); };
     const whitehall = [-74.0131, 40.7013], landings = [whitehall, [-74.0067, 40.7034], [-74.0181, 40.7147], [-73.9946, 40.7036], [-74.0189, 40.6928], [-73.9785, 40.7116], [-73.9997, 40.6930]];
-    const allInside = () => page.evaluate(landings => { const m = window.maps.fit, r = document.querySelector('.live').getBoundingClientRect(); return landings.every(l => { const p = m.project(l); return p.x >= 20 && p.y >= 20 && p.x <= r.width - 20 && p.y <= r.height - 20; }); }, landings);
+    const inside = landings => { const m = window.maps.fit, r = document.querySelector('.live').getBoundingClientRect(); return landings.every(l => { const p = m.project(l); return p.x >= 20 && p.y >= 20 && p.x <= r.width - 20 && p.y <= r.height - 20; }); };
+    const allInside = () => page.evaluate(inside, landings);
     try {
         await open('hover');
         await page.mouse.move(...await screenOf('hover', whitehall));
@@ -6818,7 +6882,10 @@ for (const code of ['core', 'compat', 'svelte', 'element']) {
         await page.evaluate(() => { const m = window.maps.fit, to = {center: [-73.95, 40.75], zoom: 16}; if (m.jumpTo) m.jumpTo(to); else m.moveTo(to); });
         const moved = !(await allInside());
         await page.click('.actions button');
-        await page.waitForTimeout(1000); await settled('fit');
+        // (A map of the main API keeps the state of the view before the fit until the engine reports the start of the
+        // animation, and on the macOS runner that report came more than a second late: `settled` then passed at once on
+        // the view of the jump (#4053). The check waits for the view that it measures, and then for the map to be still.)
+        await page.waitForFunction(inside, landings, {timeout: 15000}).catch(() => {}); await settled('fit');
         check(`examples, fit example (${code}): the map starts with every landing in the view, and the button fits them again after a move`, atStart && moved && await allInside(), JSON.stringify({atStart, moved}));
     } catch (e) { check(`examples, hover, back and fit examples (${code}): the test run was completed`, false, String(e.message).split('\n')[0]); }
     check(`examples, hover, back and fit examples (${code}): no error on the page`, !errors.length, errors.join(' | '));

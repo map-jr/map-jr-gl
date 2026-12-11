@@ -53,7 +53,7 @@ rmSync('dist', {recursive: true, force: true});
 mkdirSync('dist', {recursive: true});
 
 /**
- * Makes the shader programs smaller: the GLSL in src/engine/gl.ts, src/engine/terrain.ts, src/geo/globe.ts, src/engine/layers-more.ts and src/engine/debug-draw.ts keeps its comments and layout
+ * Makes the shader programs smaller: the GLSL in src/engine/gl.ts, src/engine/terrain.ts, src/geo/globe.ts, src/geo/space.ts, src/engine/layers-more.ts and src/engine/debug-draw.ts keeps its comments and layout
  * in the source, but the built files do not need them. Whitespace and comments go, a number loses the zeros it does not
  * need (`1.0` is `1.`), and declarations of one type that follow each other become one (`uniform vec4 a,b;`), so the
  * programs stay the same (scripts/minify-shaders.mjs).
@@ -61,7 +61,7 @@ mkdirSync('dist', {recursive: true});
 const shaders = {
     name: 'minify-shaders',
     transform(code, id) {
-        if (!/^(gl|terrain|globe|layers-more|debug-draw)\.ts$/.test(srcBase(id))) return null;
+        if (!/^(gl|terrain|globe|space|layers-more|debug-draw)\.ts$/.test(srcBase(id))) return null;
         const edited = new MagicString(code);
         for (const [start, end, text] of minifyShaders(code)) edited.overwrite(start, end, text);
         return withMap(edited, id);
@@ -165,12 +165,13 @@ const partImport = /(?<=\(\) => )import\('((?:\.\.?\/)+(?:[\w-]+\/)*)([\w-]+)\.t
 // The modules that only a part imports are in the file of that part, and not read from `MapJrWorker`: the part `dem`
 // is the contour lines and 3D terrain (src/engine/dem.ts, #1849), the part `query` has the queries of the tiles (src/tiles/query.ts, #2342),
 // the part `crs` has the projection of a CRS of `addProjection` (src/geo/crs.ts, #1729), the part `layers` has the lights of
-// a hillshade layer (src/style/hillshade-lights.ts, which the server renderer also imports, #3210), and the part `reproject` has `flatOf` (src/geo/flat-of.ts, which the page also loads on its own).
+// a hillshade layer (src/style/hillshade-lights.ts, which the server renderer also imports, #3210), the part `reproject` has `flatOf` (src/geo/flat-of.ts, which the page also loads on its own), and the part `space` has the
+// catalog of the real stars (src/geo/bright-stars.ts, #4108).
 // A package is in the file of the part that imports it: the decoder of MapLibre Tiles (`@maplibre/mlt`) is in the part `mlt` (#1436).
 // The small functions of src/tiles/requests.ts that a part uses (`withCode`, which the plugin `errorCodes` adds to each coded
 // `new Error`, and the functions of the messages) are copied into the part too: the worker file need not export them,
 // and the module has no state that two copies could split (#2596).
-const partOwn = /(^\.\.?|\/src)\/(?:(?:\.\.|[\w-]+)\/)*(contour|terrain|query|crs|requests|flat-of|hillshade-lights)\.ts$|^@maplibre\/mlt\b|[\\/]node_modules[\\/]/;
+const partOwn = /(^\.\.?|\/src)\/(?:(?:\.\.|[\w-]+)\/)*(contour|terrain|query|crs|requests|flat-of|hillshade-lights|bright-stars)\.ts$|^@maplibre\/mlt\b|[\\/]node_modules[\\/]/;
 const partsFile = 'src/' + srcPath('parts.ts');
 const workerParts = [...readFileSync(partsFile, 'utf8').matchAll(/^ {4}(\w+): \(\) => import\('((?:\.\.?\/)+(?:[\w-]+\/)*[\w-]+\.ts)'\),$/gm)]
     .map(m => ({name: m[1], entry: path.posix.join(path.posix.dirname(partsFile), m[2])}));
@@ -354,7 +355,7 @@ for (const f of ['map-jr-gl-standalone', 'map-jr-gl-maplibre-compat-standalone']
 }
 // The server renderer (Node, Cloudflare Workers and other runtimes without a DOM). It draws without WebGL, so of the
 // part `dem` it takes the contour lines and not 3D terrain, which would bring the renderer of WebGL with it (#1849).
-// The parts `globe`, `subdivide`, `layers`, `query` and `debug` are for the WebGL engine and its tiles only, and the server renderer does not contain them (#2006, #2075, #2215, #2342, #3075). The part `roofs` is for the roofs of the WebGL engine: the server renderer draws the footprint of a building, so its part loads as nothing, and the code is not in the file (#3814).
+// The parts `globe`, `space`, `subdivide`, `layers`, `query` and `debug` are for the WebGL engine and its tiles only, and the server renderer does not contain them (#2006, #2075, #2215, #2342, #3075). The part `roofs` is for the roofs of the WebGL engine: the server renderer draws the footprint of a building, so its part loads as nothing, and the code is not in the file (#3814).
 const contourOnly = {
     name: 'server-dem',
     enforce: 'pre',
@@ -363,7 +364,7 @@ const contourOnly = {
         const edited = new MagicString(code);
         // (The import of src/tiles/contour.ts is written from the folder of src/engine/parts.ts, which can be another folder, #104.)
         const contour = path.posix.relative(path.posix.dirname(partsFile), 'src/' + srcPath('contour.ts')).replace(/^(?!\.)/, './');
-        for (const [part, file, to] of [['dem', 'dem.ts', `import('${contour}')`], ['globe', 'globe.ts'], ['reproject', 'reproject.ts'], ['subdivide', 'subdivide.ts'], ['layers', 'layers-more.ts'], ['query', 'engine-query.ts'], ['debug', 'debug-draw.ts'], ['roofs', 'roof-shapes.ts', 'Promise.resolve()']]) {
+        for (const [part, file, to] of [['dem', 'dem.ts', `import('${contour}')`], ['globe', 'globe.ts'], ['reproject', 'reproject.ts'], ['subdivide', 'subdivide.ts'], ['layers', 'layers-more.ts'], ['query', 'engine-query.ts'], ['debug', 'debug-draw.ts'], ['roofs', 'roof-shapes.ts', 'Promise.resolve()'], ['space', 'space.ts']]) {
             const from = new RegExp(`${part}: \\(\\) => import\\('(?:\\.\\.?/)+(?:[\\w-]+/)*${file.replace('.', '\\.')}'\\)`).exec(code);
             if (!from) throw new Error(`build.mjs: ${partsFile} has no line "${part}: () => import('./${file}')".`);
             edited.overwrite(from.index, from.index + from[0].length, `${part}: () => ${to ?? `Promise.reject(Error('${part}'))`}`);

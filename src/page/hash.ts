@@ -5,7 +5,7 @@ type Camera = {zoom: number; center: [number, number]; bearing: number; pitch: n
 /** The camera that the fragment of the URL gives (`#zoom/lat/lng/bearing/pitch`, or `#name=zoom/lat/lng` with a name), or null. */
 function readHash(key: true | string): Camera | null {
     const all = location.hash.slice(1), p = (key === true ? all : new URLSearchParams(all).get(key) ?? '').split('/').map(Number);
-    return p.length > 2 && !p.some(isNaN) ? {zoom: p[0], center: [p[2], p[1]], bearing: p[3] ?? 0, pitch: p[4] ?? 0} : null;
+    return p.length > 2 && p.every(Number.isFinite) ? {zoom: p[0], center: [p[2], p[1]], bearing: p[3] ?? 0, pitch: p[4] ?? 0} : null;
 }
 
 /**

@@ -2735,6 +2735,38 @@ server render: "precision" is <precision>. Pass a step in pixels from 0.01 to 10
 server render: "precision" is <precision>. Pass a step in pixels from 0.01 to 10, for example precision: 0.5.
 ```
 
+## E4068
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E4068 https://map-jr.org/e/4068 image=… width=… height=… max=…
+```
+
+`Development build`
+
+```text
+The image "<image name>" needs <w> x <h> pixels, more than <MAX_IMAGE_PIXELS>. Give it a smaller width and height, or a smaller file.
+```
+
+## E14068
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E14068 https://map-jr.org/e/14068 length=… maxAttribution=…
+```
+
+`Development build`
+
+```text
+An attribution of <length> characters is left out, because it is longer than <MAX_ATTRIBUTION>. Give the source a shorter "attribution".
+```
+
 ## E269
 
 `Error` `Both entries`
@@ -2781,6 +2813,22 @@ addLayer: the layer "<id>" has a source object, and the style has a source with 
 
 ```text
 hillshade-method: <hillshade method> is not a method, and the layer uses "standard". Write "standard", "basic", "combined", "igor" or "multidirectional".
+```
+
+## E4069
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E4069 https://map-jr.org/e/4069 source=… tileSize=… minTileSize=…
+```
+
+`Development build`
+
+```text
+The source "<source name>": a "tileSize" of <tileSize> counts as <MIN_TILE_SIZE>. Give the size in pixels of the tiles of the source, for example 256 or 512.
 ```
 
 ## E10569
@@ -2835,6 +2883,22 @@ server render: "<option name>" is <size>. Pass the <option name> in CSS pixels a
 server render: "<option name>" is <size>. Pass the <option name> in CSS pixels as a number greater than 0, for example <option name>: 500.
 ```
 
+## E4070
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E4070 https://map-jr.org/e/4070 layer=… reason=…
+```
+
+`Development build`
+
+```text
+The layer "<layer>" is left out: <reason>. Correct its paint, layout or filter values.
+```
+
 ## E10070
 
 `Error` `Compat entry`
@@ -2849,6 +2913,22 @@ server render: "<option name>" is <size>. Pass the <option name> in CSS pixels a
 
 ```text
 addLayer: the layer "<id>" names the source "<source>", which the style does not have. Add the source first.
+```
+
+## E14070
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E14070 https://map-jr.org/e/14070 source=…
+```
+
+`Development build`
+
+```text
+The source "<source name>" has no list of tile URLs in "tiles". Give "tiles" as a list of URLs, in the style or in its TileJSON.
 ```
 
 ## E20070
@@ -2867,12 +2947,110 @@ addLayer: the layer "<id>" names the source "<source>", which the style does not
 addSource: the style has a source with the id "<id>" already. Remove that source first, or use another id.
 ```
 
+## E24070
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E24070 https://map-jr.org/e/24070 font=…
+```
+
+`Development build`
+
+```text
+font-faces: the face of "<font name>" has a "url" that is not a URL or a "unicode-range" that is not a list, and it is left out. Correct that face.
+```
+
+## E34070
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E34070 https://map-jr.org/e/34070 index=…
+```
+
+`Development build`
+
+```text
+The entry at index <index> of "sprite" has no "url", and it is left out. Give each entry an "id" and a "url".
+```
+
+## E4071
+
+`Warning` `Module for Nuxt`
+
+The registry of `<MapJrImage>` in this server process is full (1000 new images), or the options of an image are larger than 100 000 characters of JSON or have more than 4 pixel ratios. The image is not registered: the route answers 404 for it, and the browser draws the map instead. Props that depend on the request make a new image for each request.
+
+`Production build`
+
+```text
+[map-jr-gl] E4071 https://map-jr.org/e/4071
+```
+
+`Development build`
+
+```text
+<MapJrImage>: the server does not register this image, because the registry has 1000 new images in this process, or the options have more than 100 000 characters of JSON or more than 4 pixelRatios. The browser draws the map instead. Do not make the props depend on the request.
+```
+
 ## E2272
 
 `Warning` `Compat entry` `Development build only`
 
 ```text
 new Map(): "<member>" is not an option of the map, so it has no effect. Did you mean "<near>"? Check the spelling against the options of MapLibre GL JS, or remove "<member>".
+```
+
+## E4073
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E4073 https://map-jr.org/e/4073 what=… url=…
+```
+
+`Development build`
+
+```text
+the <what> <url> is not JSON. Check that the URL gives the <what> and not a page of HTML or an error.
+```
+
+## E14073
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E14073 https://map-jr.org/e/14073 url=… megabytes=…
+```
+
+`Development build`
+
+```text
+The picture <url> in an SVG image is larger than <megabytes> MB, so it is left out. Give a smaller picture.
+```
+
+## E24073
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E24073 https://map-jr.org/e/24073 image=…
+```
+
+`Development build`
+
+```text
+addImage("<image name>"): the image comes from another origin without CORS, so its pixels cannot be read. Load it with crossOrigin = "anonymous" from a server that sends Access-Control-Allow-Origin, or pass its URL to addImage().
 ```
 
 ## E277
@@ -2921,6 +3099,30 @@ on("<type>"): the listener after the layer id is not a function.
 
 ```text
 on("<type>"): the second argument is neither a layer id, an array of layer ids nor a listener.
+```
+
+## E4079
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E4079 https://map-jr.org/e/4079 url=… what=…
+```
+
+`Development build`
+
+```text
+PMTiles <url>: the <what> is larger than 64 MB, the most that the reader takes of one part of an archive. Check the archive, for example with "pmtiles verify".
+```
+
+## E14079
+
+`Error` `Server renderer`
+
+```text
+server render: the decoded images of the render would hold more than <PIXEL_BUDGET> pixels (256 MB of RGBA), so the image of <n> pixels is not decoded. Use tiles of 512 pixels or fewer, or a smaller view.
 ```
 
 ## E3280

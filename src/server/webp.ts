@@ -9,6 +9,9 @@ class Bits {
     private data: Uint8Array;
     constructor(data: Uint8Array) { this.data = data; }
     one(): number {
+        // A read past the end is a truncated or hostile file. Without this it returns zero bits forever, so a few
+        // bytes can drive the code and group tables below for seconds (security audit 2026-12-10).
+        if (this.pos >= this.data.length) throw new Error('Truncated WebP data');
         const v = (this.data[this.pos] >> this.bit) & 1;
         if (++this.bit === 8) { this.bit = 0; this.pos++; }
         return v;
@@ -81,12 +84,19 @@ const blocks = (size: number, bits: number) => (size + (1 << bits) - 1) >> bits;
 
 /** Reads one entropy-coded image of ARGB pixels. Only the main image may have its own prefix-code map. */
 function readImage(b: Bits, w: number, h: number, main: boolean): Uint32Array {
-    const cacheBits = b.read(1) ? b.read(4) : 0, cache = cacheBits ? new Uint32Array(1 << cacheBits) : null;
+    const cacheBits = b.read(1) ? b.read(4) : 0;
+    // The format allows at most 11 color-cache bits; a larger value would build a code over tens of thousands of symbols per group.
+    if (cacheBits > 11) throw new Error('WebP color cache is larger than the format allows');
+    const cache = cacheBits ? new Uint32Array(1 << cacheBits) : null;
     let groupBits = 0, groupMap: Uint32Array | null = null, groupW = 0, groups = 1;
     if (main && b.read(1)) {
         groupBits = b.read(3) + 2; groupW = blocks(w, groupBits);
         groupMap = readImage(b, groupW, blocks(h, groupBits), false);
         for (let i = 0; i < groupMap.length; i++) { groupMap[i] = (groupMap[i] >> 8) & 0xffff; groups = Math.max(groups, groupMap[i] + 1); }
+        // Group indices run from zero without a gap, so there is one group per block at most. A map that names more
+        // groups than it has blocks would build a prefix code per named group from data that need not exist: a few
+        // bytes name 65 536 groups (security audit 2026-12-10).
+        if (groups > groupMap.length) throw new Error('WebP names more prefix-code groups than its group map has blocks');
     }
     const codes: Code[][] = [];
     for (let g = 0; g < groups; g++) codes.push([256 + 24 + (cacheBits ? 1 << cacheBits : 0), 256, 256, 256, 40].map(n => readCode(b, n)));
@@ -156,8 +166,13 @@ export function decodeWebPLossless(bytes: Uint8Array): Pixels {
     type Step = {type: number; bits: number; data: Uint32Array};
     const steps: Step[] = [];
     let w = width;
+    // The format allows each of the four transform types at most once. Without this the loop takes any number of them,
+    // and each keeps an image in `steps`, so a few kilobytes exhaust the memory (security audit 2026-12-10).
+    const seen = new Set<number>();
     while (b.read(1)) {
         const type = b.read(2);
+        if (seen.has(type)) throw new Error('WebP repeats a transform');
+        seen.add(type);
         if (type === 0 || type === 1) { const bits = b.read(3) + 2; steps.push({type, bits, data: readImage(b, blocks(w, bits), blocks(height, bits), false)}); }
         else if (type === 2) steps.push({type, bits: 0, data: new Uint32Array(0)});
         else {
@@ -264,9 +279,9 @@ const pngPredict = (filter: number, a: number, b: number, c: number) => {
  */
 export async function pngTranslucent(bytes: Uint8Array): Promise<boolean | undefined> {
     if (bytes[25] !== 6) return;
-    // The answer is kept by the length of the file and the CRC of each chunk that the file carries (no pixel is read for it), so that
-    // a tile that a later render fetches again costs no inflate (#3732). The cache holds no state of a map, as `warnedPitch` does not.
-    const key = pngKey(bytes);
+    // The answer is kept by a hash of the file, so that a tile that a later render fetches again costs no inflate (#3732), and a
+    // file of another render cannot take the answer of a tile (#4073). The cache holds no state of a map, as `warnedPitch` does not.
+    const key = await pngKey(bytes);
     const known = translucentSeen.get(key);
     if (known !== undefined) return known;
     const found = await scanPNG(bytes);
@@ -276,12 +291,9 @@ export async function pngTranslucent(bytes: Uint8Array): Promise<boolean | undef
 
 const translucentSeen = new Map<string, boolean>();
 
-/** The key of a PNG file in the cache: its length and two 32-bit sums of its chunk CRCs, so that it has a fixed size for any file. */
-export function pngKey(bytes: Uint8Array) {
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
-    let a = 0, b = 0;
-    for (let o = 8, n: number; o + 12 <= bytes.length && o + 12 + (n = view.getUint32(o)) <= bytes.length; o += n + 12) { a = a + view.getUint32(o + 8 + n) >>> 0; b = Math.imul(b, 31) + view.getUint32(o + 8 + n) >>> 0; }
-    return `${bytes.length}.${a.toString(36)}.${b.toString(36)}`;
+/** The key of a PNG file in the cache: the SHA-256 of the file, so that it has a fixed size for any file. */
+export async function pngKey(bytes: Uint8Array) {
+    return btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>))));
 }
 
 async function scanPNG(bytes: Uint8Array): Promise<boolean | undefined> {
@@ -322,6 +334,16 @@ export async function decodePNG(bytes: Uint8Array): Promise<Pixels> {
         prev.set(row);
     }
     return {width, height, data};
+}
+
+/** The width and the height that the header of a PNG or a lossless WebP image declares, or undefined for another image. */
+export function imageSize(bytes: Uint8Array): [number, number] | undefined {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (bytes.length >= 24 && view.getUint32(0) === 0x89504e47) return [view.getUint32(16), view.getUint32(20)];
+    if (bytes.length >= 25 && view.getUint32(12) === 0x5650384c && bytes[20] === 0x2f) {
+        const b = view.getUint32(21, true);
+        return [(b & 0x3fff) + 1, (b >> 14 & 0x3fff) + 1];
+    }
 }
 
 /** Decodes a PNG or lossless WebP image by looking at its first bytes. */

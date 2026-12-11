@@ -177,10 +177,10 @@ function scatter(r: number[], r0: number[], s: number[]): number[] {
 }
 
 /**
- * The atmosphere around the globe, as `drawHalo` of globe.ts draws it over the map: only for a style with a `sky`, with
- * the blend of `atmosphere-blend`. The SVG has it as radial gradients over the outline of the globe, whose colors are
- * those of the map at 8 directions from the middle of the globe, averaged on each side of the edge of the light.
- * Returns the definitions for <defs> and the shapes, or nothing.
+ * The atmosphere around the globe, as `drawHalo` of globe.ts draws it over the layers below the labels: only for a
+ * style with a `sky`, with the blend of `atmosphere-blend`. The SVG has it as radial gradients over the outline of the
+ * globe, whose colors are those of the map at 8 directions from the middle of the globe, averaged on each side of the
+ * edge of the light. Returns the definitions for <defs> and the shapes, or nothing.
  */
 export function halo(tr: Transform, sky: Sky | undefined, light: Light | undefined, id: string): [string, string] | undefined {
     if (!sky || !tr.globeness) return;

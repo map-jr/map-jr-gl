@@ -5,12 +5,13 @@ export class Pbf {
 
     varint(): number {
         const b = this.buf;
-        let v = 0, mul = 1, byte;
+        let v = 0, mul = 1, byte, n = 0;
+        // (At most 10 bytes, as in protobuf: a longer run from a file would make the value Infinity or NaN.)
         do {
             byte = b[this.pos++];
             v += (byte & 0x7f) * mul;
             mul *= 128;
-        } while (byte & 0x80);
+        } while (byte & 0x80 && ++n < 10);
         return v;
     }
     svarint(): number {
