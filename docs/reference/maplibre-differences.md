@@ -722,9 +722,9 @@ The events differ from MapLibre GL JS in these ways:
 
 ### `contour`
 
-MapLibre GL JS has no `contour` source. The object of `getSource(id)` has the specification, `loaded()`, `serialize()` and the event methods `on`, `once`, `off` and `fire`. It has no `setTiles`, `setUrl` or other method that changes the options (`thresholds`, `multiplier`, `overzoom`, `maxzoom`).
+MapLibre GL JS has no `contour` source. The object of `getSource(id)` has the members of the specification, `loaded()`, `serialize()` and the event methods `on`, `once`, `off` and `fire`. It has no `setTiles`, `setUrl` or other method that changes the options (`thresholds`, `multiplier`, `overzoom`, `maxzoom`).
 
-To change the options in the compat entry, call `map.setStyle()` with the new options, or call `removeLayer` for each layer of the source, `removeSource`, and then `addSource` and `addLayer` again. Both draw the lines again. In the main entry, call `update()` with the new options of the source. See [Draw contour lines](../guide/terrain.md#draw-contour-lines).
+In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), call `map.setStyle()` with the new options, or call `removeLayer` for each layer of the source and `removeSource`, and then call `addSource` and `addLayer` again. Each of these draws the lines again. In the main entry (`@map-jr/map-jr-gl`), call `update()` with the new options of the source. See [Draw contour lines](../guide/terrain.md#draw-contour-lines).
 
 ### `geojson`
 

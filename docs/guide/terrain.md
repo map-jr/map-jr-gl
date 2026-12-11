@@ -516,10 +516,10 @@ another line. The options of a contour source:
 
 ### Change the options of a contour source
 
-A contour source has no method that changes its options, and the source of the compat entry that `map.getSource(id)` returns has none either. The map draws the lines again after one of these changes:
+The object that `map.getSource(id)` returns for a contour source has no method that changes its options. The map draws the lines again after either of these changes:
 
 - In the main entry `@map-jr/map-jr-gl`, call `map.update()` with the complete description, in which the source has the new options.
-- In the entry `@map-jr/map-jr-gl/maplibre-compat`, call `map.setStyle()` with a style in which the source has the new options. Or call `removeLayer` for each layer of the source, `removeSource`, `addSource` with the new options and `addLayer` for each layer again.
+- In the entry `@map-jr/map-jr-gl/maplibre-compat`, call `map.setStyle()` with a style in which the source has the new options. Alternatively, call `removeLayer` for each layer of the source and `removeSource`, and then call `addSource` with the new options and `addLayer` for each layer.
 
 **Map Jr**
 
