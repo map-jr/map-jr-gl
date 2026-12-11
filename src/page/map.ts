@@ -1580,7 +1580,9 @@ export class Map {
     /** @internal The container observer calls this; `first` is true for the first call of each observer. The compat entry skips it when the size has not changed, as MapLibre GL JS does. */
     protected observed(_first: boolean) { this.resize(); }
     /** @internal Whether an animation that `easeTo` sent runs now, also before the engine reports its first frame. */
-    protected easing() { const e = this.eased; return !!e && performance.now() < e.at + (e.c as {duration: number}).duration; }
+    protected easing() { return this.animating(); }
+    /** @internal Whether an animation that `easeTo` sent has not ended in time (the host shows `moving` from the call, before the engine reports). */
+    animating() { const e = this.eased; return !!e && performance.now() < e.at + (e.c as {duration: number}).duration; }
     /** @internal The compat entry fires `resize` in `resize()`, so the report of the engine fires nothing. */
     protected fireResize = false;
     /** Reads the size of the container again and resizes the map to it. Call it after a change of the size that the map does not see. */
