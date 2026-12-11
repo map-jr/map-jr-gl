@@ -130,6 +130,11 @@ off in `@map-jr/map-jr-gl/maplibre-compat`, where the option `loadingGrid` of `n
 - **Web fonts in `font-faces`, malformed range:** MapLibre GL JS skips a malformed part of a `unicode-range` with a warning and keeps the valid parts. This library drops the whole face (an `error` event, E494), and the glyph files draw its characters.
 - **Web fonts in `font-faces`, no answer:** A label that a face covers stays blank while the face loads. MapLibre GL JS waits for a face that never answers. This library waits 30 s, then fires `error` (E10494), and the glyph files draw the label.
 
+### Tokens and property values in text
+
+- **A token that names a member of `Object.prototype`:** In `text-field` and `icon-image`, MapLibre GL JS replaces a token such as `{constructor}`, `{toString}` or `{__proto__}` with the inherited value when the feature has no property of that name, so it draws text such as `function Object() { [native code] }`. This library replaces such a token only with a property that the feature has, so the token gives no text, and `queryRenderedFeatures` agrees with what is drawn.
+- **A property value that cannot become text:** A GeoJSON property can be an object whose own `toString` and `valueOf` are not functions, such as `{"toString": 1, "valueOf": 1}`. MapLibre GL JS throws when a token of `text-field` or `icon-image` reads such a value (an `error` event). It draws the value as JSON when `get`, `concat` or `format` reads it, and it draws no text when `upcase` reads it (maplibre-gl 6.21.0; `downcase` was not tried). This library gives no text for such a value in each of these cases and writes the warning E4272 once. The other features of the source are drawn.
+
 ### A pattern or a `line-dasharray` for each feature
 
 - **MapLibre GL JS:** The features of a layer are drawn in the order of the tile, or of `fill-sort-key` or `line-sort-key`.

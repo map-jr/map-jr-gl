@@ -3053,6 +3053,24 @@ The registry of `<MapJrImage>` in this server process is full (1000 new images),
 new Map(): "<member>" is not an option of the map, so it has no effect. Did you mean "<near>"? Check the spelling against the options of MapLibre GL JS, or remove "<member>".
 ```
 
+## E4272
+
+`Warning` `Both entries`
+
+A property of a GeoJSON feature is an object whose own "toString" and "valueOf" are not functions (for example {"toString": 1, "valueOf": 1}), and "text-field" or "icon-image" reads it with a token, an expression or "concat", "format", "upcase" or "downcase". Such a value cannot become text. It gives no text, and the other features of the source are drawn.
+
+`Production build`
+
+```text
+[map-jr-gl] E4272 https://map-jr.org/e/4272 where=…
+```
+
+`Development build`
+
+```text
+<where>: a feature has a value that cannot become text, so it gives no text there. Give the property a string or a number.
+```
+
 ## E4073
 
 `Error` `Both entries`
