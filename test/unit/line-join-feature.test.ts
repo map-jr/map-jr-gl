@@ -40,3 +40,13 @@ test('line-join: the server renderer writes the join of each feature on its path
         assert.ok(paths.some(d => d.includes(attr)), `a path with the ${join} join: ` + paths.join('\n'));
     assert.ok(paths.every(d => /stroke-linejoin|stroke-miterlimit/.test(d)), 'each path has its join');
 });
+
+test('line-join: the mask of the gap of a line with line-gap-width has the join of its feature', async () => {
+    const features = joins.map((join, i) => ({type: 'Feature', properties: {join}, geometry: {type: 'LineString', coordinates: [[-60 + i * 40, -20], [-60 + i * 40, 20], [-40 + i * 40, 0]]}}));
+    const {svg} = await renderToSVG({center: [0, 0], zoom: 1, width: 600, height: 300, style: {version: 8,
+        sources: {l: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+        layers: [{id: 'l', type: 'line', source: 'l', layout: {'line-join': ['get', 'join']}, paint: {'line-color': '#000', 'line-width': 4, 'line-gap-width': 6}}]}} as any);
+    const masks = [...svg.matchAll(/<mask [^>]*>.*?<\/mask>/g)].map(m => m[0]);
+    assert.ok(masks.length >= 3, svg);
+    for (const join of ['round', 'bevel']) assert.ok(masks.some(d => d.includes(`stroke-linejoin="${join}"`)), `a mask with the ${join} join: ` + masks.join('\n'));
+});
