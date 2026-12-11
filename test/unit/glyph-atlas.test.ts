@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 
 (globalThis as any).OffscreenCanvas ??= class { getContext() { return {}; } };
-const {GlyphAtlas} = await import('../../src/labels/text.ts');
+const {GlyphAtlas, EstimateShaper} = await import('../../src/labels/text.ts');
 
 test('the glyph atlas starts small and grows, keeping the pixels it has', () => {
     const atlas = new GlyphAtlas('sans-serif') as any;
@@ -80,6 +80,16 @@ test('in a style with glyphs, CJK next to Hebrew or Arabic sits low and the righ
             assert.ok(Math.abs(glyphs[i].top - (cjk ? 18 - 0.88 : 18)) < 1e-9, `${text}: "${chars[i]}" top ${glyphs[i].top}`);
         }
     }
+});
+
+// The server render places a line as the map does, so its shaper marks the glyphs that the map draws from a local font in a
+// style with glyphs (#4027), also in a line without styles.
+test('the estimating shaper marks the local glyphs of a style with glyphs, and none of Hebrew', () => {
+    const shaper = new EstimateShaper() as any;
+    shaper.withGlyphs = true;
+    const cjk = shaper.shape('阿衣乌', '400|x', 100, 0).lines[0].glyphs, hebrew = shaper.shape('שלום', '400|x', 100, 0).lines[0].glyphs;
+    assert.ok(cjk?.every((g: any) => g.local), 'CJK is local');
+    assert.equal(hebrew, undefined, 'Hebrew is not');
 });
 
 // When the atlas is full, it is emptied, and the canvas with it: the glyph that fills it is drawn after that, at its
