@@ -51,7 +51,7 @@ const map = createMap('map', {
 | `centerElevation` | `number \| null` | | The height of the map center in meters above sea level, which keeps the camera above the ground at a pitch above 90 when it is high enough. |
 | [`renderWorldCopies`](#renderworldcopies) | `boolean \| null` | `true` | Whether copies of the world are drawn beside it, as in MapLibre GL JS. |
 | [`loadingGrid`](#loadinggrid) | `boolean \| string \| null` | `true` | Whether the map draws a faint grid where it has no tile to draw yet, nor a tile of another zoom level that stands in, so that a movement shows while the tiles load. |
-| [`scaleFactor`](#scalefactor) | `number \| 'auto' \| null` | `1` | How many times larger the map draws the text and the icons of every symbol layer, for a reader who wants larger labels. |
+| [`scaleFactor`](#scalefactor) | `number \| null` | `1` | How many times larger the map draws the text and the icons of every symbol layer, for a reader who wants larger labels. |
 | [`maxBounds`](#maxbounds) | `Bounds \| null` | | A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. |
 | `cursor` | `string \| null` | | The CSS cursor over the map in place of the default, which is `pointer` over a feature of `interactiveLayers`. |
 | [`cooperativeGestures`](#cooperativegestures) | `boolean \| null` | `false` | Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers, for a map in a page that scrolls. |
@@ -972,16 +972,6 @@ multiplies `text-size` and `icon-size`, so `text-offset`, `icon-offset` and the 
 1, and the development build warns. The server render (`renderFirstView`, `renderElement`) reads the field too, and
 `<map-jr>` has the attribute `scale-factor`. In `@map-jr/map-jr-gl/maplibre-compat`, the option `scaleFactor` of
 `new Map` and `setScaleFactor` set it.
-
-`scaleFactor: 'auto'` follows the root font size of the page (the font size of `html`): the factor is that size over 16
-pixels, so 20 pixels give 1.25. The root font size follows the browser's setting of the default font size unless the
-page's CSS sets it, and a page with `html {font-size: 62.5%}` gets 0.625.
-
-When the root font size changes while the map is open, by the page's CSS or by the reader's setting in Chromium, the
-map places the labels again at the new factor. The server render draws `'auto'` at 1, and
-`<map-jr scale-factor="auto">` takes it too. The compat entry takes numbers only. The recipe
-[Make the labels follow the text size of the browser](../recipes/text-size.md) does the same in the application's
-code.
 
 ## `interactive`
 

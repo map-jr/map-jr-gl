@@ -58,7 +58,7 @@ new `key`.
 | `maxPitch` | `number \| null` | `60` | The largest pitch of the map in degrees, at most 180, where a pitch above 90 looks up. |
 | `renderWorldCopies` | `boolean \| null` | `true` | Whether copies of the world are drawn beside it. |
 | `loadingGrid` | `string \| boolean \| null` | `true` | Whether the map draws a faint grid where it has no tile to draw yet, so that a movement shows while the tiles load. |
-| `scaleFactor` | `number \| 'auto' \| null` | `1` | How many times larger the map draws the text and the icons of every symbol layer. |
+| `scaleFactor` | `number \| null` | `1` | How many times larger the map draws the text and the icons of every symbol layer. |
 | `centerElevation` | `number \| null` | | The height of the map center in meters above sea level, which keeps the camera above the ground at a pitch above 90 when it is high enough. |
 | `maxBounds` | `Bounds \| null` | | A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. |
 | `cursor` | `string \| null` | | The CSS cursor over the map. |

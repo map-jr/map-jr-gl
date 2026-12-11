@@ -1184,10 +1184,6 @@ server render: the response of <first> is larger than "maxBytes" (<max> bytes). 
 ```
 
 ```text
-<map-jr>: the attribute <attribute> cannot be read, so the element ignores it. Write a number or "auto", for example scale-factor="auto".
-```
-
-```text
 <map-jr>: the attribute <attribute> cannot be read, so the element ignores it. Write the longitude and the latitude with a comma between them, for example center="13.4,52.52".
 ```
 

@@ -36,7 +36,6 @@ sections:
       - styles.md
       - polar-map.md
       - static-image.md
-      - text-size.md
   - title: Reference
     folder: reference
     pages:

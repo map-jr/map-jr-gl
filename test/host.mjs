@@ -6060,60 +6060,6 @@ else {
     } catch (e) { check('scaleFactor: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
-// `scaleFactor: 'auto'` (#4105): the root font size of the page changed from 16 to 20 pixels while the map is open draws
-// the text 1.25 times as wide.
-{
-    const page = await browser.newPage({viewport: {width: 600, height: 400}});
-    try {
-        const {squareFont} = await import('./fixtures/square-font.mjs');
-        await page.route(/\/test-fonts\//, route => route.fulfill({status: 200, contentType: 'font/ttf', body: squareFont()}));
-        await page.goto(`${origin}/style.json`);
-        await page.evaluate(async () => {
-            const lib = await import('/dist/map-jr-gl.js');
-            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
-            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
-            const points = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]};
-            window.host = lib.createMap(el, {style, attribution: false, scaleFactor: 'auto', initialView: {center: [0, 0], zoom: 2}, fonts: {'Test Square Regular': '/test-fonts/square.ttf'},
-                sources: {p: {type: 'geojson', data: points}},
-                layers: [{id: 'label', type: 'symbol', source: 'p', layout: {'text-field': 'HELLO', 'text-font': ['Test Square Regular'], 'text-size': 16}, paint: {'text-color': '#000'}}]});
-            window.settle = () => new Promise(r => { const t = setTimeout(r, 15000); const un = window.host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(t); setTimeout(r, 300); un?.(); } }); if (window.host.state.get().idle) setTimeout(r, 300); });
-            await window.settle();
-        });
-        const width = async () => { const png = await page.screenshot(); return page.evaluate(async b64 => {
-            const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
-            const c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d'); c.drawImage(img, 0, 0);
-            const d = c.getImageData(0, 0, img.width, img.height).data; let a = 1e9, b = -1;
-            for (let i = 0; i < d.length; i += 4) if (d[i] < 100) { const x = (i / 4) % img.width; a = Math.min(a, x); b = Math.max(b, x); }
-            return b - a;
-        }, png.toString('base64')); };
-        const one = await width();
-        await page.evaluate(async () => { document.documentElement.style.fontSize = '20px'; await new Promise(r => setTimeout(r, 300)); await window.settle(); });
-        const big = await width();
-        await page.evaluate(() => window.host.destroy());
-        check("scaleFactor 'auto' draws the text 1.25 times as wide when the root font size changes from 16 to 20 pixels (#4105)",
-            one > 70 && one < 100 && Math.abs(big / one - 1.25) < 0.08, JSON.stringify({one, big}));
-    } catch (e) { check("scaleFactor 'auto': the test run was completed", false, String(e.message).split('\n')[0]); }
-    await page.close();
-}
-// The example `text-size` (examples/text-size.*, on the harness page; the site must be built) does what `'auto'` does in
-// the application's code: a root font size of 20 pixels gives the map the factor 1.25 (#4105).
-for (const form of ['core', 'compat', 'vue', 'react', 'svelte', 'element']) {
-    const page = await browser.newPage({viewport: {width: 800, height: 600}});
-    try {
-        await page.goto(`${origin}/site/examples/run.html?id=text-size&form=${form}`);
-        await page.waitForFunction(() => window.maps?.['text-size'] || window.exampleError, null, {timeout: 60000});
-        const first = await page.evaluate(() => {
-            const m = window.maps['text-size'], core = m._map ?? m, set = core.setScaleFactor;
-            window.factors = [];
-            core.setScaleFactor = function (f) { window.factors.push(f); return set.call(this, f); };
-            return window.exampleError;
-        });
-        await page.evaluate(() => { document.documentElement.style.fontSize = '20px'; });
-        const factors = await page.waitForFunction(() => window.factors.includes(1.25) && window.factors, null, {timeout: 10000}).then(h => h.jsonValue(), () => page.evaluate(() => window.factors));
-        check(`examples, text-size (${form}): a root font size of 20 pixels gives the map the factor 1.25 (#4105)`, !first && factors.at(-1) === 1.25, JSON.stringify({error: first, factors}));
-    } catch (e) { check(`examples, text-size (${form}): the test run was completed`, false, String(e.message).split('\n')[0]); }
-    await page.close();
-}
 // A changed font of the description wins after a restart of the engine (#1657). The old face of the name is in the first
 // description and in its style, and the file of the old face is slow: it must not draw after the new face has loaded.
 for (const renderer of ['main']) { // (A page cannot lose the context of a worker, so the restart is tested with the main renderer.)
