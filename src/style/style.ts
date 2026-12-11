@@ -47,6 +47,11 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
         sortKey: ['line-sort-key', 'number', 0],
         layerOpacity: ['line-layer-opacity', 'number', 1],
         layerBlend: ['line-layer-blend', 'string', 'normal'],
+        // (Not in the MapLibre style specification: as `line-trim-offset` and `line-trim-color` of the Mapbox style
+        // specification, the part [start, end] of the line, in fractions of its length, is drawn in the trim color, which
+        // is transparent by default. The shader reads both, so that a change and its transition build no tile: #4103.)
+        trimOffset: ['line-trim-offset', 'string', [0, 0]],
+        trimColor: ['line-trim-color', 'color', 'rgba(0, 0, 0, 0)'],
     },
     'fill-extrusion': {
         color: ['fill-extrusion-color', 'color', '#000'],
@@ -262,6 +267,8 @@ export interface CompiledLayer {
     ssr?: SSROverrides;
     /** Heatmap layers: the color for each density (see colorRamp). Line layers: the colors of `line-gradient` along the line. */
     ramp?: Uint8Array;
+    /** Line layers that set `line-trim-offset`: the tiles keep the place along the whole line at each vertex (#4103). */
+    trim?: boolean;
     /**
      * `color-relief` layers: the elevations in meters of the stops of `color-relief-color`, in rising order. `ramp` has
      * the color at each. As in MapLibre GL JS, only an `interpolate` expression gives stops, and the color between two
@@ -379,6 +386,7 @@ function compileOne(l: LayerJSON): CompiledLayer | null {
         paint: Object.fromEntries(Object.entries(l.paint ?? {}).map(([k, v]) => [k, JSON.stringify(v)])),
         outlined: l.type === 'fill' && l.paint?.['fill-outline-color'] != null,
         roofed: l.type === 'fill-extrusion' && l.paint?.['fill-extrusion-roof-color'] != null,
+        trim: l.type === 'line' && l.paint?.['line-trim-offset'] != null || undefined,
     };
 }
 

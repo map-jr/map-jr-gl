@@ -94,6 +94,9 @@ texts[1647] = (option, call) => `${call}: "${option}" is not an option of an ove
 texts[13814] = layer => `${layer}: "fill-extrusion-roof-shape" has no effect on the globe, which cuts each tile to the sphere, so the roofs stay flat. The roof shapes show where the map draws Mercator, from zoom 12. Remove the property, or use the projection "mercator".`;
 texts[33814] = (layer, property) => `${layer}: "${property}" ${property === 'fill-extrusion-roof-direction' ? 'is below 0 or above 360, so the map draws the roof as if the direction were not set. Write a bearing from 0 to 360 degrees' : 'is below 0, so the map draws the roof at its default height. Write a height of 0 or more'}. MapLibre GL JS rejects the style.`;
 texts[43814] = (layer, shape) => `${layer}: "fill-extrusion-roof-shape" is ${shape}, which is not a roof shape, so the map draws a flat roof. Write one of ${shapeNames}.`;
+texts[4103] = (layer, source) => `${layer}: "line-trim-offset" needs the length of each whole line, which a GeoJSON source gives with "lineMetrics: true". The source "${source}" does not set it. The map trims the line all the same, but the property requires it, as "line-gradient" does. Set "lineMetrics: true" on the source "${source}".`;
+texts[14103] = (layer, source) => `${layer}: "line-trim-offset" needs the length of each whole line, which a GeoJSON source gives with "lineMetrics: true". The source "${source}" is not GeoJSON, so the map trims each piece of a line in a tile as if it were the whole line. Draw the line from a GeoJSON source with "lineMetrics: true".`;
+texts[24103] = (layer, property) => `${layer}: "${property}" reads the feature, and the map draws one trim for the whole layer, so the value has no effect. Write one value for the layer.`;
 texts[1139] = (where, near) => `${where}: a layer of this type has no such property in the style specification, so the map ignores it. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
 texts[1748] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws what it can, but MapLibre GL JS rejects the style. Correct it as the style specification requires.`;
 texts[3830] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The style specification does not allow this, so the map draws what it can. Correct it as the style specification requires.`;
@@ -547,7 +550,13 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         for (const l of [...layers, ...more]) { params(l.layout?.['icon-image']); params(l.layout?.['text-field']); }
     };
     /** Warns for each property of the layers that the style specification does not have for the type of the layer (#1139). */
-    const properties = (layers: unknown, projection?: {type?: unknown}) => {
+    const properties = (layers: unknown, projection?: {type?: unknown}, sources?: Record<string, any>) => {
+        // (line-trim-offset reads the place along the whole line, as line-gradient does: #4103.)
+        for (const l of Array.isArray(layers) ? layers : []) {
+            const src = l?.type === 'line' && l.paint?.['line-trim-offset'] != null && sources?.[l.source];
+            if (src && !(src.type === 'geojson' && src.lineMetrics)) warn(src.type === 'geojson' ? 4103 : 14103, `the line layer "${l.id}"`, l.source);
+            for (const k of ['line-trim-offset', 'line-trim-color']) if (l?.type === 'line' && /"(get|has|id|properties|geometry-type|feature-state)"/.test(JSON.stringify(l.paint?.[k]) ?? '')) warn(24103, `the line layer "${l.id}"`, k);
+        }
         // (A roof direction outside 0 to 360 or a negative roof height reads as unset: #3814.)
         for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'fill-extrusion') for (const [g, k, bad] of [['layout', 'fill-extrusion-roof-direction', (v: number) => v < 0 || v > 360], ['paint', 'fill-extrusion-roof-height', (v: number) => v < 0]] as const) {
             const v = l[g]?.[k];
@@ -580,7 +589,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         if (!c.ready()) return;
         const spec = c.spec();
         known(1, spec.interactiveLayers);
-        properties(map.getStyle()?.layers, map.getStyle()?.projection);
+        properties(map.getStyle()?.layers, map.getStyle()?.projection, map.getStyle()?.sources);
         seedMistakes(map.getStyle(), warn);
         for (const l of map.getStyle()?.layers ?? []) { const src = (l as {source?: unknown}).source; if (typeof src === 'string' && !map.getSource(src) && !c.warned.has(`6 ${l.id} ${src}`)) warn(2, l.id, src); }
     } else if (kind === 2) {
@@ -650,7 +659,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
     else {
         slots(a.layers, b?.layers);
         for (const l of [...a.layers, ...b?.layers ?? []]) for (const g of ['paint', 'layout'] as const) for (const k in l[g]) { const why = zoomCurveError(l[g][k]); if (why) warn(1057, `the layer "${l.id}", ${g} property "${k}"`, why); }
-        properties([...a.layers, ...b?.layers ?? []], a.projection);
+        properties([...a.layers, ...b?.layers ?? []], a.projection, {...a.sources, ...b?.sources});
         // The values of the style and of `sources` and `layers` against the style specification, as the compat entry checks
         // them (#3830). (A GeoJSON source without `data` has its own warning, 1189, in kind 2. A legacy filter is not reported here.)
         const all = [...a.layers, ...b?.layers ?? []], allSources: Record<string, any> = {};

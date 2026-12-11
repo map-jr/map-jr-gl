@@ -129,12 +129,36 @@ server render: the image source "<source>" is not drawn, because the request for
 <fn>(): the option "<field>" is not known and has no effect. Remove it or write one of the documented options.
 ```
 
+## E4103
+
+`Warning` `Main API` `Development build only`
+
+```text
+<layer>: "line-trim-offset" needs the length of each whole line, which a GeoJSON source gives with "lineMetrics: true". The source "<source>" does not set it. The map trims the line all the same, but the property requires it, as "line-gradient" does. Set "lineMetrics: true" on the source "<source>".
+```
+
 ## E13303
 
 `Warning` `Server renderer`
 
 ```text
 <fn>(): the server render has no option "<field>", so it has no effect. The map adds overlays, markers, popups and controls in the browser, after the first view. Remove "<field>" from the options.
+```
+
+## E14103
+
+`Warning` `Main API` `Development build only`
+
+```text
+<layer>: "line-trim-offset" needs the length of each whole line, which a GeoJSON source gives with "lineMetrics: true". The source "<source>" is not GeoJSON, so the map trims each piece of a line in a tile as if it were the whole line. Draw the line from a GeoJSON source with "lineMetrics: true".
+```
+
+## E24103
+
+`Warning` `Main API` `Development build only`
+
+```text
+<layer>: "<property>" reads the feature, and the map draws one trim for the whole layer, so the value has no effect. Write one value for the layer.
 ```
 
 ## E4

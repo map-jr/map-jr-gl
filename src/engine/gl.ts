@@ -273,7 +273,7 @@ uniform sampler2D u_img; uniform vec4 u_rect; uniform vec2 u_tex; uniform vec2 u
 #ifdef STEPS
 uniform highp sampler2D u_stops;
 #endif
-uniform int u_cap;
+uniform int u_cap; uniform vec2 u_trim; uniform vec4 u_trimColor;
 float outside(float t, float from, float to) { return max(max(from - t, t - to), 0.0); }
 // How far t is outside the part from..to of a period p, which repeats. A part of length 0 is far, unless keep.
 float span(float t, float from, float to, float p, bool keep) { return keep || to > from ? min(outside(t, from, to), min(outside(t, from - p, to - p), outside(t, from + p, to + p))) : 99.0; }
@@ -285,7 +285,8 @@ void main() {
   ${FS_CLIP_SCREEN}
   vec4 c = v_color * u_color;
   if (u_patSize.x != 0.0) c = vec4(1.0, 1.0, 1.0, c.a);
-  float bl = v_persp * (v_aa + u_blur + v_blur), a = c.a * clamp((v_hw - abs(v_d)) / bl, 0.0, 1.0); // line-blur widens the soft edge
+  // (a is the coverage of the pixel here, and the alpha of the color joins it after the dashes: see the trim.)
+  float bl = v_persp * (v_aa + u_blur + v_blur), a = clamp((v_hw - abs(v_d)) / bl, 0.0, 1.0); // line-blur widens the soft edge
   // The inner edge of a gap fades over the same width, into the gap, as in MapLibre GL JS.
   if (v_gap > 0.0) a *= clamp((abs(v_d) - v_gap * 0.5 - 0.5 * v_aa + bl) / bl, 0.0, 1.0);
   float period = u_dash.x + u_dash.y + u_dash.z + u_dash.w;
@@ -305,6 +306,12 @@ void main() {
     float d = fw * (h + (!r ? G - D : D > 0.0 ? 0.5 - length(vec2(D, n)) : length(vec2(G, 0.5 - abs(n)))));
     a *= smoothstep(-v_aa, v_aa, d);
   }
+  // line-trim-offset (#4103): the part from u_trim.x to u_trim.y of the whole line takes the color of line-trim-color
+  // (u_trimColor, premultiplied, with the opacity of the layer), which is transparent by default. The place along the
+  // line is the distance of a line with line metrics, which runs from 0 to 16383.5 (see tessellateLine).
+  float p = v_dist / 16383.5;
+  if (u_trim.y > u_trim.x && p >= u_trim.x && p <= u_trim.y) { o = u_trimColor * a; return; }
+  a *= c.a;
 #ifdef PATTERN
   if (u_patSize.x > 0.0) {
     // line-pattern (the program \`linePattern\`), as in MapLibre GL JS: the image repeats along the line in lengths of
@@ -1846,6 +1853,10 @@ export class GLRenderer {
                         gl.uniform4f(u.u_dash, dash?.[0] ?? 0, dash?.[1] ?? 0, dash?.[2] ?? 0, dash?.[3] ?? 0);
                         const cap = L.p.cap.dd ? 'butt' : L.p.cap.eval(zoom);
                         gl.uniform1i(u.u_cap, cap === 'round' ? 1 : 0);
+                        // line-trim-offset and line-trim-color, with their transitions: no tile is built for a change (#4103).
+                        const trim = (L.trim && !L.p.trimOffset.dd && L.p.trimOffset.eval(zoom) || [0, 0]) as number[], tc = L.p.trimColor.dd ? [0, 0, 0, 0] : L.p.trimColor.eval(zoom), to = L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
+                        gl.uniform2f(u.u_trim, trim[0], trim[1]);
+                        gl.uniform4f(u.u_trimColor, tc[0] * tc[3] * to, tc[1] * tc[3] * to, tc[2] * tc[3] * to, tc[3] * to);
                         const name = L.p.pattern.dd ? '' : L.p.pattern.eval(zoom), img = name ? s.icon?.(name) : undefined;
                         gl.uniform2f(u.u_patSize, L.ramp ? -1 : img ? img.width / img.pixelRatio : 0, img ? img.height / img.pixelRatio : 1);
                         if (L.ramp) {

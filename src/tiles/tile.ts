@@ -74,8 +74,10 @@ export interface Batch {
     stroke1?: Uint8Array;
     /** Lines whose `line-width`, `line-gap-width` or `line-offset` depends on the feature: the largest of each in pixels (the offset without its sign), for the choice of tiles of a query (`QuerySet.most`). */
     most?: number[];
-    /** Lines with a gradient: for each feature, how far along the whole line it starts and ends (0 to 1). */
+    /** Lines with a gradient or a trim: for each feature, how far along the whole line it starts and ends (0 to 1). */
     progress?: Float32Array;
+    /** Lines with a trim and no gradient: the place along the line goes into the distance alone, and the colors stay (#4103). */
+    trimOnly?: boolean;
     /** Lines: 1 for each feature that is a polygon, whose rings are closed (see `tessellateLine`); present when one is. */
     closed?: Uint8Array;
     cap?: string;
@@ -594,7 +596,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const ddRoof = extrude && !!L.roofed && p.roof.dd, roofColors: number[] = [];
             let grows = false;
             const most = [0, 0, 0];
-            const progress: number[] | null = ramp ? [] : null, caps: number[] | null = line && p.cap.dd ? [] : null, joins: number[] | null = line && p.join.dd ? [] : null;
+            const progress: number[] | null = ramp || line && L.trim ? [] : null, caps: number[] | null = line && p.cap.dd ? [] : null, joins: number[] | null = line && p.join.dd ? [] : null;
             const scalarProp = line ? p.width : heat ? p.weight : L.type === 'circle' ? p.radius : null;
             // fill-extrusion-rounded-corner-distance and fill-rounded-corner-distance, in units of the tile.
             const round = (extrude || L.type === 'fill') && corners.code && geo.tile ? corners.code.units(p.round.eval(zs), geo.tile) : 0;
@@ -674,7 +676,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (ddColor) batch.color = Uint8Array.from(color);
             if (color1?.some((c, i) => c !== color[i])) batch.color1 = Uint8Array.from(color1);
             if (ddOpacity) batch.opacity = Uint8Array.from(opacity);
-            if (progress) batch.progress = Float32Array.from(progress);
+            if (progress) { batch.progress = Float32Array.from(progress); if (!ramp) batch.trimOnly = true; }
             if (line && bcl.subarray(0, nf).includes(1)) batch.closed = bcl.slice(0, nf);
             if (caps) batch.caps = Uint8Array.from(caps);
             if (joins) batch.joins = Uint8Array.from(joins);
@@ -1296,7 +1298,8 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
     // and the colors of `progress` go into typed arrays that grow, as the vertices do: lists of numbers and their copy at
     // the end were a tenth of what the tile workers allocate, and its garbage collection was a tenth of their time; #3381.)
     // (A gradient keeps the opacity of each feature in the alpha of the colors, and its value at the next zoom in `color1`.)
-    let idx = new Uint32Array(Math.max(64, coords.length * 3)), used = 0, feats = new Uint32Array(Math.max(64, coords.length * 2)), color = new Uint8Array(b.progress ? feats.length * 4 : 0), color1 = new Uint8Array(b.progress && b.color1 ? color.length : 0);
+    const ramp = b.progress && !b.trimOnly;
+    let idx = new Uint32Array(Math.max(64, coords.length * 3)), used = 0, feats = new Uint32Array(Math.max(64, coords.length * 2)), color = new Uint8Array(ramp ? feats.length * 4 : 0), color1 = new Uint8Array(ramp && b.color1 ? color.length : 0);
     /** Makes room for `n` more indices. */
     const room = (n: number) => { if (used + n > idx.length) { const more = new Uint32Array(Math.max(idx.length * 2, used + n)); more.set(idx); idx = more; } };
     const tri = (a: number, c: number, d: number) => { room(3); idx[used] = a; idx[used + 1] = c; idx[used + 2] = d; used += 3; };
@@ -1317,14 +1320,18 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
             // The place along the whole line goes in the color's red, green and blue bytes, as one 24-bit number, so that
             // the steps of a `step` gradient a millionth of the line apart stay apart (#1808).
             const from = b.progress[f * 2], part = Math.min(1, Math.max(0, from + (b.progress[f * 2 + 1] - from) * dist / ringLength)), t = Math.round(part * 16777215), c = count * 4;
-            if (c + 4 > color.length) { const more = new Uint8Array(color.length * 2); more.set(color); color = more; }
-            color[c] = t >> 16; color[c + 1] = t >> 8 & 255; color[c + 2] = t & 255; color[c + 3] = b.color ? b.color[f * 4 + 3] : 255;
-            if (b.color1) {
-                if (c + 4 > color1.length) { const more = new Uint8Array(color.length); more.set(color1); color1 = more; }
-                color1[c] = t >> 16; color1[c + 1] = t >> 8 & 255; color1[c + 2] = t & 255; color1[c + 3] = b.color1[f * 4 + 3];
+            // (A trim without a gradient reads the place from the distance below, and the colors stay those of the features.)
+            if (ramp) {
+                if (c + 4 > color.length) { const more = new Uint8Array(color.length * 2); more.set(color); color = more; }
+                color[c] = t >> 16; color[c + 1] = t >> 8 & 255; color[c + 2] = t & 255; color[c + 3] = b.color ? b.color[f * 4 + 3] : 255;
+                if (b.color1) {
+                    if (c + 4 > color1.length) { const more = new Uint8Array(color.length); more.set(color1); color1 = more; }
+                    color1[c] = t >> 16; color1[c + 1] = t >> 8 & 255; color1[c + 2] = t & 255; color1[c + 3] = b.color1[f * 4 + 3];
+                }
             }
             // The dashes of a line with a gradient: MapLibre measures such a line as 16383 tile units from end to
-            // end, whatever its length. The same is done here, so that the dashes are those of MapLibre.
+            // end, whatever its length. The same is done here, so that the dashes are those of MapLibre. (The shader
+            // reads the place along the line for line-trim-offset from this distance too.)
             dist = part * 16383.5;
         }
         const o = count * LINE_VERTEX;
@@ -1497,7 +1504,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
     }
     if (!used) return null;
     const vf = feats.subarray(0, count), each = <T extends Uint8Array | Float32Array>(a?: T) => perVertex(a, vf, featEnds.length);
-    return {type: 'line', v: new Uint8Array(packed.slice(0, count * LINE_VERTEX)), idx: idx.slice(0, used), color: b.progress ? color.slice(0, count * 4) : each(b.color), color1: b.progress ? b.color1 && color1.slice(0, count * 4) : each(b.color1), width: each(b.width), width1: each(b.width1), feat: each(b.feat), featMask: b.featMask, most: b.most};
+    return {type: 'line', v: new Uint8Array(packed.slice(0, count * LINE_VERTEX)), idx: idx.slice(0, used), color: ramp ? color.slice(0, count * 4) : each(b.color), color1: ramp ? b.color1 && color1.slice(0, count * 4) : each(b.color1), width: each(b.width), width1: each(b.width1), feat: each(b.feat), featMask: b.featMask, most: b.most};
 }
 
 /** The floats of one cell of `GLBatch.cells`, and the floats before the first cell. */

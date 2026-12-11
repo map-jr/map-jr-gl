@@ -6012,6 +6012,72 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
     } catch (e) { check('a composite fill-extrusion-color and the labels: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// line-trim-offset and line-trim-color (#4103): the part [start, end] of a line with lineMetrics takes the trim color, which
+// is transparent by default. The line runs from west to east across the view; a change of the trim and its transition
+// apply when the map draws and build no tile, and only the removal of the property builds the tiles again.
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 400}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            const route = {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-0.004, 0], [-0.001, 0], [0.002, 0], [0.004, 0]]}};
+            let spec, host;
+            const make = paint => ({style: {version: 8, sources: {g: {type: 'geojson', lineMetrics: true, data: {type: 'FeatureCollection', features: [route]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type: 'line', source: 'g', paint: {'line-color': '#0000ff', 'line-width': 12, ...paint}}]},
+            initialView: {center: [0, 0], zoom: 15}, attribution: false});
+            const idle = () => new Promise((resolve, reject) => {
+                if (host.state.get().idle) return resolve();
+                const timer = setTimeout(() => { off(); reject(new Error('the map was not idle after 15000 ms')); }, 15000);
+                const off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
+            });
+            window.trimMap = async paint => { host?.destroy(); spec = make(paint); host = lib.createMap(el, spec); await idle(); await new Promise(r => setTimeout(r, 300)); };
+            // Sets the paint of the line at run time, and counts the tile steps that this causes ('req', 'rebuild', ...).
+            window.trimPaint = paint => {
+                const steps = window.trimSteps = {};
+                host._map._tileReport(true);
+                host._map.on('tile', e => { if (e.kind !== 'frame') steps[e.kind] = (steps[e.kind] ?? 0) + 1; });
+                spec = make(paint); host.update(spec);
+            };
+            window.trimIdle = async () => { await idle(); await new Promise(r => setTimeout(r, 300)); return window.trimSteps; };
+        });
+        // Along the middle row: the first and the last x where the line is blue, and the colors at a quarter and at three quarters of the line.
+        const shot = async () => {
+            const b64 = (await page.screenshot()).toString('base64');
+            return page.evaluate(async b64 => {
+                const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+                const c = Object.assign(document.createElement('canvas'), {width: 400, height: 400}).getContext('2d'); c.drawImage(img, 0, 0, 400, 400);
+                const d = c.getImageData(0, 200, 400, 1).data, at = x => Array.from(d.slice(x * 4, x * 4 + 3)), blue = [];
+                for (let x = 0; x < 400; x++) if (d[x * 4 + 2] > 150 && d[x * 4] < 100 && d[x * 4 + 1] < 100) blue.push(x);
+                return {from: blue[0] ?? -1, to: blue.at(-1) ?? -1, quarter: at(100), threeQuarters: at(300)};
+            }, b64);
+        };
+        const white = c => c.every(v => v > 230), blue = c => c[2] > 150 && c[0] < 100 && c[1] < 100, red = c => c[0] > 150 && c[1] < 100 && c[2] < 100;
+        await page.evaluate(() => window.trimMap({}));
+        const whole = await shot();
+        await page.evaluate(() => window.trimMap({'line-trim-offset': [0, 0.5]}));
+        const half = await shot();
+        await page.evaluate(() => window.trimMap({'line-trim-offset': [0, 0.5], 'line-trim-color': '#ff0000'}));
+        const colored = await shot();
+        check('line-trim-offset: [0, 0.5] leaves out the first half of a line with lineMetrics, and the second half is drawn (#4103)',
+            blue(whole.quarter) && white(half.quarter) && blue(half.threeQuarters) && Math.abs(half.from - (whole.from + whole.to) / 2) <= 3, JSON.stringify({whole, half}));
+        check('line-trim-color: the trimmed part of the line takes the trim color (#4103)', red(colored.quarter) && blue(colored.threeQuarters), JSON.stringify(colored));
+        // A transition of the trim moves the cut along the line, and builds no tile (the removal is the positive control).
+        await page.evaluate(() => window.trimMap({'line-trim-offset': [0, 0.25]}));
+        const start = await shot();
+        await page.evaluate(() => window.trimPaint({'line-trim-offset': [0, 0.75], 'line-trim-offset-transition': {duration: 3000}}));
+        await new Promise(r => setTimeout(r, 1500));
+        const mid = await shot();
+        const moved = await page.evaluate(() => window.trimIdle());
+        const end = await shot();
+        await page.evaluate(() => window.trimPaint({}));
+        const removed = await page.evaluate(() => window.trimIdle());
+        check('line-trim-offset: a transition moves the cut along the line and builds no tile, and the removal of the property builds the tiles again (#4103)',
+            start.from < mid.from && mid.from < end.from && !moved.rebuild && !moved.req && (removed.rebuild ?? 0) > 0, JSON.stringify({start, mid, end, moved, removed}));
+    } catch (e) { check('line-trim-offset: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // fill-extrusion-roof-color (the style specification 27.1, #3815): the roofs take it and the walls keep fill-extrusion-color,
 // also with an expression of the feature and during a transition from fill-extrusion-color.
 {

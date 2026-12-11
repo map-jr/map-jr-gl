@@ -66,6 +66,33 @@ Unlike maplibre-contour, it leaves out a tile whose lines would cross the cells 
 - **MapLibre GL JS:** A paint value comes from the id and the properties of a feature, so all polygons of one feature look the same. Tiles that merge many buildings into one feature draw them in one color.
 - **This library (both entries):** `geometrySeed: true` on a `vector` source gives each polygon, line and point of a feature a number of its own as the property `$seed`, which the paint properties of a layer and the layout properties of a `symbol` layer read. MapLibre GL JS accepts the option and does not read it. See [`geometrySeed`](description.md#geometryseed).
 
+### `line-trim-offset` and `line-trim-color`
+
+- **MapLibre GL JS:** The style specification does not have these properties. The validator reports them as unknown properties, and the style is rejected.
+- **This library (both entries):** As the Mapbox style specification describes them, `line-trim-offset` is the part `[start, end]` of each line, in fractions of its length from 0 to 1, that the map draws in `line-trim-color`. The default trim color is transparent, so that part is not drawn: `[0, 0.4]` hides the first 40% of the line, for example the part of a route that is already traveled. The default `[0, 0]` trims nothing.
+
+  ```js
+  // @map-jr/map-jr-gl: a layer of the GeoJSON source "route"
+  // (lineMetrics: true) without the first 40% of the route
+  const route = {
+    id: 'route',
+    type: 'line',
+    source: 'route',
+    paint: {
+      'line-color': '#1a73e8',
+      'line-width': 6,
+      'line-trim-offset': [0, 0.4],
+    },
+  };
+  ```
+
+  - The trim needs the length of each whole line, which a GeoJSON source gives with `lineMetrics: true`, as for `line-gradient`. The development build of the main API warns once for each layer whose source does not set it. On a GeoJSON source without `lineMetrics`, the map trims the line all the same. On a vector source, the map trims each piece of a line in a tile as if it were the whole line.
+  - Each property takes one value for the whole layer. A change applies when the map draws and builds no tile, so a transition (`line-trim-offset-transition`) moves the cut along the line with the cubic ease of the other paint transitions. To set or to remove `line-trim-offset` builds the tiles of the layer again.
+  - `line-opacity` of the layer also applies to `line-trim-color`. Dashes apply to the trimmed part too.
+  - The cut across the line is sharp: it has no soft edge along the line. A round join or a cap at the cut takes the place of its corner.
+  - `line-trim-fade-range` of the Mapbox style specification is not available. A value that depends on the feature has no effect, and the development build of the main API warns once for each layer and property.
+  - The server renderer draws the whole line.
+
 ### PMTiles
 
 A source URL that ends in `.pmtiles` reads a PMTiles archive. You do not need a plugin. The form `pmtiles://https://example.com/world.pmtiles` still works, and it is the only form that MapLibre GL JS with the `pmtiles` protocol reads, so a style that must also run there keeps the prefix. The zoom range and the bounds in the header of the archive limit the tile requests; `minzoom`, `maxzoom` and `bounds` in the style take precedence over them.

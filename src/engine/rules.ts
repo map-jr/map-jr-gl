@@ -12,6 +12,8 @@ export function layerRules(l: any, keep: boolean = l.keep): unknown[] {
     const paint = Object.entries(l.paint ?? {}).flatMap(([k, v]) =>
         k === 'fill-antialias' || k === 'fill-rounded-corner-distance' || k.endsWith('-pattern') || DATA_OPS.test(JSON.stringify(v)) || both && /^fill-extrusion-(height|base)$/.test(k) ? [[k, v]]
             : /^icon-halo-(width|color)$/.test(k) ? [[k, !!v]]
+            // (The tiles of a trimmed line keep the place along the line: only a change between set and unset builds them again.)
+            : k === 'line-trim-offset' ? v == null ? [] : [[k, 1]]
             // (The shader scales a roof height above 0, as `_handleOverridablePaintPropertyUpdate` of the draft of MapLibre GL JS
             // does: a change from or to 0, or between set and unset, builds the tiles again.)
             : k === 'fill-extrusion-roof-height' ? [[k, typeof v !== 'number' || v > 0]] : []);

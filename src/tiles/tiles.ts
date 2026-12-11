@@ -214,8 +214,8 @@ export class TileBuilder {
         const m = /^geojson:\/\/(.*)\/(\d+)\/(\d+)\/(\d+)$/.exec(url)!, g = await part('geojson');
         const wait = this.crsWaits.get(m[1]);
         if (wait) await wait;
-        // A gradient along a line needs to know how far along the whole line each piece of it is.
-        const metrics = this.bySource.get(m[1])?.some(l => l.type === 'line' && l.ramp) ?? false;
+        // A gradient or a trim along a line needs to know how far along the whole line each piece of it is.
+        const metrics = this.bySource.get(m[1])?.some(l => l.type === 'line' && (l.ramp || l.trim)) ?? false;
         return g.sliceGeoJSON(this.geojson.get(m[1]) ?? [], +m[2], +m[3], +m[4], metrics);
     }
     private fetchFn: typeof fetch;
