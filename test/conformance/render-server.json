@@ -825,7 +825,7 @@
 "sky/horizon-fog-blend/global-state": 4.6,
 "sky/sky-color/global-state": 1.6,
 "sky/sky-horizon-blend/global-state": 1.6,
-"sparse-tileset/overdraw": 43.7,
+"sparse-tileset/overdraw": 1.5,
 "sparse-tileset/overdraw204": 0,
 "sparse-tileset/rasterbase": 0.2,
 "sparse-tileset/rasterfallback": 41.8,

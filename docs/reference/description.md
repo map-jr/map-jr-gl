@@ -164,7 +164,8 @@ draws the nearest ancestor tile that the server has, cut to the area of the miss
 empty tiles (open ocean, for example) then shows no holes.
 
 The map requests the ancestors one zoom level at a time until one answers with a tile, so a tile that answers 404 costs
-more requests. The tiles of one view share them. A tile that answers 204 is empty on purpose and draws nothing. A
+more requests. The tiles of one view share them. The server render (`renderToSVG`, `renderToImage`) builds
+the tile from its ancestor in the same way. A tile that answers 204 is empty on purpose and draws nothing. A
 source whose server answers 404 for many tiles and that needs no stand-in sets `sparse: false`.
 
 | Value | Result |
