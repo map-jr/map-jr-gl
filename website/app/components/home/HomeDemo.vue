@@ -4,7 +4,8 @@
   makes the same map; a line that a choice changed is marked for a moment.
 
   `map` gives the map once it has loaded, `view` is its view, `click` is the last click on it, and `renderer` is the thread
-  that draws it (components/home/HomeMap.vue).
+  that draws it (components/home/HomeMap.vue). `mapState` is the state of the map: until it is "idle" the controls are
+  disabled (they stay in their places, so that the layout does not move when the map has loaded), and a line says why.
 
   - "styles": the color scheme of the map starts as the color mode of the site and follows a change of that mode. A
     choice of the panel changes the map only.
@@ -27,7 +28,7 @@ type MapLike = {
     queryElevation: (at: [number, number]) => Promise<number | null>;
     toBlob: (type?: string) => Promise<Blob>;
 };
-const props = defineProps<{map: () => MapLike | null; view?: HomeView; click?: HomeClick; renderer: string}>();
+const props = defineProps<{map: () => MapLike | null; view?: HomeView; click?: HomeClick; renderer: string; mapState: string}>();
 const emit = defineEmits<{'update:mapProps': [Record<string, unknown>]; 'update:camera': [Camera]; 'update:scheme': ['light' | 'dark']; 'update:stageView': [StageView]; 'update:tuned': [boolean]}>();
 
 // The view of the stage: the live map, or the SVG of the server renderer for the same scene (components/home/HomeServerRender.vue).
@@ -175,14 +176,19 @@ function block() {
     }, 500);
 }
 const rendererText = computed(() => props.renderer === 'worker' ? 'This map draws in a worker.' : props.renderer === 'main' ? 'In this browser the map draws on the thread of the page, so the map stops with the page.' : 'The map has not loaded yet.');
+const waiting = computed(() => props.mapState !== 'idle');
+const waitingText = computed(() => props.mapState === 'error' ? 'The map could not load, so these do nothing.' : 'The map is loading, so these wait for it.');
 const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDigits: 4});
 </script>
 
 <template>
   <section class="home-demo" aria-labelledby="home-demo-title" data-home-demo :data-demo="demo">
     <h2 id="home-demo-title" class="label-text font-medium text-muted">Try it on the map</h2>
+    <!-- One line in a fixed place says why the controls are disabled, and it keeps its height when the map has loaded. -->
+    <p class="mt-1 min-h-5 text-sm text-muted" role="status" data-home-waiting>{{ waiting ? waitingText : '' }}</p>
+    <fieldset class="home-fields" :disabled="waiting" data-home-fields>
     <!-- The views of the stage, as a segmented control, and beside it the option "First view" of the server render. -->
-    <div class="mt-2 flex items-center gap-3" data-home-stage>
+    <div class="mt-1 flex items-center gap-3" data-home-stage>
       <div class="home-choices" role="group" aria-label="What the stage shows">
         <button
           v-for="item in stageViews" :key="item.id" type="button" class="home-choice" :aria-pressed="stageView === item.id" :data-choice="`stage-${item.id}`"
@@ -413,6 +419,7 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
         <UButton to="/play" variant="link" color="neutral" trailing-icon="i-lucide-arrow-right" class="px-0">Edit a map in the playground</UButton>
       </p>
     </div>
+    </fieldset>
   </section>
 </template>
 
@@ -422,6 +429,9 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
 .home-tab:hover { color: var(--ui-text-highlighted); }
 .home-tab[aria-selected="true"] { color: var(--ui-primary); background: var(--site-sheet); box-shadow: inset 0 -2px 0 var(--ui-primary); }
 .home-tab:focus-visible, .home-choice:focus-visible, .home-action:focus-visible { outline: 2px solid var(--ui-primary); outline-offset: -2px; }
+.home-fields { display: contents; }
+.home-fields:disabled .home-action, .home-fields:disabled .home-range { opacity: 0.4; cursor: not-allowed; }
+.home-fields:disabled [role="tab"] { cursor: not-allowed; }
 .home-row { display: grid; grid-template-columns: 6.25rem minmax(0, 1fr); align-items: center; gap: 0.5rem; }
 .home-row-label { font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ui-text-muted); }
 /* A group of choices is a segmented control: rounded, in one row that scrolls sideways when it is wider than the panel. */

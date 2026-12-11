@@ -941,13 +941,17 @@ export function svgParts(s: SVGScene): SVGParts {
                 else shaped.lines.forEach((line, i) => {
                     // (A glyph of a style without glyphs sits lower by LOCAL_DROP, as the map draws it.)
                     const y = l.y + (lineMiddle(shaped, i) + (EM * BASELINE + (line.glyphs?.[0]?.local ? LOCAL_DROP : 0)) * (line.scale ?? 1)) * k;
-                    const x = l.x + (l.justify ?? src.justify) * (line.width - shaped.width) / 2 * k;
+                    const x = l.x + (l.justify ?? src.justify) * (shaped.width - line.width) / 2 * k;
                     // Images inside the text sit on the line where a glyph would, one unit after its place, at their own size, as in the
                     // browser (see `iconQuads`).
-                    let pen = x - line.width / 2 * k;
+                    const pen0 = x - line.width / 2 * k;
+                    let pen = pen0;
                     if (shaped.images) line.chars.forEach((ch, j) => {
                         const name = shaped.images![ch.charCodeAt(0) - 0xE100] ?? '', a = line.advances[j] * k, d = s.images?.get(name), r = s.sprite?.icons[name];
-                        if (d || r) put(name, !d, undefined, pen + (line.glyphs?.[j]?.scale ?? 1) * k + a / 2, l.y + lineMiddle(shaped, i) * k, a, d ? a * d.height / d.width : a * r!.height / r!.width, rot, alpha('opacity', (l.alpha ?? 1) * (src.op ?? 1)));
+                        // (An image starts 1 pixel times its font-scale after its place, and its middle is 5 units above the middle of its line
+                        // plus `dy`, which the shaping gives it to lower it onto the baseline, and 3 such pixels lower; see `iconQuads`; #4039.)
+                        const fs = line.glyphs?.[j]?.scale ?? 1;
+                        if (d || r) put(name, !d, undefined, pen + fs + a / 2, l.y + (lineMiddle(shaped, i) + (line.glyphs?.[j]?.dy ?? 0) - 5) * k + 3 * fs, a, d ? a * d.height / d.width : a * r!.height / r!.width, rot, alpha('opacity', (l.alpha ?? 1) * (src.op ?? 1)));
                         pen += a + src.spacing * l.size;
                     });
                     // Rich text: the line takes the size of its largest section, and each section is a <tspan> with its own size, color and font.
@@ -959,7 +963,20 @@ export function svgParts(s: SVGScene): SVGParts {
                     // count it after the last glyph too, and WebKit does not). A difference below 0 moves the glyphs closer, and a font of
                     // the page that is much wider than the glyph files makes them overlap.
                     const fit = s.firstView && line.exact && line.chars.length > 1;
-                    body.push(`<text x="${X(x)}" y="${Y(y)}"${line.rtl ? ' direction="rtl"' : ''}${framed(rot)}${fit ? ` textLength="${num(line.width * k * z)}"` : ''} ${fit ? own.slice(0, own.length - spacing.length) : own}>${sections(line)}</text>`);
+                    // A line with images is a run of text for each stretch between them, centered on the stretch where the map draws it
+                    // (the whole line is centered on `x`, and an image takes its place in it), not one text that the images do not move (#4039).
+                    const isImage = (ch: string) => !!shaped.images && !line.rtl && ch.length === 1 && ch.charCodeAt(0) - 0xE100 in shaped.images;
+                    const runs: [number, number][] = [], gap = src.spacing * l.size, ends = [0];
+                    const split = line.chars.some(isImage);
+                    if (split) {
+                        line.chars.forEach((_, j) => ends.push(ends[j] + line.advances[j] * k + gap));
+                        for (let j = 0, from = 0; j <= line.chars.length; j++) if (j === line.chars.length || isImage(line.chars[j])) { if (j > from) runs.push([from, j]); from = j + 1; }
+                    }
+                    for (const [a, b] of split ? runs : [[0, line.chars.length] as [number, number]]) {
+                        const part: ShapedLine = split ? {...line, chars: line.chars.slice(a, b), advances: line.advances.slice(a, b), glyphs: line.glyphs?.slice(a, b), drops: line.drops?.slice(a, b), text: line.chars.slice(a, b).join(''), width: (ends[b] - ends[a] - gap) / k} : line;
+                        const mid = split ? pen0 + (ends[a] + ends[b] - gap) / 2 : x;
+                        body.push(`<text x="${X(mid)}" y="${Y(y)}"${line.rtl ? ' direction="rtl"' : ''}${framed(rot)}${fit && !split ? ` textLength="${num(line.width * k * z)}"` : ''} ${fit && !split ? own.slice(0, own.length - spacing.length) : own}>${sections(part)}</text>`);
+                    }
                 });
                 soften();
             }

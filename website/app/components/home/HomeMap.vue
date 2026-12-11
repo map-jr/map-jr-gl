@@ -109,7 +109,13 @@ defineExpose({instance: () => ready ? map.value : null});
       @idle="onIdle"
       @error="state = 'error'"
     />
+    <!-- The sign of loading: quiet, on the first paint, and gone in the frame in which the first paint goes (#4120). -->
+    <p v-if="state === 'loading'" class="home-loading" role="status" data-home-loading><UIcon name="i-lucide-loader-circle" class="size-3.5 motion-safe:animate-spin" aria-hidden="true" />Loading the map…</p>
     <!-- eslint-disable-next-line vue/no-v-html -- a file of the repository, not input -->
     <div v-if="showFirst" class="absolute inset-0 z-10 overflow-hidden" data-home-first v-html="firstPaint" />
   </div>
 </template>
+
+<style>
+.home-loading { position: absolute; z-index: 20; inset-block-start: 0.75rem; inset-inline-start: 0.75rem; display: flex; width: fit-content; align-items: center; gap: 0.375rem; padding: 0.25rem 0.75rem; font-size: 0.8125rem; color: var(--ui-text-toned); border: 1px solid var(--ui-border-accented); border-radius: 9999px; background: color-mix(in oklab, var(--ui-bg) 90%, transparent); pointer-events: none; }
+</style>
