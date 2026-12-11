@@ -39,7 +39,7 @@ const map = createMap('map', {
 | [`images`](#images) | `Record<string, ImageInput> \| null` | | Images for `icon-image` and the pattern properties of style layers, by name: an SVG document as a string, the URL of an image, or `{image, width, height}`. |
 | [`sprite`](#sprite) | [`SpriteInput`](#spriteinput)`[] \| null` | | Sprites to add to the sprite of the style, as `[{id: 'pins', url: 'https://example.com/sprites/pins'}]`. |
 | [`controls`](#controls) | `ControlSpec[] \| null` | | Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. |
-| [`projection`](#projection) | `ProjectionSpecification \| null` | | The projection in place of the `projection` of the style, as `{type: 'globe'}`: `type` is `mercator`, `globe`, `equal-earth`, `equirectangular`, `identity` or a name of `addProjection` (`EPSG:3413`). |
+| [`projection`](#projection) | `ProjectionSpecification \| null` | | The projection in place of the `projection` of the style, as `{type: 'globe'}`: `type` is `mercator`, `globe`, `equal-earth`, `equirectangular`, `albers`, `lambert-conformal-conic`, `identity` or a name of `addProjection` (`EPSG:3413`). |
 | [`globalState`](#globalstate) | `Record<string, unknown> \| null` | | Values for the `global-state` expressions of the style, by name, for example `{season: 'winter'}`. |
 | [`interactiveLayers`](#interactivelayers) | `string[] \| null` | | The ids of the style layers that respond to the pointer: their features appear in [`state.hover`](state.md#mapstate) and in `onClick`. |
 | [`hoverState`](#hoverstate) | `boolean \| null` | `false` | Whether the top feature of `interactiveLayers` under the pointer has the feature state `hover: true`, for `feature-state` expressions. |
@@ -741,6 +741,8 @@ See [Controls](controls.md) for the functions and their options.
 | `{type: 'vertical-perspective'}` | A globe at every zoom. |
 | `{type: 'equal-earth'}` | The world in the Equal Earth projection, which turns into Mercator between zoom 4 and 8. |
 | `{type: 'equirectangular'}` | The world with longitude as x and latitude as y, which turns into Mercator between zoom 4 and 8. |
+| `{type: 'albers', center: [-96, 37.5], parallels: [29.5, 45.5]}` | The world in the Albers equal-area conic projection, which turns into Mercator between zoom 4 and 8. |
+| `{type: 'lambert-conformal-conic', center: [-96, 37.5], parallels: [33, 45]}` | The world in the Lambert conformal conic projection, which turns into Mercator between zoom 4 and 8. |
 | `{type: 'identity'}` | The flat map in the built-in projection `identity` of MapLibre GL JS 6, for image-space maps. |
 | `{type: 'EPSG:3413'}` | The flat map in a projection that the page registered with [`addProjection`](exports.md#addprojection) under that name. |
 | `{type: 'ESRI:54009'}` | The world in a projection that the page registered with [`addProjection`](exports.md#a-projection-of-the-world-without-a-tile-grid) without a tile grid, which turns into Mercator between zoom 4 and 8. |
@@ -773,6 +775,26 @@ In `equal-earth`, `equirectangular` and a projection of `addProjection` without 
 - The edge of the world is not smoothed: the outline has no antialiasing.
 - The names `equal-earth` and `equirectangular` are names of this library. MapLibre GL JS 6.21 ships neither, and a
   later MapLibre GL JS may use other names.
+
+`albers` and `lambert-conformal-conic` are conic projections for a map of one country or one region. They follow the
+list above, with these differences:
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `center` | `[number, number]` | `[-96, 37.5]` in `albers`, `[0, 30]` in `lambert-conformal-conic` | The longitude and the latitude of the origin, in degrees. The longitude is the central meridian. |
+| `parallels` | `[number, number]` | `[29.5, 45.5]` in `albers`, `[30, 30]` in `lambert-conformal-conic` | The two standard parallels, in degrees, where the scale is true. Two equal values give a cone with one standard parallel. |
+
+- The central meridian stays at the longitude of `center`, so north is up only there. Away from it, north leans toward
+  the apex of the cone: at 21 degrees east of the central meridian of the default `albers`, by 12.7 degrees. The view
+  does not turn as it pans.
+- The view keeps its center where it is put; the rule of the top and the bottom of the world does not apply.
+- `albers` keeps areas. `lambert-conformal-conic` keeps shapes and cannot show the pole on the side away from the
+  parallels: it draws that side of the world up to 89.9 degrees of latitude.
+- A `center` or `parallels` that is not two numbers, a latitude past 90, or parallels whose sum is 0 (a cylinder and not
+  a cone) writes a warning once, and the map uses the defaults.
+- The fields take plain values. An `interpolate` on `zoom` between these names and `mercator` is not supported.
+- The names follow `albers` and `lambertConformalConic` of the Mapbox style specification, in the kebab case of the other
+  names of this library. MapLibre GL JS 6.21 has neither.
 
 In `identity`:
 

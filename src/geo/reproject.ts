@@ -66,7 +66,8 @@ export function conic(type: string): Flat {
     const n = albers ? (s1 + s2) / 2 : Math.abs(p1 - p2) < 1e-10 ? s1 : Math.log(Math.cos(p1) / Math.cos(p2)) / Math.log(t(p2) / t(p1));
     if (!(v.length === 4 && v.every(Number.isFinite) && Math.abs(v[1]) <= 90 && Math.abs(v[2]) < 90 && Math.abs(v[3]) < 90 && Math.abs(n) > 1e-6)) {
         const defaultCenter = d.slice(0, 2), defaultParallels = d.slice(2);
-        if (!warned.has(type)) { warned.add(type); console.warn(`[map-jr-gl] E4107 The projection "${projection}" cannot take the center [${center}] and the parallels [${parallels}], so it uses the center [${defaultCenter}] and the parallels [${defaultParallels}]. Give "center" as [longitude, latitude] and "parallels" as two latitudes between -90 and 90 whose sum is not 0.`); }
+        // (The page warns; an engine worker, which makes the same projection, does not.)
+        if (typeof window == 'object' && !warned.has(type)) { warned.add(type); console.warn(`[map-jr-gl] E4107 The projection "${projection}" cannot take the center [${center}] and the parallels [${parallels}], so it uses the center [${defaultCenter}] and the parallels [${defaultParallels}]. Give "center" as [longitude, latitude] and "parallels" as two latitudes between -90 and 90 whose sum is not 0.`); }
         return conic(`${projection} ${defaultCenter} ${defaultParallels}`);
     }
     const C = Math.cos(p1) ** 2 + 2 * n * s1, F = Math.cos(p1) * t(p1) ** n / n;

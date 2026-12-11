@@ -47,10 +47,12 @@ test('conic: the name has the center and the parallels, the defaults fill in, an
     assert.deepEqual(conic('albers  ').f(0.1, 0.5), conic('albers -96,37.5 29.5,45.5').f(0.1, 0.5));
     const warnings: string[] = [], warn = console.warn;
     console.warn = (m: string) => warnings.push(m);
+    // (The page warns, and a worker does not: the test acts as the page.)
+    (globalThis as {window?: unknown}).window = globalThis;
     try {
         // (Parallels whose sum is 0 make a cylinder, and a latitude of 95 is not one.)
         for (const t of ['albers -96,37.5 -30,30', 'albers -96,37.5 -30,30', 'lambert-conformal-conic 0,95 30,30']) assert.deepEqual(conic(t).f(0.1, 0.5), conic(t.split(' ')[0] + '  ').f(0.1, 0.5));
-    } finally { console.warn = warn; }
+    } finally { console.warn = warn; delete (globalThis as {window?: unknown}).window; }
     assert.equal(warnings.length, 2, warnings.join('\n'));
     assert.match(warnings[0], /^\[map-jr-gl\] .*"albers" cannot take the center \[-96,37.5\] and the parallels \[-30,30\]/);
 });

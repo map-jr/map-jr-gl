@@ -1170,7 +1170,7 @@ for (const renderer of renderers) {
             return out;
         }, renderer).catch(e => ({error: String(e)}));
         const red = px => Array.isArray(px) && Math.abs(px[0] - 255) <= 40 && px[1] <= 40 && px[2] <= 40, white = px => Array.isArray(px) && px.every(v => v >= 215);
-        // (The arc of the parallel 49 between -125 and -96 at zoom 2: 25 to 30 px in these projections; 0 in Mercator.)
+        // (The arc of the parallel 49 between -125 and -96 at zoom 2 on this map: about 21 px in these projections, and 0 in Mercator.)
         const conicOk = !conic.error && ['albers', 'lambert-conformal-conic'].every(type => {
             const a = conic[`${type} 2`], b = conic[`${type} 10`];
             return a && b && a.zoom === 2 && red(a.center) && red(a.inside) && white(a.outside) && a.arc > 10 && b.zoom === 10 && red(b.center) && Math.abs(b.arc) < 0.5;
