@@ -477,6 +477,13 @@ function checkValue(where: string, v: any, c: string, found: (where: string, why
     else if (kind === 'a' && arg && v.length !== +arg) found(where, `array length ${arg} expected, length ${v.length} found`);
     else each(kind === 'a' ? 'n,' : kind === 's' ? 'S' : 'e' + arg);
 }
+/** The properties of `sky`, `light`, `transition` and `terrain` of the style specification, each with its code for `checkValue`. */
+const rootValues = {
+    sky: 'sky-color c|horizon-color c|fog-color c|fog-ground-blend n0,1|horizon-fog-blend n0,1|sky-horizon-blend n0,1|atmosphere-blend n0,1',
+    light: 'anchor emap,viewport|position a3|color c|intensity n0,1',
+    transition: 'duration !n0,|delay !n0,',
+    terrain: 'source !S|exaggeration n0,',
+};
 const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
 /** The properties of the style specification that the map does not read (and so are not in `SPEC` of src/style/style.ts), by layer type. */
 const unread: Record<string, string> = {line: 'line-gradient', symbol: 'symbol-avoid-edges', heatmap: 'heatmap-color',
@@ -604,6 +611,18 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         }
         if (next.renderWorldCopies != null && next.renderWorldCopies !== before?.renderWorldCopies && typeof next.renderWorldCopies !== 'boolean') warn(3244, 'renderWorldCopies', `${JSON.stringify(next.renderWorldCopies)} is not true or false, so the map counts it as ${next.renderWorldCopies ? 'true' : 'false'}. Write true or false.`);
         if (next.loadingGrid != null && next.loadingGrid !== before?.loadingGrid && typeof next.loadingGrid !== 'boolean' && !(typeof next.loadingGrid == 'string' && parseColor(next.loadingGrid))) warn(3244, 'loadingGrid', `${JSON.stringify(next.loadingGrid)} is not true, false or a CSS color, so the map ${typeof next.loadingGrid == 'string' ? 'takes the color of the lines from the background of the style' : `counts it as ${next.loadingGrid ? 'true' : 'false'}`}. Write true, false or a color such as "#c8c4bc".`);
+        // (The root values of the style, as MapLibre GL JS checks them; an expression and a zoom function are not checked, as in `checkValue`. #4159.)
+        for (const f of ['sky', 'light', 'transition', 'terrain'] as const) {
+            const v = next[f] as unknown as Record<string, unknown> | null | undefined;
+            if (v == null || !differ(v, before?.[f])) continue;
+            const spec = rootValues[f].split('|').map(e => e.split(' '));
+            if (typeof v !== 'object' || Array.isArray(v)) { warn(3244, f, `${JSON.stringify(v)} is not an object, so the map ignores it. Write an object with ${spec.map(e => e[0]).join(', ')}, or null for none.`); continue; }
+            for (const k in v) {
+                const code = spec.find(e => e[0] === k)?.[1];
+                if (!code) warn(3244, f, `"${k}" is not a property of "${f}", so the map ignores it. Write one of ${spec.map(e => e[0]).join(', ')}.`);
+                else checkValue(k, v[k], code, (_, why) => warn(3244, f, `"${k}": ${why}. The style specification does not allow this. Correct it as the style specification requires.`));
+            }
+        }
         if (next.fonts !== before?.fonts) { const shown = fontsMistake(next.fonts); if (shown) warn(2265, 'fonts', shown); }
         for (const name in next.globalState) if (next.globalState[name] !== before?.globalState?.[name] && !isJson(next.globalState[name])) warn(22, name);
         if (next.locale != null && next.locale !== before?.locale) {
