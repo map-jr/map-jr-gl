@@ -133,7 +133,7 @@ off in `@map-jr/map-jr-gl/maplibre-compat`, where the option `loadingGrid` of `n
 ### Tokens and property values in text
 
 - **A token that names a member of `Object.prototype`:** In `text-field` and `icon-image`, MapLibre GL JS replaces a token such as `{constructor}`, `{toString}` or `{__proto__}` with the inherited value when the feature has no property of that name, so it draws text such as `function Object() { [native code] }`. This library replaces such a token only with a property that the feature has, so the token gives no text, and `queryRenderedFeatures` agrees with what is drawn.
-- **A property value that cannot become text:** A GeoJSON property can be an object whose own `toString` and `valueOf` are not functions, such as `{"toString": 1, "valueOf": 1}`. MapLibre GL JS throws when a token of `text-field` or `icon-image` reads such a value, and it draws the value as JSON when `get`, `concat` or `format` reads it. In each of these, and in `upcase` and `downcase`, this library gives no text for that value and writes the warning E4272. The other features of the source are drawn.
+- **A property value that cannot become text:** A GeoJSON property can be an object whose own `toString` and `valueOf` are not functions, such as `{"toString": 1, "valueOf": 1}`. MapLibre GL JS throws when a token of `text-field` or `icon-image` reads such a value (an `error` event). It draws the value as JSON when `get`, `concat` or `format` reads it, and it draws no text when `upcase` reads it (maplibre-gl 6.21.0; `downcase` was not tried). This library gives no text for such a value in each of these cases and writes the warning E4272 once. The other features of the source are drawn.
 
 ### A pattern or a `line-dasharray` for each feature
 
