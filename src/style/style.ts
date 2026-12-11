@@ -202,13 +202,13 @@ export interface SSROverrides {
     /** Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. */
     layout?: Record<string, unknown>;
     /**
-     * How much of fills and lines to drop in pixels, or the size of a shaded pixel of a `hillshade` layer. In
-     * `renderFirstView` and `renderElement`, the default is 3 for fills and for a `hillshade` layer, and 2 for lines. With `3`,
+     * How much of fills and lines to drop in pixels, or the size of a computed pixel of a `hillshade` or `color-relief` layer. In
+     * `renderFirstView` and `renderElement`, the default is 3 for fills and for a `hillshade` or `color-relief` layer, and 2 for lines. With `3`,
      * the image of a `hillshade` layer is about a seventh of the size of `1` and the relief is blurred. On fills, which include fill-extrusion layers, and on lines, a larger value drops more
      * vertices: a vertex goes when the triangle that it makes with its two neighbors has an area under (`simplify` / 2)²
      * square pixels, so that spikes and zigzags go and corners stay. The first and the last point of each ring and line
      * stay. With a value of 0 or less, only a vertex that rounds to the same point as the one before it goes.
-     * @default `0.6`; `1` on a `hillshade` layer
+     * @default `0.6`; `1` on a `hillshade` or `color-relief` layer
      */
     simplify?: number;
     /**

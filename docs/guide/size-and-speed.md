@@ -40,7 +40,7 @@ one of 115 KB. The export of the browser example in
 [Server rendering](server-rendering.md#export-an-svg-in-the-browser) gives an SVG of 428 KB in 0.8 s in Chromium and
 0.4 s in WebKit; Firefox and Safari on a device are not tested.
 
-The server render embeds a [`hillshade` layer](../reference/server.md#hillshade) in the SVG as PNG images.
+The server render embeds a [`hillshade` layer](../reference/server.md#hillshade-and-color-relief) in the SVG as PNG images.
 `simplify` of the layer is the size of a shaded pixel in pixels of the view. It is 1 by default in `renderToSVG` and
 `renderToImage`, and 3 in `renderFirstView`, whose bytes are in the page.
 

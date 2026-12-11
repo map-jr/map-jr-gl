@@ -502,7 +502,7 @@ export interface SVGScene {
  * add up to less than full coverage and a lighter line shows between them (#388). Each tile reaches half a pixel (in image units)
  * past its right and bottom edge, under the neighbor that is drawn later.
  */
-/** The key of `SVGScene.items` before the id of a `hillshade` layer, whose tiles are images that the server shades (#3210). */
+/** The key of `SVGScene.items` before the id of a `hillshade` or `color-relief` layer, whose tiles are images that the server computes (#3210, #647). */
 export const HILLSHADE = '\0hillshade:';
 /** How far (px) a point of a raster tile of a tilted view may be from its place on the screen before its cell is halved. */
 const FIT = 4;
@@ -1004,10 +1004,11 @@ export function svgParts(s: SVGScene): SVGParts {
         marks.push([L.id, body.length]);
         if (L.type === 'symbol') { if (airAt < 0 && byLayer.get(L.id)?.length && L.visible && zoom >= L.minzoom && zoom < L.maxzoom) airAt = body.length; symbols(byLayer.get(L.id) ?? [], L); byLayer.delete(L.id); continue; }
         if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom) continue;
-        if (L.type === 'heatmap' || L.type === 'color-relief') { s.skipped?.(L.id, L.type + ' layers'); continue; } // drawn by the client only for now
-        // (A `hillshade` layer is drawn as raster tiles, which the server shades, under the key `HILLSHADE` and its id; #3210.)
+        if (L.type === 'heatmap') { s.skipped?.(L.id, L.type + ' layers'); continue; } // drawn by the client only for now
+        // (A `hillshade` or `color-relief` layer is drawn as raster tiles, which the server computes, under the key `HILLSHADE` and its
+        // id; #3210, #647. The images of a color-relief layer have its opacity in their alpha.)
         op[0] = !L.p.opacity || L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
-        const p = L.p, opacity = op[0], image = L.type === 'raster' || L.type === 'hillshade', key = L.type === 'hillshade' ? HILLSHADE + L.id : L.source!;
+        const p = L.p, opacity = op[0], dem = L.type === 'hillshade' || L.type === 'color-relief', image = L.type === 'raster' || dem, key = dem ? HILLSHADE + L.id : L.source!;
         const uniform = !p.color || p.color.dd ? null : p.color.eval(zoom) as RGBA;
         if (L.type === 'line' && (p.pattern.dd || p.pattern.eval(zoom))) { s.skipped?.(L.id, 'line-pattern'); continue; } // a pattern along a line is not drawn in SVG output
         // (A fill or a fill-extrusion with an image pattern: the name of each batch, or of the layer.)

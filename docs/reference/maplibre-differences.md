@@ -630,7 +630,7 @@ Properties:
 
 Layers that the server renderer does not draw:
 
-- The layer types `heatmap` and `color-relief`
+- The layer type `heatmap`
 
 Other:
 
