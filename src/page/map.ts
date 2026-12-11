@@ -1649,6 +1649,8 @@ export class Map {
     protected adjusted() { return false; }
     /** The buffer of a GeoJSON source that gives none, in pixels; `undefined` keeps the default of the tiles (16). */
     protected geojsonBuffer(): number | undefined { return undefined; }
+    /** Whether a vector source that does not set `sparse` is sparse: true in the main entry, false in the compat entry (#4316). */
+    protected sparse(): boolean { return true; }
     /** The `raster-fade-duration` of a raster layer that gives none, in ms: 0 here, so that a tile shows at once. */
     protected rasterFade() { return 0; }
     private fades() { return {rasterFade: this.rasterFade(), noFade: Object.keys(this.rawStyle?.sources ?? {}).filter(id => !(+(this.sourceFade?.[id] as number) > 0))}; }
@@ -1756,7 +1758,7 @@ export class Map {
     }
     /** The style resolved for the engine. A projection of `addProjection` comes first: its code loads on demand (projection-stubs.ts). */
     private resolveNow(partial?: Parameters<typeof resolveStyle>[3]) {
-        const resolve = () => resolveStyle(this.rawStyle, this.fetchAs('Source'), this.styleBase, partial, this.sourceFailed, this.geojsonBuffer()), wait = projectionWait(this.projectionType);
+        const resolve = () => resolveStyle(this.rawStyle, this.fetchAs('Source'), this.styleBase, partial, this.sourceFailed, this.geojsonBuffer(), this.sparse()), wait = projectionWait(this.projectionType);
         return wait ? wait.then(resolve) : resolve();
     }
     /**

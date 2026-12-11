@@ -244,7 +244,10 @@ The behavior and the hint are those of MapLibre GL JS. For a touch with one fing
 
 ### A vector tile that the server does not have, and the source property `sparse`
 
-As in MapLibre GL JS, `sparse: true` draws the nearest ancestor in place of a tile that the server answers with 404. When a tile expires and answers 404 on its reload, this library draws the ancestor too, and MapLibre GL JS draws nothing there.
+- **MapLibre GL JS:** A vector source is not sparse unless it sets `sparse: true`, the default of the style specification. A tile that the server answers with 404 then draws nothing. With `sparse: true`, it draws the nearest ancestor in its place. When a tile expires and answers 404 on its reload, MapLibre GL JS draws nothing there.
+- **`@map-jr/map-jr-gl`:** A vector source is sparse unless the style, `sources` or its TileJSON sets `sparse: false`, so a tile that answers 404 draws the nearest ancestor by default. A page that must draw nothing there sets `sparse: false` on the source.
+- **`@map-jr/map-jr-gl/maplibre-compat`:** The default is `false`, as in MapLibre GL JS.
+- **This library (both entries):** A sparse tile that expires and answers 404 on its reload draws the ancestor too.
 
 ### A tile whose request fails
 
