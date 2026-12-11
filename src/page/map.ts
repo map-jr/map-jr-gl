@@ -15,7 +15,7 @@ import type {QueriedFeature, QuerySet} from '../tiles/query.ts';
 import type {ProjectionSpecification, ResourceType} from '../compat/compat-types.ts';
 import type {TileBackend} from '../tiles/tiles.ts';
 import type {AttributionOptions, GeoJSONGeometry, Renderer, SpriteInput} from './host.ts';
-import {acquireTileWorkers, defaults as loadDefaults, pageReferrer, partUrls, partsComing, poolStarts, prefetchParts, startWorker, type LoadOptions} from './loader.ts';
+import {acquireTileWorkers, defaults as loadDefaults, pageReferrer, partUrls, partsComing, poolStarts, prefetchParts, startWorker, workerStalled, type LoadOptions} from './loader.ts';
 import {fillTemplate, sizedSVG, svgSize, templateSlots, VARIANT} from '../style/markers.ts';
 import {AttributionControl, CONTROL_CSS, LAST_CSS, adoptClasses, cls, type Control, type ControlPosition} from '../controls/controls.ts';
 // The warnings of the engine workers, each once on the page, as each thread warns once (expr.ts, #1141).
@@ -469,7 +469,10 @@ export class Map {
             if (__DEV__ && !(o.workerUrl ?? loadDefaults.workerUrl ?? o.createWorker ?? loadDefaults.createWorker) && import.meta.url.includes('/node_modules/.vite/deps/'))
                 console.warn("[map-jr-gl] E10387 Vite's dependency cache does not contain the worker file. Add optimizeDeps: {exclude: ['@map-jr/map-jr-gl', 'maplibre-gl']} to vite.config and restart the dev server.");
         });
-        const engine = want !== 'main' && 'transferControlToOffscreen' in this.canvas ? startWorker(o).catch(() => null) : null;
+        // (A worker engine of this page that hung before means that this one would hang too: the map then draws here, #4196.)
+        const hung = want !== 'main' && workerStalled(o);
+        if (hung) this.fellBack('an engine worker of this page did not draw or answer within 5 seconds before');
+        const engine = want !== 'main' && !hung && 'transferControlToOffscreen' in this.canvas ? startWorker(o).catch(() => null) : null;
         if (engine) engine.then(w => w || (down = true, preload())); else preload();
         // (When the style fails, or the map is removed, the workers of this start are given back.)
         const giveBack = () => { pool.then(p => p?.release()); engine?.then(w => w?.terminate()); };
@@ -731,9 +734,15 @@ export class Map {
     /**
      * Watches a new engine. With `limit`, the engine must show for that many seconds that it draws: it reports its first
      * frame, and it answers the question of each second (`ping`) in an animation frame, which draws nothing when the
-     * map is at rest (#2562). An engine that has no first frame at the end, or has not answered the question that it got
-     * 3 seconds before the end, counts as an engine without a WebGL context. (Safari on a machine without a GPU: a worker draws one frame and then takes no messages and draws
-     * nothing, and no event says so.)
+     * map is at rest (#2562). At the end, an engine that has no first frame counts as an engine without a WebGL context.
+     * So does an engine that has answered no question that it got after its first frame. (Safari on a machine without a
+     * GPU: a worker draws one frame and then takes no messages and draws nothing, and no event says so.)
+     *
+     * An engine that has answered such a question but not yet the question of 2 seconds before is busy, not lost: the
+     * watch goes on until it answers that question, and fails when a question waits for more than `2 * limit` seconds. It
+     * ends after `3 * limit` seconds. (Firefox on the macOS runner of CI waits for the link of each new shader program
+     * in the frame that needs it. The frames after the first blocked its worker for 3.2 s and for more than 4 s in two
+     * runs while the questions waited, and a move to this thread would compile the same programs again; #3541.)
      *
      * A second counts only while the page is visible and the map has a size, because an engine draws no frame without
      * them. The clock is a timer and not the frames of the page.
@@ -742,13 +751,19 @@ export class Map {
         const turn = ++this.watchTurn;
         this.drew = false;
         this.pong = 0;
-        let n = 0;
+        // (`atFrame`: the questions that went out before the first frame was seen. The question `pong + 1` went out `n - pong` seconds ago.)
+        let n = 0, atFrame = 0;
         if (__DEV__) this.note('watch', {limit, renderer: this.renderer});
         const tick = () => {
             if (__DEV__) this.note('tick', {drew: this.drew, pong: this.pong, asked: n, replaced: turn !== this.watchTurn, hidden: document.hidden, width: this.tr.width, height: this.tr.height});
             if (turn !== this.watchTurn || this.removed) return;
             if (!document.hidden && this.tr.width && this.tr.height) {
-                if (n === limit) { if (!this.drew || this.pong < n - 2) this.contextLost(true); return; }
+                if (this.drew) atFrame ||= n;
+                if (n >= limit) {
+                    if (this.drew && this.pong >= n - 2) return;
+                    if (!this.drew || this.pong <= atFrame || n - this.pong > 2 * limit) { this.contextLost(true); return; }
+                    if (n >= 3 * limit) return;
+                }
                 this.send({type: 'ping', n: ++n});
             }
             setTimeout(tick, 1000);
@@ -783,6 +798,7 @@ export class Map {
         if (__DEV__) this.note('decision', drew || worker || !this.retried ? toMain ? 'restart on the main thread' : 'restart with the same renderer' : 'error, no restart');
         if (drew || worker || !this.retried) {
             if (toMain && !this.partFailed) this.fellBack(silent ? 'the worker did not draw or answer within 5 seconds' : 'the WebGL context was lost');
+            if (worker && silent && !this.partFailed) workerStalled(this.options, true);
             this.partFailed = false;
             this.restart(toMain);
         } else {
@@ -1003,6 +1019,8 @@ export class Map {
             if (!this.drew) this.firstRead();
             this.drew = true; // (an engine reports its first frame also when the page did not ask for frames)
             this.fire('render');
+            // (The engine worker sends the next `frame` after this answer, #4063: see `emit` in worker.ts.)
+            this.workers[0]?.postMessage(0);
         } else if (e.type === 'source') {
             if (!e.loaded) this.loadedSources.delete(e.source);
             else if (e.v === this.sourceRules.get(e.source)?.v) {
@@ -1171,6 +1189,8 @@ export class Map {
     /** The `mouseenter` and `mouseleave` listeners whose layers are under the pointer. */
     private hovered = new WeakSet<object>();
     private hoverBusy = false;
+    /** The last mousemove that came while a hover query ran: it runs when that query has answered, so that the pointer's last position counts. */
+    private hoverNext?: Record<string, unknown>;
     /** Counts the times that the pointer left the canvas: a hover query sent before the last time fires nothing. */
     private leftCount = 0;
 
@@ -1178,7 +1198,8 @@ export class Map {
         const point = data.point as {x: number; y: number};
         const wanted = kind === 'click' ? ['click'] : ['mousemove', 'mouseenter', 'mouseleave'];
         const listening = this.layerListeners.filter(l => wanted.includes(l.type)), layers = [...new Set(listening.flatMap(l => l.layers))];
-        if (!layers.length || (kind === 'mousemove' && this.hoverBusy)) return;
+        if (!layers.length) return;
+        if (kind === 'mousemove' && this.hoverBusy) { this.hoverNext = data; return; }
         this.hoverBusy = kind === 'mousemove';
         const left = this.leftCount;
         try {
@@ -1197,7 +1218,13 @@ export class Map {
                 } else if (!hit) continue;
                 l.fn({type, target: this, ...data, features});
             }
-        } finally { if (kind === 'mousemove') this.hoverBusy = false; }
+        } finally {
+            if (kind === 'mousemove') {
+                const next = this.hoverNext;
+                this.hoverBusy = false; this.hoverNext = undefined;
+                if (next) await this.dispatchLayerEvents(kind, next);
+            }
+        }
     }
     once(type: string, fn: Listener) {
         const wrap: Listener = e => { this.off(type, wrap); fn(e); };
@@ -1221,7 +1248,7 @@ export class Map {
         if ((type === 'click' || type === 'mousemove') && this.layerListeners.length && data.point) this.dispatchLayerEvents(type, data).catch(error => this.removed || this.restarting || this.fire('error', {error}));
         // As in MapLibre GL JS, the pointer that leaves the canvas leaves the layers that it was over.
         if (type === 'mouseout') {
-            this.leftCount++;
+            this.leftCount++; this.hoverNext = undefined;
             for (const l of [...this.layerListeners]) if ((l.type === 'mouseleave' || l.type === 'mouseenter') && this.hovered.delete(l) && l.type === 'mouseleave') l.fn({type: 'mouseleave', target: this, ...data, features: []});
         }
     }
@@ -1571,7 +1598,9 @@ export class Map {
     /** @internal The container observer calls this; `first` is true for the first call of each observer. The compat entry skips it when the size has not changed, as MapLibre GL JS does. */
     protected observed(_first: boolean) { this.resize(); }
     /** @internal Whether an animation that `easeTo` sent runs now, also before the engine reports its first frame. */
-    protected easing() { const e = this.eased; return !!e && performance.now() < e.at + (e.c as {duration: number}).duration; }
+    protected easing() { return this.animating(); }
+    /** @internal Whether an animation that `easeTo` sent has not ended in time (the host shows `moving` from the call, before the engine reports). */
+    animating() { const e = this.eased; return !!e && performance.now() < e.at + (e.c as {duration: number}).duration; }
     /** @internal The compat entry fires `resize` in `resize()`, so the report of the engine fires nothing. */
     protected fireResize = false;
     /** Reads the size of the container again and resizes the map to it. Call it after a change of the size that the map does not see. */

@@ -76,14 +76,24 @@ async function horizontal(file: Uint8Array, text: string) {
 
 test('a horizontal kana is drawn by the middle of the ink of its glyph file, and a Latin letter after it is not (#3762)', async () => {
     // A glyph file whose kana have the middle of ink -18 px at 24 px keeps the place of the browser's font. "a" and "b" have no
-    // glyph in the file, so the map draws them with the font of the browser, as the server does.
+    // glyph in the file, so the map draws them from a local font, 0.88 px lower (LOCAL_DROP) than the glyph file's kana (#4138).
     const label = async (top: number, height: number) => (await horizontal(glyphFile(top, height), 'aあいb'))[0];
     const keep = await label(-8, 20);
-    assert.deepEqual(keep, [keep[0], 'aあいb']);
+    assert.deepEqual(keep, [keep[0], '<tspan dy="0.88">a</tspan><tspan dy="-0.88">あい</tspan><tspan dy="0.88">b</tspan>']);
     // Noto Sans CJK (-19) is 1 px lower, a middle of -15 is 3 px higher, and one of -22 is 4 px lower.
-    assert.deepEqual(await label(-9, 20), [keep[0], 'a<tspan dy="1">あい</tspan><tspan dy="-1">b</tspan>']);
-    assert.deepEqual(await label(-6, 18), [keep[0], 'a<tspan dy="-3">あい</tspan><tspan dy="3">b</tspan>']);
-    assert.deepEqual(await label(-12, 20), [keep[0], 'a<tspan dy="4">あい</tspan><tspan dy="-4">b</tspan>']);
+    assert.deepEqual(await label(-9, 20), [keep[0], '<tspan dy="0.88">a</tspan><tspan dy="0.12">あい</tspan><tspan dy="-0.12">b</tspan>']);
+    assert.deepEqual(await label(-6, 18), [keep[0], '<tspan dy="0.88">a</tspan><tspan dy="-3.88">あい</tspan><tspan dy="3.88">b</tspan>']);
+    assert.deepEqual(await label(-12, 20), [keep[0], '<tspan dy="0.88">a</tspan><tspan dy="3.12">あい</tspan><tspan dy="-3.12">b</tspan>']);
+});
+
+test('a glyph from a local font after a Latin letter of a glyph file is moved down by its own (#4138)', async () => {
+    // The file has "A" and "b" (U+0041-0062) and no ideograph: "Ab東京" is drawn with "Ab" on the baseline and the ideographs
+    // 0.88 px (LOCAL_DROP at 24 px) lower, as the map moves each local glyph on its own. A line of "東京" only has the same baseline.
+    const file = glyphFile(-8, 20, 0x41, 0x62);
+    assert.deepEqual((await horizontal(file, 'Ab東京'))[0].slice(1), ['Ab<tspan dy="0.88">東京</tspan>']);
+    const [ab, jp, mix] = [await horizontal(file, 'Ab'), await horizontal(file, '東京'), await horizontal(file, 'Ab東京')];
+    assert.deepEqual([jp[0][0], mix[0][0]], [ab[0][0], ab[0][0]]);
+    assert.equal(jp[0][1], '<tspan dy="0.88">東京</tspan>');
 });
 
 /** The places (`x`, `y`, `rotate`) of the glyphs of the label `text` along a line, with the glyph file `file`; or with `pitch`, the `transform` and `y` of each glyph on the ground. */

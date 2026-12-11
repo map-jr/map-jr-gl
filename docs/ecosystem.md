@@ -214,8 +214,17 @@ The pages that do not work:
 
 A map that draws in a worker moves to the main thread at its first custom layer (#1987), so the example pages with a
 custom layer need no option. The page add-custom-layers-that-follow-the-terrain draws a different image because it
-needs `renderTerrainHeightMap`, which this library does not have. The causes of the other three differences in the
-table were not examined.
+needs `renderTerrainHeightMap`, which this library does not have. The page animate-map-camera-around-a-point turns the
+camera by the timestamp of `requestAnimationFrame`, so the tool gives both libraries the same timestamp (#4152); alone,
+the page then differed by 1.3% in 3 of 3 runs, and the 47.6% in the table comes from two different bearings. The page
+set-center-point-above-ground differed by 1.7% in 3 of 3 runs alone, so its 18.6% in the table is probably a capture
+under load (the full run kept no images). The page raycast-3d-tiles-using-threejs gave 0.5%, 95.3% and 16.2% in three
+runs alone, and 93.9%, 12% and 12% in three more. The 404 answers for the z17 terrain tiles at `tiles.mapterhorn.com`
+come for both libraries in every run, because that server has no z17 tiles, so they are not the cause. The share
+depends on when each library draws the 3D tiles model, which streams in some seconds after the map is at rest (not drawn at 2.5 s, drawn at 40 s) in software
+WebGL: at 93.9% MapLibre had not drawn the model yet, and at 12% both had drawn it and the model of this library is
+sharper (#4162). The tool now waits for this page until its image has changed and then stays the same for two shots
+(3 s apart), and three runs alone gave 2.3% each. The table values were not measured again.
 
 ## What is missing most often
 

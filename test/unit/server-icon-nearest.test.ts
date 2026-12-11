@@ -71,7 +71,9 @@ test('an upright icon that the map smooths has its edges on whole device pixels,
         ['pixelRatio 1 in a render at 2', await render({}, {highDensity: true, stretch: true}), 2],
     ] as const) {
         const ps = parts(svg.replace(/<use href="#sprite"( width="\d+" height="\d+")?/g, '<use href="#sprite"'));
-        assert.equal(ps.length, 9, `${what}: the icon is drawn in nine parts`);
+        // (Nine parts, and the parts of the border of one texel into which the map fades a fitted icon that it filters, #3957.
+        // A part of the border that is narrower than a device pixel can be cut away.)
+        assert.ok(ps.length >= 9 && ps.length <= 25, `${what}: the icon is drawn in nine parts and its border, not ${ps.length}`);
         for (const p of ps) assert.ok(p.box.every(v => Number.isInteger(v * d)), `${what}: the part ${p.box.join(' ')} is on whole device pixels`);
     }
 });

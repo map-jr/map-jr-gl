@@ -11,22 +11,14 @@ chromium|maplibre-compat: the inertia of a fast and of a slow pan goes as far a 
 firefox|3D terrain: a drag moves the map over ground whose elevation has not a | #3011
 firefox|a color and an opacity that read the zoom and the feature blend each a | #3009
 firefox|a lost WebGL context during an easeTo and a restart slower than the ea | #3012
-firefox|a tile with max-age=2 is requested again while it is in view, and the | #3015
 firefox|compat: at the idle after setData of another source, getCanvas().toBlo | #3009
 firefox|compat: on a pitched map a line across a tile edge has each pixel draw | #3008
 firefox|compat: on a pitched map the soft edge of a line is as wide on the scr | #3008
-firefox|layer mouseleave fires when the pointer leaves the canvas enter,leave: | #3022
 firefox|maplibre-compat and createMap: renderWorldCopies: false keeps the view | #3008
 firefox|maplibre-compat: a custom layer between two style layers draws in its | #3008
 firefox|maplibre-compat: the inertia of a fast and of a slow pan goes as far a | #3018
-firefox|no check finished within 120 s after "[compat] a failed reload of an e | #3015
-firefox|the first idle of a map does not wait a fifth of a second for a camera | #3022
 firefox|the globe shows no pinholes along the seam between tiles of zoom 2 and | #2873
 firefox|the globe: a line north of 85.05° N or south of 85.05° S has the width | #3008
-firefox|the test of elevation tiles that expire was completed page.evaluate: T | #3015
-firefox|browser: the first view of a raster layer at pitch 60 shows no pixel | #3527
-firefox|browser: map-hover has {point, lngLat, features}, with the position | #3540
-firefox|browser: map-click bubbles to a listener on the document, added afte | #3540
 webkit|GeoJSON source: 50 calls of setData in a loop send only the last data | #2910
 webkit|a lost WebGL context during an easeTo and a restart slower than the ea | #3012
 webkit|a raster-dem tile that cannot be decoded is requested once and gives o | #3014

@@ -2,9 +2,9 @@
 // sources, coalesce of images. test/interact.mjs runs them in each renderer, on the page of the demo (see
 // docs/development.md).
 import {browser, check, skip} from './setup.mjs';
-import {browserName} from '../launch.mjs';
+import {browserName, noWorkerRender} from '../launch.mjs';
 
-export default async function linesPatterns({page, mode, decodes}) {
+export default async function linesPatterns({page, mode, decodes, canWorker}) {
     // #1698: line-gradient on a GeoJSON source is drawn whether `lineMetrics` is true, false or missing (the library
     // measures the line for each source that a gradient uses). MapLibre GL JS rejects the style without `lineMetrics: true`.
     if (mode === 'main') {
@@ -646,8 +646,15 @@ export default async function linesPatterns({page, mode, decodes}) {
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
             const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
             await new Promise(res => m.once('load', res));
-            const chunk = () => performance.getEntriesByType('resource').some(e => /map-jr-gl-video-/.test(e.name));
-            const early = chunk();
+            // The page is shared by the areas before this one, and the buffer of resource timing keeps 250 entries: in
+            // WebKit on macOS the main renderer fills it, and the request of the chunk was not in it (#3917). An observer
+            // gets each entry even when the buffer is full.
+            const chunkName = /map-jr-gl-video-/, buffered = performance.getEntriesByType('resource').length;
+            const early = performance.getEntriesByType('resource').some(e => chunkName.test(e.name));
+            let fetched = false;
+            const observer = new PerformanceObserver(list => { if (list.getEntries().some(e => chunkName.test(e.name))) fetched = true; });
+            observer.observe({type: 'resource'});
+            const chunk = () => fetched;
             const centre = async () => {
                 const blob = await Promise.race([m.toBlob(), new Promise(res => setTimeout(() => res(null), 5000))]);
                 if (!blob) return null;
@@ -677,7 +684,8 @@ export default async function linesPatterns({page, mode, decodes}) {
             const paused = await centre();
             await new Promise(res => setTimeout(res, 700));
             const still = await centre();
-            const result = {early, whilePlaying, afterPause, loaded: chunk(), seen: [...seen], isVideo: video instanceof HTMLVideoElement, wasPaused: video?.paused, paused, still};
+            observer.disconnect();
+            const result = {buffered, early, whilePlaying, afterPause, loaded: chunk(), seen: [...seen], isVideo: video instanceof HTMLVideoElement, wasPaused: video?.paused, paused, still};
             m.remove(); el.remove(); URL.revokeObjectURL(url);
             result.stopped = video?.paused && !video.childElementCount;
             return result;
@@ -783,8 +791,12 @@ export default async function linesPatterns({page, mode, decodes}) {
     }
     // #1739: a raster image (a PNG file, a canvas) is stored at its own size, as in MapLibre GL JS, also when its pixel
     // ratio is not the map's. Drawn first at the size of the screen (20 × 20 here), it was filtered twice and drew
-    // blurred (line-pattern/3x-on-2x-add-image). SVG is still drawn at the size of the screen.
-    if (mode === 'worker') {
+    // blurred (line-pattern/3x-on-2x-add-image). SVG is still drawn at the size of the screen. The check reads the messages
+    // to the worker, so it needs a browser that renders in a worker: in WebKit on Linux and Windows the map falls back to the
+    // main thread and sends none (#4042).
+    const name1739 = 'compat: addImage stores a PNG file and a canvas at their own size, and SVG at the size of the screen (#1739)';
+    if (mode === 'worker' && !canWorker) skip(name1739, noWorkerRender);
+    else if (mode === 'worker') {
         const r = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
@@ -803,8 +815,7 @@ export default async function linesPatterns({page, mode, decodes}) {
             m.remove(); el.remove();
             return sizes;
         });
-        check('compat: addImage stores a PNG file and a canvas at their own size, and SVG at the size of the screen (#1739)',
-            String(r.canvas) === '30,30' && String(r.png) === '30,30' && String(r.svg) === '20,20', JSON.stringify(r));
+        check(name1739, String(r.canvas) === '30,30' && String(r.png) === '30,30' && String(r.svg) === '20,20', JSON.stringify(r));
     }
     // `coalesce` with images: the icon is the first image that the map has. The map has only the second image (blue)
     // when the layer is added, and it gets the first image (red) after that.

@@ -44,8 +44,10 @@ a batch shows a fault in them.
 A coordinator hands its work to a new session before its context gets in the way. Its workers do not outlive it: a
 subagent that still runs when the session ends is lost, with its report.
 
-- **Hand off at the end of a batch,** when none of your workers runs and each of your pull requests is merged or
-  listed in the coordination issue. Do the steps of "After a batch" first.
+- **Hand off at the end of a batch,** when none of your workers runs and each of your pull requests is merged, in the
+  merge queue, or listed in the coordination issue. Do not wait for queued pull requests to merge (the owner,
+  2026-12-11): the successor checks that they merged and that their issues closed. Do the steps of "After a batch"
+  first.
 - **Hand off at the next such point** after the first compaction of your context, after a restart of the container, or
   when the session is about a day old. The best point is not measured yet: write the age of the session and what
   went wrong into the entry of the handoff, so that the next change of this rule has numbers.

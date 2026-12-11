@@ -550,6 +550,8 @@ export default async function globe({page, mode, workerCan}) {
                 const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:390px;height:680px;z-index:99'}));
                 const m = window.flatLow = new mod.Map({container: el, renderer, center: [10, 30], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8, projection: {type: 'equal-earth'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                window.flatLowWheels = 0;
+                el.addEventListener('wheel', () => window.flatLowWheels++, {capture: true});
                 await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
             }, mode);
             const cdp = browserName === 'chromium' && await page.context().newCDPSession(page);
@@ -570,15 +572,29 @@ export default async function globe({page, mode, workerCan}) {
                 await rest();
                 drags[`${by} at zoom ${zoom}`] = [before, await state()];
             }
+            // A turn of the wheel by n steps over a point near the top, which moved the center toward the south pole. In Firefox
+            // `mouse.wheel` returns before the page has the event (Juggler sends it and does not wait), so the turn waits until
+            // the map has all of its events, and then for the end of the zoom (#3058).
+            const turn = async n => {
+                const before = await page.evaluate(() => window.flatLowWheels);
+                await page.mouse.move(195, 60);
+                for (let i = 0; i < n; i++) { await page.mouse.wheel(0, 200); await page.waitForTimeout(30); }
+                await page.waitForFunction(k => window.flatLowWheels >= k, before + n, {polling: 20, timeout: 10000}).catch(() => {});
+                await rest();
+            };
             const pan = async () => { await page.mouse.move(195, 340); await page.mouse.down(); await page.mouse.move(235, 400, {steps: 5}); await page.mouse.up(); await rest(); };
             const outs = {};
             for (const by of cdp ? ['wheel', 'pinch'] : ['wheel']) {
                 await jump(2); await rest();
                 outs[by] = [];
                 for (let k = 0; k < 3; k++) {
-                    // (The wheel turns over a point near the top, which moved the center toward the south pole.)
-                    if (by === 'wheel') { await page.mouse.move(195, 60); for (let i = 0; i < 15; i++) { await page.mouse.wheel(0, 200); await page.waitForTimeout(30); } }
-                    else for (let i = 0; i < 3; i++) { await touch(() => [{x: 45, y: 340, id: 1}, {x: 345, y: 340, id: 2}], t => [{x: 45 + 130 * t, y: 340, id: 1}, {x: 345 - 130 * t, y: 340, id: 2}]); await rest(); }
+                    // (15 steps zoom out by 4.28 levels when each step has a frame of its own, but less when several steps
+                    // arrive in one frame, as in MapLibre GL JS: 1, 7 and 7 steps in three frames zoom out by 2.16 levels. So
+                    // the wheel turns on, 5 steps at a time, until the zoom is at minZoom or stops changing; #3058.)
+                    if (by === 'wheel') {
+                        await turn(15);
+                        for (let more = 0; more < 4; more++) { const [z] = await state(); if (z <= -2) break; await turn(5); if ((await state())[0] === z) break; }
+                    } else for (let i = 0; i < 3; i++) { await touch(() => [{x: 45, y: 340, id: 1}, {x: 345, y: 340, id: 2}], t => [{x: 45 + 130 * t, y: 340, id: 1}, {x: 345 - 130 * t, y: 340, id: 2}]); await rest(); }
                     await rest();
                     outs[by].push(await state());
                     await pan();
@@ -595,7 +611,14 @@ export default async function globe({page, mode, workerCan}) {
         // moves the map along the equator only, and the place ends near the x of the pointer. A move that the place could
         // not follow whole left the center where it was (#2819; WebKit sends the moves of `steps` in one frame).
         {
-            const long = {};
+            const long = {}, landed = {};
+            // (Firefox on the macOS runner shows 592 of the 700 px of the page, because its window does not fit the screen of
+            // 1024 x 768. Playwright then scrolls the window to the point of each event, and the first move to a point that
+            // needs a scroll reaches the page 108 px off: the drag to 341,59 arrived at 341,167 after a pointer near the
+            // bottom (#4225). The pointer first goes to the end of the drag, until the page has seen it there.)
+            await page.evaluate(() => { window.longSeen = null; addEventListener('pointermove', e => { window.longSeen = [e.clientX, e.clientY]; }, true); });
+            const seenAt = (x, y) => page.evaluate(([x, y]) => window.longSeen?.[0] === x && window.longSeen?.[1] === y, [x, y]);
+            const moveTo = async (x, y) => { for (let i = 0; i < 3 && !(await seenAt(x, y)); i++) { await page.mouse.move(x, y); await page.waitForFunction(([x, y]) => window.longSeen?.[0] === x && window.longSeen?.[1] === y, [x, y], {timeout: 1000}).catch(() => {}); } };
             for (const [zoom, x1, y1] of [[4, 341, 59], [4, 200, 400], [0, 341, 341], [0, 59, 59]]) {
                 await page.evaluate(async ([renderer, zoom]) => {
                     const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
@@ -604,15 +627,19 @@ export default async function globe({page, mode, workerCan}) {
                     await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
                     window.longPlace = m.unproject([200, 200]);
                 }, [mode, zoom]);
-                await page.mouse.move(200, 200); await page.mouse.down(); await page.mouse.move(x1, y1);
+                await moveTo(x1, y1); await moveTo(200, 200);
+                await page.mouse.down(); await page.mouse.move(x1, y1);
                 await page.waitForFunction(([x1, y1]) => { const p = window.longDrag.project(window.longPlace); return Math.abs(p.x - 200) > 2 || Math.abs(p.y - 200) > 2; }, [x1, y1], {polling: 'raf', timeout: 3000}).catch(() => {});
+                landed[`${x1},${y1}`] = await page.evaluate(() => window.longSeen);
                 await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
                 long[`zoom ${zoom} to ${x1},${y1}`] = await page.evaluate(() => { const p = window.longDrag.project(window.longPlace); return [+p.x.toFixed(1), +p.y.toFixed(1)]; });
                 await page.mouse.up();
                 await page.evaluate(() => { const el = window.longDrag.getContainer(); window.longDrag.remove(); el.remove(); });
             }
+            // (The page must have seen the move of the drag where it was sent: `landed` names a move that the browser put elsewhere.)
             check(`[${mode}] Equal Earth: a drag of 200 px in one pointer move moves the map, and the place under the pointer follows it as far as the world allows (#2819)`,
-                Object.entries(long).every(([k, [x, y]]) => { const [z, x1, y1] = k.match(/[\d.]+/g).map(Number); return z === 4 ? Math.hypot(x - x1, y - y1) < 3 : Math.abs(x - x1) < 30; }), JSON.stringify(long));
+                Object.entries(landed).every(([k, at]) => k === String(at)) &&
+                Object.entries(long).every(([k, [x, y]]) => { const [z, x1, y1] = k.match(/[\d.]+/g).map(Number); return z === 4 ? Math.hypot(x - x1, y - y1) < 3 : Math.abs(x - x1) < 30; }), JSON.stringify({...long, landed}));
         }
         // A projection of addProjection without a tile grid (#2825), Mollweide in meters with the radius of proj4, on a page
         // of its own (the registry is per page). The map renders in the mode that it asks for: in a worker, the handler of a
