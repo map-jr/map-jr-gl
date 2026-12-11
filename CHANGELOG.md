@@ -15,7 +15,9 @@ no pull requests.
   draws the nearest ancestor tile in its place and requests that ancestor, where it drew nothing. A page whose tiles
   answer 404 can see features at a coarser level there and make more tile requests. To keep the earlier behavior, set
   `sparse: false` on the source in the style, in `sources` or in its TileJSON. A tile that answers 204 still draws
-  nothing, and `@map-jr/map-jr-gl/maplibre-compat` keeps `false` as the default, as MapLibre GL JS does ([#4316]).
+  nothing, and `@map-jr/map-jr-gl/maplibre-compat` keeps `false` as the default, as MapLibre GL JS does ([#4317]).
+
+[#4317]: https://github.com/map-jr/map-jr-gl/pull/4317
 
 ## 0.13.0 (2026-12-08)
 
