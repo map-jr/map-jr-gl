@@ -1180,6 +1180,8 @@ export class Map {
     /** The `mouseenter` and `mouseleave` listeners whose layers are under the pointer. */
     private hovered = new WeakSet<object>();
     private hoverBusy = false;
+    /** The last mousemove that came while a hover query ran: it runs when that query has answered, so that the pointer's last position counts. */
+    private hoverNext?: Record<string, unknown>;
     /** Counts the times that the pointer left the canvas: a hover query sent before the last time fires nothing. */
     private leftCount = 0;
 
@@ -1187,7 +1189,8 @@ export class Map {
         const point = data.point as {x: number; y: number};
         const wanted = kind === 'click' ? ['click'] : ['mousemove', 'mouseenter', 'mouseleave'];
         const listening = this.layerListeners.filter(l => wanted.includes(l.type)), layers = [...new Set(listening.flatMap(l => l.layers))];
-        if (!layers.length || (kind === 'mousemove' && this.hoverBusy)) return;
+        if (!layers.length) return;
+        if (kind === 'mousemove' && this.hoverBusy) { this.hoverNext = data; return; }
         this.hoverBusy = kind === 'mousemove';
         const left = this.leftCount;
         try {
@@ -1206,7 +1209,13 @@ export class Map {
                 } else if (!hit) continue;
                 l.fn({type, target: this, ...data, features});
             }
-        } finally { if (kind === 'mousemove') this.hoverBusy = false; }
+        } finally {
+            if (kind === 'mousemove') {
+                const next = this.hoverNext;
+                this.hoverBusy = false; this.hoverNext = undefined;
+                if (next) await this.dispatchLayerEvents(kind, next);
+            }
+        }
     }
     once(type: string, fn: Listener) {
         const wrap: Listener = e => { this.off(type, wrap); fn(e); };
@@ -1230,7 +1239,7 @@ export class Map {
         if ((type === 'click' || type === 'mousemove') && this.layerListeners.length && data.point) this.dispatchLayerEvents(type, data).catch(error => this.removed || this.restarting || this.fire('error', {error}));
         // As in MapLibre GL JS, the pointer that leaves the canvas leaves the layers that it was over.
         if (type === 'mouseout') {
-            this.leftCount++;
+            this.leftCount++; this.hoverNext = undefined;
             for (const l of [...this.layerListeners]) if ((l.type === 'mouseleave' || l.type === 'mouseenter') && this.hovered.delete(l) && l.type === 'mouseleave') l.fn({type: 'mouseleave', target: this, ...data, features: []});
         }
     }
