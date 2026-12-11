@@ -85,7 +85,7 @@ ignores a change in a later description. To change one, destroy the map and crea
 |---|---|
 | The URL of a style, as a string | Loads the style from that URL. |
 | A style object of the MapLibre style specification | Draws it. |
-| A [`StylePair`](#stylepair), `{light, dark}` | Draws the style that matches the resolved [`colorScheme`](#colorscheme-and-oncolorschemechange), and loads the other style when the scheme changes. |
+| A [`StylePair`](#stylepair), `{light, dark}` | Draws the style that matches the resolved [`colorScheme`](#colorscheme-and-oncolorschemechange), and loads the other style when the scheme changes. The map keeps the old style, the class `map-jr-dark`, `state.colorScheme` and the global state `color-scheme` as they are until the new style is applied, and then changes them together. |
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
