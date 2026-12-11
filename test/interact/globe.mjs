@@ -595,7 +595,14 @@ export default async function globe({page, mode, workerCan}) {
         // moves the map along the equator only, and the place ends near the x of the pointer. A move that the place could
         // not follow whole left the center where it was (#2819; WebKit sends the moves of `steps` in one frame).
         {
-            const long = {};
+            const long = {}, landed = {};
+            // (Firefox on the macOS runner shows 592 of the 700 px of the page, because its window does not fit the screen of
+            // 1024 x 768. Playwright then scrolls the window to the point of each event, and the first move to a point that
+            // needs a scroll reaches the page 108 px off: the drag to 341,59 arrived at 341,167 after a pointer near the
+            // bottom (#4225). The pointer first goes to the end of the drag, until the page has seen it there.)
+            await page.evaluate(() => { window.longSeen = null; addEventListener('pointermove', e => { window.longSeen = [e.clientX, e.clientY]; }, true); });
+            const seenAt = (x, y) => page.evaluate(([x, y]) => window.longSeen?.[0] === x && window.longSeen?.[1] === y, [x, y]);
+            const moveTo = async (x, y) => { for (let i = 0; i < 3 && !(await seenAt(x, y)); i++) { await page.mouse.move(x, y); await page.waitForFunction(([x, y]) => window.longSeen?.[0] === x && window.longSeen?.[1] === y, [x, y], {timeout: 1000}).catch(() => {}); } };
             for (const [zoom, x1, y1] of [[4, 341, 59], [4, 200, 400], [0, 341, 341], [0, 59, 59]]) {
                 await page.evaluate(async ([renderer, zoom]) => {
                     const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
@@ -604,15 +611,19 @@ export default async function globe({page, mode, workerCan}) {
                     await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
                     window.longPlace = m.unproject([200, 200]);
                 }, [mode, zoom]);
-                await page.mouse.move(200, 200); await page.mouse.down(); await page.mouse.move(x1, y1);
+                await moveTo(x1, y1); await moveTo(200, 200);
+                await page.mouse.down(); await page.mouse.move(x1, y1);
                 await page.waitForFunction(([x1, y1]) => { const p = window.longDrag.project(window.longPlace); return Math.abs(p.x - 200) > 2 || Math.abs(p.y - 200) > 2; }, [x1, y1], {polling: 'raf', timeout: 3000}).catch(() => {});
+                landed[`${x1},${y1}`] = await page.evaluate(() => window.longSeen);
                 await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
                 long[`zoom ${zoom} to ${x1},${y1}`] = await page.evaluate(() => { const p = window.longDrag.project(window.longPlace); return [+p.x.toFixed(1), +p.y.toFixed(1)]; });
                 await page.mouse.up();
                 await page.evaluate(() => { const el = window.longDrag.getContainer(); window.longDrag.remove(); el.remove(); });
             }
+            // (The page must have seen the move of the drag where it was sent: `landed` names a move that the browser put elsewhere.)
             check(`[${mode}] Equal Earth: a drag of 200 px in one pointer move moves the map, and the place under the pointer follows it as far as the world allows (#2819)`,
-                Object.entries(long).every(([k, [x, y]]) => { const [z, x1, y1] = k.match(/[\d.]+/g).map(Number); return z === 4 ? Math.hypot(x - x1, y - y1) < 3 : Math.abs(x - x1) < 30; }), JSON.stringify(long));
+                Object.entries(landed).every(([k, at]) => k === String(at)) &&
+                Object.entries(long).every(([k, [x, y]]) => { const [z, x1, y1] = k.match(/[\d.]+/g).map(Number); return z === 4 ? Math.hypot(x - x1, y - y1) < 3 : Math.abs(x - x1) < 30; }), JSON.stringify({...long, landed}));
         }
         // A projection of addProjection without a tile grid (#2825), Mollweide in meters with the radius of proj4, on a page
         // of its own (the registry is per page). The map renders in the mode that it asks for: in a worker, the handler of a
