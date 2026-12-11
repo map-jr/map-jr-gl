@@ -1123,6 +1123,11 @@ new function as a change, so a framework can pass a new function in each render.
 | `'worker'` | As `'auto'`, and the map warns once when it draws on the main thread instead. |
 | `'main'` | On the main thread. |
 
+A map that draws in a worker moves to the main thread when the worker does not draw or answer within 5 seconds while
+the page is visible. Some browsers do this on a machine without a GPU. After that, each new map of the page that makes
+its workers in the same way (the same `workerUrl` or `createWorker`) draws on the main thread from its start, with
+`'auto'` and with `'worker'`.
+
 In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), a map with `'auto'` or `'worker'` moves to the main thread
 at its first custom layer (see [Custom layers](maplibre-differences.md#custom-layers)).
 
