@@ -1104,9 +1104,12 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     release = () => showScheme(styledDark);
     const paint = () => {
         const on = darkOf(latest);
-        // (With `style: {light, dark}` the scheme of the page changes when the style of the other scheme is applied: see `restyle`.)
-        if (isStylePair(latest.style) && on !== styledDark && alive) { held = true; state.set({idle: false}); sent.clear(); restyle(latest); }
-        else if (!held) showScheme(on);
+        // (With `style: {light, dark}` the scheme changes when the style of the other scheme is applied: `restyle` calls `paint` again; #4113.)
+        if (isStylePair(latest.style) && on !== styledDark && alive) { held = true; state.set({idle: false}); sent.clear(); return restyle(latest); }
+        if (held) return;
+        box.classList.toggle('map-jr-dark', on);
+        state.set({colorScheme: on ? 'dark' : 'light'});
+        if (!forced && schemeSent !== (schemeSent = on ? 'dark' : 'light')) map.setGlobalStateProperty('color-scheme', schemeSent);
     };
     const watchPage = () => {
         watcher ??= new MutationObserver(records => { if (records.some(r => r.type === 'childList')) watchPage(); paint(); });
