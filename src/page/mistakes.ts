@@ -479,10 +479,10 @@ function checkValue(where: string, v: any, c: string, found: (where: string, why
 }
 /** The properties of `sky`, `light`, `transition` and `terrain` of the style specification, each with its code for `checkValue`. */
 const rootValues = {
-    sky: 'sky-color c|horizon-color c|fog-color c|fog-ground-blend n0,1|horizon-fog-blend n0,1|sky-horizon-blend n0,1|atmosphere-blend n0,1',
-    light: 'anchor emap,viewport|position a3|color c|intensity n0,1',
-    transition: 'duration !n0,|delay !n0,',
-    terrain: 'source !S|exaggeration n0,',
+    sky: 'sky-color c "#88c6fc"|horizon-color c "#ffffff"|fog-color c "#ffffff"|fog-ground-blend n0,1 0.5|horizon-fog-blend n0,1 0.8|sky-horizon-blend n0,1 0.5|atmosphere-blend n0,1 0.8',
+    light: 'anchor emap,viewport "map"|position a3 [1.5,90,80]|color c "#ffffff"|intensity n0,1 0.5',
+    transition: 'duration !n0, 300|delay !n0, 0',
+    terrain: 'source !S "dem"|exaggeration n0, 1.5',
 };
 const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
 /** The properties of the style specification that the map does not read (and so are not in `SPEC` of src/style/style.ts), by layer type. */
@@ -616,11 +616,12 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             const v = next[f] as unknown as Record<string, unknown> | null | undefined;
             if (v == null || !differ(v, before?.[f])) continue;
             const spec = rootValues[f].split('|').map(e => e.split(' '));
-            if (typeof v !== 'object' || Array.isArray(v)) { warn(3244, f, `${JSON.stringify(v)} is not an object, so the map ignores it. Write an object with ${spec.map(e => e[0]).join(', ')}, or null for none.`); continue; }
+            const names = spec.map(e => e[0]).join(', '), e0 = spec[0];
+            if (typeof v !== 'object' || Array.isArray(v)) { warn(3244, f, `${JSON.stringify(v)} is not an object. The map keeps it in its style as written. Write an object with ${names}, for example {"${e0[0]}": ${e0[2]}}, or null for none.`); continue; }
             for (const k in v) {
-                const code = spec.find(e => e[0] === k)?.[1];
-                if (!code) warn(3244, f, `"${k}" is not a property of "${f}", so the map ignores it. Write one of ${spec.map(e => e[0]).join(', ')}.`);
-                else checkValue(k, v[k], code, (_, why) => warn(3244, f, `"${k}": ${why}. The style specification does not allow this. Correct it as the style specification requires.`));
+                const [, code, example] = spec.find(e => e[0] === k) ?? [];
+                if (!code) warn(3244, f, `"${k}" is not a property of "${f}". The map keeps it in its style as written and does not read it. Write one of ${names}.`);
+                else checkValue(k, v[k], code, (_, why) => warn(3244, f, `"${k}": ${why}. The map keeps the value in its style as written. Write for example {"${k}": ${example}}.`));
             }
         }
         if (next.fonts !== before?.fonts) { const shown = fontsMistake(next.fonts); if (shown) warn(2265, 'fonts', shown); }
