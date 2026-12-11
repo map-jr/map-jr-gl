@@ -103,7 +103,7 @@ async function shoot(context, name, variant) {
         }, 60000) ? 'loading'
             : !await until(() => { const m = window.shownMap; return m.loaded() && m.areTilesLoaded() && !m.isMoving(); }, 20000) ? 'moving' : undefined;
         await page.waitForTimeout(2500);
-        // A page whose 3D tiles model streams in after the map has loaded (the model draws at 5 to 40 s in software WebGL, and
+        // A page whose 3D tiles model streams in after the map has loaded (the model is not there 2.5 s after the map is at rest, and
         // the map reports no state for it) is captured when its image has changed from the first one and then stays the same
         // for two shots, 3 s apart (#4162). When that does not happen within 60 s, `wait` records 'drawing'.
         if (streams.has(name)) {
