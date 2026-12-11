@@ -174,3 +174,14 @@ test('warm() requests the first glyph file of each font stack once, when the sty
     atlas.warm(['Noto Sans Regular']);
     assert.equal(urls.length, 2, 'a file is requested once');
 });
+
+// A face of `font-faces` that covers only some of 0-255 leaves the other characters to the glyph file, so warm() still requests
+// the file 0-255; a face that covers all of 0-255 makes it unnecessary (#4139).
+test('warm() skips the first glyph file only for a stack whose face covers all of 0-255 (#4139)', () => {
+    const atlas = new GlyphAtlas('sans-serif') as any, urls: string[] = [];
+    atlas.setGlyphs('https://example.com/{fontstack}/{range}.pbf');
+    atlas.fetchGlyphs = (url: string) => { urls.push(url); return Promise.resolve(new Response(null, {status: 404})); };
+    atlas.faces = new Map([['a', {name: 'Letters', ranges: [[0x61, 0x7a]]}], ['b', {name: 'Latin', ranges: [[0, 0xff]]}]]);
+    atlas.warm(['Letters', 'Latin']);
+    assert.deepEqual(urls, ['https://example.com/Letters/0-255.pbf']);
+});

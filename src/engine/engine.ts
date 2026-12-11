@@ -7,7 +7,7 @@ import {compileLayer, transition, isGeometrySource, screenTranslate, mapTranslat
 import {AtlasSpace} from './atlas-space.ts';
 import {GLRenderer, SPRITE_ATLAS, emptyTile, type DemRef, type GLTile, type TerrainTile} from './gl.ts';
 import {boxAround, CollisionGrid, flatSize, FULL_CLIP, groundCorners, liftOf, LineLists, moveLabel, padBy, perspective, placeLabels, placing, quadBox, waits, tooFar, renderItems, type Placed, type RenderItem} from '../labels/placement.ts';
-import {BASELINE, EM, GlyphAtlas, type Shaped, type Shaper} from '../labels/text.ts';
+import {BASELINE, EM, GlyphAtlas, codeRanges, type Shaped, type Shaper} from '../labels/text.ts';
 import {fetchWith, finalFailure, httpError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from '../tiles/requests.ts';
 import {checkImage, imageSize, MAX_IMAGE_PIXELS, MAX_TILE_BYTES, readBody} from '../tiles/bounds.ts';
 import {decodeElevation, type DemEncoding} from '../tiles/elevation.ts';
@@ -494,8 +494,8 @@ export class Engine {
     private sprite: Sprite | null = null;
     private spriteUrl = '';
     private styleFonts = '';
-    /** The web fonts that were given to the browser, as text (see `loadFonts`). */
-    private fontsLoaded = new Map<string, {face?: FontFace, dropped?: boolean}>();
+    /** The web fonts that were given to the browser, as text (see `loadFonts`). The glyph atlas reads them as its `faces`. */
+    private fontsLoaded = new Map<string, {face?: FontFace, dropped?: boolean, name: string, ranges: number[][]}>();
     /** The keys of `fontsLoaded` that the faces of the style gave: a style that does not name them any more takes them out. */
     private styleKeys = new Set<string>();
     /** The end of the last call of `loadFonts`: the next call adds its faces after it. */
@@ -528,6 +528,7 @@ export class Engine {
         this.renderer.loadGrid = gridColor(o.grid);
         (canvas as EventTarget).addEventListener('webglcontextlost', () => { if (!this.lost) { this.lost = true; this.emit({type: 'contextlost'}); } }); // (not when the map itself freed the context)
         this.atlas = new GlyphAtlas(o.fontFamily);
+        this.atlas.faces = this.fontsLoaded;
         this.atlas.images = name => this.icon(name);
         // (A reset of the atlas drops the labels, whose text points at stale glyphs. The next placement gives them their
         // opacity back, so that they do not fade in again.)
@@ -1151,7 +1152,7 @@ export class Engine {
     private loadFonts(fonts: FontSource[]) {
         const set = (globalThis as any).fonts ?? (globalThis as any).document?.fonts;
         // (A face that was loaded before is not loaded again: a new style or description with the same faces costs no request.)
-        const todo = fonts.filter(f => !this.fontsLoaded.has(fontKey(f))).map(f => { const rec = {}; this.fontsLoaded.set(fontKey(f), rec); return {f, rec} as {f: FontSource, rec: {face?: FontFace, dropped?: boolean}}; });
+        const todo = fonts.filter(f => !this.fontsLoaded.has(fontKey(f))).map(f => { const rec = {name: f.name ?? f.family, ranges: codeRanges(f.unicodeRange)}; this.fontsLoaded.set(fontKey(f), rec); return {f, rec} as {f: FontSource, rec: {face?: FontFace, dropped?: boolean, name: string, ranges: number[][]}}; });
         if (!todo.length) return;
         this.spritePending++; // fonts are also part of the first complete picture
         // (Each font loads on its own: a file that does not load is an error with its name, and the other fonts are still used.)
@@ -1171,6 +1172,8 @@ export class Engine {
                 const face = new FontFace(family, bytes, {weight: String(f.weight ?? '400'), style: f.style ?? 'normal', ...(f.unicodeRange ? {unicodeRange: f.unicodeRange} : {})});
                 return {rec, face: await face.load()};
             } catch (err) {
+                // (The glyph files then draw the characters of the face, as in MapLibre GL JS; #4139.)
+                rec.dropped = true;
                 // (A failed request already names the font and its URL: its text is used as it is, with the name of the font.)
                 const m = (err as Error).message, font = f.name ?? f.family;
                 if (m.startsWith('[map-jr-gl]')) this.emit({type: 'error', message: m.replace(/^\[map-jr-gl\] /, `[map-jr-gl] E10494 The labels use the next font of their "text-font" instead of "${font}". `), ...failed(err)});
