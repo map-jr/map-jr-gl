@@ -1,0 +1,24 @@
+// A GeoJSON source with data that cannot be read must not leave an unhandled rejection in the server render (#4282).
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {renderToSVG} from '../../src/server.ts';
+
+for (const [what, data] of [['a Polygon with a null ring', {type: 'Polygon', coordinates: [null]}], ['coordinates: null', {type: 'Point', coordinates: null}]] as const) {
+    test(`a GeoJSON source with ${what} warns once and the render resolves with the other layers (#4282)`, async () => {
+        const style = {version: 8, sources: {bad: {type: 'geojson', data}, good: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-10, -10], [10, -10], [10, 10], [-10, 10], [-10, -10]]]}}},
+            layers: [{id: 'bad', type: 'fill', source: 'bad'}, {id: 'good', type: 'fill', source: 'good', paint: {'fill-color': '#ff0000'}}]};
+        const rejections: unknown[] = [], on = (e: unknown) => { rejections.push(e); };
+        process.on('unhandledRejection', on);
+        const warnings: string[] = [], warn = console.warn;
+        console.warn = (m: string) => { warnings.push(m); };
+        let svg = '';
+        try {
+            ({svg} = await renderToSVG({style, center: [0, 0], zoom: 3, width: 200, height: 200} as never));
+            await new Promise(r => setTimeout(r, 50));
+        } finally { console.warn = warn; process.off('unhandledRejection', on); }
+        assert.deepEqual(rejections, []);
+        assert.equal(warnings.length, 1, warnings.join('\n'));
+        assert.match(warnings[0], /^\[map-jr-gl\] .*"bad"/);
+        assert.match(svg, /#ff0000|rgb\(255, ?0, ?0\)/i);
+    });
+}

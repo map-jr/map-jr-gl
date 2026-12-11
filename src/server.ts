@@ -726,7 +726,12 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         return px;
     };
     builder.setContours(Object.fromEntries(Object.entries(style.sources).filter(([, s]) => s.contour).map(([name, s]) => [name, s.contour!])), promoteIds(style), mltSources(style), geometrySeeds(style));
-    for (const [name, src] of Object.entries(style.sources)) if (src.type === 'geojson') builder.setGeoJSON(name, src.data, src.options, src.maxzoom);
+    // Data that the tile builder cannot read (a Polygon with a null ring, `coordinates: null`) fails here, and not in the tile that asks for it.
+    // The source then has no features, the other layers are drawn, and the render warns once for the source (#4282).
+    await Promise.all(Object.entries(style.sources).filter(([, src]) => src.type === 'geojson').map(async ([source, src]) => {
+        try { await builder.setGeoJSON(source, src.data, src.options, src.maxzoom); }
+        catch (e) { const reason = (e as Error)?.message ?? e; warn(`[map-jr-gl] E4282 server render: the data of the GeoJSON source "${source}" could not be read, so the source draws nothing. Check its "data". The error: ${reason}`); }
+    }));
     const items = new Map<string, RenderItem<TileIR | TileImage>[]>(), all: RenderItem<TileIR>[] = [], urls: string[] = [];
     // With `missing`, an image that the server does not have (404) or that is empty (204) gives '', as a vector tile of 404 or
     // 204 is an empty tile: a raster tile draws nothing, and an image source is left out with a warning (#3203).
