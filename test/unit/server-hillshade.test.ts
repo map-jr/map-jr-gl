@@ -1,10 +1,10 @@
 // The server render draws a `hillshade` layer as one PNG image for each elevation tile, shaded as the map's shaders shade
-// it (#3210).
+// it (#3210), and a `color-relief` layer the same way, colored as the map's shader colors it (#647).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {deflateSync, inflateSync} from 'node:zlib';
 import {renderFirstView, renderToSVG} from '../../src/server.ts';
-import {shadeTile, encodePNG, tileImage} from '../../src/server/hillshade.ts';
+import {shadeTile, reliefTile, encodePNG, tileImage} from '../../src/server/hillshade.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {MERCATOR} from '../../src/geo/geo.ts';
 import {decodePNG} from '../../src/server/webp.ts';
@@ -141,10 +141,55 @@ test('two hillshade layers of one source load each elevation tile once, and each
     const pngs = images(svg);
     assert.equal(pngs.length, 4);
     assert.notDeepEqual(pngs[0], pngs[2]);
-    // A color-relief layer of the source loads nothing for itself and keeps its warning.
-    const relief = await render({style: style([{id: 'r', type: 'color-relief', source: 'dem'}])});
-    assert.deepEqual(relief.urls, []);
-    assert.match(relief.told.join('\n'), /E2434 server render: the layer "r" is not drawn, because the server render does not draw color-relief layers/);
+});
+
+// The stops of a color-relief layer: black at 1000 m, red at half alpha at 1100 m, blue at 1300 m.
+const relief = (paint: object = {}) => compileLayer({id: 'r', type: 'color-relief', source: 'dem', paint: {'color-relief-color': ['interpolate', ['linear'], ['elevation'], 1000, '#000', 1100, 'rgba(255, 0, 0, 0.5)', 1300, '#00f'], ...paint}} as any)!;
+/** The color (RGBA, premultiplied, 0 to 255) that the map's shader gives the elevation `e` with these stops, times `opacity`. */
+function ramp(e: number, opacity = 1) {
+    const mix = (a: number[], b: number[], t: number) => a.map((v, m) => (v + (b[m] - v) * t) * opacity);
+    return e <= 1000 ? mix([0, 0, 0, 255], [0, 0, 0, 255], 0) : e <= 1100 ? mix([0, 0, 0, 255], [127.5, 0, 0, 127.5], (e - 1000) / 100) : e <= 1300 ? mix([127.5, 0, 0, 127.5], [0, 0, 255, 255], (e - 1100) / 200) : mix([0, 0, 255, 255], [0, 0, 255, 255], 0);
+}
+
+test('a color-relief pixel has the linear mix of the colors of the two stops around its elevation, times color-relief-opacity, as in the map', () => {
+    for (const opacity of [1, 0.4]) {
+        const o = reliefTile(relief({'color-relief-opacity': opacity}), 10, 16, 16, plane(25), 'terrarium');
+        for (const i of [0, 2, 5, 9, 15]) {
+            const want = ramp(1000 + 25 * i, opacity), q = (3 * 16 + i) * 4;
+            for (let m = 0; m < 4; m++) assert.ok(Math.abs(o[q + m] * 255 - want[m]) <= 1, `channel ${m} at ${1000 + 25 * i} m, opacity ${opacity}: ${o[q + m] * 255}, the map ${want[m]}`);
+        }
+    }
+    // (A pixel past the edge is that of the neighbor tile.)
+    const edge = reliefTile(relief(), 10, 16, 16, plane(0), 'terrarium', () => plane(0).fill(0).map((_, k) => [...terrarium(1300), 255][k % 4]), 1);
+    assert.deepEqual([...edge.subarray(0, 4)].map(v => Math.round(v * 255)), [0, 0, 255, 255]);
+    assert.deepEqual([...edge.subarray(18 * 4 + 4, 18 * 4 + 8)].map(v => Math.round(v * 255)), [0, 0, 0, 255]);
+});
+
+test('a color-relief layer is drawn as an image for each elevation tile, without the warning E2434, and a heatmap keeps it', async () => {
+    const {svg, told, urls} = await render({style: style([{id: 'r', type: 'color-relief', source: 'dem', paint: {'color-relief-opacity': 0.5, 'color-relief-color': ['interpolate', ['linear'], ['elevation'], 1000, '#000', 1100, 'rgba(255, 0, 0, 0.5)', 1300, '#00f']}}]), ...whole});
+    assert.deepEqual(told, []);
+    assert.deepEqual(urls.sort(), ['https://dem.test/11/1080/728.png', 'https://dem.test/11/1081/728.png']);
+    const pngs = images(svg);
+    assert.equal(pngs.length, 2);
+    assert.match(svg, /<g data-layer="r">/);
+    // The image has one more pixel on each side; inside, each pixel has the color of the elevation of the tile there,
+    // not premultiplied, in steps of 8 of 255 (tileImage).
+    const got = readPNG(new Uint8Array(pngs[0]));
+    assert.equal(got.w, 18);
+    for (const [x, y] of [[2, 3], [7, 7], [12, 10]]) {
+        const want = ramp(1000 + 30 * Math.sin(x / 2) + 20 * y, 0.5), q = ((y + 1) * 18 + x + 1) * 4, a = want[3];
+        const color = [...[0, 1, 2].map(m => want[m] / a * 255), a];
+        for (let m = 0; m < 4; m++) assert.ok(Math.abs(got.data[q + m] - color[m]) <= 5, `channel ${m} at ${x},${y}: ${got.data[q + m]}, the map ${color[m]}`);
+    }
+    const heat = await render({style: {...style([{id: 'heat', type: 'heatmap', source: 'p'}]), sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}}});
+    assert.match(heat.told.join('\n'), /E2434 server render: the layer "heat" is not drawn, because the server render does not draw heatmap layers/);
+});
+
+test('"simplify" of a color-relief layer is the size of a colored pixel in pixels of the view', async () => {
+    // (A tile of 16 pixels covers 256 pixels of the view: 32 pixels of the view are 2 pixels of the tile, and the image has
+    // 8 pixels for the tile and one on each side.)
+    const one = images((await render({style: style([{id: 'r', type: 'color-relief', source: 'dem', paint: {'color-relief-color': ['interpolate', ['linear'], ['elevation'], 1000, '#000', 1300, '#00f']}}]), ...whole, overrides: {r: {simplify: 32}}})).svg);
+    assert.equal(readPNG(new Uint8Array(one[0])).w, 10);
 });
 
 test('with 3D terrain on the same source, the hillshade is drawn on the ground from the tiles of the ground', async () => {
