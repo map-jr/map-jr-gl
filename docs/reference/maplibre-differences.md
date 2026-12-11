@@ -23,6 +23,11 @@ The [status table](../../README.md#status) gives the current test results.
 - **MapLibre GL JS:** The projection `type` does not have `equal-earth` or `equirectangular`, and the map draws Mercator for them. `addProjection` needs a `tileMatrixSet`, so the tiles of every source must use the registered projection.
 - **This library:** The two names draw the Mercator tiles in the new projection, in both entries, and turn into Mercator between zoom 4 and 8 by default. See [`projection`](description.md#projection). `addProjection` of both entries also accepts a projection with `glsl` and no `tileMatrixSet`, and draws the Mercator tiles in it. The `sky` of the style has no effect in these projections.
 
+### Albers and Lambert conformal conic projections
+
+- **MapLibre GL JS:** The projection `type` does not have `albers` or `lambert-conformal-conic`, and the map draws Mercator for them.
+- **This library:** The two names, with the fields `center` and `parallels` of the projection, draw the Mercator tiles in the Albers equal-area conic and the Lambert conformal conic projection, in both entries, and turn into Mercator between zoom 4 and 8. Below zoom 4, `lambert-conformal-conic` draws only the hemisphere of its parallels. See [`projection`](description.md#projection). Mapbox GL JS names them `albers` and `lambertConformalConic`; the name `lambertConformalConic` is not accepted, and the map draws Mercator for it with a warning. `getProjection` returns the projection as it was given, and `projectiontransition` gives the name without `center` and `parallels`.
+
 ### Worker rendering
 
 The renderer can run in a worker. The option is `renderer: 'auto'`, `'worker'` or `'main'`.

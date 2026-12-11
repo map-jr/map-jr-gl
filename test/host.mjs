@@ -1146,6 +1146,91 @@ for (const renderer of renderers) {
         check(flatName, flatOk, JSON.stringify(flat));
         }
 
+        // 3b1c. The conic projections `albers` and `lambert-conformal-conic` (#4107), on two maps of one page: a GeoJSON fill of
+        // the box of the contiguous United States (-125..-67, 25..49) is drawn at zoom 2 inside the outline that `project()` gives,
+        // and its north edge, the parallel 49, is an arc whose lowest point is at the central meridian -96. At zoom 10 the map is
+        // Mercator: the parallel 49 is a straight line, and the fill is drawn at the center.
+        const conicName = `[${renderer}] conic projections: albers and lambert-conformal-conic draw the box of the United States at zoom 2 with the parallel 49 as an arc, and Mercator at zoom 10 (#4107)`;
+        if (!decodes || !drawsInWorker) skip(conicName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
+        else {
+        const conic = await page.evaluate(async renderer => {
+            const t = window.t, out = {}, hosts = [];
+            const data = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-125, 25], [-67, 25], [-67, 49], [-125, 49], [-125, 25]]]}};
+            const style = {version: 8, sources: {g: {type: 'geojson', data}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'f', type: 'fill', source: 'g', paint: {'fill-color': '#ff0000', 'fill-antialias': false}}]};
+            try {
+                for (const type of ['albers', 'lambert-conformal-conic']) {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                    hosts.push([type, el, t.lib.createMap(el, {style, projection: {type, center: [-96, 37.5], parallels: [29.5, 45.5]}, initialView: {center: [-96, 37.5], zoom: 2}, renderer, attribution: false})]);
+                }
+                for (const [type, , host] of hosts) {
+                    for (const zoom of [2, 10]) {
+                        if (zoom === 10) { host.moveTo({center: [-96, 37.5], zoom: 10}); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); }
+                        await t.idle(host);
+                        const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                        c.drawImage(bmp, 0, 0);
+                        const k = bmp.width / 600, at = p => [...c.getImageData(Math.round(p.x * k), Math.round(p.y * k), 1, 1).data], y = lngLat => +host.project(lngLat).y.toFixed(1);
+                        out[`${type} ${zoom}`] = {zoom: +host.state.get().view.zoom.toFixed(2), center: at(host.project([-96, 37.5])), inside: zoom === 2 ? at(host.project([-120, 46])) : undefined, outside: zoom === 2 ? at(host.project([-96, 55])) : undefined,
+                            arc: y([-96, 49]) - y([-125, 49])};
+                    }
+                }
+            } catch (e) { out.error = String(e); }
+            for (const [, el, host] of hosts) { host.destroy(); el.remove(); }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        const red = px => Array.isArray(px) && Math.abs(px[0] - 255) <= 40 && px[1] <= 40 && px[2] <= 40, white = px => Array.isArray(px) && px.every(v => v >= 215);
+        // (The arc of the parallel 49 between -125 and -96 at zoom 2 on this map: about 21 px in these projections, and 0 in Mercator.)
+        const conicOk = !conic.error && ['albers', 'lambert-conformal-conic'].every(type => {
+            const a = conic[`${type} 2`], b = conic[`${type} 10`];
+            return a && b && a.zoom === 2 && red(a.center) && red(a.inside) && white(a.outside) && a.arc > 10 && b.zoom === 10 && red(b.center) && Math.abs(b.arc) < 0.5;
+        });
+        check(conicName, conicOk, JSON.stringify(conic));
+        }
+
+        // 3b1d. The Lambert conformal conic projection draws only the hemisphere of its parallels while the map is conic (#4250).
+        // A red fill of the whole world on a 390 × 600 view: at the lowest zoom no pixel south of the equator or above the ends
+        // of the fan is red, and the red fan fills the view along one axis without passing an edge; at zoom 6, where the map is half Mercator and the cut
+        // is at 45.8° S, and at zoom 9 (Mercator) the fill is drawn at the center of a view in the south.
+        const cutName = `[${renderer}] lambert-conformal-conic draws the hemisphere of its parallels: the fan fits a phone at the lowest zoom, and the south draws at zoom 6 and 9 (#4250)`;
+        if (!decodes || !drawsInWorker) skip(cutName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
+        else {
+        const cut = await page.evaluate(async renderer => {
+            const t = window.t, out = {}, W = 390, H = 600;
+            const data = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]]]}};
+            const style = {version: 8, sources: {g: {type: 'geojson', data}}, layers: [{id: 'f', type: 'fill', source: 'g', paint: {'fill-color': '#ff0000', 'fill-antialias': false}}]};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:absolute;left:-2000px;top:0;width:${W}px;height:${H}px`}));
+            const host = t.lib.createMap(el, {style, projection: {type: 'lambert-conformal-conic', center: [-96, 38], parallels: [33, 45]}, initialView: {center: [-96, 38], zoom: -2}, renderer, attribution: false});
+            const pixels = async () => {
+                await t.idle(host);
+                const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                const k = bmp.width / W, d = c.getImageData(0, 0, bmp.width, bmp.height).data;
+                return (x, y) => { const i = (Math.min(Math.round(y * k), bmp.height - 1) * bmp.width + Math.min(Math.round(x * k), bmp.width - 1)) * 4; return d[i] > 200 && d[i + 1] < 60 && d[i + 2] < 60 && d[i + 3] > 200; };
+            };
+            try {
+                let red = await pixels(), south = 0, x0 = W, x1 = 0, y0 = H, y1 = 0;
+                for (let y = 0; y <= H; y += 3) for (let x = 0; x <= W; x += 3) {
+                    if (!red(x, y)) continue;
+                    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+                    // (A pixel outside the fan gives a place of its edge, far in the south: no such pixel is red either.)
+                    if (host.unproject([x, y])[1] < -1) south++;
+                }
+                // (The top of the fan is at the ends of the equator; the copy of the world west of the meridian opposite the center
+                // was drawn above them, in the gap between the edges of the fan.)
+                out.lowest = {zoom: +host.state.get().view.zoom.toFixed(2), south, box: [x0, y0, x1, y1], top: Math.round(Math.min(host.project([83.9, 0]).y, host.project([-275.9, 0]).y)), nearEquator: red(...Object.values(host.project([-96, 2])))};
+                for (const [center, zoom] of [[[-60, -30], 6], [[-58.4, -34.6], 9]]) {
+                    host.moveTo({center, zoom});
+                    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                    red = await pixels();
+                    out[zoom] = {zoom: host.state.get().view.zoom, lat: +host.state.get().view.center[1].toFixed(2), center: red(W / 2, H / 2)};
+                }
+            } catch (e) { out.error = String(e); }
+            host.destroy(); el.remove();
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        const low = cut.lowest, fits = low && low.box[0] >= 0 && low.box[2] <= 390 && low.box[1] >= 0 && low.box[3] <= 600 && (low.box[0] <= 3 && low.box[2] >= 387 || low.box[1] <= 3 && low.box[3] >= 597);
+        check(cutName, !cut.error && low.south === 0 && low.box[1] >= low.top - 3 && low.nearEquator && fits && low.zoom > -2 && cut[6]?.center && cut[6].zoom === 6 && cut[9]?.center && cut[9].zoom === 9, JSON.stringify(cut));
+        }
+
         // 3b1. Space around the globe (#4108): `space-color` of `sky` fills the space around the sphere, `star-intensity`
         // draws stars there and not on the sphere, and a sky without them leaves the space transparent as before. The
         // left 120 px of a 600 by 400 view at zoom 1 are space; the middle is the sphere.
