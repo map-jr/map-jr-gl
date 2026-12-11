@@ -33,7 +33,7 @@ export interface PlacedIcon {
      * and not a copy, so that the icon follows its image when the texture is packed again before the next placement (#3676).
      * `gone`: the map no longer has this image (removeImage, or addImage of the same name), and the icon is not drawn (#3857).
      */
-    img: Pick<SpriteIcon, 'x' | 'y' | 'width' | 'height'> & {gone?: true};
+    img: Pick<SpriteIcon, 'x' | 'y' | 'width' | 'height' | 'stretchX' | 'stretchY'> & {gone?: true};
     /** For stretchable icons: (source pixel, screen pixel) pairs along each axis, measured from the icon's left/top edge. */
     gx?: number[]; gy?: number[];
     /** The `icon-opacity` of the feature (1 when it is the same for the layer: the page draws that one at the zoom of the map). */

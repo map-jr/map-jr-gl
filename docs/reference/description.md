@@ -1098,7 +1098,8 @@ const token = sessionStorage.getItem('tiles-token');
 createMap('map', {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   transformRequest: (url, resourceType) =>
-    resourceType === 'Tile' && new URL(url, location.href).host === 'tiles.example.com'
+    resourceType === 'Tile' &&
+    new URL(url, location.href).host === 'tiles.example.com'
       ? {url, headers: {Authorization: 'Bearer ' + token}}
       : undefined,
 });

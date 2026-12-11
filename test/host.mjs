@@ -275,6 +275,35 @@ for (const renderer of renderers) {
         check(`[${renderer}] the view: changes are reported, a reported view is not applied again and warns once in the development build for a stored view and not for a late echo (#1190), a new view moves the map`,
             view.reported >= 2 && view.last === 15 && view.afterEcho === 15 && view.echoSaid === 0 && view.storedSaid === 1 && view.stored === 14.5 && view.moved.join() === '13.5,20,-74' && view.zoomEvents >= 2, JSON.stringify(view));
 
+        // 2 (continued). The state says `moving: true` and `idle: false` when `moveTo()` returns with a duration, before the engine reports (#4060). Two maps on one page do not share it.
+        const early = await page.evaluate(async () => {
+            const t = window.t, h = t.host, wait = ms => new Promise(r => setTimeout(r, ms)), at = () => { const s = h.state.get(); return [s.moving, s.idle]; };
+            for (let i = 0; i < 100 && (h.state.get().moving || !h.state.get().idle); i++) await wait(100);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px;z-index:98'}));
+            const other = t.lib.createMap(el, {style: t.spec.style, initialView: {center: [10, 10], zoom: 3}, renderer: t.spec.renderer, attribution: false});
+            const out = {};
+            h.moveTo({zoom: h.state.get().view.zoom + 0.5, duration: 400});
+            out.after = at(); out.otherAfter = [other.state.get().moving];
+            // A jump that replaces the animation before the engine reports ends the state.
+            h.moveTo({zoom: h.state.get().view.zoom - 0.25});
+            out.jumped = at();
+            for (let i = 0; i < 100 && (h.state.get().moving || !h.state.get().idle); i++) await wait(100);
+            out.settled = at();
+            // The map is destroyed before the engine reports.
+            other.moveTo({zoom: 4, duration: 400});
+            out.other = [other.state.get().moving, other.state.get().idle];
+            other.destroy();
+            out.destroyed = [other.state.get().moving];
+            el.remove();
+            // An animation ends with `moving: false` and `idle: true`.
+            h.moveTo({zoom: h.state.get().view.zoom + 0.5, duration: 200});
+            for (let i = 0; i < 100 && (h.state.get().moving || !h.state.get().idle); i++) await wait(100);
+            out.ended = at();
+            return out;
+        });
+        check(`[${renderer}] moveTo() with a duration: the state says moving and not idle when the call returns, a jump or destroy() ends it, and another map is not affected (#4060)`,
+            early.after[0] && !early.after[1] && !early.otherAfter[0] && !early.jumped[0] && early.settled[0] === false && early.settled[1] && early.other[0] && !early.other[1] && !early.destroyed[0] && !early.ended[0] && early.ended[1], JSON.stringify(early));
+
         // 2b. update() with the description object that the map already has warns once in the development build (#1144); a new object does not.
         const same = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
@@ -291,26 +320,29 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] update() with the description object that the map has warns once in the development build (#1144)`, same.fresh === 0 && same.same === 1, JSON.stringify(same));
 
-        // 2a. moveTo with `fly` (#43) zooms out and back in on the way, as flyTo of MapLibre GL JS. (For these 1650 pixels
-        // at zoom 13.5 in a view of 900 pixels, the curve goes down by 1.07 zoom levels; the state sees some frames of it.)
+        // 2a. moveTo with `fly` (#43) zooms out and back in on the way, as flyTo of MapLibre GL JS. (For these 1960 pixels
+        // at zoom 13.75 in a view of 900 pixels, the curve goes down to zoom 12.33; the state sees the frames that the engine draws.)
         const fly = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
             // (The new view of check 2 can still be moving on a slow machine, and its end would replace the flight, #532.)
             for (let i = 0, last = ''; i < 100; i++) { const s = t.host.state.get(), now = s.view.center.join() + s.view.zoom; if (!s.moving && now === last) break; last = now; await wait(100); }
             const start = t.host.state.get().view;
-            let low = 99;
-            const off = t.host.state.subscribe(s => s.view.zoom, z => { low = Math.min(low, z); });
-            t.host.moveTo({center: [-73.9, 40.75], zoom: start.zoom, fly: {speed: 0.6}});
-            // (The state sees the flight when the engine has drawn its first frame, which on a slow machine without a GPU comes
-            // more than 200 ms after the command: wait for the start, as for the end, and report how long it took, #1335.)
+            // (The engine in a worker on a loaded machine without a GPU can draw no frame for more than a second while the
+            // tiles of the lower zoom arrive, and the flight goes on in that time: at the speed 0.6 (3.5 s) such a gap hid
+            // the lowest part of the flight from the state in CI (#4205). At the speed 0.2 the flight takes about 11 s, and the
+            // state sees zoom levels below 13.25 for about half of it. `gap` is the longest time without a view, in ms.)
+            let low = 99, views = 0, gap = 0, last = performance.now();
+            const off = t.host.state.subscribe(s => s.view.zoom, z => { const now = performance.now(); low = Math.min(low, z); views++; gap = Math.max(gap, now - last); last = now; });
+            t.host.moveTo({center: [-73.9, 40.75], zoom: start.zoom, fly: {speed: 0.2}});
+            // (`moving` can come with the first frame of the engine and not with the call: wait for it, and report how long it took, #1335.)
             const began = performance.now();
             for (let i = 0; i < 250 && !t.host.state.get().moving; i++) await wait(20);
             const first = Math.round(performance.now() - began);
-            for (let i = 0; i < 100 && t.host.state.get().moving; i++) await wait(100);
+            for (let i = 0; i < 300 && t.host.state.get().moving; i++) await wait(100);
             off();
             const end = t.host.state.get().view;
             t.host.moveTo({center: start.center, zoom: start.zoom});
-            return {low, start: start.zoom, end: [+end.center[0].toFixed(3), end.zoom], first};
+            return {low, start: start.zoom, end: [+end.center[0].toFixed(3), end.zoom], views, gap: Math.round(gap), first};
         });
         check(`[${renderer}] moveTo with fly zooms out on the way and ends at the view (#43)`,
             fly.low < fly.start - 0.5 && fly.end[0] === -73.9 && fly.end[1] === fly.start, JSON.stringify(fly));
@@ -758,18 +790,21 @@ for (const renderer of renderers) {
         })));
 
         // A new height of the ground under the camera is not a movement (#436). 3D terrain that is switched on gives the
-        // camera its height when the elevation data comes: the map is idle then, and not 200 to 400 ms later. The
-        // elevation tiles are one picture in the page (1000 m everywhere), so no network decides the time. The shortest
-        // of three tries is read.
+        // camera its height when the elevation data comes: the map is idle after the next frame or two, and does not go on
+        // drawing for the 200 ms of a camera that has just stopped. The check counts the frames that are drawn with the
+        // height before `idle`, and not the milliseconds: a loaded runner draws each frame later but not more frames, and
+        // a time read from the height came to 186 ms with the fault in one try, and to 150 ms without it in Firefox
+        // on a runner of CI (#3022). With the fault, 12 to 14 frames are drawn; without it, one or two. The elevation tiles are one
+        // picture in the page (1000 m everywhere), so no network decides the result. The fewest of three tries is read.
         // Elevation tiles are decoded in the tile workers, which needs OffscreenCanvas there (#778).
         const decodes = await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"');
         const drawsInWorker = renderer !== 'worker' || await workerRenders(page);
         const checkDraws = (name, ok, detail) => drawsInWorker ? check(name, ok, detail) : skip(name, noWorkerRender);
-        const terrainName = `[${renderer}] 3D terrain that is switched on: the map is idle when the elevation data has come, not 200 ms after the camera got its height (#436)`;
+        const terrainName = `[${renderer}] 3D terrain that is switched on: the map is idle within three frames after the camera got its height, and does not draw on for the 200 ms after a camera that has stopped (#436)`;
         if (!decodes || !drawsInWorker) skip(terrainName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
         else {
         const terrainIdle = await page.evaluate(async renderer => {
-            const t = window.t, times = [];
+            const t = window.t, frames = [], times = [];
             const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
             g.fillStyle = 'rgb(131,232,0)'; g.fillRect(0, 0, 256, 256); // 1000 m in the terrarium encoding
             for (let i = 0; i < 3; i++) {
@@ -779,22 +814,24 @@ for (const renderer of renderers) {
                 const host = t.lib.createMap(el, spec);
                 await new Promise(r => { if (host.state.get().idle) r(); else host.state.subscribe(s => s.idle, v => v && r()); });
                 await new Promise(r => setTimeout(r, 300));
-                // The time is read from the moment that the camera has its height (the elevation data has come, in the page
-                // and after the decoding in the tile workers), and not from the update: how long the decoding takes depends on the machine (#3113).
-                let high = 0;
-                const poll = setInterval(() => { if (!high && host._map.getCenterElevation() > 500) high = performance.now(); }, 2);
+                // The frames are counted from the first one whose camera has its height (the elevation data has come, in the
+                // page and after the decoding in the tile workers), and not from the update: how long the decoding takes
+                // depends on the machine (#3113). The engine sends the camera of a frame before its `render`.
+                let high = 0, drawn = 0;
+                const stop = host.listen('render', () => { if (host._map.getCenterElevation() > 500) { high ||= performance.now(); drawn++; } });
                 const done = new Promise(r => host._map.once('idle', () => r(performance.now())));
                 host.update({...spec, terrain: {source: 'dem'}});
                 const end = await done;
-                clearInterval(poll);
-                times.push(Math.round(end - (high || end))); // (the camera has its height at the idle or later: 0)
+                stop();
+                frames.push(drawn);
+                times.push(Math.round(end - (high || end))); // (for the detail only)
                 const ground = Math.round(await host.queryElevation([7.7, 46]));
                 host.destroy(); el.remove();
-                if (ground !== 1000) return [`the ground is at ${ground} m`];
+                if (ground !== 1000) return {error: `the ground is at ${ground} m`};
             }
-            return times;
+            return {frames, ms: times};
         }, renderer);
-        check(terrainName, Math.min(...terrainIdle) < 200, JSON.stringify(terrainIdle));
+        check(terrainName, !terrainIdle.error && Math.min(...terrainIdle.frames) <= 3, JSON.stringify(terrainIdle));
         }
 
         // #1430: 3D terrain is drawn on the globe too. The ground is 8000 m everywhere with an exaggeration of 20. The camera
@@ -1190,13 +1227,14 @@ for (const renderer of renderers) {
         // light background and lighter than a dark one; `false` in update() takes them away, and a CSS color sets their color.
         // A map whose tiles are there (a GeoJSON source) and a map without sources draw none. The tiles of the source `v`
         // never answer, so the map is never idle and `toBlob` would wait: the map is read from screenshots of the page, once the
-        // corner has the color of the background (688 and 128 are the sums of its channels).
+        // corner has the color of the background (688 and 128 are the sums of its channels). The map is 10 pixels away from the
+        // corner of the page, because a screenshot of WebKit on Linux and Windows has a darker pixel at (0, 0) of the page (#4040).
         await page.route(/\/t3945\//, () => {});
         const loadingGrid = {};
         try {
             const grid = (bg, src) => page.evaluate(([renderer, bg, src]) => {
                 const t = window.t;
-                t.grid?.destroy(); t.gridEl ??= document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:160px;z-index:200;background:#000'}));
+                t.grid?.destroy(); t.gridEl ??= document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:10px;top:10px;width:200px;height:160px;z-index:200;background:#000'}));
                 const style = {version: 8, sources: src === undefined ? {v: {type: 'vector', tiles: [location.origin + '/t3945/{z}/{x}/{y}.pbf']}} : src ?? {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': bg}}, ...src === null ? [] : [{id: 'f', type: 'fill', source: src ? 'g' : 'v', ...src ? {} : {'source-layer': 'water'}, paint: {'fill-opacity': 0}}]]};
                 t.grid = t.lib.createMap(t.gridEl, t.gridSpec = {style, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false});
                 return src !== undefined && t.idle(t.grid);
@@ -1204,7 +1242,7 @@ for (const renderer of renderers) {
             const patch = loadingGrid => page.evaluate(g => window.t.grid.update(window.t.gridSpec = {...window.t.gridSpec, loadingGrid: g}), loadingGrid);
             // The pixels that differ from the background (the pixel in the corner), the sum of their mean color, and how much redder than green they are.
             const lines = async () => {
-                const {data: d} = PNG.sync.read(await page.screenshot({clip: {x: 0, y: 0, width: 200, height: 160}})), bg = d.slice(0, 3), sum = [0, 0, 0];
+                const {data: d} = PNG.sync.read(await page.screenshot({clip: {x: 10, y: 10, width: 200, height: 160}})), bg = d.slice(0, 3), sum = [0, 0, 0];
                 let n = 0;
                 for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 12) { n++; for (let k = 0; k < 3; k++) sum[k] += d[i + k]; }
                 return {n, bg: bg[0] + bg[1] + bg[2], line: n ? Math.round((sum[0] + sum[1] + sum[2]) / n) : 0, red: n ? Math.round((sum[0] - sum[1]) / n) : 0};
@@ -2831,7 +2869,9 @@ for (const renderer of renderers) {
 
         // #2672: a stretched icon from a sprite sheet does not show a sliver of the next image of the sheet. The sheet has a green
         // image and a red image side by side, and `icon-text-fit` draws the green one much larger. A pixel that mixes green with red is a sliver.
-        // (`icon-size` is not 1, because an icon of size 1 on a still map reads single texels and has no sliver.)
+        // (`icon-size` is not 1, because an icon of size 1 on a still map reads single texels and has no sliver. The icon fades into
+        // the map at its edge, as in MapLibre GL JS (#3957): a pixel of green over the beige land has as much blue as red, and a
+        // sliver has red and no blue.)
         await page.route(/\/test-sprite-2672\//, route => {
             if (route.request().url().includes('.json')) return route.fulfill({contentType: 'application/json', body: JSON.stringify({a: {x: 0, y: 0, width: 20, height: 20, pixelRatio: 1}, b: {x: 20, y: 0, width: 20, height: 20, pixelRatio: 1}})});
             route.fulfill({contentType: 'image/png', body: halvesPNG(40, 20, [0x00, 0xc0, 0x00], [0xff, 0x00, 0x00])});
@@ -2847,7 +2887,7 @@ for (const renderer of renderers) {
             const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bitmap.width, height: bitmap.height}).getContext('2d');
             c.drawImage(bitmap, 0, 0);
             let green = 0, red = 0;
-            for (let y = 240; y < 360; y++) { const d = c.getImageData(350, y, 200, 1).data; for (let i = 0; i < d.length; i += 4) { if (d[i] < 80 && d[i + 1] > 120 && d[i + 2] < 80) green++; if (d[i] > 30 && d[i + 1] > 40 && d[i + 2] < 40) red++; } }
+            for (let y = 240; y < 360; y++) { const d = c.getImageData(350, y, 200, 1).data; for (let i = 0; i < d.length; i += 4) { if (d[i] < 80 && d[i + 1] > 120 && d[i + 2] < 80) green++; if (d[i] > 30 && d[i + 1] > 40 && d[i + 2] < 40 && d[i] > d[i + 2] + 25) red++; } }
             return {green, red};
         }, (await page.screenshot()).toString('base64'));
         check(`[${renderer}] a stretched icon of a sprite sheet shows none of the next image of the sheet at its edge (#2672)`, sliver.green > 2000 && sliver.red === 0, JSON.stringify(sliver));
