@@ -618,6 +618,11 @@ Two things often go wrong:
   `closeButton` is `true`, and by default when `onClose` (`@close` in Vue) is set. The button closes the popup and then
   calls `onClose`.
 
+A `Popup` of `@map-jr/map-jr-gl/maplibre-compat` that follows the pointer, as in the MapLibre example "Display a popup
+on hover", calls `addTo(map)` on each `mousemove`. A call on a popup that is already open on that map moves nothing
+and plays no animation: it fires `close` and then `open`, as MapLibre GL JS does. Set `animate: false` on a popup that
+follows the pointer, so that it also appears without the fade when it opens again after `remove()`.
+
 ## Put an element of the page on the map, and let the user move it
 
 An element of the page can be a marker: an image, a button or any other HTML. With `draggable`, the user moves it

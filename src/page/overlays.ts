@@ -223,11 +223,15 @@ export class Popup extends Overlay {
     addTo(map: Map) {
         // (A popup that opens again during its closing animation closes now, so that the animation cannot remove it later.)
         this.closing?.();
-        this.attach(map);
-        this.outline();
-        // Deferred so the click that opened the popup does not immediately close it.
-        if (this.options.closeOnClick !== false) setTimeout(() => this.isOpen() && this.map === map && map.on('click', this.closeOnMapClick));
-        this.transition(false);
+        // (An open popup on the same map stays where it is and plays no animation, so that a hover popup that calls `addTo` on each
+        // `mousemove` does not flicker. The events are those of MapLibre GL JS: `close` and then `open`.)
+        const again = this.isOpen() && this.map === map;
+        // (A popup that is open on another map leaves it: `close` there, and its click listener goes with it.)
+        if (this.isOpen()) { this.map!.off('click', this.closeOnMapClick); this.fire('close'); }
+        if (again) this.update(); else { this.attach(map); this.outline(); }
+        // Deferred so the click that opened the popup does not immediately close it. (`off` first: a repeated call adds one listener.)
+        if (this.options.closeOnClick !== false) setTimeout(() => { if (this.isOpen() && this.map === map) { map.off('click', this.closeOnMapClick); map.on('click', this.closeOnMapClick); } });
+        if (!again) this.transition(false);
         return this.fire('open');
     }
     /** (`closing` ends the closing animation that runs: the popup is removed. It fired `close` when the animation started.) */
