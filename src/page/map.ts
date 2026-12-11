@@ -86,8 +86,8 @@ export interface MapOptions extends CameraOptions, LoadOptions {
     /** Multisample antialiasing for the whole canvas. Smoother polygon edges, at a real cost in fill rate. */
     antialias?: boolean;
     /**
-     * Only in this library: a faint grid where the map has no tile to draw yet, so that a movement
-     * shows before the tiles arrive. `true` takes the color from the background of the style, and a CSS color sets it.
+     * Only in this library: a faint grid where the map has no tile to draw yet (a tile of a source that only `hillshade`
+     * or `color-relief` layers use does not count), so that a movement shows before the tiles arrive. `true` takes the color from the background of the style, and a CSS color sets it.
      * The default is `false`; the main API turns it on (`loadingGrid` of the description).
      */
     loadingGrid?: boolean | string;
