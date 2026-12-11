@@ -12,7 +12,7 @@ const src = (f: string) => readFileSync(new URL(`../../src/${srcPath(f)}`, impor
 const parts = [...src('parts.ts').matchAll(/^ {4}(\w+): \(\) => import\('(?:\.\.?\/)+(?:[\w-]+\/)*([\w-]+)\.ts'\),$/gm)].map(m => ({name: m[1], file: m[2]}));
 
 test('each part of the worker has its URL on the page, and the worker file exports what the part imports', () => {
-    assert.deepEqual(parts.map(p => p.name), ['geojson', 'dem', 'pmtiles', 'within', 'globe', 'reproject', 'subdivide', 'layers', 'query', 'colors', 'mlt', 'crs', 'debug', 'corners', 'roofs', 'vertical']);
+    assert.deepEqual(parts.map(p => p.name), ['geojson', 'dem', 'pmtiles', 'within', 'globe', 'reproject', 'subdivide', 'layers', 'query', 'colors', 'mlt', 'crs', 'debug', 'corners', 'roofs', 'vertical', 'space']);
     const loader = src('loader.ts'), worker = src('worker.ts');
     const exported = new Set([...worker.matchAll(/^export \{([^}]+)\} from/gm)].flatMap(m => m[1].split(',').map(s => s.trim())));
     for (const {name, file} of parts) {
@@ -22,9 +22,9 @@ test('each part of the worker has its URL on the page, and the worker file expor
         const own = [file, ...[...src(file + '.ts').matchAll(/^export \* from '(?:\.\.?\/)+(?:[\w-]+\/)*([\w-]+)\.ts';$/gm)].map(m => m[1])];
         // (The import of one of these modules by another, as engine-query.ts imports query.ts, is inside the part file.)
         for (const m of own.map(f => src(f + '.ts')).join('\n').matchAll(/^import \{([^}]+)\} from '(?:\.\.?\/)+(?:[\w-]+\/)*([\w-]+)\.ts';$/gm))
-            // (The build copies src/tiles/requests.ts into each part that imports it, and src/style/hillshade-lights.ts into the
-            // part layers: see `partOwn` in build.mjs.)
-            if (!own.includes(m[2]) && m[2] !== 'requests' && m[2] !== 'hillshade-lights') for (const n of m[1].split(',').map(s => s.trim().split(' as ')[0]).filter(s => !s.startsWith('type '))) assert.ok(exported.has(n), `worker.ts does not export ${n}, which the part ${name} imports`);
+            // (The build copies src/tiles/requests.ts into each part that imports it, src/style/hillshade-lights.ts into the
+            // part layers and src/geo/bright-stars.ts into the part space: see `partOwn` in build.mjs.)
+            if (!own.includes(m[2]) && m[2] !== 'requests' && m[2] !== 'hillshade-lights' && m[2] !== 'bright-stars') for (const n of m[1].split(',').map(s => s.trim().split(' as ')[0]).filter(s => !s.startsWith('type '))) assert.ok(exported.has(n), `worker.ts does not export ${n}, which the part ${name} imports`);
     }
 });
 

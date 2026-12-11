@@ -16,7 +16,7 @@ import type {ElevationTile, FeatureStates, Hub, TileBackend, TileRequest} from '
 import {globeBuild, overlaps, type TileGL} from '../tiles/tile.ts';
 import {newPMCache} from '../tiles/tile-fetch.ts';
 import {isPartFailure, oncePerPart, part, type PartName} from './parts.ts';
-import {RARE_LAYERS} from './gl-names.ts';
+import {RARE_LAYERS, hasSpace} from './gl-names.ts';
 
 export interface CameraOptions {
     center?: LngLatLike; zoom?: number; bearing?: number; pitch?: number; /** The roll in degrees. */ roll?: number; /** Space at the edges covered by other things: top, right, bottom, left. */ padding?: [number, number, number, number];
@@ -847,6 +847,9 @@ export class Engine {
      */
     private layerCode?: typeof import('./layers-more.ts');
     private layerLoad?: Promise<void>;
+    /** The code of space around the globe (the part `space`, #4108), once a `sky` with space has asked for it. */
+    private spaceCode?: typeof import('../geo/space.ts');
+    private spaceLoad?: Promise<void>;
     /**
      * 3D terrain while its code loads: the elevation tiles of the view are requested now, in parallel with the code. The
      * frame asks for the nearest one (it places the camera) before the tiles of the flat layers, and for the others after
@@ -1012,6 +1015,13 @@ export class Engine {
         if (!this.layerLoad && style.layers.some(l => RARE_LAYERS.test(l.type))) {
             this.spritePending++;
             this.layerLoad = part('layers').then(m => { this.layerCode = m; this.styleVersion++; }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); })
+                .finally(() => { this.spritePending--; this.invalidate(); });
+        }
+        // Space around the globe: its code loads with the first globe whose `sky` has space, and it is part of the first
+        // complete picture, as the sprite is (#4108). (A flat projection draws no sky.)
+        if (!this.spaceLoad && hasSpace(style.sky) && globeStops(style.projection?.type) && !flatName(style.projection?.type)) {
+            this.spritePending++;
+            this.spaceLoad = part('space').then(m => { this.spaceCode = m; }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); })
                 .finally(() => { this.spritePending--; this.invalidate(); });
         }
         // 3D terrain: its code starts to load with the style, in parallel with the first elevation tiles (#1849).
@@ -1547,7 +1557,9 @@ export class Engine {
         let [lng, lat] = tr.unproject(x, y);
         // A point outside the world of a flat projection has no place: `unproject` gives a point of the edge, which would move the center by up
         // to half a turn at each step of a pinch. As in a drag (reproject.ts), the view zooms about its center then (#2813, #2924).
-        if (tr.flat && tr.globeness) {
+        // (The globe zooms as MapLibre GL JS does: see `zoomAround` of globe.ts.)
+        if (tr.globeness) {
+            if (!tr.flat) return tr.globe!.zoomAround(tr, zoom, x, y);
             const [sx, sy] = tr.project(lng, lat);
             if (!(Math.hypot(sx - x, sy - y) < 1)) { x = tr.cx; y = tr.cy; [lng, lat] = tr.unproject(x, y); }
         }
@@ -2695,7 +2707,7 @@ export class Engine {
         // (The tiles of the grid of `loadingGrid`: the tiles of the view of the source with the most tiles, see `drawGrid`.)
         let gridTiles: TileID[] = [];
         for (const ideal of ideals.values()) if (ideal.length > gridTiles.length) gridTiles = ideal;
-        const behind = hold || this.renderer.render({tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.style.light, sky: globeScene && this.globeName !== 'globe' ? undefined : this.style.sky, moving: settling, globe: globeScene, layerCode: this.layerCode,
+        const behind = hold || this.renderer.render({tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.style.light, sky: globeScene && this.globeName !== 'globe' ? undefined : this.style.sky, moving: settling, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
             // terrain around a camera in the wrong place; #2589.)
             terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!, noSkirt: this.noSkirt} : undefined});

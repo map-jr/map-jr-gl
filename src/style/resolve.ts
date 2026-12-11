@@ -35,7 +35,7 @@ export interface LayerJSON {
 
 /** The light on buildings, as in the style specification. The position is a distance, an azimuth and a polar angle. */
 /** The root property `sky` of a style. Each value can be a zoom function or an expression. */
-export interface Sky { 'sky-color'?: unknown; 'horizon-color'?: unknown; 'fog-color'?: unknown; 'sky-horizon-blend'?: unknown; 'horizon-fog-blend'?: unknown; 'fog-ground-blend'?: unknown; 'atmosphere-blend'?: unknown }
+export interface Sky { 'sky-color'?: unknown; 'horizon-color'?: unknown; 'fog-color'?: unknown; 'sky-horizon-blend'?: unknown; 'horizon-fog-blend'?: unknown; 'fog-ground-blend'?: unknown; 'atmosphere-blend'?: unknown; 'space-color'?: unknown; 'star-intensity'?: unknown; 'milky-way-intensity'?: unknown }
 export interface Light { anchor?: 'map' | 'viewport'; position?: unknown; color?: unknown; intensity?: unknown }
 
 export interface SourceInfo {
