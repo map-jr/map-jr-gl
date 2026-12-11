@@ -1219,13 +1219,14 @@ for (const renderer of renderers) {
         // light background and lighter than a dark one; `false` in update() takes them away, and a CSS color sets their color.
         // A map whose tiles are there (a GeoJSON source) and a map without sources draw none. The tiles of the source `v`
         // never answer, so the map is never idle and `toBlob` would wait: the map is read from screenshots of the page, once the
-        // corner has the color of the background (688 and 128 are the sums of its channels).
+        // corner has the color of the background (688 and 128 are the sums of its channels). The map is 10 pixels away from the
+        // corner of the page, because a screenshot of WebKit on Linux and Windows has a darker pixel at (0, 0) of the page (#4040).
         await page.route(/\/t3945\//, () => {});
         const loadingGrid = {};
         try {
             const grid = (bg, src) => page.evaluate(([renderer, bg, src]) => {
                 const t = window.t;
-                t.grid?.destroy(); t.gridEl ??= document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:160px;z-index:200;background:#000'}));
+                t.grid?.destroy(); t.gridEl ??= document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:10px;top:10px;width:200px;height:160px;z-index:200;background:#000'}));
                 const style = {version: 8, sources: src === undefined ? {v: {type: 'vector', tiles: [location.origin + '/t3945/{z}/{x}/{y}.pbf']}} : src ?? {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': bg}}, ...src === null ? [] : [{id: 'f', type: 'fill', source: src ? 'g' : 'v', ...src ? {} : {'source-layer': 'water'}, paint: {'fill-opacity': 0}}]]};
                 t.grid = t.lib.createMap(t.gridEl, t.gridSpec = {style, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false});
                 return src !== undefined && t.idle(t.grid);
@@ -1233,7 +1234,7 @@ for (const renderer of renderers) {
             const patch = loadingGrid => page.evaluate(g => window.t.grid.update(window.t.gridSpec = {...window.t.gridSpec, loadingGrid: g}), loadingGrid);
             // The pixels that differ from the background (the pixel in the corner), the sum of their mean color, and how much redder than green they are.
             const lines = async () => {
-                const {data: d} = PNG.sync.read(await page.screenshot({clip: {x: 0, y: 0, width: 200, height: 160}})), bg = d.slice(0, 3), sum = [0, 0, 0];
+                const {data: d} = PNG.sync.read(await page.screenshot({clip: {x: 10, y: 10, width: 200, height: 160}})), bg = d.slice(0, 3), sum = [0, 0, 0];
                 let n = 0;
                 for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 12) { n++; for (let k = 0; k < 3; k++) sum[k] += d[i + k]; }
                 return {n, bg: bg[0] + bg[1] + bg[2], line: n ? Math.round((sum[0] + sum[1] + sum[2]) / n) : 0, red: n ? Math.round((sum[0] - sum[1]) / n) : 0};
