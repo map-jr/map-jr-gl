@@ -154,7 +154,7 @@ export const MapJrImage = defineComponent({
             onMounted(() => { if (first && img?.complete && !img.naturalWidth) ask(first); });
             onBeforeUnmount(() => { gone = true; });
             // (A newer change of the props replaces the hash of an older one that is still running.)
-            watch(() => stable(entry()), async () => {
+            watch(() => stable(entry(), 'entry'), async () => {
                 const n = ++hashed, k = await imageKey(entry());
                 if (gone || n !== hashed) return;
                 key.value = k;
