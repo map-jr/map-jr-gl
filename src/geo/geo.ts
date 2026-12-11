@@ -209,15 +209,25 @@ export const touches = (a: TileID, b: TileID) => {
  * (reproject.ts), which uses the path of the globe. An `interpolate` on `zoom` between such a name and `mercator` has
  * that name, and its stops say where the map turns into Mercator (see `globeStops`).
  */
-export const flatName = (type: unknown): string | undefined => Array.isArray(type) ? type.map(flatName).find(v => v) : type === 'equal-earth' || type === 'equirectangular' || flats.has(type) ? type as string : undefined;
+export const flatName = (type: unknown): string | undefined => Array.isArray(type) ? type.map(flatName).find(v => v) : type === 'equal-earth' || type === 'equirectangular' || flats.has(type) || /^(albers|lambert-conformal-conic) /.test(type as string) ? type as string : undefined;
+
+/**
+ * The `type` of the projection `p` of a style, which the rest of the map reads. A conic projection (`albers`,
+ * `lambert-conformal-conic`) gets its `center` and its `parallels` in the name, after a space each
+ * (`albers -96,37.5 29.5,45.5`): two maps with other parallels then have other names, and the engine worker makes the
+ * projection from the name alone (`conic` of reproject.ts, which fills in the defaults and checks the values).
+ */
+export const typeOf = (p?: {type?: unknown; center?: unknown; parallels?: unknown} | null) => p?.type === 'albers' || p?.type === 'lambert-conformal-conic' ? `${p.type} ${p.center ?? ''} ${p.parallels ?? ''}` : p?.type;
 
 /**
  * A flat projection. `f` takes the longitude from the central meridian `l` and the latitude `p`, in radians, to x and
  * y on the plane in radii. `glsl` is the body of the same function in GLSL: it reads the floats `l` and `p` and returns
  * a vec2. A projection of `addProjection` that reprojects Mercator tiles (see `flatOf` of reproject.ts) also has the inverse
- * `i` (x and y in radii to `l` and `p`), the GLSL `pre` that comes before that body, and its `definition` `d`.
+ * `i` (x and y in radii to `l` and `p`), the GLSL `pre` that comes before that body, and its `definition` `d`. A conic
+ * projection (`conic` of reproject.ts) has the fixed central meridian `m` in degrees; the others take the longitude of
+ * the center of the view.
  */
-export interface Flat { f(l: number, p: number): number[]; glsl: string; i?(x: number, y: number): [number, number]; pre?: string; d?: string }
+export interface Flat { f(l: number, p: number): number[]; glsl: string; i?(x: number, y: number): [number, number]; pre?: string; d?: string; m?: number }
 /**
  * The projections of `addProjection` without a `tileMatrixSet`, which the map draws from Mercator tiles, by name: on the
  * page those that crs-page.ts has checked, and in an engine worker those that it made from their `definition` with the
@@ -388,7 +398,8 @@ export class Transform {
         // With `keepZoom` (a zoom that is passed) the zoom stays. Otherwise the size of the world stays: a drag that
         // lowers the zoom as it moves the center to a pole gets that zoom back when the center comes back. (This comes
         // before the floor of the zoom, which the zoom that comes back can be above.)
-        if (this.flat && globenessAt(this.globeStops, this.zoom)) {
+        // (A conic projection, whose name has a space, has no such outline: its center stays where it is.)
+        if (this.flat && !this.flat.includes(' ') && globenessAt(this.globeStops, this.zoom)) {
             const Y = (lat: number) => flatY(this.flat!, lat), cos = (lat: number) => Math.cos(Math.min(lat, MAX_LAT) * Math.PI / 180), abs = Math.abs(this.lat);
             const out = (lat: number) => Y(lat) + this.height / 2 / (this.worldSize / (2 * Math.PI * cos(keepZoom ? lat : abs))) > Y(90);
             if (out(abs)) {

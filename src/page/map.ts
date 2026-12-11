@@ -4,7 +4,7 @@ import {protocolListeners, protocols, toBytes} from './protocols.ts';
 import {LngLat, LngLatBounds, type LngLatBoundsInput} from '../geo/lnglat.ts';
 import type {FilterSpecification} from '../compat/compat-types.ts';
 import {projectionWait} from './projection-stubs.ts';
-import {MAX_PITCH, aboveSeaLevel, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, flats, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from '../geo/geo.ts';
+import {MAX_PITCH, aboveSeaLevel, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, flats, globeStops, typeOf, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from '../geo/geo.ts';
 import type {PreparedSource} from '../tiles/geojson.ts';
 import {DEFAULT_FONT, absolute, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
 import {layerRules} from '../engine/rules.ts';
@@ -1616,7 +1616,7 @@ export class Map {
     private styleEvents(whole: boolean) {
         this.syncVideos();
         // (As in MapLibre, a whole new style puts its projection in place first, and that fires `projectiontransition`.)
-        if (whole) this.fire('projectiontransition', {newProjection: projectionName(this.rawStyle?.projection?.type)});
+        if (whole) this.fire('projectiontransition', {newProjection: projectionName(this.projectionType).split(' ')[0]});
         this.fire('styledata', {dataType: 'style'});
         this.fire('data', {dataType: 'style'});
         if (whole) this.fire('style.load');
@@ -1741,7 +1741,7 @@ export class Map {
     }
     /** The style resolved for the engine. A projection of `addProjection` comes first: its code loads on demand (projection-stubs.ts). */
     private resolveNow(partial?: Parameters<typeof resolveStyle>[3]) {
-        const resolve = () => resolveStyle(this.rawStyle, this.fetchAs('Source'), this.styleBase, partial, this.sourceFailed, this.geojsonBuffer()), wait = projectionWait(this.rawStyle.projection?.type);
+        const resolve = () => resolveStyle(this.rawStyle, this.fetchAs('Source'), this.styleBase, partial, this.sourceFailed, this.geojsonBuffer()), wait = projectionWait(this.projectionType);
         return wait ? wait.then(resolve) : resolve();
     }
     /**
@@ -1749,12 +1749,12 @@ export class Map {
      * draws a globe (#463). A map without a globe never loads it. (The engine has the same code built in.)
      */
     private globeReady(): Promise<unknown> {
-        const type = this.rawStyle?.projection?.type, stops = globeStops(type);
+        const type = this.projectionType, stops = globeStops(type);
         this.tr.globeStops = stops; this.tr.flat = flatName(type);
         this.setProj(type);
         // (A projection of `addProjection` waits for its code. A newer projection of the style replaces it meanwhile.)
         const wait = projectionWait(type);
-        if (wait) return wait.then(() => { if (!this.removed && this.rawStyle?.projection?.type === type) return flatName(type) ? this.globeReady() : this.setProj(type, true); });
+        if (wait) return wait.then(() => { if (!this.removed && this.projectionType === type) return flatName(type) ? this.globeReady() : this.setProj(type, true); });
         // (A flat projection that the map draws from Mercator tiles has its own code, reproject.ts. The page calls only
         // the functions of the camera, which that code has: the renderer takes the rest from globe.ts.)
         const flat = this.tr.flat, code = stops ? flat ?? 'globe' : this.globeName;
@@ -1763,6 +1763,8 @@ export class Map {
         return this.globeLoad = (flat ? import('../geo/reproject.ts').then(m => m.of(flat, flats.get(flat)) as unknown as typeof import('../geo/globe.ts')) : import('../geo/globe.ts'))
             .then(m => { if (!this.removed && this.globeName === code) this.tr.globe = m; }, error => this.fire('error', {error}));
     }
+    /** The `type` of the projection of the style, with the parameters of a conic projection (`typeOf` of geo.ts). */
+    private get projectionType() { return typeOf(this.rawStyle?.projection); }
     /** The code that `tr.globe` has or waits for (`globe`, or the name of a flat projection), and its load. */
     private globeName?: string;
     private globeLoad: Promise<unknown> = Promise.resolve();
@@ -1782,13 +1784,13 @@ export class Map {
      * reprojects Mercator tiles and has no `definition` (see `flats` of geo.ts).
      */
     private mainOnly() {
-        const t = this.rawStyle?.projection?.type, name = flatName(t);
+        const t = this.projectionType, name = flatName(t);
         return !!projectionOf(t).c || (name && flats.has(name) && !flats.get(name)!.d ? `the projection "${name}" has no "definition", from which a worker can make it` : false);
     }
 
     /** Warns once per map for a projection that the library does not draw (it draws Mercator). */
     private checkProjection() {
-        const t = this.rawStyle?.projection?.type, said = this.projectionWarned;
+        const t = this.projectionType, said = this.projectionWarned;
         // (A map in a worker moves to this thread for a projection of `addProjection` that the engine worker cannot make, as for a custom layer.)
         const own = this.renderer === 'worker' && this.ready && !this.restarting && this.mainOnly();
         if (own) { if (typeof own == 'string') this.fellBack(own); void this.toMainThread(); }
@@ -1803,25 +1805,25 @@ export class Map {
      * `equal-earth` and `equirectangular`.
      */
     setProjection(projection?: ProjectionSpecification | null) {
-        const name = projectionName(projection?.type);
+        const name = projectionName(typeOf(projection));
         // (As in MapLibre, the same name gives no event and no new style; the object is kept for getProjection.)
-        if (this.rawStyle && name === projectionName(this.rawStyle.projection?.type)) {
+        if (this.rawStyle && name === projectionName(this.projectionType)) {
             if (projection) this.rawStyle.projection = projection; else delete this.rawStyle.projection;
             return this;
         }
         return this.editStyle(s => {
-            const was = projectionName(s.projection?.type);
+            const was = projectionName(typeOf(s.projection));
             if (projection) s.projection = projection; else delete s.projection;
             // (`project` and `unproject` take the new projection at once, as in MapLibre GL JS.)
             // (The code of a globe, of a flat projection or of a projection of `addProjection` loads on demand: `move` fires
             // when it has, because `project` and `unproject` change then and a control that reads them, as the scale
             // control does, must read them again.)
-            const type = s.projection?.type, crs = projectionWait(type), load = this.globeReady(), code = this.globeName;
-            if (crs || this.tr.globeStops && !this.tr.globe) load.then(() => { if (!this.removed && (crs ? this.rawStyle?.projection?.type === type : this.tr.globe && this.globeName === code)) this.fire('move'); });
+            const type = typeOf(s.projection), crs = projectionWait(type), load = this.globeReady(), code = this.globeName;
+            if (crs || this.tr.globeStops && !this.tr.globe) load.then(() => { if (!this.removed && (crs ? this.projectionType === type : this.tr.globe && this.globeName === code)) this.fire('move'); });
             this.tr.constrain();
-            if (name !== was) this.fire('projectiontransition', {newProjection: name});
+            if (name !== was) this.fire('projectiontransition', {newProjection: name.split(' ')[0]});
             // (The tile workers cut the tiles of the globe with the part `subdivide`: the page fetches it once for all of them, #2075.)
-            if (globeStops(s.projection?.type) && this.tilePool) { prefetchParts(this.options, s, false); this.tilePool.parts(); }
+            if (globeStops(type) && this.tilePool) { prefetchParts(this.options, s, false); this.tilePool.parts(); }
         });
     }
     /** The projection of the style as it was given (`undefined` when the style has none), as in MapLibre GL JS. */

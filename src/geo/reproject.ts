@@ -41,6 +41,55 @@ export const PROJECTIONS: Record<string, Flat> = {
     equirectangular: {f: (l, p) => [l, p], glsl: 'return vec2(l, p);'},
 };
 
+/** A number as a GLSL float literal (an integer gets a decimal point). */
+const fl = (v: number) => Number.isInteger(v) ? v.toFixed(1) : String(v);
+/** The defaults of `center` and `parallels` of the conic projections, as [lng, lat, parallel 1, parallel 2] in degrees. */
+const CONIC: Record<string, number[]> = {albers: [-96, 37.5, 29.5, 45.5], 'lambert-conformal-conic': [0, 30, 30, 30]};
+/** The latitude at which a Lambert conformal conic projection stops toward the pole that it cannot show: 89.9° (radians). */
+const LCC_MAX = 1.5690509;
+const warned = new Set<string>();
+
+/**
+ * The conic projection of the name `type` of `typeOf` of geo.ts (`albers` or `lambert-conformal-conic`, then the
+ * `center` and the `parallels` as the style gives them), on the sphere of radius 1, with the central meridian fixed at
+ * the longitude of `center` (`m` of `Flat`). A value that is missing takes the default of `CONIC`; a value that is not a
+ * number, or parallels whose cone is a cylinder (n = 0: their sum is 0), warns once and takes the defaults.
+ *
+ * The formulas are those of Snyder, "Map Projections: A Working Manual" (USGS Professional Paper 1395, 1987), for the
+ * sphere. Albers equal-area conic: n (14-6), C (14-5), ρ and ρ0 (14-3, 14-3a), and the inverse φ (14-8). Lambert
+ * conformal conic: n (15-3, or 15-4 for one standard parallel), F (15-2), ρ and ρ0 (15-1, 15-1a), and the inverse φ
+ * (15-9). Both: θ (14-4), x and y (14-1, 14-2), and the inverse ρ, θ and λ (14-10, 14-11, 14-9). The code is new.
+ */
+export function conic(type: string): Flat {
+    const [projection, center = '', parallels = ''] = type.split(' '), d = CONIC[projection], v = [...center ? center.split(',') : ['', ''], ...parallels ? parallels.split(',') : ['', '']].map((x, i) => x === '' ? d[i] : +x);
+    const [l0, p0, p1, p2] = v.map(x => x * RAD), albers = projection === 'albers', s1 = Math.sin(p1), s2 = Math.sin(p2), t = (p: number) => Math.tan(PI / 4 + p / 2);
+    const n = albers ? (s1 + s2) / 2 : Math.abs(p1 - p2) < 1e-10 ? s1 : Math.log(Math.cos(p1) / Math.cos(p2)) / Math.log(t(p2) / t(p1));
+    if (!(v.length === 4 && v.every(Number.isFinite) && Math.abs(v[1]) <= 90 && Math.abs(v[2]) < 90 && Math.abs(v[3]) < 90 && Math.abs(n) > 1e-6)) {
+        const defaultCenter = d.slice(0, 2), defaultParallels = d.slice(2);
+        if (!warned.has(type)) { warned.add(type); console.warn(`[map-jr-gl] E4107 The projection "${projection}" cannot take the center [${center}] and the parallels [${parallels}], so it uses the center [${defaultCenter}] and the parallels [${defaultParallels}]. Give "center" as [longitude, latitude] and "parallels" as two latitudes between -90 and 90 whose sum is not 0.`); }
+        return conic(`${projection} ${defaultCenter} ${defaultParallels}`);
+    }
+    const C = Math.cos(p1) ** 2 + 2 * n * s1, F = Math.cos(p1) * t(p1) ** n / n;
+    // ρ of the latitude p: Albers (14-3), and Lambert (15-1) up to 89.9° from the pole that it cannot show.
+    const rho = albers ? (p: number) => Math.sqrt(Math.max(C - 2 * n * Math.sin(p), 0)) / n : (p: number) => F / t(clamp(p, -LCC_MAX, LCC_MAX)) ** n;
+    const r0 = rho(p0), s = Math.sign(n);
+    return {
+        m: l0 / RAD,
+        // (14-4, 14-1, 14-2)
+        f(l, p) { const r = rho(p), a = n * l; return [r * Math.sin(a), r0 - r * Math.cos(a)]; },
+        // (The local names have one letter, so that the build does not rename them.)
+        glsl: `float t = ${fl(n)} * l, r = ${albers ? `sqrt(max(${fl(C)} - ${fl(2 * n)} * sin(p), 0.0)) / ${fl(n)}` : `${fl(F)} / pow(tan(${fl(PI / 4)} + clamp(p, ${fl(-LCC_MAX)}, ${fl(LCC_MAX)}) / 2.0), ${fl(n)})`}; return vec2(r * sin(t), ${fl(r0)} - r * cos(t));`,
+        i(x, y) {
+            // (14-10, 14-11 with the signs of x, y and ρ0 reversed when n is below 0, and 14-9.) A point outside the fan of the
+            // world takes the meridian of its edge.
+            const r = s * Math.hypot(x, r0 - y), a = Math.atan2(s * x, s * (r0 - y)), l = clamp(a / n, -PI, PI);
+            // (14-8 and 15-9; at ρ = 0, the apex, the pole of the side of the parallels.)
+            const p = albers ? Math.asin(clamp((C - r * r * n * n) / (2 * n), -1, 1)) : r ? 2 * Math.atan((F / r) ** (1 / n)) - PI / 2 : s * PI / 2;
+            return [l, clamp(p, -PI / 2, PI / 2)];
+        },
+    };
+}
+
 /**
  * Makes in an engine worker the projection `flat` of the style that the page sent (see `flatOf`) with the projection
  * handler of the workers (projection-handler.ts). It throws when it cannot: the engine then moves to the main thread
@@ -179,8 +228,10 @@ function fit(tr: Transform, [w, s, e, n]: number[], fit: Fit, pad: number[], shi
  * The functions of globe.ts for the flat projection of the name `name` (a key of `PROJECTIONS`), for one map. A
  * projection of `addProjection` without a tile grid comes as `P` (`flats` of geo.ts, which the caller reads).
  */
-export function of(name: string, P = PROJECTIONS[name]) {
+export function of(name: string, P = PROJECTIONS[name] ?? conic(name)) {
     const frames = new WeakMap<Transform, {key: number[]; f: Frame}>();
+    /** The central meridian in degrees: fixed in a conic projection, and the longitude of the center of the view in the others. */
+    const cm = (tr: Transform) => P.m ?? tr.lng;
 
     /** The matrix from the plane to clip space for the transform as it is now (kept until the camera or the size changes). */
     function frame(tr: Transform): Frame {
@@ -188,10 +239,10 @@ export function of(name: string, P = PROJECTIONS[name]) {
         if (k && k[0] === tr.width && k[1] === tr.height && k[2] === tr.lng && k[3] === tr.lat && k[4] === tr.zoom && k[5] === tr.bearing && k[6] === tr.pitch && k[7] === tr.elevation && k[8] === pad[0] && k[9] === pad[1] && k[10] === pad[2] && k[11] === pad[3] && k[12] === tr.roll) return kept.f;
         const key = [tr.width, tr.height, tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.elevation, pad[0], pad[1], pad[2], pad[3], tr.roll];
         // The radius in pixels: the scale at the center of the view is that of Mercator at the same zoom, as on the globe.
-        const R = tr.worldSize / (2 * PI * Math.cos(Math.min(Math.abs(tr.lat), MAX_LAT) * RAD)), d = tr.cameraDistance, w = tr.width, h = tr.height, c = P.f(0, tr.lat * RAD);
+        const R = tr.worldSize / (2 * PI * Math.cos(Math.min(Math.abs(tr.lat), MAX_LAT) * RAD)), d = tr.cameraDistance, w = tr.width, h = tr.height, c = P.f(wrap(tr.lng - cm(tr)) * RAD, tr.lat * RAD);
         const proj = [2 * d / w, 0, 0, 0, 0, 2 * d / h, 0, 0, -(tr.cx - w / 2) * 2 / w, (tr.cy - h / 2) * 2 / h, -1, -1, 0, 0, 0, 0];
         const view = [[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -d, 1], rot(2, tr.roll * RAD), rot(0, -tr.pitch * RAD), rot(2, tr.bearing * RAD), [R, 0, 0, 0, 0, R, 0, 0, 0, 0, R, 0, -R * c[0], -R * c[1], -R * tr.elevation / EARTH, 1]].reduce(mul);
-        const f: Frame = {m: mul(proj, view), cam: [0, 0, 0], horizon: [tr.lng * RAD, d / 100, 0, 0], radius: R};
+        const f: Frame = {m: mul(proj, view), cam: [0, 0, 0], horizon: [cm(tr) * RAD, d / 100, 0, 0], radius: R};
         frames.set(tr, {key, f});
         return f;
     }
@@ -204,7 +255,7 @@ export function of(name: string, P = PROJECTIONS[name]) {
 
     /** A Mercator position to screen pixels and the distance along the view, mixed with the Mercator position `flat` as the shader does. */
     function toScreen(tr: Transform, mx: number, my: number, meters: number, flat: [number, number, number]): [number, number, number] {
-        const t = tr.globeness, g = clipOf(frame(tr), wrap(lngFromMerc(mx) - tr.lng), latFromMerc(my), meters / EARTH);
+        const t = tr.globeness, g = clipOf(frame(tr), wrap(lngFromMerc(mx) - cm(tr)), latFromMerc(my), meters / EARTH);
         const fx = (flat[0] / tr.width * 2 - 1) * flat[2], fy = (1 - flat[1] / tr.height * 2) * flat[2];
         const x = fx + (g[0] - fx) * t, y = fy + (g[1] - fy) * t, w = flat[2] + (g[2] - flat[2]) * t;
         return [(x / w + 1) / 2 * tr.width, (1 - y / w) / 2 * tr.height, w];
@@ -224,12 +275,12 @@ export function of(name: string, P = PROJECTIONS[name]) {
         // place near the top of the view, so a step that does not bring the point nearer is halved until it does.
         if (tr.globeness < 1) p = clamp(p, -MAX_LAT, MAX_LAT);
         for (let i = 0; i < 16 && tr.globeness < 1; i++) {
-            const h = 1e-6, g = p > 0 ? -h : h, s = screenOf(tr, tr.lng + l, p), a = screenOf(tr, tr.lng + l + h, p), b = screenOf(tr, tr.lng + l, p + g), ex = px - s[0], ey = py - s[1];
+            const h = 1e-6, g = p > 0 ? -h : h, o = cm(tr), s = screenOf(tr, o + l, p), a = screenOf(tr, o + l + h, p), b = screenOf(tr, o + l, p + g), ex = px - s[0], ey = py - s[1];
             const j00 = (a[0] - s[0]) / h, j10 = (a[1] - s[1]) / h, j01 = (b[0] - s[0]) / g, j11 = (b[1] - s[1]) / g, d = j00 * j11 - j01 * j10, e = Math.hypot(ex, ey);
             if (!d || e < 1e-4) break;
             let dl = (ex * j11 - ey * j01) / d, dp = (ey * j00 - ex * j10) / d, k = 0;
             for (; k < 12; k++, dl /= 2, dp /= 2) {
-                const q = clamp(p + dp, -MAX_LAT, MAX_LAT), t = screenOf(tr, tr.lng + l + dl, q);
+                const q = clamp(p + dp, -MAX_LAT, MAX_LAT), t = screenOf(tr, o + l + dl, q);
                 if (Math.hypot(px - t[0], py - t[1]) < e) { l += dl; p = q; break; }
             }
             if (k === 12) break;
@@ -241,14 +292,13 @@ export function of(name: string, P = PROJECTIONS[name]) {
      * latitudes of Mercator (the rows to the poles); in the mix with Mercator, the latitude stops at that of Mercator.
      */
     function screenOf(tr: Transform, lng: number, lat: number): number[] {
-        const l = wrap(lng - tr.lng);
-        if (tr.globeness < 1) return tr.mercToScreen(mercX(tr.lng + l), mercY(clamp(lat, -MAX_LAT, MAX_LAT)));
-        const c = clipOf(frame(tr), l, lat, tr.elevation / EARTH);
+        if (tr.globeness < 1) return tr.mercToScreen(mercX(tr.lng + wrap(lng - tr.lng)), mercY(clamp(lat, -MAX_LAT, MAX_LAT)));
+        const c = clipOf(frame(tr), wrap(lng - cm(tr)), lat, tr.elevation / EARTH);
         return [(c[0] / c[2] + 1) / 2 * tr.width, (1 - c[1] / c[2]) / 2 * tr.height];
     }
     function toLngLat(tr: Transform, px: number, py: number, meters?: number): V2 {
         const [l, p] = place(tr, px, py, meters);
-        return [wrap(l + tr.lng), p];
+        return [wrap(l + cm(tr)), p];
     }
     function toMerc(tr: Transform, px: number, py: number, meters?: number): V2 {
         const [lng, lat] = toLngLat(tr, px, py, meters);
@@ -313,7 +363,7 @@ export function of(name: string, P = PROJECTIONS[name]) {
             const [d, lat] = place(tr, px, py);
             west = Math.min(west, d); east = Math.max(east, d); south = Math.min(south, lat); north = Math.max(north, lat);
         }
-        return [tr.lng + west, south, tr.lng + east, north];
+        return [cm(tr) + west, south, cm(tr) + east, north];
     }
 
     /**
@@ -327,7 +377,7 @@ export function of(name: string, P = PROJECTIONS[name]) {
         const f = frame(tr), W = tr.width, H = tr.height, margin = 0.15, out: (TileID & {near: number})[] = [], seen: V2[] = [];
         for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) seen.push(place(tr, i / 4 * W, j / 4 * H));
         const visit = (z: number, x: number, y: number, w: number) => {
-            const n = 2 ** z, west = (x / n + w) * 360 - 180 - tr.lng, a = Math.max(west, -180), b = Math.min(west + 360 / n, 180);
+            const n = 2 ** z, west = (x / n + w) * 360 - 180 - cm(tr), a = Math.max(west, -180), b = Math.min(west + 360 / n, 180);
             if (a >= b) return;
             const lat = (j: number) => y + j === 0 ? 90 : y + j === n ? -90 : latFromMerc((y + j) / n), north = lat(0), south = lat(1);
             const pts: number[][] = [];
@@ -358,7 +408,7 @@ export function of(name: string, P = PROJECTIONS[name]) {
      * shape and its size on the sphere.
      */
     function stretch(tr: Transform, mx: number, my: number): number[] {
-        const l = wrap(lngFromMerc(mx) - tr.lng) * RAD, p = clamp(latFromMerc(my), -MAX_LAT, MAX_LAT) * RAD, h = 1e-6, c = Math.cos(p) * h;
+        const l = wrap(lngFromMerc(mx) - cm(tr)) * RAD, p = clamp(latFromMerc(my), -MAX_LAT, MAX_LAT) * RAD, h = 1e-6, c = Math.cos(p) * h;
         const a = P.f(l, p), e = P.f(l + h, p), n = P.f(l, p + h);
         return [(e[0] - a[0]) / c, (a[0] - n[0]) / h, (a[1] - e[1]) / c, (n[1] - a[1]) / h];
     }
