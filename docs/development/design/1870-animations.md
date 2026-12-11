@@ -124,9 +124,9 @@ Each decision has the recommendation first.
    is read in the browsers' documentation, not run.
 6. **The size.** Decided by the owner on 2026-12-11: the code of the three parts is the part `animate`, which loads at
    the first call of one of the methods (see "Numbers"). A map without animations requests nothing more, and the worker
-   file grows by 182 bytes and the page script by 184 for the hooks and the methods, against 1,402 and 158 when the
+   file grows by 208 bytes and the page script by 177 for the hooks and the methods, against 1,402 and 158 when the
    code was in the files that load up front. The cost is one request at the first call. The standalone files contain
-   every part, and they stay under their ceilings: `map-jr-gl-standalone.js` has 5,479 bytes left under 460.0 KB.
+   every part, and they stay under their ceilings: `map-jr-gl-standalone.js` has 5,481 bytes left under 460.0 KB.
 7. **The location dot of `GeolocateControl`.** It draws its dot and its accuracy circle as elements of the page, so
    they jump at each position. Recommended: keep the elements in the compat entry, because pages style them with the
    `maplibregl-user-location-*` classes, and decide for the main entry after the first version ships.
@@ -139,20 +139,28 @@ the same code plus the reading of three fields. All numbers come from the owner'
 headless Chromium through `test/launch.mjs` at 1024 × 768 and a pixel ratio of 2, with other workers on the machine.
 Headless timing is relative. No phone, no Safari and no 3D terrain were tried.
 
-### Size (gzip, `pnpm test:size`, `main` f5d947cc against the branch)
+### Size (gzip, `pnpm test:size`, `main` 9afd8487 against the branch)
 
-| File | `main` | Branch | Change |
-|---|---|---|---|
-| Worker file | 115,882 | 117,294 | +1,412 |
-| Page script that loads up front | 61,107 | 61,267 | +160 |
-| Page script of the compat entry, up front | 71,354 | 71,486 | +132 |
-| Engine on the main thread (on demand) | 115,144 | 116,590 | +1,446; 146 bytes under its ceiling of 114.0 KB |
-| `map-jr-gl-standalone.js` | 459,886 | 463,048 | +3,162; **2,248 bytes over its ceiling of 450.0 KB** |
-| `map-jr-gl-maplibre-compat-standalone.js` | 436,362 | 439,557 | +3,195 |
+The code of the three parts is the part `animate` (src/engine/animate.ts), which the engine loads at the first call of
+one of the methods (decision 6). The column "Up front" is the first port, which had the code in the files that load up
+front.
 
-The download of a map goes from 21,343 to 22,915 bytes over the target of a third of MapLibre GL JS, and with the
-compat entry from 21,862 to 23,406. The target does not block a merge (#2595). `pnpm test` fails on this branch only
-because of the ceiling of the standalone file (decision 6).
+| File | `main` | Up front | Part `animate` | Room under the ceiling |
+|---|---|---|---|---|
+| Worker file | 116,467 | 117,869 (+1,402) | 116,675 (+208) | |
+| Page script that loads up front | 61,397 | 61,555 (+158) | 61,574 (+177) | |
+| Page script of the compat entry, up front | 71,535 | 71,670 (+135) | 71,675 (+140) | |
+| Engine on the main thread (on demand) | 115,711 | 117,097 (+1,386) | 115,907 (+196) | 829 bytes under 114.0 KB (up front: 361 over) |
+| `map-jr-gl-worker-animate.js` (on demand) | | | 1,981 | ceiling 12.0 KB |
+| `map-jr-gl-animate-*.js`, the chunks of the main thread (on demand) | | | 2,036 and 2,099 | no ceiling in the check |
+| `map-jr-gl-standalone.js` | 461,672 | 464,895 (+3,223) | 465,559 (+3,887) | 5,481 bytes under 460.0 KB |
+| `map-jr-gl-maplibre-compat-standalone.js` | 437,685 | 440,838 (+3,153) | 441,319 (+3,634) | 4,121 bytes under 435.0 KB |
+| `server.js` | 147,184 | 147,184 | 147,195 (+11) | 261 bytes under 144.0 KB |
+
+The download of a map goes from 22,218 to 22,603 bytes over the target of a third of MapLibre GL JS, and with the
+compat entry from 22,628 to 22,976 (up front: 23,778 and 24,165). The target does not block a merge (#2595). The two
+chunks of the main thread were measured with `gzip` at its default level, because the check does not list them. The
+standalone files contain every part, so the part does not make them smaller.
 
 ### Speed
 
@@ -170,9 +178,17 @@ because of the ceiling of the standalone file (decision 6).
   it is up to 14.3 px off, because it jumps once a second.
 - With the follow in the engine, the dot stays 0.35 px from the center of the map. When the page calls `moveTo` at
   each position instead, it is up to 9.5 px off.
-- A usual map without animations does not reach `idle` later: 158 ms on `main` and 147 ms on the branch with the
-  worker renderer, 155 ms and 148 ms on the main thread (`pnpm bench`, scenario `load`, 5 runs, medians; the GPU of
-  the M4, through ANGLE Metal). The software runs varied by up to 42 % between two sittings and say nothing.
+- A usual map without animations does not reach `idle` later with the part. In two sittings of 15 runs, the time to
+  idle was 162 and 163 ms on `main` and 162 and 158 ms on the branch with the worker renderer, and 164 and 160 ms
+  against 160 and 161 ms on the main thread (`pnpm bench --only='^load$' --gl=gpu`, medians; the GPU of the M4,
+  through ANGLE Metal; the builds take turns in each run). A first sitting of 7 runs gave 166 against 177 ms and 170
+  against 190 ms, with ranges that overlap.
+- The part costs one request at the first call. From the first `setLivePoints` to the first frame that shows the
+  point took 25.3 ms with the part and 9.4 ms up front with the worker renderer, and 16.9 ms against 2.5 ms on the
+  main thread (10 runs each, medians, headless Chromium in software, a local server without network delay). Over a
+  real network the request adds its round trip.
+- When the part does not load, the map reports one error through `onError` for the first call, draws without the
+  animations and stays idle.
 - Firefox and WebKit of Playwright draw the demo with no error: 56 to 60 and 54 to 57 frames per second with 200 live
   points.
 - The globe and a pitch of 60 draw correctly on screenshots. A projection of `addProjection` was not tried, and live
