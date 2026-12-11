@@ -3,6 +3,11 @@
 export type LngLatInput = LngLat | [number, number] | {lng: number; lat: number} | {lon: number; lat: number};
 export type LngLatBoundsInput = LngLatBounds | [LngLatInput, LngLatInput] | [number, number, number, number];
 
+/** A `LngLat` that the constructor does not check. The map of `@map-jr/map-jr-gl` uses it for results that are `NaN` while the map has no size (a hidden container). */
+export const lngLat = (lng: number, lat: number) => Object.assign(Object.create(LngLat.prototype), {lng, lat}) as LngLat;
+/** Bounds from four numbers that are not checked, as `lngLat` does. */
+export const boundsOf = ([w, s, e, n]: number[]) => Object.assign(new LngLatBounds(), {sw: lngLat(w, s), ne: lngLat(e, n)}) as LngLatBounds;
+
 export class LngLat {
     lng: number;
     lat: number;
@@ -45,8 +50,8 @@ export class LngLatBounds {
         else this.setSouthWest(b[0] as LngLatInput).setNorthEast(b[1] as LngLatInput);
     }
     /** Keeps a copy of the position, as MapLibre GL JS does. */
-    setSouthWest(sw: LngLatInput) { this.sw = sw instanceof LngLat ? new LngLat(sw.lng, sw.lat) : LngLat.convert(sw); return this; }
-    setNorthEast(ne: LngLatInput) { this.ne = ne instanceof LngLat ? new LngLat(ne.lng, ne.lat) : LngLat.convert(ne); return this; }
+    setSouthWest(sw: LngLatInput) { this.sw = sw instanceof LngLat ? lngLat(sw.lng, sw.lat) : LngLat.convert(sw); return this; }
+    setNorthEast(ne: LngLatInput) { this.ne = ne instanceof LngLat ? lngLat(ne.lng, ne.lat) : LngLat.convert(ne); return this; }
     /** Makes the bounds larger so that they contain a position or other bounds. */
     extend(v: LngLatInput | LngLatBoundsInput | null | undefined): this {
         // As in MapLibre GL JS, a value that is no position and no bounds changes nothing.

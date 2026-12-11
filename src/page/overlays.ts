@@ -1,5 +1,5 @@
 import {toLngLat, type LngLatLike} from '../geo/geo.ts';
-import {LngLat} from '../geo/lnglat.ts';
+import {LngLat, lngLat} from '../geo/lnglat.ts';
 import type {Map, PointLike} from './map.ts';
 import {cls, ui} from '../controls/controls.ts';
 import {Evented} from './evented.ts';
@@ -38,7 +38,7 @@ abstract class Overlay extends Evented {
     protected pitchAlignment = 'auto';
     setLngLat(lngLat: LngLatLike) { this.lngLat = toLngLat(lngLat); this.update(); return this; }
     /** The map position. Before `setLngLat`, it is `undefined`, although the type says `LngLat`, as in MapLibre GL JS. */
-    getLngLat(): LngLat { return (this.lngLat ? new LngLat(this.lngLat[0], this.lngLat[1]) : undefined) as LngLat; }
+    getLngLat(): LngLat { return (this.lngLat ? lngLat(this.lngLat[0], this.lngLat[1]) : undefined) as LngLat; }
     getElement() { return this.el; }
     addClassName(name: string) { this.el.classList.add(name); }
     removeClassName(name: string) { this.el.classList.remove(name); }

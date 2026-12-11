@@ -17,10 +17,10 @@ test('wrap() keeps 180 and turns -180 into 180', () => {
 test('convert() makes numbers of strings and throws for invalid input with a message', () => {
     assert.deepEqual(LngLat.convert(['1', '2']).toArray(), [1, 2]);
     assert.deepEqual(LngLat.convert({lon: '3', lat: '4'}).toArray(), [3, 4]);
-    assert.throws(() => new LngLat(NaN, 0), /^Error: \[map-jr-gl\] new LngLat/);
-    assert.throws(() => new LngLat(0, 91), /\[map-jr-gl\].*between -90 and 90/);
-    assert.throws(() => LngLat.convert([5]), /\[map-jr-gl\] LngLat\.convert\(\)/);
-    assert.throws(() => LngLat.convert(null), /\[map-jr-gl\] LngLat\.convert\(\)/);
+    assert.throws(() => new LngLat(NaN, 0), /^Error: \[map-jr-gl\] E4264 new LngLat/);
+    assert.throws(() => new LngLat(0, 91), /\[map-jr-gl\] E14264.*between -90 and 90/);
+    assert.throws(() => LngLat.convert([5]), /\[map-jr-gl\] E24264 LngLat\.convert\(\)/);
+    assert.throws(() => LngLat.convert(null), /\[map-jr-gl\] E24264 LngLat\.convert\(\)/);
 });
 
 test('LngLatBounds.convert(null) and extend(null) do not throw', () => {
