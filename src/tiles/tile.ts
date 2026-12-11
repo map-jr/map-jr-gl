@@ -143,7 +143,7 @@ export interface LabelSrc {
      * that high above the ground, or above sea level (see `liftOf` of placement.ts). */
     lift?: number; liftAbs?: boolean;
     /** Set by the placement of a point label whose anchor is outside the view: how far its text can reach from the anchor
-     * across and down, in ems of the text size, and the `generation` of the shaper that shaped it (see `placeLabels`). */
+     * across and down, in ems of the text size, and the `measures` of the shaper that shaped it (see `placeLabels`). */
     reach?: [number, number, number | undefined];
     /** Direction of the line at the anchor in tile space (radians), or null for point labels. */
     angle: number | null;

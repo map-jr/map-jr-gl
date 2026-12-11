@@ -33,7 +33,7 @@ export interface PlacedIcon {
      * and not a copy, so that the icon follows its image when the texture is packed again before the next placement (#3676).
      * `gone`: the map no longer has this image (removeImage, or addImage of the same name), and the icon is not drawn (#3857).
      */
-    img: Pick<SpriteIcon, 'x' | 'y' | 'width' | 'height'> & {gone?: true};
+    img: Pick<SpriteIcon, 'x' | 'y' | 'width' | 'height' | 'stretchX' | 'stretchY'> & {gone?: true};
     /** For stretchable icons: (source pixel, screen pixel) pairs along each axis, measured from the icon's left/top edge. */
     gx?: number[]; gy?: number[];
     /** The `icon-opacity` of the feature (1 when it is the same for the layer: the page draws that one at the zoom of the map). */
@@ -1059,7 +1059,7 @@ export function* placing(
                 // A point label outside the grown view is skipped before it is shaped when its boxes cannot reach into it. This is
                 // known for a label on the screen without a translate, once it was shaped (see `LabelSrc.reach`).
                 const quick = outside && !moved && !flat && !(l.icon?.flat && (tr.pitch || tr.globeness));
-                if (quick && l.reach && l.reach[2] === shaper.generation && outOfReach(l, ox, oy, size, tpad, north, meta, persp)) continue;
+                if (quick && l.reach && l.reach[2] === (shaper.measures ?? shaper.generation) && outOfReach(l, ox, oy, size, tpad, north, meta, persp)) continue;
                 let shaped = l.text ? shaper.shape(l.text, l.font, line ? 1e3 : l.maxWidth, l.spacing, l.lineHeight, l.size0) : null;
                 // `text-writing-mode` with `vertical`: the text in columns too, as in MapLibre GL JS (see `Shaped.columns`). Text
                 // that lies on the ground of a tilted map stays horizontal.
@@ -1072,7 +1072,7 @@ export function* placing(
                 let vstart = Infinity;
                 const hasText = !!shaped && (w > 0 || (l.spacing < 0 && shaped.lines.some(ln => !!ln.text)));
                 if (!hasText && !meta) continue;
-                if (quick && shaped && outOfReach(l, ox, oy, size, tpad, north, meta, persp, shaper.generation, shaped, vshaped)) continue;
+                if (quick && shaped && outOfReach(l, ox, oy, size, tpad, north, meta, persp, shaper.measures ?? shaper.generation, shaped, vshaped)) continue;
                 // Direction of the line on screen, found by projecting a second point a little way along it.
                 let lineAngle = 0;
                 if (line) lineAngle = lineDir(tr, it.id, l, ax, ay, pt);

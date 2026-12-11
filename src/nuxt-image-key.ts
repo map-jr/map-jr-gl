@@ -10,9 +10,12 @@ export interface ImageEntry {
     pixelRatios: number[];
 }
 
-/** The JSON of a value with the keys of each object sorted and the fields that are `null` or `undefined` left out. */
-export const stable = (v: unknown): string => Array.isArray(v) ? `[${v.map(stable).join(',')}]`
-    : v && typeof v === 'object' ? `{${Object.keys(v).sort().filter(k => (v as any)[k] != null).map(k => JSON.stringify(k) + ':' + stable((v as any)[k])).join(',')}}`
+/**
+ * The JSON of a value with the keys of each object sorted and the fields that are `null` or `undefined` left out, except `sky` and
+ * `light` of the description of an entry (`entry.description`): `null` removes that of the style (#4157). `at` says that `v` is an entry or its description.
+ */
+export const stable = (v: unknown, at?: 'entry' | 'description'): string => Array.isArray(v) ? `[${v.map(x => stable(x)).join(',')}]`
+    : v && typeof v === 'object' ? `{${Object.keys(v).sort().filter(k => (v as any)[k] != null || (v as any)[k] === null && at === 'description' && (k === 'sky' || k === 'light')).map(k => JSON.stringify(k) + ':' + stable((v as any)[k], k === 'description' && at === 'entry' ? 'description' : undefined)).join(',')}}`
     : JSON.stringify(v) ?? 'null';
 
 /**
@@ -23,7 +26,7 @@ export const stable = (v: unknown): string => Array.isArray(v) ? `[${v.map(stabl
 export async function imageKey(entry: ImageEntry): Promise<string> {
     const subtle = globalThis.crypto?.subtle;
     if (!subtle) return '';
-    const hash = new Uint8Array(await subtle.digest('SHA-256', new TextEncoder().encode(stable(entry))));
+    const hash = new Uint8Array(await subtle.digest('SHA-256', new TextEncoder().encode(stable(entry, 'entry'))));
     return [...hash.subarray(0, 16)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 

@@ -88,6 +88,8 @@ ignores a change in a later description. To change one, destroy the map and crea
 | A style object of the MapLibre style specification | Draws it. |
 | A [`StylePair`](#stylepair), `{light, dark}` | Draws the style that matches the resolved [`colorScheme`](#colorscheme-and-oncolorschemechange), and loads the other style when the scheme changes. |
 
+When the scheme changes, the map keeps the old style, the class `map-jr-dark`, `state.colorScheme` and the global state `color-scheme` as they are until the style of the new scheme is applied, and then changes them together.
+
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
 
@@ -407,8 +409,11 @@ createMap('map', {
 });
 ```
 
-- When the style has `glyphs`, the labels use the glyph files, and a web font draws only the text that the files do
-  not have. A style without `glyphs` draws all text with the web fonts and the fonts of the browser.
+- When the style has `glyphs`, a web font draws each character that its `unicode-range` covers (all characters
+  without one) for the labels whose `text-font` names it, and the map requests no glyph file for that character, as
+  MapLibre GL JS does. The glyph files draw the other characters. While the web font loads, those labels wait for it.
+  When it fails to load, the glyph files draw its characters. A style without `glyphs` draws all text with the web fonts
+  and the fonts of the browser.
 - The map reads the weight and the style of a font from words such as `Thin`, `Extra Light`, `Bold`, `Semibold`, `Light` and `Italic` in
   its name. The rest of the name is the CSS family. So `Open Sans Semibold Italic` is the family `Open Sans` at
   weight 600 in italic.
@@ -1148,6 +1153,11 @@ new function as a change, so a framework can pass a new function in each render.
 | `'auto'` | In a worker when the browser can draw there, and on the main thread otherwise. |
 | `'worker'` | As `'auto'`, and the map warns once when it draws on the main thread instead. |
 | `'main'` | On the main thread. |
+
+A map that draws in a worker moves to the main thread when the worker does not draw or answer within 5 seconds while
+the page is visible. Safari 27.2 on a macOS CI runner does this for each worker. After that, each new map of the page that makes
+its workers in the same way (the same `workerUrl` or `createWorker`) draws on the main thread from its start, with
+`'auto'` and with `'worker'`. The page keeps this until it is reloaded.
 
 In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), a map with `'auto'` or `'worker'` moves to the main thread
 at its first custom layer (see [Custom layers](maplibre-differences.md#custom-layers)).

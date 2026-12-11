@@ -46,6 +46,12 @@ export const MapJrImage = defineComponent({
         layers: Array as PropType<MapDescription['layers']>,
         /** As `terrain` of the description. */
         terrain: {type: Object as PropType<MapDescription['terrain']>, default: undefined},
+        /** As `sky` of the description. `null` removes the `sky` of the style. */
+        sky: {type: Object as PropType<MapDescription['sky']>, default: undefined},
+        /** As `light` of the description. `null` removes the `light` of the style. */
+        light: {type: Object as PropType<MapDescription['light']>, default: undefined},
+        /** As `projection` of the description. The server draws `{type: 'globe'}`, `'mercator'` and `'identity'`, and the other projections as Mercator (E13208). */
+        projection: {type: Object as PropType<MapDescription['projection']>, default: undefined},
         /** As `images` of the description. */
         images: Object as PropType<MapDescription['images']>,
         /** As `sprite` of the description. */
@@ -90,7 +96,7 @@ export const MapJrImage = defineComponent({
         const base = ((instance?.appContext.config.globalProperties as any)?.$config?.app?.baseURL as string | undefined ?? '/').replace(/\/$/, '');
         const raw = (v: unknown) => v && typeof v === 'object' ? toRaw(v) : v;
         const entry = (): ImageEntry => ({
-            description: {style: raw(props.mapStyle), view: raw(props.view), initialView: raw(props.initialView), sources: raw(props.sources), layers: raw(props.layers), terrain: raw(props.terrain),
+            description: {style: raw(props.mapStyle), view: raw(props.view), initialView: raw(props.initialView), sources: raw(props.sources), layers: raw(props.layers), terrain: raw(props.terrain), sky: raw(props.sky), light: raw(props.light), projection: raw(props.projection),
                 images: raw(props.images), sprite: raw(props.sprite), data: raw(props.data), fonts: raw(props.fonts), fontFamily: props.fontFamily, colorScheme: props.colorScheme, globalState: raw(props.globalState),
                 maxPitch: props.maxPitch, padding: raw(props.padding), renderWorldCopies: props.renderWorldCopies, maxBounds: raw(props.maxBounds), centerElevation: props.centerElevation, attribution: raw(props.attribution)},
             width: props.width, height: props.height, format: props.format, quality: props.quality, pixelRatios: [...props.pixelRatios],
@@ -148,7 +154,7 @@ export const MapJrImage = defineComponent({
             onMounted(() => { if (first && img?.complete && !img.naturalWidth) ask(first); });
             onBeforeUnmount(() => { gone = true; });
             // (A newer change of the props replaces the hash of an older one that is still running.)
-            watch(() => stable(entry()), async () => {
+            watch(() => stable(entry(), 'entry'), async () => {
                 const n = ++hashed, k = await imageKey(entry());
                 if (gone || n !== hashed) return;
                 key.value = k;
@@ -163,7 +169,7 @@ export const MapJrImage = defineComponent({
                 // (The attribution is the map's own. `interactive: false` makes the map a picture that takes no gesture.)
                 return h('figure', {class: 'map-jr-image', style: 'margin:0'}, [
                     h('div', {role: 'img', 'aria-label': props.alt, style: box + ';position:relative'}, [
-                        h(fallback.map.value as any, {mapStyle: d.style, view: d.view, initialView: d.initialView, sources: d.sources, layers: d.layers, terrain: d.terrain, images: d.images, sprite: d.sprite, data: d.data,
+                        h(fallback.map.value as any, {mapStyle: d.style, view: d.view, initialView: d.initialView, sources: d.sources, layers: d.layers, terrain: d.terrain, sky: d.sky, light: d.light, projection: d.projection, images: d.images, sprite: d.sprite, data: d.data,
                             fonts: d.fonts, fontFamily: d.fontFamily, colorScheme: d.colorScheme, globalState: d.globalState, maxPitch: d.maxPitch, padding: d.padding, renderWorldCopies: d.renderWorldCopies,
                             maxBounds: d.maxBounds, centerElevation: d.centerElevation, attribution: d.attribution, interactive: false}),
                     ]),
