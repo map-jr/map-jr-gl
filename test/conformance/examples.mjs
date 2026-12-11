@@ -57,6 +57,8 @@ const origin = `http://localhost:${server.address().port}`;
 const names = readdirSync(pages).filter(f => f.endsWith('.html')).map(f => f.slice(0, -5)).filter(n => filter.test(n)); // the filter sees the name without ".html"
 /** Pages that turn the camera by the timestamp that `requestAnimationFrame` passes (`rotateTo(timestamp / 100 % 360)`). */
 const fixedClock = new Set(['animate-map-camera-around-a-point']);
+/** Pages whose 3D tiles model draws some seconds after the map is at rest (see the wait before the capture). */
+const streams = new Set(['raycast-3d-tiles-using-threejs']);
 const again = process.argv.includes('--again');
 const browser = again ? null : await launch(), rows = again ? JSON.parse(readFileSync(path.join(out, 'result.json'), 'utf8')) : [], queue = again ? [] : [...names];
 /** Loads one variant of a page, waits until the network is quiet and the map has had time to draw, and takes an image. */
@@ -101,6 +103,20 @@ async function shoot(context, name, variant) {
         }, 60000) ? 'loading'
             : !await until(() => { const m = window.shownMap; return m.loaded() && m.areTilesLoaded() && !m.isMoving(); }, 20000) ? 'moving' : undefined;
         await page.waitForTimeout(2500);
+        // A page whose 3D tiles model streams in after the map has loaded (the model draws at 5 to 40 s in software WebGL, and
+        // the map reports no state for it) is captured when its image has changed from the first one and then stays the same
+        // for two shots, 3 s apart (#4162). When that does not happen within 60 s, `wait` records 'drawing'.
+        if (streams.has(name)) {
+            const first = await page.screenshot();
+            let last = first, same = 0;
+            for (let i = 0; i < 20 && same < 2; i++) {
+                await page.waitForTimeout(3000);
+                const now = await page.screenshot();
+                same = now.equals(last) && !now.equals(first) ? same + 1 : 0;
+                last = now;
+            }
+            if (same < 2) wait ??= 'drawing';
+        }
         await page.screenshot({path: file});
     } catch (e) { errors.push('the page did not load: ' + String(e.message).split('\n')[0]); }
     await page.close();
