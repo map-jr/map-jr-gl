@@ -34,6 +34,25 @@ test('a token or a "get" of text-field or icon-image that reads a value that can
     }
 });
 
+test('"concat", "format", "upcase" and "downcase" give no text for such a value, and the tile is built (#4272)', async () => {
+    const data = sliceGeoJSON(prepareGeoJSON(collection as any), 0, 0, 0);
+    const cases: [unknown, string, string[]][] = [
+        [['concat', ['get', 'o'], '!'], '"concat"', ['!', 'ok!']],
+        [['format', ['get', 'o'], {}], '"format"', ['ok']],
+        [['format', ['get', 'o'], {'font-scale': 2}], '"format"', ['ok']],
+        [['upcase', ['get', 'o']], '"upcase"', ['OK']],
+        [['downcase', ['get', 'o']], '"downcase"', ['ok']],
+    ];
+    for (const [i, [field, op, want]] of cases.entries()) {
+        const id = `e${i}`, [ir, seen] = await warnings(() => buildTile(data, 0, [compileLayer({id, type: 'symbol', source: 'g', layout: {'text-field': field}})!], false));
+        // (The text of a section with options has style markers around it: only the plain text is compared.)
+        const texts = (ir.labels[id] ?? []).map(l => l.text.replace(/[^]*/g, '')).sort();
+        assert.deepEqual(texts, want, JSON.stringify(field));
+        // (A warning is shown once, so the second case of "format" shows none.)
+        if (i !== 2) assert.ok(seen.some(m => m.includes(`E4272 ${op}`)), `${JSON.stringify(field)}: a warning E4272: ${seen.join(' | ')}`);
+    }
+});
+
 test('the server render draws a source with such a value, and the label of the other feature (#4272)', async () => {
     const style = {version: 8, sources: {g: {type: 'geojson', data: collection}}, layers: [
         {id: 'dots', type: 'circle', source: 'g', paint: {'circle-radius': 4}},

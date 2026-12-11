@@ -374,6 +374,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const all = vl.features, some = L.only && all.length > 32 ? places(byValue, vl, L.only) : null;
             // (A layer whose layout or paint reads the seed makes the labels of each part of a feature: see `seedParts`.)
             const parted = seedKey && (L.group!.includes(seedKey) || Object.values(L.paint).some(v => v.includes(seedKey)));
+            // (The name of the layer in the warning E4272: see `textOf`.)
+            const where = `layer "${L.id}"`;
             for (let n = 0, count = some ? some.length : all.length; n < count; n++) {
                 const at = some ? some[n] : n, whole = all[at], state = whole.id === undefined ? undefined : states?.[L.source!]?.[`${L.sourceLayer ?? ''}|${whole.id}`];
                 ctx.f = whole;
@@ -387,12 +389,12 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     seedOf(f);
                     // A `{name}` token stands for a property of the feature only in a constant and in a zoom function, as in
                     // MapLibre GL JS. The result of a property function or of an expression keeps its braces.
-                    const tokens = (q: Prop, x: unknown) => { const v = textOf(x, L.id); return (q.tokens ? v.replace(/\{([^}]+)\}/g, (_, k) => textOf(own(f.properties, k), L.id)) : v).trim(); };
+                    const tokens = (q: Prop, x: unknown) => { const v = textOf(x, where); return (q.tokens ? v.replace(/\{([^}]+)\}/g, (_, k) => textOf(own(f.properties, k), where)) : v).trim(); };
                     let text = tokens(p.field, p.field.eval(zl, f));
                     // An image that is an SVG template: the name gets the value of each slot of the template, from `params` of
                     // the `image` expression, or else from the property of the feature that has the name of the slot.
                     // (`coalesce` gives several names: each one is made in this way.)
-                    const icon = textOf(p.icon.eval(zl, f), L.id), iconName = mapJoin(icon.split(IMAGE_OR), n => variantName(n.includes(VARIANT) ? n : tokens(p.icon, n), templates, f.properties), IMAGE_OR);
+                    const icon = textOf(p.icon.eval(zl, f), where), iconName = mapJoin(icon.split(IMAGE_OR), n => variantName(n.includes(VARIANT) ? n : tokens(p.icon, n), templates, f.properties), IMAGE_OR);
                     // (The same for the images inside `format` text.)
                     if (templates && text.includes(IMAGE_OPEN)) text = text.replace(IMAGE_IN_TEXT, (_, n) => IMAGE_OPEN + variantName(n, templates, f.properties) + IMAGE_CLOSE);
                     if (!text && !iconName) continue;
