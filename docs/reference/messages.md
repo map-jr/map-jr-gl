@@ -1055,6 +1055,14 @@ server render: "<option name>" is <option value>. Pass a number that is 0 (no li
 server render: "darkModeSelector" is <selector>, which is not a CSS selector of at most 200 characters without <, >, {, }, ;, @, \ or a comment, so it matches nothing and the first view is light, as the map is. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkModeSelector: ".dark".
 ```
 
+## E1925
+
+`Warning` `Compat entry` `Development build only`
+
+```text
+<call>: this class of MapLibre GL JS exists for instanceof checks only, so it has no effect. Use map.dragPan, map.scrollZoom and the other handlers of the map.
+```
+
 ## E10025
 
 `Error` `Server renderer`

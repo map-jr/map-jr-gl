@@ -247,6 +247,51 @@ export class EdgeInsets {
     declare top: number; declare bottom: number; declare left: number; declare right: number;
     constructor(top = 0, bottom = 0, left = 0, right = 0) { Object.assign(this, {top, bottom, left, right}); }
 }
+/**
+ * The handler classes of MapLibre GL JS, for `instanceof` and for code that re-exports them (`@maptiler/sdk` imports
+ * them from "maplibre-gl"). `map.dragPan instanceof DragPanHandler` is true on a map of this entry, and likewise for
+ * `scrollZoom`, `doubleClickZoom`, `dragRotate`, `keyboard`, `boxZoom`, `touchPitch`, `touchZoomRotate` and
+ * `cooperativeGestures`. The classes cannot make a working handler: `new` and the methods of an instance warn once in
+ * the development build and do nothing. `TwoFingersTouchZoomHandler` and `TwoFingersTouchRotateHandler` are parts of
+ * `touchZoomRotate` in MapLibre GL JS that this library does not have, so `instanceof` is false for every object.
+ */
+const inertWarned = new Set<string>();
+const inert = (handlerName: string, call: string) => {
+    if (__DEV__ && !inertWarned.has(handlerName)) { inertWarned.add(handlerName); console.warn(`[map-jr-gl] E1925 ${call}: this class of MapLibre GL JS exists for instanceof checks only, so it has no effect. Use map.dragPan, map.scrollZoom and the other handlers of the map.`); }
+};
+const handlerClass = (handlerName: string, tag?: string) => class {
+    _handler = tag;
+    constructor() { inert(handlerName, `new ${handlerName}()`); }
+    static [Symbol.hasInstance](x: any) { return !!tag && x?._handler === tag; }
+    enable() { inert(handlerName, `${handlerName}.enable()`); }
+    disable() { inert(handlerName, `${handlerName}.disable()`); }
+    isEnabled() { inert(handlerName, `${handlerName}.isEnabled()`); return false; }
+    isActive() { inert(handlerName, `${handlerName}.isActive()`); return false; }
+} as unknown as new () => InteractionHandler;
+export type DragPanHandler = InteractionHandler;
+export type DragRotateHandler = InteractionHandler;
+export type DoubleClickZoomHandler = InteractionHandler;
+export type KeyboardHandler = InteractionHandler;
+export type ScrollZoomHandler = InteractionHandler;
+export type BoxZoomHandler = InteractionHandler;
+export type CooperativeGesturesHandler = InteractionHandler;
+export type TwoFingersTouchPitchHandler = InteractionHandler;
+export type TwoFingersTouchRotateHandler = InteractionHandler;
+export type TwoFingersTouchZoomHandler = InteractionHandler;
+export type TwoFingersTouchZoomRotateHandler = InteractionHandler;
+export const DragPanHandler = handlerClass('DragPanHandler', 'dragPan');
+export const DragRotateHandler = handlerClass('DragRotateHandler', 'dragRotate');
+export const DoubleClickZoomHandler = handlerClass('DoubleClickZoomHandler', 'doubleClickZoom');
+export const KeyboardHandler = handlerClass('KeyboardHandler', 'keyboard');
+export const ScrollZoomHandler = handlerClass('ScrollZoomHandler', 'scrollZoom');
+export const BoxZoomHandler = handlerClass('BoxZoomHandler', 'boxZoom');
+export const CooperativeGesturesHandler = handlerClass('CooperativeGesturesHandler', 'cooperativeGestures');
+export const TwoFingersTouchPitchHandler = handlerClass('TwoFingersTouchPitchHandler', 'touchPitch');
+export const TwoFingersTouchZoomRotateHandler = handlerClass('TwoFingersTouchZoomRotateHandler', 'touchZoomRotate');
+export const TwoFingersTouchRotateHandler = handlerClass('TwoFingersTouchRotateHandler');
+export const TwoFingersTouchZoomHandler = handlerClass('TwoFingersTouchZoomHandler');
+/** The style of a map in MapLibre GL JS. `map.style` is not available here, so `instanceof Style` is false for every object, and `new Style()` warns once in the development build. */
+export class Style { constructor() { inert('Style', 'new Style()'); } }
 /** MapLibre GL JS starts its workers ahead of the first map. This library starts them with the first map, so this does nothing. */
 export const prewarm = () => {};
 /** Does nothing, as `prewarm` does nothing. */
