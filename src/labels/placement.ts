@@ -1052,7 +1052,8 @@ export function* placing(
                 // text on the ground, `gpad` is `icon-padding` for a box on the ground, and `ipad` for a box on the screen.
                 const gk = flatSize(tr, depth), tpad = l.padding * (flat ? gk : persp), gpad = l.icon && padBy(l.icon.padding, gk), ipad = l.icon && padBy(l.icon.padding, persp);
                 // (Text that lies on the ground has its size on the ground: see `flatSize`.)
-                let size = (L.p.size.dd ? l.size0 + (l.size1 - l.size0) * t : L.p.size.eval(tr.zoom)) * (flat ? flatSize(tr, depth) : persp), s = size / EM;
+                // (`scaleFactor` of the description scales the text and the icon of every layer: `tr.symbolScale`, #4105.)
+                let size = (L.p.size.dd ? l.size0 + (l.size1 - l.size0) * t : L.p.size.eval(tr.zoom)) * (flat ? flatSize(tr, depth) : persp) * tr.symbolScale, s = size / EM;
                 const alpha = L.p.opacity.dd ? 1 : L.p.opacity.eval(tr.zoom);
                 const meta = l.icon ? icons?.(l.icon.name) : undefined;
                 // A point label outside the grown view is skipped before it is shaped when its boxes cannot reach into it. This is
@@ -1179,7 +1180,7 @@ export function* placing(
                 }
                 const key = labelKey(L.id, l, it.id, false);
                 const ic = meta && l.icon, iflat = (!!tr.pitch || tr.globeness > 0) && !!ic && ic.flat && ic.fit === 'none';
-                const isize = ic ? (L.p.iconSize.dd ? ic.size + (ic.size1 - ic.size) * ti : L.p.iconSize.eval(tr.zoom)) * (L.fixedSize ? 1 : iflat ? flatSize(tr, depth) : persp) : 0;
+                const isize = ic ? (L.p.iconSize.dd ? ic.size + (ic.size1 - ic.size) * ti : L.p.iconSize.eval(tr.zoom)) * (L.fixedSize ? 1 : iflat ? flatSize(tr, depth) : persp) * tr.symbolScale : 0;
                 // Where the icon goes and its size: see `iconAt`, which reads the label from `S`.
                 const move = ic && iconMoves ? translateAt(tr, it.id, l, ax, ay, itt) : NO_MOVE;
                 if (ic) { S.it = it; S.l = l; S.meta = meta!; S.ax = ax; S.ay = ay; S.move = move; S.depth = depth; S.lift = lift; S.isize = isize; S.centered = anchors.length > 0; S.gpad = gpad; }

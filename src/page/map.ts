@@ -92,6 +92,12 @@ export interface MapOptions extends CameraOptions, LoadOptions {
      */
     loadingGrid?: boolean | string;
     /**
+     * Only in this library, after the option of Mapbox GL JS: text and icons of every symbol layer are drawn this many
+     * times larger, and the labels are placed again at that size. A value that is not a number above 0 counts as 1.
+     * The default is 1. `setScaleFactor` changes it.
+     */
+    scaleFactor?: number;
+    /**
      * The nonce of a Content Security Policy with `style-src 'nonce-…'`. The map sets it on the `<style>` element of
      * its style sheet, which it uses where the browser cannot adopt a constructed style sheet.
      */
@@ -102,6 +108,13 @@ export interface MapOptions extends CameraOptions, LoadOptions {
  * One kind of interaction with the map, as in MapLibre: `map.dragPan.disable()`, `map.scrollZoom.isEnabled()`.
  * A plugin that draws or edits on the map uses these to stop the map from moving.
  */
+/** `scaleFactor` (#4105): a number above 0, or 1 with a warning. */
+function scaleOf(scale: number | undefined) {
+    if (scale === undefined || scale > 0 && scale < Infinity) return scale ?? 1;
+    if (__DEV__) console.warn(`[map-jr-gl] E4105 scaleFactor ${scale}: the factor must be a number above 0, so the map uses 1. Pass a number such as 1.5.`);
+    return 1;
+}
+
 export class InteractionHandler {
     constructor(private on = true) {}
     /** @internal Called by `enable()`: a map made with `interactive: false` takes touch gestures from the page then. */
@@ -524,7 +537,7 @@ export class Map {
         const engineOptions = {
             style: {...this.resolved, ...this.fades(), flat: flatSpec(this.resolved.projection?.type)}, width: tr.width, height: tr.height, dpr: this.dpr, fontFamily: o.fontFamily ?? DEFAULT_FONT, fonts: fontFaces(o.fonts, document.baseURI),
             center: [tr.lng, tr.lat] as [number, number], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll,
-            minZoom: tr.minZoom, maxZoom: tr.maxZoom, maxPitch: tr.maxPitch, worldCopies: tr.worldCopies, antialias: o.antialias, grid: o.loadingGrid,
+            minZoom: tr.minZoom, maxZoom: tr.maxZoom, maxPitch: tr.maxPitch, worldCopies: tr.worldCopies, antialias: o.antialias, grid: o.loadingGrid, scale: scaleOf(o.scaleFactor),
             // (A new engine, after a fall back or a restart too, gets the rules with the style: otherwise its first tiles
             // would be fetched before `resend` sends them, without `transformRequest`; #355.)
             requests: this.rulesSent ? this.requestRules() : undefined, early, noExpiry: this.noExpiry(), bySource: this.bySource, noSkirt: this.noSkirt,
@@ -1463,6 +1476,16 @@ export class Map {
     setRenderWorldCopies(copies?: boolean | null) {
         this.tr.worldCopies = copies ?? copies === undefined;
         return this.limits(true);
+    }
+    /**
+     * Only in this library, after `setScaleFactor` of Mapbox GL JS: draws text and icons of every symbol layer this many
+     * times larger and places the labels again, without a reload of the style (the option `scaleFactor`).
+     * @param scale The factor; 1 is the size of the style. A value that is not a number above 0 counts as 1 and warns.
+     */
+    setScaleFactor(scale: number) {
+        this.options = {...this.options, scaleFactor: scale};
+        this.post({type: 'scale', scale: scaleOf(scale)});
+        return this;
     }
     /** Returns whether copies of the world are drawn beside it. */
     getRenderWorldCopies() { return this.tr.worldCopies; }

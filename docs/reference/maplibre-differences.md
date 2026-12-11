@@ -111,6 +111,16 @@ small squares fixed to the ground, so that a movement shows before the tiles arr
 The grid is on by default in `@map-jr/map-jr-gl` ([`loadingGrid`](description.md#loadinggrid) of the description) and
 off in `@map-jr/map-jr-gl/maplibre-compat`, where the option `loadingGrid` of `new Map` or `setLoadingGrid(true)` turns it on.
 
+### Larger text and icons for the whole map
+
+[`scaleFactor`](description.md#scalefactor) of the description draws the text and the icons of every symbol layer
+that many times larger and places the labels again, without a reload of the style. MapLibre GL JS has no such option:
+a style there scales its sizes with a [`global-state`](description.md#globalstate) expression in `text-size` and
+`icon-size`, which builds the tiles again. The name follows the experimental option `scaleFactor` and the method
+`setScaleFactor` of Mapbox GL JS, which `@map-jr/map-jr-gl/maplibre-compat` also has. The layer properties
+`text-size-scale-range` and `icon-size-scale-range` of Mapbox GL JS, which limit the factor for each layer, are not
+supported.
+
 ## What is different
 
 ### The attribution after a change of the global state

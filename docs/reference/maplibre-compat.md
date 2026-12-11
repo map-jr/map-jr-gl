@@ -59,6 +59,7 @@ available, and of the types that differ.
 | `fonts` | `FontFaces` | | Web fonts for labels by `text-font` name, in the shape of [`fonts`](description.md#fonts) of the main API, for example `{'Open Sans': '/fonts/open-sans.woff2'}`. |
 | `fontFamily` | `string` | `'"Noto Sans", "Helvetica Neue", Arial, sans-serif'` | The CSS font family for labels that have no glyph file and no web font. |
 | `loadingGrid` | `boolean \| string` | `false` | Whether the map draws a faint grid where it has no tile to draw yet: see [`loadingGrid`](description.md#loadinggrid) of the main API. `setLoadingGrid` changes it. |
+| `scaleFactor` | `number` | `1` | How many times larger the map draws the text and the icons of every symbol layer: see [`scaleFactor`](description.md#scalefactor) of the main API. `setScaleFactor` changes it. |
 | `nonce` | `string` | | The nonce of a [Content Security Policy](../guide/loading.md#content-security-policy) with `style-src 'nonce-…'`. |
 
 These options of MapLibre GL JS have no effect: `canvasContextAttributes` other than `antialias`, `logoPosition`,
@@ -218,6 +219,7 @@ library" names a member that MapLibre GL JS does not have.
 | `isLocationOccluded` | `(lngLat: LngLatLike) => boolean` | Only in this library: whether the far side of the globe hides a position from the camera. |
 | `getBounds` | `() => LngLatBounds` | Returns the smallest box that contains the visible map. |
 | `setRenderWorldCopies` | `(copies?: boolean \| null \| undefined) => Map` | Sets whether copies of the world are drawn beside it, as in MapLibre GL JS. |
+| `setScaleFactor` | `(scale: number) => Map` | Only in this library, after `setScaleFactor` of Mapbox GL JS: draws text and icons of every symbol layer this many times larger and places the labels again, without a reload of the style (the option `scaleFactor`). |
 | `getRenderWorldCopies` | `() => boolean` | Returns whether copies of the world are drawn beside it. |
 | `setLoadingGrid` | `(grid: string \| boolean) => Map` | Only in this library: sets the faint grid where the map has no tile to draw yet (the option `loadingGrid`). |
 | `setMinZoom` | `(z?: number \| null \| undefined) => Map` | Sets the smallest zoom level that the user can reach. |

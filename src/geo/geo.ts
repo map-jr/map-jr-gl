@@ -299,6 +299,8 @@ export class Transform {
     get my() { return this.proj.y(this.lng, this.lat); }
     /** Raster tiles are filtered anisotropically when the pitch is above this many degrees (`setAnisotropicFilterPitch`). */
     aniso = 20;
+    /** `scaleFactor` of the description (#4105): text and icons are drawn and placed this many times larger. */
+    symbolScale = 1;
 
     /**
      * With 3D terrain: the height of the ground at the map center, in (exaggerated) meters. The camera looks at that

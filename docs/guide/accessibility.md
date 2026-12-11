@@ -68,6 +68,27 @@ To move the focus into such a popup, give an element of its content `tabindex="0
 | `forced-colors: active` | The controls, the attribution, the scale and popups have a border in the system text color. A focused button has an outline in the system highlight color. |
 | `prefers-contrast: more` | The attribution has an opaque background, and the groups of controls have a black outline. |
 
+## Larger labels
+
+The map does not follow the text size of the browser or of the system, because its labels are drawn in the canvas.
+To show larger labels to a reader who asks for them, set [`scaleFactor`](../reference/description.md#scalefactor) of
+the description. It draws the text and the icons of every symbol layer that many times larger and places the labels
+again, so that larger labels do not overlap. A change does not load the style again.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const description = {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [-74.0065, 40.7085], zoom: 13.6},
+};
+const map = createMap('map', description);
+// For example, from a setting "Larger labels" of the page:
+map.update({...description, scaleFactor: 1.5});
+```
+
+In `@map-jr/map-jr-gl/maplibre-compat`, `map.setScaleFactor(1.5)` does the same.
+
 ## What the application must add
 
 - **Symbol layers are part of the canvas.** Assistive technology cannot read them. When the places on the map carry

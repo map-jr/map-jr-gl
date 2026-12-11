@@ -29,6 +29,8 @@ export interface EngineOptions extends CameraOptions {
     minZoom?: number; maxZoom?: number; maxPitch?: number; worldCopies?: boolean; antialias?: boolean;
     /** `loadingGrid` of the description (#3945): `true`, `false` or a CSS color. */
     grid?: boolean | string;
+    /** `scaleFactor` of the description (#4105). */
+    scale?: number;
     /** The page's rules for requests at the start, so that the first tiles follow them too (#355). */
     requests?: RequestRules;
     /** Answers that the page requested before the engine started, by URL (only for an engine on the page's thread). */
@@ -65,6 +67,8 @@ export type Command =
     | {type: 'debug'; on: Record<string, boolean>}
     /** `loadingGrid` of the description (#3945): `true`, `false` or a CSS color. */
     | {type: 'grid'; grid?: boolean | string}
+    /** `scaleFactor` of the description (#4105): text and icons this many times larger. */
+    | {type: 'scale'; scale: number}
     /** The time of `setNow` of the compat entry (ms since 1970: `performance.timeOrigin` plus the time of the page), or `null` when the time runs again: the animations of the map follow it (#3141). */
     | {type: 'now'; at: number | null}
     | {type: 'style'; style: ResolvedStyle; reload: boolean; /** A number for each source that changes when the page changes what its tiles are built from. */ versions?: Record<string, number>;
@@ -542,7 +546,7 @@ export class Engine {
         this.tr.height = o.height;
         this.dpr = o.dpr;
         this.renderer.resize(o.width, o.height, o.dpr);
-        Object.assign(this.tr, {minZoom: o.minZoom ?? -2, maxZoom: o.maxZoom ?? 22, maxPitch: o.maxPitch ?? 60, worldCopies: o.worldCopies ?? true});
+        Object.assign(this.tr, {minZoom: o.minZoom ?? -2, maxZoom: o.maxZoom ?? 22, maxPitch: o.maxPitch ?? 60, worldCopies: o.worldCopies ?? true, symbolScale: o.scale ?? 1});
         // (The projection decides how the camera is kept on the map: a globe is not kept inside the height of the world.)
         this.tr.globeStops = globeStops(o.style.projection?.type);
         this.tr.flat = flatName(o.style.projection?.type);
@@ -1388,6 +1392,8 @@ export class Engine {
                 }, (err: Error) => this.emit({type: 'error', message: String(err.message)}));
                 break;
             case 'grid': this.renderer.loadGrid = gridColor(c.grid); this.invalidate(); break;
+            // (A new `scaleFactor` places the labels again, as new glyphs do; the tiles stay as they are.)
+            case 'scale': tr.symbolScale = c.scale; this.placeJob = null; this.placeDirty = true; this.glyphsArrived(); break;
             case 'lod': for (const id of c.sources) if (c.lod.length) this.lod[id] = c.lod; else delete this.lod[id]; this.viewCovers.clear(); this.invalidate(); break;
             case 'refresh':
                 for (const [key, t] of this.tiles) if (!c.source || key.startsWith(c.source + '|')) this.dropTile(key, t);
@@ -2853,7 +2859,7 @@ export class Engine {
                     if (!m || x < it.clip[0] || y < it.clip[1] || x >= it.clip[2] || y >= it.clip[3]) continue;
                     const [ax, ay, depth] = tr.projectTile(it.id, x, y);
                     if (ax < -100 || ay < -100 || ax > tr.width + 100 || ay > tr.height + 100) continue;
-                    const k = perspective(tr, depth), size = (b.size ? b.size[i * 2] + (b.size[i * 2 + 1] - b.size[i * 2]) * t : fixed) * k;
+                    const k = perspective(tr, depth), size = (b.size ? b.size[i * 2] + (b.size[i * 2 + 1] - b.size[i * 2]) * t : fixed) * k * tr.symbolScale;
                     // (`icon-padding` is added before the box is turned, as for a placed icon (#1734). The box and its padding have
                     // the perspective ratio (#2592), also where the drawn icon has none (`L.fixedSize`), as in placement and in
                     // MapLibre GL JS (#2168).)
