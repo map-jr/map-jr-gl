@@ -984,6 +984,11 @@ export class GLRenderer {
      *   linked.
      * - A program that a part has added (terrain, hillshade, heatmap) at once: the part loads because a layer needs it.
      * The engine waits for `terrain` with `linked`.
+     *
+     * Without KHR_parallel_shader_compile (Firefox) only the programs of the layers start here. The others and the globe
+     * variants link at their first use, as in MapLibre GL JS, because the next query of LINK_STATUS waits for every link
+     * that has started. On the macOS runner of CI, a frame of the worker in Firefox waited 3.6 s in getProgramParameter:
+     * 15 programs had started, and the layers of the map needed 9 of them (#4065).
      */
     private linkNew(s: Scene) {
         if (s.layers !== this.linkedFor) {
@@ -995,7 +1000,7 @@ export class GLRenderer {
             }
         }
         // (0x91B1 is COMPLETION_STATUS_KHR, which does not wait for the compile.)
-        this.linkedAll ||= !this.parallel || Object.values(this.programs).every(p => !p.shaders || this.gl.getProgramParameter(p.prog, 0x91B1));
+        this.linkedAll ||= this.parallel && Object.values(this.programs).every(p => !p.shaders || this.gl.getProgramParameter(p.prog, 0x91B1));
         for (const n in SHADERS) if ((this.linkedAll || !(n in BUILTIN)) && !['lineStep', 'linePattern', 'sphere'].includes(n)) this.start(n as ProgramName);
         // (A map whose style has the globe and that shows Mercator at this zoom: the variants are linked when it zooms out.)
         if (this.linkedAll && s.tr.globe) this.linkGlobe(s.tr.globe);

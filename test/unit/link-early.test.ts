@@ -78,6 +78,20 @@ test('the first frame starts the programs of the layers, and the others start on
     assert.equal(new Set(names()).size, linked.length, 'no program links twice');
 });
 
+test('without KHR_parallel_shader_compile, only the programs of the layers link before their first use (#4065)', async () => {
+    // (In Firefox the first query of LINK_STATUS waits for every link that has started: on the macOS runner a frame of
+    // the worker waited 3.6 s for 15 programs, of which the layers of the map needed 9.)
+    const {r, SHADERS, linked, frame} = await renderer(false);
+    const names = () => linked.map(p => Object.keys(SHADERS).find(n => p.source.endsWith(SHADERS[n as keyof typeof SHADERS]![1])));
+    frame('background', 'fill', 'line');
+    frame('background', 'fill', 'line');
+    r.ready('fill');
+    frame('background', 'fill', 'line');
+    assert.deepEqual(names(), ['fill', 'edge', 'line'], 'the other built-in programs do not start');
+    r.ready('circle');
+    assert.deepEqual(names(), ['fill', 'edge', 'line', 'circle'], 'a program links at its first use');
+});
+
 test('a switch to the globe starts the globe variants of the programs and waits until they have linked', async () => {
     const {r, linked, asked, done, frame} = await renderer();
     const {holdGlobe} = await import('../../src/geo/globe.ts');
