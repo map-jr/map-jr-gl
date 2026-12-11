@@ -622,10 +622,10 @@ void main() {
 
 /**
  * The name of a program: a built-in one, `terrain`, which the part for elevation data adds (see terrain.ts), `halo`,
- * the atmosphere of the globe, which the renderer adds from the part of the globe (see `render`), or one of the
- * layer types that the part `layers` adds (see layers-more.ts).
+ * the atmosphere of the globe, which the renderer adds from the part of the globe (see `linkGlobe`), `space` and `stars`,
+ * the space around it, which it adds from the part `space` (see `drawSky`), or one of the layer types that the part `layers` adds (see layers-more.ts).
  */
-type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'sphere' | 'terrain' | 'halo' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
+type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'sphere' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
 /**
  * The second order of a frame on the globe (see `groundFrame` in placement.ts) at the point (u, v) of a symbol: for
  * x on the screen with k = 0, for y with k = 1. Without it (Mercator, a frame of four numbers, no frame) it is 0.
@@ -792,6 +792,8 @@ export interface Scene {
     clock: number;
     /** The code of the layer types heatmap, hillshade and color-relief, which loads on demand (layers-more.ts). */
     layerCode?: typeof import('./layers-more.ts');
+    /** The code of space around the globe, which loads on demand (space.ts). */
+    spaceCode?: typeof import('../geo/space.ts');
     /** 3D terrain: the ground tiles to draw, and a lookup of the heights under any tile (for buildings). */
     terrain?: {exaggeration: number; tiles: TerrainTile[]; dem(id: TileID): DemRef | null; /** The code of 3D terrain, which loads on demand (terrain.ts). */ code: typeof import('./terrain.ts'); /** No skirts (`terrainSkirtLength: "none"` of the compat entry). */ noSkirt?: boolean};
     /** The light on buildings. */
@@ -811,8 +813,8 @@ export interface Scene {
 }
 
 /**
- * The values of the `sky` of a style at a zoom, with the defaults of the specification: the colors (premultiplied
- * RGBA) and the blends. Fog has an opacity of 0 below a pitch of 60 that rises to 1 at 70, as in MapLibre GL JS.
+ * The values of the `sky` of a style at a zoom, with the defaults of the specification: the colors (RGBA, not
+ * premultiplied) and the blends. Fog has an opacity of 0 below a pitch of 60 that rises to 1 at 70, as in MapLibre GL JS.
  */
 /** Whether the light of the style turns with the map (`anchor` is `map`) at a zoom. `anchor` can be a zoom expression (#1699). */
 export const lightOnMap = (light: {anchor?: unknown}, zoom: number) => compileProp(light.anchor, 'string', 'viewport').eval(zoom) === 'map';
@@ -821,6 +823,9 @@ export function skyValues(sky: Sky, zoom: number, pitch: number) {
     const at = (k: keyof Sky, kind: 'number' | 'color', def: unknown) => compileProp(sky[k], kind, def).eval(zoom) as any;
     return {sky: at('sky-color', 'color', '#88c6fc') as number[], horizon: at('horizon-color', 'color', '#ffffff') as number[], fog: at('fog-color', 'color', '#ffffff') as number[],
         skyBlend: at('sky-horizon-blend', 'number', 0.8) as number, horizonFog: at('horizon-fog-blend', 'number', 0.8) as number, ground: at('fog-ground-blend', 'number', 0.5) as number, atmosphere: at('atmosphere-blend', 'number', 0.8) as number,
+        space: at('space-color', 'color', 'rgba(0,0,0,0)') as number[], stars: clamp(at('star-intensity', 'number', 0), 0, 1) as number,
+        // (Without its own value, the Milky Way takes half of star-intensity: a style with stars gets a faint one, #4108.)
+        milkyWay: clamp(sky['milky-way-intensity'] == null ? at('star-intensity', 'number', 0) / 2 : at('milky-way-intensity', 'number', 0), 0, 1) as number,
         opacity: Math.min(1, Math.max(0, (pitch - 60) / 10))};
 }
 
@@ -2197,7 +2202,10 @@ export class GLRenderer {
     private drawSky(s: Scene) {
         const tr = s.tr, g = s.globe;
         if (!s.sky) return;
-        const v = skyValues(s.sky, tr.zoom, tr.pitch), gl = this.gl, k = this.canvas.height / tr.height, u = this.use('sky', tr);
+        const v = skyValues(s.sky, tr.zoom, tr.pitch), gl = this.gl, k = this.canvas.height / tr.height;
+        // (Space and its stars are behind the sky: the sky is drawn over them.)
+        if (g) s.spaceCode?.drawSpace.call(this, s, v);
+        const u = this.use('sky', tr);
         if (g) {
             // atmosphere-blend fades as the camera rises, as in drawHalo (MapLibre's getAtmosphereAltitudeBlend).
             const h = 100 / 6371, x = clamp((Math.hypot(...g.cam) - 1 - h) / (9 * h), 0, 1);

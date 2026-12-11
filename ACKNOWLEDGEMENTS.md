@@ -213,6 +213,16 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
 - [nuxt-og-image](https://github.com/nuxt-modules/og-image) (MIT): the idea of `<MapJrImage>` of the module for Nuxt,
   a component whose image a route of the server renders and `nuxt generate` writes as a file. The code in this library is
   new and copies no file of nuxt-og-image.
+- [hash-prospector](https://github.com/skeeto/hash-prospector) (Unlicense, public domain), by Chris Wellons: the
+  stars around the globe (`SPACE` in `src/geo/space.ts`) take the hash of each cell from its function `lowbias32`, whose
+  shifts and two multipliers the shader copies. The rest of the shader is new.
+- The Yale Bright Star Catalog, 5th edition (Hoffleit and Warren, 1991), as distributed by the Harvard-Smithsonian
+  Center for Astrophysics (tdc-www.harvard.edu/catalogs/bsc5.html), NASA HEASARC and CDS (catalog V/50): the
+  positions, magnitudes and colors of the stars down to magnitude 3.5 around the globe (`src/geo/bright-stars.ts`, which
+  `scripts/bright-stars.mjs` writes from the catalog). The distributors state no license; the values are measurements.
+- The Mapbox style specification (docs.mapbox.com/style-spec, the root property `fog`): the names `star-intensity` and
+  `space-color` of `sky` and their meaning come from its documentation. No code of Mapbox was read, and the stars are
+  drawn with a method of this library.
 - [maplibre-contour](https://github.com/onthegomap/maplibre-contour) (BSD-3-Clause): the form of the `thresholds`
   option of a contour source is the same as in this plugin. The code in this library is new.
 - Šavrič, Patterson and Jenny, "The Equal Earth map projection", International Journal of Geographical Information
