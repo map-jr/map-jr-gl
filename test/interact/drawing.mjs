@@ -424,19 +424,23 @@ export default async function drawing({page, mode}) {
         groundEdge[0]?.ink > 300 && groundEdge[85]?.ink > 100 && groundEdge[85].ratio > 2 && groundEdge[0].ratio < 1.7, JSON.stringify(groundEdge));
     // The halo of a section of `format` with a font-scale is wider by that scale, as in MapLibre GL JS, whose `halo_edge`
     // comes from the size of the label and not from the font-scale of the section (#4028). The halo left of each green
-    // "I" is counted on the row through its middle: 3 and 6 pixels measured. Before, the "I" at scale 2 had 2 pixels.
+    // "I" is the sum of its red, in pixels, on the row through the middle of the "I": 4.1 and 8.4 measured in Chromium and
+    // in WebKit. With the glyphs of Open Sans from a server, MapLibre GL JS and this library both give 2.9 and 5.9. A sum
+    // and not a count of pixels: the local glyphs of WebKit put the "I" a part of a pixel away from Chromium's, which
+    // made a count of 4 and 6 there (#4168).
+    // Before #4028, the "I" at scale 2 had 2 pixels of halo.
     const sectionHalo = await page.evaluate(async renderer => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json();
         const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
         const font = style.layers.find(l => l.layout?.['text-font'])?.layout['text-font'];
-        const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, canvasContextAttributes: {preserveDrawingBuffer: true}, style: {version: 8, glyphs: style.glyphs,
+        const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8, glyphs: style.glyphs,
             sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
             layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}},
                 {id: 't', type: 'symbol', source: 'p', layout: {'text-field': ['format', 'I    ', {}, 'I', {'font-scale': 2}], 'text-font': font, 'text-size': 24, 'text-allow-overlap': true},
                     paint: {'text-color': '#0f0', 'text-halo-color': '#f00', 'text-halo-width': 4}}]}});
         await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
-        await new Promise(r => setTimeout(r, 300));
-        const c = m.getCanvas(), w = c.width, h = c.height, cv = Object.assign(document.createElement('canvas'), {width: w, height: h}).getContext('2d');
+        // toBlob() and not the canvas: WebKit clears the canvas of the main renderer after it shows it (#4168).
+        const c = await createImageBitmap(await m.toBlob()), w = c.width, h = c.height, cv = Object.assign(document.createElement('canvas'), {width: w, height: h}).getContext('2d');
         cv.drawImage(c, 0, 0);
         const d = cv.getImageData(0, 0, w, h).data, at = (x, y, k) => d[(y * w + x) * 4 + k], cl = [];
         for (let x = 0; x < w; x++) {
@@ -447,7 +451,13 @@ export default async function drawing({page, mode}) {
             if (last && x - last.x1 <= 2) { last.x1 = x; last.y.push(ys / n); } else cl.push({x0: x, x1: x, y: [ys / n]});
         }
         m.remove(); el.remove();
-        return cl.map(({x0, y}) => { const row = Math.round(y.reduce((a, b) => a + b) / y.length); let n = 0; for (let x = x0 - 1; x >= 0 && at(x, row, 0) > 40; x--) n++; return n; });
+        return cl.map(({x0, y}) => {
+            const row = Math.round(y.reduce((a, b) => a + b) / y.length);
+            let x = x0 - 1, n = 0;
+            while (x < w - 1 && at(x + 1, row, 1) <= at(x + 1, row, 0)) x++;
+            for (; x >= 0 && at(x, row, 0) > 8; x--) n += at(x, row, 0) / 255;
+            return +n.toFixed(2);
+        });
     }, mode).catch(e => ({error: String(e)}));
     check(`[${mode}] the halo of a format section with font-scale 2 is twice as wide as at scale 1, as in MapLibre GL JS (#4028)`,
         sectionHalo.length === 2 && sectionHalo[0] > 0 && sectionHalo[1] >= sectionHalo[0] * 1.6, JSON.stringify(sectionHalo));
