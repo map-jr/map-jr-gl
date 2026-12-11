@@ -1319,7 +1319,7 @@ export class Map {
         const [lng, lat] = this.tr.unproject(x, y, true);
         return lngLat(lng, lat);
     }
-    /** Only in this library: whether the far side of the globe hides a position from the camera. It is always `false` for Mercator. */
+    /** Only in this library: whether the far side of the globe hides a position from the camera, or the Lambert conformal conic projection does not draw it (the other hemisphere). It is always `false` for Mercator. */
     isLocationOccluded(lngLat: LngLatLike) {
         const [lng, lat] = toLngLat(lngLat);
         return !!this.tr.globeness && this.tr.globe!.hidden(this.tr, mercX(lng), mercY(lat));

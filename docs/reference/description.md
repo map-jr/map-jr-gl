@@ -747,7 +747,7 @@ See [Controls](controls.md) for the functions and their options.
 | `{type: 'equal-earth'}` | The world in the Equal Earth projection, which turns into Mercator between zoom 4 and 8. |
 | `{type: 'equirectangular'}` | The world with longitude as x and latitude as y, which turns into Mercator between zoom 4 and 8. |
 | `{type: 'albers', center: [-96, 37.5], parallels: [29.5, 45.5]}` | The world in the Albers equal-area conic projection, which turns into Mercator between zoom 4 and 8. |
-| `{type: 'lambert-conformal-conic', center: [-96, 37.5], parallels: [33, 45]}` | The world in the Lambert conformal conic projection, which turns into Mercator between zoom 4 and 8. |
+| `{type: 'lambert-conformal-conic', center: [-96, 37.5], parallels: [33, 45]}` | The hemisphere of the parallels in the Lambert conformal conic projection, which turns into Mercator (the whole world) between zoom 4 and 8. |
 | `{type: 'identity'}` | The flat map in the built-in projection `identity` of MapLibre GL JS 6, for image-space maps. |
 | `{type: 'EPSG:3413'}` | The flat map in a projection that the page registered with [`addProjection`](exports.md#addprojection) under that name. |
 | `{type: 'ESRI:54009'}` | The world in a projection that the page registered with [`addProjection`](exports.md#a-projection-of-the-world-without-a-tile-grid) without a tile grid, which turns into Mercator between zoom 4 and 8. |
@@ -794,15 +794,23 @@ list above, with these differences:
   does not turn as it pans.
 - The view keeps the world in view, as Equal Earth does, but on the plane of the cone: along each axis, the center
   stays at the middle of the world while the world is smaller than the view, and the edge of the world does not come
-  inside the view while it is larger. The world goes up to the latitudes of Mercator (85.05 degrees) here. The lowest
-  zoom is `minZoom` (-2 by default), where the world is small in the middle of the view.
+  inside the view while it is larger. The world goes up to the latitudes of Mercator (85.05 degrees) here. In `albers`
+  the lowest zoom is `minZoom` (-2 by default), where the world is small in the middle of the view.
+- `lambert-conformal-conic` draws only the hemisphere of its parallels, from the equator: the northern hemisphere for
+  parallels north of the equator, and the southern one for parallels south of it. The other hemisphere would be a ring
+  many times larger than this one, so the whole map would not fit a phone. The view does not zoom out past the zoom at
+  which this hemisphere fits the view in width and in height (or past `minZoom`, when that is higher): on a view of
+  390 by 600 pixels with the `center` [-96, 38] and the `parallels` [33, 45], that zoom is -0.05.
+- Between zoom 4 and 8 the cut of `lambert-conformal-conic` moves from the equator past the far pole, and from zoom 8
+  Mercator draws the whole world. Below zoom 4, `view.bounds` stops at the equator, and reaches the pole and all
+  longitudes when the pole is in view. A label anchored in the other hemisphere is not placed, and `isLocationOccluded`
+  (in `@map-jr/map-jr-gl/maplibre-compat`) is `true` there.
 - Below zoom 4, the zoom gives the scale of Mercator at the latitude of `center`, wherever the center of the view is: a
   pan does not change the size of the world, and each step of a zoom changes it by the same amount. Between zoom 4 and
   8 the scale goes over to that of Mercator at the center of the view.
 - Below zoom 8, the longitude of the center in the state (`view.center`) stays within 180 degrees of the central
   meridian, and can be past -180 or 180: `-186` for 174 degrees east with the central meridian -96.
-- `albers` keeps areas. `lambert-conformal-conic` keeps shapes and cannot show the pole on the side away from the
-  parallels: it draws that side of the world up to 89.9 degrees of latitude.
+- `albers` keeps areas. `lambert-conformal-conic` keeps shapes.
 - A `center` or `parallels` that is not two numbers, a latitude past 90, or parallels whose sum is 0 (a cylinder and not
   a cone) writes a warning once, and the map uses the defaults.
 - The fields take plain values. An `interpolate` on `zoom` between these names and `mercator` is not supported.
