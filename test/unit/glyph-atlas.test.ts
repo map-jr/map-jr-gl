@@ -62,6 +62,26 @@ test('a glyph from a local font sits as low as MapLibre GL JS draws it, with and
     assert.equal(standIn.local, undefined);
 });
 
+// A line that mixes Hebrew or Arabic with CJK is one glyph for the canvas, which would give both the same place. In a style with
+// glyphs the CJK drops and the Hebrew or Arabic stays, so the line is drawn in runs (#4027).
+test('in a style with glyphs, CJK next to Hebrew or Arabic sits low and the right-to-left letters stay', () => {
+    const fake = () => ({canvas: {width: 2048, height: 128}, font: '', textBaseline: '', fillStyle: '', clearRect() {}, fillText() {},
+        measureText: (t: string) => ({width: 20 * t.length, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 20, actualBoundingBoxAscent: 17.2, actualBoundingBoxDescent: 4})});
+    for (const text of ['אבג阿衣乌', 'نشاط阿衣乌', '阿衣 نشاط 乌唉']) {
+        const atlas = new GlyphAtlas('sans-serif') as any;
+        atlas.ctx = fake(); atlas.newContext = fake; atlas.flush = () => atlas.drawnSent();
+        atlas.glyphsURL = 'https://example.com/{fontstack}/{range}.pbf';
+        const glyphs = atlas.shape(text, '400|x', 100, 0).lines[0].glyphs as any[], chars = atlas.shape(text, '400|x', 100, 0).lines[0].chars as string[];
+        assert.ok(glyphs.length > 1, `${text}: one glyph for each run`);
+        for (let i = 0; i < glyphs.length; i++) {
+            if (/^\s*$/.test(chars[i])) continue;
+            const cjk = /[\u4e00-\u9fff]/.test(chars[i]);
+            assert.equal(glyphs[i].local, cjk ? true : undefined, `${text}: "${chars[i]}"`);
+            assert.ok(Math.abs(glyphs[i].top - (cjk ? 18 - 0.88 : 18)) < 1e-9, `${text}: "${chars[i]}" top ${glyphs[i].top}`);
+        }
+    }
+});
+
 // When the atlas is full, it is emptied, and the canvas with it: the glyph that fills it is drawn after that, at its
 // own place on the emptied canvas, and no other glyph is drawn over it.
 test('a glyph that empties the full atlas is drawn on the emptied canvas, at a place of its own', () => {
