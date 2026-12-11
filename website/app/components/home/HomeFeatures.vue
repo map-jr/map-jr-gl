@@ -1,6 +1,7 @@
 <!--
   The features of the home page as a grid of cards, each with one sentence and a link. Each sentence follows the page that its
-  link names.
+  link names. The whole card is the link (UPageCard with `to`). Below the width sm the card has 16 px at the sides, so
+  that the longest title is one line in the web font and in its fallback face (the check of the web fonts, #3864).
 -->
 <script setup lang="ts">
 const items = [
@@ -14,21 +15,15 @@ const items = [
 </script>
 
 <template>
-  <ul class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-    <li v-for="item in items" :key="item.title" class="home-card home-feature">
-      <UIcon :name="item.icon" class="size-5 shrink-0 text-primary" />
-      <NuxtLink :to="item.to" class="home-feature-title home-heading">{{ item.title }}</NuxtLink>
-      <!-- eslint-disable-next-line vue/no-v-html -- the text of this file, not input -->
-      <p class="home-text" v-html="item.text" />
-    </li>
-  </ul>
+  <UPageGrid class="gap-5 sm:grid-cols-2 lg:grid-cols-3 lg:gap-5">
+    <UPageCard
+      v-for="item in items" :key="item.title" :to="item.to" :icon="item.icon" :title="item.title" variant="ghost" :as="{title: 'h3'}"
+      :ui="{root: 'home-card rounded-none hover:border-inverted', container: 'gap-y-2 px-4 pt-4.5 pb-5 sm:px-5 sm:pt-4.5 sm:pb-5', leading: 'mb-0', body: 'flex flex-col gap-2', title: 'home-heading text-lg text-wrap', description: 'home-text text-toned'}"
+    >
+      <template #description>
+        <!-- eslint-disable-next-line vue/no-v-html -- the text of this file, not input -->
+        <span v-html="item.text" />
+      </template>
+    </UPageCard>
+  </UPageGrid>
 </template>
-
-<style>
-.home-feature { position: relative; gap: 0.5rem; padding: 1.125rem 1.25rem 1.25rem; }
-.home-feature:hover { border-color: var(--ui-border-inverted); }
-/* The whole card is the link. */
-.home-feature-title::after { content: ''; position: absolute; inset: 0; }
-.home-feature-title:focus-visible { outline: none; }
-.home-feature:has(.home-feature-title:focus-visible) { outline: 2px solid var(--ui-primary); outline-offset: 2px; }
-</style>

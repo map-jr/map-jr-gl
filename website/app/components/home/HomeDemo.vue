@@ -1,25 +1,24 @@
 <!--
-  The panel beside the map of the home page. It has seven demos (utils/home-scenes.ts), and each choice changes the map
-  (`update:mapProps`, `update:camera`, `update:scheme`). Below the choices is the description of `@map-jr/map-jr-gl` that
-  makes the same map; a line that a choice changed is marked for a moment.
+  The panel beside the map of the home page. One set of compact controls changes one scene (utils/home-scenes.ts): the
+  style and each property of its global state, the view, the stars, 3D terrain, a layer of buildings, markers, what a
+  and the thread that draws. A click on the map shows what is there in a popup (HomeMap.vue). Each change sets the props of the map (`update:mapProps`); the camera moves only
+  for a projection, a style on a globe or a place (`update:camera`). Below the controls is the description of
+  `@map-jr/map-jr-gl` that makes the same map; a line that a change made is marked for a moment.
 
-  `map` gives the map once it has loaded, `view` is its view, `click` is the last click on it, and `renderer` is the thread
+  `map` gives the map once it has loaded, `view` is its view, and `renderer` is the thread
   that draws it (components/home/HomeMap.vue). `mapState` is the state of the map: until it is "idle" the controls are
   disabled (they stay in their places, so that the layout does not move when the map has loaded), and a line says why.
 
-  - "styles": the color scheme of the map starts as the color mode of the site and follows a change of that mode. A
-    choice of the panel changes the map only.
-  - "markers": a click on the map adds a marker.
-  - "camera": a slider sets one value of the view, and a place is a flight.
-  - "worker": the panel names the thread that draws the map, and its button turns the map and then blocks the thread of the
-    page for two seconds.
-  - "query": a click asks the map for the features and the elevation at the point.
-  - Above the demos, "Server render" shows the SVG of the server renderer for the scene in place of the live map, and a
-    checkbox applies the settings of the style for the server render (`update:tuned`). Choices that the server renderer
-    draws in another way are disabled while it shows.
+  Above the sections, "Server render" shows the SVG of the server renderer for the scene in place of the live map, and a
+  checkbox applies the settings of the style for the server render (`update:tuned`). Choices that the server renderer
+  draws in another way are disabled while it shows.
 -->
 <script setup lang="ts">
-import {countChoices, projectionChoices, roofChoices, demoCamera, demoCode, demoProps, exaggerationChoices, firstState, languageChoices, type StageView, paletteChoices, placeChoices, shapeChoices, styleChoices, type Camera, type DemoId, type HomeClick, type HomeView} from '~/utils/home-scenes';
+import type {AccordionItem} from '@nuxt/ui';
+import {
+    firstCamera, firstState, flightPlaces, languageChoices, markerCount, markerLimit, homePlaces, projectionCamera, projectionChoices, roofChoices,
+    sceneCode, sceneProps, shapeChoices, styleChoices, styleOf, styleUrl, type Camera, type HomeClick, type HomeView, type StageView, type StyleId,
+} from '~/utils/home-scenes';
 
 type Feature = {properties: Record<string, unknown>; layer: {id: string; type: string}; sourceLayer?: string};
 type MapLike = {
@@ -28,45 +27,25 @@ type MapLike = {
     queryElevation: (at: [number, number]) => Promise<number | null>;
     toBlob: (type?: string) => Promise<Blob>;
 };
-const props = defineProps<{map: () => MapLike | null; view?: HomeView; click?: HomeClick; renderer: string; mapState: string}>();
-const emit = defineEmits<{'update:mapProps': [Record<string, unknown>]; 'update:camera': [Camera]; 'update:scheme': ['light' | 'dark']; 'update:stageView': [StageView]; 'update:tuned': [boolean]}>();
+const props = defineProps<{map: () => MapLike | null; view?: HomeView; click?: HomeClick; renderer: string; mapState: string; pickedStyle?: {id: StyleId}}>();
+const emit = defineEmits<{'update:mapProps': [Record<string, unknown>]; 'update:camera': [Camera]; 'update:scheme': ['light' | 'dark']; 'update:stageView': [StageView]; 'update:tuned': [boolean]; 'update:clickMode': ['popup' | 'marker']; engaged: []}>();
 
 // The view of the stage: the live map, or the SVG of the server renderer for the same scene (components/home/HomeServerRender.vue).
-// `tuned` applies the settings of the style for the server render.
 const stageView = ref<StageView>('live');
 const tuned = ref(false);
 watch(stageView, next => emit('update:stageView', next));
 watch(tuned, next => emit('update:tuned', next));
 const server = computed(() => stageView.value === 'server');
-const stageViews: {id: StageView; label: string; icon: string}[] = [
-    {id: 'live', label: 'Live map', icon: 'i-lucide-map'},
-    {id: 'server', label: 'Server render', icon: 'i-lucide-server'},
-];
-const pill = (on: boolean) => on ? 'border-primary bg-primary/10 text-highlighted' : 'border-muted text-toned hover:border-accented';
+const stageViews = [{value: 'live', label: 'Live map'}, {value: 'server', label: 'Server render'}] as const;
 
-const demos: {id: DemoId; label: string; icon: string; text: string; link: string; linkLabel: string}[] = [
-    {id: 'styles', label: 'Styles', icon: 'i-lucide-palette', link: '/styles', linkLabel: 'The styles',
-        text: 'One style has the light and the dark colors and the names in each language of the tiles. A choice sets one value of the description, and the map loads no new style.'},
-    {id: 'markers', label: 'Markers', icon: 'i-lucide-map-pin', link: '/guide/markers-and-popups', linkLabel: 'Guide: markers and popups',
-        text: 'One symbol layer draws every marker from an SVG template, and each point fills the slot {{color}} of the template from its data. Click the map to add a marker of your own.'},
-    {id: 'terrain', label: 'Terrain', icon: 'i-lucide-mountain', link: '/guide/terrain', linkLabel: 'Guide: terrain and elevation',
-        text: '3D terrain, hillshade and contour lines come from one elevation source. The library makes the contour lines in the browser.'},
-    {id: 'buildings', label: 'Buildings', icon: 'i-lucide-building-2', link: '/reference/description#geometryseed', linkLabel: 'Reference: geometrySeed',
-        text: 'Each building takes its color from its seed (geometrySeed). fill-extrusion-rounded-corner-distance rounds the corners of a flat roof, and fill-extrusion-roof-shape shapes the roofs.'},
-    {id: 'camera', label: 'Camera', icon: 'i-lucide-video', link: '/guide/view-and-camera', linkLabel: 'Guide: the view and the camera',
-        text: 'The view of the map is state that your code reads and sets. A slider sets one value of the view, and a place is a flight.'},
-    {id: 'worker', label: 'Worker', icon: 'i-lucide-cpu', link: '/reference/description#renderer', linkLabel: 'Reference: renderer',
-        text: 'Where the browser allows it, the map draws in a worker, so it keeps moving while the page is busy.'},
-    {id: 'query', label: 'Query', icon: 'i-lucide-mouse-pointer-click', link: '/recipes/query', linkLabel: 'Recipe: query what is at a position',
-        text: 'Click the map. The map answers with the features that it draws at the point and the elevation of the ground there, each as a promise.'},
-];
-const demo = ref<DemoId>('styles');
-// A server render is a still picture: the demos that need the live map (a thread that draws, a click that asks) have none.
-const serverApplies = computed(() => demo.value !== 'worker' && demo.value !== 'query');
-watch(serverApplies, applies => { if (!applies) stageView.value = 'live'; });
-const current = computed(() => demos.find(item => item.id === demo.value)!);
-const currentStyle = computed(() => styleChoices.find(item => item.id === state.style)!);
 const state = reactive(firstState());
+const style = computed(() => styleOf(state.style));
+// A click on the map adds a marker when the section Click says so; otherwise the map shows a popup (HomeMap.vue).
+watch(() => state.click, mode => emit('update:clickMode', mode));
+watch(() => props.click, click => { if (click && state.click === 'marker' && markerCount(state) < markerLimit) state.clicks = [...state.clicks, click.lngLat]; });
+// The control of the styles on the map sets the style of the panel too.
+watch(() => props.pickedStyle, picked => { if (picked) state.style = picked.id; });
+const reads = (key: string) => (style.value.state as readonly string[]).includes(key);
 
 // The color scheme of the map. The server does not know the color mode of the visitor, so the page shows "light" until
 // it runs in the browser.
@@ -80,52 +59,132 @@ onMounted(() => {
 watch(() => colorMode.value, mode => { scheme.value = mode === 'dark' ? 'dark' : 'light'; });
 watch(scheme, next => emit('update:scheme', next), {flush: 'sync'});
 
-watch(() => demoProps(demo.value, state), next => emit('update:mapProps', next));
-watch(() => demoCamera(demo.value, state), next => emit('update:camera', next));
+// The sky of each style, fetched once: the prop `sky` replaces the whole sky of the style, so the stars go on top of it.
+const skies = new Map<string, Promise<Record<string, unknown> | null>>();
+const styleSky = ref<Record<string, unknown> | null | undefined>();
+watch(() => state.style, async id => {
+    styleSky.value = undefined;
+    let sky = skies.get(id);
+    if (!sky) skies.set(id, sky = fetch(styleUrl(id)).then(response => response.json()).then(json => json.sky ?? null).catch(() => null));
+    const value = await sky;
+    if (state.style === id) styleSky.value = value;
+}, {immediate: true});
+
+watch(() => sceneProps(state, styleSky.value), next => emit('update:mapProps', next));
+
+// The camera of the scene: the last place that the panel asked for. The code shows it as `initialView`.
+const camera = shallowRef<Camera>(firstCamera);
+const moveCamera = (next: Camera) => { camera.value = next; emit('update:camera', next); };
+
+// A style on a globe (Elevation Satellite) brings the globe and its stars. Leaving it goes back to the flat map.
+watch(() => state.style, (id, old) => {
+    const next = styleOf(id), before = old ? styleOf(old) : undefined;
+    if (next.globe && !before?.globe) {
+        state.projection = 'globe';
+        state.stars = true;
+        moveCamera(projectionCamera('globe'));
+    } else if (!next.globe && before?.globe) {
+        state.projection = 'mercator';
+        state.stars = false;
+        moveCamera(projectionCamera('mercator'));
+    }
+    // Elevation has 3D terrain in the style.
+    if (id === 'elevation') state.terrain = true;
+});
+// 3D terrain needs the elevation tiles of Elevation or Elevation Radar: turning it on in another style switches to Elevation.
+function setTerrain(on: boolean) {
+    if (on && !style.value.terrain) state.style = 'elevation';
+    state.terrain = on;
+}
+const setProjection = (projection: typeof state.projection) => {
+    state.projection = projection;
+    moveCamera(projectionCamera(projection));
+};
+// The stars show only around the globe, so turning them on brings the globe.
+watch(() => state.stars, on => { if (on && state.projection !== 'globe') setProjection('globe'); });
+// The place of the last flight. It stays pressed until the view leaves it, as on /ssr; the path of the flight does not
+// count, so the check starts when the view has reached the place.
+const placeId = ref('');
+let arrived = false;
+const goTo = (place: keyof typeof homePlaces) => { flyTo(homePlaces[place]); placeId.value = place; arrived = false; };
+// A place of "Fly to" first turns on what it shows, when the scene does not: the names in their own script for Cairo,
+// and the style Elevation with its relief and contour lines for the Matterhorn.
+function fly(place: typeof flightPlaces[number]) {
+    const needs = 'needs' in place ? place.needs : undefined;
+    if (needs === 'local-names') state.language = '';
+    if (needs === 'contours') {
+        state.style = 'elevation';
+        state.relief = true;
+        state.contours = true;
+    }
+    goTo(place.id);
+}
+watch(() => props.view, view => {
+    const place = placeId.value ? homePlaces[placeId.value as keyof typeof homePlaces] : undefined;
+    if (!place || !view) return;
+    const near = Math.abs(place.zoom - view.zoom) < 1 && Math.hypot(place.center[0] - view.center[0], place.center[1] - view.center[1]) < 360 / 2 ** view.zoom;
+    if (near) arrived = true;
+    else if (arrived) placeId.value = '';
+});
 
 // The lines of the description. The first lines of the page are not marked.
-const lines = computed(() => demoCode(demo.value, state, scheme.value));
+const lines = computed(() => sceneCode(state, scheme.value, camera.value));
 const marking = ref(false);
 watch(lines, () => { if (armed) marking.value = true; }, {flush: 'sync'});
 
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// A click on the map: a marker in "markers", a query in "query".
-let asked = 0;
-const answer = ref<{lngLat: [number, number]; elevation: number | null; features: {name: string; layer: string; type: string}[]} | 'asking' | null>(null);
-watch(() => props.click, async click => {
-    const map = props.map();
-    if (!click || !map) return;
-    if (demo.value === 'markers') state.added = [...state.added, click.lngLat].slice(-200);
-    if (demo.value !== 'query') return;
-    state.picked = click.lngLat;
-    const mine = ++asked;
-    // The last answer stays until the new one is there, so that the box does not flash.
-    if (!answer.value) answer.value = 'asking';
-    try {
-        const [features, elevation] = await Promise.all([map.queryFeatures(click.point), map.queryElevation(click.lngLat)]);
-        // A newer click has asked again.
-        if (mine !== asked) return;
-        const seen = new Set<string>();
-        answer.value = {lngLat: click.lngLat, elevation, features: features.filter(feature => feature.layer.id !== 'picked' && !seen.has(feature.layer.id) && seen.add(feature.layer.id)).slice(0, 4)
-            .map(feature => ({name: String(feature.properties['name:en'] ?? feature.properties.name ?? feature.properties.class ?? ''), layer: feature.layer.id, type: feature.layer.type}))};
-    } catch {
-        if (mine === asked) answer.value = null;
-    }
-});
 
-// The demo "camera".
-const set = (field: 'zoom' | 'pitch' | 'bearing', event: Event) => props.map()?.moveTo({[field]: Number((event.target as HTMLInputElement).value)});
-// A flight of 5 seconds. (`fly: {maxDuration}` would jump to a place that is farther than that.) With `preload: true` the
-// camera waits up to 2 s at the start for the coarse tiles of the path, so that the frames of the flight have tiles to draw.
-// The library jumps when the system asks for reduced motion.
-const flyTo = (camera: Camera) => props.map()?.moveTo({center: camera.center, zoom: camera.zoom, pitch: camera.pitch ?? 0, bearing: camera.bearing ?? 0, fly: {preload: true}, duration: 5000});
+// The markers: a group spreads evenly over the bounds of the view, or over the bounds that the view would have at zoom 14
+// when it is closer, so that a close view still gets a neighborhood of markers. The group grows over about 2.5 s, by a
+// varied number in each frame, so the map takes in new data while it draws.
+const adding = ref(false);
+let markerSeed = 1;
+let addFrame = 0;
+function viewBounds(): [number, number, number, number] {
+    const view = props.view ?? {...camera.value, bearing: 0, pitch: 0};
+    const stage = document.querySelector('[data-home-map]')?.getBoundingClientRect();
+    const width = stage?.width || 800, height = stage?.height || 600;
+    // The size of a pixel at the zoom of the view, in Mercator units of a world of 1 by 1.
+    const pixel = 1 / (512 * 2 ** Math.min(view.zoom, 14));
+    const mercatorY = (lat: number) => 0.5 - Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) / (2 * Math.PI);
+    const latitude = (y: number) => 360 / Math.PI * Math.atan(Math.exp((0.5 - y) * 2 * Math.PI)) - 90;
+    const y = mercatorY(view.center[1]);
+    const halfWidth = Math.min(180, width / 2 * pixel * 360);
+    return [view.center[0] - halfWidth, Math.max(-80, latitude(Math.min(1, y + height / 2 * pixel))), view.center[0] + halfWidth, Math.min(80, latitude(Math.max(0, y - height / 2 * pixel)))];
+}
+function addMarkers(amount: number) {
+    const batch = reactive({seed: markerSeed++, bounds: viewBounds(), total: amount, count: 0});
+    state.markers.push(batch);
+    adding.value = true;
+    const frames = 150;
+    const grow = () => {
+        batch.count = Math.min(amount, batch.count + Math.ceil(amount / frames * (0.3 + Math.random() * 1.4)));
+        if (batch.count < amount) addFrame = requestAnimationFrame(grow);
+        else adding.value = false;
+    };
+    addFrame = requestAnimationFrame(grow);
+}
+function clearMarkers() {
+    cancelAnimationFrame(addFrame);
+    adding.value = false;
+    state.markers = [];
+    state.clicks = [];
+}
+onBeforeUnmount(() => cancelAnimationFrame(addFrame));
+
+// The view: sliders set one value, and a place is a flight (`flyTo`).
 const sliders = [
-    {field: 'zoom', label: 'Zoom', min: 1, max: 18, step: 0.1, unit: ''},
+    {field: 'zoom', label: 'Zoom', min: 0, max: 18, step: 0.1, unit: ''},
     {field: 'pitch', label: 'Pitch', min: 0, max: 85, step: 1, unit: '°'},
     {field: 'bearing', label: 'Bearing', min: -180, max: 180, step: 1, unit: '°'},
 ] as const;
-// A turn of the globe or of the map, in a time. It returns false when the map cannot animate.
+const setView = (field: 'zoom' | 'pitch' | 'bearing', value: number | undefined) => value !== undefined && props.map()?.moveTo({[field]: value});
+// A place is a flight of HomeMap.vue, or a cut when the system asks for reduced motion. A copy, so that the same place
+// twice is a new camera.
+function flyTo(to: Camera) {
+    moveCamera({...to});
+}
 function animate(to: Record<string, unknown>, duration: number) {
     const map = props.map();
     if (!map || reducedMotion()) return false;
@@ -150,17 +209,29 @@ async function save() {
     }
 }
 
-// The thread of the demo "camera": the button turns the map and then blocks the thread of the page.
-// The bar of the demo "worker" moves one step in each frame of the page, so it stands still while the page is blocked.
+// The sections. Style and View are open at first.
+const open = ref<string[]>(['style', 'view']);
+const onOff = (on: boolean) => on ? 'On' : 'Off';
+const sections = computed<AccordionItem[]>(() => [
+    {value: 'style', slot: 'style', icon: 'i-lucide-palette', label: 'Style', summary: `${style.value.label} · ${scheme.value}`},
+    {value: 'view', slot: 'view', icon: 'i-lucide-video', label: 'View', summary: projectionChoices.find(item => item.id === state.projection)!.label},
+    {value: 'sky', slot: 'sky', icon: 'i-lucide-sparkles', label: 'Stars', summary: onOff(state.stars)},
+    {value: 'terrain', slot: 'terrain', icon: 'i-lucide-mountain', label: '3D terrain', summary: onOff(style.value.terrain && state.terrain)},
+    {value: 'buildings', slot: 'buildings', icon: 'i-lucide-building-2', label: 'Buildings', summary: style.value.buildings ? onOff(state.buildings) : 'Not in this style'},
+    {value: 'markers', slot: 'markers', icon: 'i-lucide-map-pin', label: 'Markers', summary: markerCount(state) ? markerCount(state).toLocaleString('en') : 'None'},
+    {value: 'click', slot: 'click', icon: 'i-lucide-mouse-pointer-click', label: 'Click', summary: state.click === 'popup' ? 'Popup' : 'Adds a marker'},
+    {value: 'server', slot: 'server', icon: 'i-lucide-server', label: 'Server render', summary: server.value ? (tuned.value ? 'Showing, first view' : 'Showing') : 'Off'},
+    {value: 'thread', slot: 'thread', icon: 'i-lucide-cpu', label: 'Worker', summary: props.renderer === 'worker' ? 'Draws in a worker' : props.renderer === 'main' ? 'Draws on the page' : '…'},
+]);
+
+// The worker section: the bar moves one step in each frame of the page, so it stands still while the page is blocked.
 const blocked = ref<'' | 'turning' | 'done' | 'still'>('');
 const frames = ref(0);
 let frame = 0;
 const tick = () => { frames.value++; frame = requestAnimationFrame(tick); };
-watch(demo, now => {
+watch(() => open.value.includes('thread'), on => {
     cancelAnimationFrame(frame);
-    if (now === 'worker') frame = requestAnimationFrame(tick);
-    blocked.value = '';
-    answer.value = null;
+    if (on) frame = requestAnimationFrame(tick);
 }, {flush: 'post'});
 onBeforeUnmount(() => cancelAnimationFrame(frame));
 const blockMs = 2000;
@@ -175,283 +246,234 @@ function block() {
         blocked.value = turns ? 'done' : 'still';
     }, 500);
 }
-const rendererText = computed(() => props.renderer === 'worker' ? 'This map draws in a worker.' : props.renderer === 'main' ? 'In this browser the map draws on the thread of the page, so the map stops with the page.' : 'The map has not loaded yet.');
 const waiting = computed(() => props.mapState !== 'idle');
 const waitingText = computed(() => props.mapState === 'error' ? 'The map could not load, so these do nothing.' : 'The map is loading, so these wait for it.');
 const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDigits: 4});
+
+// The layout of a row: a label in the mono face and its control.
+const row = 'grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-2';
+const rowLabel = 'label-text text-muted';
+const note = 'text-xs text-pretty text-muted';
 </script>
 
 <template>
-  <section class="home-demo" aria-labelledby="home-demo-title" data-home-demo :data-demo="demo">
-    <h2 id="home-demo-title" class="label-text font-medium text-muted">Try it on the map</h2>
-    <!-- One line in a fixed place says why the controls are disabled, and it keeps its height when the map has loaded. -->
-    <p class="mt-1 min-h-5 text-sm text-muted" role="status" data-home-waiting>{{ waiting ? waitingText : '' }}</p>
-    <fieldset class="home-fields" :disabled="waiting" data-home-fields>
-    <!-- The views of the stage, as a segmented control, and beside it the option "First view" of the server render. -->
-    <div class="mt-1 flex items-center gap-3" data-home-stage>
-      <div class="home-choices" role="group" aria-label="What the stage shows">
-        <button
-          v-for="item in stageViews" :key="item.id" type="button" class="home-choice" :aria-pressed="stageView === item.id" :data-choice="`stage-${item.id}`"
-          :disabled="item.id === 'server' && !serverApplies" :title="item.id === 'server' && !serverApplies ? 'A server render is a still picture, so this demo has none.' : undefined" @click="stageView = item.id"
-        >
-          <UIcon :name="item.icon" class="hidden size-4 shrink-0 sm:block" />
-          {{ item.label }}
-        </button>
-      </div>
-      <span class="flex shrink-0 items-center gap-0.5">
-        <label class="flex items-center gap-1.5 text-sm" :class="server ? 'text-toned' : 'text-dimmed'" data-home-tuned>
-          <input v-model="tuned" type="checkbox" :disabled="!server" class="size-4 accent-(--ui-primary)" data-choice="stage-tuned">
-          First view
-        </label>
-        <UPopover :content="{side: 'bottom', align: 'end'}">
-          <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-info" aria-label="What the option First view does" data-home-tuned-info />
-          <template #content>
-            <div class="max-w-72 space-y-2 p-3 text-sm">
-              <p>A page can show a server render as the first view of a map, until the map replaces it. This option applies the settings that the style has for that render, which keep the SVG small.</p>
-              <NuxtLink to="/ssr" class="text-primary hover:underline">Tune the first view</NuxtLink>
-            </div>
-          </template>
-        </UPopover>
-      </span>
-    </div>
-    <!-- The demos are pills as the places of /ssr (pages/ssr.vue). They wrap into rows, and below the width sm they are one row
-         in which only the chosen pill has its name. -->
-    <div class="mt-3 flex gap-1 sm:flex-wrap sm:gap-1.5" role="tablist" aria-label="Demos" data-home-demo-tabs>
-      <button
-        v-for="item in demos" :id="`home-tab-${item.id}`" :key="item.id" type="button" role="tab" :aria-selected="demo === item.id" aria-controls="home-demo-panel"
-        class="flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-1.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:px-3"
-        :class="pill(demo === item.id)" :data-demo-tab="item.id" :title="item.label" @click="demo = item.id"
+  <section aria-label="Try it on the map" data-home-demo @pointerdown.capture.once="emit('engaged')" @keydown.capture.once="emit('engaged')">
+    <!-- Says why the controls are disabled. The map shows its own sign of loading (HomeMap.vue). -->
+    <p class="sr-only" role="status" data-home-waiting>{{ waiting ? waitingText : '' }}</p>
+    <fieldset class="contents" :disabled="waiting" data-home-fields>
+      <UAccordion
+        v-model="open" type="multiple" :items="sections" class="border-y border-accented"
+        :ui="{item: 'border-accented', trigger: 'py-2.5 gap-2 text-[0.8125rem]', leadingIcon: 'size-4 text-muted', label: 'flex min-w-0 flex-1', trailingIcon: 'size-4 ms-0 text-muted', body: 'pb-4 pt-0.5 space-y-2.5'}"
       >
-        <UIcon :name="item.icon" class="size-4 shrink-0" />
-        <span :class="demo === item.id ? '' : 'sr-only sm:not-sr-only'">{{ item.label }}</span>
-      </button>
-    </div>
-
-    <div id="home-demo-panel" role="tabpanel" :aria-labelledby="`home-tab-${demo}`" class="mt-4">
-      <p class="text-sm text-pretty text-toned">{{ current.text }}</p>
-
-      <div class="mt-3 space-y-2 sm:mt-4 sm:space-y-3">
-        <template v-if="demo === 'styles'">
-          <div class="home-row">
-            <span class="home-row-label">Style</span>
-            <!-- Plain buttons in one row that scrolls sideways: the names are too long for a segmented control. -->
-            <div class="home-actions" role="group" aria-label="Style">
-              <button v-for="choice in styleChoices" :key="choice.id" type="button" class="home-action" :aria-pressed="state.style === choice.id" :data-choice="choice.id" @click="state.style = choice.id">{{ choice.label }}</button>
-            </div>
-          </div>
-          <p class="truncate text-sm text-muted sm:hidden" data-home-style-text>{{ currentStyle.short }}</p>
-          <p class="hidden text-sm text-pretty text-muted sm:block" data-home-style-text>{{ currentStyle.text }}</p>
-          <div class="home-row">
-            <span class="home-row-label">Colors</span>
-            <div class="home-choices" role="group" aria-label="Color scheme of the map">
-              <button v-for="choice in (['light', 'dark'] as const)" :key="choice" type="button" class="home-choice capitalize" :aria-pressed="scheme === choice" :data-choice="choice" @click="scheme = choice">{{ choice }}</button>
-            </div>
-          </div>
-          <div class="home-row">
-            <span class="home-row-label">Names</span>
-            <div class="home-choices" role="group" aria-label="Language of the names">
-              <button v-for="choice in languageChoices" :key="choice.id" type="button" class="home-choice" :aria-pressed="state.language === choice.id" :data-choice="choice.id || 'local'" :lang="choice.id || undefined" @click="state.language = choice.id">{{ choice.label }}</button>
-            </div>
-          </div>
-          <div class="home-row">
-            <span class="home-row-label">Projection</span>
-            <div class="flex min-w-0 items-center gap-2">
-            <div class="home-choices" role="group" aria-label="Projection">
-              <button v-for="choice in projectionChoices" :key="choice.id" type="button" class="home-choice" :disabled="server && choice.id === 'equal-earth'" :aria-pressed="state.projection === choice.id" :data-choice="choice.id" @click="state.projection = choice.id">{{ choice.label }}</button>
-            </div>
-            <button v-if="state.projection === 'globe' && !server" type="button" class="home-action" data-choice="spin" @click="spin"><UIcon name="i-lucide-rotate-3d" class="size-4" />Spin</button>
-            </div>
-          </div>
+        <template #default="{item}">
+          <span class="flex min-w-0 flex-1 items-baseline justify-between gap-3">
+            <span class="text-highlighted">{{ item.label }}</span>
+            <span class="truncate text-xs font-normal text-muted">{{ item.summary }}</span>
+          </span>
         </template>
 
-        <template v-else-if="demo === 'markers'">
-          <div class="home-row">
-            <span class="home-row-label">Markers</span>
-            <div class="home-choices" role="group" aria-label="Number of markers">
-              <button v-for="choice in countChoices" :key="choice" type="button" class="home-choice figure-text" :aria-pressed="state.count === choice" :data-choice="choice" @click="state.count = choice">{{ choice.toLocaleString('en') }}</button>
-            </div>
+        <template #style-body>
+          <USelect
+            v-model="state.style" :items="styleChoices.map(item => ({value: item.id, label: item.label, description: item.text}))" size="sm" class="w-full rounded-full"
+            :ui="{content: 'min-w-fit', itemLabel: 'font-medium text-highlighted', itemDescription: 'text-xs', value: 'font-medium text-highlighted'}" aria-label="Style" data-home-style
+          />
+          <div :class="row">
+            <span :class="rowLabel">Colors</span>
+            <SegmentedControl v-model="scheme" :items="[{value: 'light', label: 'Light'}, {value: 'dark', label: 'Dark'}]" label="Color scheme of the map" />
           </div>
-          <div class="home-row">
-            <span class="home-row-label">Template</span>
-            <div class="home-choices" role="group" aria-label="Template of the marker">
-              <button v-for="choice in shapeChoices" :key="choice.id" type="button" class="home-choice" :aria-pressed="state.shape === choice.id" :data-choice="choice.id" @click="state.shape = choice.id">{{ choice.label }}</button>
-            </div>
+          <div :class="row">
+            <span :class="rowLabel">Language</span>
+            <USelect :items="languageChoices.map(item => ({...item, value: item.value || 'local'}))" size="xs" class="w-36 rounded-full" aria-label="Language of the names" :model-value="state.language || 'local'" @update:model-value="state.language = $event === 'local' ? '' : String($event)" />
           </div>
-          <div class="home-row">
-            <span class="home-row-label">Colors</span>
-            <div class="home-choices" role="group" aria-label="Colors of the markers">
-              <button v-for="choice in paletteChoices" :key="choice.id" type="button" class="home-choice" :aria-pressed="state.palette === choice.id" :data-choice="choice.id" @click="state.palette = choice.id">
-                <span class="flex" aria-hidden="true"><span v-for="(color, index) in choice.colors" :key="index" class="size-2.5" :style="{backgroundColor: color}" /></span>
-                {{ choice.label }}
-              </button>
-            </div>
+          <div v-if="reads('imagery')" :class="row">
+            <span :class="rowLabel">Imagery</span>
+            <SegmentedControl v-model="state.imagery" :items="[{value: 'day', label: 'Day'}, {value: 'night', label: 'Night'}, {value: 'auto', label: 'Auto', title: 'Day in the light scheme, night in the dark one'}]" label="Imagery" />
           </div>
-          <label class="home-row">
-            <span class="home-row-label">Size</span>
-            <span class="flex items-center gap-3"><input v-model.number="state.markerSize" type="range" min="0.5" max="2" step="0.1" class="home-range" data-home-size-range><span class="figure-text w-10 text-end text-muted">{{ state.markerSize.toFixed(1) }}×</span></span>
-          </label>
-          <div class="home-row">
-            <span class="home-row-label">Yours</span>
-            <div class="home-actions">
-              <span class="text-sm text-muted" data-home-added>{{ state.added.length ? `${state.added.length} added with a click.` : 'Click the map to add one.' }}</span>
-              <button v-if="state.added.length" type="button" class="home-action" @click="state.added = []">Clear</button>
-            </div>
+          <div v-if="reads('overlay')" :class="row">
+            <span :class="rowLabel">Overlay</span>
+            <SegmentedControl v-model="state.overlay" :items="[{value: 'radar', label: 'Radar'}, {value: 'atlas', label: 'Atlas'}, {value: 'none', label: 'None'}]" label="Overlay" />
           </div>
+          <div v-if="reads('relief')" :class="row">
+            <span :class="rowLabel">Relief</span>
+            <USwitch v-model="state.relief" size="sm" aria-label="Relief" />
+          </div>
+          <div v-if="reads('contours')" :class="row">
+            <span :class="rowLabel">Contours</span>
+            <USwitch v-model="state.contours" size="sm" :disabled="!state.relief" aria-label="Contour lines" />
+          </div>
+          <div v-if="reads('elevation-unit')" :class="row">
+            <span :class="rowLabel">Unit</span>
+            <SegmentedControl v-model="state.unit" :items="[{value: 'ft', label: 'Feet'}, {value: 'm', label: 'Meters'}]" label="Unit of the elevation" />
+          </div>
+          <ULink to="/styles" class="inline-block text-xs font-medium text-primary hover:underline">The styles and their global state →</ULink>
         </template>
 
-        <template v-else-if="demo === 'terrain'">
-          <div class="home-row">
-            <span class="home-row-label">3D terrain</span>
-            <div class="home-choices" role="group" aria-label="3D terrain">
-              <button type="button" class="home-choice" :aria-pressed="state.terrain" data-choice="terrain-on" @click="state.terrain = true">On</button>
-              <button type="button" class="home-choice" :aria-pressed="!state.terrain" data-choice="terrain-off" @click="state.terrain = false">Off</button>
-            </div>
-          </div>
-          <div class="home-row">
-            <span class="home-row-label">Exaggeration</span>
-            <div class="home-choices" role="group" aria-label="Exaggeration of the terrain">
-              <button v-for="choice in exaggerationChoices" :key="choice" type="button" class="home-choice figure-text" :disabled="!state.terrain" :aria-pressed="state.exaggeration === choice" :data-choice="`x${choice}`" @click="state.exaggeration = choice">{{ choice }}×</button>
-            </div>
-          </div>
-          <div class="home-row">
-            <span class="home-row-label">Contour lines</span>
-            <div class="home-choices" role="group" aria-label="Contour lines">
-              <button type="button" class="home-choice" :aria-pressed="state.contours" data-choice="contours-on" @click="state.contours = true">On</button>
-              <button type="button" class="home-choice" :aria-pressed="!state.contours" data-choice="contours-off" @click="state.contours = false">Off</button>
-            </div>
-          </div>
-          <div class="home-row">
-            <span class="home-row-label">Unit</span>
-            <div class="home-choices" role="group" aria-label="Unit of the contour lines and the peaks">
-              <button type="button" class="home-choice" :aria-pressed="state.unit === 'm'" data-choice="unit-m" @click="state.unit = 'm'">Meters</button>
-              <button type="button" class="home-choice" :aria-pressed="state.unit === 'ft'" data-choice="unit-ft" @click="state.unit = 'ft'">Feet</button>
-            </div>
-          </div>
-        </template>
-
-        <template v-else-if="demo === 'buildings'">
-          <div class="home-row">
-            <span class="home-row-label">Colors</span>
-            <div class="home-choices" role="group" aria-label="Colors of the buildings">
-              <button type="button" class="home-choice" :aria-pressed="state.seedColors" data-choice="seed-colors" @click="state.seedColors = true">One for each building</button>
-              <button type="button" class="home-choice" :aria-pressed="!state.seedColors" data-choice="one-color" @click="state.seedColors = false">One for all</button>
-            </div>
-          </div>
-          <div class="home-row">
-            <span class="home-row-label">Corners</span>
-            <div class="home-choices" role="group" aria-label="Corners of the buildings">
-              <button type="button" class="home-choice" :aria-pressed="state.rounded" :disabled="state.roof !== 'flat'" data-choice="rounded" @click="state.rounded = true">Rounded</button>
-              <button type="button" class="home-choice" :aria-pressed="!state.rounded" :disabled="state.roof !== 'flat'" data-choice="sharp" @click="state.rounded = false">Sharp</button>
-            </div>
-          </div>
-          <div class="home-row">
-            <span class="home-row-label">Roofs</span>
-            <div class="home-choices" role="group" aria-label="Shape of the roofs">
-              <button v-for="choice in roofChoices" :key="choice.id" type="button" class="home-choice" :disabled="server && choice.id !== 'flat'" :aria-pressed="state.roof === choice.id" :data-choice="`roof-${choice.id}`" @click="state.roof = choice.id">{{ choice.label }}</button>
-            </div>
-          </div>
-        </template>
-
-        <template v-else-if="demo === 'camera'">
-          <label v-for="slider in sliders" :key="slider.field" class="home-row">
-            <span class="home-row-label">{{ slider.label }}</span>
-            <span class="flex items-center gap-3">
-              <input type="range" :min="slider.min" :max="slider.max" :step="slider.step" :value="view?.[slider.field] ?? 0" class="home-range" :data-home-slider="slider.field" @input="set(slider.field, $event)">
-              <span class="figure-text w-12 text-end text-muted">{{ (view?.[slider.field] ?? 0).toFixed(slider.field === 'zoom' ? 1 : 0) }}{{ slider.unit }}</span>
+        <template #view-body>
+          <div :class="row">
+            <span :class="rowLabel">Projection</span>
+            <span class="flex min-w-0 items-center gap-2">
+              <SegmentedControl
+                :model-value="state.projection" :items="projectionChoices.map(item => ({value: item.id, label: item.label, disabled: server && item.id === 'equal-earth'}))" label="Projection"
+                @update:model-value="setProjection"
+              />
+              <UButton class="rounded-full" v-if="state.projection === 'globe' && !server" size="xs" color="neutral" variant="ghost" icon="i-lucide-rotate-3d" aria-label="Spin the globe" data-choice="spin" @click="spin" />
             </span>
-          </label>
-          <div class="home-row">
-            <span class="home-row-label">Fly to</span>
-            <div class="home-actions">
-              <button v-for="place in placeChoices" :key="place.label" type="button" class="home-action" :data-choice="`place-${place.label}`" @click="flyTo(place.camera)">{{ place.label }}</button>
-            </div>
+          </div>
+          <div v-for="slider in sliders" :key="slider.field" :class="row">
+            <span :class="rowLabel">{{ slider.label }}</span>
+            <span class="flex items-center gap-3">
+              <USlider :model-value="view?.[slider.field] ?? 0" :min="slider.min" :max="slider.max" :step="slider.step" size="xs" class="flex-1" :aria-label="slider.label" :data-home-slider="slider.field" @update:model-value="setView(slider.field, $event as number)" />
+              <span class="figure-text w-11 text-end text-muted">{{ (view?.[slider.field] ?? 0).toFixed(slider.field === 'zoom' ? 1 : 0) }}{{ slider.unit }}</span>
+            </span>
+          </div>
+          <div class="space-y-2.5 pt-1">
+            <div :class="rowLabel">Fly to</div>
+            <PlaceChips :places="flightPlaces" :model-value="placeId" size="xs" class="flex-wrap" @pick="fly" />
           </div>
           <p class="figure-text text-muted" data-home-view>state.view.center: [{{ view ? `${degrees(view.center[0])}, ${degrees(view.center[1])}` : '…' }}]</p>
         </template>
 
-        <template v-else-if="demo === 'worker'">
-          <div class="home-row">
-            <span class="home-row-label">Thread</span>
-            <span class="text-sm text-toned" data-home-renderer :data-renderer="renderer">{{ rendererText }}</span>
+        <template #sky-body>
+          <div :class="row">
+            <span :class="rowLabel">Stars</span>
+            <USwitch v-model="state.stars" size="sm" aria-label="Stars" />
           </div>
-          <div class="flex flex-wrap items-center gap-3">
-            <UButton icon="i-lucide-hourglass" size="sm" :disabled="blocked === 'turning'" data-home-block @click="block">Block the page for 2 seconds</UButton>
+          <div :class="row">
+            <span :class="rowLabel">Brightness</span>
+            <USlider v-model="state.starIntensity" :min="0" :max="1" :step="0.05" size="xs" :disabled="!state.stars" aria-label="Brightness of the stars" />
           </div>
-          <div>
-            <div class="flex justify-between gap-3 figure-text text-muted"><span>Frames of the page</span><span data-home-frames>{{ frames.toLocaleString('en') }}</span></div>
-            <div class="relative mt-1 h-3 rounded-full border border-accented bg-(--site-sheet)" aria-hidden="true"><div class="absolute inset-y-0 w-3 rounded-full bg-primary" :style="{left: `calc(${(frames % 120) / 120} * (100% - 0.75rem))`}" /></div>
+          <div :class="row">
+            <span :class="rowLabel">Milky Way</span>
+            <USlider v-model="state.milkyWay" :min="0" :max="1" :step="0.05" size="xs" :disabled="!state.stars" aria-label="Brightness of the Milky Way" />
           </div>
-          <p class="min-h-10 text-sm text-muted" role="status">
-            <template v-if="blocked === 'done'">The page was busy for 2 seconds, and the bar stood still. {{ renderer === 'main' ? 'The map stopped with it, because it draws on the thread of the page.' : 'The map in its worker kept turning.' }}</template>
+          <p :class="note">The stars fill the space around the globe and fade out from zoom 3 to 5, so turning them on shows the globe.</p>
+        </template>
+
+        <template #terrain-body>
+          <div :class="row">
+            <span :class="rowLabel">3D terrain</span>
+            <USwitch :model-value="style.terrain && state.terrain" size="sm" aria-label="3D terrain" @update:model-value="setTerrain" />
+          </div>
+          <div :class="row">
+            <span :class="rowLabel">Exaggeration</span>
+            <span class="flex items-center gap-3">
+              <USlider v-model="state.exaggeration" :min="0.5" :max="3" :step="0.1" size="xs" class="flex-1" :disabled="!(style.terrain && state.terrain)" aria-label="Exaggeration of the terrain" />
+              <span class="figure-text w-11 text-end text-muted">{{ state.exaggeration.toFixed(1) }}×</span>
+            </span>
+          </div>
+          <p v-if="!style.terrain" :class="note">{{ style.label }} has no elevation tiles, so turning 3D terrain on switches to Elevation.</p>
+          <UButton class="rounded-full" size="xs" color="neutral" variant="outline" icon="i-lucide-navigation" @click="setTerrain(true); goTo('Matterhorn')">Go to the Matterhorn</UButton>
+        </template>
+
+        <template #buildings-body>
+          <template v-if="style.buildings">
+            <div :class="row">
+              <span :class="rowLabel">My layer</span>
+              <USwitch v-model="state.buildings" size="sm" aria-label="A fill-extrusion layer of buildings" />
+            </div>
+            <div :class="row">
+              <span :class="rowLabel">Colors</span>
+              <SegmentedControl v-model="state.seedColors" :items="[{value: true, label: 'By seed'}, {value: false, label: 'One'}]" label="Colors of the buildings" />
+            </div>
+            <div :class="row">
+              <span :class="rowLabel">Corners</span>
+              <SegmentedControl v-model="state.rounded" :items="[{value: true, label: 'Rounded', disabled: state.roof !== 'flat'}, {value: false, label: 'Sharp', disabled: state.roof !== 'flat'}]" label="Corners of the buildings" />
+            </div>
+            <div :class="row">
+              <span :class="rowLabel">Roofs</span>
+              <SegmentedControl v-model="state.roof" :items="roofChoices.map(item => ({value: item.id, label: item.label, disabled: server && item.id !== 'flat'}))" label="Shape of the roofs" />
+            </div>
+            <p :class="note">Each building takes its color from its seed (<code>geometrySeed</code>). The layer keeps the map below zoom 15.5, where the style draws its own buildings.</p>
+            <UButton class="rounded-full" size="xs" color="neutral" variant="outline" icon="i-lucide-navigation" @click="state.buildings = true; goTo('Midtown')">Go to Midtown Manhattan</UButton>
+          </template>
+          <p v-else :class="note">This style has no buildings. Elevation Zero, Elevation and Elevation Radar have them.</p>
+        </template>
+
+        <template #markers-body>
+          <div :class="row">
+            <span :class="rowLabel">Add here</span>
+            <span class="flex flex-wrap items-center gap-1.5">
+              <UButton v-for="amount in [1000, 10000, 50000]" :key="amount" class="rounded-full" size="xs" color="neutral" variant="outline" icon="i-lucide-plus" :disabled="adding || markerCount(state) + amount > markerLimit" :data-home-add="amount" @click="addMarkers(amount)">{{ amount.toLocaleString('en') }}</UButton>
+            </span>
+          </div>
+          <div :class="row">
+            <span :class="rowLabel">On the map</span>
+            <span class="flex items-center gap-2 text-xs text-toned" data-home-added>
+              <span class="figure-text">{{ markerCount(state).toLocaleString('en') }}</span>
+              <UButton v-if="markerCount(state)" class="rounded-full" size="xs" color="neutral" variant="ghost" icon="i-lucide-x" @click="clearMarkers">Clear</UButton>
+            </span>
+          </div>
+          <div :class="row">
+            <span :class="rowLabel">Template</span>
+            <SegmentedControl v-model="state.shape" :items="shapeChoices.map(item => ({value: item.id, label: item.label}))" label="Template of the marker" />
+          </div>
+          <div :class="row">
+            <span :class="rowLabel">Size</span>
+            <span class="flex items-center gap-3">
+              <USlider v-model="state.markerSize" :min="0.5" :max="2" :step="0.1" size="xs" class="flex-1" aria-label="Size of the markers" data-home-size-range />
+              <span class="figure-text w-11 text-end text-muted">{{ state.markerSize.toFixed(1) }}×</span>
+            </span>
+          </div>
+          <p :class="note">The markers spread evenly over the view (at most the area of zoom 14) and arrive over about 2.5 seconds, in one symbol layer. Each template fills its slots ({{ shapeChoices.find(item => item.id === state.shape)!.slots }}) from the data of each point.</p>
+        </template>
+
+        <template #click-body>
+          <div :class="row">
+            <span :class="rowLabel">A click</span>
+            <SegmentedControl v-model="state.click" :items="[{value: 'popup', label: 'Shows a popup'}, {value: 'marker', label: 'Adds a marker'}]" label="What a click on the map does" />
+          </div>
+          <p :class="note">{{ state.click === 'popup' ? 'The popup shows the features that the map draws at the point (queryFeatures) and the height of the ground there (queryElevation), where the style has elevation tiles.' : 'Each click adds a point to the data of the markers, in the template of the section Markers.' }}</p>
+        </template>
+
+        <template #server-body>
+          <div :class="row" data-home-stage>
+            <span :class="rowLabel">Show</span>
+            <SegmentedControl v-model="stageView" :items="stageViews" label="What the stage shows" />
+          </div>
+          <div :class="row">
+            <span :class="rowLabel">First view</span>
+            <span class="flex items-center gap-0.5">
+              <UCheckbox v-model="tuned" :disabled="!server" size="sm" label="Settings of the style" data-home-tuned />
+              <UPopover :content="{side: 'bottom', align: 'end'}">
+            <UButton class="rounded-full" size="xs" color="neutral" variant="ghost" icon="i-lucide-info" aria-label="What the option First view does" data-home-tuned-info />
+            <template #content>
+            <div class="max-w-72 space-y-2 p-3 text-sm">
+              <p>A page can show a server render as the first view of a map, until the map replaces it. This option applies the settings that the style has for that render, which keep the SVG small.</p>
+              <ULink to="/ssr" class="text-primary hover:underline">Tune the first view</ULink>
+            </div>
+            </template>
+          </UPopover>
+            </span>
+          </div>
+          <p :class="note">The server renderer draws the same scene as SVG in Node.js or in Cloudflare Workers, with no browser. A page can show it until the map has loaded.</p>
+        </template>
+        <template #thread-body>
+          <p class="text-xs text-toned" data-home-renderer :data-renderer="renderer">
+            {{ renderer === 'worker' ? 'This map draws in a worker, so it keeps moving while the page is busy.' : renderer === 'main' ? 'In this browser the map draws on the thread of the page, so the map stops with the page.' : 'The map has not loaded yet.' }}
+          </p>
+          <div class="flex items-center gap-3">
+            <UButton class="rounded-full" icon="i-lucide-hourglass" size="xs" :disabled="blocked === 'turning'" data-home-block @click="block">Block the page for 2 s</UButton>
+            <div class="relative h-2.5 flex-1 rounded-full border border-accented bg-(--site-sheet)" aria-hidden="true"><div class="absolute inset-y-0 w-2.5 rounded-full bg-primary" :data-home-frames="frames" :style="{left: `calc(${(frames % 120) / 120} * (100% - 0.625rem))`}" /></div>
+          </div>
+          <p class="min-h-8 text-xs text-muted" role="status">
+            <template v-if="blocked === 'done'">The page was busy for 2 seconds, and the bar stood still. {{ renderer === 'main' ? 'The map stopped with it.' : 'The map in its worker kept turning.' }}</template>
             <template v-else-if="blocked === 'still'">The page was busy for 2 seconds. The map did not turn, because it has not loaded or your system asks for reduced motion.</template>
             <template v-else>Watch the map while the bar stands still.</template>
           </p>
         </template>
+      </UAccordion>
 
-        <template v-else>
-          <!-- A fixed height with its own scroll, so that an answer does not move the panel or the page. -->
-          <div class="h-44 overflow-y-auto border border-accented bg-(--site-sheet) p-3 text-sm" role="status" data-home-answer>
-            <p v-if="!answer" class="text-muted">Nothing is asked yet. Click a road, a lake or a village.</p>
-            <p v-else-if="answer === 'asking'" class="text-muted">Asking the map…</p>
-            <template v-else>
-              <p class="figure-text text-muted">[{{ degrees(answer.lngLat[0]) }}, {{ degrees(answer.lngLat[1]) }}]</p>
-              <p class="mt-1 text-highlighted"><span class="font-medium">queryElevation:</span> {{ answer.elevation === null ? 'no elevation here' : `${Math.round(answer.elevation).toLocaleString('en')} m` }}</p>
-              <p class="mt-2 font-medium text-highlighted">queryFeatures:</p>
-              <ul class="mt-1 space-y-0.5">
-                <li v-for="feature in answer.features" :key="feature.layer" class="flex justify-between gap-3"><span class="truncate text-toned">{{ feature.name || '(no name)' }}</span><span class="figure-text shrink-0 text-muted">{{ feature.layer }} · {{ feature.type }}</span></li>
-                <li v-if="!answer.features.length" class="text-muted">No style layer draws a feature here.</li>
-              </ul>
-            </template>
-          </div>
-        </template>
-
-      </div>
-
-      <div class="mt-5 border border-accented bg-(--site-pre-bg)">
+      <div class="mt-4 border border-accented bg-(--site-pre-bg)">
         <div class="flex items-center justify-between gap-3 border-b border-accented bg-(--site-pre-header-bg) py-1 ps-3 pe-1">
           <span class="label-text text-muted">The code of this map</span>
-          <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-image-down" :loading="saving" data-home-save @click="save">Save as PNG</UButton>
+          <UButton class="rounded-full" size="xs" color="neutral" variant="ghost" icon="i-lucide-image-down" :loading="saving" data-home-save @click="save">Save as PNG</UButton>
         </div>
         <HomeCode :code="lines" :mark="marking" class="p-3" data-home-code />
       </div>
-      <p class="mt-3 flex flex-wrap gap-x-5 gap-y-1">
-        <UButton :to="current.link" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">{{ current.linkLabel }}</UButton>
-        <UButton to="/play" variant="link" color="neutral" trailing-icon="i-lucide-arrow-right" class="px-0">Edit a map in the playground</UButton>
-      </p>
-    </div>
     </fieldset>
+    <p class="mt-3 flex flex-wrap gap-x-5 gap-y-1">
+      <UButton to="/guide/getting-started" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Make this map</UButton>
+      <UButton to="/play" variant="link" color="neutral" trailing-icon="i-lucide-arrow-right" class="px-0">Edit a map in the playground</UButton>
+    </p>
   </section>
 </template>
-
-<style>
-/* .home-tab: the tabs of the code of components/home/HomeFrameworks.vue. */
-.home-tab { display: flex; align-items: center; justify-content: center; gap: 0.375rem; padding: 0.5rem 0.25rem; font-size: 0.8125rem; font-weight: 500; color: var(--ui-text-muted); background: var(--ui-bg); }
-.home-tab:hover { color: var(--ui-text-highlighted); }
-.home-tab[aria-selected="true"] { color: var(--ui-primary); background: var(--site-sheet); box-shadow: inset 0 -2px 0 var(--ui-primary); }
-.home-tab:focus-visible, .home-choice:focus-visible, .home-action:focus-visible { outline: 2px solid var(--ui-primary); outline-offset: -2px; }
-.home-fields { display: contents; }
-.home-fields:disabled .home-action, .home-fields:disabled .home-range { opacity: 0.4; cursor: not-allowed; }
-.home-fields:disabled [role="tab"] { cursor: not-allowed; }
-.home-row { display: grid; grid-template-columns: 6.25rem minmax(0, 1fr); align-items: center; gap: 0.5rem; }
-.home-row-label { font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ui-text-muted); }
-/* A group of choices is a segmented control: rounded, in one row that scrolls sideways when it is wider than the panel. */
-.home-choices { display: flex; width: fit-content; max-width: 100%; overflow-x: auto; scrollbar-width: none; gap: 0.125rem; padding: 0.1875rem; border: 1px solid var(--ui-border-accented); border-radius: 9999px; background: var(--ui-bg-muted); }
-.home-choices::-webkit-scrollbar { display: none; }
-.home-choice { display: inline-flex; flex-shrink: 0; align-items: center; gap: 0.375rem; min-height: 1.75rem; padding: 0.125rem 0.75rem; font-size: 0.8125rem; white-space: nowrap; border-radius: 9999px; color: var(--ui-text-toned); transition: background-color 0.15s, color 0.15s; }
-.home-choice:hover:not(:disabled, [aria-pressed="true"]) { color: var(--ui-text-highlighted); background: var(--ui-bg-accented); }
-/* The chosen segment has the survey color. Contrast of its text on it: 5.1 in the light mode and 6.8 in the dark mode (main.css). */
-.home-choice[aria-pressed="true"] { background: var(--ui-primary); color: var(--ui-text-inverted); }
-.home-choice:disabled { opacity: 0.4; cursor: not-allowed; }
-/* Buttons that act (a flight, Spin, Clear): rounded as the controls of the map, in one row that scrolls sideways. */
-.home-actions { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; gap: 0.375rem; }
-.home-actions::-webkit-scrollbar { display: none; }
-.home-action { display: inline-flex; flex-shrink: 0; align-items: center; gap: 0.375rem; min-height: 1.875rem; padding: 0.125rem 0.75rem; font-size: 0.8125rem; white-space: nowrap; border: 1px solid var(--ui-border-accented); border-radius: 9999px; background: var(--ui-bg); color: var(--ui-text-toned); }
-.home-action:hover:not([aria-pressed="true"]) { border-color: var(--ui-primary); color: var(--ui-primary); }
-.home-action[aria-pressed="true"] { border-color: var(--ui-primary); background: color-mix(in oklab, var(--ui-primary) 10%, transparent); color: var(--ui-text-highlighted); }
-/* Below the width sm the rows are closer and their labels narrower. */
-@media (max-width: 639.98px) {
-  .home-row { grid-template-columns: 5.25rem minmax(0, 1fr); gap: 0.375rem; }
-  .home-choice, .home-action { min-height: 1.625rem; padding-inline: 0.625rem; }
-}
-.home-range { flex: 1; min-width: 0; accent-color: var(--ui-primary); }
-</style>
