@@ -790,18 +790,21 @@ for (const renderer of renderers) {
         })));
 
         // A new height of the ground under the camera is not a movement (#436). 3D terrain that is switched on gives the
-        // camera its height when the elevation data comes: the map is idle then, and not 200 to 400 ms later. The
-        // elevation tiles are one picture in the page (1000 m everywhere), so no network decides the time. The shortest
-        // of three tries is read.
+        // camera its height when the elevation data comes: the map is idle after the next frame or two, and does not go on
+        // drawing for the 200 ms of a camera that has just stopped. The check counts the frames that are drawn with the
+        // height before `idle`, and not the milliseconds: a loaded runner draws each frame later but not more frames, and
+        // a time read from the height came to 186 ms with the fault in one try, and to 150 ms without it in Firefox
+        // on a runner of CI (#3022). With the fault, 12 to 14 frames are drawn; without it, one or two. The elevation tiles are one
+        // picture in the page (1000 m everywhere), so no network decides the result. The fewest of three tries is read.
         // Elevation tiles are decoded in the tile workers, which needs OffscreenCanvas there (#778).
         const decodes = await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"');
         const drawsInWorker = renderer !== 'worker' || await workerRenders(page);
         const checkDraws = (name, ok, detail) => drawsInWorker ? check(name, ok, detail) : skip(name, noWorkerRender);
-        const terrainName = `[${renderer}] 3D terrain that is switched on: the map is idle when the elevation data has come, not 200 ms after the camera got its height (#436)`;
+        const terrainName = `[${renderer}] 3D terrain that is switched on: the map is idle within three frames after the camera got its height, and does not draw on for the 200 ms after a camera that has stopped (#436)`;
         if (!decodes || !drawsInWorker) skip(terrainName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
         else {
         const terrainIdle = await page.evaluate(async renderer => {
-            const t = window.t, times = [];
+            const t = window.t, frames = [], times = [];
             const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
             g.fillStyle = 'rgb(131,232,0)'; g.fillRect(0, 0, 256, 256); // 1000 m in the terrarium encoding
             for (let i = 0; i < 3; i++) {
@@ -811,22 +814,24 @@ for (const renderer of renderers) {
                 const host = t.lib.createMap(el, spec);
                 await new Promise(r => { if (host.state.get().idle) r(); else host.state.subscribe(s => s.idle, v => v && r()); });
                 await new Promise(r => setTimeout(r, 300));
-                // The time is read from the moment that the camera has its height (the elevation data has come, in the page
-                // and after the decoding in the tile workers), and not from the update: how long the decoding takes depends on the machine (#3113).
-                let high = 0;
-                const poll = setInterval(() => { if (!high && host._map.getCenterElevation() > 500) high = performance.now(); }, 2);
+                // The frames are counted from the first one whose camera has its height (the elevation data has come, in the
+                // page and after the decoding in the tile workers), and not from the update: how long the decoding takes
+                // depends on the machine (#3113). The engine sends the camera of a frame before its `render`.
+                let high = 0, drawn = 0;
+                const stop = host.listen('render', () => { if (host._map.getCenterElevation() > 500) { high ||= performance.now(); drawn++; } });
                 const done = new Promise(r => host._map.once('idle', () => r(performance.now())));
                 host.update({...spec, terrain: {source: 'dem'}});
                 const end = await done;
-                clearInterval(poll);
-                times.push(Math.round(end - (high || end))); // (the camera has its height at the idle or later: 0)
+                stop();
+                frames.push(drawn);
+                times.push(Math.round(end - (high || end))); // (for the detail only)
                 const ground = Math.round(await host.queryElevation([7.7, 46]));
                 host.destroy(); el.remove();
-                if (ground !== 1000) return [`the ground is at ${ground} m`];
+                if (ground !== 1000) return {error: `the ground is at ${ground} m`};
             }
-            return times;
+            return {frames, ms: times};
         }, renderer);
-        check(terrainName, Math.min(...terrainIdle) < 200, JSON.stringify(terrainIdle));
+        check(terrainName, !terrainIdle.error && Math.min(...terrainIdle.frames) <= 3, JSON.stringify(terrainIdle));
         }
 
         // #1430: 3D terrain is drawn on the globe too. The ground is 8000 m everywhere with an exaggeration of 20. The camera
