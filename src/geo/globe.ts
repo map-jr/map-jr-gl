@@ -204,7 +204,7 @@ export function zoomAround(tr: Transform, zoom: number, px: number, py: number) 
     const big = remap(tr.worldSize / (2 * PI) / Math.cos(Math.min(Math.abs(lat0), 85.051129) * RAD) / Math.min(tr.width, tr.height), 0.9, 0.5, 1, 0.25);
     const k = (1 - 2 ** -dz) * Math.min(Math.exp(-Math.max(dist - 1.3, 0) * 0.5), 1 + (big - 1) * horizon);
     const toLng = lng0 + dLng / (Math.abs(dLng / 180) + 1) * k, toLat = clamp(lat0 + diff(lat0, lat) * k, -90, 90);
-    turnTo(tr, lng, lat, px, py, false);
+    turnTo(tr, lng, lat, px, py);
     const w = Math.max(remap(Math.abs(dLng), 45, 85, 0, 1), horizon) ** 0.25;
     tr.lng = ((tr.lng + diff(tr.lng, toLng) * w) % 360 + 540) % 360 - 180;
     tr.lat = clamp(tr.lat + diff(tr.lat, toLat) * w, -90, 90);
