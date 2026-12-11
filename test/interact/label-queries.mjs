@@ -1037,16 +1037,17 @@ export default async function labelQueries({page, mode}) {
         };
         await page.route(/\/test-glyphs-1796\//, route => { const m = /\/test-glyphs-1796\/([^/]+)\/(\d+-\d+)\.pbf/.exec(route.request().url()); return m ? route.fulfill({status: 200, contentType: 'application/x-protobuf', body: boxGlyphs(decodeURIComponent(m[1]), m[2])}) : route.abort(); });
         // The ink of a map that draws `layout` for `feature`, in a 400 x 300 container: the number of lines of ink, and the box of the ink.
-        const inkOf = async (lib, feature, layout) => {
-            await page.evaluate(async ([lib, feature, layout]) => {
+        // (`glyphs` names the route of the glyph files.)
+        const inkOf = async (lib, feature, layout, glyphs = 'test-glyphs-1796') => {
+            await page.evaluate(async ([lib, feature, layout, glyphs]) => {
                 const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
                 if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
                 const el = window.inkEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
-                const m = window.inkMap = new mod.Map({container: el, renderer: 'main', center: feature.geometry.type === 'Point' ? [0, 0] : [45, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8, glyphs: location.origin + '/test-glyphs-1796/{fontstack}/{range}.pbf',
+                const m = window.inkMap = new mod.Map({container: el, renderer: 'main', center: feature.geometry.type === 'Point' ? [0, 0] : [45, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8, glyphs: location.origin + `/${glyphs}/{fontstack}/{range}.pbf`,
                     sources: {s: {type: 'geojson', data: feature}},
                     layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}}, {id: 't', type: 'symbol', source: 's', layout: {'text-font': ['Box'], 'text-size': 24, 'text-allow-overlap': true, ...layout}, paint: {'text-color': '#fff'}}]}});
                 await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
-            }, [lib, feature, layout]);
+            }, [lib, feature, layout, glyphs]);
             // MapLibre GL JS draws after its idle event too, so the screenshot waits for a frame.
             await page.waitForTimeout(300);
             const shot = (await page.screenshot({clip: {x: 0, y: 0, width: 400, height: 300}})).toString('base64');
@@ -1086,5 +1087,12 @@ export default async function labelQueries({page, mode}) {
         check('[main] Thai text without spaces breaks between words into lines of the same box as in MapLibre GL JS (#1796)',
             tall(thaiBreakMl) && tall(thaiBreakOurs) && Math.abs(thaiBreakOurs.y1 - thaiBreakOurs.y0 - (thaiBreakMl.y1 - thaiBreakMl.y0)) <= 6
                 && Math.abs(centerX(thaiBreakOurs) - centerX(thaiBreakMl)) <= 4 && Math.abs((thaiBreakOurs.x1 - thaiBreakOurs.x0) - (thaiBreakMl.x1 - thaiBreakMl.x0)) <= 12, JSON.stringify({thaiBreakOurs, thaiBreakMl}));
+        // CJK in a style with glyphs: the glyph file of Open Sans Semibold (route /test-glyphs-2942/) does not have it, so both libraries
+        // draw it from a local font, and MapLibre GL JS puts such a glyph 0.88 units of a 24 px em lower than a glyph of a file
+        // (2.6 pixels at size 72). The top and the bottom of the ink are where MapLibre GL JS draws them, within 1 pixel (#4027).
+        const cjk = {'text-field': '中国', 'text-size': 72, 'text-font': ['Open Sans Semibold']};
+        const cjkOurs = await inkOf('ours', point, cjk, 'test-glyphs-2942'), cjkMl = await inkOf('ml', point, cjk, 'test-glyphs-2942');
+        check('[main] CJK text drawn from a local font in a style with glyphs has the height of MapLibre GL JS, within 1 pixel (#4027)',
+            cjkMl.lines === 1 && cjkMl.y1 - cjkMl.y0 > 40 && Math.abs(cjkOurs.y0 - cjkMl.y0) <= 1 && Math.abs(cjkOurs.y1 - cjkMl.y1) <= 1, JSON.stringify({cjkOurs, cjkMl}));
     }
 }

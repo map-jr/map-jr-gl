@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 
 (globalThis as any).OffscreenCanvas ??= class { getContext() { return {}; } };
-const {GlyphAtlas} = await import('../../src/labels/text.ts');
+const {GlyphAtlas, EstimateShaper} = await import('../../src/labels/text.ts');
 
 test('the glyph atlas starts small and grows, keeping the pixels it has', () => {
     const atlas = new GlyphAtlas('sans-serif') as any;
@@ -43,19 +43,53 @@ test('glyphs drawn with the canvas wait for the renderer, which takes them when 
     assert.deepEqual(atlas.dirty, [], 'no glyph of a file');
 });
 
-// Without glyphs in the style, MapLibre GL JS draws every glyph from a local font, 0.88 units lower than a glyph of a
-// glyph file with the same ascent (#3960). With glyphs, a glyph from a local font stands in for one of the file and stays.
-test('a glyph from a local font sits as low as MapLibre GL JS draws it when the style has no glyphs', () => {
+// MapLibre GL JS draws a glyph from a local font 0.88 units lower than a glyph of a glyph file with the same ascent: every
+// glyph of a style without glyphs (#3960), and in a style with glyphs each glyph that it draws locally, such as CJK or Thai
+// (#4027). It draws Hebrew from the glyph files, so a run of Hebrew that the canvas draws in its place stays.
+test('a glyph from a local font sits as low as MapLibre GL JS draws it, with and without glyphs in the style', () => {
     const fake = () => ({canvas: {width: 2048, height: 128}, font: '', textBaseline: '', fillStyle: '', clearRect() {}, fillText() {},
         measureText: () => ({width: 20, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 20, actualBoundingBoxAscent: 17.2, actualBoundingBoxDescent: 4})});
-    const local = new GlyphAtlas('sans-serif') as any, standIn = new GlyphAtlas('sans-serif') as any;
-    for (const atlas of [local, standIn]) { atlas.ctx = fake(); atlas.newContext = fake; atlas.flush = () => atlas.drawnSent(); }
-    standIn.glyphsURL = 'https://example.com/{fontstack}/{range}.pbf';
-    const a = local.glyph('a', '400|x'), b = standIn.glyph('a', '400|x');
-    assert.equal(b.top, 18, 'the ascent, rounded up');
-    assert.ok(Math.abs(a.top - (18 - 0.88)) < 1e-9, `top ${a.top}`);
-    assert.equal(a.local, true);
-    assert.equal(b.local, undefined);
+    const noGlyphs = new GlyphAtlas('sans-serif') as any, withGlyphs = new GlyphAtlas('sans-serif') as any;
+    for (const atlas of [noGlyphs, withGlyphs]) { atlas.ctx = fake(); atlas.newContext = fake; atlas.flush = () => atlas.drawnSent(); }
+    withGlyphs.glyphsURL = 'https://example.com/{fontstack}/{range}.pbf';
+    // (A font key without a stack asks for no glyph file, so the canvas draws the glyph in both atlases.)
+    for (const g of [noGlyphs.glyph('中', '400|x'), withGlyphs.glyph('中', '400|x'), withGlyphs.glyph('ไทย', '400|x'), noGlyphs.glyph('שלום', '400|x')]) {
+        assert.ok(Math.abs(g.top - (18 - 0.88)) < 1e-9, `top ${g.top}: the ascent rounded up, 0.88 lower`);
+        assert.equal(g.local, true);
+    }
+    const standIn = withGlyphs.glyph('שלום', '400|x');
+    assert.equal(standIn.top, 18, 'the ascent, rounded up');
+    assert.equal(standIn.local, undefined);
+});
+
+// A line that mixes Hebrew or Arabic with CJK is one glyph for the canvas, which would give both the same place. In a style with
+// glyphs the CJK drops and the Hebrew or Arabic stays, so the line is drawn in runs (#4027).
+test('in a style with glyphs, CJK next to Hebrew or Arabic sits low and the right-to-left letters stay', () => {
+    const fake = () => ({canvas: {width: 2048, height: 128}, font: '', textBaseline: '', fillStyle: '', clearRect() {}, fillText() {},
+        measureText: (t: string) => ({width: 20 * t.length, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 20, actualBoundingBoxAscent: 17.2, actualBoundingBoxDescent: 4})});
+    for (const text of ['אבג阿衣乌', 'نشاط阿衣乌', '阿衣 نشاط 乌唉']) {
+        const atlas = new GlyphAtlas('sans-serif') as any;
+        atlas.ctx = fake(); atlas.newContext = fake; atlas.flush = () => atlas.drawnSent();
+        atlas.glyphsURL = 'https://example.com/{fontstack}/{range}.pbf';
+        const glyphs = atlas.shape(text, '400|x', 100, 0).lines[0].glyphs as any[], chars = atlas.shape(text, '400|x', 100, 0).lines[0].chars as string[];
+        assert.ok(glyphs.length > 1, `${text}: one glyph for each run`);
+        for (let i = 0; i < glyphs.length; i++) {
+            if (/^\s*$/.test(chars[i])) continue;
+            const cjk = /[\u4e00-\u9fff]/.test(chars[i]);
+            assert.equal(glyphs[i].local, cjk ? true : undefined, `${text}: "${chars[i]}"`);
+            assert.ok(Math.abs(glyphs[i].top - (cjk ? 18 - 0.88 : 18)) < 1e-9, `${text}: "${chars[i]}" top ${glyphs[i].top}`);
+        }
+    }
+});
+
+// The server render places a line as the map does, so its shaper marks the glyphs that the map draws from a local font in a
+// style with glyphs (#4027), also in a line without styles.
+test('the estimating shaper marks the local glyphs of a style with glyphs, and none of Hebrew', () => {
+    const shaper = new EstimateShaper() as any;
+    shaper.withGlyphs = true;
+    const cjk = shaper.shape('阿衣乌', '400|x', 100, 0).lines[0].glyphs, hebrew = shaper.shape('שלום', '400|x', 100, 0).lines[0].glyphs;
+    assert.ok(cjk?.every((g: any) => g.local), 'CJK is local');
+    assert.equal(hebrew, undefined, 'Hebrew is not');
 });
 
 // When the atlas is full, it is emptied, and the canvas with it: the glyph that fills it is drawn after that, at its

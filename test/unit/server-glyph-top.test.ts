@@ -60,7 +60,8 @@ test('the middle of a font stack is the median over all its glyph files, whichev
     // The kana (3000-30FF) have the middle -15, and the 200 ideographs of 4E00-4EFF the middle of Noto Sans CJK, -19.
     const kana = glyphFile(-6, 18), ideographs = glyphFile(-9, 20, 0x4E00, 0x4EC7), wait = (ms: number) => new Promise(r => setTimeout(r, ms));
     const first = (late: string) => async (url: string) => { if (url.includes(late)) await wait(30); return url.includes('/19968-') ? ideographs : kana; };
-    const noto = await ys(glyphFile(-9, 20), 'あ一');
+    // (Files that have both characters: the map draws a character that its file lacks from a local font, lower, #4027.)
+    const noto = await ys(async url => url.includes('/19968-') ? glyphFile(-9, 20, 0x4E00, 0x4EC7) : glyphFile(-9, 20), 'あ一');
     assert.deepEqual(await ys(first('/12288-'), 'あ一'), noto);
     assert.deepEqual(await ys(first('/19968-'), 'あ一'), noto);
 });
