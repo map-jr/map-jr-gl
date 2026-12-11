@@ -969,12 +969,12 @@ multiplies `text-size` and `icon-size`, so `text-offset`, `icon-offset` and the 
 `<map-jr>` has the attribute `scale-factor`. In `@map-jr/map-jr-gl/maplibre-compat`, the option `scaleFactor` of
 `new Map` and `setScaleFactor` set it.
 
-`scaleFactor: 'auto'` follows the root font size of the page (the font size of `html`): the factor is that size over 16
-pixels, so 20 pixels give 1.25. The root font size follows the browser's setting of the default font size unless the
-page's CSS sets it, and a page with `html {font-size: 62.5%}` gets 0.625.
+`scaleFactor: 'auto'` follows the reader's setting of the default font size in the browser (the font size `medium`):
+the factor is that size over 16 pixels, so 20 pixels give 1.25. The page's own root font size does not count, so a
+page with `html {font-size: 62.5%}` or a script that changes the font size of `html` keeps the factor 1. Page zoom
+(Ctrl and +) does not change the factor either, because it makes the whole map larger.
 
-When the root font size changes while the map is open, by the page's CSS or by the reader's setting in Chromium, the
-map places the labels again at the new factor. The server render draws `'auto'` at 1, and
+When the reader changes the setting while the map is open, the map places the labels again at the new factor. The server render draws `'auto'` at 1, and
 `<map-jr scale-factor="auto">` takes it too. The compat entry takes numbers only. The recipe
 [Make the labels follow the text size of the browser](../recipes/text-size.md) does the same in the application's
 code.

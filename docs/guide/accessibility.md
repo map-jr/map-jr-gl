@@ -89,8 +89,8 @@ map.update({...description, scaleFactor: 1.5});
 
 In `@map-jr/map-jr-gl/maplibre-compat`, `map.setScaleFactor(1.5)` does the same.
 
-`scaleFactor: 'auto'` follows the root font size of the page, which follows the browser's setting of the default font
-size unless the page's CSS sets it (20 pixels give 1.25). The recipe
+`scaleFactor: 'auto'` follows the reader's setting of the default font size in the browser, and 20 pixels give 1.25.
+The page's own root font size does not count. The recipe
 [Make the labels follow the text size of the browser](../recipes/text-size.md) does the same in the application's code.
 
 ## What the application must add

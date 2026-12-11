@@ -1,14 +1,15 @@
-// The module script of a page that has <div id="map" style="height: 500px"></div>. The labels follow the root font size
-// of the page: 20 pixels draw them 1.25 times as large as the style's 16. A line of text below the map has that font
-// size and names the factor.
+// The module script of a page that has <div id="map" style="height: 500px"></div>. The labels follow the reader's default
+// font size in the browser: 20 pixels draw them 1.25 times as large as the style's 16. The page's own root font size
+// does not count. A line of text below the map has the default font size and names the factor.
 import {createMap} from '@map-jr/map-jr-gl';
 
 const container = document.getElementById('map');
-// `1rem` is the root font size, which follows the browser's default font size unless the page's CSS sets it.
+// `medium` is the reader's default font size, which the page's CSS for `html` does not change. A monospace font
+// would make it smaller, so the line names a family.
 const readout = document.createElement('p');
-readout.style.fontSize = '1rem';
+readout.style.font = 'medium sans-serif';
 container.after(readout);
-const textScale = () => parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
+const textScale = () => parseFloat(getComputedStyle(readout).fontSize) / 16;
 
 const description = {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
@@ -17,7 +18,7 @@ const description = {
 };
 const map = createMap(container, description);
 
-// The line changes its size when the root font size changes. The observer also runs once at the start.
+// The line changes its size when the reader changes the setting. The observer also runs once at the start.
 new ResizeObserver(() => {
   const scaleFactor = textScale();
   readout.textContent = `Label scale: ${scaleFactor}`;
