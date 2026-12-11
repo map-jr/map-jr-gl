@@ -75,8 +75,10 @@ const sizes = [
     // ceiling of map-jr-gl-standalone.js to 450 KB for space around the globe (#4108, 2026-12-10), and the
     // ceiling of map-jr-gl-maplibre-compat-standalone.js to 435 KB for the same part (#4108, 2026-12-11). The owner raised
     // the ceiling of map-jr-gl-standalone.js by 10 KB to 460 KB (2026-12-11, #2255), when 51 bytes were left.
-    ['map-jr-gl-standalone.js', gz(['map-jr-gl-standalone.js']), 460],
-    ['map-jr-gl-maplibre-compat-standalone.js', gz(['map-jr-gl-maplibre-compat-standalone.js']), 435],
+    // Both standalone files have a ceiling of 600 KB since the owner's decision of 2026-12-11 in #2255 (15:05 UTC): the
+    // owner does not watch their size, so the ceiling only catches an accident, such as a part that is bundled twice.
+    ['map-jr-gl-standalone.js', gz(['map-jr-gl-standalone.js']), 600],
+    ['map-jr-gl-maplibre-compat-standalone.js', gz(['map-jr-gl-maplibre-compat-standalone.js']), 600],
     // The module for Nuxt and the files that it adds to an application (`nuxt-*.js`: the Nitro plugin of the cache, the
     // image route, `<MapJrImage>`). They run in Nuxt at build time or on the server, or load only on a page with an image.
     // Their ceilings are 8 KB each since the owner's decision of 2026-12-06 in #506, for the work that #506 lists.
@@ -97,7 +99,10 @@ const sizes = [
     // the glyph files (#3689) and textLength in the first view (#3688), which together need about 2 KB.
     // It is 144 KB since the owner's decision of 2026-12-10 in #4022, for the weight of local glyphs (#4026) and the labels
     // of one glyph along a line (#4029), which together went 147 bytes over 140 KB.
-    ['server.js (' + [...withStaticImports('server.js')].length + ' files)', gz(withStaticImports('server.js')), 144],
+    // It is 200 KB since the owner's decision of 2026-12-11 in #2255 (15:05 UTC): the size of the server file matters
+    // less than the size of the files that a page downloads, so the ceiling is well above the need and only catches an
+    // accident, such as a part that is bundled twice.
+    ['server.js (' + [...withStaticImports('server.js')].length + ' files)', gz(withStaticImports('server.js')), 200],
 ];
 let ok = true;
 for (const [name, kb, budget] of sizes) {
