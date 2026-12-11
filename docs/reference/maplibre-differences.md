@@ -271,6 +271,19 @@ Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past it
 - **MapLibre GL JS:** Rotation, pitch alignment, offsets, class names.
 - This library does the same methods. `pitchAlignment: 'map'` lays a marker on the ground of a map with pitch, and `'auto'` takes the value of `rotationAlignment`, as in MapLibre GL JS. The markers of the description (`MapDescription`) of `@map-jr/map-jr-gl` have no rotation or pitch alignment and stay upright on the screen. `Popup` has the options `focusAfterOpen`, `closeOnMove`, `trackPointer`, `subpixelPositioning` and `padding` with the defaults of MapLibre GL JS, and the methods `trackPointer()`, `setSubpixelPositioning()` and `setPadding()`. A popup without `anchor` chooses its anchor as MapLibre GL JS does: `top` when it is closer than its height to the padded top edge, `bottom` when it is that close to the padded bottom edge, and `left` or `right` when it is closer than half its width to the padded left or right edge. The parts combine (`top-left`, for example), and a popup that is near no edge takes `bottom`. `Marker` has the option `subpixelPositioning` (default `false`) and the method `setSubpixelPositioning()`, which returns the marker, as in MapLibre GL JS. With the default, the marker is on fractions of a pixel while the map moves and on a whole pixel after `moveend`, and `setLngLat()` writes a whole pixel even while the map moves, as in MapLibre GL JS. A popup without `subpixelPositioning` is on whole pixels in every frame, as in MapLibre GL JS. An element of `overlay()` of `@map-jr/map-jr-gl` is placed at subpixel positions in every frame and is never rounded to whole pixels. A popup that follows the pointer moves with the mouse and not with a touch, as in MapLibre GL JS. With the worker renderer, a marker or popup moves in the same frame as the map during a drag, but it can trail an `easeTo`, `flyTo`, a fling or a pinch by about one frame, because the page learns the camera from the worker after the frame. A symbol layer never trails. See [How closely an element of the page follows the map](map.md#overlay).
 
+### `LngLat` and `LngLatBounds`
+
+`LngLat`, `LngLatBounds` (with `intersects`, `adjustAntiMeridian` and `fromLngLat`) and their `convert` methods give the results of MapLibre GL JS:
+
+- `wrap()` keeps 180 and turns -180 into 180.
+- `LngLat.convert(['1', '2'])` makes numbers.
+- `LngLatBounds.convert(null)` and `extend(null)` return `null` and the bounds.
+- `setSouthWest()` and `setNorthEast()` keep a copy.
+
+A longitude or latitude that is not a number, a latitude outside -90 to 90 and an argument of `LngLat.convert()` that is no position throw an `Error` whose message starts with `[map-jr-gl]`. MapLibre GL JS throws `Invalid LngLat…` for the first two. Main-entry methods that build a `LngLat` from the map state use the same class.
+
+One difference stays: `extend()` replaces the corners of the bounds with new `LngLat` objects, and MapLibre GL JS changes the objects in place. A corner that code got from `getSouthWest()` before the call does not change.
+
 ### Trusted Types
 
 - MapLibre GL JS passes the attribution and the URL of its worker through the policy of `setTrustedTypesPolicy`, and

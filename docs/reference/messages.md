@@ -2615,6 +2615,54 @@ the style: the code for metadata["map-jr:images"] did not load, so the map has n
 <call>: tileWorkers: <written> is not a positive integer, so the map uses the default number of tile workers. Write a whole number from 1 up, for example tileWorkers: 2, or leave it out.
 ```
 
+## E4264
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E4264 https://map-jr.org/e/4264 lng=… lat=…
+```
+
+`Development build`
+
+```text
+new LngLat(<lng>, <lat>): the longitude and the latitude must be numbers. Pass two finite numbers.
+```
+
+## E14264
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E14264 https://map-jr.org/e/14264 lng=… lat=…
+```
+
+`Development build`
+
+```text
+new LngLat(<lng>, <lat>): the latitude must be between -90 and 90. Pass a latitude in that range.
+```
+
+## E24264
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E24264 https://map-jr.org/e/24264
+```
+
+`Development build`
+
+```text
+LngLat.convert(): the argument must be a LngLat, an object {lng, lat} or {lon, lat}, or an array [lng, lat]. Pass one of these.
+```
+
 ## E65
 
 `Error` `Main API`

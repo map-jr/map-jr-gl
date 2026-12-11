@@ -1,6 +1,8 @@
 export {Map, Map as MapLibreMap} from './compat/compat-map.ts';
 export {InteractionHandler, type RenderedFeature, type PointLike, type FeatureOptions, type FeaturePlace} from './page/map.ts';
 export {addProtocol, removeProtocol, type ProtocolFunction} from './page/protocols.ts';
+import {addLngLatBoundsMethods} from './compat/lnglat-extras.ts';
+addLngLatBoundsMethods();
 export {LngLat, LngLatBounds, type LngLatInput, type LngLatBoundsInput} from './geo/lnglat.ts';
 export type {Anchor} from './style/markers.ts';
 export type {FeatureQuery} from './engine/engine.ts';
