@@ -1037,6 +1037,9 @@ export default async function labelQueries({page, mode}) {
         };
         await page.route(/\/test-glyphs-1796\//, route => { const m = /\/test-glyphs-1796\/([^/]+)\/(\d+-\d+)\.pbf/.exec(route.request().url()); return m ? route.fulfill({status: 200, contentType: 'application/x-protobuf', body: boxGlyphs(decodeURIComponent(m[1]), m[2])}) : route.abort(); });
         // The ink of a map that draws `layout` for `feature`, in a 400 x 300 container: the number of lines of ink, and the box of the ink.
+        // A line of ink ends at three empty rows or more: a font can leave one or two empty rows between a Thai letter and the mark
+        // above it (one row with the font of macOS, which made "ถนนสายหลัก" two lines in both libraries, #3925), and the lines of a
+        // label at size 24 are at least 8 rows apart.
         // (`glyphs` names the route of the glyph files.)
         const inkOf = async (lib, feature, layout, glyphs = 'test-glyphs-1796') => {
             await page.evaluate(async ([lib, feature, layout, glyphs]) => {
@@ -1056,7 +1059,7 @@ export default async function labelQueries({page, mode}) {
                 c.drawImage(bmp, 0, 0);
                 const d = c.getImageData(0, 0, bmp.width, bmp.height).data, rows = new Set(); let x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1;
                 for (let i = 0; i < d.length; i += 4) if (d[i] > 128) { const x = i / 4 % bmp.width, y = Math.floor(i / 4 / bmp.width); rows.add(y); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-                let lines = 0; for (const y of rows) if (!rows.has(y - 1)) lines++;
+                let lines = 0; for (const y of rows) if (![1, 2, 3].some(k => rows.has(y - k))) lines++;
                 window.inkMap.remove(); window.inkEl.remove();
                 return {lines, x0, x1, y0, y1};
             }, shot);
@@ -1065,13 +1068,19 @@ export default async function labelQueries({page, mode}) {
         const along = {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[20, 0], [70, 0]]}};
         const centerX = r => (r.x0 + r.x1) / 2;
         const hebrew = 'שלום עולם שלום עולם שלום עולם שלום עולם', thai = 'ถนนสายหลักกรุงเทพมหานครประเทศไทย';
-        // Hebrew that wraps: both libraries break it into several lines inside the width, around the same center. EXPECTED DIFFERENCE:
-        // the widths of the lines come from a browser font here and from the glyph file in MapLibre GL JS, so the numbers of lines can differ.
+        // Hebrew that wraps: both libraries break it into the same lines, at the same place. This library draws Hebrew with the font of
+        // the browser for the family "Box", and with a font of the system the widths of the lines, and so their number and the box,
+        // depend on the machine (one line was 150 pixels wide on macOS and Windows, #3924). So the page has a web font "Box" for this
+        // check whose Hebrew letters are the boxes of the glyph file, with its advances (test/fixtures/square-font.mjs): both
+        // libraries then measure the same widths, and the lines and the box of the ink are those of MapLibre GL JS.
+        const {hebrewBoxFont} = await import('../fixtures/square-font.mjs');
+        await page.evaluate(async b64 => { const face = window.boxFace = new FontFace('Box', Uint8Array.from(atob(b64), c => c.charCodeAt(0))); await face.load(); document.fonts.add(face); }, hebrewBoxFont('Box').toString('base64'));
         const wrap = {'text-field': hebrew, 'text-max-width': 6, 'text-anchor': 'center'};
         const hebrewWrapOurs = await inkOf('ours', point, wrap), hebrewWrapMl = await inkOf('ml', point, wrap);
-        const tall = r => r.y1 - r.y0 > 40, inside = r => r.x1 - r.x0 <= 6 * 24 + 4;
-        check('[main] Hebrew text that wraps breaks into several lines inside "text-max-width" around the same center as in MapLibre GL JS (the number of lines differs: a browser font, #1796)',
-            tall(hebrewWrapMl) && tall(hebrewWrapOurs) && inside(hebrewWrapMl) && inside(hebrewWrapOurs) && Math.abs(centerX(hebrewWrapOurs) - centerX(hebrewWrapMl)) <= 4 && Math.abs((hebrewWrapOurs.y0 + hebrewWrapOurs.y1) / 2 - (hebrewWrapMl.y0 + hebrewWrapMl.y1) / 2) <= 4, JSON.stringify({hebrewWrapOurs, hebrewWrapMl}));
+        await page.evaluate(() => { document.fonts.delete(window.boxFace); delete window.boxFace; });
+        const tall = r => r.y1 - r.y0 > 40;
+        check('[main] Hebrew text that wraps breaks into the lines of MapLibre GL JS inside "text-max-width", at the same place, with a font of the advances of the glyph file (#1796, #3924)',
+            hebrewWrapMl.lines === 3 && hebrewWrapOurs.lines === hebrewWrapMl.lines && hebrewWrapMl.x1 - hebrewWrapMl.x0 <= 6 * 24 && ['x0', 'x1', 'y0', 'y1'].every(k => Math.abs(hebrewWrapOurs[k] - hebrewWrapMl[k]) <= 2), JSON.stringify({hebrewWrapOurs, hebrewWrapMl}));
         // One label along a line: drawn once, around the same center of the line (the label of MapLibre GL JS is 10 pixels high and this one is a browser font).
         const oneLabel = (a, b) => a.lines === 1 && b.lines === 1 && Math.abs(centerX(a) - centerX(b)) <= 4 && Math.abs((a.y0 + a.y1) / 2 - (b.y0 + b.y1) / 2) <= 6 && Math.abs((a.x1 - a.x0) - (b.x1 - b.x0)) <= 30;
         const lineHebrew = {'symbol-placement': 'line', 'text-field': 'שלום עולם'}, lineThai = {'symbol-placement': 'line', 'text-field': 'ถนนสายหลัก'};

@@ -89,18 +89,35 @@ export default async function demoMap({page, mode, workerCan}) {
     }));
     check(`[${mode}] easeTo reaches target`, Math.abs(cam[0] - 40) < 0.01 && Math.abs(cam[1] - 15) < 0.01, JSON.stringify(cam));
 
-    // Frames produced while the page's own thread is blocked for a second, mid-animation.
+    // Frames produced while the page's own thread is blocked, mid-animation. The worker renderer makes a frame every few
+    // milliseconds on a fast machine. On a loaded one with software WebGL it can make one frame, or none, in a block of
+    // 1 s, as many as the main thread gets after the block; #4221. So the block starts when the animation runs (two frames
+    // have reached the page), blocks for four frame intervals of the worker (at least 1 s), and counts the frames that
+    // arrive before the next animation frame after the block. A frame after that batch is made after the block, and a fixed wait counted
+    // such frames for the main thread.
     const frames = await page.evaluate(async () => {
-        let moves = 0;
-        window.map.on('move', () => moves++);
-        window.map.easeTo({center: [-73.99, 40.72], duration: 1500});
-        await new Promise(r => setTimeout(r, 100));
-        const start = moves, t0 = performance.now();
-        while (performance.now() - t0 < 1000) { /* simulate a busy page */ }
-        await new Promise(r => setTimeout(r, 0));
-        return moves - start;
+        const stamps = [];
+        window.map.on('move', () => stamps.push(performance.now()));
+        const waitFor = (test, ms) => new Promise(r => { const t0 = performance.now(), poll = () => test() || performance.now() - t0 > ms ? r() : setTimeout(poll, 10); poll(); });
+        window.map.easeTo({center: [-73.99, 40.72], duration: 6000});
+        {
+            await waitFor(() => stamps.length >= 2, 10000);
+            const interval = stamps.length >= 2 ? stamps[1] - stamps[0] : 0, block = Math.min(3000, Math.max(1000, 4 * interval));
+            const start = stamps.length, t0 = performance.now();
+            while (performance.now() - t0 < block) { /* simulate a busy page */ }
+            // (The frames that the worker made during the block arrive as messages after it, and the messages are tasks that
+            // run before the next animation frame of the page. The frames that have arrived at that animation frame are
+            // the ones of the block. The animation frame is requested at the end of the block, so that it runs after the
+            // frame that the main renderer draws first. If no frame has arrived yet, the first one and its batch are awaited.)
+            await new Promise(r => requestAnimationFrame(r));
+            await waitFor(() => stamps.length > start, 5000);
+            const frames = stamps.length - start;
+            await new Promise(r => setTimeout(r, 100));
+            window.blockInfo = {interval, block, stamps: stamps.map(t => Math.round(t - t0))};
+            return frames;
+        }
     });
-    console.log(`INFO  [${mode}] camera frames rendered during a 1s main-thread block: ${frames}`);
+    console.log(`INFO  [${mode}] camera frames rendered during a main-thread block: ${frames} ${JSON.stringify(await page.evaluate(() => window.blockInfo))}`);
     if (mode === 'main') shared.mainFrames = frames;
     // (In Firefox the measurements show that a blocked page also stops the frames of a worker: 1 frame, as on the main thread.)
     else if (!workerCan || browserName === 'firefox') console.log(`INFO  [worker] not tested in this browser: keeps animating while the main thread is blocked (${frames} frames vs ${shared.mainFrames})`);

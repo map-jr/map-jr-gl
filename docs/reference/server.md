@@ -1102,6 +1102,7 @@ because the rasterizer cannot load linked images, so `ImageOptions` has no `inli
 | `format` | `'jpeg' \| 'webp' \| 'png'` | `'jpeg'` | The format of the image. |
 | `quality` | `number` | `75` | The quality of a `'jpeg'` or `'webp'` image, as the rasterizer reads it. |
 | `pixelRatio` | `number` | `1` | The number of image pixels for one CSS pixel. |
+| `projection` | `{type?: unknown} \| null` | | The projection of the description, which takes the place of the projection of the style, as in `renderFirstView`. |
 <!-- ref:ImageOptions:end -->
 
 The image has no accessible name, so `label` has no effect.

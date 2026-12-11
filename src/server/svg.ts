@@ -869,13 +869,13 @@ export function svgParts(s: SVGScene): SVGParts {
                 // A CJK glyph of a glyph file whose font places its ideographs otherwise than the font of the browser on the baseline
                 // moves down by its `drops` with a `dy` at the start of its run, as the map draws it by `top` of the file (#3762).
                 const sections = (line: ShapedLine, keep?: boolean) => {
-                    const gs = rich(line), drops = keep ? undefined : line.drops;
-                    if (!gs && !drops) return escapeXML(keep ? line.chars.join('') : line.text.replace(/[\uE000-\uF8FF]/g, ''));
+                    const gs = rich(line), drops = keep ? undefined : line.drops, locals = keep ? undefined : line.glyphs?.some(g => g.local) ? line.glyphs : undefined;
+                    if (!gs && !drops && !locals) return escapeXML(keep ? line.chars.join('') : line.text.replace(/[\uE000-\uF8FF]/g, ''));
                     let out = '', run = '', cur = '', open = '', moved = 0;
                     line.chars.forEach((ch, j) => {
                         const g = gs?.[j];
                         if (!keep && (g?.image || /[\uE000-\uF8FF]/.test(ch))) return;
-                        const at = g ? look(g) : '', d = (drops?.[j] ?? 0) * k * z * (g?.scale ?? 1);
+                        const at = g ? look(g) : '', d = ((drops?.[j] ?? 0) + (locals?.[j]?.local ? LOCAL_DROP : 0)) * k * z * (g?.scale ?? 1);
                         if (at !== cur || d !== moved) { out += span(open, run); open = (cur = at) + (d !== moved ? ` dy="${num(d - moved)}"` : ''); moved = d; run = ''; }
                         run += ch;
                     });
@@ -973,8 +973,9 @@ export function svgParts(s: SVGScene): SVGParts {
                     flush();
                 });
                 else shaped.lines.forEach((line, i) => {
-                    // (A glyph of a style without glyphs sits lower by LOCAL_DROP, as the map draws it.)
-                    const y = l.y + (lineMiddle(shaped, i) + (EM * BASELINE + (line.glyphs?.[0]?.local ? LOCAL_DROP : 0)) * (line.scale ?? 1)) * k;
+                    // (A glyph of a style with glyphs that comes from a local font sits lower by LOCAL_DROP, as the map draws it: a `dy` of
+                    // its own in `sections`, so that the glyphs of a glyph file in the same line stay on the baseline; #4138.)
+                    const y = l.y + (lineMiddle(shaped, i) + EM * BASELINE * (line.scale ?? 1)) * k;
                     const x = l.x + (l.justify ?? src.justify) * (shaped.width - line.width) / 2 * k;
                     // Images inside the text sit on the line where a glyph would, one unit after its place, at their own size, as in the
                     // browser (see `iconQuads`).
