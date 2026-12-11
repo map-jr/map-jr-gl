@@ -805,10 +805,10 @@ async function defaultPinAnchor({page, mode}) {
             pin.setPopup(new mod.Popup({closeButton: false}).setText('P')).togglePopup();
             await new Promise(r => setTimeout(r, 400));
             const p = m.project([0, 0]), r = el.getBoundingClientRect(), b = pin.getElement().getBoundingClientRect(), pop = pin.getPopup().getElement().firstElementChild.getBoundingClientRect();
-            return {offset: [pin.getOffset().x, pin.getOffset().y].join(), ownOffset: [own.getOffset().x, own.getOffset().y].join(), boxOffset: [box.getOffset().x, box.getOffset().y].join(), cx: Math.round(b.left + b.width / 2 - (p.x + r.left)), cy: Math.round(b.top + b.height / 2 - (p.y + r.top)), gap: Math.round(p.y + r.top - pop.bottom)};
+            return {offset: [pin.getOffset().x, pin.getOffset().y].join(), ownOffset: [own.getOffset().x, own.getOffset().y].join(), boxOffset: [box.getOffset().x, box.getOffset().y].join(), cx: Math.round(b.left + b.width / 2 - (p.x + r.left)), cy: Math.round(b.top + b.height / 2 - (p.y + r.top)), tipY: Math.round((() => { const path = pin.getElement().querySelector('path'), bb = path.getBoundingClientRect(); return bb.bottom - (p.y + r.top); })()), tipX: 0, gap: Math.round(p.y + r.top - pop.bottom)};
         }, mode);
         check(`[${mode}] compat: the default pin has the anchor center and the offset [0, -14], and its popup still ends 48 px above the point (#4312)`,
-            out.offset === '0,-14' && out.ownOffset === '2,3' && out.boxOffset === '0,0' && out.cx === 0 && out.cy === -14 && Math.abs(out.gap - 48) <= 2, JSON.stringify(out));
+            out.offset === '0,-14' && out.ownOffset === '2,3' && out.boxOffset === '0,0' && out.cx === 0 && out.cy === -14 && Math.abs(out.tipY) <= 1 && Math.abs(out.gap - 48) <= 2, JSON.stringify(out));
     } catch (e) { check(`[${mode}] the default pin of #4312: the test run was completed`, false, String(e.message).split('\n')[0]); }
     finally { await page.evaluate(() => { window.dpMap?.remove(); window.dpEl?.remove(); }).catch(() => {}); }
 }
