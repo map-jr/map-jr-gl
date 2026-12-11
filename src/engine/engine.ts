@@ -1544,11 +1544,12 @@ export class Engine {
 
     private zoomAround(zoom: number, x: number, y: number) {
         const tr = this.tr;
-        if (tr.globeness && !tr.flat) { tr.globe!.zoomAround(tr, zoom, x, y); tr.constrain(); return; }
         let [lng, lat] = tr.unproject(x, y);
         // A point outside the world of a flat projection has no place: `unproject` gives a point of the edge, which would move the center by up
         // to half a turn at each step of a pinch. As in a drag (reproject.ts), the view zooms about its center then (#2813, #2924).
-        if (tr.flat && tr.globeness) {
+        // (The globe zooms as MapLibre GL JS does: see `zoomAround` of globe.ts.)
+        if (tr.globeness) {
+            if (!tr.flat) return tr.globe!.zoomAround(tr, zoom, x, y);
             const [sx, sy] = tr.project(lng, lat);
             if (!(Math.hypot(sx - x, sy - y) < 1)) { x = tr.cx; y = tr.cy; [lng, lat] = tr.unproject(x, y); }
         }

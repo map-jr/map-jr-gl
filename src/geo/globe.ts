@@ -209,6 +209,7 @@ export function zoomAround(tr: Transform, zoom: number, px: number, py: number) 
     tr.lng = ((tr.lng + diff(tr.lng, toLng) * w) % 360 + 540) % 360 - 180;
     tr.lat = clamp(tr.lat + diff(tr.lat, toLat) * w, -90, 90);
     tr.zoom = clamp(zoom0 + sizeZoom(lat0, tr.lat), tr.minZoom, tr.maxZoom);
+    tr.constrain();
 }
 
 /**
