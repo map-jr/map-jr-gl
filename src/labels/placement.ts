@@ -1529,7 +1529,10 @@ function followLine(
     // MapLibre GL JS does with its vertical alignment: "bottom" puts the text above the line (#3155). The circles stay
     // on the line, as in MapLibre GL JS, where this shift is a part of the glyphs and not of the line offset.)
     const v = l.anchor.includes('bottom') ? -.5 : l.anchor.includes('top') ? .5 : 0;
-    const across = moved ? 0 : shift, drop = (BASELINE + v * l.lineHeight) * EM * size;
+    // (A line of rich text puts its baseline where the same line at a point has it (`lineMiddle`): a line with a larger
+    // "font-scale" is taller, and its baseline is lower, as in MapLibre GL JS (`shapeLines`, `align`; #4143).)
+    const lift = line.scale ? line.top! - h / s / 2 + l.lineHeight * EM * line.scale / 2 + BASELINE * EM * (line.scale - 1) : 0;
+    const across = moved ? 0 : shift, drop = ((BASELINE + v * l.lineHeight) * EM + lift) * size;
     // (The first `nc`, `ng`, `nm` and `ns` numbers of these lists: `mids` has the center of each glyph, and `at` its distance along the line.)
     const curve = F.curve, ground = F.ground, mids = F.mids, at = F.at;
     let nc = 0, ng = 0, nm = 0;
