@@ -8,7 +8,7 @@
 // the members of the engine, as the functions of 3D terrain do (src/engine/terrain.ts). The build gives each `this.name` the
 // same short name in every file (scripts/private-names.mjs). They answer from tile data, independent of what is drawn.
 import {EXTENT, clamp} from '../geo/geo.ts';
-import {pickImage, type Feature} from '../style/expr.ts';
+import {own as ownProperty, pickImage, textOf, type Feature} from '../style/expr.ts';
 import {overlaps} from '../tiles/tile.ts';
 import {isGeometrySource, screenTranslate, tileURL, type CompiledLayer, type SourceInfo} from '../style/style.ts';
 import {VARIANT} from '../style/markers.ts';
@@ -104,12 +104,12 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
                 const [z, x, y] = key.split('/').map(Number);
                 jobs.push(askTile.call(this, src, {
                     source: name, proj: this.tr.proj.c ? 'world' : this.tr.proj.name, z, zoom: Math.max(z, Math.floor(this.tr.zoom)), pitch: this.tr.pitch, bearing: this.tr.bearing, x, y, px: 0, py: 0, radius: 0, box: [-1e6, -1e6, -1e6 + 1, -1e6 + 1], geometry: true,
-                    sets: [{at, layer: s.layer, sourceLayer: s.sourceLayer, filter: s.filter, also: s.also, radius: 0, ring: s.ring}],
+                    sets: [{at, layer: s.layer, sourceLayer: s.sourceLayer, filter: s.filter, also: s.also, radius: 0, ring: s.ring, kind: s.kind}],
                 }));
             }
             for (const t of tiles) jobs.push(askTile.call(this, src, {
                 source: name, proj: this.tr.proj.c ? 'world' : this.tr.proj.name, z: t.z, zoom: Math.max(t.z, Math.floor(this.tr.zoom)), pitch: this.tr.pitch, bearing: this.tr.bearing, x: t.x, y: t.y, px: 0, py: 0, radius: 0, box: shiftBox(t.box, move, t.scale), geometry: c.geometry || exact,
-                sets: sets.map(s => ({at: wants.get(s.layer)?.get(`${t.z}/${t.x}/${t.y}`) ?? (wants.has(s.layer) ? [] : undefined), layer: s.layer, sourceLayer: s.sourceLayer, filter: s.filter, also: s.also, radius: s.radius * t.scale, ring: s.ring, size: s.size && (s.radius || s.size.scale) ? {...s.size, scale: t.scale * (s.size.scale ?? 1)} : undefined})),
+                sets: sets.map(s => ({at: wants.get(s.layer)?.get(`${t.z}/${t.x}/${t.y}`) ?? (wants.has(s.layer) ? [] : undefined), layer: s.layer, sourceLayer: s.sourceLayer, filter: s.filter, also: s.also, radius: s.radius * t.scale, ring: s.ring, kind: s.kind, size: s.size && (s.radius || s.size.scale) ? {...s.size, scale: t.scale * (s.size.scale ?? 1)} : undefined})),
             }));
         }
     }
@@ -242,12 +242,12 @@ const groundIcon = (L: CompiledLayer, f: Feature, z: number) => { const pitch = 
  * - an icon without text at a point that may overlap, which the tiles can draw apart from the labels, on its own box.
  */
 function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], shown: Shown[]): boolean {
-    const own = shown.filter(t => t.of === q.at), tr = this.tr, z = tr.zoom, g = q.geometry, f: Feature = {type: 1, id: q.id, properties: q.properties};
+    const own = shown.filter(t => t.of === q.at), where = `layer "${L.id}"`, tr = this.tr, z = tr.zoom, g = q.geometry, f: Feature = {type: 1, id: q.id, properties: q.properties};
     if (own.some(t => touches(t.box, box) && !(t.icon && !t.line && groundIcon(L, f, z)))) return true;
     // (The icon of a label at a point with `text-pitch-alignment` `map` is found on the box that MapLibre GL JS projects from the ground
     // (`groundIconBox`), which differs by a few pixels from the box that placement keeps: #2336.)
     for (const t of own) if (t.icon && !t.line && t.m && groundIcon(L, f, z)) {
-        const img = imageNamed.call(this, String(L.p.icon.eval(z, f) ?? '').trim().split(VARIANT)[0]);
+        const img = imageNamed.call(this, textOf(L.p.icon.eval(z, f), where).trim().split(VARIANT)[0]);
         // (An icon that `icon-text-fit` stretches around text is found on the box that placement made on the ground (#2505): its size is not the size of the image. #3036.)
         if (!img || L.p.iconFit.eval(z, f) !== 'none') { if (touches(t.box, box)) return true; continue; }
         const depth = tr.pitch || tr.globeness ? tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, t.m[0] * EXTENT, t.m[1] * EXTENT)[2] : 0;
@@ -256,10 +256,11 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
     }
     if (own.length) return false;
     const points = g?.type === 'Point' ? [g.coordinates as number[]] : g?.type === 'MultiPoint' ? g.coordinates as number[][] : null;
-    // (A `{name}` token of the text is replaced as the tiles replace it, so that the text is the one that is drawn.)
-    const field = String(L.p.field.eval(z, f) ?? ''), text = L.p.field.tokens ? field.replace(/\{([^}]+)\}/g, (_, k) => f.properties[k] ?? '') : field;
-    const name = pickImage(String(L.p.icon.eval(z, f) ?? ''), n => imageNamed.call(this, n.split(VARIANT)[0])).split(VARIANT)[0];
-    const image = imageNamed.call(this, (L.p.icon.tokens ? name.replace(/\{([^}]+)\}/g, (_, k) => f.properties[k] ?? '') : name).trim());
+    // (A `{name}` token of the text is replaced as the tiles replace it, so that the text is the one that is drawn: a name that
+    // every object has, such as `constructor`, is a property only when the feature has it. #4268.)
+    const field = textOf(L.p.field.eval(z, f), where), text = L.p.field.tokens ? field.replace(/\{([^}]+)\}/g, (_, k) => textOf(ownProperty(f.properties, k), where)) : field;
+    const name = pickImage(textOf(L.p.icon.eval(z, f), where), n => imageNamed.call(this, n.split(VARIANT)[0])).split(VARIANT)[0];
+    const image = imageNamed.call(this, (L.p.icon.tokens ? name.replace(/\{([^}]+)\}/g, (_, k) => textOf(ownProperty(f.properties, k), where)) : name).trim());
     // (A line or a polygon with an icon and no text is found only on its shown labels, as in MapLibre GL JS: its icon is always
     // placed among the labels (see `batchedIcon`). #2243, #3509.)
     if (!points) return !!g && !!text && labelInPolygon.call(this, g, box, shown, text.toLowerCase().replace(/\s/g, ''));

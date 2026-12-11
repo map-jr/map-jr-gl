@@ -146,8 +146,9 @@ export class ClusterIndex {
         if (!n) throw new Error('No cluster with the specified id.');
         return n.children!.map(c => this.toGeoJSON(c));
     }
-    /** The points of a cluster. As in supercluster, the walk stops only when the result has exactly `limit` points, so -1, 0 and Infinity return all of them. */
+    /** The points of a cluster. As in supercluster, a `limit` of 0 or none means 10, and the walk stops only when the result has exactly `limit` points, so -1 and Infinity return all of them. */
     leaves(id: number, limit = 10, offset = 0) {
+        limit ||= 10;
         const n = this.byId.get(id), out: ClusterNode[] = [];
         if (!n) throw new Error('No cluster with the specified id.');
         let skipped = 0;
@@ -175,7 +176,8 @@ export function prepareSource(data: unknown, o: GeoJSONOptions = {}, sourceMaxZo
     if (tolerance) for (const f of all) if (f.type !== 1) f.keep = f.rings.map(r => importance(r, f.type === 3));
     if (!o.cluster) return {features: all, buffer, tolerance, maxzoom: sourceMaxZoom, wraps};
     // Clusters are made of single points. Other features stay as they are.
-    const points = all.filter(f => f.type === 1 && f.rings.length === 1), rest = all.filter(f => !(f.type === 1 && f.rings.length === 1));
+    // Each position of a MultiPoint is a point of its own with the id and properties of its feature, as in MapLibre GL JS.
+    const points = all.filter(f => f.type === 1).flatMap(f => f.rings.map((r): Prepared => ({...f, rings: [r], bbox: [r[0], r[1], r[0], r[1]]}))), rest = all.filter(f => f.type !== 1);
     return {features: rest, points, clusters: new ClusterIndex(points, o, sourceMaxZoom), buffer, tolerance, maxzoom: sourceMaxZoom, wraps};
 }
 
@@ -223,7 +225,8 @@ export function prepareGeoJSON(data: any, promoteId?: string, generateId?: boole
     const ring = (pts: number[][]) => {
         const r = new Float64Array(pts.length * 2);
         // (In Web Mercator, as in MapLibre GL JS, the latitude goes through its sine and y stops at the edge of the world: 100° is 80°.)
-        pts.forEach((p, i) => { const lat = P.wraps ? p[1] : Math.max(-P.maxLat, Math.min(P.maxLat, p[1])), y = P.y(p[0], lat); r[i * 2] = P.x(p[0], lat); r[i * 2 + 1] = P.wraps ? Math.max(0, Math.min(1, y)) : y; });
+        // (A coordinate that is a string becomes the number, as in geojson-vt; text that is not a number gives NaN there as here.)
+        pts.forEach((q, i) => { const p = [+q[0], +q[1]], lat = P.wraps ? p[1] : Math.max(-P.maxLat, Math.min(P.maxLat, p[1])), y = P.y(p[0], lat); r[i * 2] = P.x(p[0], lat); r[i * 2 + 1] = P.wraps ? Math.max(0, Math.min(1, y)) : y; });
         return r;
     };
     const add = (f: any, type: 1 | 2 | 3, rings: Float64Array[]) => {
@@ -259,6 +262,8 @@ export function prepareGeoJSON(data: any, promoteId?: string, generateId?: boole
     const walk = (f: any, g: any) => {
         if (!g) return;
         const c = g.coordinates;
+        // A geometry without coordinates is skipped, as in MapLibre GL JS, so that it does not fail the whole source.
+        if (g.type !== 'GeometryCollection' && !(Array.isArray(c) && c.length)) return;
         switch (g.type) {
             case 'Point': add(f, 1, [ring([c])]); break;
             case 'MultiPoint': add(f, 1, c.map((p: number[]) => ring([p]))); break;

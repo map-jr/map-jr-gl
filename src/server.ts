@@ -2,7 +2,7 @@ import type {LngLatBoundsInput} from './geo/lnglat.ts';
 import {EXTENT, MAX_PITCH, TILE_SIZE, Transform, projectionOf, type TileID, demLevel, fitBox, flatName, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
 import {SSR_KEY, applySSROverrides, type SSROverrides, compileLayer, loadSprite, promoteIds, geometrySeeds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style/style.ts';
 import {TileBuilder, type ElevationTile} from './tiles/tiles.ts';
-import {encodePNG, shadeTile, tileImage} from './server/hillshade.ts';
+import {encodePNG, reliefTile, shadeTile, tileImage} from './server/hillshade.ts';
 import {type Shaded, warpParts, warpView} from './server/warp.ts';
 import {filterForm} from './server/filter-form.ts';
 import {covering, fit as globeFit, frame, hidden, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
@@ -617,8 +617,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     style.layers = over === false ? style.layers.map(l => l.metadata?.[SSR_KEY] ? {...l, metadata: {...l.metadata, [SSR_KEY]: undefined}} : l)
         : applySSROverrides(style.layers.map(l => {
             const id = String(l.id).slice(0, 40), own = ssrKeys(l.metadata?.[SSR_KEY], `metadata["map-jr:ssr"] of the layer "${id}"`, LAYER_SSR, warn, seen), set = over && ssrKeys(over[l.id], `overrides["${id}"]`, LAYER_SSR, warn, seen);
-            // (`simplify` of the root is for fills and lines: on a `hillshade` layer it would be the size of a shaded pixel.)
-            return own || set || root ? {...l, metadata: {...l.metadata, [SSR_KEY]: {...root, ...(l.type == 'hillshade' && {simplify: undefined}), ...own, ...(o.precision && {precision: o.precision}), ...set}}} : l;
+            // (`simplify` of the root is for fills and lines: on a `hillshade` or `color-relief` layer it would be the size of a computed pixel.)
+            return own || set || root ? {...l, metadata: {...l.metadata, [SSR_KEY]: {...root, ...((l.type == 'hillshade' || l.type == 'color-relief') && {simplify: undefined}), ...own, ...(o.precision && {precision: o.precision}), ...set}}} : l;
         }));
     if (o.layerFilter) style.layers = style.layers.filter(l => o.layerFilter!(l.id));
     // The description's global state over the style's defaults, and the color scheme as `color-scheme`, as the map sets them (#1426).
@@ -732,7 +732,12 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         return px;
     };
     builder.setContours(Object.fromEntries(Object.entries(style.sources).filter(([, s]) => s.contour).map(([name, s]) => [name, s.contour!])), promoteIds(style), mltSources(style), geometrySeeds(style));
-    for (const [name, src] of Object.entries(style.sources)) if (src.type === 'geojson') builder.setGeoJSON(name, src.data, src.options, src.maxzoom);
+    // Data that the tile builder cannot read (a Polygon with a null ring, `coordinates: null`) fails here, and not in the tile that asks for it.
+    // The source then has no features, the other layers are drawn, and the render warns once for the source (#4282).
+    await Promise.all(Object.entries(style.sources).filter(([, src]) => src.type === 'geojson').map(async ([source, src]) => {
+        try { await builder.setGeoJSON(source, src.data, src.options, src.maxzoom); }
+        catch (e) { const reason = (e as Error)?.message ?? e; warn(`[map-jr-gl] E4282 server render: the data of the GeoJSON source "${source}" could not be read, so the source draws nothing. Check its "data". The error: ${reason}`); }
+    }));
     const items = new Map<string, RenderItem<TileIR | TileImage>[]>(), all: RenderItem<TileIR>[] = [], urls: string[] = [];
     // With `missing`, an image that the server does not have (404) or that is empty (204) gives '', as a vector tile of 404 or
     // 204 is an empty tile: a raster tile draws nothing, and an image source is left out with a warning (#3203).
@@ -758,7 +763,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // its next frame. The tiles of both passes count against one "maxTiles". A tile that fails draws its ground at sea
     // level, as in the map, with one warning for each render.
     const terrain = style.terrain, dem = terrain && terrain.exaggeration > 0 && style.sources[terrain.source];
-    // The elevation tiles by URL, each loaded once for 3D terrain and the hillshade layers.
+    // The elevation tiles by URL, each loaded once for 3D terrain and the hillshade and color-relief layers.
     const dems = new Map<string, Promise<ElevationTile | null>>();
     const demTile = (url: string, encoding: DemEncoding) => { let t = dems.get(url); if (!t) dems.set(url, t = builder.loadElevation({id: req++, url, encoding})); return t; };
     if (dem) {
@@ -804,8 +809,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     }
     const jobs = Object.entries(style.sources).map(async ([source, src]) => {
         if (!layers.some(l => l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)) return;
-        // A `raster-dem` source is loaded for its `hillshade` layers (#3210). The `color-relief` layers are drawn by the client only.
-        const shades = layers.filter(l => l.source === source && l.type === 'hillshade' && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom);
+        // A `raster-dem` source is loaded for its `hillshade` layers (#3210) and its `color-relief` layers (#647).
+        const shades = layers.filter(l => l.source === source && (l.type === 'hillshade' || l.type === 'color-relief') && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom);
         if (src.type === 'raster-dem' && !shades.length) return;
         if (src.coordinates) {
             // An image source is drawn when its corners ([top left, top right, bottom right, bottom left]) are a parallelogram in Mercator: the
@@ -909,10 +914,11 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                 for (const L of on) views.set(L.id, view);
             }
         }
-        // Each `hillshade` layer has its own images, shaded with its paint properties: its tiles are under its id.
+        // Each `hillshade` or `color-relief` layer has its own images, computed with its paint properties: its tiles are under its id.
+        // (A color-relief layer takes the path of a hillshade, with the colors of `reliefTile` in place of the shading.)
         for (const L of src.type === 'raster-dem' ? shades : []) {
             const parts = new Map<object, number[]>(), shown: typeof list = [];
-            // `simplify` of the layer (`overrides` or `map-jr:ssr`) is the size of a shaded pixel in pixels of the view. Its
+            // `simplify` of the layer (`overrides` or `map-jr:ssr`) is the size of a shaded (or colored) pixel in pixels of the view. Its
             // default is 1, and 3 in a first view, whose bytes are in the page (the owner's decision in #3210): a tile of 256
             // pixels on 256 pixels of the view then gives an image of 86 pixels.
             const step = (it: RenderItem<TileIR | TileImage>) => Math.max(1, Math.round((L.ssr?.simplify ?? (firstView ? 3 : 1)) * (it.tile as unknown as ElevationTile).width / (TILE_SIZE * 2 ** (tr.zoom - it.id.z))));
@@ -961,7 +967,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                     // the neighbor tile. The SVG draws it at that size, from one pixel before the tile, and clips it to the tile: the
                     // smoothing of the viewer then goes on across the edge, where an image that ends at the edge showed a step of a
                     // whole pixel of the image, and an image that f does not divide is not stretched against its neighbors.
-                    const cw = i1 - i0, ch = j1 - j0, img = tileImage(shadeTile(L, tr.zoom, tr.bearing, tr.proj, it.id.z, it.id.y, t.width, t.height, t.pixels, src.encoding!, around, f, [i0, j0, cw, ch]), cw + 2 * f, ch + 2 * f, f);
+                    const cw = i1 - i0, ch = j1 - j0, img = tileImage(L.relief ? reliefTile(L, tr.zoom, t.width, t.height, t.pixels, src.encoding!, around, f, [i0, j0, cw, ch]) : shadeTile(L, tr.zoom, tr.bearing, tr.proj, it.id.z, it.id.y, t.width, t.height, t.pixels, src.encoding!, around, f, [i0, j0, cw, ch]), cw + 2 * f, ch + 2 * f, f);
                     shaded.set(t, one = {...img, cover: [(i0 - f) / t.width, (j0 - f) / t.height, img.width * f / t.width, img.height * f / t.height]});
                 }
                 return one;

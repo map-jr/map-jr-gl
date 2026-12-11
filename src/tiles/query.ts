@@ -68,6 +68,11 @@ export interface QuerySet {
     layer: string; sourceLayer?: string; filter?: unknown; also?: unknown; radius: number;
     /** A line layer: the rings of a polygon are drawn as lines, so a feature of a polygon is found near its rings only. */
     ring?: boolean;
+    /**
+     * `circle`: the layer draws circles at the vertices of a feature, so only the vertices are tested (MapLibre GL JS
+     * `circleIntersection`). `fill`: the layer draws polygons only, so a Point feature is never found.
+     */
+    kind?: 'circle' | 'fill';
     /** A circle layer: the first value is true when `circle-pitch-alignment` is `map`, the second when `circle-pitch-scale` is `map`. */
     pitch?: [boolean, boolean];
     /**
@@ -265,7 +270,7 @@ export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: 
     const n = 2 ** q.z, P = projectionOf(q.proj), toLngLat = (x: number, y: number) => { x = (q.x + x / EXTENT) / n; y = (q.y + y / EXTENT) / n; return q.proj == 'world' ? [x, y] : [P.lng(x, y), P.lat(x, y)]; };
     // Without sets there is one question for all the data. With sets (the style layers of a rendered-features query)
     // each feature is read one time and tested for each set.
-    const sets = (q.sets ?? [{layer: undefined as string | undefined, sourceLayer: undefined as string | undefined, filter: q.filter, also: undefined as unknown, radius: q.radius, ring: undefined as boolean | undefined, at: undefined as number[] | undefined}])
+    const sets = (q.sets ?? [{layer: undefined as string | undefined, sourceLayer: undefined as string | undefined, filter: q.filter, also: undefined as unknown, radius: q.radius, ring: undefined as boolean | undefined, kind: undefined as 'circle' | 'fill' | undefined, at: undefined as number[] | undefined}])
         .map(s => {
             const size = 'size' in s && s.size?.scale ? {...s.size, r: compileProp(s.size.a, 'number', s.size.line ? 1 : 5), w: compileProp(s.size.b, 'number', 0), o: compileProp(s.size.o, 'number', 0)} : null;
             // How far from the question a feature of the set can be found, in tile units: the distance of the set, or its
@@ -306,6 +311,7 @@ export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: 
                 // (A set whose distance comes from the feature: the same test with that distance. An offset moves a line by
                 // more than its size at a sharp corner, so such a feature is always read.)
                 if (b && !named && size && !offset && far(b, o, radius)) continue;
+                if (set.kind === 'fill' && f.type === 1) continue;
                 if (!c) {
                     // (A large feature, such as the water of a tile, is near every question: its geometry is read one time.)
                     const was = known?.read[i];
@@ -325,7 +331,9 @@ export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: 
                     tc = []; te = [];
                     for (let i = 0, s = 0; i < ends.length; s = ends[i++]) tc.push(...c.slice(s * 2, ends[i] * 2), c[s * 2], c[s * 2 + 1]), te.push(tc.length / 2);
                 }
-                if (!touches(ring ? 2 : f.type, offset ? offsetLine(tc, te, offset) : tc, te, q.px, q.py, radius, q.box) && !named) continue;
+                // A circle layer draws a circle at each vertex of a line or a polygon, and finds the feature there only.
+                if (set.kind === 'circle' && f.type !== 1) { te = []; for (let k = 1; k <= c.length / 2; k++) te.push(k); }
+                if (!touches(ring ? 2 : set.kind === 'circle' ? 1 : f.type, offset ? offsetLine(tc, te, offset) : tc, te, q.px, q.py, radius, q.box) && !named) continue;
                 // (A tile that is kept for the next question keeps the properties of its features: the answer gets a copy.)
                 const feature: FoundFeature = {source: q.source, sourceLayer: name === GEOJSON_LAYER ? '' : name, id: f.id, type: TYPES[f.type], properties: boxes ? {...f.properties} : f.properties};
                 if (set.layer !== undefined) feature.layer = set.layer;

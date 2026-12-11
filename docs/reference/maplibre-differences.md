@@ -108,8 +108,11 @@ The controls of the compat entry keep the look of MapLibre GL JS, except that th
 
 Where the view has no tile to draw yet, nor a tile of another zoom level that stands in, the map can draw a faint grid of
 small squares fixed to the ground, so that a movement shows before the tiles arrive. MapLibre GL JS shows the background there.
+
 The grid is on by default in `@map-jr/map-jr-gl` ([`loadingGrid`](description.md#loadinggrid) of the description) and
 off in `@map-jr/map-jr-gl/maplibre-compat`, where the option `loadingGrid` of `new Map` or `setLoadingGrid(true)` turns it on.
+The tiles of a source that only `hillshade` or `color-relief` layers use do not count as tiles to draw, so the grid also shows
+under the shading.
 
 ### Larger text and icons for the whole map
 
@@ -140,6 +143,11 @@ each layer, are not supported.
 - **This library:** Text uses the glyph files too. Characters that the files do not have (most ideographs, emoji) and the scripts that the browser shapes (Arabic, Hebrew, Indic scripts) use a font of the browser, or a web font of `fonts`. A label in Arabic can therefore be wider than in MapLibre GL JS and break into more lines with `text-max-width`. The option `localIdeographFontFamily` of `new Map()` and of `setStyle` (`@map-jr/map-jr-gl/maplibre-compat`) has no effect.
 - **Web fonts in `font-faces`, malformed range:** MapLibre GL JS skips a malformed part of a `unicode-range` with a warning and keeps the valid parts. This library drops the whole face (an `error` event, E494), and the glyph files draw its characters.
 - **Web fonts in `font-faces`, no answer:** A label that a face covers stays blank while the face loads. MapLibre GL JS waits for a face that never answers. This library waits 30 s, then fires `error` (E10494), and the glyph files draw the label.
+
+### Tokens and property values in text
+
+- **A token that names a member of `Object.prototype`:** In `text-field` and `icon-image`, MapLibre GL JS replaces a token such as `{constructor}`, `{toString}` or `{__proto__}` with the inherited value when the feature has no property of that name, so it draws text such as `function Object() { [native code] }`. This library replaces such a token only with a property that the feature has, so the token gives no text, and `queryRenderedFeatures` agrees with what is drawn.
+- **A property value that cannot become text:** A GeoJSON property can be an object whose own `toString` and `valueOf` are not functions, such as `{"toString": 1, "valueOf": 1}`. MapLibre GL JS throws when a token of `text-field` or `icon-image` reads such a value (an `error` event). It draws the value as JSON when `get`, `concat` or `format` reads it, and it draws no text when `upcase` reads it (maplibre-gl 6.21.0; `downcase` was not tried). This library gives no text for such a value in each of these cases and writes the warning E4272 once. The other features of the source are drawn.
 
 ### A pattern or a `line-dasharray` for each feature
 
@@ -281,6 +289,19 @@ Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past it
 
 - **MapLibre GL JS:** Rotation, pitch alignment, offsets, class names.
 - This library does the same methods. `pitchAlignment: 'map'` lays a marker on the ground of a map with pitch, and `'auto'` takes the value of `rotationAlignment`, as in MapLibre GL JS. The markers of the description (`MapDescription`) of `@map-jr/map-jr-gl` have no rotation or pitch alignment and stay upright on the screen. `Popup` has the options `focusAfterOpen`, `closeOnMove`, `trackPointer`, `subpixelPositioning` and `padding` with the defaults of MapLibre GL JS, and the methods `trackPointer()`, `setSubpixelPositioning()` and `setPadding()`. A popup without `anchor` chooses its anchor as MapLibre GL JS does: `top` when it is closer than its height to the padded top edge, `bottom` when it is that close to the padded bottom edge, and `left` or `right` when it is closer than half its width to the padded left or right edge. The parts combine (`top-left`, for example), and a popup that is near no edge takes `bottom`. `Marker` has the option `subpixelPositioning` (default `false`) and the method `setSubpixelPositioning()`, which returns the marker, as in MapLibre GL JS. With the default, the marker is on fractions of a pixel while the map moves and on a whole pixel after `moveend`, and `setLngLat()` writes a whole pixel even while the map moves, as in MapLibre GL JS. A popup without `subpixelPositioning` is on whole pixels in every frame, as in MapLibre GL JS. An element of `overlay()` of `@map-jr/map-jr-gl` is placed at subpixel positions in every frame and is never rounded to whole pixels. A popup that follows the pointer moves with the mouse and not with a touch, as in MapLibre GL JS. With the worker renderer, a marker or popup moves in the same frame as the map during a drag, but it can trail an `easeTo`, `flyTo`, a fling or a pinch by about one frame, because the page learns the camera from the worker after the frame. A symbol layer never trails. See [How closely an element of the page follows the map](map.md#overlay).
+
+### `LngLat` and `LngLatBounds`
+
+`LngLat`, `LngLatBounds` (with `intersects`, `adjustAntiMeridian` and `fromLngLat`) and their `convert` methods give the results of MapLibre GL JS:
+
+- `wrap()` keeps 180 and turns -180 into 180.
+- `LngLat.convert(['1', '2'])` makes numbers.
+- `LngLatBounds.convert(null)` and `extend(null)` return `null` and the bounds.
+- `setSouthWest()` and `setNorthEast()` keep a copy.
+
+A longitude or latitude that is not a number, a latitude outside -90 to 90 and an argument of `LngLat.convert()` that is no position throw an `Error` whose message starts with `[map-jr-gl]`. MapLibre GL JS throws `Invalid LngLat…` for the first two. Main-entry methods that build a `LngLat` from the map state use the same class.
+
+One difference stays: `extend()` replaces the corners of the bounds with new `LngLat` objects, and MapLibre GL JS changes the objects in place. A corner that code got from `getSouthWest()` before the call does not change.
 
 ### Trusted Types
 
@@ -648,7 +669,7 @@ Properties:
 
 Layers that the server renderer does not draw:
 
-- The layer types `heatmap` and `color-relief`
+- The layer type `heatmap`
 
 Other:
 

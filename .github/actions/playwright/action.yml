@@ -32,6 +32,9 @@ runs:
     # "Unable to locate package" (#4023). Before each attempt the step refreshes the lists, and when none of them is an
     # Ubuntu source it adds the archive of Ubuntu as a source. A healthy runner lists its source as
     # `mirror+file:/etc/apt/apt-mirrors.txt`, so the test accepts that name too.
+    # Some runners also list packages.microsoft.com, which answers 403 for a while (#4276). Then `apt-get update` fails
+    # and the lists stay stale, so the step disables each source that is not an Ubuntu source and updates again. The
+    # install of the system packages needs only the Ubuntu sources.
     - name: Install Chromium and its system packages
       shell: bash
       run: |
@@ -41,7 +44,16 @@ runs:
         sudo cp ~/apt-debs/*.deb /var/cache/apt/archives/ 2>/dev/null || true
         ok=
         for i in 1 2 3; do
-          sudo timeout -k 15 120 apt-get update || echo "::warning::apt-get update failed (attempt $i of 3)"
+          if ! sudo timeout -k 15 120 apt-get update; then
+            echo "::warning::apt-get update failed (attempt $i of 3)"
+            for f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+              [ -f "$f" ] || continue
+              grep -qE 'ubuntu\.com|apt-mirrors\.txt' "$f" && continue
+              echo "::warning::disabling the package source $f, which is not an Ubuntu source: $(grep -hoE 'https?://[^ ]+' "$f" | head -n 1)"
+              sudo mv "$f" "$f.disabled"
+            done
+            sudo timeout -k 15 120 apt-get update || true
+          fi
           if ! apt-cache policy | grep -qE 'ubuntu\.com/ubuntu|apt-mirrors\.txt'; then
             echo "::warning::the package lists have no Ubuntu source (attempt $i of 3): $(ls /etc/apt/sources.list.d | tr '\n' ' ')"
             codename=$(. /etc/os-release && echo "$VERSION_CODENAME")

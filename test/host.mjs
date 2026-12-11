@@ -1262,11 +1262,31 @@ for (const renderer of renderers) {
             loadingGrid.tiles = (await lines()).n;
             await grid('#f0e8d8', null);
             loadingGrid.none = (await lines()).n;
+            // #4102: a tile of a hillshade source does not cover a slot while the vector tiles are missing, so the grid stays
+            // after the elevation tile has arrived. A map whose only source is the elevation source draws no grid once the
+            // tile is there. (The elevation tile is flat, and the hillshade draws nothing on it.)
+            for (const only of [false, true]) {
+                let served = false;
+                await page.route(/\/t4102\//, route => { const png = new PNG({width: 256, height: 256}); for (let i = 0; i < png.data.length; i += 4) png.data.set([128, 0, 0, 255], i); served = true; return route.fulfill({contentType: 'image/png', body: PNG.sync.write(png)}); });
+                await page.evaluate(([renderer, only]) => {
+                    const t = window.t;
+                    t.grid?.destroy();
+                    const sources = {dem: {type: 'raster-dem', tiles: [location.origin + '/t4102/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 1}, ...only ? {} : {v: {type: 'vector', tiles: [location.origin + '/t3945/{z}/{x}/{y}.pbf']}}};
+                    const layers = [{id: 'bg', type: 'background', paint: {'background-color': '#f0e8d8'}}, ...only ? [] : [{id: 'f', type: 'fill', source: 'v', 'source-layer': 'water', paint: {'fill-opacity': 0}}], {id: 'h', type: 'hillshade', source: 'dem'}];
+                    t.grid = t.lib.createMap(t.gridEl, t.gridSpec = {style: {version: 8, sources, layers}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false});
+                }, [renderer, only]);
+                for (const end = performance.now() + 6000; !served && performance.now() < end;) await new Promise(f => setTimeout(f, 100));
+                // (One reading 3 s after the elevation tile was served, so that the tile has been drawn: a reading before it
+                // would see the grid without the fix too.)
+                await new Promise(f => setTimeout(f, 3000));
+                loadingGrid[only ? 'hillOnly' : 'hillshade'] = !served ? 'not served' : only ? (await until(r => r.n === 0)).n : (await lines()).n > 100;
+                await page.unroute(/\/t4102\//);
+            }
         } catch (e) { loadingGrid.error = String(e); }
         await page.evaluate(() => { const t = window.t; t.grid?.destroy(); t.gridEl?.remove(); t.grid = t.gridEl = undefined; });
         await page.unroute(/\/t3945\//);
-        check(`[${renderer}] loadingGrid: a map without tiles draws the grid by default, darker on a light background and lighter on a dark one; false turns it off, a color sets it, and a map with its tiles or without sources draws none (#3945)`,
-            JSON.stringify(loadingGrid) === JSON.stringify({light: true, off: 0, red: true, dark: true, tiles: 0, none: 0}), JSON.stringify(loadingGrid));
+        check(`[${renderer}] loadingGrid: a map without tiles draws the grid by default, darker on a light background and lighter on a dark one; false turns it off, a color sets it, and a map with its tiles or without sources draws none (#3945); a hillshade tile covers no slot unless the map has no other source (#4102)`,
+            JSON.stringify(loadingGrid) === JSON.stringify({light: true, off: 0, red: true, dark: true, tiles: 0, none: 0, hillshade: true, hillOnly: 0}), JSON.stringify(loadingGrid));
         // #1085: in the main entry, a GeoJSON source without `buffer` keeps 16 pixels past the edges of a tile (the compat
         // entry keeps 128). A line 40 pixels right of a tile edge, 120 pixels wide, is cut at that edge: the tile to the
         // left does not have it. With buffer 128 the tile to the left draws its part.
@@ -1651,26 +1671,34 @@ for (const renderer of renderers) {
             // The browser clamps a canvas that is wider than the GPU allows (16384 pixels in Chromium and WebKit on the Mac):
             // `idle` does not wait for a size that the canvas cannot have. A strip of 6000 × 200 at pixel ratio 3 asks for
             // 18000 × 600, which is wider than that and small enough to allocate (#997: 6000 × 4000 crashed WebKit). The
-            // idle after setPixelRatio comes within 900 ms (an idle that waits for the size takes the whole second of the
-            // wait, while frames still come), and after a jump it comes within 300 ms of the last frame.
-            const clampName = '[worker] a canvas that the browser clamps: idle comes within 900 ms of setPixelRatio and 300 ms of the last frame (#950)';
+            // idle after setPixelRatio comes at most 2 frames of the page after the canvas has its clamped width: an idle
+            // that waits for 18000 waits for the whole second of its limit, while the page runs frames with the canvas at
+            // 16384. (A limit in ms failed on the macOS runner, where the canvas got its size up to a second late; #3811,
+            // #4232. An idle that comes before the canvas has its size counts 0 frames.) After a jump, idle comes within
+            // 300 ms of the last frame.
+            const clampName = '[worker] a canvas that the browser clamps: idle comes within 2 frames of the clamped size after setPixelRatio and 300 ms of the last frame (#950)';
             const clamped = await page.evaluate(async () => {
                 const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:6000px;height:200px;z-index:100'}));
                 const map = new mod.Map({container: el, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#8ac'}}]}, attributionControl: false});
                 const idle = () => new Promise(r => { map.once('idle', () => r(performance.now())); setTimeout(() => r(null), 10000); });
                 await idle();
-                const start = performance.now(), resized = idle();
-                map.setPixelRatio(3);
-                const after = await resized, ratio = after === null ? 'no idle' : Math.round(after - start);
+                // (The width of the canvas in each frame of the page from setPixelRatio until idle.)
+                const widths = []; let counting = true;
+                const count = () => { if (counting) { widths.push(map.getCanvas().width); requestAnimationFrame(count); } };
+                const resized = idle();
+                map.setPixelRatio(3); requestAnimationFrame(count);
+                const after = await resized; counting = false;
+                const atIdle = map.getCanvas().width;
                 let last = 0; map.on('render', () => { last = performance.now(); });
                 const gaps = [];
                 for (let i = 0; i < 3; i++) { const armed = idle(); map.jumpTo({zoom: 14.3 + (i + 1) * 0.0001}); const at = await armed; gaps.push(at === null ? 'no idle' : Math.round(at - last)); }
-                const canvas = [map.getCanvas().width, map.getCanvas().height];
+                const canvas = [map.getCanvas().width, map.getCanvas().height], seen = widths.indexOf(canvas[0]);
+                const late = after === null ? 'no idle' : seen < 0 ? 0 : widths.length - seen;
                 map.remove(); el.remove();
-                return {ratio, gaps, canvas};
+                return {late, frames: widths.length, atIdle, gaps, canvas};
             }).catch(e => ({error: String(e)}));
-            check(clampName, typeof clamped.ratio === 'number' && clamped.ratio < 900 && clamped.gaps?.every(g => typeof g === 'number' && g < 300)
+            check(clampName, typeof clamped.late === 'number' && clamped.late <= 2 && clamped.gaps?.every(g => typeof g === 'number' && g < 300)
                 && clamped.canvas[0] < 18000, JSON.stringify(clamped));
         }
         // 3b2. `patch` (#483): it keeps the fields that `part` leaves out, `undefined` removes a field, and `description` is the last description.

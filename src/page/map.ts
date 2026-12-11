@@ -1,7 +1,7 @@
 import {fetchWith, httpError, withCode, withTimeout, type RequestAnswer} from '../tiles/requests.ts';
 import {checkImage, imageSize, MAX_GEOJSON_BYTES, MAX_IMAGE_PIXELS, MAX_JSON_BYTES, MAX_TILE_BYTES, readBody, readJSON} from '../tiles/bounds.ts';
 import {protocolListeners, protocols, toBytes} from './protocols.ts';
-import {LngLat, LngLatBounds, type LngLatBoundsInput} from '../geo/lnglat.ts';
+import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '../geo/lnglat.ts';
 import type {FilterSpecification} from '../compat/compat-types.ts';
 import {projectionWait} from './projection-stubs.ts';
 import {MAX_PITCH, aboveSeaLevel, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, flats, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from '../geo/geo.ts';
@@ -86,8 +86,8 @@ export interface MapOptions extends CameraOptions, LoadOptions {
     /** Multisample antialiasing for the whole canvas. Smoother polygon edges, at a real cost in fill rate. */
     antialias?: boolean;
     /**
-     * Only in this library: a faint grid where the map has no tile to draw yet, so that a movement
-     * shows before the tiles arrive. `true` takes the color from the background of the style, and a CSS color sets it.
+     * Only in this library: a faint grid where the map has no tile to draw yet (a tile of a source that only `hillshade`
+     * or `color-relief` layers use does not count), so that a movement shows before the tiles arrive. `true` takes the color from the background of the style, and a CSS color sets it.
      * The default is `false`; the main API turns it on (`loadingGrid` of the description).
      */
     loadingGrid?: boolean | string;
@@ -1265,7 +1265,7 @@ export class Map {
 
     // ---- camera ----
     /** Returns the map center. */
-    getCenter() { return new LngLat(this.tr.lng, this.tr.lat); }
+    getCenter() { return lngLat(this.tr.lng, this.tr.lat); }
     /** Returns the zoom level. */
     getZoom() { return this.tr.zoom; }
     /** Returns the bearing in degrees clockwise from north. */
@@ -1330,7 +1330,7 @@ export class Map {
     unproject(point: {x: number; y: number} | [number, number]) {
         const [x, y] = Array.isArray(point) ? point : [point.x, point.y];
         const [lng, lat] = this.tr.unproject(x, y, true);
-        return new LngLat(lng, lat);
+        return lngLat(lng, lat);
     }
     /** Only in this library: whether the far side of the globe hides a position from the camera. It is always `false` for Mercator. */
     isLocationOccluded(lngLat: LngLatLike) {
@@ -1340,7 +1340,7 @@ export class Map {
     /** Returns the smallest box that contains the visible map. */
     getBounds() {
         // (On the globe: the edges of the screen and of the globe, and a pole in view; see `bounds` in globe.ts.)
-        if (this.tr.globeness) return new LngLatBounds(this.tr.globe!.bounds(this.tr));
+        if (this.tr.globeness) return boundsOf(this.tr.globe!.bounds(this.tr));
         // With 3D terrain, as in MapLibre GL JS: the top edge moves down to the horizon, and the corners are taken on the
         // plane of the map center, so that the far ground at the top of the screen is in the box (#898).
         const tr = this.tr, {width: w, height: h} = tr, top = tr.heightAt ? Math.max(0, h / 2 - tr.horizon()) : 0;
@@ -1349,7 +1349,7 @@ export class Map {
             const [mx, my] = tr.screenToMerc(x, y, tr.flatZ, true);
             return tr.toLngLat(mx, my);
         });
-        return new LngLatBounds([Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))]);
+        return boundsOf([Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))]);
     }
     jumpTo(o: CameraInput) {
         // Applied locally as well, so reads immediately after a write are correct even when the engine is in a worker.
@@ -2535,6 +2535,7 @@ export class Map {
             radius: l.type === 'line' ? lineReach(number(l.paint?.['line-width'], 1), number(l.paint?.['line-gap-width'], 0)) : l.type === 'circle' ? number(l.paint?.['circle-radius'], 5) + number(l.paint?.['circle-stroke-width'], 0) : l.type === 'symbol' ? 10 : 0,
             size: size(l),
             ring: l.type === 'line',
+            kind: l.type === 'circle' || l.type === 'fill' ? l.type as 'circle' | 'fill' : undefined,
             // On a tilted map a circle is tested where the shader draws it (see `circleTouches`).
             pitch: l.type === 'circle' ? [l.paint?.['circle-pitch-alignment'] === 'map', l.paint?.['circle-pitch-scale'] !== 'viewport'] as [boolean, boolean] : undefined,
             translate: /^(circle|fill|line|fill-extrusion)$/.test(l.type) ? shift(l.paint?.[`${l.type}-translate`], l.paint?.[`${l.type}-translate-anchor`]) : undefined,
