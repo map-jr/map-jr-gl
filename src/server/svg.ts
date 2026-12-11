@@ -1197,7 +1197,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     // fraction of a pixel is drawn part covered on both sides, which showed a light line along each edge (#3210).
                     // In a view without bearing, the part of the tile that the clip keeps goes onto whole pixels: the neighbors share
                     // each rounded edge, and a device with 2 or 3 pixels for each pixel of the view draws no partial edge either.
-                    if (!pad && !tilt && !it.matrix[1] && !it.matrix[2]) {
+                    if (!tilt && !it.matrix[1] && !it.matrix[2]) {
                         const [x0, y0, x1, y1] = it.clip.map(v => v / Q), k = [0, 1].map(d => {
                             const a = it.matrix[d * 3] * Q, b = it.matrix[4 + d], lo = a * (d ? y0 : x0) + b, hi = a * (d ? y1 : x1) + b, f = (Math.round(hi) - Math.round(lo)) / (hi - lo);
                             return [a * f, Math.round(lo) - a * f * (d ? y0 : x0)];

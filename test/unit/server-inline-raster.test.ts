@@ -17,3 +17,11 @@ test('with inlineImages, a raster tile that answers 204 is empty and its parent 
     assert.equal((await run(204)).includes(parent), false);
     assert.equal((await run(404)).includes(parent), true);
 });
+
+test('with inlineImages, an unrotated raster tile without alpha is drawn on whole pixels, as the URL path draws it (#4335)', async () => {
+    const fetch = (async () => png(2)) as typeof fetch;
+    const {svg} = await renderToSVG({style, center: [13.418056, 52.499167], zoom: 16, width: 300, height: 300, inlineImages: true, fetch} as never);
+    const offsets = [...svg.matchAll(/<g transform="matrix\(([^)]*)\)"[^>]*><image href="data/g)].map(m => m[1].split(' ').slice(4).map(Number));
+    assert.ok(offsets.length > 0, svg.slice(0, 600));
+    for (const [x, y] of offsets) assert.ok(Number.isInteger(x) && Number.isInteger(y), `offset ${x} ${y}`);
+});
