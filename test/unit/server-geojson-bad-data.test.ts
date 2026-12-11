@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {renderToSVG} from '../../src/server.ts';
 
-for (const [what, data] of [['a Polygon with a null ring', {type: 'Polygon', coordinates: [null]}], ['coordinates: null', {type: 'Point', coordinates: null}]] as const) {
+for (const [what, data] of [['a Polygon with a null ring', {type: 'Polygon', coordinates: [null]}], ['a LineString with a null position', {type: 'LineString', coordinates: [[0, 0], null]}]] as const) {
     test(`a GeoJSON source with ${what} warns once and the render resolves with the other layers (#4282)`, async () => {
         const style = {version: 8, sources: {bad: {type: 'geojson', data}, good: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-10, -10], [10, -10], [10, 10], [-10, 10], [-10, -10]]]}}},
             layers: [{id: 'bad', type: 'fill', source: 'bad'}, {id: 'good', type: 'fill', source: 'good', paint: {'fill-color': '#ff0000'}}]};
