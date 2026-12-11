@@ -177,7 +177,8 @@ function surface(tr: Transform, px: number, py: number, r = 1): V3 {
 export function turnTo(tr: Transform, lng: number, lat: number, px: number, py: number, keepSize = true) {
     const lat0 = tr.lat, zoom0 = tr.zoom;
     for (let i = 0; i < 12; i++) {
-        const [mx, my] = toMerc(tr, px, py), dl = ((lng - lngFromMerc(mx)) % 360 + 540) % 360 - 180, dp = lat - latFromMerc(my);
+        // (Not through Mercator, which ends at 85.05°: a place past it could never come under the point; #4132.)
+        const [at, ap] = toLngLat(tr, px, py), dl = ((lng - at) % 360 + 540) % 360 - 180, dp = lat - ap;
         if (Math.abs(dl) < 1e-9 && Math.abs(dp) < 1e-9) break;
         tr.lng = ((tr.lng + dl + 540) % 360 + 360) % 360 - 180;
         tr.lat = clamp(tr.lat + dp, -85.051129, 85.051129);
