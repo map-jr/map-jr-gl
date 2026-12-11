@@ -1482,9 +1482,11 @@ files that a text needs.
 
 - A style without `glyphs`, such as [`elevation-zero.json`](https://map-jr.org/styles?style=elevation-zero), draws all of its text with the web fonts and the fonts of
   the browser.
-- A style with `glyphs` draws its text from the glyph files of its server. A web font then draws only the text that
-  the glyph files do not have: a font or a character that the server does not have, and text that the browser must
-  shape, such as Arabic or Devanagari.
+- A style with `glyphs` draws a character with a web font when the web font is for a name of the label's `text-font`
+  and its `unicode-range` covers the character, as MapLibre GL JS does. The map requests no glyph file for that
+  character, and the glyph files draw the other characters. A web font also draws the text that the glyph files do not
+  have: a font or a character that the server does not have, and text that the browser must shape, such as Arabic or
+  Devanagari.
 
 ### How the map reads a font name
 

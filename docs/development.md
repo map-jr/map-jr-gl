@@ -609,6 +609,12 @@ build of the engine, and it does not behave as Safari in each case. The results 
 `OffscreenCanvas` and its WebGL2 and 2D contexts, and which renderer the map took. Run it when a change touches the
 choice of the renderer, the workers or the canvas, and after a new version of Safari.
 
+In some runs Safari stops answering WebDriver, or ends the session, while the benchmark page runs (#3926). Each
+command of `webdriver.mjs` then fails after 120 seconds (`WD_TIMEOUT_S`), and the benchmark ends with a failure.
+The file `results/<name>-failed.txt`, the summary of the job and the field `stopped` of the JSON file name the status
+line of the page at the last answer, which gives the scenario, the library and the run. The job starts Safari and
+`safaridriver` again before its second benchmark, so that one stop does not fail both.
+
 | Input of a start by hand | Effect |
 |---|---|
 | `safari` | The usual jobs and the job `safari`; the results of Safari go to `bench-results` with the others. |

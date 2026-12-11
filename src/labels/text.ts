@@ -91,6 +91,11 @@ export function lineMiddle(shaped: Shaped, i: number): number {
 export interface Shaper {
     /** A number that changes when the shaper has new glyphs or images, so that text shaped before can come out different. */
     generation?: number;
+    /**
+     * A number that changes when text shaped before can come out with other sizes (new glyph files, fonts or parts), and
+     * not when only the places of its glyphs change (a full atlas that is emptied). `LabelSrc.reach` holds while it is the same.
+     */
+    measures?: number;
     shape(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number): Shaped;
     /** The text in vertical writing (see `Shaped.columns`), or null when it has no character that stands upright in a column. */
     vertical?(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number): Shaped | null }
@@ -301,6 +306,7 @@ abstract class BaseShaper implements Shaper {
     /** The text in work is shaped a second time, because the atlas was emptied during the first (see `shape`). */
     private again = false;
     generation = 0;
+    measures = 0;
     /** `rtl`: the paragraph of the line is right-to-left, which decides the order of a line that mixes directions. */
     protected abstract line(text: string, font: string, spacing: number, rtl?: boolean): ShapedLine;
     /** The width of a piece of text for line breaking, with the letter spacing after its last glyph too. */
@@ -397,7 +403,7 @@ abstract class BaseShaper implements Shaper {
     private loadColumns() {
         if (this.columnsWait) return;
         this.loading++;
-        this.columnsWait = loadColumns().catch((err: Error) => { this.noColumns = true; this.onPartError?.(err); }).finally(() => { this.loading--; this.generation++; this.onGlyphs?.(); });
+        this.columnsWait = loadColumns().catch((err: Error) => { this.noColumns = true; this.onPartError?.(err); }).finally(() => { this.loading--; this.generation++; this.measures++; this.onGlyphs?.(); });
     }
     /** The part of vertical text did not load for this shaper: vertical text is horizontal. */
     noColumns = false;
@@ -459,7 +465,8 @@ abstract class BaseShaper implements Shaper {
         const k = this.imageScale / img.pixelRatio;
         return {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: img.width * k, image: name, imageHeight: img.height * k};
     }
-    reset() { this.cache.clear(); this.generation++; }
+    /** Forgets the shaped text. With `sizes` false, only the places of the glyphs change, and their sizes stay (see `measures`). */
+    reset(sizes = true) { this.cache.clear(); this.generation++; if (sizes) this.measures++; }
 }
 
 /**
@@ -554,6 +561,12 @@ export class EstimateShaper extends BaseShaper {
 }
 
 type Canvas2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
+/**
+ * The ranges of code points of a CSS `unicode-range` ("U+0000-00FF, U+0131, U+02??"), or all code points without one. A part that
+ * is no range covers nothing; the browser does not load such a face.
+ */
+export const codeRanges = (range?: string): number[][] => range ? range.split(',').map(p => { const [a, b = a.replace(/\?/g, 'f')] = p.trim().slice(2).split('-'); return [parseInt(a.replace(/\?/g, '0'), 16), parseInt(b, 16)]; }) : [[0, 1e7]];
 
 /** Single-channel SDF atlas with shelf packing. Works on the main thread and in workers (OffscreenCanvas). */
 export class GlyphAtlas extends BaseShaper {
@@ -672,7 +685,8 @@ export class GlyphAtlas extends BaseShaper {
     warm(fonts: unknown[]) {
         // With glyph files, the file of the first 256 characters of each font stack is requested now, before the tiles
         // arrive: nearly every label needs it, and otherwise its request would wait for the first placement (#371).
-        if (this.glyphsURL) { for (const names of fonts) this.file(Array.isArray(names) ? names.join(',') : String(names), 0); return; }
+        // (A font stack whose face of `font-faces` covers all of 0-255 needs no such file; #4139.)
+        if (this.glyphsURL) { for (const names of fonts) { const stack = Array.isArray(names) ? names.join(',') : String(names); this.face(stack, 0, 255) ?? this.file(stack, 0); } return; }
         const todo = [...new Set(fonts.map(names => this.css(fontKey(names))))];
         const next = () => {
             const css = todo.shift();
@@ -686,12 +700,15 @@ export class GlyphAtlas extends BaseShaper {
     /** The number of times that web fonts were loaded (see `css`). */
     private fontsRev = 0;
 
-    /** Forgets every glyph, e.g. after a web font finishes loading and text must be redrawn with it. */
-    clear(fontsChanged = false) {
+    /**
+     * Forgets every glyph, e.g. after a web font finishes loading and text must be redrawn with it. With `full`, the atlas
+     * is emptied only because it is full: the text keeps its sizes (see `measures`).
+     */
+    clear(fontsChanged = false, full = false) {
         // A canvas context remembers which font it resolved for a given font string, so after new fonts load it
         // would keep drawing with the old fallback. A fresh context resolves them again.
         if (fontsChanged) { this.ctx = this.newContext(); this.warmed.clear(); this.fontsRev++; }
-        this.data.fill(0); this.glyphs.clear(); this.reset(); this.drawnSent();
+        this.data.fill(0); this.glyphs.clear(); this.reset(!full); this.drawnSent();
         this.penX = this.penY = 1; this.shelf = 0;
         this.version++; this.resets++; this.dirty = []; this.keep = false;
     }
@@ -703,6 +720,15 @@ export class GlyphAtlas extends BaseShaper {
      * files do not have (most ideographs, emoji) and text that the browser must shape are drawn with the canvas.
      */
     glyphsURL?: string;
+    /**
+     * The faces of `font-faces` and `fonts` (the engine's `fontsLoaded`), each with its `text-font` name, the code points that it
+     * covers (`codeRanges`), its `face` once it has loaded, and `dropped` when it failed to load.
+     */
+    faces = new Map<string, {name: string; ranges: number[][]; face?: unknown; dropped?: boolean}>();
+    /** Whether a face of a name of the stack covers a code point: true when it has loaded, 0 while it loads (see `faces`). */
+    private face(stack: string, code: number, last = code) {
+        for (const name of stack.split(',')) for (const f of this.faces.values()) if (!f.dropped && f.name === name.trim() && f.ranges.some(([a, b]) => code >= a && last <= b)) return !!f.face || 0;
+    }
     /** Gives the atlas another URL for the glyph files: the files of the URL before are forgotten. */
     setGlyphs(url?: string) { this.glyphsURL = url; this.ranges = new Map(); this.clear(); }
     fetchGlyphs?: (url: string) => Promise<Response>;
@@ -742,7 +768,7 @@ export class GlyphAtlas extends BaseShaper {
                 else if (!found || ranges !== this.ranges) return;
                 // (A file that arrives at a later request replaces the glyphs that the canvas drew for its characters.)
                 else { ranges.set(key, found); this.clear(); this.onReset?.(); }
-                this.generation++; this.onGlyphs?.();
+                this.generation++; this.measures++; this.onGlyphs?.();
             });
     }
     /** A glyph that does not fit in the full atlas (see `keep`): the text waits, and the glyph is not kept. */
@@ -776,7 +802,7 @@ export class GlyphAtlas extends BaseShaper {
         if (this.penY + h + 1 > this.height) {
             if (this.keep) return false;
             // Atlas full: start over. Shaped text holds glyph references, so drop those too.
-            this.clear();
+            this.clear(false, true);
             this.onReset?.();
         }
         g.x = this.penX; g.y = this.penY; g.w = w; g.h = h;
@@ -810,8 +836,11 @@ export class GlyphAtlas extends BaseShaper {
         let g = this.glyphs.get(key);
         if (g) return g;
         const stack = this.glyphsURL && splitFontKey(font)[2];
-        if (stack) {
-            const found = this.fromFile(text, stack);
+        // A face of `font-faces` that covers the character draws it before the glyph file, as in MapLibre GL JS; while the face
+        // loads, the text waits for it (#4139).
+        const face = stack && this.face(stack, text.codePointAt(0)!);
+        if (stack && !face) {
+            const found = face === 0 ? undefined : this.fromFile(text, stack);
             // (A glyph that waits for its file is not kept: the text is shaped again when the file is there.)
             if (found === undefined) { this.waiting = true; return {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: EM / 2}; }
             if (found) { this.glyphs.set(key, found); return found; }

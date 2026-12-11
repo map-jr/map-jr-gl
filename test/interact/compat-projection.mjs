@@ -463,8 +463,14 @@ export default async function compatProjection({page, mode, workerCan}) {
             m.on('move', () => { const p = proposed; setTimeout(() => { state = p; }, 0); });
             window.__follow = {m, el, state: () => state};
         });
+        // (Each step of the drag waits for two frames. WebKit took all of the steps and the release in one frame, so that the
+        // last `move` and the `moveend` fired in one task and the state, set a task later, came after the `moveend`: the map
+        // stayed at 0, and MapLibre GL JS 6.21 does the same with this page. react-map-gl calls jumpTo then; this page does not; #3918.)
         await page.mouse.move(150, 100); await page.mouse.down();
-        await page.mouse.move(100, 100, {steps: 4}); await page.mouse.move(50, 100, {steps: 4});
+        for (let x = 137.5; x >= 50; x -= 12.5) {
+            await page.mouse.move(x, 100);
+            await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        }
         await page.mouse.up();
         await page.waitForTimeout(1500);
         const out = await page.evaluate(() => {
