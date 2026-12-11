@@ -570,9 +570,10 @@ the order of the style, so that an editor such as Illustrator or Inkscape can te
 
 An icon that `icon-text-fit` scales is drawn with `image-rendering: pixelated`, as the map does, when the view has no
 pitch, `icon-size` is the constant 1, `icon-rotate` is the constant 0, and the `pixelRatio` of the image is that of
-its sheet (2 for a sheet whose name ends in `@2x.png`, else 1). The SVG draws every other icon smoothed. A smoothed
-icon that `icon-text-fit` scales fades at its edge into one transparent pixel of the image, as it does in the map and in
-MapLibre GL JS, and the halo of an SDF icon reaches into that pixel.
+its sheet (2 for a sheet whose name ends in `@2x.png`, else 1). The SVG draws every other icon smoothed.
+
+A smoothed icon that `icon-text-fit` scales fades at its edge into one transparent pixel of the image, as it does in the
+map and in MapLibre GL JS, and the halo of an SDF icon reaches into that pixel.
 
 The SVG draws each icon with its `icon-opacity`, and an SDF icon of the sprite in its `icon-color` with the halo of
 `icon-halo-color`, `icon-halo-width` and `icon-halo-blur`. It draws the halo of text, and blurs it when `text-halo-blur`
