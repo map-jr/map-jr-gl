@@ -2024,12 +2024,16 @@ export class GLRenderer {
 
     /**
      * `loadingGrid` (#3945): a grid of 16 by 16 cells, with lines 1.5 CSS pixels wide, on each tile of the view (`gridTiles`) where no
-     * source has a tile, nor a tile of another zoom that stands in, so that the movement of the camera shows before the tiles
+     * source has a tile, nor a tile of another zoom that stands in (a source of hillshade or color-relief layers counts only
+     * in a map without another source), so that the movement of the camera shows before the tiles
      * arrive. It is drawn with the program `grid`, one draw for each tile, with the matrix of the tile, so it follows the
      * pitch and the globe, and with 3D terrain it is in the picture of the ground tile. A map without a source of tiles draws none.
      */
     private drawGrid(s: Scene, tr: Transform, bySource: Map<string, RenderItem<GLTile>[]>, target: [number, number], pass: string) {
-        const gl = this.gl, lists = [...bySource.values()].filter(l => !l[0]?.corners);
+        // (A tile of a source of hillshade or color-relief layers does not cover a slot, unless the map has no other source
+        // of tiles: shading alone does not show that the map is still loading, #4102.)
+        const gl = this.gl, all = [...bySource].filter(([, l]) => !l[0]?.corners), dem = new Set(s.layers.filter(L => L.type === 'hillshade' || L.type === 'color-relief').map(L => L.source));
+        const own = all.filter(([k]) => !dem.has(k)), lists = (own.length ? own : all).map(([, l]) => l);
         // (A frame whose program `grid` has not linked yet draws no grid and asks for the next frame. The picture of a ground
         // tile is kept until its tiles change, so it waits for the link.)
         if (!lists.length || pass !== 'ground' && !this.linked('grid') && (this.fading = true)) return;

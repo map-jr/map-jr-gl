@@ -1262,11 +1262,29 @@ for (const renderer of renderers) {
             loadingGrid.tiles = (await lines()).n;
             await grid('#f0e8d8', null);
             loadingGrid.none = (await lines()).n;
+            // #4102: a tile of a hillshade source does not cover a slot while the vector tiles are missing, so the grid stays
+            // after the elevation tile has arrived. A map whose only source is the elevation source draws no grid once the
+            // tile is there. (The elevation tile is flat, and the hillshade draws nothing on it.)
+            for (const only of [false, true]) {
+                let served = false;
+                await page.route(/\/t4102\//, route => { const png = new PNG({width: 256, height: 256}); for (let i = 0; i < png.data.length; i += 4) png.data.set([128, 0, 0, 255], i); served = true; return route.fulfill({contentType: 'image/png', body: PNG.sync.write(png)}); });
+                await page.evaluate(([renderer, only]) => {
+                    const t = window.t;
+                    t.grid?.destroy();
+                    const sources = {dem: {type: 'raster-dem', tiles: [location.origin + '/t4102/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 1}, ...only ? {} : {v: {type: 'vector', tiles: [location.origin + '/t3945/{z}/{x}/{y}.pbf']}}};
+                    const layers = [{id: 'bg', type: 'background', paint: {'background-color': '#f0e8d8'}}, ...only ? [] : [{id: 'f', type: 'fill', source: 'v', 'source-layer': 'water', paint: {'fill-opacity': 0}}], {id: 'h', type: 'hillshade', source: 'dem'}];
+                    t.grid = t.lib.createMap(t.gridEl, t.gridSpec = {style: {version: 8, sources, layers}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false});
+                }, [renderer, only]);
+                for (const end = performance.now() + 6000; !served && performance.now() < end;) await new Promise(f => setTimeout(f, 100));
+                await new Promise(f => setTimeout(f, 1000));
+                loadingGrid[only ? 'hillOnly' : 'hillshade'] = !served ? 'not served' : only ? (await until(r => r.n === 0)).n : (await until(r => r.n > 100)).n > 100;
+                await page.unroute(/\/t4102\//);
+            }
         } catch (e) { loadingGrid.error = String(e); }
         await page.evaluate(() => { const t = window.t; t.grid?.destroy(); t.gridEl?.remove(); t.grid = t.gridEl = undefined; });
         await page.unroute(/\/t3945\//);
-        check(`[${renderer}] loadingGrid: a map without tiles draws the grid by default, darker on a light background and lighter on a dark one; false turns it off, a color sets it, and a map with its tiles or without sources draws none (#3945)`,
-            JSON.stringify(loadingGrid) === JSON.stringify({light: true, off: 0, red: true, dark: true, tiles: 0, none: 0}), JSON.stringify(loadingGrid));
+        check(`[${renderer}] loadingGrid: a map without tiles draws the grid by default, darker on a light background and lighter on a dark one; false turns it off, a color sets it, and a map with its tiles or without sources draws none (#3945); a hillshade tile covers no slot unless the map has no other source (#4102)`,
+            JSON.stringify(loadingGrid) === JSON.stringify({light: true, off: 0, red: true, dark: true, tiles: 0, none: 0, hillshade: true, hillOnly: 0}), JSON.stringify(loadingGrid));
         // #1085: in the main entry, a GeoJSON source without `buffer` keeps 16 pixels past the edges of a tile (the compat
         // entry keeps 128). A line 40 pixels right of a tile edge, 120 pixels wide, is cut at that edge: the tile to the
         // left does not have it. With buffer 128 the tile to the left draws its part.
