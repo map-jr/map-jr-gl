@@ -600,7 +600,7 @@ export function svgParts(s: SVGScene): SVGParts {
     // The keys of the raster tiles that can have alpha in a view without bearing and pitch (#3754): a source with a tile whose header
     // allows alpha, or with a tile that the SVG links, whose alpha the server cannot know. (In a turned or tilted view, edges that meet
     // and add up left light lines along the tiles in Chromium with or without a GPU, measured; there the tiles still overlap.)
-    const blends = new Set(tilt ? [] : [...s.items].filter(([k, l]) => !k.startsWith(HILLSHADE) && l.every(it => !it.matrix[1] && !it.matrix[2]) && l.some(it => 'href' in it.tile && (it.tile.alpha || !it.tile.href.startsWith('data:')))).map(([k]) => k));
+    const blends = new Set(tilt ? [] : [...s.items].filter(([k, l]) => !k.startsWith(HILLSHADE) && l.every(it => !it.matrix[1] && !it.matrix[2]) && l.some(it => 'href' in it.tile)).map(([k]) => k));
     // With 3D terrain, what the ground of the view covers (see `hider`).
     const hide = hider(tr);
     // (In a tilted view the clip is the part of the tile in front of the near plane, on the screen in path units. On the
