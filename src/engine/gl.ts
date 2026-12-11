@@ -608,7 +608,7 @@ void main() {
   // A color alpha below -9.5 marks a distance-field icon that icon-text-fit stretches, whose quad has the border (see
   // iconQuads): red holds the color (r * 65536 + g * 256 + b, of 0 to 255), green and blue the corner, and the alpha -10 - wh.
   if (c.a < -9.5) { t = bordered(c.gb, -10.0 - c.a, fade); c = vec4(floor(c.r / 65536.0), mod(floor(c.r / 256.0), 256.0), mod(c.r, 256.0), 255.0) / 255.0; }
-  // A color alpha of -3 marks a stretched image: its color holds the corner of its place in the sheet and its size (width * 4096 + height).
+  // A color alpha of -3 marks an image inside text (see iconQuads): its color holds the corner of its place in the sheet and its size (width * 4096 + height).
   // A color alpha of -4 marks an image whose quad has the border: an icon on the ground of the globe (see groundBorder)
   // and an icon that icon-text-fit stretches (see iconQuads).
   else if (c.a < -3.5) { o = bordered(c.rg, c.b, fade) * fade * fract(v_alpha) / 0.999; return; }

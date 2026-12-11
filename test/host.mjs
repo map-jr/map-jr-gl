@@ -2797,7 +2797,9 @@ for (const renderer of renderers) {
 
         // #2672: a stretched icon from a sprite sheet does not show a sliver of the next image of the sheet. The sheet has a green
         // image and a red image side by side, and `icon-text-fit` draws the green one much larger. A pixel that mixes green with red is a sliver.
-        // (`icon-size` is not 1, because an icon of size 1 on a still map reads single texels and has no sliver.)
+        // (`icon-size` is not 1, because an icon of size 1 on a still map reads single texels and has no sliver. The icon fades into
+        // the map at its edge, as in MapLibre GL JS (#3957): a pixel of green over the beige land has as much blue as red, and a
+        // sliver has red and no blue.)
         await page.route(/\/test-sprite-2672\//, route => {
             if (route.request().url().includes('.json')) return route.fulfill({contentType: 'application/json', body: JSON.stringify({a: {x: 0, y: 0, width: 20, height: 20, pixelRatio: 1}, b: {x: 20, y: 0, width: 20, height: 20, pixelRatio: 1}})});
             route.fulfill({contentType: 'image/png', body: halvesPNG(40, 20, [0x00, 0xc0, 0x00], [0xff, 0x00, 0x00])});
@@ -2813,7 +2815,7 @@ for (const renderer of renderers) {
             const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bitmap.width, height: bitmap.height}).getContext('2d');
             c.drawImage(bitmap, 0, 0);
             let green = 0, red = 0;
-            for (let y = 240; y < 360; y++) { const d = c.getImageData(350, y, 200, 1).data; for (let i = 0; i < d.length; i += 4) { if (d[i] < 80 && d[i + 1] > 120 && d[i + 2] < 80) green++; if (d[i] > 30 && d[i + 1] > 40 && d[i + 2] < 40) red++; } }
+            for (let y = 240; y < 360; y++) { const d = c.getImageData(350, y, 200, 1).data; for (let i = 0; i < d.length; i += 4) { if (d[i] < 80 && d[i + 1] > 120 && d[i + 2] < 80) green++; if (d[i] > 30 && d[i + 1] > 40 && d[i + 2] < 40 && d[i] > d[i + 2] + 25) red++; } }
             return {green, red};
         }, (await page.screenshot()).toString('base64'));
         check(`[${renderer}] a stretched icon of a sprite sheet shows none of the next image of the sheet at its edge (#2672)`, sliver.green > 2000 && sliver.red === 0, JSON.stringify(sliver));
