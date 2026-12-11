@@ -16,7 +16,7 @@ import type {ElevationTile, FeatureStates, Hub, TileBackend, TileRequest} from '
 import {globeBuild, overlaps, type TileGL} from '../tiles/tile.ts';
 import {newPMCache} from '../tiles/tile-fetch.ts';
 import {isPartFailure, oncePerPart, part, type PartName} from './parts.ts';
-import {RARE_LAYERS, hasSpace} from './gl-names.ts';
+import {rareLayer, hasSpace} from './gl-names.ts';
 
 export interface CameraOptions {
     center?: LngLatLike; zoom?: number; bearing?: number; pitch?: number; /** The roll in degrees. */ roll?: number; /** Space at the edges covered by other things: top, right, bottom, left. */ padding?: [number, number, number, number];
@@ -1012,7 +1012,7 @@ export class Engine {
         if (style.glyphs !== this.atlas.glyphsURL) { this.atlas.setGlyphs(style.glyphs); this.relabel(); }
         // The layer types whose code loads on demand: it is part of the first complete picture, as the sprite is (#2215).
         // When it arrives, the pictures of the 3D terrain that were drawn without these layers are stale.
-        if (!this.layerLoad && style.layers.some(l => RARE_LAYERS.test(l.type))) {
+        if (!this.layerLoad && style.layers.some(rareLayer)) {
             this.spritePending++;
             this.layerLoad = part('layers').then(m => { this.layerCode = m; this.styleVersion++; }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); })
                 .finally(() => { this.spritePending--; this.invalidate(); });

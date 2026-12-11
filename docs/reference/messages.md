@@ -285,12 +285,28 @@ server render: the font URLs <urls> has no @font-face in the first view. Give an
 server render: the layer "<id>" has a line-blur that differs between features, and the SVG draws every line of a tile with the blur of its first feature. The map draws each feature with its own blur. To draw the same in both, use a blur that depends on the zoom only.
 ```
 
+## E4106
+
+`Warning` `Main API` `Development build only`
+
+```text
+<layer>: "<property>" reads ["raster-value"], which has a value only in "raster-color" of a raster layer, so it is 0 here. Write ["raster-value"] only in "raster-color".
+```
+
 ## E10206
 
 `Warning` `Compat entry` `Development build only`
 
 ```text
 <member> is not available in @map-jr/map-jr-gl/maplibre-compat. Remove the use, or see docs/reference/maplibre-differences.md for what replaces it.
+```
+
+## E14106
+
+`Warning` `Main API` `Development build only`
+
+```text
+<layer>: "<property>" has no effect without "raster-color". Add "raster-color" with a ramp on ["raster-value"], or remove "<property>".
 ```
 
 ## E8

@@ -1,5 +1,6 @@
 /**
- * The layer types that only some maps have (#2215): `heatmap`, `hillshade` and `color-relief`. Their shaders and the
+ * The layer types that only some maps have (#2215): `heatmap`, `hillshade` and `color-relief`, and raster layers with
+ * `raster-color` (#4106). Their shaders and the
  * code that draws them are a part of the library that loads on demand (see parts.ts): the engine loads it when the
  * style has a layer of one of these types, and the renderer draws such a layer once it is there. The functions run as
  * methods of the renderer: each is called with `fn.call(this, ...)` and reads the members of the renderer (see
@@ -8,7 +9,7 @@
 import {EXTENT, TILE_SIZE, type Transform} from '../geo/geo.ts';
 import {SHADERS, VS_COMMON, FS_CLIP_SCREEN, TERRAIN_GLSL, type GLTile, type Scene} from './gl.ts';
 import type {CompiledLayer} from '../style/style.ts';
-import {paintT} from '../style/expr.ts';
+import {paintT, colorRamp} from '../style/expr.ts';
 import {LIGHTS, hillshadeLights} from '../style/hillshade-lights.ts';
 import type {RenderItem} from '../labels/placement.ts';
 
@@ -110,8 +111,41 @@ void main() {
   while (r - l > 1) { int m = (l + r) / 2; if (e < stop(m)) r = m; else l = m; }
   float d = stop(r) - stop(l);
   o = mix(texelFetch(u_ramp, ivec2(l, 0), 0), texelFetch(u_ramp, ivec2(r, 0), 0), d > 0.0 ? clamp((e - stop(l)) / d, 0.0, 1.0) : 0.0) * u_opacity;
+}`],
+
+    // A raster layer with `raster-color` (#4106), as the Mapbox style specification describes it: the value of a pixel
+    // is `raster-color-mix` (u_mix) applied to its red, green and blue, plus the fourth number, and `u_ramp` has the color
+    // at 256 values spread over `raster-color-range` (u_range: its start and 1 / its length). The alpha of the pixel
+    // applies to the color, and u_adjust.x has `raster-opacity` and the fade-in of the tile (see the raster shader).
+    rasterColor: [SHADERS.raster[0], `
+uniform sampler2D u_image; uniform sampler2D u_ramp; uniform vec4 u_clip; uniform mat3 u_screen; uniform vec3 u_adjust; uniform vec4 u_mix; uniform vec2 u_range; in vec3 v_uvq; in vec2 v_tile; in float v_fold; out vec4 o;
+void main() {
+  ${FS_CLIP_SCREEN}
+  if (v_fold < 0.0) discard;
+  vec4 c = texture(u_image, v_uvq.xy / v_uvq.z);
+  float t = clamp((dot(c.a > 0.0 ? c.rgb / c.a : c.rgb, u_mix.rgb) + u_mix.a - u_range.x) * u_range.y, 0.0, 1.0);
+  o = texture(u_ramp, vec2((t * 255.0 + 0.5) / 256.0, 0.5)) * c.a * u_adjust.x;
 }`]
 });
+}
+
+/**
+ * Sets the uniforms of a raster layer with `raster-color` (#4106). The ramp is made again when `raster-color-range` has
+ * changed (a zoom curve, a transition), and the texture of the ramp before is deleted. No tile is built again.
+ */
+export function rasterColor(this: any, L: CompiledLayer, u: Record<string, WebGLUniformLocation>, zoom: number) {
+    const gl: WebGL2RenderingContext = this.gl, p = L.p, r = p.colorRange.eval(zoom), m = p.colorMix.eval(zoom), at = r + '';
+    if (L.rampAt !== at) {
+        const old = L.ramp && this.ramps.get(L.ramp);
+        if (old) { gl.deleteTexture(old); this.ramps.delete(L.ramp); }
+        L.rampAt = at;
+        L.ramp = colorRamp(JSON.parse(L.paint['raster-color']), Array.from({length: 256}, (_, i) => r[0] + (r[1] - r[0]) * i / 255));
+    }
+    gl.uniform4f(u.u_mix, m[0], m[1], m[2], m[3]);
+    gl.uniform2f(u.u_range, r[0], 1 / (r[1] - r[0] || 1));
+    gl.uniform1i(u.u_ramp, 1);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.rampTexture(L.ramp));
+    gl.activeTexture(gl.TEXTURE0);
 }
 
 /** Sets the uniforms of a `hillshade` or a `color-relief` layer (`u`: the uniforms of its program) before its tiles are drawn. */

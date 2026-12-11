@@ -633,7 +633,7 @@ void main() {
  * the atmosphere of the globe, which the renderer adds from the part of the globe (see `linkGlobe`), `space` and `stars`,
  * the space around it, which it adds from the part `space` (see `drawSky`), or one of the layer types that the part `layers` adds (see layers-more.ts).
  */
-type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'sphere' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
+type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'sphere' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'rasterColor' | 'debug';
 /**
  * The second order of a frame on the globe (see `groundFrame` in placement.ts) at the point (u, v) of a symbol: for
  * x on the screen with k = 0, for y with k = 1. Without it (Mercator, a frame of four numbers, no frame) it is 0.
@@ -718,7 +718,7 @@ const nthBatch = (it: RenderItem<GLTile>, id: string, key1: string, k: number): 
 
 interface Program { prog: WebGLProgram; u: Record<string, WebGLUniformLocation>; shaders?: WebGLShader[]; /** The globe variant: the frame whose globe it has. */ frame?: number }
 /** The programs that have a globe variant (see `GLOBE_GLSL`). */
-const GLOBE_PROGRAMS = new Set(['grid', 'sphere', 'fill', 'pattern', 'edge', 'line', 'lineStep', 'linePattern', 'circle', 'heat', 'raster', 'hillshade', 'color-relief', 'icon', 'extrusion', 'terrain']);
+const GLOBE_PROGRAMS = new Set(['grid', 'sphere', 'fill', 'pattern', 'edge', 'line', 'lineStep', 'linePattern', 'circle', 'heat', 'raster', 'rasterColor', 'hillshade', 'color-relief', 'icon', 'extrusion', 'terrain']);
 /** Floats for one corner of an icon: see `a_v` and `a_d` of the `icon` program. */
 const ICON_VERTEX = 7;
 interface IconBuffers {
@@ -1679,9 +1679,11 @@ export class GLRenderer {
             let items = bySource.get(L.source!);
             if (!items) continue;
             if (L.type === 'raster' || L.type === 'hillshade' || L.type === 'color-relief') {
-                if (L.type !== 'raster' && !s.layerCode) continue;
+                // (A raster layer with `raster-color` is drawn by the part `layers` too, #4106: see rasterColor in layers-more.ts.)
+                const colored = L.type === 'raster' && L.paint?.['raster-color'] != null;
+                if ((L.type !== 'raster' || colored) && !s.layerCode) continue;
                 // (`raster` and not `L` in the function below: a function of the loop that reads `L` keeps it in an object made for each layer.)
-                const u = use(L.type), p = L.p, raster = L.type === 'raster';
+                const u = use(colored ? 'rasterColor' : L.type), p = L.p, raster = L.type === 'raster';
                 gl.activeTexture(gl.TEXTURE0);
                 gl.uniform1i(u.u_image, 0);
                 gl.bindVertexArray(this.globe ? this.globeGrid().vao : this.quad);
@@ -1698,6 +1700,7 @@ export class GLRenderer {
                     gl.uniform2f(u.u_bright, p.brightnessMin.eval(zoom), p.brightnessMax.eval(zoom));
                     const h = p.hueRotate.eval(zoom) * Math.PI / 180, sn = Math.sin(h), cs = Math.cos(h);
                     gl.uniform3f(u.u_spin, (2 * cs + 1) / 3, (-Math.sqrt(3) * sn - cs + 1) / 3, (Math.sqrt(3) * sn - cs + 1) / 3);
+                    if (colored) s.layerCode!.rasterColor.call(this, L, u, zoom);
                 } else s.layerCode!.demUniforms.call(this, L, u, zoom, s.tr.bearing);
                 // A map at rest, at any pitch: the image (raster, hillshade or color-relief) moves by less than a pixel, so that its pixels are on the pixels of
                 // the screen. An image between the pixels is blurred. The rule is that of MapLibre GL JS: the center of the

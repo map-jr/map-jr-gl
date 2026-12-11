@@ -61,6 +61,43 @@ Gives the elevation at a position from a `raster-dem` source.
 Unlike maplibre-contour, it leaves out a tile whose lines would cross the cells of its grid more than 1,000,000 times
 (for example elevation tiles read with the wrong `encoding`), and it warns one time for each source id on the page.
 
+### Colors for a single-band raster: `raster-color`
+
+- **MapLibre GL JS:** A `raster` layer has no `raster-color`, `raster-color-mix` or `raster-color-range`, and its style validation rejects them. A gray data tile (temperature, rain, elevation) needs a server or a protocol handler that colors it.
+- **This library (both entries):** A `raster` layer colors each pixel by its value, with the three paint properties that the Mapbox style specification describes. A style that uses them draws only here and in Mapbox GL JS.
+
+| Property | Value | Default |
+| --- | --- | --- |
+| `raster-color` | A color expression on `["raster-value"]`, usually `interpolate`. The map evaluates it at 256 values that are spread evenly over `raster-color-range`. | none: without it the layer draws the image as it is |
+| `raster-color-mix` | `[r, g, b, offset]`. The value of a pixel is `r * red + g * green + b * blue + offset`, with each channel from 0 to 1. The alpha of the pixel applies to the color. | `[0.2126, 0.7152, 0.0722, 0]` (the luminance) |
+| `raster-color-range` | `[min, max]`: the values that the ramp covers. A value below `min` or above `max` takes the color at `min` or at `max`. | `[0, 1]` |
+
+```js
+// Both entries: the paint of a raster
+// layer, from blue (0) to red (1).
+const paint = {
+  'raster-color': [
+    'interpolate',
+    ['linear'],
+    ['raster-value'],
+    0,
+    'blue',
+    1,
+    'red',
+  ],
+  // The red channel only.
+  'raster-color-mix': [1, 0, 0, 0],
+  'raster-color-range': [0, 1],
+};
+```
+
+A change of one of the three properties draws again and requests no tile. The code that draws them loads on demand, with the code of the `heatmap`, `hillshade` and `color-relief` layers, so a map without `raster-color` downloads nothing more for it. These are the limits:
+
+- With `raster-color`, the map does not apply `raster-hue-rotate`, `raster-saturation`, `raster-contrast` or the `raster-brightness-*` properties.
+- The server render (`renderToSVG`, `renderToImage`) leaves such a layer out and warns.
+- The development build warns when `["raster-value"]` appears in another property, and when `raster-color-mix` or `raster-color-range` is set without `raster-color`.
+- Mapbox GL JS also reads `raster-color-scale` and the `raster-array` source, which this library does not have.
+
 ### The source property `geometrySeed`
 
 - **MapLibre GL JS:** A paint value comes from the id and the properties of a feature, so all polygons of one feature look the same. Tiles that merge many buildings into one feature draw them in one color.
