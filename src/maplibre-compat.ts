@@ -103,7 +103,8 @@ export {Evented};
  * option `subpixelPositioning` of MapLibre GL JS.
  */
 export class Marker extends CoreMarker {
-    constructor(options: MarkerOptions = {}) { super(options); this.setSubpixelPositioning(!!options.subpixelPositioning); }
+    // The default pin has the anchor `center` and the offset [0, -14], as in MapLibre GL JS. The main entry keeps `bottom` and [0, 0].
+    constructor(options: MarkerOptions = {}) { super(options.element ? options : {...options, anchor: options.anchor ?? 'center', offset: options.offset ?? [0, -14]}); this.setSubpixelPositioning(!!options.subpixelPositioning); }
     /**
      * Places the marker on fractions of a pixel (`true`) or on whole pixels (`false`, the default). As in MapLibre GL JS,
      * a marker without it is on fractions of a pixel while the map moves and on a whole pixel after `moveend` (#2160), and `setLngLat` rounds even while the map moves (#2226).
