@@ -259,6 +259,8 @@ export function prepareGeoJSON(data: any, promoteId?: string, generateId?: boole
     const walk = (f: any, g: any) => {
         if (!g) return;
         const c = g.coordinates;
+        // A geometry without coordinates is skipped, as in MapLibre GL JS, so that it does not fail the whole source.
+        if (g.type !== 'GeometryCollection' && !(Array.isArray(c) && c.length)) return;
         switch (g.type) {
             case 'Point': add(f, 1, [ring([c])]); break;
             case 'MultiPoint': add(f, 1, c.map((p: number[]) => ring([p]))); break;
