@@ -2959,6 +2959,9 @@ for (const renderer of renderers) {
         // (While the map moves, the engine says how many icons it placed among the labels: none of those of the buffers.)
         await page.evaluate(() => { const t = window.t; t.placed = []; t.host.listen('stats', e => t.placed.push(e.labels)); });
         const flat = await shot({bearing: 0, pitch: 0});
+        // (The count starts when the new style has settled: a `stats` of the first frames after the update also counts
+        // the labels of the style before while they fade out. The first count was 25 on the macOS Firefox runner; #4052.)
+        await page.evaluate(() => window.t.placed.splice(0));
         // (A turn in one step: the frame of the turn keeps the old order of the icons, and the frame after it, which
         // nothing else asks for, has the order of symbol-z-order.)
         await page.evaluate(() => window.t.host.moveTo({bearing: 40, pitch: 50}));
