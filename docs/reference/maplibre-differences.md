@@ -340,7 +340,7 @@ Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past it
 ### `render` events with the worker renderer
 
 - **MapLibre GL JS:** `render` fires once for each frame. A `render` listener that takes longer than a frame slows the drawing of the map to the pace of the listener.
-- **This library:** With the worker renderer, the worker does not wait for the page. While the `render` listeners of the last frame still run, the worker goes on drawing, and the page fires one `render` for the frames that it drew in that time. So a listener that takes longer than a frame gets fewer `render` events than the map draws frames, and in each `render` the camera of the page (`project()`, `getZoom()`, the markers) is that of the last frame that the worker reported. With the main renderer, `render` fires once for each frame, as in MapLibre GL JS.
+- **This library:** With the worker renderer, the worker goes on drawing while the `render` listeners of the last frame run, and the page then fires one `render` for the frames that the worker drew in that time. A listener that takes longer than a frame gets fewer `render` events than the map draws frames. In each `render`, the camera of the page (`project()`, `getZoom()`, the markers) is that of the last frame that the worker reported. With the main renderer, `render` fires once for each frame, as in MapLibre GL JS.
 
 ### Data events of tiles
 
