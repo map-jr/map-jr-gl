@@ -223,7 +223,8 @@ export function prepareGeoJSON(data: any, promoteId?: string, generateId?: boole
     const ring = (pts: number[][]) => {
         const r = new Float64Array(pts.length * 2);
         // (In Web Mercator, as in MapLibre GL JS, the latitude goes through its sine and y stops at the edge of the world: 100° is 80°.)
-        pts.forEach((p, i) => { const lat = P.wraps ? p[1] : Math.max(-P.maxLat, Math.min(P.maxLat, p[1])), y = P.y(p[0], lat); r[i * 2] = P.x(p[0], lat); r[i * 2 + 1] = P.wraps ? Math.max(0, Math.min(1, y)) : y; });
+        // (A coordinate that is a string becomes the number, as in geojson-vt; text that is not a number gives NaN there as here.)
+        pts.forEach((q, i) => { const p = [+q[0], +q[1]], lat = P.wraps ? p[1] : Math.max(-P.maxLat, Math.min(P.maxLat, p[1])), y = P.y(p[0], lat); r[i * 2] = P.x(p[0], lat); r[i * 2 + 1] = P.wraps ? Math.max(0, Math.min(1, y)) : y; });
         return r;
     };
     const add = (f: any, type: 1 | 2 | 3, rings: Float64Array[]) => {
