@@ -169,13 +169,17 @@ function outsideIsolates(para: string): string {
  * paragraph. A run of level 1 is drawn from right to left (RLM, see `glyph`) in a right-to-left paragraph, or when it has
  * a character of another direction.
  */
-function styleRuns(text: string, rtl: boolean): string[] {
+function styleRuns(text: string, rtl: boolean, split = false): string[] {
     const runs: {mark: string; text: string}[] = [];
-    let mark = '';
+    let mark = '', right: boolean = false;
     for (const g of graphemes(text)) {
         if (g.length === 1 && g >= '' && g <= '') { mark = g; continue; }
         const last = runs[runs.length - 1];
-        if (last?.mark === mark) last.text += g; else runs.push({mark, text: g});
+        // (`split`: a run of right-to-left letters is a run of its own, so that the letters of another script next to it can be
+        // drawn from a local font; a space stays with the run before it.)
+        const was: boolean = right;
+        if (split && !/^\s/.test(g)) right = RTL.test(g);
+        if (last?.mark === mark && (!split || right === was)) last.text += g; else runs.push({mark, text: g});
         mark = '';
     }
     // (1: right-to-left, 0: left-to-right, -1: no letter.)
@@ -616,7 +620,10 @@ export class GlyphAtlas extends BaseShaper {
         // that line has styles (`styleRuns`). (A line of a right-to-left paragraph that has a character of another
         // direction starts with RLM, which the canvas draws from right to left; see `glyph`.)
         const whole = text.replace(STYLE_CHARS, ''), mixed = rtl && MIXED.test(whole);
-        const parts = !COMPLEX.test(text) ? graphemes(text) : this.upright ? columnsCode!.runs(text, this.rtl) : text !== whole ? styleRuns(text, rtl) : [mixed ? RLM + whole : whole];
+        // In a style with glyphs, Hebrew and Arabic keep their place and a glyph from a local font drops (`LOCAL_DROP`), so a line that
+        // has both is drawn in runs, each of one kind (#4027).
+        const localMix = !!this.glyphsURL && !this.upright && RTL.test(whole) && (IDEOGRAPH.test(whole) || LOCAL_SCRIPTS.test(whole));
+        const parts = !COMPLEX.test(text) ? graphemes(text) : this.upright ? columnsCode!.runs(text, this.rtl) : text !== whole || localMix ? styleRuns(text, rtl, localMix) : [mixed ? RLM + whole : whole];
         const {glyphs, chars} = this.styled(parts, (p, own) => this.imageGlyph(p) ?? this.glyph(p, own ?? font));
         let width = spacing * Math.max(0, glyphs.length - 1);
         for (const g of glyphs) width += g.advance;
