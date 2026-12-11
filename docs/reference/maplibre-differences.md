@@ -399,7 +399,7 @@ One difference stays: `extend()` replaces the corners of the bounds with new `Ln
 ### `Marker`, `Popup`
 
 - **MapLibre GL JS:** Full API.
-- **This library:** The usual parts of the API: position, popup, drag, anchor, offset. `Map.remove()` removes the popups and the markers of the map from the page at once, and each open popup fires `close`, as in MapLibre GL JS. `offset` and `setOffset` take `[x, y]`, `{x, y}` or a `Point`. `getOffset()` returns a `Point`, as in MapLibre GL JS.
+- **This library:** `Popup.addTo(map)` on a popup that is open on that map fires `close` and then `open`, as in MapLibre GL JS, and plays no opening animation, so a popup that calls `addTo` on each `mousemove` does not flicker. A repeated call keeps one `closeOnClick` listener. `addTo` on another map while the popup is open fires `close` and then `open` too, and plays the animation there, as does `addTo` after `remove()`. The usual parts of the API: position, popup, drag, anchor, offset. `Map.remove()` removes the popups and the markers of the map from the page at once, and each open popup fires `close`, as in MapLibre GL JS. `offset` and `setOffset` take `[x, y]`, `{x, y}` or a `Point`. `getOffset()` returns a `Point`, as in MapLibre GL JS.
 
 ### The Escape key in a `Popup`
 

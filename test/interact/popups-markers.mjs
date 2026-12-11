@@ -145,6 +145,44 @@ export default async function popupsMarkers({page, mode}) {
             return {connected: p.getElement().isConnected, open: p.isOpen()};
         });
         check('[main] Popup: remove() removes the element when the closing animation never ends', !stuck.connected && !stuck.open, JSON.stringify(stuck));
+        // #4307: addTo on an open popup of the same map plays no opening animation, fires `close` and then `open`, and keeps one
+        // `closeOnClick` listener. remove() then addTo, and addTo on another map, animate again.
+        const again = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), m = window.a11yMap, wait = t => new Promise(r => setTimeout(r, t));
+            const other = new mod.Map({container: Object.assign(document.body.appendChild(document.createElement('div')), {style: 'position:fixed;right:0;top:0;width:200px;height:150px'}),
+                renderer: 'main', center: [0, 0], zoom: 1, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            const animate = Element.prototype.animate; let animations = 0;
+            Element.prototype.animate = function (...a) { animations++; return animate.apply(this, a); };
+            const count = async fn => { animations = 0; await fn(); return animations; };
+            try {
+                const p = new mod.Popup().setLngLat([0, 0]).setText('a'), events = [];
+                p.on('open', () => events.push('open')); p.on('close', () => events.push('close'));
+                const first = await count(() => p.addTo(m));
+                await wait(300);
+                events.length = 0;
+                // (The handlers of 'click' that the popup holds on the map: `on` and `off` of the map are followed.)
+                const held = []; const on = m.on, off = m.off;
+                m.on = function (t, ...a) { if (t === 'click' && a.length === 1) held.push(a[0]); return on.call(this, t, ...a); };
+                m.off = function (t, ...a) { if (t === 'click' && a.length === 1) { const i = held.indexOf(a[0]); if (i >= 0) held.splice(i, 1); } return off.call(this, t, ...a); };
+                const repeat = await count(async () => { p.addTo(m); p.addTo(m); });
+                await wait(50);
+                m.on = on; m.off = off;
+                const net = held.length, seen = events.join();
+                const edits = await count(async () => { p.setLngLat([1, 1]); p.setHTML('<b>b</b>'); p.setText('c'); p.setDOMContent(document.createElement('i')); });
+                await wait(50);
+                p.remove(); await wait(400);
+                const reopened = await count(() => p.addTo(m));
+                await wait(300);
+                events.length = 0;
+                const moved = await count(() => p.addTo(other));
+                const movedEvents = events.join();
+                p.remove(); await wait(400); other.remove();
+                return {first, repeat, edits, events: seen, net, reopened, moved, movedEvents};
+            } finally { Element.prototype.animate = animate; }
+        });
+        check('[main] Popup: addTo on an open popup plays no animation and fires close and then open, remove() and addTo or another map animate again, the edits play none (#4307)',
+            again.first >= 1 && again.repeat === 0 && again.edits === 0 && again.events === 'close,open,close,open' && again.reopened >= 1 && again.moved >= 1 && again.movedEvents === 'close,open', JSON.stringify(again));
+        check('[main] Popup: a repeated addTo keeps one closeOnClick listener (one handler of click is held, #4307)', again.net === 1, JSON.stringify(again));
         // #435: the other cases in which the closing animation does not play. The element leaves the page on a hidden page
         // (at once), in a container with `display: none`, and when the map is removed (at once, open or fading out).
         const left = await page.evaluate(async () => {
