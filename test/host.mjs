@@ -1605,26 +1605,34 @@ for (const renderer of renderers) {
             // The browser clamps a canvas that is wider than the GPU allows (16384 pixels in Chromium and WebKit on the Mac):
             // `idle` does not wait for a size that the canvas cannot have. A strip of 6000 × 200 at pixel ratio 3 asks for
             // 18000 × 600, which is wider than that and small enough to allocate (#997: 6000 × 4000 crashed WebKit). The
-            // idle after setPixelRatio comes within 900 ms (an idle that waits for the size takes the whole second of the
-            // wait, while frames still come), and after a jump it comes within 300 ms of the last frame.
-            const clampName = '[worker] a canvas that the browser clamps: idle comes within 900 ms of setPixelRatio and 300 ms of the last frame (#950)';
+            // idle after setPixelRatio comes at most 2 frames of the page after the canvas has its clamped width: an idle
+            // that waits for 18000 waits for the whole second of its limit, while the page runs frames with the canvas at
+            // 16384. (A limit in ms failed on the macOS runner, where the canvas got its size up to a second late; #3811,
+            // #4232. An idle that comes before the canvas has its size counts 0 frames.) After a jump, idle comes within
+            // 300 ms of the last frame.
+            const clampName = '[worker] a canvas that the browser clamps: idle comes within 2 frames of the clamped size after setPixelRatio and 300 ms of the last frame (#950)';
             const clamped = await page.evaluate(async () => {
                 const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:6000px;height:200px;z-index:100'}));
                 const map = new mod.Map({container: el, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#8ac'}}]}, attributionControl: false});
                 const idle = () => new Promise(r => { map.once('idle', () => r(performance.now())); setTimeout(() => r(null), 10000); });
                 await idle();
-                const start = performance.now(), resized = idle();
-                map.setPixelRatio(3);
-                const after = await resized, ratio = after === null ? 'no idle' : Math.round(after - start);
+                // (The width of the canvas in each frame of the page from setPixelRatio until idle.)
+                const widths = []; let counting = true;
+                const count = () => { if (counting) { widths.push(map.getCanvas().width); requestAnimationFrame(count); } };
+                const resized = idle();
+                map.setPixelRatio(3); requestAnimationFrame(count);
+                const after = await resized; counting = false;
+                const atIdle = map.getCanvas().width;
                 let last = 0; map.on('render', () => { last = performance.now(); });
                 const gaps = [];
                 for (let i = 0; i < 3; i++) { const armed = idle(); map.jumpTo({zoom: 14.3 + (i + 1) * 0.0001}); const at = await armed; gaps.push(at === null ? 'no idle' : Math.round(at - last)); }
-                const canvas = [map.getCanvas().width, map.getCanvas().height];
+                const canvas = [map.getCanvas().width, map.getCanvas().height], seen = widths.indexOf(canvas[0]);
+                const late = after === null ? 'no idle' : seen < 0 ? 0 : widths.length - seen;
                 map.remove(); el.remove();
-                return {ratio, gaps, canvas};
+                return {late, frames: widths.length, atIdle, gaps, canvas};
             }).catch(e => ({error: String(e)}));
-            check(clampName, typeof clamped.ratio === 'number' && clamped.ratio < 900 && clamped.gaps?.every(g => typeof g === 'number' && g < 300)
+            check(clampName, typeof clamped.late === 'number' && clamped.late <= 2 && clamped.gaps?.every(g => typeof g === 'number' && g < 300)
                 && clamped.canvas[0] < 18000, JSON.stringify(clamped));
         }
         // 3b2. `patch` (#483): it keeps the fields that `part` leaves out, `undefined` removes a field, and `description` is the last description.
