@@ -352,6 +352,9 @@ abstract class BaseShaper implements Shaper {
                     // MapLibre. Without it, text and images sit at the bottom.
                     const h = Math.max(EM * l.scale, ...(l.glyphs ?? []).map(g => g.image ? g.imageHeight! : 0));
                     l.top = height + h - EM * l.scale; height = l.top + LINE_HEIGHT * l.scale;
+                    // (A glyph of a section without styles is the atlas's own object, which every label shares: the line
+                    // gets a copy, so that its `dy` does not add up over the labels that use the glyph, #4143.)
+                    if (l.glyphs) l.glyphs = l.glyphs.map(g => ({...g}));
                     for (const g of l.glyphs ?? []) {
                         if (g.align != null || g.image) g.dy = (h - (g.image ? g.imageHeight! : EM * (g.scale ?? 1))) * ((g.align ?? 1) - (g.image ? 0.5 : 1)) - (g.image ? (h - EM * l.scale) / 2 : 0);
                         // MapLibre GL JS scales a glyph about the top of its glyph box, which is 27.5 units above the baseline of a
