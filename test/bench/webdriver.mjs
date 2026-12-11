@@ -17,6 +17,9 @@
 //   BENCH_SECONDS, BENCH_QUERY   the length of each animation, and more of the query of the benchmark page
 //   BENCH_RUNS, BENCH_BUDGET_MIN   the page runs again, up to BENCH_RUNS times (3), while another run, as long as
 //                the longest so far, still ends within BENCH_BUDGET_MIN minutes (12; the Safari job has a limit of 30 minutes)
+//   WD_TIMEOUT_S the longest wait for the answer to one command (120; 180 for opening a page). A browser that does not
+//                answer in that time has stopped: the result names the scenario that the page was running, and the run
+//                ends with a failure (#3926). Safari on the macOS runner stopped answering for 16 minutes in some runs.
 import {mkdirSync, writeFileSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,6 +42,7 @@ const base = process.env.BENCH_BASE ?? 'http://localhost:8080';
 const seconds = process.env.BENCH_SECONDS ?? 4, more = process.env.BENCH_QUERY ? '&' + process.env.BENCH_QUERY : '';
 const benchURL = (process.env.BENCH_URL ?? `${base}/bench`) + `?auto&seconds=${seconds}&runs=1${more}`;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const limit = +(process.env.WD_TIMEOUT_S ?? 120) * 1000;
 mkdirSync(out, {recursive: true});
 
 // A phone needs an https page: Safari on iOS 27 runs JavaScript without the JIT on an http page whose address is not
@@ -50,10 +54,13 @@ if (phone && target.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]']
     process.exit(1);
 }
 
-/** One command of the protocol. A failure of the browser is an error with the message of the server. */
-async function wd(method, url, body) {
-    const res = await fetch(server + url, {method, headers: {'content-type': 'application/json', ...(authorization && {authorization})}, body: body === undefined ? undefined : JSON.stringify(body)})
-        .catch(e => { throw new Error(scrub(`${method} ${url.replace(/\/session\/[^/]+/, '')}: ${e.message}${e.cause?.message ? ' (' + e.cause.message + ')' : ''}`)); });
+/**
+ * One command of the protocol. A failure of the browser is an error with the message of the server. A command that has
+ * no answer within `ms` fails with "no answer in N s" (without the limit, `fetch` waited 5 minutes for the headers, #3926).
+ */
+async function wd(method, url, body, ms = /\/url$/.test(url) ? limit * 1.5 : limit) {
+    const res = await fetch(server + url, {method, headers: {'content-type': 'application/json', ...(authorization && {authorization})}, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(ms)})
+        .catch(e => { throw new Error(scrub(`${method} ${url.replace(/\/session\/[^/]+/, '')}: ${e.name === 'TimeoutError' ? `no answer in ${Math.round(ms / 1000)} s` : e.message}${e.cause?.message ? ' (' + e.cause.message + ')' : ''}`)); });
     const json = await res.json().catch(() => ({}));
     if (!res.ok || json.value?.error) throw new Error(scrub(`${method} ${url.replace(/\/session\/[^/]+/, '')}: ${json.value?.message || json.value?.error || 'HTTP ' + res.status}`.split('\n')[0]));
     return json.value;
@@ -74,10 +81,13 @@ let closed = false;
 const close = async () => { if (!closed) { closed = true; await Promise.race([wd('DELETE', `/session/${id}`).catch(() => {}), sleep(10000)]); } };
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, async () => { console.error(`[bench] ${sig}: the session is deleted`); await close(); process.exit(1); });
 for (const ev of ['uncaughtException', 'unhandledRejection']) process.on(ev, async e => { console.error(`[bench] ${ev}: ${e?.stack || e}`); await close(); process.exit(1); });
+// (Set when the browser stopped answering or ended the session during the benchmark page: it names the scenario.)
+let stopped = null;
+const started = Date.now(), lists = []; // (the benchResults of each run of the page)
 const run = (script, args = []) => wd('POST', `/session/${id}/execute/sync`, {script, args});
-/** Waits until a script of the page gives a value that is not empty. */
-async function until(script, ms, step = 1000) {
-    for (const end = Date.now() + ms; Date.now() < end; await sleep(step)) { const v = await run(script); if (v) return v; }
+/** Waits until a script of the page gives a value that `ready` accepts (the default: a value that is not empty). */
+async function until(script, ms, step = 1000, ready = v => v) {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(step)) { const v = await run(script); if (ready(v)) return v; }
     throw new Error(`no result after ${Math.round(ms / 1000)} s: ${script}`);
 }
 
@@ -163,18 +173,31 @@ try {
     // (The page sets `benchResults` when it has finished. Each question to the browser also keeps a device farm from
     // closing a session that looks idle.)
     // (When the page does not finish, the rows that it has and its status line are still read.)
-    const budget = +(process.env.BENCH_BUDGET_MIN ?? 12) * 60000, most = +(process.env.BENCH_RUNS ?? 3), t0 = Date.now(), lists = [];
+    const budget = +(process.env.BENCH_BUDGET_MIN ?? 12) * 60000, most = +(process.env.BENCH_RUNS ?? 3), t0 = Date.now();
+    // (Each question also reads the status line of the page, which names the scenario, the library and the run, so that a
+    // browser that stops answering or ends the session can be named with the scenario that it was in, #3926.)
+    const STATE = 'const s = document.getElementById("status"); return {error: window.benchError ? String(window.benchError) : null, done: !!window.benchResults, status: s ? s.textContent : ""}';
+    let seen = {status: '', at: Date.now()};
     for (let longest = 0, start = Date.now(); ; start = Date.now()) {
         // (A page that has an error in benchError cannot finish: the wait ends at once, and the error is the result's error.)
-        const ok = await until('return window.benchError ? {error: String(window.benchError)} : !!window.benchResults', Math.max(60000, Math.min(14 * 60000, t0 + budget - Date.now())), 2000).then(v => {
-            if (v?.error) { result.errors.push(`the page failed: ${v.error}`); return false; }
+        const ok = await until(STATE, Math.max(60000, Math.min(14 * 60000, t0 + budget - Date.now())), 2000, v => { if (v?.status) seen = {status: v.status, at: Date.now()}; return v?.error || v?.done; }).then(v => {
+            if (v.error) { result.errors.push(`the page failed: ${v.error}`); return false; }
             return true;
-        }, async e => { result.errors.push(`${e.message}; the page says: ${await run('return document.getElementById("status").textContent').catch(() => '?')}`); return false; });
+        }, async e => {
+            if (/no answer in|invalid session id|fetch failed/.test(e.message)) {
+                stopped = `${result.browser} ${/invalid session id/.test(e.message) ? 'ended the session' : 'stopped answering'} during "${seen.status || 'the start of the page'}" (the last answer of the page came ${Math.round((Date.now() - seen.at) / 1000)} s before)`;
+                result.errors.push(`${stopped}: ${e.message}`);
+            } else result.errors.push(`${e.message}; the page says: ${await run('return document.getElementById("status").textContent').catch(() => '?')}`);
+            return false;
+        });
+        // (A browser that stopped answers no more commands, and each one would wait for its limit.)
+        if (stopped) break;
         lists.push(await run('return window.benchResults || []'));
         longest = Math.max(longest, Date.now() - start);
         if (!ok || lists.length >= most || Date.now() + longest - t0 >= budget) break;
         await wd('POST', `/session/${id}/url`, {url: benchURL});
     }
+    if (stopped) throw new Error(stopped);
     result.env = await run('return document.getElementById("env").textContent');
     // (The last list is the page that is open; with a page that did not finish, its rows are read as they are.)
     const merged = lists.at(-1).length ? await run('return window.benchMerge(arguments[0])', [lists]).catch(() => null) : null;
@@ -182,12 +205,15 @@ try {
     result.table = merged?.table ?? await run('return [...document.querySelectorAll("#results tr")].map(tr => [...tr.cells].map(c => c.textContent))');
     result.runs = lists.length; result.minutes = +((Date.now() - t0) / 60000).toFixed(1);
     console.log(`bench: ${lists.length} runs of the page in ${result.minutes} min`);
-} catch (e) { result.errors.push(e.message); }
+} catch (e) { if (e.message !== stopped) result.errors.push(e.message); }
+// (The runs of the page that finished before the browser stopped go into the JSON file; the table needs the page.)
+if (stopped) Object.assign(result, {stopped, bench: lists.flat(), runs: lists.length, minutes: +((Date.now() - started) / 60000).toFixed(1)});
 await close();
 
 writeFileSync(path.join(out, `${name}.json`), JSON.stringify(result, null, 1));
 const table = result.table ?? [], rows = table.filter(r => r.length > 1), failedRows = table.filter(r => r.length === 1 && r[0]), p = result.probe ?? {}, yes = v => v === true ? 'yes' : v === false ? 'no' : String(v ?? 'unknown');
-const md = [`### ${name} (${result.browser} ${result.version}${result.device ? ', ' + result.device : ''})`, '', `${result.os}, through WebDriver`, '', result.env ?? '', '', ...(result.runs ? [`Runs of the page: ${result.runs} in ${result.minutes} min.`, ''] : []),
+const md = [`### ${name} (${result.browser} ${result.version}${result.device ? ', ' + result.device : ''})`, '', `${result.os}, through WebDriver`, '',
+    ...(stopped ? [`**The benchmark did not finish: ${stopped}.**`, ''] : []), result.env ?? '', '', ...(result.runs ? [`Runs of the page: ${result.runs} in ${result.minutes} min.`, ''] : []),
     ...(p.page ? [`- On the page: OffscreenCanvas ${yes(p.page.offscreenCanvas)}, transferControlToOffscreen ${yes(p.page.transfer)}, WebGL2 ${yes(p.page.webgl2)}, "reduce motion" ${yes(p.page.reducedMotion)}, pixel ratio ${p.page.pixelRatio}, screen ${p.page.screen}`,
         `- In a worker: ${p.worker?.error ? 'FAILED: ' + p.worker.error : `OffscreenCanvas ${yes(p.worker?.offscreenCanvas)}, WebGL2 context ${yes(p.worker?.webgl2)}, 2D context ${yes(p.worker?.context2d)}, requestAnimationFrame ${yes(p.worker?.requestAnimationFrame)}`}`,
         `- Frames in one second: ${p.page.frames ?? 'unknown'} on the page, ${p.worker?.frames ?? 'unknown'} in a worker`] : p.error ? [`- The check of what the browser can do failed: ${p.error}`] : []),
@@ -201,5 +227,8 @@ const md = [`### ${name} (${result.browser} ${result.version}${result.device ? '
     ...(result.errors.length ? ['', 'Errors: ' + result.errors.join(' | ')] : []), ''].join('\n');
 writeFileSync(path.join(out, `${name}.md`), md);
 console.log(md);
-// (A run with no benchmark results is a failure for the caller, which records it.)
-process.exit(rows.length ? 0 : 1);
+// (A run with no benchmark results, or in which the browser stopped, is a failure for the caller, which records it. The file
+// `<name>-failed.txt` says why; the job "safari" of the workflow "Browsers" prints it.)
+const failed = stopped ? `the benchmark did not finish: ${stopped}` : rows.length ? null : 'the benchmark did not finish: no benchmark results';
+if (failed) { writeFileSync(path.join(out, `${name}-failed.txt`), failed + '\n'); if (process.env.GITHUB_ACTIONS) console.log(`::error::${name}: ${failed}`); }
+process.exit(failed ? 1 : 0);
