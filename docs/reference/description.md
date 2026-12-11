@@ -6,8 +6,8 @@ style, the data, the view and the controls. To change the map, pass a new descri
 states: a field that it leaves out is reset to its default.
 
 Every optional field accepts `null`, and `null` means the same as leaving the field out, so a description that is
-parsed from JSON does not need to delete keys. The one exception is [`terrain`](#terrain), where `null` turns off the
-terrain of the style. The rule is for the fields of the description, not for the keys inside a field: in
+parsed from JSON does not need to delete keys. The exceptions are [`terrain`](#terrain), [`sky`](#sky),
+[`light`](#light) and [`transition`](#transition), where `null` removes the value of the style. The rule is for the fields of the description, not for the keys inside a field: in
 [`patch`](map.md#patch), a key of `data` that is `null` removes that source.
 
 ```js
@@ -28,6 +28,9 @@ const map = createMap('map', {
 | [`sources`](#sources) | `Record<string, SourceInput> \| null` | | Sources to add to the style, by id. |
 | [`layers`](#layers) | `LayerInput[] \| null` | | Layers to add to the style, in order. |
 | [`terrain`](#terrain) | `TerrainSpecification \| null` | | 3D terrain from a raster-dem source, for example `{source: 'dem', exaggeration: 1.5}`, in place of the `terrain` of the style. |
+| [`sky`](#sky) | `SkySpecification \| null` | | The sky in place of the `sky` of the style: the gradient above the horizon, the fog on 3D terrain, the atmosphere of the globe and the space around it, for example `{'sky-color': '#88c6fc'}`. |
+| [`light`](#light) | `LightSpecification \| null` | | The light in place of the `light` of the style: the light on `fill-extrusion` layers and the direction of the sun of the atmosphere of the globe, for example `{anchor: 'map', intensity: 0.6}`. |
+| [`transition`](#transition) | `TransitionSpecification \| null` | | The transition of changed paint values in place of the `transition` of the style, as `{duration, delay}` in milliseconds, for example `{duration: 0}` for changes at once. |
 | [`fonts`](#fonts) | `FontFaces \| null` | | Web fonts for labels, by `text-font` name: a URL, or a list of `{url, 'unicode-range'}` as in `font-faces` of the style specification. |
 | [`initialView`](#initialview) | [`InitialView`](types.md#initialview)` \| null` | | The view when the map is created: a center, zoom, bearing, pitch and roll, or `bounds` to fit. |
 | [`view`](#view-and-onviewchange) | [`ViewInput`](types.md#viewinput)` \| null` | | A view that the application controls. |
@@ -295,6 +298,77 @@ The map applies a change of `layers` in place. A new paint value transitions fro
 
 A change of `terrain` changes the terrain of the map and does not load the style again. See [Terrain and
 elevation](../guide/terrain.md).
+
+## `sky`
+
+`sky` sets the sky of the map in place of the root property `sky` of the style: the gradient above the horizon, the
+fog on 3D terrain, the atmosphere around the globe, and the space, the stars and the Milky Way around the globe.
+
+| Value | The map draws |
+|---|---|
+| `{'sky-color': '#88c6fc', …}` | This sky. It replaces the whole `sky` of the style, so a property that it leaves out has its default. |
+| `null` | No sky: no gradient, no fog, no atmosphere and no stars. |
+| `undefined`, or no field | The `sky` of the style. |
+
+The type is `SkySpecification`: the properties of `sky` of the style specification (`sky-color`, `horizon-color`,
+`fog-color`, `fog-ground-blend`, `horizon-fog-blend`, `sky-horizon-blend` and `atmosphere-blend`), and `space-color`,
+`star-intensity` and `milky-way-intensity`, which MapLibre GL JS does not have (see [Stars and the color of
+space](../guide/globe.md#stars-and-the-color-of-space)). A value can be a zoom function or an expression, as in the style.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const map = createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [11.39, 47.27], zoom: 12, pitch: 75},
+  maxPitch: 85,
+  sky: {
+    'sky-color': '#199ef3',
+    'horizon-color': '#f0f8ff',
+    'sky-horizon-blend': 0.5,
+  },
+});
+```
+
+A change of `sky` changes the sky at once, with no transition, and does not load the style again. See [The root
+property `sky`](maplibre-differences.md#the-root-property-sky-setsky-getsky) for what the map draws of it.
+
+## `light`
+
+`light` sets the light of the map in place of the root property `light` of the style. The light shades the sides of
+`fill-extrusion` layers, and its `position` and `anchor` give the direction of the sun of the atmosphere around the
+globe.
+
+| Value | The map draws |
+|---|---|
+| `{anchor, position, color, intensity}` | This light. It replaces the whole `light` of the style, so a property that it leaves out has its default. |
+| `null` | The default light of the style specification. |
+| `undefined`, or no field | The `light` of the style. |
+
+The type is `LightSpecification`, the `light` of the style specification: `anchor` (`'map'` or `'viewport'`,
+default `'viewport'`), `position` (`[radial, azimuthal, polar]`, default `[1.15, 210, 30]`), `color` (default
+`'#ffffff'`) and `intensity` (0 to 1, default 0.5).
+
+A change of `light` changes the light at once and does not load the style again.
+
+## `transition`
+
+`transition` sets how a changed paint value moves to its new value, in place of the root property `transition` of the
+style. It is `{duration, delay}` in milliseconds.
+
+| Value | A changed paint value |
+|---|---|
+| `{duration, delay}` | Waits for `delay` and then moves over `duration`. A key that it leaves out has its default. |
+| `null` | Moves with the default `{duration: 300, delay: 0}`. |
+| `undefined`, or no field | Moves with the `transition` of the style. |
+
+`{duration: 0}` makes every change of a paint value instant. A `*-transition` property of a layer comes before
+`transition`. A new `transition` applies to the paint values that change in the same `update` and after it, and a
+transition that runs keeps its time. See [`update`](map.md#update) for the paint values that transition.
+
+The other root properties of the style, such as `glyphs`, `center` and `zoom`, have no field. To change `glyphs`,
+pass a new `style`: a new glyph server goes with new `text-font` names in the layers of the style. A style without
+`glyphs` draws the text of a layer of `layers` with the web fonts of [`fonts`](#fonts) and the fonts of the browser.
 
 ## `fonts`
 

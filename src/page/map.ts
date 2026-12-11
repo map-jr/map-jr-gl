@@ -1898,6 +1898,8 @@ export class Map {
         // As in MapLibre GL JS, removing a sky leaves `sky: null` in the style, and removing none changes nothing.
         return this.editStyle(s => { if (sky) s.sky = {...sky}; else if (s.sky !== undefined) s.sky = null; });
     }
+    /** @internal Replaces the `sky`, `light` or `transition` of the style, or removes it with `null` or `undefined`: the fields of the description of the same names (#4136). */
+    setStyleRoot(key: 'sky' | 'light' | 'transition', value: unknown) { return this.editStyle(s => { if (value == null) delete s[key]; else s[key] = value; }); }
     /** The `sky` of the style: `undefined` when the style has none, and `null` after `setSky(null)` removed it. */
     getSky(): Record<string, unknown> | null | undefined { return this.rawStyle?.sky; }
     /** A source or a style that cannot be used: the map reports it, and draws the rest of the style or keeps its style. */
