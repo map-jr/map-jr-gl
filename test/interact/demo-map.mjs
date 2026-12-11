@@ -128,7 +128,10 @@ export default async function demoMap({page, mode, workerCan}) {
     // puts its point. With the worker renderer, the `frame` reports of the worker queued up behind the busy listener, so
     // that `project()` trailed the picture by up to 100 px (Chromium, 3 runs) and the page's zoom settled up to 1 s after
     // the picture. The circle's center is the centroid of its red pixels. (In WebKit a read in `render` gets the frame
-    // before, #4169: the camera of the `render` before counts too, and the smaller offset counts.)
+    // before, #4169: the camera of the `render` before counts too, and the smaller offset counts. The worker commits the
+    // next picture while the report of the frame before is on its way, so on a loaded runner the canvas can be one frame
+    // ahead of the camera that `render` reads (#4296): the camera of the next `render` counts too. The lag of #4063 was
+    // several frames and grew during the move, so a picture that is not within 2 px of any of the three cameras fails.)
     const trail = await (async () => {
         await page.evaluate(async renderer => {
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'trail-4063', style: 'position:fixed;left:0;top:0;width:800px;height:500px;z-index:10000'}));
@@ -147,14 +150,17 @@ export default async function demoMap({page, mode, workerCan}) {
                 const d = g.getImageData(0, 0, cv.width, cv.height).data, p = last;
                 let sw = 0, sx = 0, sy = 0;
                 for (let i = 0; i < d.length; i += 4) { const w = Math.max(0, d[i] - d[i + 1]) / 255; if (w > 0.1) { const k = i / 4; sw += w; sx += w * (k % cv.width + 0.5); sy += w * (Math.floor(k / cv.width) + 0.5); } }
-                offs.push(sw < 5 ? Infinity : Math.min(...[p, was ?? p].map(q => Math.hypot(sx / sw / r - q.x, sy / sw / r - q.y))));
+                offs.push({at: sw < 5 ? null : {x: sx / sw / r, y: sy / sw / r}, cams: [was ?? p, p]});
             });
             m.on('render', () => { const t = performance.now(); while (performance.now() - t < 40) { /* a slow page */ } });
         }, mode);
         await page.mouse.move(400, 250);
         for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, -100); await page.waitForTimeout(40); }
         await page.waitForFunction(() => !window.trailMap.isMoving(), null, {polling: 100, timeout: 30000}).catch(() => {});
-        return page.evaluate(() => { const offs = window.trailOffs; window.trailMap.remove(); document.getElementById('trail-4063').remove(); return {frames: offs.length, over2px: offs.filter(v => v > 2).length, worst: +Math.max(0, ...offs).toFixed(2)}; });
+        return page.evaluate(() => { const offs = window.trailOffs; window.trailMap.remove(); document.getElementById('trail-4063').remove();
+            // (The camera of the next `render` is the second one of the next entry.)
+            const d = offs.map((o, i) => !o.at ? Infinity : Math.min(...[...o.cams, ...(offs[i + 1] ? [offs[i + 1].cams[1]] : [])].map(q => Math.hypot(o.at.x - q.x, o.at.y - q.y))));
+            return {frames: d.length, over2px: d.filter(v => v > 2).length, worst: +Math.max(0, ...d).toFixed(2)}; });
     })().catch(e => ({error: String(e)}));
     check(`[${mode}] on a page whose render listener is busy for 40 ms, project() puts a circle within 2 px of where the canvas shows it in the frames of a wheel zoom (#4063)`,
         trail.frames >= 3 && trail.over2px <= trail.frames / 10, JSON.stringify(trail));
