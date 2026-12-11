@@ -897,6 +897,40 @@ for (const renderer of renderers) {
         check(`[${renderer}] a change of terrain alone changes the terrain without a new style: no style.load and no style request (#1143)`,
             terrainEdit === '{"source":"dem","exaggeration":1.5} > null > {"source":"dem","exaggeration":2} loads 0 style requests 0', terrainEdit);
 
+        // `sky`, `light` and `transition` of the description (#4136) follow the rule of `terrain`: a field takes the place of
+        // the value of the style, `null` removes it, and no field gives back the value of the style. A change goes to the
+        // map without a new style. The sky is read from the top of the canvas at pitch 85, where the map draws the sky.
+        const roots = await page.evaluate(async renderer => {
+            const t = window.t, out = [], styleRequests = [];
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const style = {version: 8, sources: {}, sky: {'sky-color': '#ff0000', 'horizon-color': '#ff0000'}, light: {intensity: 0.2}, transition: {duration: 0}, layers: []};
+            const url = URL.createObjectURL(new Blob([JSON.stringify(style)], {type: 'application/json'}));
+            const idle = host => new Promise(r => { const s = host.state.get(); if (s.loaded && s.idle) r(); else host.state.subscribe(s => s.loaded && s.idle, v => v && r()); });
+            const top = async host => { const bmp = await createImageBitmap(await host.toBlob()), k = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d'); k.drawImage(bmp, 0, 0); return [...k.getImageData(bmp.width >> 1, 2, 1, 1).data].slice(0, 3).join(','); };
+            const read = async host => { await new Promise(r => setTimeout(r, 50)); await idle(host); const s = host.getResolvedDescription().style; return `${await top(host)} ${JSON.stringify([s.sky ?? null, s.light ?? null, s.transition ?? null])}`; };
+            const layer = color => [{id: 'over', type: 'background', paint: {'background-color': color, 'background-opacity': 0.5}}];
+            const spec = {style: url, layers: layer('#0000ff'), maxPitch: 85, initialView: {center: [0, 0], zoom: 3, pitch: 85}, renderer, attribution: false, transformRequest: (u, type) => { if (type === 'Style') styleRequests.push(u); }};
+            const host = t.lib.createMap(el, {...spec, sky: {'sky-color': '#00ff00', 'horizon-color': '#00ff00', 'star-intensity': 0.5}, light: {anchor: 'map'}, transition: {duration: 5}});
+            out.push(await read(host));
+            let loads = 0;
+            const count = () => loads++, map = host._map, requestsBefore = styleRequests.length;
+            map.on('style.load', count);
+            host.patch({sky: null, light: null, transition: null}); out.push(await read(host));
+            host.update({...spec, sky: {'sky-color': '#ffffff', 'horizon-color': '#ffffff'}, light: {intensity: 0.9}, transition: {duration: 0, delay: 0}}); out.push(await read(host));
+            host.update(spec); out.push(await read(host));
+            map.off('style.load', count);
+            // (A new `transition` and a new paint value in one update: the paint value moves over the new duration, and
+            // without the field over the 0 ms of the style.)
+            const timed = async d => { const t0 = performance.now(); host.update(d); await new Promise(r => setTimeout(r, 50)); await idle(host); return performance.now() - t0; };
+            const slow = await timed({...spec, layers: layer('#ffffff'), transition: {duration: 1500}});
+            const fast = await timed({...spec, layers: layer('#000000')});
+            out.push(`transition ${slow >= 1400 && fast < slow ? 'ok' : `${Math.round(slow)} ms with the field, ${Math.round(fast)} ms without`}`);
+            host.destroy(); el.remove(); URL.revokeObjectURL(url);
+            return `${out.join(' > ')} loads ${loads} style requests ${styleRequests.length - requestsBefore}`;
+        }, renderer);
+        check(`[${renderer}] sky, light and transition of the description replace those of the style without a new style, null removes them, and no field gives them back (#4136)`,
+            roots === '0,255,0 [{"sky-color":"#00ff00","horizon-color":"#00ff00","star-intensity":0.5},{"anchor":"map"},{"duration":5}] > 0,0,0 [null,null,null] > 255,255,255 [{"sky-color":"#ffffff","horizon-color":"#ffffff"},{"intensity":0.9},{"duration":0,"delay":0}] > 255,0,0 [{"sky-color":"#ff0000","horizon-color":"#ff0000"},{"intensity":0.2},{"duration":0}] > transition ok loads 0 style requests 0', roots);
+
         // The control terrain() sets `terrain` of the description (#1106): after each click the description, the terrain
         // of the map and the label agree, onTerrainChange gets the value, an update with the description keeps it, and no
         // click loads the style (#1143). An update with a new description without `terrain`, as a component of Vue gives,
@@ -7932,6 +7966,47 @@ for (const renderer of ['worker', 'main']) {
         check('the worker renderer at rest draws no frame for the questions of its first 5 s, and answers each of them (#2562)',
             out.renderer === 'main' /* a browser that cannot draw in a worker */ || (out.renderer === 'worker' && out.renders <= 1 && out.pongs.length >= 5), JSON.stringify(out));
     } catch (e) { check('the frames of a worker map at rest during the questions of its first 5 s were counted', false, String(e.message).split('\n')[0]); }
+    finally { await page.close(); }
+}
+// An engine in a worker that answers a question after its first frame and then answers late is busy, and the map keeps
+// it (#3541). Firefox on the macOS runner of CI blocked its worker for more than 3 seconds while it linked shader programs,
+// and the map went to the main thread. Here the page answers the first question after the first frame and holds the
+// questions after it for 4 seconds, as a busy worker leaves them: before the fix the watch failed at 5 s.
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 300}});
+    try {
+        await page.goto(`${origin}/bench`);
+        const name = 'a worker map whose engine answers a question after its first frame and then answers late for 4 s stays with the worker (#3541)';
+        if (!await workerRenders(page)) skip(name, noWorkerRender);
+        else {
+        const out = await page.evaluate(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms)), warnings = [], warn = console.warn;
+            console.warn = (...a) => { warnings.push(a.join(' ')); warn(...a); };
+            const Real = Worker, held = [];
+            let drew = false, passed = 0, heldAt = 0;
+            window.Worker = function (...a) {
+                const w = new Real(...a), post = w.postMessage.bind(w);
+                w.addEventListener('message', e => { if (e.data?.type === 'frame') drew = true; });
+                w.postMessage = (m, ...rest) => {
+                    if (!m || m.type !== 'ping' || !drew || !passed++) return post(m, ...rest);
+                    if (!heldAt) { heldAt = performance.now(); setTimeout(() => { for (const [hm, hr] of held.splice(0)) post(hm, ...hr); heldAt = -1; }, 4000); }
+                    if (heldAt > 0) held.push([m, rest]); else post(m, ...rest);
+                };
+                return w;
+            };
+            const lib = await import('/dist/map-jr-gl.dev.js');
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ff0000'}}]};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px'}));
+            const map = lib.createMap(el, {style, renderer: 'worker', attribution: false}), seen = [];
+            map.state.subscribe(s => s.renderer, r => seen.push(r));
+            await wait(12000);
+            const out = {renderer: map.state.get().renderer, seen, held: heldAt === -1, fellBack: warnings.filter(w => /E798/.test(w))};
+            map.destroy(); console.warn = warn; window.Worker = Real;
+            return out;
+        });
+        check(name, out.renderer === 'worker' && out.held && !out.seen.includes('main') && out.fellBack.length === 0, JSON.stringify(out));
+        }
+    } catch (e) { check('a worker map whose engine answers late after its first frame was watched', false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
 // The style sheet goes into the root node of the container (#47): a map in a shadow root has styled controls, also when

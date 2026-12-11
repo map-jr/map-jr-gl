@@ -227,9 +227,21 @@ export type ProjectionSpecification = {type?: PropertyValueSpecification<string>
 export type SourceSpecification = {type: string; [key: string]: unknown};
 export type TerrainSpecification = {source: string; exaggeration?: number};
 export type LightSpecification = {anchor?: PropertyValueSpecification<'map' | 'viewport'>; position?: PropertyValueSpecification<[number, number, number]>; color?: PropertyValueSpecification<string>; intensity?: PropertyValueSpecification<number>};
+/**
+ * The sky of a style: the gradient above the horizon, the fog on 3D terrain and the atmosphere of the globe, as in the
+ * style specification, and `space-color`, `star-intensity` and `milky-way-intensity` for the space around the globe.
+ */
+export type SkySpecification = {
+    'sky-color'?: PropertyValueSpecification<string>; 'horizon-color'?: PropertyValueSpecification<string>; 'fog-color'?: PropertyValueSpecification<string>;
+    'fog-ground-blend'?: PropertyValueSpecification<number>; 'horizon-fog-blend'?: PropertyValueSpecification<number>; 'sky-horizon-blend'?: PropertyValueSpecification<number>;
+    'atmosphere-blend'?: PropertyValueSpecification<number>; 'space-color'?: PropertyValueSpecification<string>; 'star-intensity'?: PropertyValueSpecification<number>;
+    'milky-way-intensity'?: PropertyValueSpecification<number>;
+};
+/** The transition of a style: how long a changed paint value takes to move to its new value, and how long it waits first, in milliseconds. */
+export type TransitionSpecification = {duration?: number; delay?: number};
 export type StyleSpecification = {
     version: 8; name?: string; sources: Record<string, SourceSpecification>; layers: LayerSpecification[];
-    sprite?: string | {id: string; url: string}[]; glyphs?: string; terrain?: TerrainSpecification; light?: LightSpecification; projection?: ProjectionSpecification;
+    sprite?: string | {id: string; url: string}[]; glyphs?: string; terrain?: TerrainSpecification; light?: LightSpecification; sky?: SkySpecification; transition?: TransitionSpecification; projection?: ProjectionSpecification;
     center?: [number, number]; zoom?: number; bearing?: number; pitch?: number; metadata?: unknown; [key: string]: unknown;
 };
 export type StyleSetterOptions = {validate?: boolean};

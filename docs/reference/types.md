@@ -172,8 +172,8 @@ return.
 A style that the application builds in code can use the style types of the entry, with the names of MapLibre GL JS:
 `StyleSpecification`, `SourceSpecification`, `LayerSpecification`, a type for each kind of layer
 (`FillLayerSpecification`, `LineLayerSpecification`, `SymbolLayerSpecification` and the others),
-`ExpressionSpecification`, `FilterSpecification`, `ProjectionSpecification`, `TerrainSpecification` and
-`LightSpecification`. They need neither `maplibre-gl` nor `@maplibre/maplibre-gl-style-spec`.
+`ExpressionSpecification`, `FilterSpecification`, `ProjectionSpecification`, `TerrainSpecification`,
+`LightSpecification`, `SkySpecification` and `TransitionSpecification`. They need neither `maplibre-gl` nor `@maplibre/maplibre-gl-style-spec`.
 
 | Type | What TypeScript checks |
 |---|---|

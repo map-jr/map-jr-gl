@@ -155,7 +155,7 @@ export const warnOnce = (code: number, a = '') => { if (!pageWarned.has(code)) {
 const setupOnly = ['renderer', 'fontFamily', 'antialias', 'attribution', 'hash', 'nonce', 'initialView'] as const;
 /** The fields of `MapDescription` (and of `MapSetup`). `pnpm test:consistency` compares the list with src/page/host.ts. Other fields warn (#524). */
 const gestureNames = ['dragPan', 'scrollZoom', 'doubleClickZoom', 'dragRotate', 'touchZoomRotate', 'touchPitch', 'keyboard', 'boxZoom'];
-const descriptionFields = new Set(['renderer', 'fontFamily', 'interactive', 'antialias', 'attribution', 'hash', 'nonce', 'style', 'sources', 'layers', 'terrain', 'fonts', 'initialView', 'view', 'onViewChange', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'onClick', 'onError', 'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'loadingGrid', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'darkModeSelector', 'onColorSchemeChange', 'padding', 'transformRequest', 'locale']);
+const descriptionFields = new Set(['renderer', 'fontFamily', 'interactive', 'antialias', 'attribution', 'hash', 'nonce', 'style', 'sources', 'layers', 'terrain', 'sky', 'light', 'transition', 'fonts', 'initialView', 'view', 'onViewChange', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'onClick', 'onError', 'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'loadingGrid', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'darkModeSelector', 'onColorSchemeChange', 'padding', 'transformRequest', 'locale']);
 /** The options of the compat `new Map()`: those of MapLibre GL JS 6.17 (`MapOptions`) and those of this library. A name that is close to one of them warns (#2272); other names do not, because a wrapper passes its own props. */
 const mapOptions = 'hash interactive container bearingSnap zoomSnap attributionControl maplibreLogo logoPosition canvasContextAttributes refreshExpiredTiles maxBounds scrollZoom minZoom maxZoom minPitch maxPitch anisotropicFilterPitch boxZoom dragRotate dragPan keyboard doubleClickZoom touchZoomRotate touchPitch cooperativeGestures trackResize center elevation zoom bearing pitch roll renderWorldCopies maxTileCacheSize maxTileCacheZoomLevels transformRequest transformCameraUpdate transformConstrain locale fadeDuration crossSourceCollisions collectResourceTiming clickTolerance bounds fitBoundsOptions localIdeographFontFamily style pitchWithRotate rollEnabled rotateSpeed pitchSpeed reduceMotion pixelRatio validateStyle globalState transformStyle maxCanvasSize cancelPendingTileRequestsWhileZooming centerClampedToGround terrainSkirtLength zoomLevelsToOverscale aroundCenter projection glyphs renderer fontFamily fonts antialias loadingGrid nonce startPadding wake workerUrl createWorker tileWorkers strict'.split(' ');
 /** The warning for the option `name` of `new Map()` when it is not a known option but differs by few letters from one, or ''. Other names give no warning (react-map-gl and other wrappers pass their own props). */
@@ -477,6 +477,13 @@ function checkValue(where: string, v: any, c: string, found: (where: string, why
     else if (kind === 'a' && arg && v.length !== +arg) found(where, `array length ${arg} expected, length ${v.length} found`);
     else each(kind === 'a' ? 'n,' : kind === 's' ? 'S' : 'e' + arg);
 }
+/** The properties of `sky`, `light`, `transition` and `terrain` of the style specification, each with its code for `checkValue`. */
+const rootValues = {
+    sky: 'sky-color c "#88c6fc"|horizon-color c "#ffffff"|fog-color c "#ffffff"|fog-ground-blend n0,1 0.5|horizon-fog-blend n0,1 0.8|sky-horizon-blend n0,1 0.5|atmosphere-blend n0,1 0.8',
+    light: 'anchor emap,viewport "map"|position a3 [1.5,90,80]|color c "#ffffff"|intensity n0,1 0.5',
+    transition: 'duration !n0, 300|delay !n0, 0',
+    terrain: 'source !S "dem"|exaggeration n0, 1.5',
+};
 const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
 /** The properties of the style specification that the map does not read (and so are not in `SPEC` of src/style/style.ts), by layer type. */
 const unread: Record<string, string> = {line: 'line-gradient', symbol: 'symbol-avoid-edges', heatmap: 'heatmap-color',
@@ -604,6 +611,19 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         }
         if (next.renderWorldCopies != null && next.renderWorldCopies !== before?.renderWorldCopies && typeof next.renderWorldCopies !== 'boolean') warn(3244, 'renderWorldCopies', `${JSON.stringify(next.renderWorldCopies)} is not true or false, so the map counts it as ${next.renderWorldCopies ? 'true' : 'false'}. Write true or false.`);
         if (next.loadingGrid != null && next.loadingGrid !== before?.loadingGrid && typeof next.loadingGrid !== 'boolean' && !(typeof next.loadingGrid == 'string' && parseColor(next.loadingGrid))) warn(3244, 'loadingGrid', `${JSON.stringify(next.loadingGrid)} is not true, false or a CSS color, so the map ${typeof next.loadingGrid == 'string' ? 'takes the color of the lines from the background of the style' : `counts it as ${next.loadingGrid ? 'true' : 'false'}`}. Write true, false or a color such as "#c8c4bc".`);
+        // (The root values of the style, as MapLibre GL JS checks them; an expression and a zoom function are not checked, as in `checkValue`. #4159.)
+        for (const f of ['sky', 'light', 'transition', 'terrain'] as const) {
+            const v = next[f] as unknown as Record<string, unknown> | null | undefined;
+            if (v == null || !differ(v, before?.[f])) continue;
+            const spec = rootValues[f].split('|').map(e => e.split(' '));
+            const names = spec.map(e => e[0]).join(', '), e0 = spec[0];
+            if (typeof v !== 'object' || Array.isArray(v)) { warn(3244, f, `${JSON.stringify(v)} is not an object. The map keeps it in its style as written. Write an object with ${names}, for example {"${e0[0]}": ${e0[2]}}, or null for none.`); continue; }
+            for (const k in v) {
+                const [, code, example] = spec.find(e => e[0] === k) ?? [];
+                if (!code) warn(3244, f, `"${k}" is not a property of "${f}". The map keeps it in its style as written and does not read it. Write one of ${names}.`);
+                else checkValue(k, v[k], code, (_, why) => warn(3244, f, `"${k}": ${why}. The map keeps the value in its style as written. Write for example {"${k}": ${example}}.`));
+            }
+        }
         if (next.fonts !== before?.fonts) { const shown = fontsMistake(next.fonts); if (shown) warn(2265, 'fonts', shown); }
         for (const name in next.globalState) if (next.globalState[name] !== before?.globalState?.[name] && !isJson(next.globalState[name])) warn(22, name);
         if (next.locale != null && next.locale !== before?.locale) {

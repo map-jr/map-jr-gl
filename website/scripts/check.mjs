@@ -318,8 +318,11 @@ try {
                 });
                 await page.waitForTimeout(Math.max(300, requested + delay - Date.now()));
                 // The boxes of the text of the first view, and the height of the document.
+                // The text inside the map of the home page (`[data-home-map]`: the loading text, the first paint) is left out: the
+                // demo replaces it when the map is ready, at any time, and the fonts do not decide when (#4135). The check
+                // counts the text of the page around the map.
                 const layout = () => ({
-                    boxes: [...document.querySelectorAll('h1, h2, h3, p, li, pre, td')].map(element => element.getBoundingClientRect())
+                    boxes: [...document.querySelectorAll('h1, h2, h3, p, li, pre, td')].filter(element => !element.closest('[data-home-map]')).map(element => element.getBoundingClientRect())
                         .filter(box => box.height && box.top < innerHeight && box.bottom > 0).map(box => [Math.round(box.top), Math.round(box.height)]),
                     // The height of the document without the live-example frames. A frame outside the first view reports
                     // its height when its code has run, at any time (#3923), and the fonts do not change that height: the
@@ -327,7 +330,7 @@ try {
                     // the page still changes it.
                     height: document.documentElement.scrollHeight - [...document.querySelectorAll('.map-frame > iframe, .map-frame > div:first-child')].reduce((sum, box) => sum + box.offsetHeight, 0),
                     // The height of each block of text on the page and its start, to name the block that changes.
-                    blocks: [...document.querySelectorAll('h1, h2, h3, p, li, pre, td')].map(element => `${element.tagName} ${Math.round(element.getBoundingClientRect().height)} px "${element.textContent.trim().slice(0, 50)}"`),
+                    blocks: [...document.querySelectorAll('h1, h2, h3, p, li, pre, td')].filter(element => !element.closest('[data-home-map]')).map(element => `${element.tagName} ${Math.round(element.getBoundingClientRect().height)} px "${element.textContent.trim().slice(0, 50)}"`),
                     // The status of the faces, not `document.fonts.check()`: WebKit answers true for a face whose block
                     // period is over, before its file has arrived.
                     loaded: [...document.fonts].some(face => /^"?(Besley|IBM Plex Mono)"?$/.test(face.family) && face.status === 'loaded'),

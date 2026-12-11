@@ -182,6 +182,10 @@ export interface RenderOptionsBase {
     sprite?: SpriteInput[];
     /** 3D terrain, as `terrain` in the description of a map (`MapDescription`). It overrides the `terrain` of the style, and `null` renders none. */
     terrain?: object | null;
+    /** The sky, as `sky` in the description of a map (`MapDescription`). It overrides the `sky` of the style, and `null` renders none. */
+    sky?: object | null;
+    /** The light, as `light` in the description of a map (`MapDescription`). It overrides the `light` of the style, and `null` renders the default light. */
+    light?: object | null;
     /** GeoJSON data for GeoJSON sources of the style, by the id of the source, as `data` in the description of a map. */
     data?: Record<string, unknown>;
     /**
@@ -421,7 +425,7 @@ const warnedOptions = new Set<string>();
 // The options that each render function reads (#3303). Each list is kept equal to the members of its interface by
 // the unit test "server-unknown-options": add a member to both.
 const RENDER_OPTIONS = ['style', 'colorScheme', 'globalState', 'center', 'zoom', 'bearing', 'pitch', 'maxPitch', 'roll', 'bounds', 'padding', 'fitMaxZoom', 'viewPadding', 'renderWorldCopies', 'maxBounds', 'centerElevation',
-    'width', 'height', 'images', 'fontFamily', 'fonts', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'sources', 'layers', 'sprite', 'terrain', 'data', 'fetch', 'timeout', 'requestTimeout',
+    'width', 'height', 'images', 'fontFamily', 'fonts', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'sources', 'layers', 'sprite', 'terrain', 'sky', 'light', 'data', 'fetch', 'timeout', 'requestTimeout',
     'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset', 'precision'];
 const FIRST_VIEW_OPTIONS = [...RENDER_OPTIONS, 'attribution', 'controls', 'locale', 'nonce', 'minZoom', 'maxZoom', 'projection', 'attributionOptions', 'darkModeSelector'];
 // ("inlineImages" is not an option of `renderToImage`, but it has its own warning, E1582.)
@@ -586,6 +590,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // The projection of the description (`renderFirstView`) takes the place of that of the style, for the cut of the GeoJSON too, as in the map.
     const overProjection = (o as FirstViewOptionsBase).projection;
     if (overProjection?.type != null) full = {...full, projection: overProjection};
+    // The `sky` and the `light` of the options take the place of those of the style, and `null` removes them, as in the map (#4136).
+    for (const k of ['sky', 'light'] as const) if (o[k] !== undefined) { full = {...full}; if (o[k]) full[k] = o[k]; else delete full[k]; }
     // A cache of its own: the data of a GeoJSON source is fetched again for each render, within the limits of that render (#3219).
     const style = await resolveStyle(full, request('source'), base, undefined, undefined, undefined, new WeakMap());
     // A custom encoding with a factor that is not finite is read as `mapbox`, as in the map (E590 there), with one warning for each source.
@@ -1335,7 +1341,7 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
 }
 
 /** The options of `renderElement`: those of `renderToSVG` that the description does not give, and the attributes of the element. */
-export interface ElementRenderOptions extends Omit<RenderOptionsBase, 'style' | 'colorScheme' | 'globalState' | 'center' | 'zoom' | 'bearing' | 'pitch' | 'roll' | 'bounds' | 'padding' | 'fitMaxZoom' | 'viewPadding' | 'renderWorldCopies' | 'maxBounds' | 'centerElevation' | 'width' | 'height' | 'images' | 'fontFamily' | 'sources' | 'layers' | 'sprite' | 'terrain' | 'data' | 'fonts'> {
+export interface ElementRenderOptions extends Omit<RenderOptionsBase, 'style' | 'colorScheme' | 'globalState' | 'center' | 'zoom' | 'bearing' | 'pitch' | 'roll' | 'bounds' | 'padding' | 'fitMaxZoom' | 'viewPadding' | 'renderWorldCopies' | 'maxBounds' | 'centerElevation' | 'width' | 'height' | 'images' | 'fontFamily' | 'sources' | 'layers' | 'sprite' | 'terrain' | 'sky' | 'light' | 'data' | 'fonts'> {
     /**
      * The width in CSS pixels that the element has on most screens.
      * @default 800
@@ -1381,7 +1387,7 @@ export function firstViewOptions(description: MapDescription, options: Descripti
     const fit = !d.view && d.initialView?.bounds;
     return {...rest, style: d.style as FirstViewOptions['style'], center: (view.center as LngLatLike) ?? [0, 0], zoom: (view.zoom as number) ?? 0, bearing: view.bearing as number, pitch: view.pitch as number, roll: view.roll as number,
         bounds: fit ? fit as LngLatBoundsInput : undefined, padding: d.initialView?.fitPadding, fitMaxZoom: d.initialView?.fitMaxZoom, width, height,
-        images: d.images as RenderOptionsBase['images'], sources: d.sources, layers: d.layers as RenderOptionsBase['layers'], terrain: rest.terrain === undefined ? d.terrain : rest.terrain, sprite: d.sprite, data: d.data, fontFamily: d.fontFamily, fonts: d.fonts as FontFaces | undefined,
+        images: d.images as RenderOptionsBase['images'], sources: d.sources, layers: d.layers as RenderOptionsBase['layers'], terrain: rest.terrain === undefined ? d.terrain : rest.terrain, sky: d.sky, light: d.light, sprite: d.sprite, data: d.data, fontFamily: d.fontFamily, fonts: d.fonts as FontFaces | undefined,
         attribution: d.attribution === false ? false : attribution, colorScheme: d.colorScheme ?? 'light', darkModeSelector: d.darkModeSelector, globalState: d.globalState as Record<string, unknown> | null | undefined,
         controls: (d.controls ?? []) as ControlSpec[], locale: d.locale, label: rest.label ?? d.locale?.['Map.Title'], nonce: d.nonce, minZoom: d.minZoom, maxZoom: d.maxZoom, maxPitch: d.maxPitch, projection: d.projection as {type?: unknown} | null | undefined,
         viewPadding: d.padding, renderWorldCopies: d.renderWorldCopies, maxBounds: d.maxBounds as LngLatBoundsInput | undefined, centerElevation: d.centerElevation,

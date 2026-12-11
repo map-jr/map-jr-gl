@@ -95,8 +95,9 @@ An element without a style creates no map: `map` stays `null`, and `map-ready` i
 Each field of the description is a property of the element with the same name, except `style`, which is the
 property `mapStyle`. The table lists the members that the description does not have.
 
-- Objects, lists and functions are properties only: `initialView`, `view`, `sources`, `layers`, `terrain`, `data`,
-  `images`, `sprite`, `fonts`, `controls`, `globalState`, `locale`, `maxBounds` and `transformRequest`. `center` and
+- Objects, lists and functions are properties only: `initialView`, `view`, `sources`, `layers`, `terrain`, `sky`,
+  `light`, `transition`, `data`, `images`, `sprite`, `fonts`, `controls`, `globalState`, `locale`, `maxBounds` and
+  `transformRequest`. `center` and
   `zoom` are attributes only.
 - A property overrides the attribute of the same field. When the map is created, the fields of the property
   `initialView` override the attributes `center`, `zoom`, `bearing` and `pitch`.

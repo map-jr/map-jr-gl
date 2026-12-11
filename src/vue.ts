@@ -327,6 +327,12 @@ const MapJrComponent = defineComponent({
         layers: Array as PropType<MapDescription['layers']>,
         /** 3D terrain from a raster-dem source. It overrides the `terrain` of the style, and `null` turns 3D terrain off. */
         terrain: {type: Object as PropType<MapDescription['terrain']>, default: undefined},
+        /** The sky in place of the `sky` of the style, for example `{'sky-color': '#88c6fc'}`. `null` removes the `sky` of the style. */
+        sky: {type: Object as PropType<MapDescription['sky']>, default: undefined},
+        /** The light on `fill-extrusion` layers in place of the `light` of the style. `null` removes the `light` of the style. */
+        light: {type: Object as PropType<MapDescription['light']>, default: undefined},
+        /** The transition of changed paint values in place of the `transition` of the style, as `{duration, delay}` in milliseconds. `null` removes the `transition` of the style. */
+        transition: {type: Object as PropType<MapDescription['transition']>, default: undefined},
         /** Images for `icon-image` of style layers, by name: an SVG document as a string, the URL of an image, or `{image, width, height}`. */
         images: Object as PropType<MapDescription['images']>,
         /** Sprites to add to the sprite of the style, as `[{id: 'pins', url}]`. A layer names an image of such a sprite as `id:name`. */
@@ -463,6 +469,7 @@ const MapJrComponent = defineComponent({
         const sources = computed(() => props.sources && plain(props.sources));
         const added = computed(() => props.layers && plain(props.layers));
         const terrain = computed(() => props.terrain && plain(props.terrain));
+        const sky = computed(() => props.sky && plain(props.sky)), light = computed(() => props.light && plain(props.light)), transition = computed(() => props.transition && plain(props.transition));
         // (The data of each source is the object behind Vue's object. The list itself can be made again in each render.)
         let lastData: MapDescription['data'];
         const data = computed(() => {
@@ -491,7 +498,7 @@ const MapJrComponent = defineComponent({
         const listensForError = !!getCurrentInstance()?.vnode.props?.onError;
         const spec = computed<MapDescription>(() => {
             const out: MapDescription = {
-                style: style.value, sources: sources.value, layers: added.value, terrain: terrain.value, view: view.value, initialView: props.initialView && toRaw(props.initialView), images: images.value, data: data.value, interactiveLayers: layers.value, hoverState: props.hoverState, controls: controls.value,
+                style: style.value, sources: sources.value, layers: added.value, terrain: terrain.value, sky: sky.value, light: light.value, transition: transition.value, view: view.value, initialView: props.initialView && toRaw(props.initialView), images: images.value, data: data.value, interactiveLayers: layers.value, hoverState: props.hoverState, controls: controls.value,
                 minZoom: props.minZoom, maxZoom: props.maxZoom, maxPitch: props.maxPitch, renderWorldCopies: props.renderWorldCopies, loadingGrid: props.loadingGrid, centerElevation: props.centerElevation, maxBounds: props.maxBounds && toRaw(props.maxBounds), cursor: props.cursor, transformRequest: props.transformRequest, cooperativeGestures: props.cooperativeGestures, colorScheme: props.colorScheme, darkModeSelector: props.darkModeSelector, locale: props.locale && toRaw(props.locale), padding: props.padding && typeof props.padding === 'object' ? toRaw(props.padding) : props.padding, projection: props.projection && toRaw(props.projection), globalState: props.globalState && toRaw(props.globalState),
                 fonts: props.fonts && toRaw(props.fonts), sprite: props.sprite && toRaw(props.sprite), renderer: props.renderer, fontFamily: props.fontFamily, interactive: props.interactive, antialias: props.antialias,
                 attribution: (props.attribution as unknown) === true ? undefined : props.attribution && toRaw(props.attribution), hash: props.hash, nonce: props.nonce,
@@ -560,7 +567,7 @@ const MapJrComponent = defineComponent({
             const server = await import('@map-jr/map-jr-gl/server') as typeof import('./server.ts');
             // (The props are the fields of the description, with `mapStyle` for `style`.)
             const view = await server.renderFirstView(server.firstViewOptions(unwrapped({
-                style: props.mapStyle, initialView: props.initialView, view: props.view, images: props.images, sources: props.sources, layers: props.layers, terrain: props.terrain, sprite: props.sprite, data: props.data,
+                style: props.mapStyle, initialView: props.initialView, view: props.view, images: props.images, sources: props.sources, layers: props.layers, terrain: props.terrain, sky: props.sky, light: props.light, sprite: props.sprite, data: props.data,
                 fontFamily: props.fontFamily, fonts: props.fonts, attribution: props.attribution, colorScheme: props.colorScheme, darkModeSelector: props.darkModeSelector, globalState: props.globalState, controls: controls.value ?? [], locale: props.locale, nonce: props.nonce,
                 minZoom: props.minZoom, maxZoom: props.maxZoom, maxPitch: props.maxPitch, projection: props.projection,
                 padding: props.padding, renderWorldCopies: props.renderWorldCopies, maxBounds: props.maxBounds, centerElevation: props.centerElevation,
