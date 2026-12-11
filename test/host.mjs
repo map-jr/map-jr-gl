@@ -1519,6 +1519,52 @@ for (const renderer of renderers) {
         }, renderer).catch(e => ({error: String(e)}));
         check(`[${renderer}] a new style drops the stale tiles that are not on screen, so that a zoom out after a change of the scheme of style: {light, dark} draws no tile of the style before (#550)`,
             JSON.stringify(staleScheme) === JSON.stringify({dropped: true, colour: '#00f'}), JSON.stringify(staleScheme));
+        // 3b2a2. A change of `colorScheme` with `style: {light, dark}` shows the old style in its old scheme until the other style
+        // is applied (#4113). The dark style arrives late; the light style reads the global state `color-scheme`.
+        const heldScheme = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:100px;height:80px'}));
+            const sky = fill => ({version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': fill}}]});
+            const light = sky(['case', ['==', ['global-state', 'color-scheme'], 'dark'], '#ff0000', '#ffffff']);
+            let open; const gate = new Promise(r => { open = r; });
+            const realFetch = window.fetch;
+            window.fetch = async (input, init) => {
+                const url = String(input?.url ?? input);
+                if (!url.includes('held-dark-4113')) return realFetch(input, init);
+                await gate;
+                return new Response(JSON.stringify(sky('#0000ff')), {headers: {'content-type': 'application/json'}});
+            };
+            const colour = async () => {
+                const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                return '#' + [...g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data.slice(0, 3)].map(v => (v >> 4).toString(16)).join('');
+            };
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const until = async (what, ms = 8000) => { for (let i = 0; i < ms / 50; i++) { if (await what()) return true; await wait(50); } return false; };
+            const dark = () => el.classList.contains('map-jr-dark');
+            const pair = {light, dark: location.origin + '/held-dark-4113.json'};
+            const spec = {style: pair, colorScheme: 'light', initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false};
+            const host = t.lib.createMap(el, spec), out = {seen: new Set()};
+            try {
+                await until(async () => host.state.get().idle && await colour() === '#fff');
+                host.update({...spec, colorScheme: 'dark'});
+                for (let i = 0; i < 12; i++) { await wait(30); out.seen.add(await colour() + (dark() ? ' dark' : ' light') + ' ' + host.state.get().colorScheme + ' ' + host.getResolvedDescription().globalState['color-scheme']); }
+                out.waiting = [...out.seen];
+                // A second change before the first style arrives: back to light.
+                host.update({...spec, colorScheme: 'light'});
+                await wait(300);
+                open();
+                await wait(300);
+                out.back = [await colour(), dark(), host.state.get().colorScheme, host.getResolvedDescription().globalState['color-scheme']];
+                // And a change to dark that arrives.
+                host.update({...spec, colorScheme: 'dark'});
+                out.arrived = await until(async () => await colour() === '#00f');
+                out.end = [dark(), host.state.get().colorScheme, host.getResolvedDescription().globalState['color-scheme']];
+            } finally { window.fetch = realFetch; host.destroy(); el.remove(); }
+            delete out.seen;
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] style: {light, dark}: a change of colorScheme keeps the old style in its old scheme (class, state, global state) until the other style is applied, and a second change before it arrives ends in the right state (#4113)`,
+            JSON.stringify(heldScheme) === JSON.stringify({waiting: ['#fff light light light'], back: ['#fff', false, 'light', 'light'], arrived: true, end: [true, 'dark', 'dark']}), JSON.stringify(heldScheme));
         // 3b2b. `state.idle` after a new style comes once the page shows the frame of the new style (#555). The worker
         // renderer sent `idle` with the frame, and the page could still show the frame before. (The canvas of the main
         // renderer cannot be read 1 s later: its drawing buffer is cleared once it is shown.)
