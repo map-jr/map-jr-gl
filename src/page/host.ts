@@ -395,9 +395,12 @@ export interface MapDescription extends MapSetup {
      * How many times larger the map draws the text and the icons of every symbol layer, for a reader who wants larger
      * labels. A change places the labels again at the new size and does not reload the style. A value that is not a
      * number above 0 counts as 1.
+     *
+     * `'auto'` follows the root font size of the page (the font size of `html`, which follows the browser's setting of the
+     * default font size unless the page's CSS sets it): the factor is that size over 16 pixels, and 20 pixels give 1.25.
      * @default 1
      */
-    scaleFactor?: number | null;
+    scaleFactor?: number | 'auto' | null;
     /** A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. Without this field, the view has no limit. */
     maxBounds?: Bounds | null;
     /**
@@ -967,7 +970,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         container, style: spec.style, center: first.center, zoom: first.zoom, bearing: first.bearing, pitch: first.pitch, roll: first.roll,
         // (A `view` from the state has `bounds` too: it is a view, and only `initialView` gives a box to fit.)
         startPadding: spec.padding as PaddingInput | undefined, bounds: spec.view ? undefined : bounds as LngLatBoundsInput, fitBoundsOptions: {padding: fitPadding, maxZoom: fitMaxZoom}, renderer: spec.renderer, fontFamily: spec.fontFamily, interactive: spec.interactive !== false, ...gestureFlags(spec.interactive), antialias: spec.antialias, hash: spec.hash, nonce: spec.nonce, css: GLASS_CSS + LAST_CSS,
-        attributionControl: spec.attribution, minZoom: spec.minZoom, maxZoom: spec.maxZoom, maxPitch: spec.maxPitch, renderWorldCopies: spec.renderWorldCopies, loadingGrid: spec.loadingGrid ?? true, scaleFactor: spec.scaleFactor ?? undefined,
+        attributionControl: spec.attribution, minZoom: spec.minZoom, maxZoom: spec.maxZoom, maxPitch: spec.maxPitch, renderWorldCopies: spec.renderWorldCopies, loadingGrid: spec.loadingGrid ?? true, scaleFactor: spec.scaleFactor === 'auto' ? undefined : spec.scaleFactor ?? undefined,
     };
     for (const k in options) if ((options as any)[k] === undefined) delete (options as any)[k];
     // (The style is given after the map is made, with a function that adds the `sources`, `layers` and `terrain` of the description when it has loaded.)
@@ -990,6 +993,15 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const input = (e: Event) => { keyAt = e.type === 'keydown' ? performance.now() : -1e9; };
     box.addEventListener('keydown', input, true); box.addEventListener('pointerdown', input, true);
     box.classList.add('map-jr-glass');
+    // `scaleFactor: 'auto'` (#4105): the root font size over 16 pixels. The observer of an element 1rem wide in the
+    // container fires when the root font size changes (by the browser's setting or by the page).
+    let probe: HTMLElement | undefined, probeWatch: ResizeObserver | undefined, probed = 1;
+    const follow = (on: boolean) => {
+        if (!on) return probeWatch?.disconnect(), probe?.remove(), probe = undefined;
+        if (!probe) (probeWatch ??= new ResizeObserver(() => follow(alive))).observe(probe = box.appendChild(Object.assign(document.createElement('i'), {style: 'position:absolute;visibility:hidden;width:1rem'})));
+        if (probed !== (probed = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16 || 1)) map.setScaleFactor(probed);
+    };
+    if (spec.scaleFactor === 'auto') follow(true);
     // The checks for mistakes of the user, and the texts of their warnings, are in a file that is loaded after the map
     // has started: `check` gives it the kind of the check (see `src/page/mistakes.ts`). A file that does not load gives no check.
     // `styled`: the map has the style of the last description, so its layers and sources can be compared with the description.
@@ -1390,7 +1402,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             else if (__DEV__ && !state.get().moving && !same(next.view, state.get().view) && !(run && reported.slice(-run).some(v => same(next.view, v)))) check(1190);
         }
         if ((next.loadingGrid ?? true) !== (before?.loadingGrid ?? true) && before) map.setLoadingGrid(next.loadingGrid ?? true);
-        if ((next.scaleFactor ?? 1) !== (before?.scaleFactor ?? 1) && before) map.setScaleFactor(next.scaleFactor ?? 1);
+        if ((next.scaleFactor ?? 1) !== (before?.scaleFactor ?? 1) && before) { follow(next.scaleFactor === 'auto'); if (next.scaleFactor !== 'auto') map.setScaleFactor(probed = next.scaleFactor ?? 1); }
         if (next.minZoom !== before?.minZoom && before) map.setMinZoom(next.minZoom);
         if (next.maxZoom !== before?.maxZoom && before) map.setMaxZoom(next.maxZoom);
         if (next.maxPitch !== before?.maxPitch && before) map.setMaxPitch(next.maxPitch);
@@ -1532,7 +1544,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         },
         get description() { return now; },
         getResolvedDescription: () => ({...now, style: map.getStyle() as StyleSpecification ?? now.style, globalState: copy(map.getGlobalState())}),
-        destroy() { if (!alive) return; unearly(); alive = false; cooperate(false); box.removeEventListener('keydown', input, true); box.removeEventListener('pointerdown', input, true); dark?.removeEventListener('change', paint); watcher?.disconnect(); map.remove(); box.classList.remove('map-jr-glass', 'map-jr-dark'); for (const drop of waiting) drop(); waiting.clear(); },
+        destroy() { if (!alive) return; unearly(); alive = false; follow(false); cooperate(false); box.removeEventListener('keydown', input, true); box.removeEventListener('pointerdown', input, true); dark?.removeEventListener('change', paint); watcher?.disconnect(); map.remove(); box.classList.remove('map-jr-glass', 'map-jr-dark'); for (const drop of waiting) drop(); waiting.clear(); },
         state,
         queryFeatures,
         setFeatureState(target, value) { if (alive) map.setFeatureState(target, value); },

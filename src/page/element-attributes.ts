@@ -14,7 +14,7 @@
 export const ATTRIBUTES = {
     style: 's', center: 'c', zoom: 'n', bearing: 'n', pitch: 'n', colorScheme: 's', darkModeSelector: 's', cursor: 's', renderer: 's', fontFamily: 's',
     minZoom: 'n', maxZoom: 'n', maxPitch: 'n', centerElevation: 'n', padding: 'n', interactiveLayers: 'l', projection: 'p', hoverState: 'b', cooperativeGestures: 'b', hash: 'h',
-    interactive: 'o', antialias: 'b', attribution: 'o', renderWorldCopies: 'o', loadingGrid: 'o', scaleFactor: 'n', attributionCompact: 'b',
+    interactive: 'o', antialias: 'b', attribution: 'o', renderWorldCopies: 'o', loadingGrid: 'o', scaleFactor: 'a', attributionCompact: 'b',
 } as const;
 export type AttributeKind = typeof ATTRIBUTES[keyof typeof ATTRIBUTES];
 /** The fields of `initialView` among the attributes. */
@@ -31,6 +31,7 @@ const PROJECTIONS = ['mercator', 'globe', 'equal-earth', 'equirectangular', 'ide
 export function readAttribute(kind: AttributeKind, text: string): unknown {
     const number = (t: string) => t.trim() && Number.isFinite(+t) ? +t : undefined;
     if (kind === 'n') return number(text);
+    if (kind === 'a') return text.trim() === 'auto' ? 'auto' : number(text);
     if (kind === 'c') { const p = text.split(',').map(number); return p.length === 2 && p.every(n => n !== undefined) ? p : undefined; }
     // (An HTML boolean attribute is on when it is there, whatever its value: `hover-state="false"` is `true`, and the
     // development build warns, #1258.)

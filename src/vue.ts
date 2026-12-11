@@ -372,10 +372,10 @@ const MapJrComponent = defineComponent({
          */
         loadingGrid: {type: [Boolean, String] as PropType<boolean | string | null>, default: undefined},
         /**
-         * How many times larger the map draws the text and the icons of every symbol layer. A change places the labels again and does not reload the style.
+         * How many times larger the map draws the text and the icons of every symbol layer. A change places the labels again and does not reload the style. `'auto'` follows the root font size of the page (its size over 16 pixels).
          * @default 1
          */
-        scaleFactor: {type: Number as PropType<number | null>, default: undefined},
+        scaleFactor: {type: [Number, String] as PropType<number | 'auto' | null>, default: undefined},
         /** The height of the map center in meters above sea level, which keeps the camera above the ground at a pitch above 90 when it is high enough. Without it, the center is on the ground and follows it. */
         centerElevation: Number as PropType<number | null>,
         /** A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. */

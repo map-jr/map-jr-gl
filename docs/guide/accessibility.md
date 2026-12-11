@@ -70,7 +70,7 @@ To move the focus into such a popup, give an element of its content `tabindex="0
 
 ## Larger labels
 
-The map does not follow the text size of the browser or of the system, because its labels are drawn in the canvas.
+By default, the map does not follow the text size of the browser or of the system, because its labels are drawn in the canvas.
 To show larger labels to a reader who asks for them, set [`scaleFactor`](../reference/description.md#scalefactor) of
 the description. It draws the text and the icons of every symbol layer that many times larger and places the labels
 again, so that larger labels do not overlap. A change does not load the style again.
@@ -88,6 +88,10 @@ map.update({...description, scaleFactor: 1.5});
 ```
 
 In `@map-jr/map-jr-gl/maplibre-compat`, `map.setScaleFactor(1.5)` does the same.
+
+`scaleFactor: 'auto'` follows the root font size of the page, which follows the browser's setting of the default font
+size unless the page's CSS sets it (20 pixels give 1.25). The recipe
+[Make the labels follow the text size of the browser](../recipes/text-size.md) does the same in the application's code.
 
 ## What the application must add
 

@@ -54,7 +54,8 @@ The fields with an object, a list or a function as value have no attribute: set 
 | `color-scheme` | `colorScheme` | `light`, `dark` or `auto`. |
 | `dark-mode-selector` | `darkModeSelector` | A CSS selector that matches the element or an ancestor of it while the page is dark: `dark-mode-selector=".dark"`. |
 | `cursor` | `cursor` | A CSS cursor. |
-| `min-zoom`, `max-zoom`, `max-pitch`, `center-elevation`, `scale-factor` | `minZoom`, `maxZoom`, `maxPitch`, `centerElevation`, `scaleFactor` | A number. |
+| `min-zoom`, `max-zoom`, `max-pitch`, `center-elevation` | `minZoom`, `maxZoom`, `maxPitch`, `centerElevation` | A number. |
+| `scale-factor` | `scaleFactor` | A number, or `auto`. |
 | `padding` | `padding` | A number of CSS pixels for each side. |
 | `interactive-layers` | `interactiveLayers` | The ids of style layers with spaces between them. |
 | `projection` | `projection.type` | `mercator`, `globe`, `equal-earth`, `equirectangular`, `identity`, or a name of `addProjection` such as `EPSG:3413`. For a projection with more fields, set the property `projection`. |
