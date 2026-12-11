@@ -1,6 +1,6 @@
 import {type Transform, type TileID, EXTENT, apply, tileProjector} from '../geo/geo.ts';
 import {screenTranslate, type CompiledLayer} from '../style/style.ts';
-import {type Batch, type Geom, type TileImage, type TileIR, LINE_CAPS, batchedLayer, batchedIcon} from '../tiles/tile.ts';
+import {type Batch, type Geom, type TileImage, type TileIR, LINE_CAPS, LINE_JOINS, batchedLayer, batchedIcon} from '../tiles/tile.ts';
 import type {Light, Sprite} from '../style/style.ts';
 import type {Sky} from '../style/resolve.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
@@ -35,6 +35,8 @@ const BLENDS = new Set('multiply color luminosity plus-lighter screen overlay di
 const alpha = (name: string, a: number) => a < 0.999 ? ` ${name}="${num(a)}"` : '';
 /** The `stroke-linecap` of a line-cap. SVG puts the cap on every dash: as in MapLibre GL JS, the dashes of a line with a square cap are butt dashes (#2175). */
 const linecap = (cap: string | undefined, dash: unknown) => cap === 'round' || cap === 'square' && !dash ? ` stroke-linecap="${cap}"` : '';
+/** The `stroke-linejoin` of a line-join, or the `stroke-miterlimit` of a miter join. */
+const linejoin = (join: string | undefined, miterLimit: number | undefined) => join === 'round' || join === 'bevel' ? ` stroke-linejoin="${join}"` : ` stroke-miterlimit="${num(+(miterLimit ?? 2) || 2)}"`;
 
 /**
  * Path data for one feature, or '' when nothing of it would be visible. `box` is the viewport in path units;
@@ -1422,7 +1424,8 @@ export function svgParts(s: SVGScene): SVGParts {
                     if (fill ? a <= 0 && !outline : a <= 0 && !L.ramp || w <= 0) continue;
                     // A line-cap of each feature goes on the path of the feature, and a cap of the layer on its group. The
                     // dashes of a line with a cap of each feature are butt dashes, as in the map (`u_cap` of gl.ts).
-                    const fc = b.caps ? LINE_CAPS[b.caps[f]] : b.cap, off = fill ? 0 : (b.offset ? b.offset[f] : p.offset.eval(zoom)) / it.scale;
+                    // (A `line-join` of each feature, `joins`, goes on each path, as a `line-cap` of each feature does.)
+                    const fc = b.caps ? LINE_CAPS[b.caps[f]] : b.cap, lj = b.joins && !fill ? linejoin(LINE_JOINS[b.joins[f]], b.miterLimit) : '', off = fill ? 0 : (b.offset ? b.offset[f] : p.offset.eval(zoom)) / it.scale;
                     // A line with a gap is one stroke of the gap and two widths, and a mask of the gap, made below, cuts the middle out (#3190).
                     // A blurred line is narrower by the blur, and the filter fades it out to the full width (#3192). A line narrower
                     // than a pixel keeps its width and its opacity: the antialiasing gives it the coverage of its width once (#3334). In a
@@ -1479,7 +1482,7 @@ export function svgParts(s: SVGScene): SVGParts {
                                 const cp = fc! > 'r' && (!d || e >= total) ? {half: fc! < 's' ? 0.01 : w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: '', x: (d ? 1 : 0) + (e < total ? 2 : 0), o: s * sc} : undefined;
                                 const q = ringPath(part(s, steps && e < total ? e + 1 / sc : e), false, box, pu, 0, tol, cp, P), k0 = sk(hex([0, 1, 2].map(k => ramp![i * 4 + k] / ra)), ra / 255 * fo);
                                 const add = (key: string, d: string) => d && ra && gm.set(key, [gm.get(key)?.[0] ?? t, (gm.get(key)?.[1] ?? '') + d]);
-                                add(k0 + (da ? da + ` stroke-dashoffset="${num(s * sc)}"` : ''), q);
+                                add(k0 + lj + (da ? da + ` stroke-dashoffset="${num(s * sc)}"` : ''), q);
                                 add(k0 + (fc! < 's' ? ' stroke-linecap="round"' : ''), cp?.e ?? '');
                             }
                         });
@@ -1498,7 +1501,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     const apart = !!outline && !!P && splits(tr, it.id);
                     // A translucent line of several pieces is a group with its opacity, so that the pieces, which overlap where
                     // they meet, are not darker there. Its caps of each feature go on the group.
-                    const lc = b.caps && !dash ? linecap(fc, dash) : '', grp = !!pieces && !single && pieces.length > 1 && a < 1 && !gapOf(f);
+                    const lc = (b.caps && !dash ? linecap(fc, dash) : '') + lj, grp = !!pieces && !single && pieces.length > 1 && a < 1 && !gapOf(f);
                     let fg = '';
                     for (const [kt, kd, geom] of pieces ?? [[1, 1, b.geom] as const]) {
                         const [pat, da, wt, sk] = look(kt, kd);
@@ -1535,7 +1538,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     body.push(`<g filter="url(#${blurId})">`);
                 }
                 tiles.push([body.length, it]);
-                body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipOf(it, r)})"${fill ? '' : ` fill="none"${b.caps || gp.length ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gp.length ? alpha('opacity', opacity) : ''}>`, ...gp);
+                body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipOf(it, r)})"${fill ? '' : ` fill="none"${b.caps || gp.length ? '' : linecap(b.cap, dash)}${b.joins ? '' : linejoin(b.join, b.miterLimit)}`}${gp.length ? alpha('opacity', opacity) : ''}>`, ...gp);
                 for (let [attrs, d] of groups) if (attrs[0] == '\0') body.push(d); else if (d && !fill) {
                     attrs = attrs.replace(/ data-gap="([^"]*)"/, (_, g) => { // (A mask does not honor non-scaling-stroke in Chromium, so its width is in path units.)
                         const id = 'm' + masks++, x = box[0], y = box[1], mw = box[2] - x, mh = box[3] - y;
