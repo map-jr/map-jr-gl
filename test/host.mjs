@@ -275,6 +275,35 @@ for (const renderer of renderers) {
         check(`[${renderer}] the view: changes are reported, a reported view is not applied again and warns once in the development build for a stored view and not for a late echo (#1190), a new view moves the map`,
             view.reported >= 2 && view.last === 15 && view.afterEcho === 15 && view.echoSaid === 0 && view.storedSaid === 1 && view.stored === 14.5 && view.moved.join() === '13.5,20,-74' && view.zoomEvents >= 2, JSON.stringify(view));
 
+        // 2 (continued). The state says `moving: true` and `idle: false` when `moveTo()` returns with a duration, before the engine reports (#4060). Two maps on one page do not share it.
+        const early = await page.evaluate(async () => {
+            const t = window.t, h = t.host, wait = ms => new Promise(r => setTimeout(r, ms)), at = () => { const s = h.state.get(); return [s.moving, s.idle]; };
+            for (let i = 0; i < 100 && (h.state.get().moving || !h.state.get().idle); i++) await wait(100);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px;z-index:98'}));
+            const other = t.lib.createMap(el, {style: t.spec.style, initialView: {center: [10, 10], zoom: 3}, renderer: t.spec.renderer, attribution: false});
+            const out = {};
+            h.moveTo({zoom: h.state.get().view.zoom + 0.5, duration: 400});
+            out.after = at(); out.otherAfter = [other.state.get().moving];
+            // A jump that replaces the animation before the engine reports ends the state.
+            h.moveTo({zoom: h.state.get().view.zoom - 0.25});
+            out.jumped = at();
+            for (let i = 0; i < 100 && (h.state.get().moving || !h.state.get().idle); i++) await wait(100);
+            out.settled = at();
+            // The map is destroyed before the engine reports.
+            other.moveTo({zoom: 4, duration: 400});
+            out.other = [other.state.get().moving, other.state.get().idle];
+            other.destroy();
+            out.destroyed = [other.state.get().moving];
+            el.remove();
+            // An animation ends with `moving: false` and `idle: true`.
+            h.moveTo({zoom: h.state.get().view.zoom + 0.5, duration: 200});
+            for (let i = 0; i < 100 && (h.state.get().moving || !h.state.get().idle); i++) await wait(100);
+            out.ended = at();
+            return out;
+        });
+        check(`[${renderer}] moveTo() with a duration: the state says moving and not idle when the call returns, a jump or destroy() ends it, and another map is not affected (#4060)`,
+            early.after[0] && !early.after[1] && !early.otherAfter[0] && !early.jumped[0] && early.settled[0] === false && early.settled[1] && early.other[0] && !early.other[1] && !early.destroyed[0] && !early.ended[0] && early.ended[1], JSON.stringify(early));
+
         // 2b. update() with the description object that the map already has warns once in the development build (#1144); a new object does not.
         const same = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));

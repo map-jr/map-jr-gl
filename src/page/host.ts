@@ -493,7 +493,7 @@ export interface MapState {
     loaded: boolean;
     /** Whether the camera is still and nothing loads. It becomes `false` again when the camera moves or the map loads. */
     idle: boolean;
-    /** Whether the camera moves. */
+    /** Whether the camera moves. It is `true` when `moveTo()` or `fitBounds()` returns with a duration or `fly`, before the map has drawn the first frame of the move, and `view` keeps the old view until then. */
     moving: boolean;
     /** The current view. */
     view: View;
@@ -1137,7 +1137,11 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
 
     map.on('load', () => state.set({loaded: true, renderer: map.renderer}));
     // (The map can move from the worker to the main thread after `load`: the new engine reports `idle`; #1840.)
-    map.on('idle', () => state.set({idle: true, ...(state.get().loaded && {renderer: map.renderer})}));
+    map.on('idle', () => { early = false; state.set({idle: true, ...(state.get().moving && !map.isMoving() && {moving: false}), ...(state.get().loaded && {renderer: map.renderer})}); });
+    // `early`: `moveTo` has sent an animation that the engine has not reported yet. The state says `moving` from the call (as
+    // `isMoving()` of MapLibre GL JS does after `easeTo()`), and the next report of the engine, or the end of the move, replaces it.
+    let early = false;
+    const unearly = () => { if (early) { early = false; if (alive && state.get().moving && !map.isMoving()) state.set({moving: false}); } };
     map.on('error', e => {
         const error = e.error instanceof Error ? e.error : new Error(String(e.error));
         // (This listener takes the place of the report of the map itself: an error must not be lost in silence.)
@@ -1153,9 +1157,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         state.set({view, moving, idle: false});
         now.onViewChange?.(view);
     };
-    map.on('movestart', () => { fresh = true; moved(true); });
+    map.on('movestart', () => { early = false; fresh = true; moved(true); });
     map.on('move', () => moved(true));
-    map.on('moveend', () => moved(false));
+    map.on('moveend', () => { early = false; moved(false); });
     map.on('resize', () => moved(state.get().moving));
     // The first view is reported once, after `createMap` has returned, unless a move has reported a view before (#1135).
     queueMicrotask(() => {
@@ -1421,6 +1425,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         map.preload = preload === true ? 2000 : preload as number;
         check(3936, name + '()', fly);
         if (fly) map.flyTo({...view, duration, ...(fly === true ? {} : fly)}); else if (duration) map.easeTo({...view, duration}); else map.jumpTo(view);
+        // (An animation is sent: the state says `moving` now, and not at the report of the engine, which can be late.)
+        if (!map.animating()) unearly(); else if (!map.isMoving()) { early = true; state.set({moving: true, idle: false}); }
     };
     const isPosition = (at: FeaturePlace): at is [number, number] => typeof (at as number[])[0] === 'number';
     /** Rejects with the message of the mistake `code`, or with `short` when the checks do not load. */
@@ -1507,7 +1513,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         },
         get description() { return now; },
         getResolvedDescription: () => ({...now, style: map.getStyle() as StyleSpecification ?? now.style, globalState: copy(map.getGlobalState())}),
-        destroy() { if (!alive) return; alive = false; cooperate(false); box.removeEventListener('keydown', input, true); box.removeEventListener('pointerdown', input, true); dark?.removeEventListener('change', paint); watcher?.disconnect(); map.remove(); box.classList.remove('map-jr-glass', 'map-jr-dark'); for (const drop of waiting) drop(); waiting.clear(); },
+        destroy() { if (!alive) return; unearly(); alive = false; cooperate(false); box.removeEventListener('keydown', input, true); box.removeEventListener('pointerdown', input, true); dark?.removeEventListener('change', paint); watcher?.disconnect(); map.remove(); box.classList.remove('map-jr-glass', 'map-jr-dark'); for (const drop of waiting) drop(); waiting.clear(); },
         state,
         queryFeatures,
         setFeatureState(target, value) { if (alive) map.setFeatureState(target, value); },
