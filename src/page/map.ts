@@ -2664,7 +2664,9 @@ export class Map {
     private bindInput() {
         // (`fingers`: the ids of the pointers of `pointers` that are touches.)
         const el = this.canvas, pointers = new globalThis.Map<number, {x: number; y: number}>(), fingers = new Set<number>();
+        const handlers: Record<string, (e: any) => void> = {}; // (what a marker passes on, see "A marker" below)
         const listen = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, opts?: AddEventListenerOptions) => {
+            handlers[type] = fn;
             el.addEventListener(type, fn, opts);
             this.inputCleanup.push(() => el.removeEventListener(type, fn, opts));
         };
@@ -2765,9 +2767,9 @@ export class Map {
         near('pointercancel', e => aside.delete(e.pointerId), window);
         this.inputCleanup.push(() => aside.clear());
         listen('pointerdown', e => { if (e.pointerType === 'touch') join(); down(e); });
-        const down = (e: PointerEvent) => {
+        const down = (e: PointerEvent, capture = true) => {
             this.flushRelease();
-            try { el.setPointerCapture(e.pointerId); } catch { /* synthetic events have no capturable pointer */ }
+            try { if (capture) el.setPointerCapture(e.pointerId); } catch { /* synthetic events have no capturable pointer */ }
             const p = pos(e), now = performance.now();
             lastPointerType = e.pointerType;
             pointers.set(e.pointerId, p);
@@ -3148,6 +3150,34 @@ export class Map {
         }, {passive: false});
         listen('dblclick', e => { if (lastPointerType === 'touch') return; /* touch double-taps are handled above, uniformly across browsers */ const p = pos(e); mouseEvent('dblclick', e, {}, () => { if (this.doubleClickZoom.isEnabled()) this.easeTo({zoom: this.tr.zoom + (e.shiftKey ? -1 : 1), aroundPoint: [p.x, p.y], duration: 300}); }); });
         listen('contextmenu', e => { e.preventDefault(); mouseEvent('contextmenu', e); });
+        // A marker: it lies in the container above the canvas, so a gesture that starts on it reaches these handlers here,
+        // as in MapLibre GL JS, where the handlers listen on the canvas container (#4310). A draggable marker stops its own
+        // `pointerdown`, so its drag stays its own. The pointer is not captured at the start, because a capture would send the
+        // `click` to the canvas and the marker would lose it. It is captured once it has moved 3 px, and the moves and the
+        // release before that come from the window.
+        const onMarker = (t: EventTarget | null) => t instanceof Element && t !== el && !!t.closest('.map-jr-marker') && this.container.contains(t);
+        const viaMarker = new globalThis.Map<number, {x: number; y: number}>();
+        const onBox = <K extends keyof HTMLElementEventMap>(target: EventTarget, type: K, fn: (e: HTMLElementEventMap[K]) => void, capture = false) => {
+            target.addEventListener(type, fn as EventListener, capture);
+            this.inputCleanup.push(() => { target.removeEventListener(type, fn as EventListener, capture); viaMarker.clear(); });
+        };
+        onBox(c, 'pointerdown', e => {
+            if (!onMarker(e.target)) return;
+            if (e.pointerType === 'touch') join();
+            viaMarker.set(e.pointerId, {x: e.clientX, y: e.clientY});
+            down(e, false);
+        });
+        onBox(window, 'pointermove', e => {
+            const from = viaMarker.get(e.pointerId);
+            if (!from || e.target === el) return;
+            if (Math.hypot(e.clientX - from.x, e.clientY - from.y) >= 3) try { el.setPointerCapture(e.pointerId); } catch { /* synthetic events have no capturable pointer */ }
+            handlers.pointermove(e);
+        }, true);
+        for (const type of ['pointerup', 'pointercancel'] as const) onBox(window, type, e => {
+            const forward = viaMarker.delete(e.pointerId) && e.target !== el;
+            if (forward) handlers[type](e);
+        }, true);
+        for (const type of ['wheel', 'dblclick', 'contextmenu'] as const) onBox(c, type, e => { if (onMarker(e.target)) handlers[type](e); });
         listen('pointerenter', e => { if (e.pointerType === 'mouse') mouseEvent('mouseover', e); });
         listen('pointerleave', e => { if (e.pointerType === 'mouse') mouseEvent('mouseout', e); });
         // The keyboard focus shows on the frame of the map. (The canvas has no outline of its own: it is scaled.)
