@@ -97,3 +97,10 @@ test('the registry takes no entry above the bounds, and the route answers 404 fo
         assert.match(w.seen[0], /^\[map-jr-gl\] E4071 <MapJrImage>: /);
     } finally { w.done(); }
 });
+
+test('a null terrain or transition has another key than none (#4266)', async () => {
+    const e = (description: Record<string, unknown>) => imageKey(entry(1, {description: {style: 's', initialView: {center: [0, 0], zoom: 1}, ...description}}));
+    const none = await e({});
+    for (const k of ['terrain', 'transition']) assert.notEqual(await e({[k]: null}), none, k);
+    assert.equal(await e({name: null}), none);
+});
