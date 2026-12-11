@@ -1478,8 +1478,8 @@ export class Map {
         return this.limits(true);
     }
     /**
-     * Only in this library, after `setScaleFactor` of Mapbox GL JS: draws text and icons of every symbol layer this many
-     * times larger and places the labels again, without a reload of the style (the option `scaleFactor`).
+     * Only in this library, after Mapbox GL JS: draws the text and the icons of every symbol layer this many times larger
+     * and places the labels again (the option `scaleFactor`).
      * @param scale The factor; 1 is the size of the style. A value that is not a number above 0 counts as 1 and warns.
      */
     setScaleFactor(scale: number) {
