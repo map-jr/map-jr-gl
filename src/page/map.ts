@@ -9,7 +9,8 @@ import type {PreparedSource} from '../tiles/geojson.ts';
 import {DEFAULT_FONT, absolute, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
 import {layerRules} from '../engine/rules.ts';
 import {canvasDistorted} from '../tiles/distorted.ts';
-import type {CameraOptions, Command, EngineEvent, FontSource} from '../engine/engine.ts';
+import type {CameraOptions, Command, EngineEvent, FontSource, LivePoint} from '../engine/engine.ts';
+import type {LayerAnimation} from '../style/style.ts';
 import type {QueriedFeature, QuerySet} from '../tiles/query.ts';
 import type {ProjectionSpecification, ResourceType} from '../compat/compat-types.ts';
 import type {TileBackend} from '../tiles/tiles.ts';
@@ -810,6 +811,8 @@ export class Map {
         if (this.beforeFrame) this.post({type: 'beforeFrames', on: true});
         if (this.videos) this.videos.frame();
         for (const source of Object.keys(this.featureStates)) this.post({type: 'featureState', source, states: this.featureStates[source], replace: true});
+        if (this.animations) this.post({type: 'animations', list: this.animations});
+        for (const source in this.livePoints) this.post({type: 'live', source, ...this.livePoints[source]});
         // (The padding of the camera, the fonts of `addFonts` and the report of the benchmark page are set by calls; #1050.)
         if (this.tr.padding.some(Boolean)) { this.post({type: 'jump', padding: this.tr.padding}); this.jumped = this.seq; }
         if (this.fontsAdded.length) this.post({type: 'fonts', fonts: this.fontsAdded});
@@ -1833,6 +1836,24 @@ export class Map {
         const states = this.featureStates[source], diff: Record<string, Record<string, unknown> | null> = {};
         for (const k of keys) diff[k] = states[k] ?? null;
         if (keys.length) this.post({type: 'featureState', source, states: diff});
+        return this;
+    }
+    private animations?: LayerAnimation[];
+    private livePoints: Record<string, {points: LivePoint[]; duration: number}> = {};
+    /** Experimental (#1870): see `setAnimations` of `MapInstance` in host.ts. */
+    setAnimations(list: LayerAnimation[]) {
+        this.post({type: 'animations', list: this.animations = list});
+        return this;
+    }
+    /** Experimental (#1870): see `setLivePoints` of `MapInstance` in host.ts. */
+    setLivePoints(source: string, points: LivePoint[] | null, duration = 0) {
+        if (points) this.livePoints[source] = {points, duration}; else delete this.livePoints[source];
+        this.post({type: 'live', source, points, duration});
+        return this;
+    }
+    /** Experimental (#1870): see `followLivePoint` of `MapInstance` in host.ts. */
+    followLivePoint(source: string | null, id?: string | number) {
+        this.post({type: 'follow', source, id});
         return this;
     }
     /**
