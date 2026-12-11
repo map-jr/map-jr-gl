@@ -804,7 +804,7 @@ export interface MapInstance {
      */
     setFeatureState(target: {source: string; sourceLayer?: string; id: number | string}, state: Record<string, unknown>): void;
     /**
-     * Experimental (#1870): paint values that go from one value to another and repeat. The renderer evaluates them at each
+     * Experimental: paint values that go from one value to another and repeat. The renderer evaluates them at each
      * frame, so a value for the whole layer changes with no new tile. A map with an animation still reports `idle`.
      * This method can change or go away in any release.
      * @experimental
@@ -812,7 +812,7 @@ export interface MapInstance {
      */
     setAnimations(list: LayerAnimation[]): void;
     /**
-     * Experimental (#1870): the points of a GeoJSON source that the renderer draws itself at each frame, for the `circle`
+     * Experimental: the points of a GeoJSON source that the renderer draws itself at each frame, for the `circle`
      * layers of the source, in place of its tiles. A point with an id that the source had moves to its new position over
      * `duration` milliseconds, and the numbers of its properties go to their new values. A query does not find these points,
      * and with 3D terrain they are at the height 0. This method can change or go away in any release.
@@ -823,7 +823,7 @@ export interface MapInstance {
      */
     setLivePoints(source: string, points: LivePoint[] | null, duration?: number): void;
     /**
-     * Experimental (#1870): the center of the camera follows a live point at each frame, until the user moves the map or
+     * Experimental: the center of the camera follows a live point at each frame, until the user moves the map or
      * another call moves the camera. This method can change or go away in any release.
      * @experimental
      * @param source The id of the source, or `null` to end it.
@@ -1540,9 +1540,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         state,
         queryFeatures,
         setFeatureState(target, value) { if (alive) map.setFeatureState(target, value); },
-        setAnimations(list) { if (alive) map.setAnimations(list); },
-        setLivePoints(source, points, duration) { if (alive) map.setLivePoints(source, points, duration); },
-        followLivePoint(source, id) { if (alive) map.followLivePoint(source, id); },
+        setAnimations(list) { if (alive) map._setAnimations(list); },
+        setLivePoints(source, points, duration) { if (alive) map._setLivePoints(source, points, duration); },
+        followLivePoint(source, id) { if (alive) map._followLivePoint(source, id); },
         removeFeatureState(target, key) { if (alive) map.removeFeatureState(target, key); },
         clusterExpansionZoom: (id, clusterId) => cluster('clusterExpansionZoom', id, s => s.getClusterExpansionZoom(clusterId)),
         clusterChildren: (id, clusterId) => cluster('clusterChildren', id, s => s.getClusterChildren(clusterId)),

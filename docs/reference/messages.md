@@ -2883,6 +2883,22 @@ server render: "<option name>" is <size>. Pass the <option name> in CSS pixels a
 server render: "<option name>" is <size>. Pass the <option name> in CSS pixels as a number greater than 0, for example <option name>: 500.
 ```
 
+## E1870
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E1870 https://map-jr.org/e/1870 property=… id=…
+```
+
+`Development build`
+
+```text
+setAnimations(): "<property>" of the layer "<id>" is not a number or a color, and it is not animated. Animate a number or a color.
+```
+
 ## E4070
 
 `Warning` `Both entries`
@@ -2913,6 +2929,22 @@ The layer "<layer>" is left out: <reason>. Correct its paint, layout or filter v
 
 ```text
 addLayer: the layer "<id>" names the source "<source>", which the style does not have. Add the source first.
+```
+
+## E11870
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E11870 https://map-jr.org/e/11870 property=… id=…
+```
+
+`Development build`
+
+```text
+setAnimations(): "<property>" of the layer "<id>" has a value for each feature, and only a value for the whole layer is animated. Use a value without "get" and "feature-state".
 ```
 
 ## E14070

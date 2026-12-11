@@ -2145,6 +2145,61 @@ for (const renderer of renderers) {
             featureState.set.state?.on === true && featureState.set.colour === 'red' && featureState.restyled.state?.on === true && featureState.restyled.colour === 'red'
             && featureState.removed.state?.on === undefined && featureState.removed.state?.n === 1 && featureState.removed.colour === 'blue' && featureState.after === 'none', JSON.stringify(featureState));
 
+        // 3d. The experimental animations in the renderer (#1870): a paint loop changes the color with no tile request or
+        // rebuild, a live point glides between two positions, and the camera that follows it keeps it at the center.
+        const animations = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const idle = host => new Promise(r => { let at = host.state.get().idle ? performance.now() : 0; const off = host.state.subscribe(s => s.idle, v => { at = v ? performance.now() : 0; }), done = () => { clearInterval(timer); off(); r(); }, timer = setInterval(() => at && performance.now() - at > 300 && done(), 50); setTimeout(done, 8000); });
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                data: {dot: {type: 'Point', coordinates: [0, 0]}, live: {type: 'FeatureCollection', features: []}},
+                layers: [{id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 12, 'circle-color': '#f00'}}, {id: 'live', type: 'circle', source: 'live', paint: {'circle-radius': 6, 'circle-color': '#0c0'}}]});
+            // The pixels of the canvas: the color at the center, and the columns of the middle row that are green.
+            const pixels = async () => {
+                const b = await host.toBlob(), i = await createImageBitmap(b), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                c.drawImage(i, 0, 0);
+                const row = c.getImageData(0, i.height >> 1, i.width, 1).data, k = i.width / 200, green = [];
+                for (let x = 0; x < i.width; x++) if (row[x * 4 + 1] > 150 && row[x * 4] < 100) green.push(x / k);
+                const m = (i.width >> 1) * 4;
+                return {centre: [row[m], row[m + 1], row[m + 2]], x: green.length ? +((green[0] + green[green.length - 1]) / 2).toFixed(1) : null};
+            };
+            await idle(host);
+            const tiles = [];
+            host._map._tileReport(true);
+            host._map.on('tile', e => { if (e.kind !== 'frame') tiles.push(e.step); });
+            const before = (await pixels()).centre;
+            host.setAnimations([{layer: 'dot', paint: {'circle-color': ['#f00', '#00f']}, duration: 600, repeat: false}]);
+            await wait(900);
+            const after = (await pixels()).centre;
+            host._map._tileReport(false);
+            // A glide of 3 s from 8° west to 8° east, at zoom 2 about 46 px each way from the center.
+            host.setLivePoints('live', [{id: 1, lngLat: [-8, 0]}]);
+            await wait(300);
+            const start = (await pixels()).x;
+            host.setLivePoints('live', [{id: 1, lngLat: [8, 0]}], 3000);
+            await wait(1000);
+            const mid1 = (await pixels()).x;
+            await wait(800);
+            const mid2 = (await pixels()).x;
+            await wait(1600);
+            const end = (await pixels()).x;
+            // The camera follows the point back to the west: the center moves with the point, and the point ends at the
+            // center. (The map is not idle while the camera moves, so `toBlob` gives the picture at the end.)
+            host.followLivePoint('live', 1);
+            host.setLivePoints('live', [{id: 1, lngLat: [-8, 0]}], 2000);
+            await wait(700);
+            const lng1 = host.state.get().view.center[0];
+            await wait(600);
+            const lng2 = host.state.get().view.center[0], follow = (await pixels()).x, lng3 = host.state.get().view.center[0];
+            host.destroy(); el.remove();
+            return {before, after, tiles, start, mid1, mid2, end, lng1, lng2, follow, lng3};
+        }, renderer);
+        const a = animations;
+        check(`[${renderer}] setAnimations, setLivePoints and followLivePoint: a paint loop changes the color with no tile work, a live point glides, and the camera follows it (#1870)`,
+            a.before[0] > 200 && a.before[2] < 50 && a.after[2] > 200 && a.after[0] < 50 && a.tiles.length === 0
+            && Math.abs(a.start - 54) < 4 && Math.abs(a.end - 146) < 4 && a.mid1 > a.start + 10 && a.mid2 > a.mid1 + 10 && a.end > a.mid2 + 10
+            && a.lng1 < 7 && a.lng1 > -7 && a.lng2 < a.lng1 - 1 && a.lng2 > -7.5 && Math.abs(a.lng3 + 8) < 0.01 && Math.abs(a.follow - 100) < 2, JSON.stringify(a));
+
         // 3d. toBlob right after a new style URL waits for that style, also while its answer is late (#1167).
         await page.route(/\/test-style-1167\//, async route => {
             const blue = route.request().url().includes('blue');

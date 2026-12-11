@@ -1840,19 +1840,19 @@ export class Map {
     }
     private animations?: LayerAnimation[];
     private livePoints: Record<string, {points: LivePoint[]; duration: number}> = {};
-    /** Experimental (#1870): see `setAnimations` of `MapInstance` in host.ts. */
-    setAnimations(list: LayerAnimation[]) {
+    /** Experimental (#1870): see `setAnimations` of `MapInstance` in host.ts. (The compat entry does not document it.) */
+    _setAnimations(list: LayerAnimation[]) {
         this.post({type: 'animations', list: this.animations = list});
         return this;
     }
-    /** Experimental (#1870): see `setLivePoints` of `MapInstance` in host.ts. */
-    setLivePoints(source: string, points: LivePoint[] | null, duration = 0) {
+    /** Experimental (#1870): see `setLivePoints` of `MapInstance` in host.ts. (The compat entry does not document it.) */
+    _setLivePoints(source: string, points: LivePoint[] | null, duration = 0) {
         if (points) this.livePoints[source] = {points, duration}; else delete this.livePoints[source];
         this.post({type: 'live', source, points, duration});
         return this;
     }
-    /** Experimental (#1870): see `followLivePoint` of `MapInstance` in host.ts. */
-    followLivePoint(source: string | null, id?: string | number) {
+    /** Experimental (#1870): see `followLivePoint` of `MapInstance` in host.ts. (The compat entry does not document it.) */
+    _followLivePoint(source: string | null, id?: string | number) {
         this.post({type: 'follow', source, id});
         return this;
     }
