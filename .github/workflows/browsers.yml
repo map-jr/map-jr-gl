@@ -126,6 +126,21 @@ jobs:
         shell: bash
         run: for i in 1 2 3; do pnpm exec playwright install --with-deps ${{ matrix.browser }} && exit 0; echo "::warning::the install failed (attempt $i of 3)"; sleep 30; done; exit 1
       - run: node build.mjs && node scripts/site.mjs
+      - name: Screen of the macOS runner (diagnostic of #4254)
+        if: runner.os == 'macOS'
+        run: |
+          system_profiler SPDisplaysDataType || true
+          node test/screen-probe.mjs || true
+          brew install jakehilborn/jakehilborn/displayplacer || true
+          displayplacer list || true
+          id=$(displayplacer list | awk '/^Persistent screen id:/ {print $4; exit}')
+          mode=$(displayplacer list | awk '/^ *mode [0-9]+:/ { if (match($0, /res:[0-9]+x[0-9]+/)) { split(substr($0, RSTART+4, RLENGTH-4), r, "x"); if (r[2]+0 > best) { best = r[2]+0; m = $2 } } } END { sub(":", "", m); print m }')
+          echo "screen $id, tallest mode $mode"
+          if [ -n "$id" ] && [ -n "$mode" ]; then displayplacer "id:$id mode:$mode" || true; fi
+          sleep 2
+          system_profiler SPDisplaysDataType || true
+          displayplacer list | grep -E "current|Resolution:" || true
+          node test/screen-probe.mjs || true
       - name: Behavior tests
         run: |
           PORT=8080 node demo/serve.mjs &
