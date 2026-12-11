@@ -420,6 +420,9 @@ map.on('style.load', () => {
 
 - The values can be zoom functions and expressions with global state. A change takes effect at once, with no
   transition.
+- In `@map-jr/map-jr-gl`, the field [`sky`](../reference/description.md#sky) of the description takes the place of
+  the whole `sky` of the style, and a change of it does not load the style again. The example above keeps the other
+  properties of the sky of the style, so it adds the three properties to the style instead.
 - The map draws space, the stars and the Milky Way only where the ray of a pixel misses the sphere. The sky and the
   atmosphere are drawn over them, so they fade near the edge of the globe and are hidden when the camera is low in the
   atmosphere.

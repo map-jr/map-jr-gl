@@ -16,6 +16,9 @@ props of the Vue and React components, the options of the Svelte action, and the
 | `sources` | `Record<string, SourceInput> \| null` | | Sources to add to the style, by id. |
 | `layers` | `LayerInput[] \| null` | | Layers to add to the style. |
 | `terrain` | `TerrainSpecification \| null` | | 3D terrain from a raster-dem source. |
+| `sky` | `SkySpecification \| null` | | The sky in place of the `sky` of the style, for example `{'sky-color': '#88c6fc'}`. |
+| `light` | `LightSpecification \| null` | | The light on `fill-extrusion` layers in place of the `light` of the style. |
+| `transition` | `TransitionSpecification \| null` | | The transition of changed paint values in place of the `transition` of the style, as `{duration, delay}` in milliseconds. |
 | `images` | `Record<string, ImageInput> \| null` | | Images for `icon-image` of style layers, by name: an SVG document as a string, the URL of an image, or `{image, width, height}`. |
 | `sprite` | [`SpriteInput`](../../docs/reference/description.md#spriteinput)`[] \| null` | | Sprites to add to the sprite of the style, as `[{id: 'pins', url}]`. |
 | `data` | `Record<string, string \| GeoJSON> \| null` | | GeoJSON data or the URL of GeoJSON, by the id of a GeoJSON source of the style or of `sources`. |

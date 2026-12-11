@@ -20,7 +20,7 @@ import type {Checked} from './mistakes.ts';
 import {derefLayers, fontFaces, type FontFaces} from '../style/resolve.ts';
 import type {LngLatBoundsInput} from '../geo/lnglat.ts';
 import type {PaddingInput} from '../geo/geo.ts';
-import type {BackgroundLayerSpecification, CircleLayerSpecification, ColorReliefLayerSpecification, FillExtrusionLayerSpecification, FillLayerSpecification, HeatmapLayerSpecification, HillshadeLayerSpecification, LineLayerSpecification, ProjectionSpecification, RasterLayerSpecification, SourceSpecification, StyleSpecification, SymbolLayerSpecification, TerrainSpecification} from '../compat/compat-types.ts';
+import type {BackgroundLayerSpecification, CircleLayerSpecification, ColorReliefLayerSpecification, FillExtrusionLayerSpecification, FillLayerSpecification, HeatmapLayerSpecification, HillshadeLayerSpecification, LineLayerSpecification, LightSpecification, ProjectionSpecification, RasterLayerSpecification, SkySpecification, SourceSpecification, StyleSpecification, SymbolLayerSpecification, TerrainSpecification, TransitionSpecification} from '../compat/compat-types.ts';
 import {unset, type Given} from './unset.ts';
 import {withCode} from '../tiles/requests.ts';
 
@@ -211,6 +211,9 @@ export const watchHover = (state: Readable<MapState>, fn: (event: MapPointer) =>
 /** The fields of `MapDescription` that add to the parts of the style: `sources`, `layers` and `terrain`. */
 type StyleParts = Pick<Given, 'sources' | 'layers' | 'terrain'>;
 const parts = (s: Given): StyleParts => ({sources: s.sources, layers: s.layers, terrain: s.terrain});
+/** The fields of `MapDescription` that take the place of a root property of the style of the same name (#4136). */
+const ROOT = ['sky', 'light', 'transition'] as const;
+type Root = typeof ROOT[number];
 
 /** What an image is made from: an SVG document, the URL of an image, or an object that a canvas can draw (an `ImageBitmap`, a canvas, `ImageData`). */
 export type ImageSource = Parameters<Map['addImage']>[1];
@@ -244,7 +247,8 @@ export interface SpriteInput {
 
 /**
  * The description of a map: one object that states the style, the data, the view and the controls. To change the map, pass a new description to `update`.
- * Every optional field accepts `null` as "not set", the same as leaving the field out, except `terrain`.
+ * Every optional field accepts `null` as "not set", the same as leaving the field out, except `terrain`, `sky`, `light`
+ * and `transition`, where `null` removes the value of the style.
  */
 export interface MapDescription extends MapSetup {
     /**
@@ -268,6 +272,24 @@ export interface MapDescription extends MapSetup {
      * same as leaving the field out: `null` turns off the `terrain` of the style.
      */
     terrain?: TerrainSpecification | null;
+    /**
+     * The sky in place of the `sky` of the style: the gradient above the horizon, the fog on 3D terrain, the atmosphere of
+     * the globe and the space around it, for example `{'sky-color': '#88c6fc'}`. Without this field, the map uses the `sky`
+     * of the style. As with `terrain`, `null` is not the same as leaving the field out: `null` removes the `sky` of the style.
+     */
+    sky?: SkySpecification | null;
+    /**
+     * The light in place of the `light` of the style: the light on `fill-extrusion` layers and the direction of the sun of
+     * the atmosphere of the globe, for example `{anchor: 'map', intensity: 0.6}`. Without this field, the map uses the
+     * `light` of the style. As with `terrain`, `null` removes the `light` of the style, and the map uses the default light.
+     */
+    light?: LightSpecification | null;
+    /**
+     * The transition of changed paint values in place of the `transition` of the style, as `{duration, delay}` in
+     * milliseconds, for example `{duration: 0}` for changes at once. Without this field, the map uses the `transition` of
+     * the style. As with `terrain`, `null` removes the `transition` of the style, which gives `{duration: 300, delay: 0}`.
+     */
+    transition?: TransitionSpecification | null;
     /**
      * Web fonts for labels, by `text-font` name: a URL, or a list of `{url, 'unicode-range'}` as in `font-faces` of the
      * style specification. A name here overrides the same name in the `font-faces` of the style.
@@ -1001,6 +1023,10 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     let baseSources: object = {};
     // The terrain of the base style, which a description without `terrain` gives back without a new style (#1143).
     let styleTerrain: TerrainSpecification | null = null, styleSprite: unknown;
+    // The `sky`, `light` and `transition` of the base style, which a description without the field gives back without a new style (#4136).
+    let styleRoot: Partial<Record<Root, unknown>> = {};
+    // (The value of such a field in the style: the field of the description, `null` for none, or the value of the style without the field.)
+    const rootOf = (d: Given, k: Root) => d[k] === undefined ? styleRoot[k] : d[k] && copy(d[k]);
     // (A URL of `sprite` that is relative is relative to the page, and the style has its own base.)
     const absoluteSprites = (sprite: Given['sprite']) => Array.isArray(sprite) ? sprite.map(({id, url}) => ({id, url: new URL(url, document.baseURI).href})) : undefined;
     // (The sprites of the style with those of the description added, as `extended` has them.)
@@ -1027,6 +1053,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         styled = true;
         baseSources = style.sources ?? {};
         styleTerrain = style.terrain ?? null;
+        styleRoot = {sky: style.sky, light: style.light, transition: style.transition};
         styleSprite = style.sprite;
         styleProjection = style.projection;
         // (The code for the images of a style is loaded only for a style that has them. After it has loaded, the map must
@@ -1044,6 +1071,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         // (The description of this moment: it can have changed while the style loaded.)
         if (wantedProjection) style = {...style, projection: copy(wantedProjection)};
         if (wantedFonts) style = {...style, 'font-faces': {...style['font-faces'], ...absolute(wantedFonts)}} as typeof style;
+        for (const k of ROOT) if (latest[k] !== undefined) { style = {...style}; if (latest[k]) style[k] = copy(latest[k]) as never; else delete style[k]; }
         // (The sources of the new style have no data of the description yet: data that was given since `restyle` went to
         // the sources of the style before. It is given again when the new style is there: see `giveData`.)
         sent.clear();
@@ -1311,6 +1339,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         const restyled = !!before && (map.styleFailed && !styled || differ(next.style, before.style) && !(styled && editStyle(next.style, before.style, differ)) || (['sources', 'layers', 'terrain'] as const).some(k => differ(next[k], before[k])) && !(styled && edit(parts(next), parts(before), differ)) || differ(next.sprite, before.sprite) && !styled);
         if (restyled) { state.set({idle: false}); sent.clear(); restyle(next); }
         else {
+            // (A changed `sky`, `light` or `transition` goes to the style that the map has, without a new style. Before the
+            // style has loaded, `restyle` puts the field of the last description into it; #4136.)
+            if (styled && before) for (const k of ROOT) if (differ(next[k], before[k])) map.setStyleRoot(k, rootOf(next, k));
             // (A changed `sprite` goes to `setSprite`, which loads the sprite files only, as the diff of MapLibre GL JS does; #1194.)
             if (before && differ(next.sprite, before.sprite)) { state.set({idle: false}); map.setSprite(sprites(next.sprite)); }
             // (Layers that went to the map as edits are checked now, as a new style is, and not only when the map is next idle; #1684.)

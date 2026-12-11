@@ -128,6 +128,8 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | `layers` | `({id: string; before?: string} & Record<string, unknown>)[]` | | Layers to add to the layers of the style, as `layers` in the description of a map (`MapDescription`). |
 | `sprite` | [`SpriteInput`](description.md#spriteinput)`[]` | | Sprites to add to the sprite of the style, as `sprite` in the description of a map (`MapDescription`): `[{id: 'pins', url: 'https://example.com/sprites/pins'}]`. |
 | `terrain` | `object \| null` | | 3D terrain, as `terrain` in the description of a map (`MapDescription`). |
+| `sky` | `object \| null` | | The sky, as `sky` in the description of a map (`MapDescription`). |
+| `light` | `object \| null` | | The light, as `light` in the description of a map (`MapDescription`). |
 | `data` | `Record<string, unknown>` | | GeoJSON data for GeoJSON sources of the style, by the id of the source, as `data` in the description of a map. |
 | [`fetch`](#fetch) | `typeof fetch` | `globalThis.fetch` | The function that the render uses for its requests. |
 | `timeout` | `number` | `30000` | The time in milliseconds that all requests of one render can take together. |
