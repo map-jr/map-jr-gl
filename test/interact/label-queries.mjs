@@ -1065,13 +1065,19 @@ export default async function labelQueries({page, mode}) {
         const along = {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[20, 0], [70, 0]]}};
         const centerX = r => (r.x0 + r.x1) / 2;
         const hebrew = 'שלום עולם שלום עולם שלום עולם שלום עולם', thai = 'ถนนสายหลักกรุงเทพมหานครประเทศไทย';
-        // Hebrew that wraps: both libraries break it into several lines inside the width, around the same center. EXPECTED DIFFERENCE:
-        // the widths of the lines come from a browser font here and from the glyph file in MapLibre GL JS, so the numbers of lines can differ.
+        // Hebrew that wraps: both libraries break it into the same lines, at the same place. This library draws Hebrew with the font of
+        // the browser for the family "Box", and with a font of the system the widths of the lines, and so their number and the box,
+        // depend on the machine (one line was 150 pixels wide on macOS and Windows, #3924). So the page has a web font "Box" for this
+        // check whose Hebrew letters are the boxes of the glyph file, with its advances (test/fixtures/square-font.mjs): both
+        // libraries then measure the same widths, and the lines and the box of the ink are those of MapLibre GL JS.
+        const {hebrewBoxFont} = await import('../fixtures/square-font.mjs');
+        await page.evaluate(async b64 => { const face = window.boxFace = new FontFace('Box', Uint8Array.from(atob(b64), c => c.charCodeAt(0))); await face.load(); document.fonts.add(face); }, hebrewBoxFont('Box').toString('base64'));
         const wrap = {'text-field': hebrew, 'text-max-width': 6, 'text-anchor': 'center'};
         const hebrewWrapOurs = await inkOf('ours', point, wrap), hebrewWrapMl = await inkOf('ml', point, wrap);
-        const tall = r => r.y1 - r.y0 > 40, inside = r => r.x1 - r.x0 <= 6 * 24 + 4;
-        check('[main] Hebrew text that wraps breaks into several lines inside "text-max-width" around the same center as in MapLibre GL JS (the number of lines differs: a browser font, #1796)',
-            tall(hebrewWrapMl) && tall(hebrewWrapOurs) && inside(hebrewWrapMl) && inside(hebrewWrapOurs) && Math.abs(centerX(hebrewWrapOurs) - centerX(hebrewWrapMl)) <= 4 && Math.abs((hebrewWrapOurs.y0 + hebrewWrapOurs.y1) / 2 - (hebrewWrapMl.y0 + hebrewWrapMl.y1) / 2) <= 4, JSON.stringify({hebrewWrapOurs, hebrewWrapMl}));
+        await page.evaluate(() => { document.fonts.delete(window.boxFace); delete window.boxFace; });
+        const tall = r => r.y1 - r.y0 > 40;
+        check('[main] Hebrew text that wraps breaks into the lines of MapLibre GL JS inside "text-max-width", at the same place, with a font of the advances of the glyph file (#1796, #3924)',
+            hebrewWrapMl.lines === 3 && hebrewWrapOurs.lines === hebrewWrapMl.lines && hebrewWrapMl.x1 - hebrewWrapMl.x0 <= 6 * 24 && ['x0', 'x1', 'y0', 'y1'].every(k => Math.abs(hebrewWrapOurs[k] - hebrewWrapMl[k]) <= 2), JSON.stringify({hebrewWrapOurs, hebrewWrapMl}));
         // One label along a line: drawn once, around the same center of the line (the label of MapLibre GL JS is 10 pixels high and this one is a browser font).
         const oneLabel = (a, b) => a.lines === 1 && b.lines === 1 && Math.abs(centerX(a) - centerX(b)) <= 4 && Math.abs((a.y0 + a.y1) / 2 - (b.y0 + b.y1) / 2) <= 6 && Math.abs((a.x1 - a.x0) - (b.x1 - b.x0)) <= 30;
         const lineHebrew = {'symbol-placement': 'line', 'text-field': 'שלום עולם'}, lineThai = {'symbol-placement': 'line', 'text-field': 'ถนนสายหลัก'};
