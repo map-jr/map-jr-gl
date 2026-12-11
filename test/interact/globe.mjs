@@ -519,6 +519,28 @@ export default async function globe({page, mode, workerCan}) {
         }, mode);
         check(`[${mode}] the globe: a trackpad pinch on the open globe keeps the place under the pointer within 1 px, also with a pitch and a bearing (#4121)`,
             Object.values(keptPlace).every(k => k.zoomed > 0.5 && k.off < 1), JSON.stringify(keptPlace));
+        // A pinch around a place past 85.05° of latitude (-85.19 here) zooms in at each frame and keeps the place under the
+        // pointer, as MapLibre GL JS does (+0.018 in each frame, the center to -84.09). The turn measured the place through
+        // Mercator, which ends at 85.05°: the first frame pulled the center to the clamp and dropped the zoom by 0.256 (#4132).
+        const pastClamp = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+            const m = new mod.Map({container: el, renderer, center: [10, -84], zoom: 2.5, attributionControl: false, style: {version: 8, projection: {type: 'globe'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            const c = m.getCanvas(), r = c.getBoundingClientRect(), frame = () => new Promise(f => requestAnimationFrame(() => f()));
+            const place = m.unproject([120, 300]), zooms = [m.getZoom()];
+            for (let i = 0; i < 6; i++) {
+                c.dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, ctrlKey: true, deltaY: -3, deltaMode: 0, clientX: r.left + 120, clientY: r.top + 300}));
+                await frame(); await frame();
+                zooms.push(m.getZoom());
+            }
+            await new Promise(f => setTimeout(f, 300));
+            const p = m.project(place), out = {placeLat: +place.lat.toFixed(3), down: Math.min(...zooms.slice(1).map((z, i) => z - zooms[i])), zoomed: +(m.getZoom() - zooms[0]).toFixed(3), lat: +m.getCenter().lat.toFixed(3), off: +Math.hypot(p.x - 120, p.y - 300).toFixed(2)};
+            m.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] the globe: a pinch around a place past 85.05° zooms in at each frame and keeps the place under the pointer (#4132)`,
+            pastClamp.placeLat < -85.06 && pastClamp.down > -0.01 && pastClamp.zoomed > 0.05 && pastClamp.lat > -85 && pastClamp.off < 1, JSON.stringify(pastClamp));
         // A flat projection keeps the world in view as Mercator does, on a map as tall as a phone. A drag down by 200 px
         // at zoom 0 and 1, by mouse and by touch, leaves the zoom as it is (#2816: it went to -2, and the world grew). A
         // zoom out by wheel and by pinch from zoom 2, several times and after a pan, ends with the world as small as at
