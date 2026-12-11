@@ -61,3 +61,16 @@ test('a documented option raises no warning', async () => {
     for (const [name, run] of cases) assert.deepEqual(await warnings(() => run(name === 'renderToImage' ? {...some, pixelRatio: 1} : some)), [], name);
     assert.deepEqual(await warnings(() => renderFirstView({...view, attribution: false, controls: [], nonce: 'n'} as any)), []);
 });
+
+test('renderToImage draws the projection of its options (#4157)', async () => {
+    const svgs: string[] = [];
+    const take = {render: async (svg: string) => { svgs.push(svg); return new Uint8Array(1); }} as any;
+    const sky = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+    const base = {style: sky, center: [0, 0], zoom: 1, width: 200, height: 200, rasteriser: take};
+    const seen = await warnings(async () => {
+        await renderToImage(base);
+        await renderToImage({...base, projection: {type: 'globe'}});
+    });
+    assert.deepEqual(seen, []);
+    assert.notEqual(svgs[0], svgs[1]);
+});
