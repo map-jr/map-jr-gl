@@ -1037,6 +1037,9 @@ export default async function labelQueries({page, mode}) {
         };
         await page.route(/\/test-glyphs-1796\//, route => { const m = /\/test-glyphs-1796\/([^/]+)\/(\d+-\d+)\.pbf/.exec(route.request().url()); return m ? route.fulfill({status: 200, contentType: 'application/x-protobuf', body: boxGlyphs(decodeURIComponent(m[1]), m[2])}) : route.abort(); });
         // The ink of a map that draws `layout` for `feature`, in a 400 x 300 container: the number of lines of ink, and the box of the ink.
+        // A line of ink ends at three empty rows or more: a font can leave one or two empty rows between a Thai letter and the mark
+        // above it (one row with the font of macOS, which made "ถนนสายหลัก" two lines in both libraries, #3925), and the lines of a
+        // label at size 24 are at least 8 rows apart.
         // (`glyphs` names the route of the glyph files.)
         const inkOf = async (lib, feature, layout, glyphs = 'test-glyphs-1796') => {
             await page.evaluate(async ([lib, feature, layout, glyphs]) => {
@@ -1056,7 +1059,7 @@ export default async function labelQueries({page, mode}) {
                 c.drawImage(bmp, 0, 0);
                 const d = c.getImageData(0, 0, bmp.width, bmp.height).data, rows = new Set(); let x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1;
                 for (let i = 0; i < d.length; i += 4) if (d[i] > 128) { const x = i / 4 % bmp.width, y = Math.floor(i / 4 / bmp.width); rows.add(y); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-                let lines = 0; for (const y of rows) if (!rows.has(y - 1)) lines++;
+                let lines = 0; for (const y of rows) if (![1, 2, 3].some(k => rows.has(y - k))) lines++;
                 window.inkMap.remove(); window.inkEl.remove();
                 return {lines, x0, x1, y0, y1};
             }, shot);
