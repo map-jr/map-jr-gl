@@ -81,6 +81,11 @@ export interface RenderOptionsBase {
      */
     maxPitch?: number | null;
     /**
+     * How many times larger text and icons are drawn, as `scaleFactor` of the description. A value that is not a number above 0 counts as 1.
+     * @default 1
+     */
+    scaleFactor?: number | null;
+    /**
      * The roll of the view in degrees: the turn of the camera about its line of sight.
      * @default 0
      */
@@ -424,7 +429,7 @@ const warnedOptions = new Set<string>();
 
 // The options that each render function reads (#3303). Each list is kept equal to the members of its interface by
 // the unit test "server-unknown-options": add a member to both.
-const RENDER_OPTIONS = ['style', 'colorScheme', 'globalState', 'center', 'zoom', 'bearing', 'pitch', 'maxPitch', 'roll', 'bounds', 'padding', 'fitMaxZoom', 'viewPadding', 'renderWorldCopies', 'maxBounds', 'centerElevation',
+const RENDER_OPTIONS = ['style', 'colorScheme', 'globalState', 'center', 'zoom', 'bearing', 'pitch', 'maxPitch', 'scaleFactor', 'roll', 'bounds', 'padding', 'fitMaxZoom', 'viewPadding', 'renderWorldCopies', 'maxBounds', 'centerElevation',
     'width', 'height', 'images', 'fontFamily', 'fonts', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'sources', 'layers', 'sprite', 'terrain', 'sky', 'light', 'data', 'fetch', 'timeout', 'requestTimeout',
     'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset', 'precision'];
 const FIRST_VIEW_OPTIONS = [...RENDER_OPTIONS, 'attribution', 'controls', 'locale', 'nonce', 'minZoom', 'maxZoom', 'projection', 'attributionOptions', 'darkModeSelector'];
@@ -625,6 +630,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const tr = new Transform();
     tr.width = o.width; tr.height = o.height;
     tr.maxPitch = Math.min(MAX_PITCH, o.maxPitch ?? 60);
+    tr.symbolScale = usable(o.scaleFactor, '"scaleFactor"', v => v > 0 && v < Infinity, 'a number above 0, for example 1.5', message => console.warn(message)) ?? 1;
     if (o.maxTiles !== 0) tr.maxTiles = o.maxTiles ?? 1000;
     // The projection `identity` is drawn as the map draws it, and the tile workers cut the GeoJSON for it (#3195). The globe
     // (`globe`, `vertical-perspective` and an `interpolate` of them with `mercator`) goes through the globe of the map, which
@@ -1347,7 +1353,7 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
 }
 
 /** The options of `renderElement`: those of `renderToSVG` that the description does not give, and the attributes of the element. */
-export interface ElementRenderOptions extends Omit<RenderOptionsBase, 'style' | 'colorScheme' | 'globalState' | 'center' | 'zoom' | 'bearing' | 'pitch' | 'roll' | 'bounds' | 'padding' | 'fitMaxZoom' | 'viewPadding' | 'renderWorldCopies' | 'maxBounds' | 'centerElevation' | 'width' | 'height' | 'images' | 'fontFamily' | 'sources' | 'layers' | 'sprite' | 'terrain' | 'sky' | 'light' | 'data' | 'fonts'> {
+export interface ElementRenderOptions extends Omit<RenderOptionsBase, 'style' | 'colorScheme' | 'globalState' | 'center' | 'zoom' | 'bearing' | 'pitch' | 'roll' | 'bounds' | 'padding' | 'fitMaxZoom' | 'viewPadding' | 'renderWorldCopies' | 'maxBounds' | 'centerElevation' | 'scaleFactor' | 'width' | 'height' | 'images' | 'fontFamily' | 'sources' | 'layers' | 'sprite' | 'terrain' | 'sky' | 'light' | 'data' | 'fonts'> {
     /**
      * The width in CSS pixels that the element has on most screens.
      * @default 800
@@ -1396,7 +1402,7 @@ export function firstViewOptions(description: MapDescription, options: Descripti
         images: d.images as RenderOptionsBase['images'], sources: d.sources, layers: d.layers as RenderOptionsBase['layers'], terrain: rest.terrain === undefined ? d.terrain : rest.terrain, sky: d.sky, light: d.light, sprite: d.sprite, data: d.data, fontFamily: d.fontFamily, fonts: d.fonts as FontFaces | undefined,
         attribution: d.attribution === false ? false : attribution, colorScheme: d.colorScheme ?? 'light', darkModeSelector: d.darkModeSelector, globalState: d.globalState as Record<string, unknown> | null | undefined,
         controls: (d.controls ?? []) as ControlSpec[], locale: d.locale, label: rest.label ?? d.locale?.['Map.Title'], nonce: d.nonce, minZoom: d.minZoom, maxZoom: d.maxZoom, maxPitch: d.maxPitch, projection: d.projection as {type?: unknown} | null | undefined,
-        viewPadding: d.padding, renderWorldCopies: d.renderWorldCopies, maxBounds: d.maxBounds as LngLatBoundsInput | undefined, centerElevation: d.centerElevation,
+        viewPadding: d.padding, renderWorldCopies: d.renderWorldCopies, maxBounds: d.maxBounds as LngLatBoundsInput | undefined, centerElevation: d.centerElevation, scaleFactor: d.scaleFactor,
         attributionOptions: d.attribution === false ? undefined : d.attribution as AttributionOptions | undefined};
 }
 

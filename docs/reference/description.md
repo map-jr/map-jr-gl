@@ -51,6 +51,7 @@ const map = createMap('map', {
 | `centerElevation` | `number \| null` | | The height of the map center in meters above sea level, which keeps the camera above the ground at a pitch above 90 when it is high enough. |
 | [`renderWorldCopies`](#renderworldcopies) | `boolean \| null` | `true` | Whether copies of the world are drawn beside it, as in MapLibre GL JS. |
 | [`loadingGrid`](#loadinggrid) | `boolean \| string \| null` | `true` | Whether the map draws a faint grid where it has no tile to draw yet, nor a tile of another zoom level that stands in, so that a movement shows while the tiles load. |
+| [`scaleFactor`](#scalefactor) | `number \| null` | `1` | How many times larger the map draws the text and the icons of every symbol layer, for a reader who wants larger labels. |
 | [`maxBounds`](#maxbounds) | `Bounds \| null` | | A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. |
 | `cursor` | `string \| null` | | The CSS cursor over the map in place of the default, which is `pointer` over a feature of `interactiveLayers`. |
 | [`cooperativeGestures`](#cooperativegestures) | `boolean \| null` | `false` | Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers, for a map in a page that scrolls. |
@@ -946,6 +947,31 @@ the globe and 3D terrain. A map whose style has no source of tiles draws no grid
 Each tile is divided into 16 by 16 squares, which are 32 to 64 CSS pixels wide without pitch for a
 source of 512-pixel tiles. The lines are 1.5 CSS pixels wide. With `true`, a style without a `background` layer gets the lines of a white background. In `@map-jr/map-jr-gl/maplibre-compat` the grid is off unless the option
 `loadingGrid` of `new Map` or `setLoadingGrid` turns it on.
+
+## `scaleFactor`
+
+`scaleFactor` draws the text and the icons of every symbol layer that many times larger, so that a page can follow a
+reader's choice of larger labels. The default is 1, which draws the sizes of the style.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const description = {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [-74.0065, 40.7085], zoom: 13.6},
+  scaleFactor: 1.5,
+};
+const map = createMap('map', description);
+// Back to the sizes of the style:
+map.update({...description, scaleFactor: 1});
+```
+
+A change in `update` places the labels again at the new size. It does not load the style or the tiles again. The factor
+multiplies `text-size` and `icon-size`, so `text-offset`, `icon-offset` and the line height grow with it;
+`text-padding`, `icon-padding` and `symbol-spacing` keep their pixels. A value that is not a number above 0 counts as
+1, and the development build warns. The server render (`renderFirstView`, `renderElement`) reads the field too, and
+`<map-jr>` has the attribute `scale-factor`. In `@map-jr/map-jr-gl/maplibre-compat`, the option `scaleFactor` of
+`new Map` and `setScaleFactor` set it.
 
 ## `interactive`
 

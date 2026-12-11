@@ -392,6 +392,13 @@ export interface MapDescription extends MapSetup {
      * @default true
      */
     loadingGrid?: boolean | string | null;
+    /**
+     * How many times larger the map draws the text and the icons of every symbol layer, for a reader who wants larger
+     * labels. A change places the labels again at the new size and does not reload the style. A value that is not a
+     * number above 0 counts as 1.
+     * @default 1
+     */
+    scaleFactor?: number | null;
     /** A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. Without this field, the view has no limit. */
     maxBounds?: Bounds | null;
     /**
@@ -961,7 +968,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         container, style: spec.style, center: first.center, zoom: first.zoom, bearing: first.bearing, pitch: first.pitch, roll: first.roll,
         // (A `view` from the state has `bounds` too: it is a view, and only `initialView` gives a box to fit.)
         startPadding: spec.padding as PaddingInput | undefined, bounds: spec.view ? undefined : bounds as LngLatBoundsInput, fitBoundsOptions: {padding: fitPadding, maxZoom: fitMaxZoom}, renderer: spec.renderer, fontFamily: spec.fontFamily, interactive: spec.interactive !== false, ...gestureFlags(spec.interactive), antialias: spec.antialias, hash: spec.hash, nonce: spec.nonce, css: GLASS_CSS + LAST_CSS,
-        attributionControl: spec.attribution, minZoom: spec.minZoom, maxZoom: spec.maxZoom, maxPitch: spec.maxPitch, renderWorldCopies: spec.renderWorldCopies, loadingGrid: spec.loadingGrid ?? true,
+        attributionControl: spec.attribution, minZoom: spec.minZoom, maxZoom: spec.maxZoom, maxPitch: spec.maxPitch, renderWorldCopies: spec.renderWorldCopies, loadingGrid: spec.loadingGrid ?? true, scaleFactor: spec.scaleFactor ?? undefined,
     };
     for (const k in options) if ((options as any)[k] === undefined) delete (options as any)[k];
     // (The style is given after the map is made, with a function that adds the `sources`, `layers` and `terrain` of the description when it has loaded.)
@@ -1384,6 +1391,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             else if (__DEV__ && !state.get().moving && !same(next.view, state.get().view) && !(run && reported.slice(-run).some(v => same(next.view, v)))) check(1190);
         }
         if ((next.loadingGrid ?? true) !== (before?.loadingGrid ?? true) && before) map.setLoadingGrid(next.loadingGrid ?? true);
+        if ((next.scaleFactor ?? 1) !== (before?.scaleFactor ?? 1) && before) map.setScaleFactor(next.scaleFactor ?? 1);
         if (next.minZoom !== before?.minZoom && before) map.setMinZoom(next.minZoom);
         if (next.maxZoom !== before?.maxZoom && before) map.setMaxZoom(next.maxZoom);
         if (next.maxPitch !== before?.maxPitch && before) map.setMaxPitch(next.maxPitch);

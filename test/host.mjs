@@ -6019,6 +6019,47 @@ else {
     } catch (e) { check('fonts of the description: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// `scaleFactor` of the description (#4105): at 1.5 the text is 1.5 times as wide, the style does not load again, and the
+// labels are placed again at the new size: two labels one above the other that fit at 1 collide at 1.5, so one is hidden.
+{
+    const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    try {
+        const {squareFont} = await import('./fixtures/square-font.mjs');
+        await page.route(/\/test-fonts\//, route => route.fulfill({status: 200, contentType: 'font/ttf', body: squareFont()}));
+        await page.goto(`${origin}/style.json`);
+        await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+            // (At zoom 2 near the equator a degree is about 5.7 pixels: the anchors are about 30 pixels apart.)
+            const points = {type: 'FeatureCollection', features: [[0, 2.64], [0, -2.64]].map(c => ({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: c}}))};
+            window.spec = {style, attribution: false, initialView: {center: [0, 0], zoom: 2}, fonts: {'Test Square Regular': '/test-fonts/square.ttf'},
+                sources: {p: {type: 'geojson', data: points}},
+                layers: [{id: 'label', type: 'symbol', source: 'p', layout: {'text-field': 'HELLO', 'text-font': ['Test Square Regular'], 'text-size': 16}, paint: {'text-color': '#000'}}]};
+            window.host = lib.createMap(el, window.spec);
+            window.loads = 0;
+            window.host._map.on('styledataloading', () => window.loads++);
+            window.settle = () => new Promise(r => { const t = setTimeout(r, 15000); const un = window.host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(t); setTimeout(r, 300); un?.(); } }); if (window.host.state.get().idle) setTimeout(r, 300); });
+            await window.settle();
+        });
+        // The width of the dark pixels and the number of runs of rows with dark pixels (one for each label shown).
+        const look = async () => { const png = await page.screenshot(); return page.evaluate(async b64 => {
+            const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+            const c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d'); c.drawImage(img, 0, 0);
+            const d = c.getImageData(0, 0, img.width, img.height).data, rows = new Set(); let a = 1e9, b = -1;
+            for (let i = 0; i < d.length; i += 4) if (d[i] < 100) { const x = (i / 4) % img.width; a = Math.min(a, x); b = Math.max(b, x); rows.add(Math.floor(i / 4 / img.width)); }
+            let runs = 0; for (const y of rows) if (!rows.has(y - 1)) runs++;
+            return {width: b - a, labels: runs};
+        }, png.toString('base64')); };
+        const one = await look();
+        await page.evaluate(async () => { window.host.update({...window.spec, scaleFactor: 1.5}); await new Promise(r => setTimeout(r, 200)); await window.settle(); });
+        const big = await look(), loads = await page.evaluate(() => window.loads);
+        await page.evaluate(() => window.host.destroy());
+        check('scaleFactor 1.5 of the description draws the text 1.5 times as wide and places the labels again, without loading the style again (#4105)',
+            one.labels === 2 && one.width > 40 && Math.abs(big.width / one.width - 1.5) < 0.1 && big.labels === 1 && loads === 0, JSON.stringify({one, big, loads}));
+    } catch (e) { check('scaleFactor: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // A changed font of the description wins after a restart of the engine (#1657). The old face of the name is in the first
 // description and in its style, and the file of the old face is slow: it must not draw after the new face has loaded.
 for (const renderer of ['main']) { // (A page cannot lose the context of a worker, so the restart is tested with the main renderer.)

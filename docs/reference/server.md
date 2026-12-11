@@ -105,6 +105,7 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | `bearing` | `number` | `0` | The bearing of the view in degrees. |
 | `pitch` | `number` | `0` | The pitch of the view in degrees, from 0 to `maxPitch`. |
 | `maxPitch` | `number \| null` | `60` | The largest pitch in degrees, as `maxPitch` of the description. |
+| `scaleFactor` | `number \| null` | `1` | How many times larger text and icons are drawn, as `scaleFactor` of the description. |
 | `roll` | `number` | `0` | The roll of the view in degrees: the turn of the camera about its line of sight. |
 | [`bounds`](#bounds-padding-and-viewpadding) | `LngLatBoundsInput` | | A box `[west, south, east, north]` to fit into the view. |
 | [`padding`](#bounds-padding-and-viewpadding) | `PaddingInput` | `0` | Space in CSS pixels around `bounds` for the fit: one number, or `{top, right, bottom, left}`. |

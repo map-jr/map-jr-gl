@@ -1287,7 +1287,7 @@ export class GLRenderer {
                 if (!u) {
                     u = this.use('icon', tr);
                     const anchor = p.iconAnchor.eval(zoom) as string, offset = p.iconOffset.eval(zoom) as number[], translate = [0, 0], color = p.iconColor.eval(zoom) as number[];
-                    gl.uniform1f(u.u_size, p.iconSize.dd ? 1 : p.iconSize.eval(zoom));
+                    gl.uniform1f(u.u_size, (p.iconSize.dd ? 1 : p.iconSize.eval(zoom)) * tr.symbolScale);
                     gl.uniform1f(u.u_opacity, p.iconOpacity.dd ? 1 : p.iconOpacity.eval(zoom));
                     // (`icon-rotation-alignment`: an icon that is aligned with the map turns with the map.)
                     gl.uniform1f(u.u_north, p.iconAlign.eval(zoom) === 'map' ? -tr.turn * Math.PI / 180 : 0);

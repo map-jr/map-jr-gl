@@ -12,7 +12,7 @@ const layer = (padding: number) => ({id: 'poi', source: 's', p: {iconAnchor: pro
 function reach(pitch: number, padding: number) {
     const pads: number[] = [];
     const ctx = {
-        tr: {zoom: 10, bearing: 0, pitch, roll: 0, globeness: 0, width: 800, height: 600, screenToMerc: () => [0, 0]},
+        tr: {zoom: 10, bearing: 0, pitch, roll: 0, globeness: 0, symbolScale: 1, width: 800, height: 600, screenToMerc: () => [0, 0]},
         tilesVersion: 1, styleVersion: 1, iconsRev: 1, reaches: new Map(),
         tiles: new Map([['s|0/0/0', {gl: {icons: {poi: {src: {names: ['dot']}}}, labels: {}}}]]),
         images: new Map([['dot', {width: 20, height: 20, pixelRatio: 1}]]),

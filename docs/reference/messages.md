@@ -193,6 +193,14 @@ layers: the layer "<layer id>" has before: "<before id>", but the style has no l
 map.painter does not exist in @map-jr/map-jr-gl/maplibre-compat. To check for WebGL, use supported(); a failed start fires "error" with a GPUInitializationError.
 ```
 
+## E4105
+
+`Warning` `Both entries` `Development build only`
+
+```text
+scaleFactor <scale>: the factor must be a number above 0, so the map uses 1. Pass a number such as 1.5.
+```
+
 ## E10205
 
 `Error` `Both entries`
