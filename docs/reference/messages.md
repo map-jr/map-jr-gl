@@ -3215,6 +3215,14 @@ controls: an item has no "key", so the map leaves it out. Build each item with a
 renderToImage(): "inlineImages" has no effect, because the image always embeds raster tiles and icons. Remove "inlineImages".
 ```
 
+## E4282
+
+`Warning` `Server renderer`
+
+```text
+server render: the data of the GeoJSON source "<source>" could not be read, so the source draws nothing. Check its "data". The error: <reason>
+```
+
 ## E583
 
 `Warning` `Both entries`
