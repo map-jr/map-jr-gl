@@ -11,11 +11,11 @@ export interface ImageEntry {
 }
 
 /**
- * The JSON of a value with the keys of each object sorted and the fields that are `null` or `undefined` left out, except `sky` and
- * `light` of the description of an entry (`entry.description`): `null` removes that of the style (#4157). `at` says that `v` is an entry or its description.
+ * The JSON of a value with the keys of each object sorted and the fields that are `null` or `undefined` left out, except `sky`,
+ * `light`, `terrain` and `transition` of the description of an entry (`entry.description`): `null` removes that of the style (#4157, #4266). `at` says that `v` is an entry or its description.
  */
 export const stable = (v: unknown, at?: 'entry' | 'description'): string => Array.isArray(v) ? `[${v.map(x => stable(x)).join(',')}]`
-    : v && typeof v === 'object' ? `{${Object.keys(v).sort().filter(k => (v as any)[k] != null || (v as any)[k] === null && at === 'description' && (k === 'sky' || k === 'light')).map(k => JSON.stringify(k) + ':' + stable((v as any)[k], k === 'description' && at === 'entry' ? 'description' : undefined)).join(',')}}`
+    : v && typeof v === 'object' ? `{${Object.keys(v).sort().filter(k => (v as any)[k] != null || (v as any)[k] === null && at === 'description' && (k === 'sky' || k === 'light' || k === 'terrain' || k === 'transition')).map(k => JSON.stringify(k) + ':' + stable((v as any)[k], k === 'description' && at === 'entry' ? 'description' : undefined)).join(',')}}`
     : JSON.stringify(v) ?? 'null';
 
 /**
