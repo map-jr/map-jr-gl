@@ -382,10 +382,10 @@ function compileOne(l: LayerJSON): CompiledLayer | null {
     };
 }
 
-const ease = (t: number) => 4 * (t < 0.5 ? t * t * t : 3 * (t - t * t) + t * t * t - 0.75);
+export const ease = (t: number) => 4 * (t < 0.5 ? t * t * t : 3 * (t - t * t) + t * t * t - 0.75);
 const numbers = (a: any) => Array.isArray(a) && a.every(x => typeof x == 'number');
 /** The value at `t` between `a` and `b`: numbers, and lists of numbers of one length (a color premultiplied), else `b`. */
-function blend(a: any, b: any, t: number, color: boolean): any {
+export function blend(a: any, b: any, t: number, color: boolean): any {
     if (typeof a == 'number' && typeof b == 'number') return a + (b - a) * t;
     // (A colorArray: each color of two lists of the same length.)
     if (Array.isArray(a?.[0]) && Array.isArray(b?.[0]) && a.length === b.length) return a.map((x: any, i: number) => blend(x, b[i], t, true));
@@ -414,30 +414,6 @@ export interface LayerAnimation {
     /** @default 'linear' */
     easing?: 'linear' | 'ease' | 'ease-out';
 }
-const EASINGS = {linear: (t: number) => t, ease, 'ease-out': (t: number) => 1 - (1 - t) ** 3};
-/**
- * Puts the values of `a` into the layer (#1870). `start` is the time of the first pass, and `clock` gives the time of the
- * frame that is drawn. `live`: the engine draws the features of the layer one by one (see `setLive` in engine.ts), and a
- * value can then be different for each feature.
- */
-export function animateLayer(l: CompiledLayer, a: LayerAnimation, start: number, live: boolean, clock: () => number) {
-    for (const k in l.p) {
-        const [property, kind, def, values] = SPEC[l.type][k], ends = a.paint?.[property], base = l.p[k];
-        if (!ends) continue;
-        if (kind !== 'number' && kind !== 'color') { warnOnce(`E1870 setAnimations(): "${property}" of the layer "${l.id}" is not a number or a color, and it is not animated. Animate a number or a color.`); continue; }
-        const from = compileProp(ends[0], kind, def, values), to = compileProp(ends[1], kind, def, values);
-        if (!live && (from.dd || to.dd || base.dd)) { warnOnce(`E11870 setAnimations(): "${property}" of the layer "${l.id}" has a value for each feature, and only a value for the whole layer is animated. Use a value without "get" and "feature-state".`); continue; }
-        const span = Math.max(1, +a.duration || 0), curve = EASINGS[a.easing ?? 'linear'] ?? EASINGS.linear, shift = start + (+a.delay! || 0);
-        l.p[k] = {dd: false, zoom: true, tokens: base.tokens, base, eval(zoom, f) {
-            let t = (clock() - shift) / span;
-            if (a.repeat === false) t = t < 0 ? 0 : t > 1 ? 1 : t;
-            else if (a.repeat === 'alternate') { t = (t % 2 + 2) % 2; if (t > 1) t = 2 - t; }
-            else t = (t % 1 + 1) % 1;
-            return blend(from.eval(zoom, f), to.eval(zoom, f), curve(t), kind === 'color');
-        }} as Prop;
-    }
-}
-
 /**
  * Paint transitions (#960), as in MapLibre GL JS: a paint value of `l` (compiled from `json`) that differs from the one
  * of the same layer before (`was`, compiled from `old`) goes from the old value to the new one, eased, over the

@@ -2283,6 +2283,43 @@ for (const renderer of renderers) {
             a.before[0] > 200 && a.before[2] < 50 && a.after[2] > 200 && a.after[0] < 50 && a.tiles.length === 0
             && Math.abs(a.start - 54) < 4 && Math.abs(a.end - 146) < 4 && a.mid1 > a.start + 10 && a.mid2 > a.mid1 + 10 && a.end > a.mid2 + 10
             && a.lng1 < 7 && a.lng1 > -7 && a.lng2 < a.lng1 - 1 && a.lng2 > -7.5 && Math.abs(a.lng3 + 8) < 0.01 && Math.abs(a.follow - 100) < 2, JSON.stringify(a));
+        // The code of the animations is the part `animate`, which loads on demand (#1870). A map that calls none of the three
+        // methods does not request it, and the first call requests it once for the map, also when the three methods and a
+        // second position come at once; the live point is then drawn. (A new page: the page above has loaded the part.)
+        const animPage = await browser.newPage({viewport: {width: 900, height: 600}});
+        try {
+            const asked = [], file = /map-jr-gl-(worker-animate|animate-[\w-]+)\.js/;
+            animPage.context().on('request', r => { if (file.test(r.url())) asked.push(r.url()); });
+            await animPage.goto(origin + '/bench');
+            const step = what => animPage.evaluate(async ({renderer, what}) => {
+                const lib = await import('/dist/map-jr-gl.js'), until = async (f, ms) => { for (let t = 0; t < ms && !f(); t += 50) await new Promise(r => setTimeout(r, 50)); return f(); };
+                if (what === 'none') {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'})), errors = [];
+                    const host = window.animHost = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                        data: {live: {type: 'FeatureCollection', features: []}}, layers: [{id: 'live', type: 'circle', source: 'live', paint: {'circle-radius': 10, 'circle-color': '#0c0'}}], onError: e => errors.push(e.message)});
+                    window.animErrors = errors;
+                    const idle = await until(() => host.state.get().idle, 15000);
+                    // (A map that has been idle a while: the queries and the overview tiles have loaded after the first idle.)
+                    await new Promise(r => setTimeout(r, 1500));
+                    return {idle};
+                }
+                const host = window.animHost;
+                host.setAnimations([{layer: 'live', paint: {'circle-radius': [10, 12]}, duration: 500}]);
+                host.setLivePoints('live', [{id: 1, lngLat: [0, 0]}]);
+                host.followLivePoint('live', 1);
+                host.setLivePoints('live', [{id: 1, lngLat: [1, 0]}], 200);
+                await new Promise(r => setTimeout(r, 1500));
+                const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                const [r, g, b] = c.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data, used = host.state.get().renderer;
+                host.destroy();
+                return {centre: [r, g, b], used, errors: window.animErrors};
+            }, {renderer, what});
+            const none = await step('none'), noneAsked = asked.splice(0);
+            const called = await step('call'), calledAsked = asked.splice(0);
+            check(`[${renderer}] a map without animations does not request the part animate, and the first call requests it once and draws the live point (#1870)`,
+                none.idle && noneAsked.length === 0 && calledAsked.length === 1 && called.centre[1] > 150 && called.centre[0] < 100 && !called.errors.length && called.used === renderer, JSON.stringify({none, noneAsked, called, calledAsked}));
+        } finally { await animPage.close(); }
 
         // 3d. toBlob right after a new style URL waits for that style, also while its answer is late (#1167).
         await page.route(/\/test-style-1167\//, async route => {

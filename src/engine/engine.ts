@@ -1,9 +1,9 @@
 import {heightsChanged} from '../geo/geo.ts';
-import {aboveSeaLevel, EXTENT, mercX, mercY, lngFromMerc, latFromMerc, MIN_TILE_SIZE, TILE_SIZE, Transform, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, projectionOf, type LngLatLike, type TileID} from '../geo/geo.ts';
+import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, Transform, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, projectionOf, type LngLatLike, type TileID} from '../geo/geo.ts';
 import {compileFor, geo, IMAGE_OR, mergeFeatureState, parseColor, pickImage, sizeT, type Feature, type MapStates} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 import {layerRules} from './rules.ts';
-import {compileLayer, transition, animateLayer, type LayerAnimation, isGeometrySource, screenTranslate, mapTranslate, loadSprite, tileURL, promoteIds, geometrySeeds, mltSources, type CompiledLayer, type FontSource, type ResolvedStyle, type Sprite, type SpriteIcon} from '../style/style.ts';
+import {compileLayer, transition, type LayerAnimation, isGeometrySource, screenTranslate, mapTranslate, loadSprite, tileURL, promoteIds, geometrySeeds, mltSources, type CompiledLayer, type FontSource, type ResolvedStyle, type Sprite, type SpriteIcon} from '../style/style.ts';
 import {AtlasSpace} from './atlas-space.ts';
 import {GLRenderer, SPRITE_ATLAS, emptyTile, type DemRef, type GLTile, type TerrainTile} from './gl.ts';
 import {boxAround, CollisionGrid, flatSize, FULL_CLIP, groundCorners, liftOf, LineLists, moveLabel, padBy, perspective, placeLabels, placing, quadBox, waits, tooFar, renderItems, type Placed, type RenderItem} from '../labels/placement.ts';
@@ -214,23 +214,12 @@ function sourceSignature(style: ResolvedStyle, name: string, /** Gets the rules 
 }
 
 interface TileState { state: 'loading' | 'ok' | 'error'; gl?: GLTile; /** Feature state changed, and the layers that read it are built again (see `rebuildState`). */ stateStale?: boolean; /** How many changes of feature state of the source the tile has (see `stateLog`): none when that is not known. */ stateSeen?: number; /** An image tile that the server does not have (404). */ missing?: boolean; /** A vector tile of a `sparse` source that the server does not have, cut from this ancestor (zoom, x and y) that it has, as in MapLibre GL JS (see `standIn`). */ from?: [number, number, number]; /** The zoom that the tile was built for (see `buildZoom`). */ band?: number; /** A tile past the deepest level of its source: its build for the zoom before, which comes back when the zoom does, as MapLibre GL JS keeps a tile for each overscaled zoom (#4025). */ kept?: {band: number; gl: GLTile; rules?: string; seen?: number}; /** A number that changes each time the state or the content of the tile changes. */ rev?: number; /** Elevation tiles shaping 3D terrain: the lowest and highest ground on the tile, in meters. */ range?: [number, number]; /** An elevation tile: its heights, for when it shapes 3D terrain (see `ground`). */ dem?: {grid: Float32Array; lo: number; hi: number}; used: number; cancel(): void; /** A failed load: how many loads of this tile have failed, and when it is requested again. */ tries?: number; retryAt?: number; /** Built, and waiting for its turn to be uploaded: it is not canceled when it leaves the view. */ built?: boolean; /** Shown, but built from data that has since changed. */ stale?: boolean; rebuilding?: boolean; /** The tile worker that loaded the tile. */ backend?: number; /** When the tile was requested (`performance.now()`). */ sent?: number; /** When the tile arrived (`performance.now()`; none while `setNow` freezes the time, #3513): a raster tile fades in from then (see `fadeIn`) on the time of the map. */ at?: number; /** The rules of the style that the tile was built for (see `sourceSignature`). */ rules?: string; /** When the tile is out of date (`Date.now()`, see `expire`), and how many loads in a row came back out of date. */ expires?: number; late?: number; /** The last reload of the expired tile failed: the next failures in a row fire no `error` (#2072). */ reloadFailed?: boolean; /** The data of its source changed (`newData`): its next rebuild reports a `tileLoaded`, as a reload in MapLibre GL JS fires `sourcedata` (#2051). */ reload?: boolean; /** The `ETag` of the response of a vector tile: a reload of the expired tile with the same `ETag` (a 304) reports no `tileLoaded`, as in MapLibre GL JS (#2136). */ etag?: string; /** A tile that the engine requested for its overview and that no view has needed: its loads report no `tileLoaded`, as MapLibre GL JS does not load it (#2135). */ quiet?: boolean }
+/** Experimental (#1870): a point of a live source, as the page gives it. */
+export interface LivePoint { id: string | number; lngLat: [number, number]; properties?: Record<string, unknown> }
 /**
  * A label that is shown or fading. `drawn` is the copy of `placed` that the frames move with the map; it is made once
  * for each placement and changed in place in each frame, so that a frame makes no new object for a label (#692).
  */
-/** Experimental (#1870): a point of a live source, as the page gives it. */
-export interface LivePoint { id: string | number; lngLat: [number, number]; properties?: Record<string, unknown> }
-/** A live point on its way: from where it was drawn (0) to where it goes (1), in Mercator units of the world, from `t0` for `span` ms. */
-interface LiveState { id: string | number; x0: number; y0: number; x1: number; y1: number; p0: Record<string, unknown>; p1: Record<string, unknown>; t0: number; span: number }
-type LiveAt = {x: number; y: number; f: Feature};
-/** Where a live point is at a time, and its properties: a number is between its two values, and another value is the new one. */
-function liveAt(p: LiveState, now: number): LiveAt {
-    const t = p.span ? Math.min(1, Math.max(0, (now - p.t0) / p.span)) : 1;
-    let properties = p.p1;
-    if (t < 1) { properties = {...p.p1}; for (const k in properties) { const a = p.p0[k], b = properties[k]; if (typeof a == 'number' && typeof b == 'number') properties[k] = a + (b - a) * t; } }
-    return {x: p.x0 + (p.x1 - p.x0) * t, y: p.y0 + (p.y1 - p.y0) * t, f: {type: 1, id: p.id, properties} as Feature};
-}
-
 interface LabelState { placed: Placed; opacity: number; target: number; drawn?: Placed; drawnFrom?: Placed; turned?: boolean }
 
 const raf: (cb: (t: number) => void) => unknown = globalThis.requestAnimationFrame
@@ -487,13 +476,10 @@ export class Engine {
     private cameraMovedAt = -1e9;
     /** How many sprite and font downloads are in progress. */
     private spritePending = 0;
-    /** Experimental (#1870): the paint values that repeat, and when each one started (by its JSON). */
-    private anims: LayerAnimation[] = [];
-    private animStarts = new Map<string, number>();
-    /** Experimental (#1870): the points that the engine draws itself, by source and id. */
-    private live = new Map<string, Map<string | number, LiveState>>();
-    /** Experimental (#1870): the live point (source, id) that the center of the camera follows, until the camera is moved in another way. */
-    private followed: [string, string | number] | null = null;
+    /** Experimental (#1870): the code of the animations, which loads at the first of their commands (animate.ts, which keeps its state on the engine). */
+    private anim?: typeof import('./animate.ts');
+    /** Experimental (#1870): the live point that the camera follows (see animate.ts); a gesture ends it. */
+    private followed?: unknown;
     /** The time of the frame that is drawn: all animated values of a frame are of one moment (#1870). */
     private drawnAt = 0;
     /** When the last paint transition ends (#960): the map draws until then and is not idle. */
@@ -1032,7 +1018,7 @@ export class Engine {
             const json = new Map(style.layers.map(l => [l.id, l]));
             for (const l of this.layers) { const was = olds.get(l.id); if (was) this.transitionEnd = Math.max(this.transitionEnd, transition(l, json.get(l.id)!, was, style.transition, at, () => this.clock())); }
         }
-        this.applyAnimations();
+        this.anim?.restyle.call(this);
         this.zoomBuilt = new Set(this.layers.filter(l => l.type === 'fill-extrusion' && Object.values(l.p).some((p: any) => p?.dd && p.zoom)).map(l => l.source));
         this.imageSources = Object.keys(style.sources).filter(name => /^raster/.test(style.sources[name].type) && this.layers.some(l => l.source === name && l.visible));
         if (style.sprite && style.sprite !== this.spriteUrl) {
@@ -1537,9 +1523,10 @@ export class Engine {
                 part('query').then(m => m.queryElevation.call(this, c)).then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: String(err.message)}));
                 return;
             case 'repaint': break;
-            case 'animations': this.anims = c.list; this.applyAnimations(); break;
-            case 'live': this.setLive(c.source, c.points, c.duration); break;
-            case 'follow': this.followed = c.source == null ? null : [c.source, c.id!]; break;
+            case 'animations': case 'live': case 'follow':
+                // (Experimental, #1870: the code is a part that loads on demand, animate.ts. The commands wait for it in their order.)
+                part('animate').then(m => { if (this.removed) return; this.anim = m; m.animate.call(this, c); this.repaint(); }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
+                break;
             case 'destroy':
                 this.lost = this.removed = true; clearTimeout(this.wakeTimer);
                 this.atlas.setGlyphs(); // (and a glyph file that failed is not requested again)
@@ -1597,35 +1584,6 @@ export class Engine {
         for (const [source, id, key] of e.route = [...counts.values()].sort((a, b) => b[3] - a[3] || a[1].z - b[1].z).slice(0, 20)) { this.request(source, id, key); const t = this.tiles.get(key); if (t) { t.used = -1; this.early.add(key); } }
         if (wait > 0) e.hold = this.clock() + +wait;
     }
-    /** Experimental (#1870): puts the animations into the compiled layers, which a new style compiles again. */
-    private applyAnimations() {
-        const now = this.clock(), starts = new Map<string, number>();
-        for (const l of this.layers) for (const k in l.p) { const base = (l.p[k] as any).base; if (base) l.p[k] = base; }
-        for (const a of this.anims) {
-            const key = JSON.stringify(a), start = this.animStarts.get(key) ?? now, l = this.layers.find(x => x.id === a.layer);
-            starts.set(key, start);
-            if (l) animateLayer(l, a, start, this.live.has(l.source!), () => this.drawnAt || this.clock());
-        }
-        this.animStarts = starts;
-    }
-
-    /** Experimental (#1870): see the command `live`. */
-    private setLive(source: string, points: LivePoint[] | null, duration: number) {
-        const had = this.live.has(source), now = this.clock();
-        if (!points) this.live.delete(source);
-        else {
-            const before = this.live.get(source), next = new Map<string | number, LiveState>();
-            for (const p of points) {
-                const was = before?.get(p.id), at = was && liveAt(was, now), x = mercX(p.lngLat[0]), y = mercY(p.lngLat[1]), properties = p.properties ?? {};
-                // (The short way around the world.)
-                const x0 = at ? at.x : x, x1 = x0 + ((x - x0 + 0.5) % 1 + 1) % 1 - 0.5;
-                next.set(p.id, {id: p.id, x0, y0: at ? at.y : y, x1, y1: y, p0: at ? at.f.properties! : properties, p1: properties, t0: now, span: at ? Math.max(0, duration) : 0});
-            }
-            this.live.set(source, next);
-        }
-        if (had !== this.live.has(source)) this.applyAnimations();
-    }
-
     private stop() { this.followed = null; this.ease = null; this.wheel = null; this.fling = null; this.grab = null; this.target = null; }
 
     /** Sets the view whose tiles are requested early. A newer movement replaces the view of an older one. */
@@ -1784,10 +1742,8 @@ export class Engine {
             f.done = k;
             if (t >= 1) this.fling = null, this.target = null;
         }
-        // Experimental (#1870): the camera follows a live point. The center is the place of the point at the time of this
-        // frame, which is also the time that the point is drawn at, so the point does not move on the screen.
-        const fl = this.followed, point = fl && !this.ease && this.live.get(fl[0])?.get(fl[1]);
-        if (point) { const at = liveAt(point, now); tr.lng = lngFromMerc(at.x); tr.lat = latFromMerc(at.y); tr.constrain(); if (now < point.t0 + point.span) return true; }
+        // Experimental (#1870): the camera follows a live point (see `followLive` in animate.ts).
+        if (this.anim?.followLive.call(this, now, tr)) return true;
         return !!(this.ease || (this.wheel && this.wheel.doneAt === undefined) || glide);
     }
 
@@ -2792,15 +2748,9 @@ export class Engine {
         // (The tiles of the grid of `loadingGrid`: the tiles of the view of the source with the most tiles, see `drawGrid`.)
         let gridTiles: TileID[] = [];
         for (const ideal of ideals.values()) if (ideal.length > gridTiles.length) gridTiles = ideal;
-        // Experimental (#1870): where each live point is now. A point that moves, and a paint value that repeats in a layer
-        // that is drawn at this zoom, ask for the next frame. Neither one keeps the map from `idle`.
-        let live: Map<string, LiveAt[]> | undefined, playing = this.anims.some(a => this.layers.some(l => l.id === a.layer && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom));
-        for (const [source, points] of this.live) {
-            const list: LiveAt[] = [];
-            for (const p of points.values()) { list.push(liveAt(p, clockAt)); if (clockAt < p.t0 + p.span) playing = true; }
-            (live ??= new Map()).set(source, list);
-        }
-        const behind = hold || this.renderer.render({live, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.style.light, sky: globeScene && this.globeName !== 'globe' ? undefined : this.style.sky, moving: settling, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode,
+        // Experimental (#1870): where each live point is now, and whether an animation asks for the next frame (see `liveFrame` in animate.ts).
+        const [live, playing] = this.anim?.liveFrame.call(this, clockAt, tr) ?? [];
+        const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.style.light, sky: globeScene && this.globeName !== 'globe' ? undefined : this.style.sky, moving: settling, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
             // terrain around a camera in the wrong place; #2589.)
             terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!, noSkirt: this.noSkirt} : undefined});
