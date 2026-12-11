@@ -9,7 +9,7 @@ import {LINE_VERTEX, buildTile, tessellate, type Batch} from '../../src/tiles/ti
 import {queryTile} from '../../src/tiles/query.ts';
 import {sampleElevation} from '../../src/tiles/elevation.ts';
 import {CollisionGrid, renderItems} from '../../src/labels/placement.ts';
-import {fillTemplate, sizedSVG, svgSize, templateSlots, VARIANT} from '../../src/style/markers.ts';
+import {escapeXML, fillTemplate, sizedSVG, svgSize, templateSlots, VARIANT} from '../../src/style/markers.ts';
 import {renderToSVG} from '../../src/server.ts';
 import {cleanCredits} from '../../src/server/svg.ts';
 import {decodePNG, decodeWebPLossless} from '../../src/server/webp.ts';
@@ -1493,4 +1493,8 @@ test('parseSVG skips a long prolog in linear time (#3234)', () => {
     const so = Math.max(open(2000), 1), bo = open(16000);
     assert.ok(bo < so * 8 * 4, `16000 unclosed comments took ${bo} ms, 2000 took ${so} ms`);
     assert.match(sizedSVG('<!--a-->'.repeat(5000) + '<svg width="9" height="9"></svg>', 2, 2), /width="2"/);
+});
+
+test('escapeXML drops the characters that XML 1.0 does not allow and keeps tab, LF and CR (#4267)', () => {
+    assert.equal(escapeXML('a\u000bb\u000cc￾d￿e\u0000f\u001fg\t\n\r<'), 'abcdefg\t\n\r&#60;');
 });
