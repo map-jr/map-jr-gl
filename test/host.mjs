@@ -6092,6 +6092,59 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
     } catch (e) { check('fill-extrusion-roof-color: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// line-occlusion-opacity (#4109; not in the MapLibre style specification): the part of a line that a fill extrusion hides
+// is drawn at that opacity over the building, whether the line layer is before or after the fill-extrusion layer. A line
+// without the property draws as before: hidden below the building, and over it after it.
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 400}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            const building = {id: 'b', type: 'fill-extrusion', source: 'b', paint: {'fill-extrusion-height': 100, 'fill-extrusion-color': '#0000ff', 'fill-extrusion-vertical-gradient': false}};
+            let host;
+            window.occlMap = async (occl, after) => {
+                const line = {id: 'l', type: 'line', source: 'l', paint: {'line-color': '#ff0000', 'line-width': 12, ...occl == null ? {} : {'line-occlusion-opacity': occl}}};
+                host?.destroy();
+                host = lib.createMap(el, {style: {version: 8, sources: {
+                    b: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-0.001, 0], [0.001, 0], [0.001, 0.002], [-0.001, 0.002], [-0.001, 0]]]}},
+                    l: {type: 'geojson', data: {type: 'LineString', coordinates: [[-0.01, 0.001], [0.01, 0.001]]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, ...after ? [building, line] : [line, building]]},
+                initialView: {center: [0, 0.001], zoom: 16}, attribution: false});
+                await new Promise((resolve, reject) => {
+                    if (host.state.get().idle) return resolve();
+                    const timer = setTimeout(() => { off(); reject(new Error('the map was not idle after 15000 ms')); }, 15000);
+                    const off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
+                });
+                await new Promise(r => setTimeout(r, 300));
+            };
+        });
+        // The middle of the line on the roof, the roof beside the line, and the line outside the building.
+        const shot = async () => {
+            const b64 = (await page.screenshot()).toString('base64');
+            return page.evaluate(async b64 => {
+                const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+                const c = Object.assign(document.createElement('canvas'), {width: 400, height: 400}).getContext('2d'); c.drawImage(img, 0, 0, 400, 400);
+                const at = (x, y) => Array.from(c.getImageData(x, y, 1, 1).data.slice(0, 3));
+                return {hidden: at(200, 200), roof: at(200, 170), open: at(20, 200)};
+            }, b64);
+        };
+        const result = {};
+        for (const [name, occl, after] of [['before', undefined, false], ['after', undefined, true], ['before03', 0.3, false], ['after03', 0.3, true]]) {
+            await page.evaluate(([o, a]) => window.occlMap(o, a), [occl, after]);
+            result[name] = await shot();
+        }
+        // The hidden part at 0.3: 0.3 of the red of the line over 0.7 of the roof.
+        const mix = r => [0.3 * 255 + 0.7 * r.roof[0], 0.7 * r.roof[1], 0.7 * r.roof[2]], near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 12);
+        const red = c => c[0] > 230 && c[1] < 25 && c[2] < 25;
+        check('line-occlusion-opacity: a line without it is hidden below a building and drawn over it after it, as before (#4109)',
+            near(result.before.hidden, result.before.roof) && red(result.after.hidden) && red(result.before.open), JSON.stringify({before: result.before, after: result.after}));
+        check('line-occlusion-opacity 0.3: the part that a building hides is drawn at 0.3 over the roof, the open part at full opacity, before and after the fill-extrusion layer (#4109)',
+            near(result.before03.hidden, mix(result.before03)) && near(result.after03.hidden, mix(result.after03)) && red(result.before03.open) && red(result.after03.open), JSON.stringify({before: result.before03, after: result.after03}));
+    } catch (e) { check('line-occlusion-opacity: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // fill-extrusion-roof-shape, -direction and -height (the style specification 27.1, #3814): each shape draws sloped faces,
 // which the light shades differently, and a roof that lies inside the height (the height is the top of the roof); a direction
 // turns the slope, and a roof height is at most the height minus the base.

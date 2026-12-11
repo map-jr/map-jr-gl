@@ -47,6 +47,8 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
         sortKey: ['line-sort-key', 'number', 0],
         layerOpacity: ['line-layer-opacity', 'number', 1],
         layerBlend: ['line-layer-blend', 'string', 'normal'],
+        // (Not in the MapLibre style specification: the opacity of the part that a fill extrusion hides, #4109. See drawLayers.)
+        occl: ['line-occlusion-opacity', 'number', 0],
     },
     'fill-extrusion': {
         color: ['fill-extrusion-color', 'color', '#000'],

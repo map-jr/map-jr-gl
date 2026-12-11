@@ -1586,6 +1586,14 @@ export class GLRenderer {
             gl.uniform3f(u.u_hb, +!!b.lift, hb[0], hb[1]);
             drawRanges(b, ranges);
         };
+        /** Draws the line layer `O` again where a fill extrusion is nearer than it, at `k` times its opacity (line-occlusion-opacity). */
+        const occluded = (O: CompiledLayer, k: number) => {
+            gl.enable(gl.DEPTH_TEST); gl.depthMask(false); gl.depthFunc(gl.GREATER);
+            this.occK = Math.min(1, k);
+            if (k > 0) this.drawLayers(s, tr, bySource, target, pass, O);
+            this.occK = 1;
+            gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.DEPTH_TEST);
+        };
         // (The grid of `loadingGrid` is drawn over the background layers at the bottom of the style, and below the others.)
         const gridAt = only || pass === 'buildings' || !this.loadGrid ? -1 : s.layers.findIndex(L => L.type !== 'background');
         for (let i = only ? 0 : from; i < (only ? 1 : to); i++) {
@@ -1739,6 +1747,13 @@ export class GLRenderer {
                 }
                 continue;
             }
+            // line-occlusion-opacity (#4109; not in the MapLibre style specification): the part of the line that a fill
+            // extrusion hides is drawn again at this opacity, where the depth test against the buildings fails. A line
+            // after a fill-extrusion layer is drawn where the buildings do not hide it, then again where they do. A line
+            // before one waits in `occluding` and is drawn again after the next fill-extrusion layer (see `occluded`).
+            // A layer without the property takes none of these steps.
+            const occl = L.type === 'line' && !only && pass === 'all' && 'line-occlusion-opacity' in L.paint && !L.p.occl.dd ? L.p.occl.eval(zoom) : -1, behind = occl >= 0 && this.extrusionDepth;
+            if (behind) { gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false); } else if (occl > 0) this.occluding.push(L);
             // fill-translate, line-translate and fill-extrusion-translate move the layer in pixels along the axes of
             // the map, before the projection, as MapLibre GL JS does: on a pitched map the screen distance is not the number
             // of pixels. The anchor says if the direction turns with the map (the default) or follows the screen.
@@ -1867,6 +1882,8 @@ export class GLRenderer {
                         if (name && !img) { first = true; break draw; }
                         if (img) bindImage(u, img);
                         if (img || L.p.pattern.dd) gl.uniform4f(u.u_color, 1, 1, 1, L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom));
+                        // (The pass of the hidden part: the alpha of u_color scales what the shader writes, see `occluded`.)
+                        if (this.occK < 1) { const c = L.ramp || img || L.p.pattern.dd ? [1, 1, 1, L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom)] : color(L); gl.uniform4f(u.u_color, c[0], c[1], c[2], c[3] * this.occK); }
                     }
                     if (b.type === 'circle') {
                         // (A property with a value for each feature is in the vertices: its uniform is 1 for a color and 0 for the rest.)
@@ -1973,7 +1990,9 @@ export class GLRenderer {
                 gl.disable(gl.STENCIL_TEST);
                 gl.disable(gl.DEPTH_TEST);
                 gl.disable(gl.CULL_FACE);
+                for (const O of this.occluding.splice(0)) occluded(O, O.p.occl.eval(zoom));
             }
+            if (behind) occluded(L, occl);
         }
         if (!only) flush(to - 1);
 
@@ -1982,6 +2001,10 @@ export class GLRenderer {
 
     /** True once a fill-extrusion layer of this frame has cleared the depth buffer. */
     private extrusionDepth = false;
+    /** The line layers with line-occlusion-opacity drawn since the last fill-extrusion layer of this frame (see `drawLayers`). */
+    private occluding: CompiledLayer[] = [];
+    /** The factor of line-occlusion-opacity in the pass of the hidden part of a line, and 1 in every other pass. */
+    private occK = 1;
     private uids = 0;
     /** The sides of the view for the tile in work (see `sidesOf`). */
     private sides = new Float64Array(20);
@@ -2260,6 +2283,7 @@ export class GLRenderer {
         gl.clear(gl.COLOR_BUFFER_BIT);
         this.current = null;
         this.extrusionDepth = false;
+        this.occluding.length = 0;
         this.drawSky(s);
         const target: [number, number] = [this.canvas.width, this.canvas.height];
         const use = (name: ProgramName) => this.use(name, tr);
