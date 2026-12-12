@@ -9,7 +9,7 @@ export {earcut, stepsLeft};
 import {EXTENT} from '../geo/geo.ts';
 import {places, type ValueIndex} from './value-index.ts';
 import {decodeVectorTile} from './mvt.ts';
-import {GEOJSON_LAYER} from './geojson-layer.ts';
+import {GEOJSON_LAYER} from './geojson.ts';
 import {fontKey, type CompiledLayer} from '../style/style.ts';
 import {IMAGE_CLOSE, IMAGE_IN_TEXT, IMAGE_OPEN, IMAGE_OR, geo, own, textOf, warnOnce, type Feature, type MapStates, type Prop, type RGBA} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
