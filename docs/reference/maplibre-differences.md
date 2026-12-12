@@ -79,6 +79,24 @@ The reader asks for at most 64 MB in one range request, and it decompresses a di
 64 MB. A larger part fails alone with the error E4079, which names the archive and the part; the other tiles of the
 archive still load. MapLibre GL JS with the `pmtiles` plugin has no such limit.
 
+### The paint property `line-dash-offset`
+
+- **MapLibre GL JS:** The style specification has no property that moves the dashes of a line. MapLibre GL JS reports
+  `line-dash-offset` as an unknown property and rejects the style.
+- **This library:** `@map-jr/map-jr-gl`, `@map-jr/map-jr-gl/maplibre-compat` and the server renderer accept `line-dash-offset`, a paint property of a `line`
+  layer that moves its dashes along the line. Its value is a number in line widths, the unit of `line-dasharray`, and
+  the default is `0`. A value that grows moves the dashes toward the end of the line, in the order of its coordinates.
+  The value also moves the image of `line-pattern`.
+  - The value is the same for the whole layer: it can depend on the zoom, and a value with `get` or `feature-state` gets a
+    warning in the development build. A change of the value transitions as other paint values do and builds no tile.
+  - An item of [`animations`](description.md#animations) moves it in a loop: `paint: {'line-dash-offset': [0, 7]}` on a
+    layer with `'line-dasharray': [3, 4]` moves the dashes by one period in each pass, with no jump at the end of the pass.
+    See [Move dashes along a line](../recipes/animation.md#move-dashes-along-a-line).
+  - In SVG and in the canvas 2D API, a positive dash offset moves the dashes toward the start of the path, which is the
+    other direction.
+  - A style that has it works in MapLibre GL JS only after the property is removed, so a style written for the compat
+    entry that must also load there leaves it out.
+
 ### Changes for the server in the style
 
 `metadata["map-jr:ssr"]` on a layer changes that layer only on the server. At the root of the style, it sets defaults of the server render for all layers. See [Defaults of the style](server.md#defaults-of-the-style).
@@ -575,6 +593,7 @@ One difference stays: `extend()` replaces the corners of the bounds with new `Ln
 
 - MapLibre GL JS can track the position, shows a dot at it, and draws an accuracy circle.
 - **This library:** Without `trackUserLocation`, moves the map to the position once per click or `trigger()` call. With `trackUserLocation`, the button turns tracking on and off as in MapLibre GL JS: the map follows the position until it moves for another reason, and a click returns to the position. The button gets the classes `maplibregl-ctrl-geolocate-waiting`, `-active`, `-active-error`, `-background` and `-background-error`, and `showUserLocation` (default `true`) shows the element `maplibregl-user-location-dot` while tracking is on. `showAccuracyCircle` (default `true`) also shows the element `maplibregl-user-location-accuracy-circle`, whose diameter is twice `coords.accuracy` in meters at the current zoom and latitude, as in MapLibre GL JS. As in MapLibre GL JS, the circle is never shown when `showUserLocation` is `false`. The circle stays round when the map is pitched, where MapLibre GL JS lays it flat on the map. The control fires `geolocate`, `error`, `outofmaxbounds`, `trackuserlocationstart`, `trackuserlocationend`, `userlocationfocus` and `userlocationlostfocus` on itself (`on`, `off`, `once`), and `geolocate` and `error` also on the map. A position outside `maxBounds` fires `outofmaxbounds` and does not move the map. The code of tracking loads on demand at the first click or `trigger()` call, so the first step of tracking happens once that file has loaded. With `zoom`, the map zooms in to it. Without it, the map fits the accuracy circle with `fitBounds` and `fitBoundsOptions`, as in MapLibre GL JS. The default of `fitBoundsOptions` is `{maxZoom: 15}`, and a `fitBoundsOptions` that you pass replaces it as a whole, so `{padding: 10}` fits with no limit of the zoom. With `zoomToUserAccuracy: false` (default `true`), the map keeps its zoom and moves to the position with `flyTo`, or with `easeTo` when `fitBoundsOptions.linear` is set, as in MapLibre GL JS.
+- **`geolocate()` of `@map-jr/map-jr-gl/controls`:** The text above holds for the main entry too, with these differences. With `trackUserLocation`, the dot and the accuracy circle are a point of a `live` source that the map draws in the canvas, with no page elements and no `maplibregl-user-location-*` classes. The circle lies flat on the map, as in MapLibre GL JS. Each new position glides from the last one in 1 second, where MapLibre GL JS moves the dot at once. While tracking is locked, the camera follows the gliding dot as `follow` of the description does: the first position moves the camera with `zoom` or the fit of the accuracy circle, and later positions move only the center, where MapLibre GL JS moves and fits the camera again at each position. See [`geolocate()`](controls.md#geolocate).
 
 ### Plugins
 

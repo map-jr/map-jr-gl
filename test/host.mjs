@@ -2473,6 +2473,73 @@ for (const renderer of renderers) {
             && Math.abs(a.start - 54) < 4 && Math.abs(a.end - 146) < 4 && a.mid1 > a.start + 10 && a.mid2 > a.mid1 + 10 && a.end > a.mid2 + 10
             && a.lng1 < 7 && a.lng1 > -7 && a.lng2 < a.lng1 - 1 && a.lng2 > -7.5 && a.idleWhile && a.shot > -7 && Math.abs(a.lng3 + 8) < 0.01 && Math.abs(a.follow - 100) < 2
             && a.endedBefore === 0 && a.ended === 1 && Math.abs(a.lng4 - 20) < 0.01, JSON.stringify(a));
+        // The paint property line-dash-offset of this library (#4362), in line widths: a dashed line (width 8, dasharray
+        // [2, 2], a period of 32 px) moves its dashes toward the end of the line with no tile work, a transition moves them
+        // through the values between, and a loop of `animations` moves them. The compat entry draws it too (#4362, the owner's
+        // decision of 2026-12-12): it moves the dashes by the same distance and reports no error.
+        const dashOffset = await (async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            // The dark pixels of the middle row of the map, 300 × 60 CSS pixels at the top left of the page.
+            const row = async p => { const png = PNG.sync.read(await p.screenshot({clip: {x: 0, y: 30, width: 300, height: 1}})); return Array.from({length: png.width}, (_, x) => png.data[x * 4] < 128 ? 1 : 0); };
+            // How far the dashes of `b` are from those of `a`, in pixels toward the end of the line (0 to 31).
+            const shift = (a, b) => { let best = -1, at = null; for (let s = 0; s < 32; s++) { let n = 0; for (let x = 40; x < 260; x++) n += a[x] === b[x + s] ? 1 : 0; if (n > best) { best = n; at = s; } } return at; };
+            const line = {type: 'LineString', coordinates: [[-40, 0], [40, 0]]}, paint = {'line-color': '#000', 'line-width': 8, 'line-dasharray': [2, 2]};
+            const p = await browser.newPage({viewport: {width: 400, height: 300}});
+            const out = {};
+            try {
+                await p.goto(`${origin}/bench`);
+                await p.evaluate(async ([renderer, line, paint]) => {
+                    const lib = await import('/dist/map-jr-gl.dev.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:60px;z-index:99999'}));
+                    window.layer = own => ({id: 'dash', type: 'line', source: 'line', paint: {...paint, ...own}});
+                    window.spec = {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                        data: {line}, layers: [window.layer({'line-dash-offset': 0})]};
+                    window.warnings = [];
+                    const warn = console.warn; console.warn = (...a) => { window.warnings.push(a.join(' ')); warn(...a); };
+                    const host = window.host = lib.createMap(el, window.spec);
+                    // (Idle for 300 ms: the tiles of the line have all loaded.)
+                    await new Promise(r => { let at = host.state.get().idle ? performance.now() : 0; const off = host.state.subscribe(s => s.idle, v => { at = v ? performance.now() : 0; }), done = () => { clearInterval(timer); off(); r(); }, timer = setInterval(() => at && performance.now() - at > 300 && done(), 50); setTimeout(done, 8000); });
+                    window.tiles = [];
+                    host._map._tileReport(true);
+                    host._map.on('tile', e => { if (e.kind !== 'frame') window.tiles.push(e.step); });
+                }, [renderer, line, paint]);
+                const set = (own, more = {}) => p.evaluate(([own, more]) => window.host.update({...window.spec, ...more, layers: [window.layer(own)]}), [own, more]);
+                const a = await row(p);
+                out.dashes = a.filter(Boolean).length;
+                await set({'line-dash-offset': 1, 'line-dash-offset-transition': {duration: 0}});
+                await wait(400);
+                out.jump = shift(a, await row(p));
+                await set({'line-dash-offset': 3, 'line-dash-offset-transition': {duration: 2400}});
+                await wait(800); out.mid1 = shift(a, await row(p));
+                await wait(800); out.mid2 = shift(a, await row(p));
+                await wait(1600); out.end = shift(a, await row(p));
+                await set({}, {animations: [{layer: 'dash', paint: {'line-dash-offset': [0, 4]}, duration: 1000}]});
+                await wait(300); const l1 = shift(a, await row(p));
+                await wait(250); out.loop = [l1, shift(a, await row(p))];
+                Object.assign(out, await p.evaluate(() => ({tiles: window.tiles, warnings: window.warnings.filter(w => /dash-offset/.test(w))})));
+                // The compat entry, from a style with line-dash-offset after a style without it.
+                await p.goto(`${origin}/bench`);
+                await p.evaluate(async ([renderer, line, paint]) => {
+                    const m = await import('/dist/map-jr-gl-maplibre-compat.dev.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:60px;z-index:99999'}));
+                    window.style = own => ({version: 8, sources: {line: {type: 'geojson', data: line}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'dash', type: 'line', source: 'line', paint: {...paint, ...own}}]});
+                    const map = window.map = new m.Map({container: el, style: window.style({}), center: [0, 0], zoom: 2, attributionControl: false, renderer});
+                    window.errs = [];
+                    map.on('error', e => window.errs.push(String(e.error?.message ?? e.error)));
+                    await new Promise(r => { map.once('idle', r); setTimeout(r, 8000); });
+                }, [renderer, line, paint]);
+                await wait(300);
+                const c = await row(p);
+                await p.evaluate(() => new Promise(r => { window.map.setStyle(window.style({'line-dash-offset': 1})); setTimeout(() => { window.map.once('idle', r); setTimeout(r, 5000); }, 300); }));
+                await wait(300);
+                out.compat = shift(c, await row(p));
+                out.compatErrors = await p.evaluate(() => window.errs.filter(e => /line-dash-offset/.test(e)).length);
+            } catch (e) { out.error = String(e); }
+            await p.close();
+            return out;
+        })();
+        const d = dashOffset;
+        check(`[${renderer}] line-dash-offset moves the dashes toward the end of the line with no tile work, a transition moves them smoothly, animations loops them, and the compat entry moves them the same way with no error (#4362)`,
+            d.dashes > 80 && d.jump === 8 && d.mid1 > 8 && d.mid1 < d.mid2 && d.mid2 < 24 && d.end === 24 && d.loop?.[0] !== d.loop?.[1] && d.tiles?.length === 0 && d.warnings?.length === 0
+            && d.compat === 8 && d.compatErrors === 0, JSON.stringify(d));
         // With a style of vector tiles and labels, a map that follows a live point fed once a second, with a loop, stays
         // idle once loaded: the moves of the follow, the placement of labels and the new positions do not clear `idle` (#1870).
         const followIdle = await page.evaluate(async renderer => {
@@ -2524,6 +2591,96 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a live point fed at 1 Hz with speed, heading and extrapolate is within 1 m of its true position at each frame, follow keeps it at the center, and a wrong extrapolate or a speed without heading warns (#4363)`,
             extrapolated.frames > 30 && extrapolated.most < 1 && extrapolated.centre[1] > 150 && extrapolated.centre[0] < 100 && extrapolated.wrong && extrapolated.half && !extrapolated.car, JSON.stringify(extrapolated));
+        // The geolocate control of the main entry draws its dot and its accuracy circle as a live point (#4364), with the
+        // position of the browser's geolocation emulation: a click locks on the position at zoom 15, a new position glides
+        // in 1 s while the camera follows the dot, a drag ends the lock and the follow, and a click turns tracking off.
+        // (A page of its own, with the permission `geolocation`.)
+        let geoPage;
+        try { geoPage = await browser.newPage({viewport: {width: 900, height: 600}, permissions: ['geolocation'], geolocation: {latitude: 40, longitude: 10, accuracy: 50}}); } catch (e) { skip(`[${renderer}] geolocate() draws a live dot (#4364)`, `no geolocation emulation: ${e.message.split('\n')[0]}`); }
+        if (geoPage) try {
+            await geoPage.goto(`${origin}/bench`);
+            await geoPage.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.dev.js'), {geolocate} = await import('/dist/controls.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:99'}));
+                const g = window.g = {ended: 0, el};
+                g.host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 10}, renderer, attribution: false,
+                    controls: [geolocate({trackUserLocation: true, zoom: 15})], onFollowEnd: () => { g.ended++; }});
+                await new Promise(r => { const off = g.host.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); if (g.host.state.get().idle) r(); });
+                // The middle row of the canvas: the columns of the dot (blue) and of the accuracy circle (any color but white).
+                g.row = async () => {
+                    const i = await createImageBitmap(await g.host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                    c.drawImage(i, 0, 0);
+                    const row = c.getImageData(0, i.height >> 1, i.width, 1).data, k = i.width / 600, dot = [], tint = [];
+                    for (let x = 0; x < i.width; x++) { const [r, gr, b] = row.slice(x * 4, x * 4 + 3); if (b > 200 && r < 120) dot.push(x / k); if (r < 245) tint.push(x / k); }
+                    const mid = a => a.length ? +((a[0] + a[a.length - 1]) / 2).toFixed(1) : null;
+                    return {dot: mid(dot), dotWidth: dot.length ? +(dot[dot.length - 1] - dot[0]).toFixed(1) : 0, circle: tint.length ? +((tint[tint.length - 1] - tint[0]) / 2).toFixed(1) : 0};
+                };
+                g.button = () => el.querySelector('button.map-jr-ctrl-geolocate');
+                g.state = () => [...g.button().classList].filter(c => c.startsWith('map-jr-ctrl-geolocate-')).join(' ');
+                g.lng = () => g.host.state.get().view.center[0];
+                g.glide = async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), out = []; await wait(400); out.push({lng: g.lng(), dot: (await g.row()).dot}); await wait(1300); out.push({lng: g.lng(), dot: (await g.row()).dot}); return {mid: out[0], end: out[1], state: g.state(), ended: g.ended}; };
+            }, renderer);
+            await geoPage.evaluate(() => g.button().click());
+            await geoPage.waitForFunction(() => Math.abs(g.lng() - 10) < 1e-6 && Math.abs(g.host.state.get().view.zoom - 15) < 1e-6 && g.host.state.get().idle, null, {timeout: 10000}).catch(() => {});
+            const first = await geoPage.evaluate(async () => ({state: g.state(), ...(await g.row()), elements: document.querySelectorAll('.map-jr-user-location-dot, .map-jr-user-location-accuracy-circle').length}));
+            await geoPage.context().setGeolocation({latitude: 40, longitude: 10.002, accuracy: 50});
+            const glide = await geoPage.evaluate(() => g.glide());
+            // (moveTo ends the lock and the follow of the control; the description has no `follow`, so its onFollowEnd is not called. A click locks again.)
+            const moved = await geoPage.evaluate(async () => { g.host.moveTo({center: [10.01, 40]}); await new Promise(r => setTimeout(r, 500)); const out = {state: g.state(), lng: g.lng(), ended: g.ended}; g.button().click(); return out; });
+            await geoPage.waitForFunction(() => Math.abs(g.lng() - 10.002) < 1e-6 && g.state() === 'map-jr-ctrl-geolocate-active' && g.host.state.get().idle, null, {timeout: 10000}).catch(() => {});
+            // (Inertia carries the drag on a little.)
+            await geoPage.mouse.move(300, 200); await geoPage.mouse.down(); await geoPage.mouse.move(250, 200, {steps: 5}); await geoPage.mouse.move(200, 200, {steps: 5}); await geoPage.mouse.up();
+            await geoPage.waitForTimeout(800);
+            const dragged = await geoPage.evaluate(async () => ({state: g.state(), lng: g.lng(), dot: (await g.row()).dot}));
+            await geoPage.context().setGeolocation({latitude: 40, longitude: 10.004, accuracy: 50});
+            const after = await geoPage.evaluate(() => g.glide());
+            await geoPage.evaluate(() => { g.button().click(); g.button().click(); });
+            await geoPage.waitForTimeout(300);
+            const off = await geoPage.evaluate(async () => ({state: g.state(), ...(await g.row())}));
+            await geoPage.evaluate(() => { g.host.destroy(); g.el.remove(); });
+            // 50 m at latitude 40 and zoom 15 is 27.3 px, and 0.002° of longitude at zoom 15 is 93.2 px.
+            const radius = 50 / (40075016.686 * Math.cos(40 * Math.PI / 180) / (512 * 2 ** 15)), step = 0.002 / 360 * 512 * 2 ** 15;
+            check(`[${renderer}] geolocate() draws the dot and the accuracy circle (50 m in px) in the canvas, the camera follows the dot as it glides, moveTo and a drag end the lock, and onFollowEnd of the description is not called (#4364)`,
+                first.state === 'map-jr-ctrl-geolocate-active' && Math.abs(first.dot - 300) < 1.5 && first.dotWidth > 10 && first.dotWidth < 16 && Math.abs(first.circle - radius) < 2 && first.elements === 0
+                && glide.mid.lng > 10.0002 && glide.mid.lng < 10.0018 && Math.abs(glide.end.lng - 10.002) < 1e-6 && Math.abs(glide.mid.dot - 300) < 2 && Math.abs(glide.end.dot - 300) < 1.5 && glide.state === 'map-jr-ctrl-geolocate-active'
+                && moved.state === 'map-jr-ctrl-geolocate-background' && Math.abs(moved.lng - 10.01) < 1e-6 && moved.ended === 0
+                && dragged.state === 'map-jr-ctrl-geolocate-background' && dragged.dot < 280 && dragged.dot > 150 && Math.abs(after.end.lng - dragged.lng) < 1e-9
+                && after.mid.dot > dragged.dot + 5 && after.mid.dot < dragged.dot + step - 5 && Math.abs(after.end.dot - dragged.dot - step) < 2 && after.ended === 0
+                && off.state === '' && off.dot === null && off.circle === 0,
+                JSON.stringify({first, glide, moved, dragged, after, off}));
+            // The control and a `follow` of the description take the camera from each other (#4364): the lock calls `onFollowEnd` of
+            // the description, a new `follow` ends the lock (the button leaves "active"), and a description that drops its old
+            // `follow` does not end the lock.
+            const swap = await geoPage.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.dev.js'), {geolocate} = await import('/dist/controls.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:99'}));
+                const feature = (id, x) => ({type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [x, 40]}});
+                let ended = 0;
+                const describe = (follow, ids) => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 10}, renderer, attribution: false,
+                    sources: {pts: {type: 'geojson', live: true, data: {type: 'FeatureCollection', features: ids.map(i => feature(i, 20 + i))}}}, layers: [{id: 'p', type: 'circle', source: 'pts'}],
+                    follow, onFollowEnd: () => { ended++; }, controls: [geolocate({trackUserLocation: true, zoom: 15})]});
+                const host = lib.createMap(el, describe({source: 'pts', id: 1}, [1, 2]));
+                await wait(1500);
+                const state = () => [...el.querySelector('button.map-jr-ctrl-geolocate').classList].filter(c => c.startsWith('map-jr-ctrl-geolocate-')).join(' '), out = {};
+                el.querySelector('button.map-jr-ctrl-geolocate').click();
+                await wait(2500);
+                out.locked = {ended, state: state()};
+                host.update(describe({source: 'pts', id: 2}, [1, 2]));
+                await wait(500);
+                out.taken = {ended, state: state()};
+                el.querySelector('button.map-jr-ctrl-geolocate').click();
+                await wait(2500);
+                out.relocked = {ended, state: state()};
+                host.update(describe(undefined, [1, 2]));
+                await wait(500);
+                out.dropped = {ended, state: state()};
+                host.destroy(); el.remove();
+                return out;
+            }, renderer);
+            check(`[${renderer}] the lock of geolocate() calls onFollowEnd of a description's follow, a new follow ends the lock, and dropping an old follow keeps it (#4364)`,
+                swap.locked.ended === 1 && swap.locked.state === 'map-jr-ctrl-geolocate-active' && swap.taken.ended === 1 && swap.taken.state === 'map-jr-ctrl-geolocate-background'
+                && swap.relocked.ended === 2 && swap.relocked.state === 'map-jr-ctrl-geolocate-active' && swap.dropped.ended === 2 && swap.dropped.state === 'map-jr-ctrl-geolocate-active', JSON.stringify(swap));
+        } finally { await geoPage.close(); }
 
         // The points of a live source are in no tile: the queries, `onClick` and `state.hover` test them where they are drawn,
         // with their properties of now (#4358).
