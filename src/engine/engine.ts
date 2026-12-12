@@ -503,6 +503,8 @@ export class Engine {
     /** The faces that this map gave to the browser, which it takes back when it is removed, and the part of their family name that is this map's (see `own` of the atlas). */
     private faces: FontFace[] = [];
     private fontId = Math.random().toString(36).slice(2, 8);
+    /** Counts the family names of `own`: a family that comes back after its faces were taken out gets a new name (#4183). */
+    private fontNames = 0;
     private images = new Map<string, SpriteIcon & {custom: true; gone?: true}>();
     private missing = new Set<string>();
     /** The images of the map changed (`iconsRev` counts the changes): the icons that the tiles have in buffers are made again. */
@@ -1156,6 +1158,10 @@ export class Engine {
         if (!rec.face) return;
         ((globalThis as any).fonts ?? (globalThis as any).document?.fonts).delete(rec.face);
         this.faces = this.faces.filter(f => f !== rec.face);
+        // (Firefox keeps drawing a deleted face in a worker under its family name, so a family without faces is not named any
+        // more, and a family that comes back gets a new name; #4183.)
+        const family = (k: string) => JSON.parse(k)[0].toLowerCase();
+        if (![...this.fontsLoaded.keys()].some(k => family(k) === family(key))) this.atlas.own.delete(family(key));
         this.atlas.clear(true); this.relabel();
     }
 
@@ -1179,7 +1185,7 @@ export class Engine {
                 const bytes = await res.arrayBuffer();
                 const key = f.family.toLowerCase();
                 let family = this.atlas.own.get(key);
-                if (!family) this.atlas.own.set(key, family = `map-jr ${this.fontId} ${f.family}`);
+                if (!family) this.atlas.own.set(key, family = `map-jr ${this.fontId}${this.fontNames++} ${f.family}`);
                 const face = new FontFace(family, bytes, {weight: String(f.weight ?? '400'), style: f.style ?? 'normal', ...(f.unicodeRange ? {unicodeRange: f.unicodeRange} : {})});
                 return {rec, face: await face.load()};
             } catch (err) {
