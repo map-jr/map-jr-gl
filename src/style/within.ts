@@ -39,7 +39,7 @@ export const more: Record<string, (a: Arg[], e: any[]) => Fn> = {
     array(a, e) {
         // ["array", value, ...], ["array", type, value, ...] or ["array", type, length, value, ...]: the first value
         // that is an array of that type of item and of that length. A length of null permits every length.
-        const typed = e.length > 2, sized = e.length > 3, values = a.slice(+typed + +sized), t = typed ? e[1] : 'value', n = sized ? e[2] : null;
+        const typed = e.length > 2, sized = e.length > 3, values = a.slice(+typed + +sized, e.length - 1), t = typed ? e[1] : 'value', n = sized ? e[2] : null;
         return c => {
             for (const f of values) { const v = f(c); if (Array.isArray(v) && (n === null || v.length === n) && (t === 'value' || v.every(x => typeof x === t))) return v; }
             return null;

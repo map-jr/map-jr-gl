@@ -112,3 +112,62 @@ test('a style whose layer uses such an operator loads the code, and its tiles wa
         assert.equal(geo.code, undefined);
     } finally { geo.code = was; }
 });
+
+test('odd arguments give what they gave when the operators were in the worker file (#4430)', () => {
+    withCode(moreExpressions, () => {
+        // An argument that is missing gives no value, and does not throw.
+        assert.equal(value(['index-of', 'b']), -1);
+        assert.deepEqual(value(['split']), []);
+        assert.equal(value(['join']), null);
+        assert.equal(value(['to-rgba']), null);
+        assert.equal(value(['resolved-locale']), null);
+        assert.equal(value(['array']), null);
+        // `slice` without its arguments is an error of its expression, as it was.
+        assert.throws(() => value(['slice']), /is not a function/);
+        // The type and the length of `array` are not expressions: a `get` in their place does not make the value data-driven.
+        const typed = compileProp(['array', 'string', ['get', 'list'], ['literal', ['a']]], 'raw', null);
+        assert.deepEqual([typed.dd, typed.zoom], [false, false]);
+        // An option that the operator does not read is not compiled, so it warns about nothing.
+        const warned: string[] = [], warn = console.warn;
+        console.warn = (m: string) => { warned.push(m); };
+        try { assert.equal(value(['format', ['get', 'name'], {'font-scale': 1, bogus: ['no-such-operator-4430']}]), `${STYLE_OPEN}1||${STYLE_CLOSE}Zürich${STYLE_OPEN}${STYLE_CLOSE}`); } finally { console.warn = warn; }
+        assert.deepEqual(warned, []);
+    });
+});
+
+test('compat: a query made at once on a source whose filter uses such an operator finds its features once the code has arrived (#4430)', async () => {
+    const {queryGeoJSON} = await import('../../src/compat/sync-query.ts'), {EngineTransform} = await import('../../src/geo/engine-transform.ts');
+    const tr = new EngineTransform();
+    tr.width = 800; tr.height = 600; tr.set([0, 0], 3, 0, 0);
+    const point = (name: string) => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [0, 0]}});
+    const data = {type: 'FeatureCollection', features: [point('Hauptbahnhof'), point('Rathaus')]}, filter = ['>=', ['index-of', 'bahnhof', ['get', 'name']], 0];
+    const [x, y] = tr.project(0, 0), query = () => queryGeoJSON('s', {data, filter}, tr, [x - 2, y - 2, x + 2, y + 2], [{layer: 'l', radius: 5}]).length;
+    const was = geo.code;
+    try {
+        geo.code = undefined;
+        // Before the code is there the filter of the source decides nothing, and the query starts to load the code.
+        assert.equal(query(), 0);
+        for (let i = 0; i < 100 && !geo.code; i++) await new Promise(r => setTimeout(r, 10));
+        assert.equal(geo.code !== undefined, true);
+        // The source is prepared again: the first result is not kept.
+        assert.equal(query(), 1);
+        assert.equal(query(), 1);
+    } finally { geo.code = was; }
+});
+
+test('a setGeoJSON that waited for the code does not replace the data of a later call for the same source (#4430)', async () => {
+    const {TileBuilder} = await import('../../src/tiles/tiles.ts'), {setPartLoader} = await import('../../src/engine/parts.ts'), {srcPath} = await import('../../scripts/src-files.mjs');
+    setPartLoader(async name => { await new Promise(r => setTimeout(r, name === 'within' ? 60 : 5)); return import(`../../src/${srcPath(name + '.ts')}`); });
+    const was = geo.code;
+    try {
+        const b = new TileBuilder(), points = (n: number) => ({type: 'FeatureCollection', features: Array.from({length: n}, (_, i) => ({type: 'Feature', properties: {name: 'p' + i}, geometry: {type: 'Point', coordinates: [i, i]}}))});
+        b.setStyle([{id: 'c', type: 'circle', source: 'g'}]);
+        await b.setGeoJSON('g', points(1));
+        geo.code = undefined;
+        // The first call waits for the code of its filter; the second, without such a filter, sets three points at once.
+        const first = b.setGeoJSON('g', points(2), {filter: ['>=', ['index-of', 'p', ['get', 'name']], 0]}), second = b.setGeoJSON('g', points(3));
+        await Promise.all([first, second]);
+        const ir = await b.loadIR({id: 1, source: 'g', url: 'geojson://g/0/0/0', z: 0, overscaled: false});
+        assert.equal((ir.layers.c as any)?.geom.featEnds.length, 3);
+    } finally { geo.code = was; }
+});

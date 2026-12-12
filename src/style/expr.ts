@@ -275,6 +275,8 @@ export const SURROGATE = /[\ud800-\udfff]/;
  */
 const MORE_OPS = 'collator|resolved-locale|to-rgba|join|split|array|index-of|slice|format';
 const MORE = new RegExp(`^(${MORE_OPS})$`), USES_MORE = new RegExp(`"(within|distance|${MORE_OPS})"`);
+/** The options of `collator` and of a section of `format`, each of which can be an expression. */
+const MORE_OPTIONS = ['case-sensitive', 'diacritic-sensitive', 'locale', 'font-scale', 'text-font', 'text-color', 'vertical-align'];
 
 // Colors in the CIELAB space (and its polar form, HCL), with the constants that MapLibre uses.
 const XN = 0.96422, ZN = 0.82521, T0 = 4 / 29, T1 = 6 / 29, T2 = 3 * T1 * T1, T3 = T1 * T1 * T1;
@@ -705,8 +707,15 @@ function compileArray(e: any[], flags: Flags): Fn {
             if (MORE.test(op)) {
                 geo.wanted = geo.more = true;
                 if (!geo.code) flags.zoom = true;
-                const options = op === 'collator' || op === 'format';
-                const a = e.slice(1).map((x: any) => options && x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, compileExpr(v, flags)])) : compileExpr(x, flags));
+                // (As when the operators were cases here: an argument that is missing gives no value, except for `slice`, which
+                // throws for it; of an options object only the options that the operator reads are compiled; and the type and
+                // the length of `array` are not expressions.)
+                const options = op === 'collator' || op === 'format', plain = op === 'array' ? +(e.length > 2) + +(e.length > 3) : 0;
+                const a = Array.from({length: op === 'slice' ? e.length - 1 : Math.max(e.length - 1, 3)}, (_, i) => {
+                    const x = e[i + 1];
+                    if (i < plain) return () => x;
+                    return options && x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(MORE_OPTIONS.filter(k => k in x).map(k => [k, compileExpr(x[k], flags)])) : compileExpr(x, flags);
+                });
                 let f: Fn | undefined;
                 return c => (f ??= geo.code?.more[op](a as any, e)) ? f(c) : null;
             }

@@ -205,12 +205,17 @@ export class TileBuilder {
         // source waits for that code as it waits for the projection, #4430. Without such an operator nothing is awaited here,
         // so that a tile that was asked for after this call still finds the data.)
         const more = loadMore([options?.filter, options?.clusterProperties], () => part('within')), wait = crs && more ? Promise.all([crs, more]) : crs || more;
-        if (wait) { this.crsWaits.set(source, wait); await wait; }
+        // (A later call for the same source that waits for nothing sets its data first: this call then leaves it, #4430.)
+        const turn = (this.geoTurns.get(source) ?? 0) + 1;
+        this.geoTurns.set(source, turn);
+        if (wait) { this.crsWaits.set(source, wait); await wait; if (this.geoTurns.get(source) !== turn) return; }
         // (The filter and the clusterProperties are compiled after the awaits, when another map or render can have set its global state: #4376.)
         compileFor(this.states);
         this.geojson.set(source, g.prepareSource(data, options, maxzoom));
     }
     private crsWaits = new Map<string, Promise<unknown>>();
+    /** The count of the calls of `setGeoJSON` for each source: a call that waited sets its data only when it is still the last. */
+    private geoTurns = new Map<string, number>();
 
     /** Starts to load the parts that the style of the map needs (see `partsFor` in engine.ts), before a tile needs one. */
     need(names: PartName[]) { for (const n of names) part(n); }

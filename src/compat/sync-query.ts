@@ -12,12 +12,15 @@ const prepared = new WeakMap<object, Record<string, PreparedSource>>();
 /** The features of one GeoJSON source that the given style layers draw in a rectangle of the screen. */
 export function queryGeoJSON(source: string, spec: GeoJSONOptions & {data: object; maxzoom?: number}, tr: Transform, box: number[], sets: QuerySet[], /** The feature state of the source, by "sourceLayer|id". */ states?: Record<string, Record<string, unknown>>): QueriedFeature[] {
     // The code of the operators that load on demand (`within`, `distance`, and MORE_OPS in expr.ts) starts to load when the
-    // source or a layer uses one. This result is made at once, so the first query before the code has arrived leaves out
-    // the features that such a filter decides; the complete result, which is a promise, has them (#4430).
-    if (!geo.code) { const load = () => import('../style/within.ts'); void moreFor(spec, load); void loadMore(sets.map(s => [s.filter, s.also]), load); }
+    // source or a layer uses one. This result is made at once, so a query before the code has arrived leaves out the
+    // features that such a filter decides; the complete result, which is a promise, has them (#4430).
+    const load = () => import('../style/within.ts'), waits = !geo.code && moreFor(spec, load);
+    if (!geo.code) void loadMore(sets.map(s => [s.filter, s.also]), load);
     const proj = tr.proj.name, byProj = prepared.get(spec.data) ?? {};
     prepared.set(spec.data, byProj);
-    const data = byProj[proj] ??= prepareSource(spec.data, {...spec, projection: proj}, spec.maxzoom ?? 18);
+    // (A source whose own filter or cluster properties wait for the code is prepared again by each query until the code is
+    // there: kept, it would stay without the features that its filter could not decide.)
+    const data = waits ? prepareSource(spec.data, {...spec, projection: proj}, spec.maxzoom ?? 18) : byProj[proj] ??= prepareSource(spec.data, {...spec, projection: proj}, spec.maxzoom ?? 18);
     // (A circle or line whose size depends on the feature reaches as far as its largest size in the data; see `QuerySet.most`.)
     // (The features as the source prepared them, with the id that `promoteId` or `generateId` gives.)
     const feats = [...data.features, ...data.points ?? []];
