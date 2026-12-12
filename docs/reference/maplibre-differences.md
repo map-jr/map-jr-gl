@@ -142,6 +142,7 @@ under the shading.
 
 - **A token that names a member of `Object.prototype`:** In `text-field` and `icon-image`, MapLibre GL JS replaces a token such as `{constructor}`, `{toString}` or `{__proto__}` with the inherited value when the feature has no property of that name, so it draws text such as `function Object() { [native code] }`. This library replaces such a token only with a property that the feature has, so the token gives no text, and `queryRenderedFeatures` agrees with what is drawn.
 - **A property value that cannot become text:** A GeoJSON property can be an object whose own `toString` and `valueOf` are not functions, such as `{"toString": 1, "valueOf": 1}`. MapLibre GL JS throws when a token of `text-field` or `icon-image` reads such a value (an `error` event). This library gives no text for such a token, and it writes the warning E4272 once. The other features of the source are drawn. An expression of `text-field` is not affected: `get`, `concat` and `format` draw an object or an array as JSON, as MapLibre GL JS does (`{"a":1}`, `[1,2]`). A token draws `String` of the value in both libraries (`[object Object]`, `1,2`).
+- **`upcase` and `downcase` of a number:** MapLibre GL JS fails the type check and draws no text. This library changes the case of the text of the number.
 
 ### A pattern or a `line-dasharray` for each feature
 
