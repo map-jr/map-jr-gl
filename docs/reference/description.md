@@ -715,6 +715,9 @@ setTimeout(
   when the layer sets both `text-allow-overlap` and `text-ignore-placement` to `true`; otherwise the map leaves the
   text out, draws the icon, and gives the message [E4357](messages.md#e4357). `symbol-placement` `line` and
   `line-center` draw nothing at a point, as for other data.
+- On a symbol layer of a live source, `icon-allow-overlap` or `icon-ignore-placement` set to `false` and
+  `icon-overlap` set to `never` or `cooperative` have no effect. In the development build, each one gives the message
+  [E14357](messages.md#e14357).
 - While a point glides, `icon-rotate` and `text-rotate` turn the short way between their two values, so a
   heading of 350 that becomes 10 turns by 20 degrees.
 - The data of a live source is a GeoJSON object. A URL gets the message [E41870](messages.md#e41870).

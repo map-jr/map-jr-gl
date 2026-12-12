@@ -62,6 +62,7 @@ texts[4345] = method => `${method}(): the last argument is not the listener func
 texts[30] = (layerId, sourceType) => `hoverState: a feature of the layer "${layerId}" has no id, so it gets no feature state "hover". ${sourceType === 'geojson' ? 'Give the features ids, or set "promoteId" of the source to a property that has one, or "generateId: true" for the source.' : 'Write a numeric id for each feature into the tiles when you build them, or set "promoteId" of the source to a property that has one.'}`;
 texts[2412] = (gesture, wrongValue) => `interactive: ${wrongValue ? `the value of "${gesture}" is not true or false, so the gesture stays on. Write true or false.` : `"${gesture}" is not a gesture, so it has no effect. Write one of dragPan, scrollZoom, dragRotate, doubleClickZoom, touchZoomRotate, touchPitch, keyboard or boxZoom.`}`;
 texts[3244] = (field, why) => `${field}: ${why}`;
+texts[14357] = (layer, property) => `${layer}: "${property}" has no effect, because the layer draws a source with the option "live", whose icons are drawn without collision. Remove "${property}" from the layer, or use a source without "live" for this layer if its icons must avoid other symbols.`;
 texts[1692] = layer => `${layer}: "symbol-avoid-edges" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.`;
 texts[1009] = (layer, why) => `${layer}: "text-writing-mode" has "vertical", and this library draws the text horizontal ${why}. See docs/reference/maplibre-differences.md.`;
 texts[645] = (layer, set) => `${layer}: "color-relief-color" ${set ? 'is not an "interpolate" expression' : 'is missing'}, so the layer draws nothing, as in MapLibre GL JS. Write ["interpolate", ["linear"], ["elevation"], elevation, color, ...].`;
@@ -591,6 +592,13 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         const spec = c.spec();
         known(1, spec.interactiveLayers);
         properties(map.getStyle()?.layers, map.getStyle()?.projection);
+        // (The icons of a live source are placed without collision, whatever the layer says: #4357.)
+        for (const l of map.getStyle()?.layers ?? []) {
+            const src = (l as {source?: unknown}).source, layout = (l as {layout?: Record<string, unknown>}).layout;
+            if (l.type === 'symbol' && typeof src === 'string' && layout && (spec.sources?.[src] as {live?: unknown} | undefined)?.live) for (const k of ['icon-allow-overlap', 'icon-ignore-placement', 'icon-overlap']) {
+                if (layout[k] === false || k === 'icon-overlap' && (layout[k] === 'never' || layout[k] === 'cooperative')) warn(14357, `the symbol layer "${l.id}"`, k);
+            }
+        }
         seedMistakes(map.getStyle(), warn);
         for (const l of map.getStyle()?.layers ?? []) { const src = (l as {source?: unknown}).source; if (typeof src === 'string' && !map.getSource(src) && !c.warned.has(`6 ${l.id} ${src}`)) warn(2, l.id, src); }
     } else if (kind === 2) {

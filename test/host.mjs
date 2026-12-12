@@ -2620,6 +2620,37 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] the missing image of a live icon is asked for with styleimagemissing, and the icon is drawn when it arrives (#4357)`,
             liveMissing.asked.includes('late-4357') && liveMissing.green > 100, JSON.stringify(liveMissing));
+        // `icon-allow-overlap` or `icon-ignore-placement` set to false has no effect on a symbol layer of a live source, whose icons
+        // are drawn without collision: the development build warns once for each property (E14357), and not for a source without "live".
+        const liveCollision = await page.evaluate(async renderer => {
+            const t = window.t, warns = [], warn = console.warn;
+            console.warn = (...a) => { warns.push(a.join(' ')); warn(...a); };
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:100'}));
+            const desc = (layout, live = true) => ({style: {version: 8, sources: {}, layers: []}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false,
+                images: {a: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="#0c0"/></svg>'},
+                sources: {v: {type: 'geojson', ...live && {live: {}}}}, data: {v: {type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]}},
+                layers: [{id: 'liveCollision', type: 'symbol', source: 'v', layout: {'icon-image': 'a', ...layout}}]});
+            const settle = async host => { await new Promise(r => setTimeout(r, 300)); await t.idle(host); await new Promise(r => setTimeout(r, 300)); };
+            const e14357 = () => warns.filter(w => w.includes('E14357'));
+            const host = t.lib.createMap(el, desc({'icon-allow-overlap': true, 'icon-ignore-placement': true}));
+            await settle(host);
+            const none = e14357().length;
+            host.update(desc({'icon-allow-overlap': false, 'icon-ignore-placement': false}));
+            await settle(host);
+            host.update(desc({'icon-allow-overlap': false, 'icon-ignore-placement': false, 'icon-size': 2}));
+            await settle(host);
+            const live = e14357();
+            warns.length = 0;
+            host.update(desc({'icon-allow-overlap': false}, false));
+            await settle(host);
+            const tiled = e14357().length;
+            host.destroy(); el.remove();
+            console.warn = warn;
+            return {none, live, tiled};
+        }, renderer);
+        check(`[${renderer}] icon-allow-overlap and icon-ignore-placement set to false on a layer of a live source warn once each (E14357), and not without "live" (#4357)`,
+            liveCollision.none === 0 && liveCollision.live.length === 2 && liveCollision.live.some(w => w.includes('"icon-allow-overlap" has no effect')) && liveCollision.live.some(w => w.includes('"icon-ignore-placement" has no effect')) && liveCollision.tiled === 0,
+            JSON.stringify(liveCollision));
         // The code of the animations is the part `animate`, which loads on demand (#1870). A map without animations does not
         // request it, and the first description with them requests it once for the map; the live point is then drawn. With
         // reduced motion, a loop keeps its first value, and a feature without an id gets a message. (A new page: the page
