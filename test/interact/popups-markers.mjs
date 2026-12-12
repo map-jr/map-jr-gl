@@ -855,6 +855,15 @@ async function overlayFaults({page, mode}) {
         });
         check(`[${mode}] compat: a number offset moves a popup on a corner anchor by round(|offset| / √2), as in MapLibre GL JS (#4311)`,
             corner.topLeft === '7,7' && corner.negative === '7,7' && corner.bottomRight === '-7,-7' && corner.top === '0,10', JSON.stringify(corner));
+        // Marker.setLngLat moves the position of its popup also while the popup is closed, as in MapLibre GL JS.
+        const follows = await page.evaluate(() => {
+            const mod = window.ofMod, [m] = window.ofMaps, popup = new mod.Popup().setText('x'), marker = new mod.Marker().setLngLat([0, 0]).setPopup(popup).addTo(m);
+            marker.setLngLat([5, 6]);
+            const out = popup.getLngLat()?.toArray().join();
+            marker.remove();
+            return out;
+        });
+        check(`[${mode}] compat: Marker.setLngLat moves the position of its closed popup, as in MapLibre GL JS (#4311)`, follows === '5,6', String(follows));
     } catch (e) { check(`[${mode}] the overlay faults of #4311: the test run was completed`, false, String(e.message).split('\n')[0]); }
     finally { await page.evaluate(() => { for (const m of window.ofMaps ?? []) m.remove(); for (const el of window.ofEls ?? []) el.remove(); }).catch(() => {}); }
 }

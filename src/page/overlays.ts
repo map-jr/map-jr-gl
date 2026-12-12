@@ -433,7 +433,8 @@ export class Marker extends Overlay {
     /** With `map`, the marker lies on the ground of a map with pitch. `auto` takes the value of `rotationAlignment`, and `getPitchAlignment` returns that value. */
     getPitchAlignment() { return this.pitchAlignment; }
     setPitchAlignment(alignment?: string) { this.pitchAlignment = alignment && alignment !== 'auto' ? alignment : this.rotationAlignment; this.update(); return this; }
-    setLngLat(lngLat: LngLatLike) { super.setLngLat(lngLat); if (this.popup?.isOpen()) this.popup.setLngLat(lngLat); return this; }
+    // (The popup takes the position also while it is closed, as in MapLibre GL JS.)
+    setLngLat(lngLat: LngLatLike) { super.setLngLat(lngLat); this.popup?.setLngLat(lngLat); return this; }
 
     private startDrag(e: PointerEvent) {
         if (!this.draggable || !this.map) return;
