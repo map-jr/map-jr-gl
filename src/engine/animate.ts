@@ -86,6 +86,12 @@ function setLive(this: any, source: string, points: LivePoint[] | null, duration
     if (had !== live.has(source)) restyle.call(this);
 }
 
+/** The live points of a source where they are drawn now, for the queries of engine-query.ts. */
+export function livePoints(this: any, source: string): LiveAt[] {
+    const at = this.drawnAt || this.clock();
+    return [...this.live.get(source)?.values() ?? []].map(p => liveAt(p, at));
+}
+
 /**
  * The camera follows a live point. The center is the place of the point at the time `now` of the frame, which is also
  * the time that the point is drawn at, so the point does not move on the screen. 0: no point to follow; 1: the camera

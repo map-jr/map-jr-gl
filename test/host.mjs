@@ -2471,6 +2471,38 @@ for (const renderer of renderers) {
             return {notIdle: samples.filter(v => !v).length, moved};
         }, renderer);
         check(`[${renderer}] a map that follows a live point with a loop stays idle while new positions come (#1870)`, followIdle.notIdle === 0 && followIdle.moved > 0.0005, JSON.stringify(followIdle));
+        // The points of a live source are in no tile: the queries, `onClick` and `state.hover` test them where they are drawn,
+        // with their properties of now (#4358).
+        const liveQuery = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:99'}));
+            const wait = ms => new Promise(r => setTimeout(r, ms)), clicks = [];
+            const point = (id, lng, name) => ({type: 'Feature', id, properties: {name}, geometry: {type: 'Point', coordinates: [lng, 0]}});
+            const desc = {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                sources: {live: {type: 'geojson', live: {glide: 0}}}, data: {dot: point('d', 12, 'tiled'), live: {type: 'FeatureCollection', features: [point(1, 0, 'one'), point(2, 8, 'two')]}},
+                layers: [{id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 12}}, {id: 'live', type: 'circle', source: 'live', paint: {'circle-radius': 6}}],
+                interactiveLayers: ['live'], onClick: e => clicks.push(e.features.map(f => f.properties.name))};
+            const host = t.lib.createMap(el, desc);
+            await t.idle(host);
+            const names = f => f.map(g => g.properties.name);
+            const out = {};
+            await wait(300);
+            out.hit = names(await host.queryFeatures({x: 100, y: 75}));
+            out.miss = names(await host.queryFeatures({x: 100, y: 120}));
+            out.layers = names(await host.queryFeatures({layers: ['live', 'dot']}));
+            out.filter = names(await host.queryFeatures({layers: ['live'], filter: ['==', ['get', 'name'], 'two']}));
+            out.geometry = (await host.queryFeatures({x: 100, y: 75}))[0]?.geometry?.type;
+            out.box = names(await host.queryFeatures([{x: 0, y: 0}, {x: 200, y: 150}], {layers: ['live']}));
+            // The properties of now: the point 1 has a new name.
+            host.update({...desc, data: {...desc.data, live: {type: 'FeatureCollection', features: [point(1, 0, 'renamed'), point(2, 8, 'two')]}}});
+            await wait(300);
+            out.renamed = names(await host.queryFeatures({x: 100, y: 75}));
+            window.liveHost = host; window.liveEl = el; window.liveClicks = clicks;
+            return out;
+        }, renderer);
+        await page.mouse.click(100, 75);
+        liveQuery.clicked = await page.evaluate(async () => { await new Promise(r => setTimeout(r, 300)); const c = window.liveClicks; window.liveHost.destroy(); window.liveEl.remove(); return c; });
+        check(`[${renderer}] queryFeatures finds the points of a live source with their properties of now (#4358)`,
+            JSON.stringify(liveQuery.hit) === '["one"]' && liveQuery.miss.length === 0 && JSON.stringify(liveQuery.layers.slice().sort()) === '["one","tiled","two"]' && JSON.stringify(liveQuery.filter) === '["two"]' && liveQuery.geometry === 'Point' && liveQuery.box.length === 2 && JSON.stringify(liveQuery.renamed) === '["renamed"]' && JSON.stringify(liveQuery.clicked) === '[["renamed"]]', JSON.stringify(liveQuery));
         // The code of the animations is the part `animate`, which loads on demand (#1870). A map without animations does not
         // request it, and the first description with them requests it once for the map; the live point is then drawn. With
         // reduced motion, a loop keeps its first value, and a feature without an id gets a message. (A new page: the page

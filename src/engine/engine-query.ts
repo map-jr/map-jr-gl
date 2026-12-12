@@ -7,8 +7,8 @@
 // The functions below run as methods of the engine (src/engine/engine.ts): each is called with `fn.call(this, ...)` and reads
 // the members of the engine, as the functions of 3D terrain do (src/engine/terrain.ts). The build gives each `this.name` the
 // same short name in every file (scripts/private-names.mjs). They answer from tile data, independent of what is drawn.
-import {EXTENT, clamp} from '../geo/geo.ts';
-import {own as ownProperty, pickImage, textOf, type Feature} from '../style/expr.ts';
+import {EXTENT, clamp, latFromMerc, lngFromMerc} from '../geo/geo.ts';
+import {compileFilter, own as ownProperty, pickImage, textOf, type Feature} from '../style/expr.ts';
 import {overlaps} from '../tiles/tile.ts';
 import {isGeometrySource, screenTranslate, tileURL, type CompiledLayer, type SourceInfo} from '../style/style.ts';
 import {VARIANT} from '../style/markers.ts';
@@ -40,6 +40,29 @@ function askTile(this: any, src: SourceInfo, q: TileQuery) {
     return queryBackend.call(this, q.source, q.z, q.x, q.y).query(tileURL(src, at[0], at[1], at[2], this.dpr, this.tr.proj.c?.tileMatrixSet), at[0] < q.z ? {...q, cut: at} : q);
 }
 
+/**
+ * The points of a live source (animate.ts) that the sets of a query touch in a rectangle of the screen. They are in no tile,
+ * so they are tested here, where the map draws them now, with the properties that they have now. A set that names no layer
+ * (`querySource`) takes the point itself.
+ */
+function liveFound(this: any, source: string, box: number[], sets: {layer: string; also?: unknown; pitch?: [boolean, boolean]}[], geometry?: boolean): QueriedFeature[] {
+    const out: QueriedFeature[] = [], zoom = this.tr.zoom;
+    for (const s of sets) {
+        const L: CompiledLayer | undefined = this.layers.find((l: CompiledLayer) => l.id === s.layer), test = compileFilter(s.also);
+        if (s.layer && (!L || L.type !== 'circle' || L.visible === false)) continue;
+        const ctx = {zoom, f: null as Feature | null};
+        for (const {x, y, f} of this.anim.livePoints.call(this, source)) {
+            ctx.f = f;
+            if ((L?.filter && !L.filter(ctx)) || (test && !test(ctx))) continue;
+            // (The size is that of `drawLive`: the radius and the stroke at the zoom of the map, for this point.)
+            const r = L ? L.p.radius.eval(zoom, f) + L.p.strokeWidth.eval(zoom, f) : 0;
+            if (!circleTouches(this.tr, ...movedCenter(this.tr, s as any, x, y), box, r, s.pitch ?? [false, true])) continue;
+            out.push({source, sourceLayer: '', id: f.id, type: 'Point', layer: s.layer || undefined, properties: f.properties!, ...geometry ? {geometry: {type: 'Point', coordinates: [lngFromMerc(x), latFromMerc(y)]}} : {}} as QueriedFeature);
+        }
+    }
+    return out;
+}
+
 /** The features that the given style layers draw in a rectangle of the screen, from the tiles of the present zoom. */
 export async function queryRendered(this: any, c: Extract<Command, {type: 'queryRendered'}>): Promise<QueriedFeature[]> {
     c = {...c, sets: c.sets.map(s => {
@@ -55,9 +78,11 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
     const wants = new Map<string, Map<string, number[]>>();
     // (The circle layers of a tilted map, whose features are tested on the screen with `circleTouches`.)
     const pitched = pitchedCircles(this.tr, c.box, c.sets), circles = new Map([...pitched?.circles ?? []].map(s => [s.layer, s]));
+    const live: QueriedFeature[] = [];
     for (const [name, src] of Object.entries<SourceInfo>(this.style.sources)) {
         const mine = c.sets.filter(s => s.source === name && this.layers.find((l: CompiledLayer) => l.id === s.layer)?.visible !== false);
         if (!mine.length || !isGeometrySource(src)) continue;
+        if (this.live?.has(name)) { live.push(...liveFound.call(this, name, c.box, mine, c.geometry)); continue; }
         // A feature of a symbol layer is found where its icon is drawn. The tiles are asked with a rectangle that
         // has grown by the farthest reach of an icon of the layer, in the other direction (an icon that reaches 30
         // pixels up from its point is under a pointer that is 30 pixels above the point). Each feature that
@@ -125,7 +150,7 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
         if ((L || circle) && !c.geometry) delete f.geometry;
         const key = featureKey(f);
         return !key || (seen.has(key) ? false : (seen.add(key), true));
-    });
+    }).concat(live);
 }
 
 /** The tile of zoom `z` at a position, and the position in it (0 to 1). */
@@ -172,8 +197,9 @@ export async function queryFeatures(this: any, c: Extract<Command, {type: 'query
             sourceLayers: c.sourceLayers, filter: c.filter, geometry: c.geometry,
         });
     });
-    const found = (await Promise.all(jobs)).flat();
-    return this.tr.proj.c ? fromWorld(this.tr.proj, found) : found;
+    const found = (await Promise.all(jobs)).flat(), [px, py] = this.tr.project(c.lng, c.lat);
+    // (The points of a live source: see `liveFound`.)
+    return (this.tr.proj.c ? fromWorld(this.tr.proj, found) : found).concat(...[...this.live?.keys() ?? []].filter((n: string) => !c.sources || c.sources.includes(n)).map((n: string) => liveFound.call(this, n, [px - c.radius, py - c.radius, px + c.radius, py + c.radius], [{layer: '', also: c.filter}], c.geometry)));
 }
 
 /** The image with a name, or (for the name of a template) one of its variants: they all have one size. */
