@@ -512,7 +512,10 @@ for (const renderer of renderers) {
         // 2d. update() with the padding going from 0 to unset is no change, and does not cancel a running animation (#1351).
         const padKept = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
-            // (In a worker the engine can stall for 1 to 5 s on a machine without a GPU (#2303, sightings of #1418: `first`
+            // (In a worker the report of the `moveTo` jump can come after the call of `fitBounds`. Before the fix of #4327 that report
+            // ended the move: `moving` was false and the zoom stayed at 3 (`end: 3`, `atFirst: 3`). The check "[worker] the report of
+            // a jump before a fitBounds does not end its move (#4327)" tests that cause. The engine can also stall for 1 to 5 s on a machine
+            // without a GPU (#2303, sightings of #1418: `first`
             // 5032 to 5060, `moving: false`), so that the animation is never reported. An attempt in which no move was
             // seen shows nothing about the padding, and the check makes it again, up to three times. An attempt in which
             // the move was seen and the update cancelled it fails.)
