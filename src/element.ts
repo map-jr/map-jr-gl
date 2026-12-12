@@ -22,9 +22,9 @@ declare const __DEV__: boolean;
  * The fields of the description that are properties of the element, by the name of the property: `style` is
  * `mapStyle`. `nonce` is the property of every HTML element, and the callbacks are events (`onClick` is `map-click`).
  */
-const PROPERTIES = ['mapStyle', 'sources', 'layers', 'terrain', 'sky', 'light', 'transition', 'fonts', 'initialView', 'view', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState',
+const PROPERTIES = ['mapStyle', 'sources', 'layers', 'terrain', 'sky', 'light', 'transition', 'fonts', 'initialView', 'view', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'animations', 'follow',
     'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'loadingGrid', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'darkModeSelector', 'locale', 'padding', 'transformRequest', 'renderer', 'fontFamily', 'interactive', 'antialias', 'attribution', 'hash'] as const;
-type Field = Exclude<keyof MapDescription, 'style' | 'nonce' | 'onViewChange' | 'onClick' | 'onError' | 'onColorSchemeChange'> | 'mapStyle';
+type Field = Exclude<keyof MapDescription, 'style' | 'nonce' | 'onViewChange' | 'onClick' | 'onError' | 'onColorSchemeChange' | 'onFollowEnd'> | 'mapStyle';
 // (The type check fails here when the description gets a field that the list does not have.)
 true satisfies (Field extends typeof PROPERTIES[number] ? true : false);
 // (A homomorphic mapped type keeps the TSDoc of each field of the description.)
@@ -161,7 +161,7 @@ export class MapJrElement extends Base {
         for (const k of PROPERTIES) { const v = this.props[k]; if (v !== undefined) out[k === 'mapStyle' ? 'style' : k] = v; }
         if (Object.keys(view).length || out.initialView) out.initialView = {...view, ...out.initialView as object};
         if (this.nonce) out.nonce = this.nonce;
-        return {...out, onViewChange: v => { this.emit('viewchange', v); }, onColorSchemeChange: v => { this.emit('colorschemechange', v); }, onClick: e => { this.emit('click', e); },
+        return {...out, onViewChange: v => { this.emit('viewchange', v); }, onColorSchemeChange: v => { this.emit('colorschemechange', v); }, onClick: e => { this.emit('click', e); }, onFollowEnd: () => { this.emit('followend'); },
             // (An error goes to the console unless a listener of `map-error` calls `preventDefault()`, as for the event
             // `error` of `window`. The listeners cannot be counted: `{once: true}` and `removeEventListener` are not seen.)
             onError: (e: Error & {sourceId?: string}, {sourceId}) => { if (sourceId) e.sourceId = sourceId; if (this.emit('error', e)) logError(e); }} as MapDescription;

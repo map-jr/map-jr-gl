@@ -339,6 +339,10 @@ const MapJrComponent = defineComponent({
         sprite: Array as PropType<MapDescription['sprite']>,
         /** GeoJSON data or the URL of GeoJSON, by the id of a GeoJSON source of the style or of `sources`. To change the data of a source, pass a new object. */
         data: Object as PropType<MapDescription['data']>,
+        /** Paint values of layers that go between two values, again and again, as `{layer, paint: {'circle-radius': [8, 24]}, duration}`. The code loads on demand at the first item. */
+        animations: Array as PropType<MapDescription['animations']>,
+        /** The live point that the center of the camera follows, as `{source, id}`: the source is a GeoJSON source with the option `live`. A drag or `moveTo` ends the follow and emits `followend`. */
+        follow: Object as PropType<MapDescription['follow']>,
         /** The ids of the style layers that respond to the pointer: their features are in the events `click` and `hover`. */
         interactiveLayers: Array as PropType<string[] | null>,
         /**
@@ -454,6 +458,8 @@ const MapJrComponent = defineComponent({
         /** Emitted with the map when the style and the first tiles have loaded. */
         load: (_map: MapInstance) => true,
         idle: () => true,
+        /** Emitted when a drag or `moveTo` ends the follow of the prop `follow`. Set `follow` to `null` here. */
+        followend: () => true,
         /** Emitted on the server only, after the render of `ssr`, with the URLs of the tiles of the first view and its other files (`tiles` and `resources` of `renderFirstView`). */
         tiles: (_urls: string[], _resources: import('./server.ts').FirstViewResource[]) => true,
         error: (_error: Error, _info: MapErrorInfo) => true,
@@ -498,11 +504,11 @@ const MapJrComponent = defineComponent({
         const listensForError = !!getCurrentInstance()?.vnode.props?.onError;
         const spec = computed<MapDescription>(() => {
             const out: MapDescription = {
-                style: style.value, sources: sources.value, layers: added.value, terrain: terrain.value, sky: sky.value, light: light.value, transition: transition.value, view: view.value, initialView: props.initialView && toRaw(props.initialView), images: images.value, data: data.value, interactiveLayers: layers.value, hoverState: props.hoverState, controls: controls.value,
+                style: style.value, sources: sources.value, layers: added.value, terrain: terrain.value, sky: sky.value, light: light.value, transition: transition.value, view: view.value, initialView: props.initialView && toRaw(props.initialView), images: images.value, data: data.value, interactiveLayers: layers.value, hoverState: props.hoverState, controls: controls.value, animations: props.animations && toRaw(props.animations), follow: props.follow && toRaw(props.follow),
                 minZoom: props.minZoom, maxZoom: props.maxZoom, maxPitch: props.maxPitch, renderWorldCopies: props.renderWorldCopies, loadingGrid: props.loadingGrid, centerElevation: props.centerElevation, maxBounds: props.maxBounds && toRaw(props.maxBounds), cursor: props.cursor, transformRequest: props.transformRequest, cooperativeGestures: props.cooperativeGestures, colorScheme: props.colorScheme, darkModeSelector: props.darkModeSelector, locale: props.locale && toRaw(props.locale), padding: props.padding && typeof props.padding === 'object' ? toRaw(props.padding) : props.padding, projection: props.projection && toRaw(props.projection), globalState: props.globalState && toRaw(props.globalState),
                 fonts: props.fonts && toRaw(props.fonts), sprite: props.sprite && toRaw(props.sprite), renderer: props.renderer, fontFamily: props.fontFamily, interactive: props.interactive, antialias: props.antialias,
                 attribution: (props.attribution as unknown) === true ? undefined : props.attribution && toRaw(props.attribution), hash: props.hash, nonce: props.nonce,
-                onViewChange: view => emit('update:view', view), onColorSchemeChange: scheme => emit('update:colorScheme', scheme), onClick: event => emit('click', event),
+                onViewChange: view => emit('update:view', view), onColorSchemeChange: scheme => emit('update:colorScheme', scheme), onClick: event => emit('click', event), onFollowEnd: () => emit('followend'),
                 // (Without a listener for `error`, the map writes each error to the console.)
                 onError: listensForError ? (error, info) => emit('error', error, info) : undefined,
             };

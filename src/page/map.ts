@@ -9,7 +9,7 @@ import type {PreparedSource} from '../tiles/geojson.ts';
 import {DEFAULT_FONT, absolute, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
 import {layerRules} from '../engine/rules.ts';
 import {canvasDistorted} from '../tiles/distorted.ts';
-import type {CameraOptions, Command, EngineEvent, FontSource, LivePoint} from '../engine/engine.ts';
+import type {CameraOptions, Command, EngineEvent, FontSource} from '../engine/engine.ts';
 import type {LayerAnimation} from '../style/style.ts';
 import type {QueriedFeature, QuerySet} from '../tiles/query.ts';
 import type {ProjectionSpecification, ResourceType} from '../compat/compat-types.ts';
@@ -827,8 +827,9 @@ export class Map {
         if (this.beforeFrame) this.post({type: 'beforeFrames', on: true});
         if (this.videos) this.videos.frame();
         for (const source of Object.keys(this.featureStates)) this.post({type: 'featureState', source, states: this.featureStates[source], replace: true});
-        if (this.animations) this.post({type: 'animations', list: this.animations});
+        if (this.animations) this.sendAnimations();
         for (const source in this.livePoints) this.post({type: 'live', source, ...this.livePoints[source]});
+        if (this.followed) this.post({type: 'follow', ...this.followed});
         // (The padding of the camera, the fonts of `addFonts` and the report of the benchmark page are set by calls; #1050.)
         if (this.tr.padding.some(Boolean)) { this.post({type: 'jump', padding: this.tr.padding}); this.jumped = this.seq; }
         if (this.fontsAdded.length) this.post({type: 'fonts', fonts: this.fontsAdded});
@@ -967,7 +968,9 @@ export class Map {
             const h = this.held;
             if (h && e.grab && e.grab[2] >= h.from) h.at = [e.grab[0], e.grab[1]];
             if (h?.at && h.x !== undefined && !this.tr.heightAt && !this.tr.globeness && performance.now() - h.t < 100) this.tr.setLocationAt(h.at[0], h.at[1], h.x, h.y!);
-            this.tilesLoaded = false;
+            // (A move that only follows a live point keeps the map loaded and idle, #1870.)
+            this.followMoving = !!e.follow;
+            if (!e.follow) this.tilesLoaded = false;
             // After a drag is released with inertia, the last drag frame can report "not moving" before the inertia's
             // first frame arrives. Movement has not ended until the inertia has been seen to start and then stop.
             if (e.moving) this.awaitingInertia = false;
@@ -1029,6 +1032,9 @@ export class Map {
             }
         } else if (e.type === 'icons') {
             this.spriteNames = e.names;
+        } else if (e.type === 'followEnd') {
+            this.followed = undefined;
+            this.fire('_followend');
         } else if (e.type === 'idle') {
             // (The engine has run every command up to e.seq: a turn that left the camera as it was gets no camera report.)
             if (e.seq > this.reported) this.reported = e.seq;
@@ -1871,23 +1877,40 @@ export class Map {
         if (keys.length) this.post({type: 'featureState', source, states: diff});
         return this;
     }
+    // The animations of the main entry (#1870; `animations`, `live` and `follow` of the description in host.ts). The compat entry does not have them.
     private animations?: LayerAnimation[];
-    private livePoints: Record<string, {points: LivePoint[]; duration: number}> = {};
-    /** Experimental (#1870): see `setAnimations` of `MapInstance` in host.ts. (The compat entry does not document it.) */
-    _setAnimations(list: LayerAnimation[]) {
-        this.post({type: 'animations', list: this.animations = list});
-        return this;
+    private livePoints: Record<string, {data: unknown; glide: number}> = {};
+    private followed?: {source: string; id: string | number};
+    /** Whether the element of the map is out of view (an `IntersectionObserver`, made at the first animation). */
+    private outOfView = false;
+    private inView?: IntersectionObserver;
+    private motion?: MediaQueryList;
+    /** The camera of the engine moves only because it follows a live point: the map stays idle (see `follow` of the event `camera`). */
+    followMoving = false;
+    private sendAnimations() {
+        const still = !!this.motion?.matches;
+        this.post({type: 'animations', list: this.animations!.map(a => ({...a, still: still && !a.essential})), hidden: this.outOfView});
     }
-    /** Experimental (#1870): see `setLivePoints` of `MapInstance` in host.ts. (The compat entry does not document it.) */
-    _setLivePoints(source: string, points: LivePoint[] | null, duration = 0) {
-        if (points) this.livePoints[source] = {points, duration}; else delete this.livePoints[source];
-        this.post({type: 'live', source, points, duration});
-        return this;
+    /** The paint loops of `animations` (#1870), in place of the ones before. */
+    _animations(list: LayerAnimation[]) {
+        this.animations = list;
+        if (list.length && !this.inView && typeof IntersectionObserver != 'undefined') {
+            this.inView = new IntersectionObserver(e => { const out = !e[e.length - 1].isIntersecting; if (out !== this.outOfView && this.animations) { this.outOfView = out; this.sendAnimations(); } });
+            this.inView.observe(this.container);
+            this.motion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+            this.motion?.addEventListener('change', () => { if (this.animations && !this.removed) this.sendAnimations(); });
+        }
+        this.sendAnimations();
     }
-    /** Experimental (#1870): see `followLivePoint` of `MapInstance` in host.ts. (The compat entry does not document it.) */
-    _followLivePoint(source: string | null, id?: string | number) {
-        this.post({type: 'follow', source, id});
-        return this;
+    /** The GeoJSON of a source with the option `live` (#1870), or `null` when the source has tiles again. */
+    _live(source: string, data: unknown, glide = 0) {
+        if (data == null) delete this.livePoints[source]; else this.livePoints[source] = {data, glide};
+        this.post({type: 'live', source, data, glide});
+    }
+    /** The live point that the camera follows (`follow`, #1870), or `null`. */
+    _follow(f: {source: string; id: string | number} | null) {
+        this.followed = f ?? undefined;
+        this.post({type: 'follow', source: f?.source ?? null, id: f?.id});
     }
     /**
      * Merges `state` into a feature's state, which `feature-state` expressions in paint properties read (hover and
@@ -3243,6 +3266,7 @@ export class Map {
         for (const fn of this.inputCleanup) fn();
         this.tilePool?.release();
         this.observer?.disconnect();
+        this.inView?.disconnect();
         for (const fn of this.cleanup) fn();
         this.syncVideos();
         // The engine frees the memory of the GPU first. A worker is stopped a moment later, so that it gets the message.

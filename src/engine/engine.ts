@@ -90,15 +90,19 @@ export type Command =
     | {type: 'queryRendered'; id: number; box: [number, number, number, number]; sets: (QuerySet & {source: string})[]; geometry?: boolean}
     | {type: 'elevation'; id: number; lng: number; lat: number; source?: string; zoom?: number}
     | {type: 'repaint'}
-    /** Experimental (#1870): the paint values that repeat, in place of the ones before. */
-    | {type: 'animations'; list: LayerAnimation[]}
     /**
-     * Experimental (#1870): the points of a source that the engine draws itself at each frame, in place of tiles (`null`:
-     * the source has tiles again). A point with an id that the source had moves from where it is drawn now to its new
-     * position, and its numbers go to their new values, over `duration` milliseconds.
+     * The paint values that repeat (`animations` of the description, #1870), in place of the ones before. `still`: the user
+     * asks for reduced motion, and the item keeps its first value. `hidden`: the map is scrolled out of view, and a loop asks
+     * for no frame.
      */
-    | {type: 'live'; source: string; points: LivePoint[] | null; duration: number}
-    /** Experimental (#1870): the center of the camera follows a live point, until a gesture or another camera command (`source: null` ends it too). */
+    | {type: 'animations'; list: (LayerAnimation & {still?: boolean})[]; hidden?: boolean}
+    /**
+     * The data of a GeoJSON source with the option `live` (#1870), which the engine draws itself at each frame (`null`: the
+     * source has tiles again). A point with an id that the source had moves from where it is drawn now to its new
+     * position, and its numbers go to their new values, over `glide` milliseconds.
+     */
+    | {type: 'live'; source: string; data: unknown; glide: number}
+    /** The center of the camera follows a live point (`follow` of the description, #1870) until a drag, an ease or a jump to a center (`source: null` ends it too). */
     | {type: 'follow'; source: string | null; id?: string | number}
     /** The map was removed: free the memory of the GPU. */
     | {type: 'destroy'}
@@ -125,12 +129,14 @@ export type Command =
     /** A function that changes the camera before each frame (`setTransformCameraUpdate` of the compat entry; main thread only). */
     | {type: 'cameraUpdate'; fn: ((tr: Transform) => void) | null};
 export type EngineEvent =
-    | {type: 'camera'; lng: number; lat: number; zoom: number; bearing: number; pitch: number; roll: number; /** Ground height at the center with 3D terrain, else 0. */ elevation: number; exaggeration: number; /** The level of the elevation tiles that the camera heights read (see `demZoom`). */ dem: number; groundRange?: [number, number]; padding: [number, number, number, number]; moving: boolean;
+    | {type: 'camera'; lng: number; lat: number; zoom: number; bearing: number; pitch: number; roll: number; /** Ground height at the center with 3D terrain, else 0. */ elevation: number; exaggeration: number; /** The level of the elevation tiles that the camera heights read (see `demZoom`). */ dem: number; groundRange?: [number, number]; padding: [number, number, number, number]; moving: boolean; /** The camera moves only because it follows a live point (#1870): the page keeps `idle`. */ follow?: boolean;
         /** During a drag: the ground that it grabbed, and the number of the command that grabbed it (#38). */
         grab?: [number, number, number];
         /** The number of the last command that the engine has applied (see `seq` in map.ts). */
         seq?: number}
     | {type: 'idle'; seq: number}
+    /** A drag, an ease or a jump to a center ended the follow of a live point (#1870). */
+    | {type: 'followEnd'}
     /** The names of the icons of the style's sprites, with the prefix `<id>:` for a sheet that is not `default`. */
     | {type: 'icons'; names: string[]}
     /** The tiles of a source for the view are all loaded, or are no longer all loaded. */
@@ -214,8 +220,6 @@ function sourceSignature(style: ResolvedStyle, name: string, /** Gets the rules 
 }
 
 interface TileState { state: 'loading' | 'ok' | 'error'; gl?: GLTile; /** Feature state changed, and the layers that read it are built again (see `rebuildState`). */ stateStale?: boolean; /** How many changes of feature state of the source the tile has (see `stateLog`): none when that is not known. */ stateSeen?: number; /** An image tile that the server does not have (404). */ missing?: boolean; /** A vector tile of a `sparse` source that the server does not have, cut from this ancestor (zoom, x and y) that it has, as in MapLibre GL JS (see `standIn`). */ from?: [number, number, number]; /** The zoom that the tile was built for (see `buildZoom`). */ band?: number; /** A tile past the deepest level of its source: its build for the zoom before, which comes back when the zoom does, as MapLibre GL JS keeps a tile for each overscaled zoom (#4025). */ kept?: {band: number; gl: GLTile; rules?: string; seen?: number}; /** A number that changes each time the state or the content of the tile changes. */ rev?: number; /** Elevation tiles shaping 3D terrain: the lowest and highest ground on the tile, in meters. */ range?: [number, number]; /** An elevation tile: its heights, for when it shapes 3D terrain (see `ground`). */ dem?: {grid: Float32Array; lo: number; hi: number}; used: number; cancel(): void; /** A failed load: how many loads of this tile have failed, and when it is requested again. */ tries?: number; retryAt?: number; /** Built, and waiting for its turn to be uploaded: it is not canceled when it leaves the view. */ built?: boolean; /** Shown, but built from data that has since changed. */ stale?: boolean; rebuilding?: boolean; /** The tile worker that loaded the tile. */ backend?: number; /** When the tile was requested (`performance.now()`). */ sent?: number; /** When the tile arrived (`performance.now()`; none while `setNow` freezes the time, #3513): a raster tile fades in from then (see `fadeIn`) on the time of the map. */ at?: number; /** The rules of the style that the tile was built for (see `sourceSignature`). */ rules?: string; /** When the tile is out of date (`Date.now()`, see `expire`), and how many loads in a row came back out of date. */ expires?: number; late?: number; /** The last reload of the expired tile failed: the next failures in a row fire no `error` (#2072). */ reloadFailed?: boolean; /** The data of its source changed (`newData`): its next rebuild reports a `tileLoaded`, as a reload in MapLibre GL JS fires `sourcedata` (#2051). */ reload?: boolean; /** The `ETag` of the response of a vector tile: a reload of the expired tile with the same `ETag` (a 304) reports no `tileLoaded`, as in MapLibre GL JS (#2136). */ etag?: string; /** A tile that the engine requested for its overview and that no view has needed: its loads report no `tileLoaded`, as MapLibre GL JS does not load it (#2135). */ quiet?: boolean }
-/** Experimental (#1870): a point of a live source, as the page gives it. */
-export interface LivePoint { id: string | number; lngLat: [number, number]; properties?: Record<string, unknown> }
 /**
  * A label that is shown or fading. `drawn` is the copy of `placed` that the frames move with the map; it is made once
  * for each placement and changed in place in each frame, so that a frame makes no new object for a label (#692).
@@ -476,10 +480,12 @@ export class Engine {
     private cameraMovedAt = -1e9;
     /** How many sprite and font downloads are in progress. */
     private spritePending = 0;
-    /** Experimental (#1870): the code of the animations, which loads at the first of their commands (animate.ts, which keeps its state on the engine). */
+    /** The code of the animations (#1870), which loads at the first of their commands (animate.ts, which keeps its state on the engine). */
     private anim?: typeof import('./animate.ts');
-    /** Experimental (#1870): the live point that the camera follows (see animate.ts); a gesture ends it. */
+    /** The live point that the camera follows (see animate.ts, #1870); a drag, an ease or a jump to a center ends it. */
     private followed?: unknown;
+    /** The camera moves in this frame only because it follows a live point: that does not keep the map from `idle` (#1870). */
+    private followOnly = false;
     /** The time of the frame that is drawn: all animated values of a frame are of one moment (#1870). */
     private drawnAt = 0;
     /** When the last paint transition ends (#960): the map draws until then and is not idle. */
@@ -1315,6 +1321,7 @@ export class Engine {
                 return;
             case 'jump': // (A change of the field of view alone keeps a running animation, as in MapLibre GL JS; #1858.)
                 if (Object.keys(c).some(k => k !== 'type' && k !== 'seq' && k !== 'fov')) this.stop();
+                if (c.center) this.unfollow();
                 if (c.padding) tr.padding = c.padding; if (c.fov) tr.fov = c.fov; tr.set(c.center, c.zoom, c.bearing, c.pitch, c.roll); if (c.center || c.zoom !== undefined) this.centreGiven = true;
                 // (A turn or a tilt by a call is not a gesture: over 3D terrain the camera solves the pitch and the zoom again, as in MapLibre GL JS, #1486.)
                 if (!c.gesture && (c.bearing !== undefined || c.pitch !== undefined)) this.lastTilt = `${tr.bearing},${tr.pitch}`;
@@ -1325,7 +1332,7 @@ export class Engine {
                 else if (c.elevation != null && !((this.style?.terrain?.exaggeration ?? 0) > 0) && !tr.globeness) { tr.elevation = c.elevation; aboveSeaLevel(tr); }
                 break;
             case 'ease': {
-                this.stop();
+                this.stop(); this.unfollow();
                 const to = new Transform();
                 // (The target is constrained as a jump is: it needs the size, the padding and the bounds of the map.)
                 Object.assign(to, tr, {padding: c.padding ?? tr.padding});
@@ -1349,7 +1356,7 @@ export class Engine {
                 break;
             }
             case 'pan': {
-                this.unadjust();
+                this.unadjust(); this.unfollow();
                 this.fling = null; this.ease = null; this.target = null;
                 const now = performance.now();
                 if (c.x === undefined || c.y === undefined) { tr.set(tr.panned(-c.dx, -c.dy)); break; }
@@ -1524,7 +1531,7 @@ export class Engine {
                 return;
             case 'repaint': break;
             case 'animations': case 'live': case 'follow':
-                // (Experimental, #1870: the code is a part that loads on demand, animate.ts. The commands that come while it loads
+                // (#1870: the code is a part that loads on demand, animate.ts. The commands that come while it loads
                 // wait for it in their order; once it has loaded, a command runs at once, in its order with the camera commands.)
                 if (this.anim) { this.anim.animate.call(this, c); break; }
                 part('animate').then(m => { if (this.removed) return; this.anim = m; m.animate.call(this, c); this.repaint(); }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
@@ -1586,7 +1593,9 @@ export class Engine {
         for (const [source, id, key] of e.route = [...counts.values()].sort((a, b) => b[3] - a[3] || a[1].z - b[1].z).slice(0, 20)) { this.request(source, id, key); const t = this.tiles.get(key); if (t) { t.used = -1; this.early.add(key); } }
         if (wait > 0) e.hold = this.clock() + +wait;
     }
-    private stop() { this.followed = null; this.ease = null; this.wheel = null; this.fling = null; this.grab = null; this.target = null; }
+    /** Ends the follow of a live point, and tells the page (`onFollowEnd`, #1870). */
+    private unfollow() { if (this.followed) { this.followed = null; this.emit({type: 'followEnd'}); } }
+    private stop() { this.ease = null; this.wheel = null; this.fling = null; this.grab = null; this.target = null; }
 
     /** Sets the view whose tiles are requested early. A newer movement replaces the view of an older one. */
     private aim(to: Transform) { this.target = to; }
@@ -1744,9 +1753,10 @@ export class Engine {
             f.done = k;
             if (t >= 1) this.fling = null, this.target = null;
         }
-        // Experimental (#1870): the camera follows a live point (see `followLive` in animate.ts).
-        if (this.anim?.followLive.call(this, now, tr)) return true;
-        return !!(this.ease || (this.wheel && this.wheel.doneAt === undefined) || glide);
+        // The camera follows a live point (see `followLive` in animate.ts, #1870). A move of the follow alone does not keep the map from `idle`.
+        const follow = !!this.anim?.followLive.call(this, now, tr), other = !!(this.ease || (this.wheel && this.wheel.doneAt === undefined) || glide);
+        this.followOnly = follow && !other;
+        return follow || other;
     }
 
     /** The tile of a key, requested again first when its request failed and the time to try again has come. */
@@ -2580,7 +2590,7 @@ export class Engine {
         // (Nor is a new height of the ground under the camera, which comes with the elevation data of 3D terrain and not
         // from a movement: the camera string without it is `flat`.)
         const flat = camera.replace(/,[^,]*,[^,]*$/, '');
-        if (cameraChanged) { this.placeDirty = true; if (this.lastCamera && flat !== this.lastView) this.cameraMovedAt = began; }
+        if (cameraChanged) { this.placeDirty = true; if (this.lastCamera && flat !== this.lastView && !this.followOnly) this.cameraMovedAt = began; }
         this.lastView = flat;
 
         // Decide which labels show only every so often; in between they ride along with the map and fade.
@@ -2750,7 +2760,7 @@ export class Engine {
         // (The tiles of the grid of `loadingGrid`: the tiles of the view of the source with the most tiles, see `drawGrid`.)
         let gridTiles: TileID[] = [];
         for (const ideal of ideals.values()) if (ideal.length > gridTiles.length) gridTiles = ideal;
-        // Experimental (#1870): where each live point is now, and whether an animation asks for the next frame (see `liveFrame` in animate.ts).
+        // (#1870): where each live point is now, and whether an animation asks for the next frame (see `liveFrame` in animate.ts).
         const [live, playing] = this.anim?.liveFrame.call(this, clockAt, tr) ?? [];
         const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.style.light, sky: globeScene && this.globeName !== 'globe' ? undefined : this.style.sky, moving: settling, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
@@ -2760,10 +2770,10 @@ export class Engine {
         if (cameraChanged || animating !== this.moving || proposed) {
             this.lastCamera = camera;
             this.moving = animating;
-            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, seq: this.seq,
+            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, follow: this.followOnly || undefined, seq: this.seq,
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
-        const busy = animating || fading || clockAt < this.transitionEnd || this.placeDirty || !!this.placeJob || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || this.meshBehind || !!terrain && (this.demLoading || !this.terrainCode && !!this.terrainPart) || centreWaits;
+        const busy = animating && !this.followOnly || fading || clockAt < this.transitionEnd || this.placeDirty || !!this.placeJob || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || this.meshBehind || !!terrain && (this.demLoading || !this.terrainCode && !!this.terrainPart) || centreWaits;
         const idle = complete && !busy && !settling && !this.spritePending && !this.contourWait && !this.atlas.loading;
         // (The frame for the map at rest comes when the 200 ms are over, not 200 ms after this frame.)
         if (settling && !busy) setTimeout(() => this.repaint(), 200 - (began - this.cameraMovedAt));

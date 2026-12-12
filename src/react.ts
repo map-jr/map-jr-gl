@@ -18,7 +18,7 @@ type Undotted<K extends string> = K extends `${infer A}.${infer B}` ? `${A}${B}`
  */
 export type MapEventProps = {[K in Exclude<keyof MapEvents, 'click' | 'load' | 'idle' | 'error'> as `on${Capitalize<Undotted<K>>}`]?: (event: MapEvents[K]) => void};
 /** The props that are not an event of the map itself. */
-const OWN = new Set(['onViewChange', 'onClick', 'onHover', 'onLoad', 'onIdle', 'onError']);
+const OWN = new Set(['onViewChange', 'onClick', 'onHover', 'onLoad', 'onIdle', 'onError', 'onFollowEnd']);
 
 export interface MapJrProps extends Omit<MapDescription, 'style' | 'onViewChange'>, MapEventProps {
     /** The style: a style object, the URL of a style, or `{light, dark}`. The prop `style` is the CSS style of the element. */
@@ -102,7 +102,7 @@ export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(p
         if (image) owners.current.set(owner, image); else owners.current.delete(owner);
         again(n => n + 1);
     }, []);
-    const spec: MapDescription = {...rest, images: rest.images || owners.current.size ? {...rest.images, ...Object.fromEntries(owners.current.values())} : undefined, style: mapStyle, onViewChange: view => last.current.onViewChange?.(view), onClick: event => last.current.onClick?.(event),
+    const spec: MapDescription = {...rest, images: rest.images || owners.current.size ? {...rest.images, ...Object.fromEntries(owners.current.values())} : undefined, style: mapStyle, onViewChange: view => last.current.onViewChange?.(view), onClick: event => last.current.onClick?.(event), onFollowEnd: () => last.current.onFollowEnd?.(),
         // (Without `onError`, the map writes each error to the console.)
         onError: onError && ((error, info) => last.current.onError?.(error, info))};
     // The props for the events of the map are no part of the description. Each one is a listener of its event.
@@ -129,7 +129,7 @@ export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(p
     // kept as text, so that a change made in place shows. A function member other than the three wrappers is compared by identity.
     useEffect(() => {
         if (!made.current) return;
-        const text = JSON.stringify(spec), fns = Object.keys(spec).filter(k => typeof (spec as any)[k] === 'function' && k !== 'onViewChange' && k !== 'onClick' && k !== 'onError').flatMap(k => [k, (spec as any)[k]]);
+        const text = JSON.stringify(spec), fns = Object.keys(spec).filter(k => typeof (spec as any)[k] === 'function' && k !== 'onViewChange' && k !== 'onClick' && k !== 'onError' && k !== 'onFollowEnd').flatMap(k => [k, (spec as any)[k]]);
         if (sent.current && sent.current[0] === text && sent.current[1].length === fns.length && fns.every((f, i) => f === sent.current![1][i])) return;
         sent.current = [text, fns];
         made.current.update(spec);

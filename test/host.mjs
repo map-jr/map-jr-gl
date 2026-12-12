@@ -2381,15 +2381,20 @@ for (const renderer of renderers) {
             featureState.set.state?.on === true && featureState.set.colour === 'red' && featureState.restyled.state?.on === true && featureState.restyled.colour === 'red'
             && featureState.removed.state?.on === undefined && featureState.removed.state?.n === 1 && featureState.removed.colour === 'blue' && featureState.after === 'none', JSON.stringify(featureState));
 
-        // 3d. The experimental animations in the renderer (#1870): a paint loop changes the color with no tile request or
-        // rebuild, a live point glides between two positions, and the camera that follows it keeps it at the center.
+        // 3d. The animations of the description (#1870): `animations` changes a color with no tile request or rebuild, a
+        // point of a `live` source glides between two positions of `data`, the camera of `follow` keeps it at the center
+        // while the map stays idle, and `moveTo` ends the follow and calls `onFollowEnd`.
         const animations = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
             const idle = host => new Promise(r => { let at = host.state.get().idle ? performance.now() : 0; const off = host.state.subscribe(s => s.idle, v => { at = v ? performance.now() : 0; }), done = () => { clearInterval(timer); off(); r(); }, timer = setInterval(() => at && performance.now() - at > 300 && done(), 50); setTimeout(done, 8000); });
             const wait = ms => new Promise(r => setTimeout(r, ms));
-            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
-                data: {dot: {type: 'Point', coordinates: [0, 0]}, live: {type: 'FeatureCollection', features: []}},
-                layers: [{id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 12, 'circle-color': '#f00'}}, {id: 'live', type: 'circle', source: 'live', paint: {'circle-radius': 6, 'circle-color': '#0c0'}}]});
+            const at = lng => ({type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [lng, 0]}}]});
+            let ended = 0;
+            const desc = {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                sources: {live: {type: 'geojson', live: {glide: 3000}}}, data: {dot: {type: 'Point', coordinates: [0, 0]}, live: {type: 'FeatureCollection', features: []}},
+                layers: [{id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 12, 'circle-color': '#f00'}}, {id: 'live', type: 'circle', source: 'live', paint: {'circle-radius': 6, 'circle-color': '#0c0'}}],
+                onFollowEnd: () => { ended++; }};
+            const host = t.lib.createMap(el, desc);
             // The pixels of the canvas: the color at the center, and the columns of the middle row that are green.
             const pixels = async () => {
                 const b = await host.toBlob(), i = await createImageBitmap(b), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
@@ -2404,62 +2409,76 @@ for (const renderer of renderers) {
             host._map._tileReport(true);
             host._map.on('tile', e => { if (e.kind !== 'frame') tiles.push(e.step); });
             const before = (await pixels()).centre;
-            host.setAnimations([{layer: 'dot', paint: {'circle-color': ['#f00', '#00f']}, duration: 600, repeat: false}]);
+            const looping = {...desc, animations: [{layer: 'dot', paint: {'circle-color': ['#f00', '#00f']}, duration: 600, repeat: false}]};
+            host.update(looping);
             await wait(900);
             const after = (await pixels()).centre;
             host._map._tileReport(false);
-            // A glide of 3 s from 8° west to 8° east, at zoom 2 about 46 px each way from the center.
-            host.setLivePoints('live', [{id: 1, lngLat: [-8, 0]}]);
+            // A glide of 3 s from 8° west to 8° east, at zoom 2 about 46 px each way from the center. (A new id appears at once.)
+            host.update({...looping, data: {...desc.data, live: at(-8)}});
             await wait(300);
             const start = (await pixels()).x;
-            host.setLivePoints('live', [{id: 1, lngLat: [8, 0]}], 3000);
+            host.update({...looping, data: {...desc.data, live: at(8)}});
             await wait(1000);
             const mid1 = (await pixels()).x;
             await wait(800);
             const mid2 = (await pixels()).x;
             await wait(1600);
             const end = (await pixels()).x;
-            // The camera follows the point back to the west: the center moves with the point, and the point ends at the
-            // center. (The map is not idle while the camera moves, so `toBlob` gives the picture at the end.)
-            host.followLivePoint('live', 1);
-            host.setLivePoints('live', [{id: 1, lngLat: [-8, 0]}], 2000);
+            // The camera follows the point back to the west: the center moves with the point, the map stays idle, so that
+            // `toBlob` does not wait for the end of the glide, and the point ends at the center.
+            const following = {...looping, follow: {source: 'live', id: 1}, data: {...desc.data, live: at(-8)}};
+            host.update(following);
             await wait(700);
             const lng1 = host.state.get().view.center[0];
             await wait(600);
-            const lng2 = host.state.get().view.center[0], follow = (await pixels()).x, lng3 = host.state.get().view.center[0];
+            const lng2 = host.state.get().view.center[0], idleWhile = host.state.get().idle, shotAt = performance.now();
+            await host.toBlob();
+            const shot = performance.now() - shotAt;
+            await wait(2200);
+            const follow = (await pixels()).x, lng3 = host.state.get().view.center[0], endedBefore = ended;
+            host.moveTo({center: [20, 0]});
+            await wait(300);
+            host.update({...following}); // (the same `follow`: the map does not follow again)
+            await wait(300);
+            const lng4 = host.state.get().view.center[0];
             host.destroy(); el.remove();
-            return {before, after, tiles, start, mid1, mid2, end, lng1, lng2, follow, lng3};
+            return {before, after, tiles, start, mid1, mid2, end, lng1, lng2, idleWhile, shot: Math.round(shot), follow, lng3, endedBefore, ended, lng4};
         }, renderer);
         const a = animations;
-        check(`[${renderer}] setAnimations, setLivePoints and followLivePoint: a paint loop changes the color with no tile work, a live point glides, and the camera follows it (#1870)`,
+        check(`[${renderer}] animations, a live source and follow: a paint loop changes the color with no tile work, a live point glides, the camera follows it while the map is idle, and moveTo ends the follow (#1870)`,
             a.before[0] > 200 && a.before[2] < 50 && a.after[2] > 200 && a.after[0] < 50 && a.tiles.length === 0
             && Math.abs(a.start - 54) < 4 && Math.abs(a.end - 146) < 4 && a.mid1 > a.start + 10 && a.mid2 > a.mid1 + 10 && a.end > a.mid2 + 10
-            && a.lng1 < 7 && a.lng1 > -7 && a.lng2 < a.lng1 - 1 && a.lng2 > -7.5 && Math.abs(a.lng3 + 8) < 0.01 && Math.abs(a.follow - 100) < 2, JSON.stringify(a));
-        // The code of the animations is the part `animate`, which loads on demand (#1870). A map that calls none of the three
-        // methods does not request it, and the first call requests it once for the map, also when the three methods and a
-        // second position come at once; the live point is then drawn. (A new page: the page above has loaded the part.)
-        const animPage = await browser.newPage({viewport: {width: 900, height: 600}});
+            && a.lng1 < 7 && a.lng1 > -7 && a.lng2 < a.lng1 - 1 && a.lng2 > -7.5 && a.idleWhile && a.shot < 1000 && Math.abs(a.lng3 + 8) < 0.01 && Math.abs(a.follow - 100) < 2
+            && a.endedBefore === 0 && a.ended === 1 && Math.abs(a.lng4 - 20) < 0.01, JSON.stringify(a));
+        // The code of the animations is the part `animate`, which loads on demand (#1870). A map without animations does not
+        // request it, and the first description with them requests it once for the map; the live point is then drawn. With
+        // reduced motion, a loop keeps its first value, and a feature without an id gets a message. (A new page: the page
+        // above has loaded the part.)
+        const animPage = await browser.newPage({viewport: {width: 900, height: 600}, reducedMotion: 'reduce'});
         try {
-            const asked = [], file = /map-jr-gl-(worker-animate|animate-[\w-]+)\.js/;
+            const asked = [], warned = [], file = /map-jr-gl-(worker-animate|animate-[\w-]+)\.js/;
             animPage.context().on('request', r => { if (file.test(r.url())) asked.push(r.url()); });
+            animPage.on('console', m => { if (/E31870/.test(m.text())) warned.push(m.text()); });
             await animPage.goto(origin + '/bench');
             const step = what => animPage.evaluate(async ({renderer, what}) => {
                 const lib = await import('/dist/map-jr-gl.js'), until = async (f, ms) => { for (let t = 0; t < ms && !f(); t += 50) await new Promise(r => setTimeout(r, 50)); return f(); };
+                const desc = {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                    sources: {live: {type: 'geojson', live: {glide: 200}}}, data: {live: {type: 'FeatureCollection', features: []}}, layers: [{id: 'live', type: 'circle', source: 'live', paint: {'circle-radius': 10, 'circle-color': '#0c0'}}], onError: e => window.animErrors.push(e.message)};
                 if (what === 'none') {
-                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'})), errors = [];
-                    const host = window.animHost = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
-                        data: {live: {type: 'FeatureCollection', features: []}}, layers: [{id: 'live', type: 'circle', source: 'live', paint: {'circle-radius': 10, 'circle-color': '#0c0'}}], onError: e => errors.push(e.message)});
-                    window.animErrors = errors;
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'}));
+                    window.animErrors = [];
+                    // (A source without the option `live`: the map uses no animation.)
+                    const host = window.animHost = lib.createMap(el, {...desc, sources: {live: {type: 'geojson'}}});
                     const idle = await until(() => host.state.get().idle, 15000);
                     // (A map that has been idle a while: the queries and the overview tiles have loaded after the first idle.)
                     await new Promise(r => setTimeout(r, 1500));
                     return {idle};
                 }
-                const host = window.animHost;
-                host.setAnimations([{layer: 'live', paint: {'circle-radius': [10, 12]}, duration: 500}]);
-                host.setLivePoints('live', [{id: 1, lngLat: [0, 0]}]);
-                host.followLivePoint('live', 1);
-                host.setLivePoints('live', [{id: 1, lngLat: [1, 0]}], 200);
+                const host = window.animHost, point = (id, lng) => ({type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [lng, 0]}});
+                const next = {...desc, animations: [{layer: 'live', paint: {'circle-color': ['#0c0', '#f00']}, duration: 300, repeat: false}], follow: {source: 'live', id: 1}, data: {live: {type: 'FeatureCollection', features: [point(1, 0), point(undefined, 5)]}}};
+                host.update(next);
+                host.update({...next, data: {live: {type: 'FeatureCollection', features: [point(1, 1)]}}});
                 await new Promise(r => setTimeout(r, 1500));
                 const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
                 c.drawImage(bmp, 0, 0);
@@ -2469,8 +2488,8 @@ for (const renderer of renderers) {
             }, {renderer, what});
             const none = await step('none'), noneAsked = asked.splice(0);
             const called = await step('call'), calledAsked = asked.splice(0);
-            check(`[${renderer}] a map without animations does not request the part animate, and the first call requests it once and draws the live point (#1870)`,
-                none.idle && noneAsked.length === 0 && calledAsked.length === 1 && called.centre[1] > 150 && called.centre[0] < 100 && !called.errors.length && called.used === renderer, JSON.stringify({none, noneAsked, called, calledAsked}));
+            check(`[${renderer}] a map without animations does not request the part animate, the first description with them requests it once and draws the live point, reduced motion keeps the first color, and a feature without an id gets a message (#1870)`,
+                none.idle && noneAsked.length === 0 && calledAsked.length === 1 && called.centre[1] > 150 && called.centre[0] < 100 && !called.errors.length && called.used === renderer && warned.length === 1, JSON.stringify({none, noneAsked, called, calledAsked, warned}));
         } finally { await animPage.close(); }
 
         // 3d. toBlob right after a new style URL waits for that style, also while its answer is late (#1167).

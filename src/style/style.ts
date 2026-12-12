@@ -396,23 +396,31 @@ export function blend(a: any, b: any, t: number, color: boolean): any {
 }
 
 /**
- * Experimental (#1870): a paint value of a layer that goes from one value to another and repeats. The engine evaluates
- * it at each frame, so a value that is the same for all features of the layer reaches the GPU as a uniform, and no tile
- * is built again.
+ * An item of `animations`: paint values of one layer that go between two values, again and again. The map evaluates them
+ * at each frame and builds no tile again.
  */
 export interface LayerAnimation {
-    /** The id of the layer. */
+    /** The id of a layer of the style or of `layers`. */
     layer: string;
-    /** For each paint property, the two values that it goes between. Each one is a value of the style specification. */
+    /**
+     * For each paint property, the two values that it goes between, for example `{'circle-radius': [8, 24]}`. Each value is
+     * a number or a color. In a tiled layer, the value is the same for every feature; in a layer of a `live` source, a value
+     * can read the properties of the point with `get`.
+     */
     paint: Record<string, [unknown, unknown]>;
-    /** The time of one pass in milliseconds. */
+    /** The time of one pass, in milliseconds. */
     duration: number;
-    /** Moves the start of the passes later, in milliseconds: two animations with another `delay` are out of step. */
+    /** Moves the start of the passes later, in milliseconds. @default 0 */
     delay?: number;
-    /** `true` starts each pass again at the first value, and `'alternate'` goes back and forth. @default true */
+    /** `true` starts each pass again at the first value, `'alternate'` goes back and forth, and `false` makes one pass. @default true */
     repeat?: boolean | 'alternate';
     /** @default 'linear' */
     easing?: 'linear' | 'ease' | 'ease-out';
+    /**
+     * Whether the animation runs when the user asks for reduced motion (`prefers-reduced-motion: reduce`). Without it, the
+     * layer then keeps the first of the two values. @default false
+     */
+    essential?: boolean;
 }
 /**
  * Paint transitions (#960), as in MapLibre GL JS: a paint value of `l` (compiled from `json`) that differs from the one

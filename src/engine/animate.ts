@@ -1,5 +1,6 @@
 // The part `animate` of the library (src/engine/parts.ts, #1870), which loads on demand: the paint loops
-// (`setAnimations`), the live points (`setLivePoints`) and the camera that follows a live point (`followLivePoint`).
+// (`animations` of the description), the live points (the option `live` of a GeoJSON source) and the camera that follows
+// a live point (`follow`).
 // The engine loads it at the first command `animations`, `live` or `follow` (engine.ts), so that a map without
 // animations does not download this code.
 //
@@ -9,7 +10,9 @@
 import {EXTENT, latFromMerc, lngFromMerc, mercX, mercY, type Transform} from '../geo/geo.ts';
 import {compileProp, warnOnce, type Feature, type Prop} from '../style/expr.ts';
 import {SPEC, blend, ease, mapTranslate, type CompiledLayer, type LayerAnimation} from '../style/style.ts';
-import type {Command, LivePoint} from './engine.ts';
+import type {Command} from './engine.ts';
+
+type Item = LayerAnimation & {still?: boolean};
 
 /** A live point on its way: from where it was drawn (0) to where it goes (1), in Mercator units of the world, from `t0` for `span` ms. */
 interface LiveState { id: string | number; x0: number; y0: number; x1: number; y1: number; p0: Record<string, unknown>; p1: Record<string, unknown>; t0: number; span: number }
@@ -30,16 +33,34 @@ function liveAt(p: LiveState, now: number): LiveAt {
 export function animate(this: any, c: Extract<Command, {type: 'animations' | 'live' | 'follow'}>) {
     this.anims ??= [];
     this.live ??= new Map();
-    if (c.type === 'animations') { this.anims = c.list; restyle.call(this); }
-    else if (c.type === 'live') setLive.call(this, c.source, c.points, c.duration);
+    if (c.type === 'animations') { this.anims = c.list; this.animHidden = !!c.hidden; restyle.call(this); }
+    else if (c.type === 'live') setLive.call(this, c.source, c.data == null ? null : points(c.source, c.data), c.glide);
     else this.followed = c.source == null ? null : [c.source, c.id!];
+    this.repaint();
+}
+
+/** A point of a live source: its id, its place and its properties. */
+interface LivePoint { id: string | number; lngLat: [number, number]; properties: Record<string, unknown> }
+/** The points of the GeoJSON of a live source. A feature with no `id`, or one that is not a point, is left out with a message. */
+function points(source: string, data: any): LivePoint[] {
+    const out: LivePoint[] = [];
+    if (typeof data == 'string') { warnOnce(`E41870 data: the source "${source}" has the option "live", which takes GeoJSON objects and not a URL. Load the GeoJSON with fetch() and pass the object.`); return out; }
+    for (const f of data?.type === 'FeatureCollection' ? data.features ?? [] : [data]) {
+        const g = f?.geometry, at = g?.coordinates;
+        const geometryType = g?.type ?? 'feature without geometry';
+        if (geometryType !== 'Point' || !Array.isArray(at)) { warnOnce(`E21870 data: the source "${source}" has the option "live", which draws Point features only, and a ${geometryType} is left out. Put lines and polygons in a source without "live".`); continue; }
+        if (f.id == null) { warnOnce(`E31870 data: a feature of the source "${source}" has no "id", and the option "live" needs one to move the point. Give each feature an "id" at the top level of the feature.`); continue; }
+        out.push({id: f.id, lngLat: [+at[0], +at[1]], properties: f.properties ?? {}});
+    }
+    return out;
 }
 
 /** Puts the animations into the compiled layers, which a new style compiles again. */
 export function restyle(this: any) {
     const now = this.clock(), starts = new Map<string, number>();
     for (const l of this.layers as CompiledLayer[]) for (const k in l.p) { const base = (l.p[k] as any).base; if (base) l.p[k] = base; }
-    for (const a of this.anims as LayerAnimation[]) {
+    for (const l of this.layers as CompiledLayer[]) if (l.type !== 'circle' && this.live.has(l.source!)) warnOnce(`E51870 layers: the layer "${l.id}" is of the type "${l.type}", and the source "${l.source}" has the option "live", which only "circle" layers draw. Use a circle layer, or a source without "live" for this layer.`);
+    for (const a of this.anims as Item[]) {
         const key = JSON.stringify(a), start = this.animStarts?.get(key) ?? now, l = (this.layers as CompiledLayer[]).find(x => x.id === a.layer);
         starts.set(key, start);
         if (l) animateLayer(l, a, start, this.live.has(l.source!), () => this.drawnAt || this.clock());
@@ -49,12 +70,13 @@ export function restyle(this: any) {
 
 /** See the command `live`. */
 function setLive(this: any, source: string, points: LivePoint[] | null, duration: number) {
+    duration = +duration || 0;
     const live: Map<string, Map<string | number, LiveState>> = this.live, had = live.has(source), now = this.clock();
     if (!points) live.delete(source);
     else {
         const before = live.get(source), next = new Map<string | number, LiveState>();
         for (const p of points) {
-            const was = before?.get(p.id), at = was && liveAt(was, now), x = mercX(p.lngLat[0]), y = mercY(p.lngLat[1]), properties = p.properties ?? {};
+            const was = before?.get(p.id), at = was && liveAt(was, now), x = mercX(p.lngLat[0]), y = mercY(p.lngLat[1]), properties = p.properties;
             // (The short way around the world.)
             const x0 = at ? at.x : x, x1 = x0 + ((x - x0 + 0.5) % 1 + 1) % 1 - 0.5;
             next.set(p.id, {id: p.id, x0, y0: at ? at.y : y, x1, y1: y, p0: at ? at.f.properties! : properties, p1: properties, t0: now, span: at ? Math.max(0, duration) : 0});
@@ -81,7 +103,8 @@ export function followLive(this: any, now: number, tr: Transform): boolean {
  * paint value that repeats in a layer that is drawn at this zoom, ask for it. Neither one keeps the map from `idle`.
  */
 export function liveFrame(this: any, clockAt: number, tr: Transform): [Map<string, LiveAt[]> | undefined, boolean] {
-    let live: Map<string, LiveAt[]> | undefined, playing = (this.anims as LayerAnimation[]).some(a => (this.layers as CompiledLayer[]).some(l => l.id === a.layer && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom));
+    // (Scrolled out of view, the map draws no frame for a loop; a glide still draws, so that a follow keeps the view of the page up to date.)
+    let live: Map<string, LiveAt[]> | undefined, playing = !this.animHidden && (this.anims as Item[]).some(a => !a.still && (this.layers as CompiledLayer[]).some(l => l.id === a.layer && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom));
     for (const [source, points] of this.live as Map<string, Map<string | number, LiveState>>) {
         const list: LiveAt[] = [];
         for (const p of points.values()) { list.push(liveAt(p, clockAt)); if (clockAt < p.t0 + p.span) playing = true; }
@@ -96,16 +119,17 @@ const EASINGS = {linear: (t: number) => t, ease, 'ease-out': (t: number) => 1 - 
  * that is drawn. `live`: the engine draws the features of the layer one by one (see `setLive`), and a value can then be
  * different for each feature.
  */
-function animateLayer(l: CompiledLayer, a: LayerAnimation, start: number, live: boolean, clock: () => number) {
+function animateLayer(l: CompiledLayer, a: Item, start: number, live: boolean, clock: () => number) {
     for (const k in l.p) {
         const [property, kind, def, values] = SPEC[l.type][k], ends = a.paint?.[property], base = l.p[k];
         if (!ends) continue;
-        if (kind !== 'number' && kind !== 'color') { warnOnce(`E1870 setAnimations(): "${property}" of the layer "${l.id}" is not a number or a color, and it is not animated. Animate a number or a color.`); continue; }
+        if (kind !== 'number' && kind !== 'color') { warnOnce(`E1870 animations: "${property}" of the layer "${l.id}" is not a number or a color, and it is not animated. Animate a number or a color.`); continue; }
         const from = compileProp(ends[0], kind, def, values), to = compileProp(ends[1], kind, def, values);
-        if (!live && (from.dd || to.dd || base.dd)) { warnOnce(`E11870 setAnimations(): "${property}" of the layer "${l.id}" has a value for each feature, and only a value for the whole layer is animated. Use a value without "get" and "feature-state".`); continue; }
+        if (!live && (from.dd || to.dd || base.dd)) { warnOnce(`E11870 animations: "${property}" of the layer "${l.id}" has a value for each feature, and only a value for the whole layer is animated. Use a value without "get" and "feature-state".`); continue; }
         const span = Math.max(1, +a.duration || 0), curve = EASINGS[a.easing ?? 'linear'] ?? EASINGS.linear, shift = start + (+a.delay! || 0);
         l.p[k] = {dd: false, zoom: true, tokens: base.tokens, base, eval(zoom, f) {
-            let t = (clock() - shift) / span;
+            // (Reduced motion: the first value.)
+            let t = a.still ? 0 : (clock() - shift) / span;
             if (a.repeat === false) t = t < 0 ? 0 : t > 1 ? 1 : t;
             else if (a.repeat === 'alternate') { t = (t % 2 + 2) % 2; if (t > 1) t = 2 - t; }
             else t = (t % 1 + 1) % 1;
