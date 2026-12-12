@@ -161,9 +161,11 @@ dot nor the circle, and the camera still follows the position.
 
 The control adds the source `map-jr-geolocate` and the circle layers `map-jr-geolocate-accuracy`,
 `map-jr-geolocate-shadow` and `map-jr-geolocate-dot` on top of the layers of the style while tracking is on, and adds
-them again after a new style. A layer of `layers` that the map adds later is drawn above them. The camera
-follows one live point at a time: a lock of the control replaces a `follow` of the description, a new `follow` of the
-description replaces the lock, and neither one calls `onFollowEnd` when the other replaces it.
+them again after a new style. A layer of `layers` that the map adds later is drawn above them.
+
+The camera follows one live point at a time. When the lock takes the camera from a `follow` of the description, the map
+calls `onFollowEnd` of the description. When a `follow` of the description takes the camera from the lock, the button
+leaves the state "active" and shows "background".
 
 ### `GeolocateOptions`
 

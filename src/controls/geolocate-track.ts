@@ -35,7 +35,7 @@ export function tracker(host: TrackHost, map: Map, b: HTMLButtonElement, positio
         for (const l of layers) if (!map.getLayer(l.id)) map.addLayer(Object.assign({type: 'circle', source: ID}, l));
     };
     const onStyle = () => { if (shown) addLayers(); };
-    const unfollow = () => { if (following) { following = false; map._follow(null); } };
+    const unfollow = () => { if (following) { following = false; map._follow(null, {source: ID, id: 1}); } };
     // The live point is there while tracking is on, also without `showUserLocation`, because the camera follows it.
     const draw = () => {
         if (!last || state === 'OFF') {
@@ -105,7 +105,8 @@ export function tracker(host: TrackHost, map: Map, b: HTMLButtonElement, positio
     // can start while the map is moving with the follow, with no `movestart`: the end of the follow ends the lock too.)
     const onMoveStart = (e: object) => { if (!own && !(e as {geolocateSource?: boolean}).geolocateSource && !(following && map._followMoving)) onUserMove(); };
     const onMoveEnd = () => { own = false; };
-    const onFollowEnd = () => { if (following) { following = false; onUserMove(); } };
+    // (The end of the follow of the lock: a drag, `moveTo`, or a `follow` of the description that takes the camera.)
+    const onFollowEnd = (e: object) => { if (following && (e as {follow?: {source: string}}).follow?.source === ID) { following = false; onUserMove(); } };
     map.on('movestart', onMoveStart); map.on('dragstart', onUserMove); map.on('moveend', onMoveEnd);
     if (live) { map.on('styledata', onStyle); map.on('_followend', onFollowEnd); } else map.on('move', place);
     return {

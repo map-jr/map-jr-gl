@@ -1309,8 +1309,10 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         }
     };
     map.on('styledata', giveData);
-    // (The geolocate control of the main API follows a live point of its own, #4364: its end is not the end of `follow`.)
-    map.on('_followend', e => { const f = (e as {follow?: FollowInput}).follow, d = now.follow; if (f && d && f.source === d.source && f.id === d.id) now.onFollowEnd?.(); });
+    // (The geolocate control of the main API follows a live point of its own, #4364: its end is not the end of `follow`.
+    // A new `follow` of the description that replaces the old one is not an end either: `own` is set while it is sent.)
+    let own = false;
+    map.on('_followend', e => { const f = (e as {follow?: FollowInput}).follow, d = now.follow; if (!own && f && d && f.source === d.source && f.id === d.id) now.onFollowEnd?.(); });
     // (At `idle`, and not when the style comes: an application can add a layer or a source itself in `load`.)
     map.on('idle', () => check(1));
 
@@ -1507,7 +1509,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             if (liveOf(before, id)) map._live(id, null);
             else (map.getSource(id) as {setData?: (data: unknown) => void} | undefined)?.setData?.({type: 'FeatureCollection', features: []});
         }
-        if (differ(next.follow, before?.follow)) map._follow(next.follow ? {source: next.follow.source, id: next.follow.id} : null);
+        if (differ(next.follow, before?.follow)) { own = true; map._follow(next.follow ? {source: next.follow.source, id: next.follow.id} : null, before?.follow ? {source: before.follow.source, id: before.follow.id} : undefined); own = false; }
         check(2, next, before);
         now = next;
         if (next.data !== before?.data && !restyled) giveData();
