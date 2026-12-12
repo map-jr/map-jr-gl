@@ -1471,13 +1471,15 @@ export function svgParts(s: SVGScene): SVGParts {
                     const look = (kt: number, kd: number) => {
                         const pat: number[] = [], wt = kt === 1 ? w : Math.max((w + 1) * kt - 1, w * kt / 4), gp0 = fill ? 0 : gapOf(f) * kt, sw = gp0 > 0 ? gp0 + 2 * wt : wt;
                         let da = '';
-                        if (dash) { for (const d of dash) { pat.push(d * Math.max(w, 0.5) * kd); da += (da ? ' ' : '') + num(pat[pat.length - 1]); } da = ` stroke-dasharray="${da}"`; }
-                        return [pat, da, wt, (c: string, a: number) => `stroke="${c}" stroke-width="${num(Math.max(sw - blur, sw / 4))}"${alpha('stroke-opacity', a)}${gp0 > 0 ? ` data-gap="${num(gp0)}"` : ''}`] as const;
+                        // (`sh`: line-dash-offset in pixels, as a stroke-dashoffset from 0 to the period. A value that grows moves the dashes toward the end of the line, #4362.)
+                        let sh = 0;
+                        if (dash) { for (const d of dash) { pat.push(d * Math.max(w, 0.5) * kd); da += (da ? ' ' : '') + num(pat[pat.length - 1]); } da = ` stroke-dasharray="${da}"`; const per = pat.reduce((t, v) => t + v, 0); sh = per > 0 ? ((-(p.dashOffset.dd ? 0 : p.dashOffset.eval(zoom)) * Math.max(w, 0.5) * kd) % per + per) % per : 0; }
+                        return [pat, da, wt, (c: string, a: number) => `stroke="${c}" stroke-width="${num(Math.max(sw - blur, sw / 4))}"${alpha('stroke-opacity', a)}${gp0 > 0 ? ` data-gap="${num(gp0)}"` : ''}`, sh] as const;
                     };
                     const single = fv && !dash, pieces = tr.pitch > 0 && !fill ? tiltPieces(tr, it.id, b, f, it.scale, dash ? dash.reduce((t, d) => t + d, 0) * Math.max(w, 0.5) / it.scale : 0, single) : null;
                     if (b.progress && L.ramp) {
                         // (One width for the whole line, the mean of its pieces.)
-                        const kt = pieces?.length ? r32(pieces.reduce((t, q) => t + q[3], 0) / pieces.reduce((t, q) => t + q[4], 0) / it.scale) : 1, [pat, da, , sk] = look(kt, kt);
+                        const kt = pieces?.length ? r32(pieces.reduce((t, q) => t + q[3], 0) / pieces.reduce((t, q) => t + q[4], 0) / it.scale) : 1, [pat, da, , sk, sh] = look(kt, kt);
                         wide = null;
                         // `line-gradient` (#3181): each ring is drawn in pieces of one color, at most 64 for the whole line and none
                         // shorter than 4 pixels, cut at the stops of a `step` gradient where they are far enough apart. The pieces
@@ -1513,10 +1515,10 @@ export function svgParts(s: SVGScene): SVGParts {
                                 if (steps) { const t = steps[idx(prog(e))]; e = t === undefined ? total : (t - from) / span * total; }
                                 if (!(total - e >= minLen)) e = total;
                                 const s = steps ? d : d && d - Math.min(lead, (d - c) / 2), t = prog((d + e) / 2), i = steps ? idx(t) - 1 : Math.round(t * 255), ra = ramp![i * 4 + 3];
-                                const cp = fc! > 'r' && (!d || e >= total) ? {half: fc! < 's' ? 0.01 : w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: '', x: (d ? 1 : 0) + (e < total ? 2 : 0), o: s * sc} : undefined;
+                                const cp = fc! > 'r' && (!d || e >= total) ? {half: fc! < 's' ? 0.01 : w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: '', x: (d ? 1 : 0) + (e < total ? 2 : 0), o: s * sc + sh} : undefined;
                                 const q = ringPath(part(s, steps && e < total ? e + 1 / sc : e), false, box, pu, 0, tol, cp, P), k0 = sk(hex([0, 1, 2].map(k => ramp![i * 4 + k] / ra)), ra / 255 * fo);
                                 const add = (key: string, d: string) => d && ra && gm.set(key, [gm.get(key)?.[0] ?? t, (gm.get(key)?.[1] ?? '') + d]);
-                                add(k0 + lj + (da ? da + ` stroke-dashoffset="${num(s * sc)}"` : ''), q);
+                                add(k0 + lj + (da ? da + ` stroke-dashoffset="${num(s * sc + sh)}"` : ''), q);
                                 add(k0 + (fc! < 's' ? ' stroke-linecap="round"' : ''), cp?.e ?? '');
                             }
                         });
@@ -1538,9 +1540,9 @@ export function svgParts(s: SVGScene): SVGParts {
                     const lc = (b.caps && !dash ? linecap(fc, dash) : '') + lj, grp = !!pieces && !single && pieces.length > 1 && a < 1 && !gapOf(f);
                     let fg = '';
                     for (const [kt, kd, geom] of pieces ?? [[1, 1, b.geom] as const]) {
-                        const [pat, da, wt, sk] = look(kt, kd);
-                        const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + set : ''}` : sk(col, grp ? 1 : a) + da + (grp ? '' : lc);
-                        const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
+                        const [pat, da, wt, sk, sh] = look(kt, kd);
+                        const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + set : ''}` : sk(col, grp ? 1 : a) + da + (sh ? ` stroke-dashoffset="${num(sh)}"` : '') + (grp ? '' : lc);
+                        const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: '', o: sh} : undefined;
                         // (A solid line without an offset is joined to the lines of its look below: `joins`.)
                         const d = turn <= 1 && !fill && !dash && !off && !grp && (!pieces || single) ? (gather(key, f), '')
                             : pieces && !single ? pathData({...b, geom}, 0, fill, box, pu, minSize, tol, cap, off, P) : pathData(b, f, fill, box, pu, minSize, tol, cap, off, P);

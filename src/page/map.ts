@@ -1671,7 +1671,9 @@ export class Map {
     protected sparse(): boolean { return true; }
     /** The `raster-fade-duration` of a raster layer that gives none, in ms: 0 here, so that a tile shows at once. */
     protected rasterFade() { return 0; }
-    private fades() { return {rasterFade: this.rasterFade(), noFade: Object.keys(this.rawStyle?.sources ?? {}).filter(id => !(+(this.sourceFade?.[id] as number) > 0))}; }
+    /** Whether the engine draws only the properties of the style specification, and not line-dash-offset of this library: true in the compat entry (#4362). */
+    protected specOnly() { return false; }
+    private fades() { return {rasterFade: this.rasterFade(), specOnly: this.specOnly(), noFade: Object.keys(this.rawStyle?.sources ?? {}).filter(id => !(+(this.sourceFade?.[id] as number) > 0))}; }
     /**
      * The fades of the sources of a style that loads (see `sourceFade`). With the diff of `setStyle` (`was`, the style
      * before), a source that stays keeps its fade, and a layer that stays with a new `raster-fade-duration` sets it.

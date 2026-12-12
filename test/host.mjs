@@ -2452,6 +2452,73 @@ for (const renderer of renderers) {
             && Math.abs(a.start - 54) < 4 && Math.abs(a.end - 146) < 4 && a.mid1 > a.start + 10 && a.mid2 > a.mid1 + 10 && a.end > a.mid2 + 10
             && a.lng1 < 7 && a.lng1 > -7 && a.lng2 < a.lng1 - 1 && a.lng2 > -7.5 && a.idleWhile && a.shot > -7 && Math.abs(a.lng3 + 8) < 0.01 && Math.abs(a.follow - 100) < 2
             && a.endedBefore === 0 && a.ended === 1 && Math.abs(a.lng4 - 20) < 0.01, JSON.stringify(a));
+        // The paint property line-dash-offset of this library (#4362), in line widths: a dashed line (width 8, dasharray
+        // [2, 2], a period of 32 px) moves its dashes toward the end of the line with no tile work, a transition moves them
+        // through the values between, and a loop of `animations` moves them. The compat entry reports the property as unknown
+        // and draws the dashes where they were.
+        const dashOffset = await (async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            // The dark pixels of the middle row of the map, 300 × 60 CSS pixels at the top left of the page.
+            const row = async p => { const png = PNG.sync.read(await p.screenshot({clip: {x: 0, y: 30, width: 300, height: 1}})); return Array.from({length: png.width}, (_, x) => png.data[x * 4] < 128 ? 1 : 0); };
+            // How far the dashes of `b` are from those of `a`, in pixels toward the end of the line (0 to 31).
+            const shift = (a, b) => { let best = -1, at = null; for (let s = 0; s < 32; s++) { let n = 0; for (let x = 40; x < 260; x++) n += a[x] === b[x + s] ? 1 : 0; if (n > best) { best = n; at = s; } } return at; };
+            const line = {type: 'LineString', coordinates: [[-40, 0], [40, 0]]}, paint = {'line-color': '#000', 'line-width': 8, 'line-dasharray': [2, 2]};
+            const p = await browser.newPage({viewport: {width: 400, height: 300}});
+            const out = {};
+            try {
+                await p.goto(`${origin}/bench`);
+                await p.evaluate(async ([renderer, line, paint]) => {
+                    const lib = await import('/dist/map-jr-gl.dev.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:60px;z-index:99999'}));
+                    window.layer = own => ({id: 'dash', type: 'line', source: 'line', paint: {...paint, ...own}});
+                    window.spec = {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                        data: {line}, layers: [window.layer({'line-dash-offset': 0})]};
+                    window.warnings = [];
+                    const warn = console.warn; console.warn = (...a) => { window.warnings.push(a.join(' ')); warn(...a); };
+                    const host = window.host = lib.createMap(el, window.spec);
+                    // (Idle for 300 ms: the tiles of the line have all loaded.)
+                    await new Promise(r => { let at = host.state.get().idle ? performance.now() : 0; const off = host.state.subscribe(s => s.idle, v => { at = v ? performance.now() : 0; }), done = () => { clearInterval(timer); off(); r(); }, timer = setInterval(() => at && performance.now() - at > 300 && done(), 50); setTimeout(done, 8000); });
+                    window.tiles = [];
+                    host._map._tileReport(true);
+                    host._map.on('tile', e => { if (e.kind !== 'frame') window.tiles.push(e.step); });
+                }, [renderer, line, paint]);
+                const set = (own, more = {}) => p.evaluate(([own, more]) => window.host.update({...window.spec, ...more, layers: [window.layer(own)]}), [own, more]);
+                const a = await row(p);
+                out.dashes = a.filter(Boolean).length;
+                await set({'line-dash-offset': 1, 'line-dash-offset-transition': {duration: 0}});
+                await wait(400);
+                out.jump = shift(a, await row(p));
+                await set({'line-dash-offset': 3, 'line-dash-offset-transition': {duration: 2400}});
+                await wait(800); out.mid1 = shift(a, await row(p));
+                await wait(800); out.mid2 = shift(a, await row(p));
+                await wait(1600); out.end = shift(a, await row(p));
+                await set({}, {animations: [{layer: 'dash', paint: {'line-dash-offset': [0, 4]}, duration: 1000}]});
+                await wait(300); const l1 = shift(a, await row(p));
+                await wait(250); out.loop = [l1, shift(a, await row(p))];
+                Object.assign(out, await p.evaluate(() => ({tiles: window.tiles, warnings: window.warnings.filter(w => /dash-offset/.test(w))})));
+                // The compat entry, from a style with line-dash-offset after a style without it.
+                await p.goto(`${origin}/bench`);
+                await p.evaluate(async ([renderer, line, paint]) => {
+                    const m = await import('/dist/map-jr-gl-maplibre-compat.dev.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:60px;z-index:99999'}));
+                    window.style = own => ({version: 8, sources: {line: {type: 'geojson', data: line}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'dash', type: 'line', source: 'line', paint: {...paint, ...own}}]});
+                    const map = window.map = new m.Map({container: el, style: window.style({}), center: [0, 0], zoom: 2, attributionControl: false, renderer});
+                    window.errs = [];
+                    map.on('error', e => window.errs.push(String(e.error?.message ?? e.error)));
+                    await new Promise(r => { map.once('idle', r); setTimeout(r, 8000); });
+                }, [renderer, line, paint]);
+                await wait(300);
+                const c = await row(p);
+                await p.evaluate(() => new Promise(r => { window.map.setStyle(window.style({'line-dash-offset': 1})); setTimeout(() => { window.map.once('idle', r); setTimeout(r, 5000); }, 300); }));
+                await wait(300);
+                out.compat = shift(c, await row(p));
+                out.compatErrors = await p.evaluate(() => window.errs.filter(e => /line-dash-offset/.test(e)).length);
+            } catch (e) { out.error = String(e); }
+            await p.close();
+            return out;
+        })();
+        const d = dashOffset;
+        check(`[${renderer}] line-dash-offset moves the dashes toward the end of the line with no tile work, a transition moves them smoothly, animations loops them, and the compat entry reports it and does not draw it (#4362)`,
+            d.dashes > 80 && d.jump === 8 && d.mid1 > 8 && d.mid1 < d.mid2 && d.mid2 < 24 && d.end === 24 && d.loop?.[0] !== d.loop?.[1] && d.tiles?.length === 0 && d.warnings?.length === 0
+            && d.compat === 0 && d.compatErrors > 0, JSON.stringify(d));
         // With a style of vector tiles and labels, a map that follows a live point fed once a second, with a loop, stays
         // idle once loaded: the moves of the follow, the placement of labels and the new positions do not clear `idle` (#1870).
         const followIdle = await page.evaluate(async renderer => {

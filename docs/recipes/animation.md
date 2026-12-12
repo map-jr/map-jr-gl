@@ -653,6 +653,41 @@ const animations = [
 ];
 ```
 
+### Move dashes along a line
+
+The paint property `line-dash-offset` of `@map-jr/map-jr-gl` moves the dashes of a line, in line widths. An animation
+from `0` to the sum of the `line-dasharray` (here 3 + 4 = 7) moves the dashes by one period in each pass, so the loop has
+no jump. Add a dashed line layer to `layers` and an item to `animations`:
+
+```js
+const route = {
+  type: 'Feature',
+  properties: {},
+  geometry: {type: 'LineString', coordinates: [FROM, TO]},
+};
+const layers = [
+  // … the layers of the example, and:
+  {
+    id: 'route',
+    type: 'line',
+    source: 'route',
+    paint: {
+      'line-color': '#1d6fdc',
+      'line-width': 4,
+      'line-dasharray': [3, 4],
+    },
+  },
+];
+const animations = [
+  // The dashes move toward the end of the route, one period each second.
+  {layer: 'route', paint: {'line-dash-offset': [0, 7]}, duration: 1000},
+];
+```
+
+Write `data: {me: located(start), route}` in `createMap`. A value of `line-dash-offset` that grows moves the dashes toward the end of the
+line, and `[7, 0]` moves them toward its start. The compat entry does not draw `line-dash-offset`; see
+[MapLibre differences](../reference/maplibre-differences.md#the-paint-property-line-dash-offset).
+
 ### Start with the map still
 
 Remove the line `follow: FOLLOW,` from `createMap`, and create the button with `hidden: false`. The map follows the dot

@@ -267,7 +267,7 @@ void main() {
   e = (side == 0.0 ? a_v.zw : e) * v_hw; vec4 q = toClip(o + e * ls);
   v_persp = length(e) / length((q.xy - toClip(o).xy) / q.w * u_view * 0.5);
 }`, `
-uniform vec4 u_color; uniform vec4 u_clip; uniform vec4 u_dash; uniform float u_dashScale; uniform float u_blur; uniform mat3 u_screen;
+uniform vec4 u_color; uniform vec4 u_clip; uniform vec4 u_dash; uniform float u_dashScale; uniform float u_dashOffset; uniform float u_blur; uniform mat3 u_screen;
 in float v_blur; in float v_gap; in float v_aa;
 uniform sampler2D u_img; uniform vec4 u_rect; uniform vec2 u_tex; uniform vec2 u_patSize;
 #ifdef STEPS
@@ -295,8 +295,9 @@ void main() {
     // 0 draws nothing with butt caps and a dot with round caps.
     // (h is half a texel of MapLibre's dash texture, 256 texels for each period: where it samples and the 128 / 255 of
     // its middle each move the end of a dash by h, so that a dash is one texel longer.)
+    // (u_dashOffset is line-dash-offset, in line widths: a value that grows moves the dashes toward the end of the line, #4362.)
     bool r = u_cap == 1;
-    float fw = max(v_fw, 0.5), h = period / 512.0, t = mod(v_dist * u_dashScale / fw - h, period), s = u_dash.x + u_dash.y, e = s + u_dash.z, n = v_d / v_hw * 0.5;
+    float fw = max(v_fw, 0.5), h = period / 512.0, t = mod(v_dist * u_dashScale / fw - h - u_dashOffset, period), s = u_dash.x + u_dash.y, e = s + u_dash.z, n = v_d / v_hw * 0.5;
     float D = min(span(t, 0.0, u_dash.x, period, r), span(t, s, e, period, r)), G = min(span(t, u_dash.x, s, period, false), span(t, e, period, period, false));
     // As the dash texture of MapLibre GL JS: d is the signed distance to the end of the dash in pixels of the width at
     // the whole zoom level (inside > 0), and the end is soft over one device pixel to each side of it (sdfgamma).
@@ -312,7 +313,7 @@ void main() {
     // texel that wraps around it span the whole stroke, soft edge included, and each period along the line has that
     // border too. (The sprite sheet has no such border, so the four texels of the linear filter are fetched with the
     // wrap here.)
-    vec2 p = vec2(fract(v_dist * u_dashScale * u_patSize.y / (u_patSize.x * max(v_fw, 0.5))), 0.5 - 0.5 * v_d / v_hw) * (u_rect.zw + 2.0) - 1.5, k = floor(p), f = p - k;
+    vec2 p = vec2(fract((v_dist * u_dashScale / max(v_fw, 0.5) - u_dashOffset) * u_patSize.y / u_patSize.x), 0.5 - 0.5 * v_d / v_hw) * (u_rect.zw + 2.0) - 1.5, k = floor(p), f = p - k;
     o = mix(mix(wrapTexel(k), wrapTexel(k + vec2(1.0, 0.0)), f.x), mix(wrapTexel(k + vec2(0.0, 1.0)), wrapTexel(k + 1.0), f.x), f.y) * a;
     return;
   }
@@ -1865,6 +1866,7 @@ export class GLRenderer {
                         gl.uniform1f(u.u_offset, L.p.offset.dd ? 0 : L.p.offset.eval(zoom));
                         gl.uniform1f(u.u_blur, L.p.blur.dd ? 0 : L.p.blur.eval(zoom));
                         gl.uniform4f(u.u_dash, dash?.[0] ?? 0, dash?.[1] ?? 0, dash?.[2] ?? 0, dash?.[3] ?? 0);
+                        gl.uniform1f(u.u_dashOffset, L.p.dashOffset.dd ? 0 : L.p.dashOffset.eval(zoom));
                         const cap = L.p.cap.dd ? 'butt' : L.p.cap.eval(zoom);
                         gl.uniform1i(u.u_cap, cap === 'round' ? 1 : 0);
                         const name = L.p.pattern.dd ? '' : L.p.pattern.eval(zoom), img = name ? s.icon?.(name) : undefined;
