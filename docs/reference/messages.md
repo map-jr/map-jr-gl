@@ -3115,7 +3115,7 @@ new Map(): "<member>" is not an option of the map, so it has no effect. Did you 
 
 `Warning` `Both entries`
 
-A property of a GeoJSON feature is an object whose own "toString" and "valueOf" are not functions (for example {"toString": 1, "valueOf": 1}), and "text-field" or "icon-image" reads it with a token, an expression or "concat", "format", "upcase" or "downcase". Such a value cannot become text. It gives no text, and the other features of the source are drawn.
+A property of a GeoJSON feature is an object whose own "toString" and "valueOf" are not functions (for example {"toString": 1, "valueOf": 1}), and "text-field" or "icon-image" reads it with a token, or "icon-image" reads it with an expression. Such a value cannot become text. It gives no text, and the other features of the source are drawn.
 
 `Production build`
 
@@ -3709,6 +3709,24 @@ A `<MapJrImage>` has no `alt`. The image is shown, and a screen reader has no te
 
 ```text
 <MapJrImage>: the image has no "alt". Write what the map shows, for example alt="Map of the old town of Bern", so that a screen reader can read it.
+```
+
+## E4295
+
+`Warning` `Both entries`
+
+"upcase" or "downcase" gets an object or an array, for example from ["get", "o"] where the property "o" is an object. Only a string has an upper or a lower case, and MapLibre GL JS also reports an error for it, so the expression gives no text.
+
+`Production build`
+
+```text
+[map-jr-gl] E4295 https://map-jr.org/e/4295 where=…
+```
+
+`Development build`
+
+```text
+<where>: the value is an object or an array, not a string, so it gives no text. Give it a string.
 ```
 
 ## E10495
