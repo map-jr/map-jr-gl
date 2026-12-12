@@ -37,11 +37,11 @@ function server(answer: (url: string) => Uint8Array | number | object) {
 const height = (url: string) => { const [, x, y] = /\/10\/(\d+)\/(\d+)/.exec(url)!.map(Number); return x * 10 + (y % 10); };
 const dem = {tiles: ['https://dem.test/{z}/{x}/{y}.png'], encoding: 'terrarium' as const, maxzoom: 10, tileSize: 256};
 
-test('queryElevation reads the height of a position from a DEM tile (#4435)', async () => {
+test('queryElevation reads the height of a position from a DEM tile, as {height, attribution, errors} (#4435)', async () => {
     const {fetch, asked} = server(url => demTile(height(url)));
-    const h = await queryElevation(dem, [6.1, 45.9], {fetch});
+    const h = await queryElevation({...dem, attribution: '© DEM'}, [6.1, 45.9], {fetch});
     assert.equal(asked.length, 1);
-    assert.equal(h, height(asked[0]));
+    assert.deepEqual(h, {height: height(asked[0]), attribution: ['© DEM'], errors: []});
 });
 
 test('queryElevation gives the profile of a route across several DEM tiles, with distances from the start (#4435)', async () => {
@@ -151,7 +151,7 @@ test('the queries follow transformRequest and addProtocol, and stop at an abort 
     addProtocol('demtest', async req => ({data: demTile(height(req.url)).buffer}));
     try {
         const h = await queryElevation({...dem, tiles: ['demtest://x/{z}/{x}/{y}']}, [6.1, 45.9]);
-        assert.equal(typeof h, 'number');
+        assert.equal(typeof h.height, 'number');
     } finally { removeProtocol('demtest'); }
     const ac = new AbortController();
     ac.abort(new Error('stopped'));

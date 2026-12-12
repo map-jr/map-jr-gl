@@ -9,6 +9,9 @@ page, in a worker and on a server. The Nuxt form computes the profile on the ser
 the climb and the descent grow as `spacing` shrinks. The call reads the tiles of the source's `maxzoom` (12 here), and
 the result has the attribution of the source, which a page that shows the result shows.
 
+For the height of one place, pass a position in place of the route: `await queryElevation(dem, [7.66, 45.98])`
+resolves to `{height, attribution, errors}`, and `height` is `null` where the tile has no data.
+
 <!-- example:route-profile:start -->
 **Map Jr**
 

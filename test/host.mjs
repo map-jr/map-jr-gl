@@ -1056,7 +1056,7 @@ for (const renderer of renderers) {
             try {
                 const {type, ...source} = src;
                 const profile = await lib.queryElevation(source, {type: 'LineString', coordinates: [[0, 0], [0.5, 0.1]]}, {spacing: 5000});
-                return [Math.round(await host.queryElevation([0, 0])), Math.round(await lib.queryElevation(source, [0, 0])), profile.positions.length, profile.attribution.join()];
+                return [Math.round(await host.queryElevation([0, 0])), Math.round((await lib.queryElevation(source, [0, 0])).height), profile.positions.length, profile.attribution.join()];
             } catch (e) { return String(e?.message ?? e); } finally { host.destroy(); el.remove(); lib.removeProtocol('demq'); }
         }, renderer);
         check(`[${renderer}] the standalone queryElevation of the main entry reads the page's protocol and agrees with the map's queryElevation (#4435)`,

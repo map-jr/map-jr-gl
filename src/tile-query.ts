@@ -1,8 +1,8 @@
 // The standalone queries of tile data (#4435): `querySource` reads the features of a vector source, and `queryElevation`
 // the heights of a `raster-dem` source, with no map, canvas or style. They run in a page, a worker and Node. The main
 // entry loads this file on demand (src/page/tile-query-load.ts), and it is an entry of the shared build, so that a page
-// with a map reuses the map's chunks and its `addProtocol` registry. This file and what it imports must not import the
-// chunk `map` (src/page/map.ts and its files): a page that only queries does not download it. See
+// with a map reuses the map's chunks and its `addProtocol` registry. It imports the chunk `map`, so a page that queries
+// with no map downloads that chunk too (the owner's decision on #4440: no chunk of its own for the shared files). See
 // docs/development/design/4435-standalone-queries.md.
 import {resolveStyle, tileURL, type SourceInfo} from './style/resolve.ts';
 import {fetchTile, newPMCache, type PMCache} from './tiles/tile-fetch.ts';
@@ -12,7 +12,9 @@ import {sampleElevation} from './tiles/elevation.ts';
 import {decodePixels, type ImageDecoder, type Pixels} from './tiles/exact-pixels.ts';
 import {MAX_TILE_PIXELS, checkEncoded} from './tiles/bounds.ts';
 import {withTimeout} from './tiles/requests.ts';
-import {answer} from './page/protocols.ts';
+import {protocols, toBytes} from './page/protocols.ts';
+import type {RequestAnswer} from './tiles/requests.ts';
+import type {ResourceType} from './compat/compat-types.ts';
 import {EXTENT, mercX, mercY} from './geo/geo.ts';
 import type {TileLayers} from './tiles/tile.ts';
 import type {FilterSpecification} from './compat/compat-types.ts';
@@ -135,6 +137,30 @@ export interface ElevationProfile extends TileQueryInfo {
     descent: number;
     /** The zoom of the tiles that the call read. */
     zoom: number;
+}
+
+/**
+ * What to do with one request: `transformRequest` first, then the protocol of `addProtocol` for the scheme of the URL,
+ * in the order of `answer` of src/page/map.ts. It returns the URL and the options of the request, or the data that the
+ * protocol returned. (A copy and not a shared function, because sharing it made the page script of a map larger.) The
+ * kind is `'Source'` (the TileJSON), `'Tile'` (a vector tile) or `'RasterTile'` (a DEM tile, of the type `image`).
+ */
+async function answer(url: string, kind: string, transform?: RequestTransform, signal?: AbortSignal | null): Promise<RequestAnswer> {
+    const image = kind === 'RasterTile', type = image ? 'Tile' : kind as ResourceType;
+    const t = transform?.(url, type), to = t?.url ?? url, protocol = protocols.get(to.slice(0, to.indexOf(':')));
+    if (!protocol) return {url: to, headers: t?.headers, credentials: t?.credentials, referrerPolicy: t?.referrerPolicy};
+    const ac = new AbortController(), stop = () => ac.abort(), g = globalThis as {ImageBitmap?: typeof ImageBitmap; HTMLImageElement?: typeof HTMLImageElement};
+    if (signal?.aborted) stop();
+    signal?.addEventListener('abort', stop);
+    try {
+        // An image tile has the type `image` and the `accept` header of MapLibre GL JS, and a vector tile the type
+        // `arrayBuffer` (#603, #1675). The protocol can answer with the bytes of the file or with a decoded image.
+        const {data} = await protocol({url: to, type: image ? 'image' : type === 'Tile' ? 'arrayBuffer' : 'json', headers: image ? {...t?.headers, accept: 'image/webp,*/*'} : t?.headers}, ac);
+        // (A worker has no `HTMLImageElement`, and Node has no `ImageBitmap`.)
+        const out = image && (g.ImageBitmap && data instanceof g.ImageBitmap || g.HTMLImageElement && data instanceof g.HTMLImageElement) ? await createImageBitmap(data) : toBytes(data);
+        if (ac.signal.aborted) { (out as Partial<ImageBitmap>).close?.(); throw new Error(`[map-jr-gl] E174435 the request to ${to} was aborted.`); }
+        return {data: out};
+    } finally { signal?.removeEventListener('abort', stop); }
 }
 
 type Tile = {z: number; x: number; y: number};

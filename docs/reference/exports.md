@@ -45,7 +45,7 @@ const map = createMap('map', {
 | [`removeProjection`](#removeprojection) | `(name: string) => void` | Removes a projection that `addProjection` registered, as `removeProjection` of MapLibre GL JS 6. |
 | [`importScriptInWorkers`](#importscriptinworkers) | `(url: string \| URL) => Promise<void>` | Runs a script in each tile worker of the page, as `importScriptInWorkers` of MapLibre GL JS 6, and in each tile worker and engine worker that starts later. |
 | [`querySource`](#querysource) | `(source: TileSourceInput, at: SourcePlace, options?: `[`StandaloneSourceOptions`](#querysource)`) => Promise<SourceFeatures>` | Returns the features of a vector source (MVT, MLT, PMTiles or TileJSON) at a place, read from its tiles, with no map. |
-| [`queryElevation`](#queryelevation) | `(source: TileSourceInput, at: Position, options?: `[`ElevationOptions`](#limits-and-failures-of-the-standalone-queries)`) => Promise<number \| null>` | Returns the heights of a `raster-dem` source in meters, read from its tiles, with no map. |
+| [`queryElevation`](#queryelevation) | `(source: TileSourceInput, at: Position, options?: `[`ElevationOptions`](#limits-and-failures-of-the-standalone-queries)`) => Promise<`[`Elevation`](#limits-and-failures-of-the-standalone-queries)`>` | Returns the heights of a `raster-dem` source in meters, read from its tiles, with no map. |
 <!-- ref:MainExports:end -->
 
 ## `points`
@@ -153,7 +153,8 @@ querySource(
 `querySource` reads the tiles of a `vector` source and returns their features as GeoJSON features in longitude and
 latitude. It needs no map, canvas or style, and it runs in a page, a worker and Node. Its code loads at the first call,
 so a page that does not call it does not download it. On a page with a map, it uses the files of the map that the page
-has loaded already and the protocols of [`addProtocol`](#addprotocol).
+has loaded already and the protocols of [`addProtocol`](#addprotocol). On a page with no map, the first call also
+downloads the file of the map that the queries share with it.
 
 - At a tile, it reads that tile. A tile above the source's `maxzoom` is read from its ancestor at `maxzoom`, and a tile
   below `minzoom` rejects.
@@ -216,7 +217,7 @@ queryElevation(
   source: TileSourceInput,
   at: Position,
   options?: ElevationOptions,
-): Promise<number | null>
+): Promise<Elevation>
 ```
 
 | Name | Type | Default | Description |
@@ -253,7 +254,7 @@ queryElevation(
 | `at` **required** | `{type: 'LineString'; coordinates: readonly Position[]}` | | A position `[lng, lat]`, a list of positions, or a GeoJSON `LineString`. |
 | `options` | `ProfileOptions` | | `zoom`, `spacing` (meters, for a `LineString`), `decodeImage`, `maxSamples`, and the request options. |
 
-**Returns:** `Promise<number \| null>`. For a position, a promise of the height or of `null` where the tile has no data; for a list, a list of these with `attribution` and `errors`; for a `LineString`, an `ElevationProfile`.
+**Returns:** `Promise<`[`Elevation`](#limits-and-failures-of-the-standalone-queries)`>`. For a position, a promise of `{height, attribution, errors}` (the height is `null` where the tile has no data); for a list, a list of heights with `attribution` and `errors`; for a `LineString`, an `ElevationProfile`.
 <!-- ref:MainExports.queryElevation:end -->
 
 `queryElevation` reads the tiles of a `raster-dem` source and returns heights in meters. Like `querySource`, it needs
@@ -271,7 +272,8 @@ position whose tile has no data (HTTP 404 or 204) gives `null`.
   without `OffscreenCanvas`), a built-in decoder reads PNG and lossless WebP, and `decodeImage` decodes another format.
 - The result for a list of positions and for a `LineString` has `attribution` and `errors`, as the result of
   `querySource` has. A page or a server that shows the result shows this attribution. The result for one position is
-  a number, which has no `attribution`: pass a list of one position to get it.
+  an object `{height, attribution, errors}` (its members are in the table below), and `height` is `null` where the
+  tile has no data or failed.
 
 ```js
 import {queryElevation} from '@map-jr/map-jr-gl';
@@ -331,6 +333,12 @@ loaded already.
 | `decodeImage` | `ImageDecoder` | | Decodes a tile image that is not PNG or lossless WebP where there is no browser to decode it (Node, a worker without `OffscreenCanvas`). |
 | `maxSamples` | `number` | `100000` | The most samples of one call. |
 <!-- ref:ElevationOptions:end -->
+
+<!-- ref:Elevation:start -->
+| Name | Type | Description |
+|---|---|---|
+| `height` | `number \| null` | The height in meters, or `null` where the tile has no data or failed. |
+<!-- ref:Elevation:end -->
 
 <!-- ref:ElevationProfile:start -->
 | Name | Type | Description |
