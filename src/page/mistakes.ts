@@ -251,6 +251,8 @@ export function validateStyle(style: {sources?: Record<string, any>; layers?: an
     const need = (where: string, o: any, k: string) => { if (o[k] === undefined) found(where, `missing required property "${k}"`); };
     const values: Record<string, string> = {};
     for (const [g, t] of [['paint', paintValues], ['layout', layoutValues], ['paint=', paintExpressions], ['layout=', layoutExpressions]]) for (const e of t.split('|')) { const [type, k, ...c] = e.split(' '); values[`${g} ${type} ${k}`] = c.join(' '); }
+    // (line-dash-offset of this library is a number, and an expression of it reads the zoom and no feature; #4362.)
+    values['paint line line-dash-offset'] = 'n,'; values['paint= line line-dash-offset'] = 'n zi';
     const types = layerTypes.split(' '), sourceTypes = ['vector', 'raster', 'raster-dem', 'geojson', 'video', 'image'];
     const sourceCodes: Record<string, string> = {};
     for (const e of sourceValues.split('|')) { const [type, k, c] = e.split(' '); sourceCodes[`${type} ${k}`] = c; }
@@ -491,7 +493,7 @@ const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON
 /** The properties of the style specification that the map does not read (and so are not in `SPEC` of src/style/style.ts), by layer type. */
 const unread: Record<string, string> = {line: 'line-gradient', symbol: 'symbol-avoid-edges', heatmap: 'heatmap-color',
     'color-relief': 'color-relief-color'};
-/** The paint and layout properties of the style specification for the layer type `type`, or undefined for a type that the map does not know or that has none. */
+/** The paint and layout properties of the style specification for the layer type `type` (with line-dash-offset of this library, #4362), or undefined for a type that the map does not know or that has none. */
 export const layerProperties = (type: string) => Object.hasOwn(SPEC, type) && type !== 'custom'
     ? [...Object.values(SPEC[type]).map(p => p[0]).filter(n => n !== 'heatmap-no-such-property'), 'visibility', ...unread[type]?.split(' ') ?? []] : undefined;
 /** The edit distance of `a` and `b` (Levenshtein). */
