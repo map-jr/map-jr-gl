@@ -620,7 +620,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const state: Record<string, unknown> = {...style.state};
     state['color-scheme'] = o.colorScheme === 'dark' ? 'dark' : 'light';
     for (const [k, v] of Object.entries(o.globalState ?? {})) if (v != null) state[k] = v;
-    compileFor({g: state, f: {}});
+    const states = {g: state, f: {}};
+    compileFor(states);
     const layers = style.layers.map(compileLayer).filter((l): l is CompiledLayer => !!l);
     const tr = new Transform();
     tr.width = o.width; tr.height = o.height;
@@ -1155,6 +1156,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const cos = p.dash.dd || p.dash.eval(z) ? 2 : p.cap.eval(z) !== 'round' ? 1 - 1 / (2 * w * w) : p.join.dd || p.join.eval(z) !== 'round' ? 2 * (w / (w + 1)) ** 2 - 1 : -1;
         strictest.set(k, Math.max(strictest.get(k) ?? -1, cos));
     }
+    // (svgParts compiles the sky and the light, after the awaits of the requests, while another render that runs at the
+    // same time can have set its global state for the expressions: #4376.)
+    compileFor(states);
     const parts = svgParts({
         tr, layers, items, pictures, views, labels, sky: style.sky as Record<string, unknown> | undefined, light: style.light, sprite, density: o.highDensity ? 2 : 1, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label,
         rootAttrs, firstView, precision: step,

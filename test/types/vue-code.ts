@@ -30,6 +30,7 @@ import type {RenderedFeature, QueriedFeature, FeaturePlace} from '@map-jr/map-jr
 const place = ref<FeaturePlace | undefined>([13.4, 52.5]);
 export const atPoint: ShallowRef<RenderedFeature[]> = useMapFeatures(() => [13.4, 52.5], {layers: ['building'], radius: 4});
 export const atBox: RenderedFeature[] = useMapFeatures([{x: 0, y: 0}, {x: 100, y: 100}]).value;
+export const wholeMap: RenderedFeature[] = useMapFeatures().value;
 export const fromSource: ShallowRef<QueriedFeature[]> = useMapSource('openmaptiles', place, {sourceLayers: ['building'], geometry: true});
 export const wholeSource: QueriedFeature[] = useMapSource(ref('openmaptiles')).value;
 // @ts-expect-error: `layers` is an option of useMapFeatures; useMapSource takes `sourceLayers`

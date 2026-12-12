@@ -473,6 +473,29 @@ export default async function labelQueries({page, mode}) {
             check(`[main] queryRenderedFeatures finds a fitted icon at pitch 60 on the box of icon-text-fit, as MapLibre GL JS does, with renderer ${renderer} (#3036)`,
                 typeof fittedMl === 'object' && fittedMl.side && ours.side && fittedMl.n > 20 && diff >= 0 && diff <= 0.15 * fittedMl.n, JSON.stringify({ml: [fittedMl.n, fittedMl.side], ours: [ours.n, ours.side], diff}));
         }
+        // `icon-text-fit-padding` is not multiplied by `icon-size`, as in MapLibre GL JS: with `icon-size: 3` and a padding of 30, the
+        // fitted icon of an image of 20 x 10 around the text "A" has the width that MapLibre GL JS gives it, within 3 px (#4200).
+        const fitSpan = (lib, renderer) => page.evaluate(async ([lib, renderer]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 3, fadeDuration: 0, attributionControl: false, style: {version: 8,
+                sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                layers: [{id: 't', type: 'symbol', source: 'p', layout: {'text-field': 'A', 'icon-image': 'a', 'icon-text-fit': 'both', 'icon-text-fit-padding': [30, 30, 30, 30], 'icon-size': 3}}]}});
+            m.addImage('a', {width: 20, height: 10, data: new Uint8Array(20 * 10 * 4).fill(255)});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+            const c = m.project([0, 0]);
+            let lo = Infinity, hi = -Infinity;
+            for (let dx = -250; dx <= 250; dx += 2) if ((await m.queryRenderedFeatures([c.x + dx, c.y], {layers: ['t']})).length) { lo = Math.min(lo, dx); hi = Math.max(hi, dx); }
+            m.remove(); el.remove();
+            return hi - lo;
+        }, [lib, renderer]).catch(e => String(e));
+        const fitSpanMl = await fitSpan('ml', 'main');
+        for (const renderer of ['main', 'worker']) {
+            const ours = await fitSpan('ours', renderer);
+            check(`[main] a fitted icon with icon-size 3 does not scale icon-text-fit-padding by it, as in MapLibre GL JS, with renderer ${renderer} (#4200)`,
+                typeof ours === 'number' && typeof fitSpanMl === 'number' && fitSpanMl > 40 && Math.abs(ours - fitSpanMl) <= 3, JSON.stringify({ml: fitSpanMl, ours}));
+        }
         // Of two icons without text whose boxes collide, the hidden one is not found, at its own point or over the whole
         // view: MapLibre GL JS finds only placed symbols (#2181).
         const hiddenIcons = await page.evaluate(async () => {

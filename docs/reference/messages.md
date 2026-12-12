@@ -1919,6 +1919,32 @@ setMinPitch(<p>): the pitch must be between 0 and the largest pitch, <maxPitch>.
 <member> has no effect: this library does not have that feature.
 ```
 
+## E4345
+
+`Error` `Main API`
+
+The last argument is the listener. The call does not throw: the map fires an "error" event, and the call returns a function that does nothing.
+
+`Production build`
+
+```text
+[map-jr-gl] E4345 https://map-jr.org/e/4345
+```
+
+`Development build`
+
+```text
+<method>(): the last argument is not a function.
+```
+
+```text
+<method>(): the last argument is not the listener function, or the call has too many arguments. Write watchSource(sourceId, listener), watchSource(sourceId, options, listener) or watchSource(sourceId, at, options, listener).
+```
+
+```text
+<method>(): the last argument is not the listener function, or the call has too many arguments. Write watchFeatures(listener), watchFeatures(options, listener) or watchFeatures(at, options, listener).
+```
+
 ## E10045
 
 `Error` `Compat entry`
@@ -3089,7 +3115,7 @@ new Map(): "<member>" is not an option of the map, so it has no effect. Did you 
 
 `Warning` `Both entries`
 
-A property of a GeoJSON feature is an object whose own "toString" and "valueOf" are not functions (for example {"toString": 1, "valueOf": 1}), and "text-field" or "icon-image" reads it with a token, an expression or "concat", "format", "upcase" or "downcase". Such a value cannot become text. It gives no text, and the other features of the source are drawn.
+A property of a GeoJSON feature is an object whose own "toString" and "valueOf" are not functions (for example {"toString": 1, "valueOf": 1}), and "text-field" or "icon-image" reads it with a token, or "icon-image" reads it with an expression. Such a value cannot become text. It gives no text, and the other features of the source are drawn.
 
 `Production build`
 
@@ -3239,6 +3265,24 @@ server render: the decoded images of the render would hold more than <PIXEL_BUDG
 controls: an item has no "key", so the map leaves it out. Build each item with a function such as navigation() or custom().
 ```
 
+## E4280
+
+`Warning` `Both entries`
+
+A GeoJSON geometry has null or text where a ring, a line or a position belongs, for example {"type": "Polygon", "coordinates": [null]}. The whole feature is left out and the other features of the source are drawn. MapLibre GL JS fails the whole source for null and draws the other features for text.
+
+`Production build`
+
+```text
+[map-jr-gl] E4280 https://map-jr.org/e/4280
+```
+
+`Development build`
+
+```text
+GeoJSON: a feature has a geometry with a part that is not an array (for example null or text where a ring, a line or a position belongs), so the whole feature is left out. Write each ring, line and position as an array.
+```
+
 ## E1582
 
 `Warning` `Server renderer`
@@ -3277,6 +3321,24 @@ number-format: Intl.NumberFormat does not accept the options <options> (<message
 
 ```text
 <where>: this is a <group> property. The map reads it here all the same, but MapLibre GL JS rejects the style. Move it to "<group>".
+```
+
+## E4283
+
+`Warning` `Both entries`
+
+A GeoJSON position has a coordinate that is not a finite number, for example [0, Infinity] or [NaN, 1]. The feature is left out and the other features of the source are drawn. MapLibre GL JS does not fail the source and has no warning.
+
+`Production build`
+
+```text
+[map-jr-gl] E4283 https://map-jr.org/e/4283
+```
+
+`Development build`
+
+```text
+GeoJSON: a feature has a position that is not an array of two finite numbers, so the whole feature is left out. Write each position as [longitude, latitude].
 ```
 
 ## E11683
@@ -3683,6 +3745,24 @@ A `<MapJrImage>` has no `alt`. The image is shown, and a screen reader has no te
 
 ```text
 <MapJrImage>: the image has no "alt". Write what the map shows, for example alt="Map of the old town of Bern", so that a screen reader can read it.
+```
+
+## E4295
+
+`Warning` `Both entries`
+
+"upcase" or "downcase" gets an object or an array, for example from ["get", "o"] where the property "o" is an object. Only a string has an upper or a lower case, and MapLibre GL JS also reports an error for it, so the expression gives no text.
+
+`Production build`
+
+```text
+[map-jr-gl] E4295 https://map-jr.org/e/4295 where=…
+```
+
+`Development build`
+
+```text
+<where>: the value is an object or an array, not a string, so it gives no text. Give it a string.
 ```
 
 ## E10495
