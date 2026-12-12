@@ -282,11 +282,13 @@ A tile is requested again when its `Cache-Control` or `Expires` header says that
 
 Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past its edges in the compat entry, as in MapLibre GL JS, and 16 pixels in the main entry (`@map-jr/map-jr-gl`).
 
-A geometry with `null` or text where a ring, a line or a position belongs (`{"type": "Polygon", "coordinates": [null]}`, a `null` position in a `LineString`, `{"type": "MultiPoint", "coordinates": [null]}`) fails the whole source in MapLibre GL JS, which fires `error` and draws none of its features (maplibre-gl 6.21.0).
+A geometry with `null` where a ring, a line or a position belongs (`{"type": "Polygon", "coordinates": [null]}`, a `null` position in a `LineString`, `{"type": "MultiPoint", "coordinates": [null]}`) fails the whole source in MapLibre GL JS. It fires `error` and draws none of the features of the source (maplibre-gl 6.21.0).
 
-For a ring that is text (`{"type": "Polygon", "coordinates": ["abc"]}`) MapLibre GL JS draws the other features. This library leaves out the feature with the bad part in each of these cases, writes the warning E4280 once, and draws the other features of the source.
+Text where an array belongs (`{"type": "Polygon", "coordinates": ["abc"]}`) does not fail the source in MapLibre GL JS, which draws the other features. In both cases this library leaves out the feature with the bad part, writes the warning E4280 once, and draws the other features of the source.
 
-A position with a coordinate that is not a finite number (`[0, Infinity]`, `[NaN, 1]`, `[1]`, or text that is not a number) does not fail the source in MapLibre GL JS, and it writes no warning. This library leaves out the feature, writes the warning E4283 once, and draws the other features. A coordinate that is a string of digits stays a number in both.
+A feature is left out whole. A `GeometryCollection` with one bad part draws none of its parts, including the valid ones, where MapLibre GL JS fails the source for a `null` part.
+
+A position with a coordinate that is not a finite number (`[0, Infinity]`, `[NaN, 1]`, `[1]`, or text that is not a number) does not fail the source in MapLibre GL JS, and it writes no warning. This library leaves out the feature, writes the warning E4283 once, and draws the other features. A coordinate that is a string of digits (`["1", "2"]`) is read as a number in both.
 
 ### `Marker` and `Popup`
 

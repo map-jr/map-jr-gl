@@ -290,13 +290,13 @@ export function prepareGeoJSON(data: any, promoteId?: string, generateId?: boole
             if (e !== 4280 && e !== 4283) throw e;
             out.length = n;
             // E4280: A GeoJSON geometry has null or text where a ring, a line or a position belongs, for example
-            // {"type": "Polygon", "coordinates": [null]}. The feature is left out and the other features of the source are
-            // drawn. MapLibre GL JS fails the whole source for most of these.
-            if (e === 4280) warnOnce('E4280 GeoJSON: a feature has a geometry with a part that is not an array (for example null or text where a ring, a line or a position belongs), so the feature is left out. Give each part an array.');
+            // {"type": "Polygon", "coordinates": [null]}. The whole feature is left out and the other features of the source are
+            // drawn. MapLibre GL JS fails the whole source for null and draws the other features for text.
+            if (e === 4280) warnOnce('E4280 GeoJSON: a feature has a geometry with a part that is not an array (for example null or text where a ring, a line or a position belongs), so the whole feature is left out. Write each ring, line and position as an array.');
             // E4283: A GeoJSON position has a coordinate that is not a finite number, for example [0, Infinity] or [NaN, 1].
             // The feature is left out and the other features of the source are drawn. MapLibre GL JS does not fail the
             // source and has no warning.
-            else warnOnce('E4283 GeoJSON: a feature has a position that is not an array of two finite numbers, so the feature is left out. Give each position as [longitude, latitude].');
+            else warnOnce('E4283 GeoJSON: a feature has a position that is not an array of two finite numbers, so the whole feature is left out. Write each position as [longitude, latitude].');
         }
         index++;
     }
