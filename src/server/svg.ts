@@ -799,10 +799,10 @@ export function svgParts(s: SVGScene): SVGParts {
             // its blur is in pixels of the screen.)
             const edge = (i.gx || i.gy) && !i.custom && !(still && !i.color && (s.sprite?.icons[i.name]?.pixelRatio || 1) === (s.density ?? 1)) ? i.k : 0;
             if (i.color) {
-                // (`edge` is a level of the field, and `g` is half the ramp of the edge, about one device pixel: one pixel of
+                // (`z` is the icon-size, against which the halo is measured, as in the map (#4382). `edge` is a level of the field, and `g` is half the ramp of the edge, about one device pixel: one pixel of
                 // the image is an eighth of the field, and the @2x sheet of `highDensity` is for two device pixels to a CSS
                 // pixel. A color with alpha is the cut field times the alpha.)
-                const ic = src.icon!, color = at(L?.p.iconColor, i.color), hc = at(L?.p.iconHalo, ic.halo), hw = at(L?.p.iconHaloWidth, ic.haloWidth), g = Math.max(0.0875 / i.k / (s.sprite?.icons[i.name]?.pixelRatio ?? 1), 0.01);
+                const ic = src.icon!, color = at(L?.p.iconColor, i.color), hc = at(L?.p.iconHalo, ic.halo), hw = at(L?.p.iconHaloWidth, ic.haloWidth), z = i.k * (s.sprite?.icons[i.name]?.pixelRatio ?? 1), g = Math.max(0.0875 / z, 0.01);
                 const pass = (c: number[], edge: number, g: number, src: string, out: string) => {
                     const k = 0.5 / g, a = c[3] < 1;
                     return `<feColorMatrix${src}${a ? '' : out} values="0 0 0 0 ${num(c[0])} 0 0 0 0 ${num(c[1])} 0 0 0 0 ${num(c[2])} 0 0 0 ${num(k)} ${num(0.5 - edge * k)}"/>` +
@@ -811,11 +811,12 @@ export function svgParts(s: SVGScene): SVGParts {
                 // The field goes through a blur of a quarter of a pixel of the image first. A filter of color matrices alone is cut by
                 // WebKit on the pixels of the image and then scaled, so that a magnified icon (`icon-size` 2) had an edge in steps of two
                 // device pixels; with the blur WebKit cuts on the device pixels, as Chromium does (#3252). Near the edge the field is
-                // a ramp, which the blur leaves as it is. (The halo of a fitted icon with the border reaches into the border, where
-                // the map cuts the field with a narrow ramp, as the width of its ramp comes from the field of the image alone: the ramp
-                // of that halo is half as wide.)
+                // a ramp, which the blur leaves as it is. (The halo of a fitted icon with the border reaches into the border. The ramp
+                // of that halo is half as wide, which is closer to the map, whose ramp has a fixed width in units of the field
+                // there (#4201): with the whole ramp, `icon-text-fit/sdf-dot-text-fit` differs from the map in 1.8% of its pixels
+                // against 1.5%.)
                 const look = `<feGaussianBlur stdDeviation="${num(edge ? 0.25 * i.k : 0.25)}" result="d"/>` + (hw > 0 && hc[3] > 0
-                    ? pass(hc, 0.75 - Math.min(0.7, hw / i.k / 8), (edge ? g / 2 : g) + Math.min(0.99, at(L?.p.iconHaloBlur, ic.haloBlur) * 1.19 / i.k / 8), '', ' result="h"') +
+                    ? pass(hc, 0.75 - Math.min(0.7, hw / z / 8), (edge ? g / 2 : g) + Math.min(0.99, at(L?.p.iconHaloBlur, ic.haloBlur) * 1.19 / z / 8), '', ' result="h"') +
                         pass(color, 0.75, g, ' in="d"', '') + '<feMerge><feMergeNode in="h"/><feMergeNode/></feMerge>'
                     : pass(color, 0.75, g, '', ''));
                 let id = filters.get(look);

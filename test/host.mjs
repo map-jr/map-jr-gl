@@ -512,7 +512,10 @@ for (const renderer of renderers) {
         // 2d. update() with the padding going from 0 to unset is no change, and does not cancel a running animation (#1351).
         const padKept = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
-            // (In a worker the engine can stall for 1 to 5 s on a machine without a GPU (#2303, sightings of #1418: `first`
+            // (In a worker the report of the `moveTo` jump can come after the call of `fitBounds`. Before the fix of #4327 that report
+            // ended the move: `moving` was false and the zoom stayed at 3 (`end: 3`, `atFirst: 3`). The check "[worker] the report of
+            // a jump before a fitBounds does not end its move (#4327)" tests that cause. The engine can also stall for 1 to 5 s on a machine
+            // without a GPU (#2303, sightings of #1418: `first`
             // 5032 to 5060, `moving: false`), so that the animation is never reported. An attempt in which no move was
             // seen shows nothing about the padding, and the check makes it again, up to three times. An attempt in which
             // the move was seen and the update cancelled it fails.)
@@ -2316,12 +2319,15 @@ for (const renderer of renderers) {
             extendData.before === 0 && extendData.after === 1 && extendData.jumps === 0, JSON.stringify(extendData));
 
         // 3d. A worker renderer keeps drawing while the page sets 10,000 points in each frame for 1 s (#856): at least 5 frames,
-        // and no stretch of more than 400 ms without a frame. Without the fix, the engine worker drew no frame until the
-        // updates stopped, because each update filled its queue with copies of the data. The check measures that stretch and
-        // not the number of frames, because the frame rate depends on the machine: with CPU_THROTTLE=4 on 2026-11-18, the
-        // fix gave 45 to 49 frames with stretches of 36 to 68 ms, and without it 0 to 2 frames with stretches of 824 to
-        // 1000 ms. A CI runner drew 20 to 24 frames (about 50 ms each). The newest data that a query sees during the second
-        // is not checked: it was as high without the fix. A smaller map has few tiles to build and kept up in some runs.
+        // and at most one update of the source on its way to the engine at a time. Without the fix, each update went to the
+        // engine worker at once and filled its queue with copies of the data, so that the engine drew no frame until the
+        // updates stopped. The page counts the `geojson` messages that it sends to the engine worker and the `geojsonDone`
+        // answers. The number on the way does not depend on the speed of the machine: on 2026-12-11 on an M-series Mac
+        // without the fix, it rose to 23 to 46 in Firefox and to 3 in Chromium, where the map drew about one frame for each
+        // update and a check of time saw no fault. With the fix it is 1. (Until 2026-12-11 the check failed on a stretch of
+        // more than 400 ms without a frame. A Firefox runner of CI, whose page ran only 30 frames in that second, drew 9 to
+        // 16 frames with stretches of 473 to 775 ms with the fix, #4229.) The newest data that a query sees during the second
+        // is not checked: it was as high without the fix.
         const streamName = `[${renderer}] 10,000 points set in each frame for 1 s: the map draws new data during that second (#856)`;
         if (renderer === 'worker' && !await workerRenders(page)) skip(streamName, noWorkerRender);
         else if (renderer === 'worker') {
@@ -2331,8 +2337,18 @@ for (const renderer of renderers) {
                 const pre = Array.from({length: 70}, (_, i) => points(i));
                 const spec = {style: t.style, initialView: {center: [-74.0065, 40.7085], zoom: 13}, renderer, attribution: false,
                     sources: {v: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}, layers: [{id: 'v-dots', type: 'circle', source: 'v', paint: {'circle-radius': 3}}]};
-                const host = t.lib.createMap(el, spec);
-                await t.idle(host);
+                // (The page of /bench gives each worker its own `postMessage`: the counter wraps it. The map starts its engine
+                // worker after an `await`, so the wrapper stays until the map is idle.)
+                let sent = 0, done = 0, most = 0;
+                const Real = window.Worker;
+                window.Worker = function (...a) {
+                    const w = new Real(...a), post = w.postMessage.bind(w);
+                    w.addEventListener('message', e => { if (e.data?.type === 'geojsonDone') done++; });
+                    w.postMessage = (m, ...rest) => { if (m?.type === 'geojson') most = Math.max(most, ++sent - done); return post(m, ...rest); };
+                    return w;
+                };
+                let host;
+                try { host = t.lib.createMap(el, spec); await t.idle(host); } finally { window.Worker = Real; }
                 host.update({...spec, data: {v: pre[0]}});
                 await t.idle(host);
                 let frames = 0, newest = 0, asking = false, updates = 0, last = 0, gap = 0;
@@ -2345,10 +2361,10 @@ for (const renderer of renderers) {
                 gap = Math.round(Math.max(gap, 1000 - last));
                 const used = host.state.get().renderer;
                 off(); host.destroy(); el.remove();
-                return {frames, updates, gap, newest, used};
+                return {frames, updates, gap, newest, used, sent, most};
             }, renderer);
             if (stream.used !== 'worker') skip(streamName, 'the map fell back to the main thread');
-            else check(streamName, stream.frames >= 5 && stream.gap <= 400, JSON.stringify(stream));
+            else check(streamName, stream.frames >= 5 && stream.sent > 1 && stream.most === 1, JSON.stringify(stream));
         }
 
         // 3d. setFeatureState and removeFeatureState of the host: queryFeatures reads the state, the fill draws it, and a new style keeps it (#485).
@@ -7037,6 +7053,32 @@ for (const visualizePitch of [undefined, true]) {
     await page.close();
 }
 
+// #4327: with the worker renderer, the report of a `moveTo` jump that comes after the call of a `fitBounds` does not end the
+// move of the `fitBounds`. The page holds the `ease` command for 400 ms on its way to the worker, so that the engine reports
+// the jump first, as a loaded machine does: `moving` was then false for the whole flight, and the camera stayed at the jump.
+if (renderers.includes('worker')) {
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        const flight = await page.evaluate(async () => {
+            const W = window.Worker, wait = ms => new Promise(r => setTimeout(r, ms));
+            window.Worker = class extends W { postMessage(m, ...rest) { if (m?.type === 'ease') setTimeout(() => super.postMessage(m, ...rest), 400); else super.postMessage(m, ...rest); } };
+            const lib = await import('/dist/map-jr-gl.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:600px;z-index:99'}));
+            const host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer: 'worker', attribution: false, initialView: {center: [-74, 40.7], zoom: 14}});
+            await new Promise(r => host.state.subscribe(s => s.loaded, v => v && r()));
+            await wait(500);
+            host.moveTo({center: [-74.01, 40.71], zoom: 3});
+            host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]], {duration: 1500});
+            const early = [];
+            for (let i = 0; i < 6; i++) { await wait(60); early.push(host.state.get().moving); }
+            await wait(1800);
+            return {early, end: host.state.get().view.zoom, moving: host.state.get().moving};
+        });
+        check('[worker] the report of a jump before a fitBounds does not end its move (#4327)', flight.early.every(Boolean) && flight.end > 12, JSON.stringify(flight));
+    } catch (e) { check('[worker] a jump before a fitBounds: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
 // #548: a fast drag that starts on the compass and crosses the map ends at the same bearing as a slow one, with the
 // mouse and with a finger and with either renderer: the drag adds up its own bearing. (It read getBearing() back at each
 // move, and with the worker renderer that is the camera that the engine last reported, so a fast drag lost turns.)
@@ -8859,16 +8901,16 @@ for (const renderer of renderers) {
         await page.evaluate(async renderer => {
             const lib = await import('/dist/map-jr-gl.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
-            const spec = font => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+            const spec = (font, field = 'iiiiiiiiiiii', spacing = 0) => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
                 data: {pts: {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]}},
-                layers: [{id: 'l', type: 'symbol', source: 'pts', layout: {'text-field': 'iiiiiiiiiiii', 'text-font': font, 'text-size': 20}, paint: {'text-color': '#000'}}],
+                layers: [{id: 'l', type: 'symbol', source: 'pts', layout: {'text-field': field, 'text-font': font, 'text-size': 20, 'text-letter-spacing': spacing}, paint: {'text-color': '#000'}}],
                 initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false, fontFamily: 'sans-serif'});
             const host = lib.createMap(el, spec(['No Such Font A']));
             const idle = () => new Promise(r => { const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); setTimeout(r, 15000); });
-            window.label = async font => { host.update(spec(font)); await new Promise(r => setTimeout(r, 300)); await idle(); await new Promise(r => setTimeout(r, 300)); };
+            window.label = async (font, field, spacing) => { host.update(spec(font, field, spacing)); await new Promise(r => setTimeout(r, 300)); await idle(); await new Promise(r => setTimeout(r, 300)); };
         }, renderer);
-        const width = async font => {
-            await page.evaluate(font => window.label(font), font);
+        const width = async (font, field, spacing) => {
+            await page.evaluate(a => window.label(...a), [font, field, spacing]);
             const b64 = (await page.screenshot({clip: {x: 0, y: 0, width: 400, height: 300}})).toString('base64');
             return page.evaluate(async b64 => {
                 const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
@@ -8882,10 +8924,19 @@ for (const renderer of renderers) {
         const sans = await width(['No Such Font A']), mono = await width(['monospace']), stack = await width(['No Such Font A', 'No Such Font B Bold', 'monospace']);
         check(`[${renderer}] text-font: an unquoted generic family and the later names of a stack are used before fontFamily (#927)`,
             sans > 10 && mono > sans * 1.5 && Math.abs(stack - mono) <= 3, JSON.stringify({sans, mono, stack}));
+        // text-letter-spacing goes after each grapheme of a script that the canvas shapes, and not only of Latin, as in MapLibre
+        // GL JS (#4322, #4379). At 20 px, 0.5 em is 10 px for each gap: Thai has 12 graphemes, Devanagari 3 and Hebrew 7.
+        const gain = {};
+        for (const [name, text, gaps] of [['thai', 'กรุงเทพมหานคร', 11], ['devanagari', 'नमस्ते', 2], ['hebrew', 'ירושלים', 6]]) {
+            const plain = await width(['sans-serif'], text, 0), spaced = await width(['sans-serif'], text, 0.5);
+            gain[name] = {plain, spaced, want: gaps * 10, ok: plain > 10 && Math.abs(spaced - plain - gaps * 10) <= 4};
+        }
+        check(`[${renderer}] text-letter-spacing spaces the graphemes of Thai, Devanagari and Hebrew, as in MapLibre GL JS (#4322, #4379)`,
+            Object.values(gain).every(g => g.ok), JSON.stringify(gain));
     } catch (e) { check(`[${renderer}] the text-font stack was checked`, false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
 // (Chromium on 2026-11-19 printed 158 results with RENDERER=main and 94 with RENDERER=worker.)
-tally((renderers.includes('main') ? 147 : 0) + (renderers.includes('worker') ? 86 : 0));
+tally((renderers.includes('main') ? 148 : 0) + (renderers.includes('worker') ? 87 : 0));
 await browser.close();
 process.exit(failed ? 1 : 0);

@@ -415,6 +415,77 @@ export default async function linesPatterns({page, mode, decodes, canWorker}) {
         check(`[${mode}] compat: the halo of an SDF icon is not drawn under its fill, so icon-opacity 0.5 shows no halo color (#3222)`,
             r.px?.[0] > 240 && Math.abs(r.px[1] - 127) < 20 && Math.abs(r.px[2] - r.px[1]) < 12, JSON.stringify(r));
     }
+    // #4201: the halo of an SDF icon that icon-text-fit stretches fades as in MapLibre GL JS, whose edge has a width fixed
+    // in units of the distance field, so that the stretch widens it. On the row through the anchor, the outer edge of a
+    // halo of 3 px around a field of 0.125 for each pixel of the image has the levels 232, 176, 107, 44 and 5 of red and
+    // green there (MapLibre GL JS in headless Chromium); before the fix it went from 250 to 26 in one pixel.
+    {
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json();
+            const font = style.layers.find(l => l.layout?.['text-font'])?.layout['text-font'];
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, fadeDuration: 0, style: {version: 8, glyphs: style.glyphs,
+                sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+            await new Promise(res => m.once('load', res));
+            const n = 40, data = new Uint8Array(n * n * 4);
+            for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+                const d = -Math.max(12 - (x + 0.5), x + 0.5 - 28, 12 - (y + 0.5), y + 0.5 - 28);
+                data[(y * n + x) * 4 + 3] = Math.max(0, Math.min(255, Math.round(192 + 32 * d)));
+            }
+            await m.addImage('sq', {width: n, height: n, data}, {sdf: true});
+            m.addLayer({id: 's', type: 'symbol', source: 'p', layout: {'text-field': 'MMMM', 'text-font': font, 'text-size': 20, 'icon-image': 'sq', 'icon-text-fit': 'both',
+                'icon-text-fit-padding': [14, 30, 14, 30], 'icon-allow-overlap': true, 'text-allow-overlap': true}, paint: {'icon-color': '#f00', 'icon-halo-color': '#00f', 'icon-halo-width': 3, 'text-opacity': 0}});
+            let ramp = null;
+            for (const t0 = performance.now(); performance.now() - t0 < 30000;) {
+                const bmp = await createImageBitmap(await m.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                const row = g.getImageData(0, bmp.height >> 1, bmp.width, 1).data, x0 = [...Array(bmp.width).keys()].find(x => row[x * 4] < 250);
+                // (The text is shaped once its glyphs load: the icon is stretched then, and its halo is blue in the middle of its edge.)
+                if (x0 !== undefined && x0 < bmp.width / 2 - 30) { ramp = [0, 1, 2, 3, 4].map(k => row[(x0 + k) * 4]); break; }
+                await new Promise(res => setTimeout(res, 100));
+            }
+            m.remove(); el.remove();
+            return {ramp};
+        }, mode);
+        check(`[${mode}] compat: the halo of an SDF icon that icon-text-fit stretches fades over about 5 px, as in MapLibre GL JS (#4201)`,
+            !!r.ramp && [232, 176, 107, 44, 5].every((v, k) => Math.abs(r.ramp[k] - v) <= 20), JSON.stringify(r));
+    }
+    // #4382: the halo of an SDF icon is measured against icon-size, as in MapLibre GL JS (`fontScale`), not against the
+    // pixelRatio of the image. A circle with the same field for each pixel of the screen at pixelRatio 1 and 2 and
+    // icon-halo-width 2 has 4 red pixels across its middle row at both (MapLibre GL JS); before the fix the image with
+    // pixelRatio 2 had 8.
+    {
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), red = {};
+            for (const pr of [1, 2]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+                const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, fadeDuration: 0, pixelRatio: 1, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+                await new Promise(res => m.once('load', res));
+                const n = 48 * pr, data = new Uint8Array(n * n * 4);
+                for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+                    const d = Math.hypot(x + 0.5 - n / 2, y + 0.5 - n / 2) - 10 * pr;
+                    data[(y * n + x) * 4 + 3] = Math.max(0, Math.min(255, Math.round(192 - d * 32 / pr)));
+                }
+                await m.addImage('dot', {width: n, height: n, data}, {sdf: true, pixelRatio: pr});
+                m.addLayer({id: 'i', type: 'symbol', source: 'p', layout: {'icon-image': 'dot', 'icon-allow-overlap': true}, paint: {'icon-color': '#000', 'icon-halo-color': '#f00', 'icon-halo-width': 2}});
+                for (const t0 = performance.now(); performance.now() - t0 < 30000;) {
+                    const bmp = await createImageBitmap(await m.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d');
+                    g.drawImage(bmp, 0, 0);
+                    const row = g.getImageData(0, bmp.height >> 1, bmp.width, 1).data;
+                    let dark = 0, hits = 0;
+                    for (let x = 0; x < bmp.width; x++) { const R = row[x * 4], G = row[x * 4 + 1]; if (R < 100 && G < 100) dark++; else if (R > 150 && G < 100) hits++; }
+                    // (The icon is drawn once its image is placed: its fill is dark across the middle of the row then.)
+                    if (dark > 10) { red[pr] = hits; break; }
+                    await new Promise(res => setTimeout(res, 100));
+                }
+                m.remove(); el.remove();
+            }
+            return red;
+        }, mode);
+        check(`[${mode}] compat: the halo of an SDF icon is as wide from an image with pixelRatio 2 as with pixelRatio 1, as in MapLibre GL JS (#4382)`,
+            r[1] > 0 && r[1] <= 6 && Math.abs(r[2] - r[1]) <= 1, JSON.stringify(r));
+    }
     // #1433: a distance-field image as fill-pattern is drawn in fill-color, also a fill-color for each feature, as in
     // MapLibre GL JS (its shader fillPattern with u_sdf_pattern). The image is inside its outline everywhere.
     {
@@ -756,8 +827,17 @@ export default async function linesPatterns({page, mode, decodes, canWorker}) {
     // #979: 500 × updateImage of a 64 × 64 image in one task send the pixels once (16 KB), not 500 times, and the
     // icon shows the pixels of the last call. (Each call sent its pixels, 8 MB in all, and at a pixel ratio of 3 the
     // pixels went at 192 × 192: the bench scenario `images` ended the Safari page on an iPhone.)
-    {
-        const r = await page.evaluate(async mode => {
+    // The count reads the messages to the engine worker, so the part of the worker renderer needs a map that draws in a
+    // worker: it skips where the browser cannot (WebKit on Linux and Windows), and runs on its own page, because on the
+    // page of the demo an engine worker of an earlier check that drew no first frame within 5 seconds (Firefox) makes
+    // each later map draw on the main thread (#4196), and the check counted 0 bytes and passed (#4375).
+    const name979 = `[${mode}] compat: 500 × updateImage in one task send the pixels once and draw the last ones (#979)`;
+    if (mode === 'worker' && !canWorker) skip(name979, noWorkerRender);
+    else {
+        const own = mode === 'worker' && await browser.newPage();
+        const on = own || page;
+        if (own) await own.goto(`${new URL(page.url()).origin}/style.json`);
+        const r = await on.evaluate(async mode => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
             const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
@@ -783,11 +863,12 @@ export default async function linesPatterns({page, mode, decodes, canWorker}) {
                 g.drawImage(bmp, 0, 0);
                 px = Array.from(g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data);
             }
+            const renderer = m.renderer;
             m.remove(); el.remove();
-            return {bytes, px};
-        }, mode);
-        check(`[${mode}] compat: 500 × updateImage in one task send the pixels once and draw the last ones (#979)`,
-            (mode !== 'worker' || r.bytes <= 2 * 64 * 64 * 4) && r.px?.[2] > 200 && r.px[0] < 60, JSON.stringify(r));
+            return {bytes, px, renderer};
+        }, mode).catch(e => ({error: String(e)})).finally(() => own && own.close());
+        // (In the worker renderer the pixels go once: 16 KB, and at most twice that. 0 bytes means that nothing was counted.)
+        check(name979, (mode !== 'worker' || r.renderer === 'worker' && r.bytes > 0 && r.bytes <= 2 * 64 * 64 * 4) && r.px?.[2] > 200 && r.px[0] < 60, JSON.stringify(r));
     }
     // #1739: a raster image (a PNG file, a canvas) is stored at its own size, as in MapLibre GL JS, also when its pixel
     // ratio is not the map's. Drawn first at the size of the screen (20 × 20 here), it was filtered twice and drew
