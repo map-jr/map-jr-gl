@@ -885,6 +885,16 @@ async function overlayFaults({page, mode}) {
         });
         check(`[${mode}] compat: Popup.addTo without setLngLat or without content adds nothing to the page until it has both, as in MapLibre GL JS (#4311)`,
             !empty.noPlace && !empty.noText && empty.open && empty.later, JSON.stringify(empty));
+        // A marker or popup on the world copy near the center gives the longitude of that copy, as in MapLibre GL JS.
+        const copy = await page.evaluate(() => {
+            const mod = window.ofMod, [, m] = window.ofMaps;
+            const marker = new mod.Marker().setLngLat([-170, 0]).addTo(m), popup = new mod.Popup({animate: false}).setLngLat([-170, 10]).setText('x').addTo(m);
+            const out = {marker: marker.getLngLat().lng, popup: popup.getLngLat().lng};
+            marker.remove(); popup.remove();
+            return out;
+        });
+        check(`[${mode}] compat: getLngLat() of a marker and a popup on the world copy near the center gives the longitude of that copy, as in MapLibre GL JS (#4311)`,
+            copy.marker === 190 && copy.popup === 190, JSON.stringify(copy));
     } catch (e) { check(`[${mode}] the overlay faults of #4311: the test run was completed`, false, String(e.message).split('\n')[0]); }
     finally { await page.evaluate(() => { for (const m of window.ofMaps ?? []) m.remove(); for (const el of window.ofEls ?? []) el.remove(); }).catch(() => {}); }
 }

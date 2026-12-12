@@ -25,6 +25,11 @@ const accepted = (type: string, options: Record<string, unknown>, names: string[
 };
 import {toLngLat, type LngLatLike as Where} from './geo/geo.ts';
 import type {Map as CoreMap} from './page/map.ts';
+/** The position on the copy of the world that the map draws the overlay at, as in MapLibre GL JS (see `shownLng`; #4311). */
+const shown = (map?: CoreMap, at?: [number, number]): [number, number] | undefined => {
+    const lng = map && at && (map as CompatMap).shownLng(at[0]);
+    return lng === undefined || lng === at![0] ? at : [lng, at![1]];
+};
 /**
  * The popup of the core with the options `focusAfterOpen`, `closeOnMove`, `trackPointer` and `subpixelPositioning` of
  * MapLibre GL JS. `locationOccludedOpacity` has no effect.
@@ -48,7 +53,7 @@ export class Popup extends CorePopup {
         const position = this.update;
         this.update = () => {
             if (this.pointer === null) return;
-            if (this.map && this.pointer) this.lngLat = toLngLat(this.map.unproject(this.pointer));
+            this.lngLat = this.map && this.pointer ? toLngLat(this.map.unproject(this.pointer)) : shown(this.map, this.lngLat);
             position();
         };
         this.round = options.subpixelPositioning ? Number : Math.round;
@@ -106,7 +111,12 @@ export class Marker extends CoreMarker {
     // The pin of the compat entry has its tip 35 pixels from the top of its box, as in MapLibre GL JS.
     protected override makePin(options: MarkerOptions) { return pin(options, 35); }
     // The default pin has the anchor `center` and the offset [0, -14], as in MapLibre GL JS. The main entry keeps `bottom` and [0, 0].
-    constructor(options: MarkerOptions = {}) { super(options.element ? options : {...options, anchor: options.anchor ?? 'center', offset: options.offset ?? [0, -14]}); this.setSubpixelPositioning(!!options.subpixelPositioning); }
+    constructor(options: MarkerOptions = {}) {
+        super(options.element ? options : {...options, anchor: options.anchor ?? 'center', offset: options.offset ?? [0, -14]});
+        const place = this.update;
+        this.update = () => { this.lngLat = shown(this.map, this.lngLat); place(); };
+        this.setSubpixelPositioning(!!options.subpixelPositioning);
+    }
     /**
      * Places the marker on fractions of a pixel (`true`) or on whole pixels (`false`, the default). As in MapLibre GL JS,
      * a marker without it is on fractions of a pixel while the map moves and on a whole pixel after `moveend` (#2160), and `setLngLat` rounds even while the map moves (#2226).
