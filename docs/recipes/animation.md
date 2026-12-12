@@ -107,9 +107,11 @@ setInterval(() => map.patch({data: {me: located(nextPosition())}}), 1000);
 // 500px"></div>. The map follows a location dot with a pulsing halo. Below the
 // map, it adds a button "Follow", which is shown after a drag ends the follow.
 // The compat entry has no `animations`, `live` sources or `follow`, so the page
-// changes the halo, the dot and the camera in each frame, as with MapLibre GL
-// JS.
-import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
+// draws the dot as a Marker, moves it in each frame and moves the camera when
+// the dot leaves the middle of the map, as with MapLibre GL JS. A GeoJSON
+// source that changes in each frame would load its tiles again each time, and
+// `map.loaded()` would never be true.
+import {Map, Marker} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 
@@ -124,14 +126,36 @@ const nextPosition = () => {
   const t = 1 - Math.abs((step++ % (2 * STEPS)) - STEPS) / STEPS;
   return [FROM[0] + (TO[0] - FROM[0]) * t, FROM[1] + (TO[1] - FROM[1]) * t];
 };
-const located = lngLat => ({
-  type: 'Feature',
-  id: 'me',
-  properties: {},
-  geometry: {type: 'Point', coordinates: lngLat},
-});
 
 const start = nextPosition();
+// The marker element is a dot with a halo. The CSS animation grows the halo
+// from 8 to 24 pixels (the scale 1 to 3 of a circle of 8 pixels of radius) and
+// fades it out in 1.5 seconds, and it stops when the user asks for reduced
+// motion.
+document.head.append(
+  Object.assign(document.createElement('style'), {
+    textContent: `
+  .me { position: relative; width: 0; height: 0; }
+  .me::before, .me::after {
+    content: ''; position: absolute; border-radius: 50%; box-sizing: border-box;
+    background: #2f7fd1;
+  }
+  .me::before {
+    left: -8px; top: -8px; width: 16px; height: 16px; opacity: 0.6;
+    animation: me-halo 1.5s cubic-bezier(0, 0, 0.5, 1) infinite;
+  }
+  .me::after {
+    left: -9px; top: -9px; width: 18px; height: 18px; border: 2px solid #fff;
+  }
+  @keyframes me-halo {
+    from { transform: scale(1); opacity: 0.6; }
+    to { transform: scale(3); opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { .me::before { animation: none; } }`,
+  }),
+);
+const element = Object.assign(document.createElement('div'), {className: 'me'});
+
 const map = new Map({
   container: 'map',
   style,
@@ -160,48 +184,25 @@ setInterval(() => {
   to = nextPosition();
   since = performance.now();
 }, 1000);
-// The halo does not pulse when the user asks for reduced motion.
-const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+const marker = new Marker({element}).setLngLat(start).addTo(map);
 
-const frame = now => {
+const frame = () => {
   const lngLat = shown();
-  map.getSource('me').setData(located(lngLat));
-  if (following) map.jumpTo({center: lngLat});
-  if (!reduced.matches) {
-    // The halo grows from 8 to 24 pixels and fades out in 1.5 seconds, and
-    // starts again (ease-out).
-    const t = 1 - (1 - (now % 1500) / 1500) ** 2;
-    map.setPaintProperty('me-halo', 'circle-radius', 8 + 16 * t);
-    map.setPaintProperty('me-halo', 'circle-opacity', 0.6 * (1 - t));
+  marker.setLngLat(lngLat);
+  if (following) {
+    // The camera moves only when the dot is more than 80 pixels from the
+    // center. Each move of the camera makes the map wait for its tiles again,
+    // so a move in every frame would keep `map.loaded()` false.
+    const at = map.project(lngLat),
+      box = map.getContainer();
+    if (
+      Math.hypot(at.x - box.clientWidth / 2, at.y - box.clientHeight / 2) > 80
+    )
+      map.jumpTo({center: lngLat});
   }
   requestAnimationFrame(frame);
 };
-
-map.on('load', () => {
-  map.addSource('me', {type: 'geojson', data: located(start)});
-  map.addLayer({
-    id: 'me-halo',
-    type: 'circle',
-    source: 'me',
-    paint: {
-      'circle-radius': 8,
-      'circle-opacity': 0.6,
-      'circle-color': '#2f7fd1',
-    },
-  });
-  map.addLayer({
-    id: 'me-dot',
-    type: 'circle',
-    source: 'me',
-    paint: {
-      'circle-radius': 7,
-      'circle-color': '#2f7fd1',
-      'circle-stroke-width': 2,
-      'circle-stroke-color': '#fff',
-    },
-  });
-  requestAnimationFrame(frame);
-});
+requestAnimationFrame(frame);
 // A drag ends the follow.
 map.on('dragstart', () => {
   following = false;
@@ -622,9 +623,13 @@ export default function Animation() {
 - A map with animations still reports `idle` once its style and tiles have loaded. The code of the animations loads on
   demand, with one request.
 
-The compat example (`@map-jr/map-jr-gl/maplibre-compat`) does the work on the page in each frame, as an app for
-MapLibre GL JS does. It calls `setPaintProperty` for the halo, `setData` with a position between the last two
-positions for the dot, and `jumpTo` for the camera until the event `dragstart`.
+The compat example (`@map-jr/map-jr-gl/maplibre-compat`) draws the dot as a `Marker`, as an app for MapLibre GL JS does. The
+element of the marker has the dot and the halo, and a CSS animation pulses the halo (it stops under
+`prefers-reduced-motion`). The page calls `marker.setLngLat` in each frame with a position between the last two
+positions, and `jumpTo` for the camera until the event `dragstart`.
+
+The page does not call `setData` in each frame, because a
+GeoJSON source that changes in each frame loads its tiles again, and `map.loaded()` would never be true.
 
 ## Limits
 
