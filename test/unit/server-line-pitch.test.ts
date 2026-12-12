@@ -4,7 +4,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {renderToSVG} from '../../src/server.ts';
-import {Transform} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 
 const line = (coordinates: number[][]) => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates}});
 const render = async (pitch: number, coordinates: number[][]) => (await renderToSVG({

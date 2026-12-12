@@ -10,6 +10,7 @@ import {trustedScriptURL} from './page/trusted.ts';
 
 // What the parts that load on demand (parts.ts) take from this file. A part file is built with these modules left
 // out, and reads them from `MapJrWorker`, the global of this file (see build.mjs).
+export {EngineTransform} from './geo/engine-transform.ts';
 export {EXTENT, TILE_SIZE, Transform, clamp, demLevel, keepSize, latFromMerc, lngFromMerc, mercX, mercY, flats, projectionOf, projections, touches} from './geo/geo.ts';
 export {SHADERS, VS_COMMON, FS_CLIP_SCREEN, TERRAIN_GLSL, lightOnMap, opaque, skyValues} from './engine/gl.ts';
 export {boxAround, flatSize, groundSteps, liftOf, lineCircles, padBy, perspective, quadBox, renderItems, stretchAt} from './labels/placement.ts';
@@ -147,10 +148,18 @@ scope.onmessage = e => {
         // a page whose `render` listeners take longer than a frame of the worker got a queue of frames that grew during a
         // move, and its camera (`project()`, the markers) trailed the drawn picture by up to a second (#4063). A `frame`
         // that waits goes before `idle`, because `render` comes before `idle`.
-        let engine: Engine, frames = 0;
+        // In WebKit (`m.late`) a `frame` after the first goes in a task after the one that drew it, and the messages after it
+        // wait behind it (`late`): the frame of the `OffscreenCanvas` goes to the page at the end of the task that drew it, and
+        // a `frame` posted in that task reached the page before the frame, so that a read of the canvas in a handler of
+        // `render` got the frame before (#4192). Chromium and Firefox put the frame on the canvas before the message. The first
+        // `frame` goes at once: the first read of the canvas in WebKit is blank anyway, and the page reads it as early as it
+        // can for the reads at `idle` (`firstRead` in map.ts, #965).
+        let engine: Engine, frames = 0, late = 0, drawn = 0;
         const emit = (ev: {type: string}) => {
             if (ev.type == 'idle') seen();
-            if (ev.type != 'frame' || !frames++) scope.postMessage(ev); else frames = 2;
+            if (ev.type == 'frame' && frames++) frames = 2;
+            else if (late || ev.type == 'frame' && m.late && drawn++) { late++; setTimeout(() => { late--; scope.postMessage(ev); }); }
+            else scope.postMessage(ev);
         };
         const seen = () => { if (frames > 1) { frames = 0; emit({type: 'frame'}); } };
         // (The code of a part that the page fetched still comes after the engine has started: #1849.)

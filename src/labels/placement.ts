@@ -1,4 +1,5 @@
-import {type Mat, type Transform, type TileID, EXTENT, tileOrder} from '../geo/geo.ts';
+import {type Mat, type TileID, EXTENT, tileOrder} from '../geo/geo.ts';
+import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {mapTranslate, type CompiledLayer, type SpriteIcon} from '../style/style.ts';
 import {anchors as lineAnchors, justification, withRings, type LabelSrc} from '../tiles/tile.ts';
 import {BASELINE, EM, UPRIGHT, type Shaped, type ShapedLine, type Shaper} from './text.ts';

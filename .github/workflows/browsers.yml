@@ -1,6 +1,9 @@
 # Measures and checks the library in Chromium, Firefox and WebKit on Linux, macOS and Windows. When it is started by
 # hand, it can also run Safari itself (on macOS and, when asked, in the iOS Simulator).
 # The results go to the branch "bench-results" (one file for each system and browser, and a README with all of them).
+# The workflow "On demand" calls this workflow with `safari_only: true` when a pull request gets the label `run: safari`
+# (#4416): only the Safari job runs, on the commit of the pull request, and the branch bench-results is not written. A
+# called workflow sees the event of its caller, so such a run has the event `pull_request`, which no trigger here has.
 name: Browsers
 on:
   push:
@@ -30,6 +33,13 @@ on:
         type: choice
         options: [all, chromium, firefox, webkit]
         default: all
+  # Only safari_only: the other inputs are empty in a call, as they are for a push.
+  workflow_call:
+    inputs:
+      safari_only:
+        description: Run only the Safari job, and do not write the branch bench-results
+        type: boolean
+        default: false
 # Only the job "publish" writes (the branch bench-results); it runs no code of the commit (#4072).
 permissions:
   contents: read
@@ -39,8 +49,10 @@ permissions:
 # run that writes bench-results (a push, a start by hand without safari_only) stays in the group "browsers", so two of
 # them never write the branch at the same time. For a push, "inputs" is empty and the group is "browsers". A run with
 # only_os or only_browser (other than "all") runs only those behavior tests and writes nothing, so it has a group for its ref.
+# A call from "On demand" (event pull_request) has a group for the pull request, so that it neither waits for nor
+# replaces a start by hand with safari_only.
 concurrency:
-  group: ${{ inputs.safari_only && 'browsers-safari-only' || (inputs.only_os && inputs.only_os != 'all' || inputs.only_browser && inputs.only_browser != 'all') && format('browsers-only-{0}', github.ref) || 'browsers' }}
+  group: ${{ inputs.safari_only && github.event_name == 'pull_request' && format('browsers-safari-only-{0}', github.ref) || inputs.safari_only && 'browsers-safari-only' || (inputs.only_os && inputs.only_os != 'all' || inputs.only_browser && inputs.only_browser != 'all') && format('browsers-only-{0}', github.ref) || 'browsers' }}
   cancel-in-progress: false
 jobs:
   # The benchmark and the behavior tests are separate jobs, so that a slow benchmark cannot leave the tests without time
@@ -182,7 +194,8 @@ jobs:
   # macOS; test/bench/webdriver.mjs speaks to it. The machine has a virtual GPU, so the frame rates say little; what
   # counts here is what Safari can do (OffscreenCanvas in a worker and its contexts), which renderer the map takes,
   # and that the benchmark runs to its end.
-  # The job runs only when the workflow is started by hand with "safari" or "safari_only": it tells little that changes
+  # The job runs only when the workflow is started by hand with "safari" or "safari_only", or for the label `run: safari`
+  # of a pull request (a call with safari_only): it tells little that changes
   # from one merge to the next, and it would make each run of the workflow longer.
   # Known on this machine (2026-11-12, Safari 27.2): the WebGL context of a worker is lost at once, so the scenarios of
   # the worker renderer fail here. On a Mac with a GPU the worker renderer works in the same Safari (the owner's check).

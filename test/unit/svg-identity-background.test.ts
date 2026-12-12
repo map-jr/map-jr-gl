@@ -1,7 +1,8 @@
 // The background of an identity map is drawn on the world square only, not over the whole view (#2804).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, IDENTITY} from '../../src/geo/geo.ts';
+import {IDENTITY} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {renderSVG} from '../../src/server/svg.ts';
 import {compileLayer} from '../../src/style/style.ts';
 

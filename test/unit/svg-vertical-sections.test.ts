@@ -2,7 +2,7 @@
 // "font-scale" as long as it is in the browser (#3105), and a Latin letter upright in its place (#3389).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {renderSVG} from '../../src/server/svg.ts';
 import {loadColumns, EstimateShaper, EM} from '../../src/labels/text.ts';
 
