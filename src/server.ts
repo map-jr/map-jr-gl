@@ -840,6 +840,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         if (v) for (const id of dz ? cover(source, src.minzoom, src.maxzoom, src.tileSize) : ideal) if (!outside(src, id.z, id.x, id.y)) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX)) urls.push(url); }
         const urlOf = new Map<string, string>();
         const rasters = new Map<string, Promise<TileImage | ElevationTile | string | 0 | false | null | undefined>>();
+        const ancestors = new Map<string, Promise<TileIR | null>>();
         let extra = 0;
         // (The bytes of the raster tiles whose header allows alpha, for the image of the view below.)
         const tileBytes = new Map<TileImage, Uint8Array>();
@@ -877,7 +878,28 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                 }
                 return;
             }
-            loaded.set(id.key, await builder.loadIR({id: req++, source, url, at: [id.z, id.x, id.y], z: id.z, overscaled: (id.z >= maxzoom || dz < 0) && Math.floor(tr.zoom), maxZoom: v ? tr.maxZoom : undefined}));
+            const ask = (url: string, cut?: [number, number, number], again?: boolean) => builder.loadIR({id: req++, source, url, at: [id.z, id.x, id.y], cut, again, z: id.z, overscaled: (id.z >= maxzoom || dz < 0) && Math.floor(tr.zoom), maxZoom: v ? tr.maxZoom : undefined});
+            let ir = await ask(url);
+            // A vector tile of a `sparse` source that the server does not have (404, or none in a PMTiles archive) is built from
+            // its nearest ancestor that the server has, cut to the tile and laid out at the zoom of the tile, as the map does
+            // (`standIn` in engine.ts). Each ancestor is requested once for all of its children, within `maxTiles`. An ancestor
+            // that fails ends the search and leaves the tile empty (#4325).
+            if (ir.empty && src.sparse) for (let up = 1; up <= id.z - src.minzoom; up++) {
+                const cut: [number, number, number] = [id.z - up, id.x >> up, id.y >> up], key = cut.join('/');
+                let has = ancestors.get(key), first = false;
+                if (!has) {
+                    if (++extra + ideal.length > tr.maxTiles) throw tooMany(source);
+                    first = true;
+                    ancestors.set(key, has = ask(tileURL(src, ...cut, o.highDensity ? 2 : 1), cut).catch(() => null));
+                }
+                const got = await has;
+                if (got === null) break;
+                if (got.empty) continue;
+                // (The first child got its cut from the request of the ancestor. Another one is cut from the bytes that the builder keeps.)
+                ir = first ? got : await ask(tileURL(src, ...cut, o.highDensity ? 2 : 1), cut, true).catch(() => ir);
+                break;
+            }
+            loaded.set(id.key, ir);
         }));
         const list = renderItems(tr, ideal, k => loaded.get(k));
         // A raster tile reaches a pixel under its neighbors, and in a turned or tilted view, on 3D terrain and on the globe its
