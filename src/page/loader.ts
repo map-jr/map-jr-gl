@@ -124,6 +124,7 @@ export function partUrls(o: LoadOptions): Record<string, string> | undefined {
         roofs: at('roofs', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-roofs.js?no-inline', import.meta.url)),
         vertical: at('vertical', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-vertical.js?no-inline', import.meta.url)),
         space: at('space', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-space.js?no-inline', import.meta.url)),
+        animate: at('animate', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-animate.js?no-inline', import.meta.url)),
     };
     if (!out.geojson && !warnedParts) {
         warnedParts = true;

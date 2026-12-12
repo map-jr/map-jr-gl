@@ -36,6 +36,9 @@ const map = createMap('map', {
 | [`view`](#view-and-onviewchange) | [`ViewInput`](types.md#viewinput)` \| null` | | A view that the application controls. |
 | [`onViewChange`](#view-and-onviewchange) | `((view: `[`View`](state.md#view)`) => void) \| null` | | Called with the first view once, right after `createMap` returns, and then with the new view at each change of the view. |
 | [`data`](#data) | `Record<string, GeoJSON \| string> \| null` | | GeoJSON data or the URL of GeoJSON, by the id of a GeoJSON source of the style or of `sources`. |
+| [`animations`](#animations) | `LayerAnimation[] \| null` | | Paint values that go between two values, again and again, for example the halo of a location dot that grows and fades. |
+| [`follow`](#follow-and-onfollowend) | `FollowInput \| null` | | The live point that the center of the camera follows at each frame, in the same frame as the point is drawn. |
+| [`onFollowEnd`](#follow-and-onfollowend) | `(() => void) \| null` | | Called when the user or `moveTo` ends the follow of `follow`. |
 | [`images`](#images) | `Record<string, ImageInput> \| null` | | Images for `icon-image` and the pattern properties of style layers, by name: an SVG document as a string, the URL of an image, or `{image, width, height}`. |
 | [`sprite`](#sprite) | [`SpriteInput`](#spriteinput)`[] \| null` | | Sprites to add to the sprite of the style, as `[{id: 'pins', url: 'https://example.com/sprites/pins'}]`. |
 | [`controls`](#controls) | `ControlSpec[] \| null` | | Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. |
@@ -156,6 +159,9 @@ A source has one of the types of the MapLibre style specification, `video` and `
 A `url` of a `vector`, `raster` or `raster-dem` source that ends in `.pmtiles` (the query and the hash are ignored, and the case does not matter) reads a PMTiles archive, for example `url: 'https://example.com/world.pmtiles'`. See [PMTiles](../recipes/pmtiles.md).
 
 To change the features of a GeoJSON source, set them in [`data`](#data). A changed source in `sources` [loads the style again](#style).
+
+A GeoJSON source in `sources` takes one option that the style specification does not have: [`live`](#live), for
+points that move.
 
 ### `sparse`
 
@@ -567,6 +573,202 @@ map.update({style, layers, data: {routes: route([-73.95, 40.78])}});
   [Data](../guide/data.md).
 - When a key is removed from `data`, the map removes the source that it created for that key. A layer that still
   uses the source draws nothing, so remove such a layer in the same description.
+
+## `animations`
+
+`animations` animates paint values of layers. Each item names a layer and, for each paint property, the two values
+that the property goes between. The map evaluates the value at each frame and builds no tile again, so a loop costs
+no work on the page. This field exists only in `@map-jr/map-jr-gl`; the compat entry does not have it.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [-74.0035, 40.7066], zoom: 15},
+  data: {
+    me: {
+      type: 'Feature',
+      properties: {},
+      geometry: {type: 'Point', coordinates: [-74.0035, 40.7066]},
+    },
+  },
+  layers: [
+    {
+      id: 'me-halo',
+      type: 'circle',
+      source: 'me',
+      paint: {'circle-color': '#1d6fdc', 'circle-radius': 8},
+    },
+    {
+      id: 'me',
+      type: 'circle',
+      source: 'me',
+      paint: {
+        'circle-color': '#1d6fdc',
+        'circle-radius': 6,
+        'circle-stroke-color': '#fff',
+        'circle-stroke-width': 2,
+      },
+    },
+  ],
+  animations: [
+    {
+      layer: 'me-halo',
+      paint: {'circle-radius': [8, 24], 'circle-opacity': [0.6, 0]},
+      duration: 1500,
+      easing: 'ease-out',
+    },
+  ],
+});
+```
+
+- Only a number or a color is animated. Another property gets the message [E1870](messages.md#e1870) and keeps its
+  value.
+- In a layer of tiles, the value is the same for every feature. A value that reads `get` or `feature-state` gets
+  the message [E11870](messages.md#e11870). In a layer of a [`live`](#live) source, a value can read the properties
+  of the point.
+- While an item is in `animations`, its values replace the paint values of the layer. When the item is removed, the
+  layer returns to its own paint value.
+- When the user asks for reduced motion (`prefers-reduced-motion: reduce`), the layer keeps the first of the two
+  values, unless the item has `essential: true`. The map follows a change of the setting while it runs.
+- The map draws no frame for a loop while the element of the map is scrolled out of view, and none while the page is
+  hidden.
+- A map with animations reports `idle` once its style and tiles have loaded: `idle`, `state.idle` and `toBlob()` do
+  not wait for a loop.
+- The code of the animations loads on demand, with one request, at the first item of `animations`, the first
+  [`live`](#live) source or the first [`follow`](#follow-and-onfollowend). A map without them does not request it. See
+  [Loading](../guide/loading.md).
+
+### `LayerAnimation`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `layer` | `string` | | The id of a layer of the style or of `layers`. |
+| `paint` | `Record<string, [unknown, unknown]>` | | For each paint property, the two values that it goes between, for example `{'circle-radius': [8, 24]}`. |
+| `duration` | `number` | | The time of one pass, in milliseconds. |
+| `delay` | `number` | `0` | Moves the start of the passes later, in milliseconds. |
+| `repeat` | `boolean \| 'alternate'` | `true` | `true` starts each pass again at the first value, `'alternate'` goes back and forth, and `false` makes one pass. |
+| `easing` | `'linear' \| 'ease' \| 'ease-out'` | `'linear'` | The curve of a pass. |
+| `essential` | `boolean` | `false` | Whether the animation runs when the user asks for reduced motion. |
+
+## `live`
+
+The option `live` of a GeoJSON source in [`sources`](#sources) says that the source holds points that move. The map
+draws these points itself at each frame instead of cutting them into tiles, and a point glides to each new position.
+The positions arrive through [`data`](#data), as for any GeoJSON source.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const style = 'https://styles.map-jr.org/1/elevation-zero.json';
+const vehicles = positions => ({
+  type: 'FeatureCollection',
+  features: positions.map(p => ({
+    type: 'Feature',
+    id: p.id,
+    properties: {},
+    geometry: {type: 'Point', coordinates: p.at},
+  })),
+});
+const description = positions => ({
+  style,
+  initialView: {center: [-74.0035, 40.7066], zoom: 14},
+  sources: {vehicles: {type: 'geojson', live: {glide: 1000}}},
+  data: {vehicles: vehicles(positions)},
+  layers: [
+    {
+      id: 'vehicles',
+      type: 'circle',
+      source: 'vehicles',
+      paint: {'circle-color': '#d6453d', 'circle-radius': 5},
+    },
+  ],
+});
+
+const map = createMap(
+  'map',
+  description([{id: 'bus-12', at: [-74.0035, 40.7066]}]),
+);
+// One second later, the bus glides to its new position in one second.
+setTimeout(
+  () => map.update(description([{id: 'bus-12', at: [-74.0021, 40.7075]}])),
+  1000,
+);
+```
+
+| Field of `live` | Type | Default | Description |
+|---|---|---|---|
+| `glide` | `number` | `0` | The time in milliseconds that a point takes to move from its last position to a new one of `data`. |
+
+- A point is the same point when its feature has the same `id` at the top level of the feature. Its number
+  properties move to their new values over the same time, so `circle-radius: ['get', 'size']` grows smoothly. A new
+  id appears at its position, and an id that is gone disappears.
+- A live source draws `Point` features only. A feature without an `id` gets the message
+  [E31870](messages.md#e31870), and a feature that is not a point gets [E21870](messages.md#e21870); the map leaves
+  both out.
+- Only `circle` layers draw a live source. A layer of another type gets the message [E51870](messages.md#e51870).
+- The data of a live source is a GeoJSON object. A URL gets the message [E41870](messages.md#e41870).
+- Queries do not find live points: `onClick`, `state.hover` and `queryFeatures` leave them out.
+- With 3D terrain, a live point is drawn at the height 0.
+- A move of a live point does not keep the map from `idle`.
+
+## `follow` and `onFollowEnd`
+
+`follow` names a point of a [`live`](#live) source. While it is set, the center of the camera is that point in every
+frame, in the same frame as the point is drawn, so the point does not shake on the screen. Zoom, bearing and pitch
+stay free: a pinch or the wheel zooms around the point.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const style = 'https://styles.map-jr.org/1/elevation-zero.json';
+const me = at => ({
+  type: 'Feature',
+  id: 'me',
+  properties: {},
+  geometry: {type: 'Point', coordinates: at},
+});
+let description;
+const map = createMap(
+  'map',
+  (description = {
+    style,
+    initialView: {center: [-74.0035, 40.7066], zoom: 16},
+    sources: {me: {type: 'geojson', live: {glide: 1000}}},
+    data: {me: me([-74.0035, 40.7066])},
+    layers: [
+      {
+        id: 'me',
+        type: 'circle',
+        source: 'me',
+        paint: {'circle-color': '#1d6fdc', 'circle-radius': 6},
+      },
+    ],
+    follow: {source: 'me', id: 'me'},
+    // The user dragged the map: stop following, so that the next position does
+    // not move the camera.
+    onFollowEnd: () =>
+      map.update((description = {...description, follow: null})),
+  }),
+);
+```
+
+- A drag, a call of `moveTo` and a new [`view`](#view-and-onviewchange) with another center end the follow. The map
+  then calls `onFollowEnd`. A pinch, the wheel and a tap do not end it.
+- Remove `follow` from the description in `onFollowEnd`. The map does not follow the same point again while `follow`
+  stays the same; set `follow` again to follow it again.
+- While the camera follows, the map calls `onViewChange` at each frame, as for any other move.
+- A move that only follows the point does not keep the map from `idle`: `state.idle` stays `true` once the tiles of
+  the view have loaded, and `toBlob()` does not wait for the end of a glide.
+- Before the point has a position in `data`, the camera does not move.
+
+### `FollowInput`
+
+| Field | Type | Description |
+|---|---|---|
+| `source` | `string` | The id of a GeoJSON source with the option `live`. |
+| `id` | `string \| number` | The `id` of the feature in the data of the source. |
 
 ## `images`
 

@@ -1,7 +1,7 @@
 import {EXTENT, MERCATOR, clamp, tileOrder, type Proj, type TileID} from '../geo/geo.ts';
 import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {withFilter, mapTranslate, type CompiledLayer, type Light} from '../style/style.ts';
-import {compileProp, colorT as colorFactors, IMAGE_OR, paintT, sizeT, type Prop} from '../style/expr.ts';
+import {compileProp, colorT as colorFactors, IMAGE_OR, paintT, sizeT, type Feature, type Prop} from '../style/expr.ts';
 import type {Sky} from '../style/resolve.ts';
 import {LOSE_CONTEXT} from './gl-names.ts';
 import {CELL, CELL_HEAD, LINE_VERTEX, WALL_OTHER, WALL_TOP, patternKey, type GLBatch, type IconBatch, type LabelSrc, type TileGL} from '../tiles/tile.ts';
@@ -796,6 +796,10 @@ export interface TerrainTile {
 }
 
 export interface Scene {
+    /** Experimental (#1870): the points that are drawn one by one, by source: the place in Mercator units of the world, and the feature. */
+    live?: Map<string, {x: number; y: number; f: Feature}[]>;
+    /** Experimental (#1870): the code of the animations, which loads on demand (animate.ts), when there are live points. */
+    anim?: typeof import('./animate.ts');
     tr: Transform;
     layers: CompiledLayer[];
     items: Map<string, RenderItem<GLTile>[]>;
@@ -1623,6 +1627,8 @@ export class GLRenderer {
                 }
             }
             if ((L.type === 'fill-extrusion' || L.type === 'circle' && !!s.terrain) !== (pass === 'buildings') && pass !== 'all') continue;
+            const live = L.type === 'circle' ? s.live?.get(L.source!) : undefined;
+            if (live) { s.anim!.drawLive.call(this, L, live, tr); continue; }
             if (L.type === 'background' && this.globe && pass === 'all') {
                 // On the globe the background covers the sphere, tile by tile, and not the whole canvas.
                 const name = L.p.pattern.eval(zoom), place = name != null ? pattern(name, L.p.opacity.eval(zoom)) : null;

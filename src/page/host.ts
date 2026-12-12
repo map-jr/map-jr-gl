@@ -95,7 +95,31 @@ export type GeoJSON = {type: 'FeatureCollection'; features: readonly GeoJSONFeat
  * A source of the field `sources` of `MapDescription`: a source of the style specification, except that a GeoJSON source
  * needs no `data` when its id is a key of `data` of the description.
  */
-export type SourceInput = SourceSpecification | (Omit<Extract<SourceSpecification, {type: 'geojson'}>, 'data'> & {data?: Extract<SourceSpecification, {type: 'geojson'}>['data']});
+export type SourceInput = SourceSpecification | (Omit<Extract<SourceSpecification, {type: 'geojson'}>, 'data'> & {data?: Extract<SourceSpecification, {type: 'geojson'}>['data']; live?: LiveOptions | null});
+
+/**
+ * The option `live` of a GeoJSON source of `sources`: the source holds points that move, which the map draws itself at
+ * each frame instead of cutting them into tiles. The positions arrive through `data` as usual.
+ */
+export interface LiveOptions {
+    /**
+     * The time in milliseconds that a point takes to move from its last position to a new one of `data`. A point is the
+     * same point when its feature has the same `id`. Its number properties move to their new values in the same time.
+     * @default 0
+     */
+    glide?: number;
+}
+
+export type {LayerAnimation} from '../style/style.ts';
+import type {LayerAnimation} from '../style/style.ts';
+
+/** The field `follow` of `MapDescription`: the live point that the center of the camera follows. */
+export interface FollowInput {
+    /** The id of a GeoJSON source with the option `live`. */
+    source: string;
+    /** The `id` of the feature in the data of the source. */
+    id: string | number;
+}
 /**
  * A layer of the field `layers` of `MapDescription`: a style layer of one of the types that the library draws, with
  * `before`. TypeScript checks `type` and the prefix of each name in `paint` and `layout`.
@@ -210,7 +234,11 @@ export const watchHover = (state: Readable<MapState>, fn: (event: MapPointer) =>
 
 /** The fields of `MapDescription` that add to the parts of the style: `sources`, `layers` and `terrain`. */
 type StyleParts = Pick<Given, 'sources' | 'layers' | 'terrain'>;
-const parts = (s: Given): StyleParts => ({sources: s.sources, layers: s.layers, terrain: s.terrain});
+/** The option `live` of a source of the description (#1870), which the style does not get. */
+const liveOf = (s: Given, id: string) => (s.sources?.[id] as {live?: LiveOptions | null} | undefined)?.live;
+const parts = (s: Given): StyleParts => ({sources: s.sources && Object.fromEntries(Object.entries(s.sources).map(([id, v]) => [id, liveOf(s, id) === undefined ? v : (({live: _, ...rest}) => rest)(v as {live?: unknown})])) as StyleParts['sources'], layers: s.layers, terrain: s.terrain});
+/** The `data` of the sources that the map cuts into tiles: a source with the option `live` gets its points in the engine (#1870). */
+const tiled = (s: Given, data: Given['data']) => data && Object.fromEntries(Object.entries(data).filter(([id]) => !liveOf(s, id)));
 /** The fields of `MapDescription` that take the place of a root property of the style of the same name (#4136). */
 const ROOT = ['sky', 'light', 'transition'] as const;
 type Root = typeof ROOT[number];
@@ -314,6 +342,22 @@ export interface MapDescription extends MapSetup {
      * the keys that it passes, and a key that is `null` removes the data of that source.
      */
     data?: Record<string, GeoJSON | string> | null;
+    /**
+     * Paint values that go between two values, again and again, for example the halo of a location dot that grows and
+     * fades. The map draws them at each frame without work on the page. The code loads on demand at the first item, with
+     * one request. A map with animations still reports `idle` once its style and tiles have loaded.
+     */
+    animations?: LayerAnimation[] | null;
+    /**
+     * The live point that the center of the camera follows at each frame, in the same frame as the point is drawn. Zoom,
+     * bearing and pitch stay free. A drag or a camera move by `moveTo` ends the follow and calls `onFollowEnd`.
+     */
+    follow?: FollowInput | null;
+    /**
+     * Called when the user or `moveTo` ends the follow of `follow`. Remove `follow` from the description here: the map
+     * does not follow the same point again while `follow` stays the same.
+     */
+    onFollowEnd?: (() => void) | null;
     /**
      * Images for `icon-image` and the pattern properties of style layers, by name: an SVG document as a string, the URL of an image, or `{image, width, height}`.
      * An image here overrides the image of the sprite that has the same name.
@@ -1111,7 +1155,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         sent.clear();
         check(4, style, parts(next));
         const sprite = absoluteSprites(next.sprite);
-        const made = withData(extended(style, {...parts(next), layers: next.layers && copy(next.layers), sprite}), wantedData, false, typeError);
+        const made = withData(extended(style, {...parts(next), layers: next.layers && copy(next.layers), sprite}), tiled(latest, wantedData), false, typeError);
         madeData.clear();
         for (const id in wantedData) if (!Object.hasOwn(style.sources ?? {}, id) && !Object.hasOwn(next.sources ?? {}, id)) madeData.add(id);
         return made;
@@ -1192,11 +1236,13 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const moved = (moving: boolean) => {
         const view = viewOf();
         // (A new size of the map changes only `bounds`.)
-        if (same(view, state.get().view) && view.bounds + '' === state.get().view.bounds + '') return state.set({moving, idle: false});
+        // (A move that only follows a live point keeps the map idle, #1870.)
+        const idle = map._followMoving && state.get().idle;
+        if (same(view, state.get().view) && view.bounds + '' === state.get().view.bounds + '') return state.set({moving, idle});
         if (fresh) { run = 0; fresh = false; }
         reported.push(view); run++;
         if (reported.length > 60) reported.shift();
-        state.set({view, moving, idle: false});
+        state.set({view, moving, idle});
         now.onViewChange?.(view);
     };
     map.on('movestart', () => { early = false; fresh = true; moved(true); });
@@ -1255,13 +1301,15 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // again after a new style, which has the data of the style itself.
     const giveData = () => {
         for (const id in now.data) {
-            const data = now.data[id];
+            const data = now.data[id], live = liveOf(now, id);
             if (sent.get(id) === data) continue;
+            if (live) { sent.set(id, data); map._live(id, data, live.glide); continue; }
             const source = map.getSource(id) as {setData?: (data: unknown) => void} | undefined;
             if (source?.setData) { sent.set(id, data); source.setData(data); }
         }
     };
     map.on('styledata', giveData);
+    map.on('_followend', () => now.onFollowEnd?.());
     // (At `idle`, and not when the style comes: an application can add a layer or a source itself in `load`.)
     map.on('idle', () => check(1));
 
@@ -1450,6 +1498,15 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (!next.cooperativeGestures !== !before?.cooperativeGestures) cooperate(!!next.cooperativeGestures);
         if (next.colorScheme !== before?.colorScheme || next.darkModeSelector !== before?.darkModeSelector || !before) scheme(next);
         if (differ(next.interactiveLayers, before?.interactiveLayers) || !next.hoverState !== !before?.hoverState) hover();
+        // The animations (#1870). A source that gets or loses the option `live` gets its data again by the other way.
+        if (differ(next.animations ?? [], before?.animations ?? [])) map._animations(copy(next.animations ?? []));
+        for (const id of new Set([...Object.keys(next.sources ?? {}), ...Object.keys(before?.sources ?? {})])) {
+            if (!before || !liveOf(next, id) === !liveOf(before, id)) continue;
+            sent.delete(id);
+            if (liveOf(before, id)) map._live(id, null);
+            else (map.getSource(id) as {setData?: (data: unknown) => void} | undefined)?.setData?.({type: 'FeatureCollection', features: []});
+        }
+        if (differ(next.follow, before?.follow)) map._follow(next.follow ? {source: next.follow.source, id: next.follow.id} : null);
         check(2, next, before);
         now = next;
         if (next.data !== before?.data && !restyled) giveData();

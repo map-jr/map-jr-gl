@@ -382,10 +382,10 @@ function compileOne(l: LayerJSON): CompiledLayer | null {
     };
 }
 
-const ease = (t: number) => 4 * (t < 0.5 ? t * t * t : 3 * (t - t * t) + t * t * t - 0.75);
+export const ease = (t: number) => 4 * (t < 0.5 ? t * t * t : 3 * (t - t * t) + t * t * t - 0.75);
 const numbers = (a: any) => Array.isArray(a) && a.every(x => typeof x == 'number');
 /** The value at `t` between `a` and `b`: numbers, and lists of numbers of one length (a color premultiplied), else `b`. */
-function blend(a: any, b: any, t: number, color: boolean): any {
+export function blend(a: any, b: any, t: number, color: boolean): any {
     if (typeof a == 'number' && typeof b == 'number') return a + (b - a) * t;
     // (A colorArray: each color of two lists of the same length.)
     if (Array.isArray(a?.[0]) && Array.isArray(b?.[0]) && a.length === b.length) return a.map((x: any, i: number) => blend(x, b[i], t, true));
@@ -395,6 +395,33 @@ function blend(a: any, b: any, t: number, color: boolean): any {
     return [0, 1, 2].map(i => alpha && (a[i] * a[3] + (b[i] * b[3] - a[i] * a[3]) * t) / alpha).concat(alpha);
 }
 
+/**
+ * An item of `animations`: paint values of one layer that go between two values, again and again. The map evaluates them
+ * at each frame and builds no tile again.
+ */
+export interface LayerAnimation {
+    /** The id of a layer of the style or of `layers`. */
+    layer: string;
+    /**
+     * For each paint property, the two values that it goes between, for example `{'circle-radius': [8, 24]}`. Each value is
+     * a number or a color. In a tiled layer, the value is the same for every feature; in a layer of a `live` source, a value
+     * can read the properties of the point with `get`.
+     */
+    paint: Record<string, [unknown, unknown]>;
+    /** The time of one pass, in milliseconds. */
+    duration: number;
+    /** Moves the start of the passes later, in milliseconds. @default 0 */
+    delay?: number;
+    /** `true` starts each pass again at the first value, `'alternate'` goes back and forth, and `false` makes one pass. @default true */
+    repeat?: boolean | 'alternate';
+    /** @default 'linear' */
+    easing?: 'linear' | 'ease' | 'ease-out';
+    /**
+     * Whether the animation runs when the user asks for reduced motion (`prefers-reduced-motion: reduce`). Without it, the
+     * layer then keeps the first of the two values. @default false
+     */
+    essential?: boolean;
+}
 /**
  * Paint transitions (#960), as in MapLibre GL JS: a paint value of `l` (compiled from `json`) that differs from the one
  * of the same layer before (`was`, compiled from `old`) goes from the old value to the new one, eased, over the

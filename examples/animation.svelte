@@ -1,0 +1,51 @@
+<script>
+  import {mapJr} from '@map-jr/map-jr-gl/svelte';
+
+  // A simulated GPS: a car that drives up FDR Drive and back, with a new position each second.
+  const FROM = [-74.0063, 40.7041];
+  const TO = [-74.0008, 40.7077];
+  const STEPS = 45;
+  let step = 0;
+  const nextPosition = () => {
+    // `t` goes from 0 to 1 in STEPS seconds, and back to 0.
+    const t = 1 - Math.abs(step++ % (2 * STEPS) - STEPS) / STEPS;
+    return [FROM[0] + (TO[0] - FROM[0]) * t, FROM[1] + (TO[1] - FROM[1]) * t];
+  };
+  // The position as a GeoJSON point. The map knows it as the same point because it keeps its `id`.
+  const located = lngLat => ({type: 'Feature', id: 'me', properties: {}, geometry: {type: 'Point', coordinates: lngLat}});
+
+  // A point of a `live` source glides from its last position to a new one in `glide` milliseconds.
+  const sources = {me: {type: 'geojson', live: {glide: 1000}}};
+  const layers = [
+    {id: 'me-halo', type: 'circle', source: 'me', paint: {'circle-color': '#2f7fd1'}},
+    {id: 'me-dot', type: 'circle', source: 'me',
+      paint: {'circle-radius': 7, 'circle-color': '#2f7fd1', 'circle-stroke-width': 2, 'circle-stroke-color': '#fff'}},
+  ];
+  // The halo grows from 8 to 24 pixels and fades out in 1.5 seconds, and starts again.
+  const animations = [{layer: 'me-halo', paint: {'circle-radius': [8, 24], 'circle-opacity': [0.6, 0]}, duration: 1500, easing: 'ease-out'}];
+  const FOLLOW = {source: 'me', id: 'me'};
+
+  const start = nextPosition();
+  // (`$state.raw`: the map gets the feature itself, not a proxy of it.)
+  let here = $state.raw(located(start)), following = $state(true);
+  $effect(() => {
+    const timer = setInterval(() => here = located(nextPosition()), 1000);
+    return () => clearInterval(timer);
+  });
+  const description = $derived({
+    style: 'https://styles.map-jr.org/1/elevation-zero.json',
+    initialView: {center: start, zoom: 16},
+    attribution: {compact: true},
+    sources,
+    layers,
+    animations,
+    data: {me: here},
+    follow: following ? FOLLOW : null,
+    // A drag or `moveTo` ends the follow. The map does not follow the dot again while `follow` stays the same, so the
+    // page sets it to null here.
+    onFollowEnd: () => following = false,
+  });
+</script>
+
+<div use:mapJr={{description}} style="height: 500px"></div>
+<button hidden={following} onclick={() => following = true}>Follow</button>

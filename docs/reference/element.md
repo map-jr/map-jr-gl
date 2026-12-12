@@ -96,8 +96,8 @@ Each field of the description is a property of the element with the same name, e
 property `mapStyle`. The table lists the members that the description does not have.
 
 - Objects, lists and functions are properties only: `initialView`, `view`, `sources`, `layers`, `terrain`, `sky`,
-  `light`, `transition`, `data`, `images`, `sprite`, `fonts`, `controls`, `globalState`, `locale`, `maxBounds` and
-  `transformRequest`. `center` and
+  `light`, `transition`, `data`, `images`, `sprite`, `fonts`, `controls`, `globalState`, `locale`, `maxBounds`,
+  `animations`, `follow` and `transformRequest`. `center` and
   `zoom` are attributes only.
 - A property overrides the attribute of the same field. When the map is created, the fields of the property
   `initialView` override the attributes `center`, `zoom`, `bearing` and `pitch`.
@@ -165,6 +165,7 @@ Each event of the map is a `CustomEvent` that bubbles, named `map-` and the name
 | `map-hover` | `{point, lngLat, features}`, when the features under the pointer change. `features` are the top one first. The position is that of the pointer, or its last one over the map after it has left. |
 | `map-viewchange` | The view, `{center, zoom, bearing, pitch, bounds}`: once with the first view before `map-load`, and then at each change of the view. |
 | `map-colorschemechange` | The `colorScheme` that the control `colorScheme()` set. |
+| `map-followend` | `null`, when a drag or `moveTo` ends the follow of the property `follow`. Set `follow` to `null` here. |
 | `map-error` | Each error of the map, an `Error`. When the error belongs to a source, such as a tile or a GeoJSON URL that does not load, the `Error` has the property `sourceId` with the id of that source. |
 | `map-` and the name of each other event | The event object of [`listen`](map.md#listen): `map-moveend`, `map-sourcedata` and the others. `style.load` is `map-styleload`. |
 
