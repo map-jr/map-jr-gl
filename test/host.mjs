@@ -6220,6 +6220,47 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
     } catch (e) { check('format sections on a line label: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// A fast pan of a tilted map carries labels along a line below the map, toward the camera, before the next placement. Their
+// glyphs lie on the ground and grew there, so that one glyph covered most of the map for a frame (#4337). The lines run at an
+// angle, as the streets of Manhattan do on a map that faces north. Each frame of four pans is read in its `render` event
+// (main renderer), and the share of the text color stays that of the labels (under 1%; 11% to 28% with the fault).
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 400}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        const pans = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const lines = {type: 'FeatureCollection', features: Array.from({length: 201}, (_, i) => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-1, -1.1 + i * 0.006], [1, -0.1 + i * 0.006]]}}))};
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+            const c2 = Object.assign(document.createElement('canvas'), {width: 100, height: 100}).getContext('2d', {willReadFrequently: true});
+            const frame = () => new Promise(r => requestAnimationFrame(r)), pans = [];
+            // (Steps of 0.03 to 0.06 degrees to the north, 44 to 87 pixels of the world at zoom 10, one in each frame: a
+            // placement comes every 250 ms only. Each pan has a new map.)
+            for (const step of [0.03, 0.04, 0.05, 0.06]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+                const host = lib.createMap(el, {style, renderer: 'main', attribution: false, initialView: {center: [0, -0.5], zoom: 10, pitch: 60}, fonts: {'Test Square Regular': '/test-fonts/square.ttf'},
+                    sources: {l: {type: 'geojson', data: lines}},
+                    layers: [{id: 'label', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line', 'text-field': 'AAAA', 'text-font': ['Test Square Regular'], 'text-size': 20, 'text-allow-overlap': true}, paint: {'text-color': '#000'}}]});
+                await new Promise(r => { const t = setTimeout(r, 15000); host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(t); setTimeout(r, 300); } }); });
+                const canvas = el.querySelector('canvas'), out = [];
+                const off = host.listen('render', () => {
+                    c2.clearRect(0, 0, 100, 100); c2.drawImage(canvas, 0, 0, 100, 100);
+                    const d = c2.getImageData(0, 0, 100, 100).data; let n = 0;
+                    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200 && d[i] < 80 && d[i + 1] < 80 && d[i + 2] < 80) n++;
+                    out.push(n / 1e4);
+                });
+                for (let k = 0; k < 20; k++) { const v = host.state.get().view; host.moveTo({center: [v.center[0], v.center[1] + step], duration: 0}); await frame(); }
+                for (let k = 0; k < 10; k++) await frame();
+                off(); host.destroy(); el.remove();
+                pans.push({step, frames: out.length, max: Math.max(...out)});
+            }
+            return pans;
+        });
+        check('labels along a line: a fast pan of a tilted map draws no glyph that covers the map before the next placement (#4337)',
+            pans.every(p => p.frames >= 20 && p.max < 0.05), JSON.stringify(pans));
+    } catch (e) { check('labels along a line in a fast pan of a tilted map: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // A `fill-extrusion-color` of the zoom and of the feature (composite) builds the tiles of its source for the zoom of the map
 // (see `buildZoom`). The labels of the other layers of the source are the same as with a constant color (#2964): at zoom 15
 // the tile of zoom 14 is over-zoomed, and the street names were found as if the tile were of zoom 15 (25 of 52 placed).
