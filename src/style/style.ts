@@ -36,6 +36,8 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
         gap: ['line-gap-width', 'number', 0],
         pattern: ['line-pattern', 'string', ''],
         dash: ['line-dasharray', 'discrete', null],
+        // (A property of this library, not of the style specification: the compat entry leaves it out, #4362.)
+        dashOffset: ['line-dash-offset', 'number', 0],
         cap: ['line-cap', 'string', 'butt'],
         join: ['line-join', 'string', 'miter'],
         miterLimit: ['line-miter-limit', 'number', 2],
