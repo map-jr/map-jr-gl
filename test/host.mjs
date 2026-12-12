@@ -2471,6 +2471,132 @@ for (const renderer of renderers) {
             return {notIdle: samples.filter(v => !v).length, moved};
         }, renderer);
         check(`[${renderer}] a map that follows a live point with a loop stays idle while new positions come (#1870)`, followIdle.notIdle === 0 && followIdle.moved > 0.0005, JSON.stringify(followIdle));
+        // The trail of a live point (`live.trail`, #4361): a line layer on the live source draws the last positions of each point
+        // as a line that ends at the point in every frame, with no gap behind it and nothing ahead of it, through a turn. Each
+        // new position builds the last block of 256 positions and not the whole history (the builds that `_tileReport` sends),
+        // a finished block has fewer vertices at a low zoom, and more than 10,000 positions, a `line-gradient` and positions
+        // that are not a whole number give their messages.
+        const trailWarned = [], onTrailWarn = m => { if (/E\d*4361\b/.test(m.text())) trailWarned.push(m.text()); };
+        page.on('console', onTrailWarn);
+        const trail = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), frame = () => new Promise(r => requestAnimationFrame(r));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const bg = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+            const pt = (lng, lat, id = 'car') => ({type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [lng, lat]}});
+            const line = {id: 'trail', type: 'line', source: 'car', paint: {'line-color': '#f00', 'line-width': 3}};
+            const make = (positions, zoom, center, more = {}) => t.lib.createMap(el, {style: bg, renderer, attribution: false, initialView: {center, zoom},
+                sources: {car: {type: 'geojson', live: {glide: 0, trail: {positions}}}}, layers: [line], data: {car: pt(0, 0)}, ...more});
+            const out = {};
+            // A path east and then north, with each position after the glide of the one before has ended. In each frame the
+            // points of the path up to the green dot at 1.5 px steps are red or green, and the points 8 and 10 px ahead of the
+            // dot are white. (A pixel where the dot and the line blend counts as a point of the line.)
+            {
+                const S = 0.00018, path = [];
+                for (let i = 0; i <= 5; i++) path.push([-0.0008 + i * S, -0.0004]);
+                for (let i = 1; i <= 4; i++) path.push([-0.0008 + 5 * S, -0.0004 + i * S]);
+                const host = make(100, 16, [0, 0], {sources: {car: {type: 'geojson', live: {glide: 500, trail: {positions: 100}}}}, data: {car: pt(...path[0])},
+                    layers: [{...line, layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-color': '#f00', 'line-width': 8}}, {id: 'dot', type: 'circle', source: 'car', paint: {'circle-radius': 3, 'circle-color': '#0f0'}}]});
+                await t.idle(host);
+                const frames = [];
+                const sample = async from => {
+                    const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d', {willReadFrequently: true});
+                    c.drawImage(i, 0, 0);
+                    const k = i.width / 400, d = c.getImageData(0, 0, i.width, i.height).data, px = (x, y) => { const o = (Math.round(y * k) * i.width + Math.round(x * k)) * 4; return [d[o], d[o + 1], d[o + 2]]; };
+                    let gx = 0, gy = 0, gn = 0;
+                    for (let o = 0; o < d.length; o += 4) if (d[o + 1] > 200 && d[o] < 100) { gx += o / 4 % i.width; gy += Math.floor(o / 4 / i.width); gn++; }
+                    if (!gn) return {noDot: true};
+                    const C = [gx / gn / k, gy / gn / k], pts = [...path.slice(0, from + 1).map(p => { const q = host.project(p); return [q.x, q.y]; }), C];
+                    let gaps = 0;
+                    for (let s = 1; s < pts.length; s++) {
+                        const [ax, ay] = pts[s - 1], [bx, by] = pts[s], len = Math.hypot(bx - ax, by - ay);
+                        for (let u = 0; u <= len; u += 1.5) { const [, g, b] = px(ax + (bx - ax) * u / len, ay + (by - ay) * u / len); if (g > 150 && b > 150) gaps++; }
+                    }
+                    const last = pts[pts.length - 2], q = host.project(path[Math.min(from + 1, path.length - 1)]), dir = from + 1 < path.length ? [q.x - last[0], q.y - last[1]] : [C[0] - last[0], C[1] - last[1]], dl = Math.hypot(...dir) || 1;
+                    const ahead = [8, 10].filter(a => px(C[0] + dir[0] / dl * a, C[1] + dir[1] / dl * a).some(v => v < 230)).length;
+                    return gaps || ahead ? {from, gaps, ahead, C} : null;
+                };
+                for (let i = 1; i < path.length; i++) {
+                    host.patch({data: {car: pt(...path[i])}});
+                    for (const t0 = performance.now(); performance.now() - t0 < 650;) frames.push(await sample(i - 1));
+                }
+                out.gap = {frames: frames.length, bad: frames.filter(Boolean).slice(0, 4)};
+                host.destroy();
+            }
+            // Two maps on one page with a source "car" each: each draws its own trail (the one at the right dashed), and a new
+            // `positions` of the left one shortens its trail at once.
+            {
+                const half = left => document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:${left}px;top:0;width:200px;height:200px`}));
+                const els = [half(0), half(200)], lineOf = dash => ({id: 'trail', type: 'line', source: 'car', paint: {'line-color': '#f00', 'line-width': 6, ...dash ? {'line-dasharray': [2, 1]} : {}}});
+                const descOf = (lat, positions, dash) => ({style: bg, renderer, attribution: false, initialView: {center: [0, 0], zoom: 16}, sources: {car: {type: 'geojson', live: {glide: 0, trail: {positions}}}}, layers: [lineOf(dash)], data: {car: pt(-0.0006, lat)}});
+                const hosts = [t.lib.createMap(els[0], descOf(0.0003, 100)), t.lib.createMap(els[1], descOf(-0.0003, 100, true))];
+                await Promise.all(hosts.map(h => t.idle(h)));
+                for (let i = 1; i <= 6; i++) { hosts.forEach((h, k) => h.patch({data: {car: pt(-0.0006 + i * 0.0002, k ? -0.0003 : 0.0003)}})); await wait(100); }
+                await wait(300);
+                // The red pixels of the rows of the two paths (above and below the center), in thirds of the width.
+                const rows = async h => {
+                    const i = await createImageBitmap(await h.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                    c.drawImage(i, 0, 0);
+                    const red = y => { const d = c.getImageData(0, Math.round(h.project([0, y]).y * i.height / 200), i.width, 1).data, out = [0, 0, 0]; for (let x = 0; x < i.width; x++) if (d[x * 4] > 200 && d[x * 4 + 1] < 100) out[Math.min(2, Math.floor(x * 3 / i.width))]++; return out; };
+                    return {own: red(h === hosts[0] ? 0.0003 : -0.0003), other: red(h === hosts[0] ? -0.0003 : 0.0003)};
+                };
+                out.two = {left: await rows(hosts[0]), right: await rows(hosts[1])};
+                hosts[0].patch({sources: {car: {type: 'geojson', live: {glide: 0, trail: {positions: 2}}}}});
+                await wait(500);
+                out.two.shorter = await rows(hosts[0]);
+                hosts.forEach(h => h.destroy()); els.forEach(e => e.remove());
+            }
+            const builds = async (host, step) => {
+                const list = [], on = e => { if (e.kind === 'trail') list.push(e.n); };
+                host._map._tileReport(true); host._map.on('tile', on);
+                await step();
+                host._map._tileReport(false); host._map.off('tile', on);
+                return list;
+            };
+            // 800 positions, some in the same frame.
+            {
+                const host = make(3000, 14, [0.004, 0]);
+                await t.idle(host);
+                const list = await builds(host, async () => { for (let i = 1; i <= 800; i++) { host.patch({data: {car: pt(i * 0.00001, Math.sin(i / 7) * 0.00002)}}); if (i % 4 === 0) await frame(); } await wait(500); });
+                out.work = {builds: list.length, largest: Math.max(...list), total: list.reduce((a, b) => a + b, 0)};
+                host.destroy();
+            }
+            // A walk of 1,200 positions, 1.4 m a second east with noise of about 2 m, built again at zoom 12 and at zoom 18.
+            {
+                let seed = 7;
+                const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 - 0.5, host = make(2000, 18, [0.0075, 0]);
+                await t.idle(host);
+                for (let i = 1; i <= 1200; i++) { host.patch({data: {car: pt(i * 0.0000126 + rnd() * 0.00002, rnd() * 0.00002)}}); if (i % 8 === 0) await frame(); }
+                await wait(500);
+                const at = async zoom => (await builds(host, async () => { host.moveTo({zoom}); await wait(800); })).reduce((a, b) => a + b, 0);
+                out.simplify = {z12: await at(12), z18: await at(18)};
+                host.destroy();
+            }
+            {
+                const host = t.lib.createMap(el, {style: bg, renderer, attribution: false, initialView: {center: [0, 0], zoom: 16},
+                    sources: {car: {type: 'geojson', lineMetrics: true, live: {glide: 0, trail: {positions: 20000}}}, bus: {type: 'geojson', live: {trail: {positions: 1.5}}}},
+                    layers: [{id: 'grad', type: 'line', source: 'car', paint: {'line-width': 8, 'line-color': '#00f', 'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, '#f00', 1, '#0f0']}}],
+                    data: {car: pt(-0.0005, 0), bus: pt(0, 0, 'bus')}});
+                await t.idle(host);
+                host.patch({data: {car: pt(0.0005, 0)}});
+                await wait(600);
+                const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                c.drawImage(i, 0, 0);
+                out.gradient = [...c.getImageData(i.width >> 1, i.height >> 1, 1, 1).data].slice(0, 3);
+                host.destroy();
+            }
+            el.remove();
+            return out;
+        }, renderer);
+        page.off('console', onTrailWarn);
+        check(`[${renderer}] a live trail ends at the gliding point with no gap and nothing ahead of it in each sampled frame (#4361)`, trail.gap.frames > 20 && !trail.gap.bad.length, JSON.stringify(trail.gap));
+        const two = trail.two, sum = a => a[0] + a[1] + a[2];
+        check(`[${renderer}] two maps with a live trail each draw their own trail, a dashed one too, and a new "positions" shortens a trail at once (#4361)`,
+            two.left.own.every(n => n > 5) && sum(two.left.other) === 0 && two.right.own.every(n => n > 3) && sum(two.right.own) < sum(two.left.own) && sum(two.right.other) === 0
+            && two.shorter.own[0] === 0 && two.shorter.own[2] > 5, JSON.stringify(two));
+        check(`[${renderer}] each new position of a live trail builds its last block and not the whole history, and a finished block has fewer vertices at zoom 12 (#4361)`,
+            trail.work.builds > 0 && trail.work.largest <= 300 && trail.work.total < 800 * 260 && trail.simplify.z18 > 1200 && trail.simplify.z12 < trail.simplify.z18 * 0.2, JSON.stringify({work: trail.work, simplify: trail.simplify}));
+        check(`[${renderer}] a live trail of more than 10,000 positions, with a line-gradient or with positions that are not whole gives a message, and draws line-color (#4361)`,
+            ['E14361', 'E24361', 'E4361'].every(code => trailWarned.some(m => m.includes(`] ${code} `))) && trail.gradient[2] > 200 && trail.gradient[0] < 50, JSON.stringify({trailWarned, gradient: trail.gradient}));
         // The code of the animations is the part `animate`, which loads on demand (#1870). A map without animations does not
         // request it, and the first description with them requests it once for the map; the live point is then drawn. With
         // reduced motion, a loop keeps its first value, and a feature without an id gets a message. (A new page: the page

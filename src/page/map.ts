@@ -1888,7 +1888,7 @@ export class Map {
     }
     // The animations of the main entry (#1870; `animations`, `live` and `follow` of the description in host.ts). The compat entry does not have them.
     private animations?: LayerAnimation[];
-    private livePoints: Record<string, {data: unknown; glide: number}> = {};
+    private livePoints: Record<string, {data: unknown; glide: number; trail?: number}> = {};
     private followed?: {source: string; id: string | number};
     /** Whether the element of the map is out of view (an `IntersectionObserver`, made at the first animation). */
     private outOfView = false;
@@ -1912,10 +1912,10 @@ export class Map {
         }
         this.sendAnimations();
     }
-    /** The GeoJSON of a source with the option `live` (#1870), or `null` when the source has tiles again. */
-    _live(source: string, data: unknown, glide = 0) {
-        if (data == null) delete this.livePoints[source]; else this.livePoints[source] = {data, glide};
-        this.post({type: 'live', source, data, glide});
+    /** The GeoJSON of a source with the option `live` (#1870), or `null` when the source has tiles again. `trail`: the positions of `live.trail` (#4361). */
+    _live(source: string, data: unknown, glide = 0, trail?: number) {
+        if (data == null) delete this.livePoints[source]; else this.livePoints[source] = {data, glide, trail};
+        this.post({type: 'live', source, data, glide, trail});
     }
     /** The live point that the camera follows (`follow`, #1870), or `null`. */
     _follow(f: {source: string; id: string | number} | null) {

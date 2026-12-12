@@ -20,7 +20,7 @@ export {decodePixels, imagePixels} from './tiles/exact-pixels.ts';
 export {checkImage, MAX_TILE_PIXELS} from './tiles/bounds.ts';
 export {fetchTile, newPMCache} from './tiles/tile-fetch.ts';
 export {withTimeout} from './tiles/requests.ts';
-export {earcut, eachPolygon, overlaps} from './tiles/tile.ts';
+export {buildTile, earcut, eachPolygon, overlaps, toGL} from './tiles/tile.ts';
 export {decodeVectorTile} from './tiles/mvt.ts';
 export {GEOJSON_LAYER} from './tiles/geojson.ts';
 export {VARIANT} from './style/markers.ts';

@@ -2521,6 +2521,14 @@ styles(): preview has "center" without "zoom", so the pictures show the view of 
 setTransformCameraUpdate: the function <bad>. The map ignores that result. Return only finite numbers for center, zoom, bearing, pitch and roll.
 ```
 
+## E4361
+
+`Warning` `Main API` `Development build only`
+
+```text
+sources: "live.trail.positions" of the source "<source id>" is <positions>, which is not a whole number of 0 or more. The map keeps the whole number of positions below it, and no line for a value below 1 or a value that is not a number. Write for example trail: {positions: 600}.
+```
+
 ## E11561
 
 Removed after 0.12.0.
@@ -2537,6 +2545,38 @@ Removed after 0.12.0.
 
 ```text
 setNow(): only now() and isTimeFrozen() follow the frozen time. The animations of the map do not freeze. See "What is different" in docs/reference/maplibre-differences.md.
+```
+
+## E14361
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E14361 https://map-jr.org/e/14361 source=… trail=…
+```
+
+`Development build`
+
+```text
+sources: "live.trail.positions" of the source "<source>" is <trail>, and a trail keeps at most 10000 positions, so it keeps 10000. Write a number up to 10000, or put the older positions in a source without "live".
+```
+
+## E24361
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E24361 https://map-jr.org/e/24361 id=… source=…
+```
+
+`Development build`
+
+```text
+layers: the layer "<id>" has "line-gradient", which a trail of the live source "<source>" does not draw, so the line has its "line-color". Use "line-color", or a source without "live" for a line with a gradient.
 ```
 
 ## E63
@@ -3178,7 +3218,7 @@ data: the source "<source>" has the option "live", which takes GeoJSON objects a
 `Development build`
 
 ```text
-layers: the layer "<id>" is of the type "<type>", and the source "<source>" has the option "live", which only "circle" layers draw. Use a circle layer, or a source without "live" for this layer.
+layers: the layer "<id>" is of the type "<type>", and the source "<source>" has the option "live", which only "circle" layers draw, and "line" layers when the source has "live.trail". Use a circle layer, give the source "trail", or use a source without "live" for this layer.
 ```
 
 ## E4071

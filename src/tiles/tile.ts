@@ -91,6 +91,11 @@ export interface Batch {
     sharp?: number;
     /** Lines of a tile that is shown deeper than its zoom: into how many tiles a side MapLibre GL JS cuts it (see `slices`). */
     slices?: number;
+    /**
+     * The parts of the lines of live points (`live.trail`, src/engine/animate.ts, #4361): for each feature, the distance of its
+     * dashes at its start (tile units), and 1 for its start and its end where it meets the next part and has no cap.
+     */
+    trail?: number[];
     /** Fill layers with an explicit outline color. */
     outline?: boolean;
     /** Fill layers whose outline color depends on the feature (`fill-outline-color`, or `fill-opacity` with an outline color): the outline color of each feature, with its opacity. */
@@ -1494,7 +1499,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
             // A tile that is shown deeper than its zoom is cut into the tiles of a deeper zoom in MapLibre GL JS, and the
             // distance of a dash starts again in each of them (see `slices`).
             if (b.slices && !closed && !b.progress) for (const s of slices(xs, ys, n, b.slices)) walk(s.xs, s.ys, s.xs.length, s.d0, s.cutA ? 'butt' : cap, s.cutB ? 'butt' : cap);
-            else walk(xs, ys, n, 0, cap, cap);
+            else walk(xs, ys, n, b.trail?.[f * 3] ?? 0, b.trail?.[f * 3 + 1] ? 'butt' : cap, b.trail?.[f * 3 + 2] ? 'butt' : cap);
         }
     }
     if (!used) return null;

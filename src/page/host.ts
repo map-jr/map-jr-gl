@@ -108,6 +108,21 @@ export interface LiveOptions {
      * @default 0
      */
     glide?: number;
+    /**
+     * The line behind each point: a `line` layer on this source draws the last positions of each point as a line that ends
+     * where the point is drawn in every frame. Without it the source keeps no line. See {@link LiveTrail}.
+     * @default null
+     */
+    trail?: LiveTrail | null;
+}
+
+/** The field `trail` of {@link LiveOptions} (#4361). */
+export interface LiveTrail {
+    /**
+     * The number of positions that the line of each point keeps, counted as they arrive in `data`, before the map simplifies
+     * the line for the zoom. At most 10,000: a larger number keeps 10,000, with a message.
+     */
+    positions: number;
 }
 
 export type {LayerAnimation} from '../style/style.ts';
@@ -1303,7 +1318,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         for (const id in now.data) {
             const data = now.data[id], live = liveOf(now, id);
             if (sent.get(id) === data) continue;
-            if (live) { sent.set(id, data); map._live(id, data, live.glide); continue; }
+            if (live) { sent.set(id, data); map._live(id, data, live.glide, live.trail?.positions); continue; }
             const source = map.getSource(id) as {setData?: (data: unknown) => void} | undefined;
             if (source?.setData) { sent.set(id, data); source.setData(data); }
         }
@@ -1500,7 +1515,10 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (differ(next.interactiveLayers, before?.interactiveLayers) || !next.hoverState !== !before?.hoverState) hover();
         // The animations (#1870). A source that gets or loses the option `live` gets its data again by the other way.
         if (differ(next.animations ?? [], before?.animations ?? [])) map._animations(copy(next.animations ?? []));
+        let retrail = false;
         for (const id of new Set([...Object.keys(next.sources ?? {}), ...Object.keys(before?.sources ?? {})])) {
+            // (A new `trail` takes effect with the positions that the map has: the data goes again, #4361.)
+            if (before && liveOf(next, id) && liveOf(before, id) && liveOf(next, id)!.trail?.positions !== liveOf(before, id)!.trail?.positions) { sent.delete(id); retrail = true; }
             if (!before || !liveOf(next, id) === !liveOf(before, id)) continue;
             sent.delete(id);
             if (liveOf(before, id)) map._live(id, null);
@@ -1509,7 +1527,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (differ(next.follow, before?.follow)) map._follow(next.follow ? {source: next.follow.source, id: next.follow.id} : null);
         check(2, next, before);
         now = next;
-        if (next.data !== before?.data && !restyled) giveData();
+        if ((next.data !== before?.data || retrail) && !restyled) giveData();
         busy();
     };
     apply(spec);
