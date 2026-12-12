@@ -140,7 +140,7 @@ export default async function demoMap({page, mode, workerCan}) {
                 style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: P}}},
                     layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'c', type: 'circle', source: 'p', paint: {'circle-color': '#f00', 'circle-radius': 6}}]}});
             await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
-            const cv = m.getCanvas(), g = new OffscreenCanvas(cv.width, cv.height).getContext('2d', {willReadFrequently: true}), r = cv.width / el.clientWidth, z0 = m.getZoom();
+            const cv = m.getCanvas(), g = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(cv.width, cv.height) : Object.assign(document.createElement('canvas'), {width: cv.width, height: cv.height})).getContext('2d', {willReadFrequently: true}), r = cv.width / el.clientWidth, z0 = m.getZoom();
             const offs = window.trailOffs = [];
             let last;
             m.on('render', () => {
