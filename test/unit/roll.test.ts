@@ -2,7 +2,8 @@
 // MapLibre GL JS does, and every projection of the transform takes it.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, mercX, mercY} from '../../src/geo/geo.ts';
+import {mercX, mercY} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 
 const camera = (o: Partial<Transform> = {}) => {
     const tr = new Transform();

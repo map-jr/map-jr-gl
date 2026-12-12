@@ -1,4 +1,5 @@
-import {EXTENT, clamp, mercX, mercY, projectionOf, type Proj, type Transform} from '../geo/geo.ts';
+import {EXTENT, clamp, mercX, mercY, projectionOf, type Proj} from '../geo/geo.ts';
+import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {decodeVectorTile} from './mvt.ts';
 import {GEOJSON_LAYER} from './geojson.ts';
 import {compileFilter, compileProp, type MapStates} from '../style/expr.ts';

@@ -1,5 +1,6 @@
 import {heightsChanged} from '../geo/geo.ts';
-import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, Transform, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, projectionOf, type LngLatLike, type TileID} from '../geo/geo.ts';
+import {EngineTransform as Transform} from '../geo/engine-transform.ts';
+import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, projectionOf, type LngLatLike, type TileID} from '../geo/geo.ts';
 import {compileFor, geo, IMAGE_OR, mergeFeatureState, parseColor, pickImage, sizeT, type Feature, type MapStates} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 import {layerRules} from './rules.ts';
@@ -1537,8 +1538,8 @@ export class Engine {
             case 'tileLoads': this.tellLoads = c.on; return;
             case 'custom': this.renderer.custom = c.draw; this.emit({type: 'result', id: c.id, value: this.renderer.gl}); break;
             case 'glImages': this.emit({type: 'result', id: c.id, value: (name: string) => { const i = this.images.get(name); return i && [this.renderer.gl, this.renderer.spriteTexture(), i.x, i.y, i.width, i.height, i]; }}); break;
-            case 'cameraUpdate': this.cameraUpdate = c.fn; this.cameraUpdated = this.requested = undefined; break;
-            case 'bound': tr.customConstrain = c.fn; tr.set(undefined); this.emit({type: 'result', id: c.id, value: 0}); break;
+            case 'cameraUpdate': this.cameraUpdate = c.fn as typeof this.cameraUpdate; this.cameraUpdated = this.requested = undefined; break;
+            case 'bound': tr.customConstrain = c.fn as typeof tr.customConstrain; tr.set(undefined); this.emit({type: 'result', id: c.id, value: 0}); break;
         }
         this.repaint();
     }

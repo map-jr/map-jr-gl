@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 const {GlyphAtlas, EstimateShaper, EM} = await import('../../src/labels/text.ts');
 const {compileExpr} = await import('../../src/style/expr.ts');
 const {compileLayer} = await import('../../src/style/style.ts');
-const {Transform} = await import('../../src/geo/geo.ts');
+const {EngineTransform: Transform} = await import('../../src/geo/engine-transform.ts');
 const {buildTile} = await import('../../src/tiles/tile.ts');
 const {prepareGeoJSON, sliceGeoJSON} = await import('../../src/tiles/geojson.ts');
 const {CollisionGrid, placeLabels, renderItems} = await import('../../src/labels/placement.ts');

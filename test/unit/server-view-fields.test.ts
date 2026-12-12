@@ -3,7 +3,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {firstViewOptions, renderElement, renderToSVG} from '../../src/server.ts';
-import {Transform} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 
 const dots = (...points: number[][]) => ({type: 'FeatureCollection', features: points.map(coordinates => ({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates}}))});
 const styleOf = (...points: number[][]) => ({version: 8, sources: {dots: {type: 'geojson', data: dots(...points)}},

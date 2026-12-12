@@ -2,7 +2,8 @@
 // Chromium rasterizing of the output (four tiles at offsets 298.19 and -32.65) showed 175 lighter pixels before the fix and 0 after (PR 2382).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, EXTENT} from '../../src/geo/geo.ts';
+import {EXTENT} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {renderSVG} from '../../src/server/svg.ts';
 
 test('renderToSVG overlaps neighboring rotated raster tiles by one pixel', () => {

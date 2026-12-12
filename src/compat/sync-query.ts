@@ -2,6 +2,7 @@
 // give a result at once for the sources whose data the page has. The page loads this file only when the style has
 // such a source, because it needs the expression compiler (for the filters of layers).
 import type {Transform} from '../geo/geo.ts';
+import {EngineTransform} from '../geo/engine-transform.ts';
 import {prepareSource, sliceGeoJSON, type GeoJSONOptions, type PreparedSource} from '../tiles/geojson.ts';
 import {compileProp} from '../style/expr.ts';
 import {circleCenters, circleRadius, circleTouches, featureKey, moveReach, movedCenter, pitchedCircles, queryTile, setReach, shiftBox, tileShift, tilesUnderBox, type QueriedFeature, type QuerySet} from '../tiles/query.ts';
@@ -10,7 +11,8 @@ import {circleCenters, circleRadius, circleTouches, featureKey, moveReach, moved
 const prepared = new WeakMap<object, Record<string, PreparedSource>>();
 
 /** The features of one GeoJSON source that the given style layers draw in a rectangle of the screen. */
-export function queryGeoJSON(source: string, spec: GeoJSONOptions & {data: object; maxzoom?: number}, tr: Transform, box: number[], sets: QuerySet[], /** The feature state of the source, by "sourceLayer|id". */ states?: Record<string, Record<string, unknown>>): QueriedFeature[] {
+export function queryGeoJSON(source: string, spec: GeoJSONOptions & {data: object; maxzoom?: number}, page: Transform, box: number[], sets: QuerySet[], /** The feature state of the source, by "sourceLayer|id". */ states?: Record<string, Record<string, unknown>>): QueriedFeature[] {
+    const tr = Object.assign(new EngineTransform(), page);
     const proj = tr.proj.name, byProj = prepared.get(spec.data) ?? {};
     prepared.set(spec.data, byProj);
     const data = byProj[proj] ??= prepareSource(spec.data, {...spec, projection: proj}, spec.maxzoom ?? 18);

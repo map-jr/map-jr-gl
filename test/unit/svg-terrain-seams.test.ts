@@ -3,7 +3,8 @@
 // The edge points of the finer tile must lie on the straight line between the edge points of the coarser tile.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, EXTENT} from '../../src/geo/geo.ts';
+import {EXTENT} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {renderSVG} from '../../src/server/svg.ts';
 
 test('renderToSVG puts the edge of a fine raster tile on the edge of a coarse one on 3D terrain', () => {
