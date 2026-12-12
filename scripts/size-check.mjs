@@ -63,8 +63,10 @@ const sizes = [
     // 108 KB: the owner's decision of 2026-12-08 in #3814, for the roof shapes. 110 KB: the owner's decision of
     // 2026-12-09 in #3945, for the grid of `loadingGrid`. 112 KB: the owner's decision of 2026-12-10 in #3963, for the
     // images of formatted text on line labels. 114 KB: 2026-12-11, #4287. 116 KB: the owner's decision of 2026-12-12 in #2255,
-    // for the animations of #4172, which were 50 bytes over 114 KB.)
-    ['engine on the main thread, on demand', gz(engine), 116],
+    // for the animations of #4172, which were 50 bytes over 114 KB. 118 KB: the owner's decision of 2026-12-12 in #4424,
+    // for the methods of the camera that only the engine calls, which moved here from the page script: 1,659 bytes more
+    // for this file, and 1,265 bytes less for the page script of each entry.)
+    ['engine on the main thread, on demand', gz(engine), 118],
     // The control functions (`@map-jr/map-jr-gl/controls`). They load the control classes, and with them the map,
     // only when the map adds a control, so a page can import them before it makes the map (#160).
     ['controls.js, up front (' + [...withStaticImports('controls.js')].length + ' files)', gz(withStaticImports('controls.js')), 4],
