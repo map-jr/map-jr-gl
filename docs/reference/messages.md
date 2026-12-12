@@ -3265,6 +3265,24 @@ server render: the decoded images of the render would hold more than <PIXEL_BUDG
 controls: an item has no "key", so the map leaves it out. Build each item with a function such as navigation() or custom().
 ```
 
+## E4280
+
+`Warning` `Both entries`
+
+A GeoJSON geometry has null or text where a ring, a line or a position belongs, for example {"type": "Polygon", "coordinates": [null]}. The whole feature is left out and the other features of the source are drawn. MapLibre GL JS fails the whole source for null and draws the other features for text.
+
+`Production build`
+
+```text
+[map-jr-gl] E4280 https://map-jr.org/e/4280
+```
+
+`Development build`
+
+```text
+GeoJSON: a feature has a geometry with a part that is not an array (for example null or text where a ring, a line or a position belongs), so the whole feature is left out. Write each ring, line and position as an array.
+```
+
 ## E1582
 
 `Warning` `Server renderer`
@@ -3303,6 +3321,24 @@ number-format: Intl.NumberFormat does not accept the options <options> (<message
 
 ```text
 <where>: this is a <group> property. The map reads it here all the same, but MapLibre GL JS rejects the style. Move it to "<group>".
+```
+
+## E4283
+
+`Warning` `Both entries`
+
+A GeoJSON position has a coordinate that is not a finite number, for example [0, Infinity] or [NaN, 1]. The feature is left out and the other features of the source are drawn. MapLibre GL JS does not fail the source and has no warning.
+
+`Production build`
+
+```text
+[map-jr-gl] E4283 https://map-jr.org/e/4283
+```
+
+`Development build`
+
+```text
+GeoJSON: a feature has a position that is not an array of two finite numbers, so the whole feature is left out. Write each position as [longitude, latitude].
 ```
 
 ## E11683

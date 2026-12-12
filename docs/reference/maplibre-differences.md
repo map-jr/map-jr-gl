@@ -284,6 +284,14 @@ A tile is requested again when its `Cache-Control` or `Expires` header says that
 
 Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past its edges in the compat entry, as in MapLibre GL JS, and 16 pixels in the main entry (`@map-jr/map-jr-gl`).
 
+A geometry with `null` where a ring, a line or a position belongs (`{"type": "Polygon", "coordinates": [null]}`, a `null` position in a `LineString`, `{"type": "MultiPoint", "coordinates": [null]}`) fails the whole source in MapLibre GL JS. It fires `error` and draws none of the features of the source (maplibre-gl 6.21.0).
+
+Text where an array belongs (`{"type": "Polygon", "coordinates": ["abc"]}`) does not fail the source in MapLibre GL JS, which draws the other features. In both cases this library leaves out the feature with the bad part, writes the warning E4280 once, and draws the other features of the source.
+
+A feature is left out whole. A `GeometryCollection` with one bad part draws none of its parts, including the valid ones, where MapLibre GL JS fails the source for a `null` part.
+
+A position with a coordinate that is not a finite number (`[0, Infinity]`, `[NaN, 1]`, `[1]`, or text that is not a number) does not fail the source in MapLibre GL JS, and it writes no warning. This library leaves out the feature, writes the warning E4283 once, and draws the other features. A coordinate that is a string of digits (`["1", "2"]`) is read as a number in both.
+
 ### `Marker` and `Popup`
 
 - **Default pin:** `Marker` without `element` has the anchor `center` and the offset `[0, -14]` in `@map-jr/map-jr-gl/maplibre-compat`, as in MapLibre GL JS, so the tip is 6.5 pixels below the position. A `Marker` of the main entry (`@map-jr/map-jr-gl`) has the anchor `bottom` and the offset `[0, 0]`, so the tip is on the position.
