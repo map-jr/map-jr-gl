@@ -636,7 +636,6 @@ GeoJSON source that changes in each frame loads its tiles again, and `map.loaded
 - `animations`, `live` and `follow` exist only in `@map-jr/map-jr-gl`. The compat entry has none of them.
 - Only `circle` layers draw a `live` source.
 - `onClick`, hover and queries do not find the points of a `live` source.
-- With 3D terrain, the points of a `live` source are drawn at the height 0, not on the ground.
 
 ## Variations
 
