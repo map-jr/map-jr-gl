@@ -23,8 +23,6 @@ import type {PaddingInput} from '../geo/geo.ts';
 import type {BackgroundLayerSpecification, CircleLayerSpecification, ColorReliefLayerSpecification, FillExtrusionLayerSpecification, FillLayerSpecification, HeatmapLayerSpecification, HillshadeLayerSpecification, LineLayerSpecification, LightSpecification, ProjectionSpecification, RasterLayerSpecification, SkySpecification, SourceSpecification, StyleSpecification, SymbolLayerSpecification, TerrainSpecification, TransitionSpecification} from '../compat/compat-types.ts';
 import {unset, type Given} from './unset.ts';
 import {withCode} from '../tiles/requests.ts';
-import type {LayerAnimation} from '../style/style.ts';
-import type {LivePoint} from '../engine/engine.ts';
 
 /**
  * Set by the build (`define` in build.mjs). True in the development build (`dist/*.dev.js`, which the `development`
@@ -97,7 +95,56 @@ export type GeoJSON = {type: 'FeatureCollection'; features: readonly GeoJSONFeat
  * A source of the field `sources` of `MapDescription`: a source of the style specification, except that a GeoJSON source
  * needs no `data` when its id is a key of `data` of the description.
  */
-export type SourceInput = SourceSpecification | (Omit<Extract<SourceSpecification, {type: 'geojson'}>, 'data'> & {data?: Extract<SourceSpecification, {type: 'geojson'}>['data']});
+export type SourceInput = SourceSpecification | (Omit<Extract<SourceSpecification, {type: 'geojson'}>, 'data'> & {data?: Extract<SourceSpecification, {type: 'geojson'}>['data']; live?: LiveOptions | null});
+
+/**
+ * The option `live` of a GeoJSON source of `sources`: the source holds points that move, which the map draws itself at
+ * each frame instead of cutting them into tiles. The positions arrive through `data` as usual.
+ */
+export interface LiveOptions {
+    /**
+     * The time in milliseconds that a point takes to move from its last position to a new one of `data`. A point is the
+     * same point when its feature has the same `id`. Its number properties move to their new values in the same time.
+     * @default 0
+     */
+    glide?: number;
+}
+
+/**
+ * An item of `animations`: paint values of one layer that go between two values, again and again. The map evaluates them
+ * at each frame and builds no tile again.
+ */
+export interface LayerAnimation {
+    /** The id of a layer of the style or of `layers`. */
+    layer: string;
+    /**
+     * For each paint property, the two values that it goes between, for example `{'circle-radius': [8, 24]}`. Each value is
+     * a number or a color. In a tiled layer, the value is the same for every feature; in a layer of a `live` source, a value
+     * can read the properties of the point with `get`.
+     */
+    paint: Record<string, [unknown, unknown]>;
+    /** The time of one pass, in milliseconds. */
+    duration: number;
+    /** Moves the start of the passes later, in milliseconds. @default 0 */
+    delay?: number;
+    /** `true` starts each pass again at the first value, `'alternate'` goes back and forth, and `false` makes one pass. @default true */
+    repeat?: boolean | 'alternate';
+    /** @default 'linear' */
+    easing?: 'linear' | 'ease' | 'ease-out';
+    /**
+     * Whether the animation runs when the user asks for reduced motion (`prefers-reduced-motion: reduce`). Without it, the
+     * layer then keeps the first of the two values. @default false
+     */
+    essential?: boolean;
+}
+
+/** The field `follow` of `MapDescription`: the live point that the center of the camera follows. */
+export interface FollowInput {
+    /** The id of a GeoJSON source with the option `live`. */
+    source: string;
+    /** The `id` of the feature in the data of the source. */
+    id: string | number;
+}
 /**
  * A layer of the field `layers` of `MapDescription`: a style layer of one of the types that the library draws, with
  * `before`. TypeScript checks `type` and the prefix of each name in `paint` and `layout`.
@@ -316,6 +363,22 @@ export interface MapDescription extends MapSetup {
      * the keys that it passes, and a key that is `null` removes the data of that source.
      */
     data?: Record<string, GeoJSON | string> | null;
+    /**
+     * Paint values that go between two values, again and again, for example the halo of a location dot that grows and
+     * fades. The map draws them at each frame without work on the page. The code loads on demand at the first item, with
+     * one request. A map with animations still reports `idle` once its style and tiles have loaded.
+     */
+    animations?: LayerAnimation[] | null;
+    /**
+     * The live point that the center of the camera follows at each frame, in the same frame as the point is drawn. Zoom,
+     * bearing and pitch stay free. A drag or a camera move by `moveTo` ends the follow and calls `onFollowEnd`.
+     */
+    follow?: FollowInput | null;
+    /**
+     * Called when the user or `moveTo` ends the follow of `follow`. Remove `follow` from the description here: the map
+     * does not follow the same point again while `follow` stays the same.
+     */
+    onFollowEnd?: (() => void) | null;
     /**
      * Images for `icon-image` and the pattern properties of style layers, by name: an SVG document as a string, the URL of an image, or `{image, width, height}`.
      * An image here overrides the image of the sprite that has the same name.
@@ -806,33 +869,6 @@ export interface MapInstance {
      * @param state The keys and values to set.
      */
     setFeatureState(target: {source: string; sourceLayer?: string; id: number | string}, state: Record<string, unknown>): void;
-    /**
-     * Experimental: paint values that go from one value to another and repeat. The renderer evaluates them at each
-     * frame, so a value for the whole layer changes with no new tile. A map with an animation still reports `idle`.
-     * This method can change or go away in any release.
-     * @experimental
-     * @param list The animations, in place of the ones before.
-     */
-    setAnimations(list: LayerAnimation[]): void;
-    /**
-     * Experimental: the points of a GeoJSON source that the renderer draws itself at each frame, for the `circle`
-     * layers of the source, in place of its tiles. A point with an id that the source had moves to its new position over
-     * `duration` milliseconds, and the numbers of its properties go to their new values. A query does not find these points,
-     * and with 3D terrain they are at the height 0. This method can change or go away in any release.
-     * @experimental
-     * @param source The id of the source.
-     * @param points The points, or `null` to give the source its tiles back.
-     * @param duration The time of a move in milliseconds. @default 0
-     */
-    setLivePoints(source: string, points: LivePoint[] | null, duration?: number): void;
-    /**
-     * Experimental: the center of the camera follows a live point at each frame, until the user moves the map or
-     * another call moves the camera. This method can change or go away in any release.
-     * @experimental
-     * @param source The id of the source, or `null` to end it.
-     * @param id The id of the point.
-     */
-    followLivePoint(source: string | null, id?: string | number): void;
     /**
      * Removes one key of the feature state of a feature, or its whole state when `key` is left out.
      * @param target Without `id`, the state of all features of the source is removed.
@@ -1560,9 +1596,6 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         state,
         queryFeatures,
         setFeatureState(target, value) { if (alive) map.setFeatureState(target, value); },
-        setAnimations(list) { if (alive) map._setAnimations(list); },
-        setLivePoints(source, points, duration) { if (alive) map._setLivePoints(source, points, duration); },
-        followLivePoint(source, id) { if (alive) map._followLivePoint(source, id); },
         removeFeatureState(target, key) { if (alive) map.removeFeatureState(target, key); },
         clusterExpansionZoom: (id, clusterId) => cluster('clusterExpansionZoom', id, s => s.getClusterExpansionZoom(clusterId)),
         clusterChildren: (id, clusterId) => cluster('clusterChildren', id, s => s.getClusterChildren(clusterId)),
