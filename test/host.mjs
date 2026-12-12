@@ -7037,6 +7037,32 @@ for (const visualizePitch of [undefined, true]) {
     await page.close();
 }
 
+// #4327: with the worker renderer, the report of a `moveTo` jump that comes after the call of a `fitBounds` does not end the
+// move of the `fitBounds`. The page holds the `ease` command for 400 ms on its way to the worker, so that the engine reports
+// the jump first, as a loaded machine does: `moving` was then false for the whole flight, and the camera stayed at the jump.
+if (renderers.includes('worker')) {
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        const flight = await page.evaluate(async () => {
+            const W = window.Worker, wait = ms => new Promise(r => setTimeout(r, ms));
+            window.Worker = class extends W { postMessage(m, ...rest) { if (m?.type === 'ease') setTimeout(() => super.postMessage(m, ...rest), 400); else super.postMessage(m, ...rest); } };
+            const lib = await import('/dist/map-jr-gl.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:600px;z-index:99'}));
+            const host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer: 'worker', attribution: false, initialView: {center: [-74, 40.7], zoom: 14}});
+            await new Promise(r => host.state.subscribe(s => s.loaded, v => v && r()));
+            await wait(500);
+            host.moveTo({center: [-74.01, 40.71], zoom: 3});
+            host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]], {duration: 1500});
+            const early = [];
+            for (let i = 0; i < 6; i++) { await wait(60); early.push(host.state.get().moving); }
+            await wait(1800);
+            return {early, end: host.state.get().view.zoom, moving: host.state.get().moving};
+        });
+        check('[worker] the report of a jump before a fitBounds does not end its move (#4327)', flight.early.every(Boolean) && flight.end > 12, JSON.stringify(flight));
+    } catch (e) { check('[worker] a jump before a fitBounds: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
 // #548: a fast drag that starts on the compass and crosses the map ends at the same bearing as a slow one, with the
 // mouse and with a finger and with either renderer: the drag adds up its own bearing. (It read getBearing() back at each
 // move, and with the worker renderer that is the camera that the engine last reported, so a fast drag lost turns.)
