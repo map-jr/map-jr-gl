@@ -3073,7 +3073,7 @@ new Map(): "<member>" is not an option of the map, so it has no effect. Did you 
 
 `Warning` `Both entries`
 
-A property of a GeoJSON feature is an object whose own "toString" and "valueOf" are not functions (for example {"toString": 1, "valueOf": 1}), and "text-field" or "icon-image" reads it with a token, an expression or "concat", "format", "upcase" or "downcase". Such a value cannot become text. It gives no text, and the other features of the source are drawn.
+A property of a GeoJSON feature is an object whose own "toString" and "valueOf" are not functions (for example {"toString": 1, "valueOf": 1}), and "text-field" or "icon-image" reads it with a token, or "icon-image" reads it with an expression. Such a value cannot become text. It gives no text, and the other features of the source are drawn.
 
 `Production build`
 

@@ -134,15 +134,17 @@ export const own = (o: any, k: any) => o != null && Object.hasOwn(o, k) ? o[k] :
  * The value `v` of the text or the image of a feature as text, as `String` gives it (`null` and `undefined` are no text).
  * A value that cannot become text is no text, with a warning, so that one feature does not fail its source (#4272).
  * `where` names the layer, or the expression (`concat`, `format`, `upcase`, `downcase`) that makes text of the value.
+ * An object or an array that an expression gives becomes its JSON, as `valueToString` of MapLibre GL JS makes it, and the
+ * value of a `{name}` token (`token`) becomes text by `String`, as MapLibre GL JS makes it (#4288).
  */
-export function textOf(v: unknown, where: string): string {
+export function textOf(v: unknown, where: string, token?: boolean): string {
     if (typeof v === 'string') return v;
-    try { return String(v ?? ''); }
+    try { return !token && typeof v === 'object' && v !== null && !COLORS.has(v) ? JSON.stringify(v) : String(v ?? ''); }
     catch {
         // E4272: A property of a GeoJSON feature is an object whose own "toString" and "valueOf" are not functions (for
-        // example {"toString": 1, "valueOf": 1}), and "text-field" or "icon-image" reads it with a token, an expression
-        // or "concat", "format", "upcase" or "downcase". Such a value cannot become text. It gives no text, and the other
-        // features of the source are drawn.
+        // example {"toString": 1, "valueOf": 1}), and "text-field" or "icon-image" reads it with a token, or "icon-image"
+        // reads it with an expression. Such a value cannot become text. It gives no text, and the other features of the source
+        // are drawn.
         warnOnce(`E4272 ${where}: a feature has a value that cannot become text, so it gives no text there. Give the property a string or a number.`);
         return '';
     }
@@ -599,8 +601,8 @@ function compileArray(e: any[], flags: Flags): Fn {
         // The browser draws every script without a plugin, so every text is supported.
         case 'is-supported-script': return () => true;
         case 'concat': { const a = args(); return c => a.map(f => textOf(f(c), '"concat"')).join(''); }
-        case 'upcase': { const a = arg(1); return c => textOf(a(c), '"upcase"').toUpperCase(); }
-        case 'downcase': { const a = arg(1); return c => textOf(a(c), '"downcase"').toLowerCase(); }
+        case 'upcase': { const a = arg(1); return c => textOf(a(c), '"upcase"', true).toUpperCase(); }
+        case 'downcase': { const a = arg(1); return c => textOf(a(c), '"downcase"', true).toLowerCase(); }
         case 'length': { const a = arg(1); return c => { const v = a(c); return typeof v === 'string' ? [...v].length : v?.length ?? 0; }; }
         case 'in': {
             // MapLibre GL JS raises an evaluation error for a needle that is not a primitive or a haystack that is not text or an array: the result is false here.
