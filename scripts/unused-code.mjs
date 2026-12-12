@@ -154,12 +154,17 @@ async function session(page, idle) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     const args = process.argv.slice(2), option = (name, fallback) => args.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
-    const known = ['style', 'center', 'zoom', 'renderer', 'load', 'top', 'json'], unknown = args.find(a => !a.startsWith('--') || !known.includes(a.slice(2).split('=')[0]));
+    const known = ['style', 'center', 'zoom', 'renderer', 'load', 'top', 'json', 'help'], unknown = args.find(a => !a.startsWith('--') || !known.includes(a.slice(2).split('=')[0]));
     if (unknown || args.includes('--help')) {
         console.error(`${unknown ? `unused-code.mjs: the argument ${unknown} is not known.\n` : ''}Use: node scripts/unused-code.mjs [--style=<url>] [--center=<lng,lat>] [--zoom=<n>] [--renderer=worker|main] [--load] [--top=<n>] [--json=<file>]`);
         process.exit(unknown ? 1 : 0);
     }
     const root = process.cwd(), top = +option('top', 30), style = option('style', 'https://tiles.openfreemap.org/styles/liberty');
+    const stop = message => { console.error(`unused-code.mjs: ${message}`); process.exit(1); };
+    if (!(top >= 0)) stop(`--top=${option('top')} is not a number. Write a count of lines, for example --top=30.`);
+    if (!(+option('zoom', 12) >= 0)) stop(`--zoom=${option('zoom')} is not a number. Write a zoom, for example --zoom=12.`);
+    if (option('center', '0,0').split(',').map(Number).filter(v => Number.isFinite(v)).length !== 2) stop(`--center=${option('center')} is not a position. Write the longitude and the latitude, for example --center=-73.99,40.73.`);
+    if (!['worker', 'main', undefined].includes(option('renderer'))) stop(`--renderer=${option('renderer')} is not known. Write --renderer=worker or --renderer=main.`);
     let files;
     try { files = readdirSync(path.join(root, 'dist')).filter(f => f.endsWith('.js')); } catch { console.error('unused-code.mjs: there is no folder dist/. Run `pnpm build` first.'); process.exit(1); }
     const view = {style, initialView: {center: option('center', '-73.99,40.73').split(',').map(Number), zoom: +option('zoom', 12)}, renderer: option('renderer')};

@@ -20,7 +20,7 @@
 // src/. "min" is the count of characters of minified code. "gzip alone" is the gzip size of that code on its own: it
 // says how well the code compresses, and the values of several lines do not add up to the gzip size of the file. The
 // result of --without is exact for the file as it is built.
-import {readFileSync, readdirSync, writeFileSync} from 'node:fs';
+import {existsSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import {gzipSync} from 'node:zlib';
 import {createRequire} from 'node:module';
 import path from 'node:path';
@@ -167,12 +167,17 @@ export function without(code, pieces, pattern) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     const args = process.argv.slice(2), option = (name, fallback) => args.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
-    const known = ['by', 'top', 'filter', 'base', 'without', 'json'], unknown = args.find(a => a.startsWith('--') && !known.includes(a.slice(2).split('=')[0]));
+    const known = ['by', 'top', 'filter', 'base', 'without', 'json', 'help'], unknown = args.find(a => a.startsWith('--') && !known.includes(a.slice(2).split('=')[0]));
     if (unknown || args.includes('--help')) {
         console.error(`${unknown ? `size-by-function.mjs: the option ${unknown} is not known.\n` : ''}Use: node scripts/size-by-function.mjs [worker|page|compat|<file of dist/>...] [--by=file] [--top=<n>] [--filter=<regex>] [--base=<folder>] [--without=<regex>] [--json=<file>]`);
         process.exit(unknown ? 1 : 0);
     }
     const by = option('by', 'function'), top = +option('top', 40), filter = new RegExp(option('filter', '')), base = option('base'), json = [];
+    const stop = message => { console.error(`size-by-function.mjs: ${message}`); process.exit(1); };
+    if (!(top >= 0)) stop(`--top=${option('top')} is not a number. Write a count of lines, for example --top=40.`);
+    if (by !== 'function' && by !== 'file') stop(`--by=${by} is not known. Write --by=file, or leave it out for one line for each function.`);
+    if (!existsSync('dist')) stop('there is no folder dist/ here. Run `pnpm build` first, in the folder of the repository.');
+    if (base && !existsSync(base)) stop(`--base=${base} is not a folder. Give a folder of built files (dist/ of the commit to compare with).`);
     const names = args.filter(a => !a.startsWith('--'));
     const pad = (v, n = 8) => String(v).padStart(n);
     for (const arg of names.length ? names : ['worker']) {

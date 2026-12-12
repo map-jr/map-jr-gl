@@ -85,18 +85,19 @@ export function repeats(files, min = 160) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     const args = process.argv.slice(2), option = (name, fallback) => args.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
-    const known = ['min', 'top', 'filter'], unknown = args.find(a => !a.startsWith('--') || !known.includes(a.slice(2).split('=')[0]));
+    const known = ['min', 'top', 'filter', 'help'], unknown = args.find(a => !a.startsWith('--') || !known.includes(a.slice(2).split('=')[0]));
     if (unknown || args.includes('--help')) {
         console.error(`${unknown ? `repeated-code.mjs: the argument ${unknown} is not known.\n` : ''}Use: node scripts/repeated-code.mjs [--min=<characters>] [--top=<n>] [--filter=<regex>]`);
         process.exit(unknown ? 1 : 0);
     }
-    const src = path.resolve(import.meta.dirname, '../src'), min = +option('min', 160);
+    const src = path.resolve(import.meta.dirname, '../src'), min = +option('min', 160), top = +option('top', 30);
+    for (const [name, value] of [['min', min], ['top', top]]) if (!(value >= 0)) { console.error(`repeated-code.mjs: --${name}=${option(name)} is not a number. Write a count, for example --${name}=${name === 'min' ? 160 : 30}.`); process.exit(1); }
     const walk = dir => readdirSync(dir, {withFileTypes: true}).flatMap(e => e.isDirectory() ? walk(path.join(dir, e.name)) : e.name.endsWith('.ts') ? [path.join(dir, e.name)] : []);
     const filter = option('filter') ? new RegExp(option('filter')) : {test: f => !/^(server|nuxt)|\/(server|compat-types|mistakes|maplibre-members|style-spec-values|bright-stars|color-names)/.test(f)};
     const files = walk(src).map(f => [path.relative(src, f).split(path.sep).join('/'), f]).filter(([name]) => filter.test(name)).map(([name, f]) => [name, readFileSync(f, 'utf8')]);
     const text = new Map(files), groups = repeats(files, min);
     console.log(`${files.length} files of src/: ${groups.length} repeated pieces of at least ${min} characters, and ${groups.reduce((s, g) => s + g.repeated, 0)} characters of source are a second or a later copy.`);
-    for (const g of groups.slice(0, +option('top', 30))) {
+    for (const g of groups.slice(0, top)) {
         const p = g.places[0];
         console.log(`${String(g.repeated).padStart(6)} characters repeat, ${g.places.length} places: ${g.places.map(q => `src/${q.file}:${q.line}`).join(' ')}\n         ${text.get(p.file).slice(p.start, p.start + 140).replace(/\s+/g, ' ')}`);
     }

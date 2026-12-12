@@ -65,6 +65,9 @@ test('unused-code: a block that did not run inside a function that ran is not co
     assert.equal(r.unused, 40);
     assert.deepEqual(r.lines.map((l: {name: string; unused: number}) => [l.name, l.unused]), [['geo/x.ts :: Camera.cover', 19], ['geo/x.ts :: far()', 12], ['geo/x.ts :: Camera (the rest of the class)', 9]]);
     assert.deepEqual([r.whole.count, r.whole.min], [1, 19]);
+    // The gzip bytes are those that the file loses without the code that never ran, and without the lines of which nothing ran.
+    assert.equal(r.gzip, gzipSync(code).length - gzipSync(code.slice(0, 13) + code.slice(53)).length);
+    assert.equal(r.whole.gzip, gzipSync(code).length - gzipSync(code.replace('c(){return[this.z]}', '')).length);
 });
 
 test('repeated-code: two functions that differ in the names of their locals repeat, and a type does not', () => {
@@ -75,4 +78,31 @@ test('repeated-code: two functions that differ in the names of their locals repe
     assert.equal(groups.length, 1);
     assert.deepEqual(groups[0].places.map((p: {file: string; line: number}) => [p.file, p.line]), [['a.ts', 1], ['b.ts', 1]]);
     assert.equal(repeats([['a.ts', one], ['b.ts', two.replace('/ 2', '/ 3')]], 100).length, 0);
+});
+
+test('repeated-code: a run of two statements inside two different functions repeats, and a minimum above its length finds nothing', () => {
+    const pair = (a: string) => `const ${a} = source.features.filter(f => f.properties.kind === wanted && f.geometry.type === 'Point');\n    for (const f of ${a}) out.push([f.geometry.coordinates[0] * scale, f.geometry.coordinates[1] * scale, f.id]);`;
+    const one = `function first(source: any, wanted: string, scale: number, out: unknown[]) {\n    if (!source) return;\n    ${pair('points')}\n    return out.length;\n}\n`;
+    const two = `function second(source: any, wanted: string, scale: number, out: unknown[]) {\n    out.length = 0;\n    ${pair('found')}\n}\n`;
+    const groups = repeats([['a.ts', one], ['b.ts', two]], 160);
+    assert.equal(groups.length, 1);
+    assert.deepEqual(groups[0].places.map((p: {file: string; line: number}) => [p.file, p.line]), [['a.ts', 3], ['b.ts', 3]]);
+    assert.equal(groups[0].repeated, pair('found').length);
+    // With a minimum above the length of the run, nothing repeats.
+    assert.equal(repeats([['a.ts', one], ['b.ts', two]], 400).length, 0);
+});
+
+test('repeated-code: types that differ only in their name, and a statement that is mostly a type, do not repeat', () => {
+    const type = (name: string) => `export interface ${name} { width: number; height: number; pixelRatio: number; aLongNameToMakeTheTypeLongEnoughToCount: string; anotherLongNameForTheSameReason: number }\n`;
+    assert.equal(repeats([['a.ts', type('Image')], ['b.ts', type('Picture')]], 100).length, 0);
+    const store = (name: string) => `const ${name} = new Map<string, {url?: string; width: number; height: number; pixelRatio: number; loading: boolean; failed: boolean; used: number}>();\n`;
+    assert.equal(repeats([['a.ts', store('images')], ['b.ts', store('pictures')]], 100).length, 0);
+});
+
+test('repeated-code: pieces of one file that overlap are one place, not two', () => {
+    const line = 'total += Math.round(input.width / input.pixelRatio) * Math.round(input.height / input.pixelRatio) + input.padding * 2;';
+    const groups = repeats([['a.ts', `function sum(input: any, total: number) {\n    ${line}\n    ${line}\n    ${line}\n    return total;\n}\n`]], 100);
+    // The three statements are three places of one repeat. The runs of two (lines 2 to 3 and lines 3 to 4) overlap, so they are no repeat of their own.
+    assert.equal(groups.length, 1);
+    assert.deepEqual(groups[0].places.map((p: {line: number}) => p.line), [2, 3, 4]);
 });
