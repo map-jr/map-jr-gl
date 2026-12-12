@@ -150,6 +150,20 @@ export function textOf(v: unknown, where: string, token?: boolean): string {
     }
 }
 /**
+ * The argument of `upcase` or `downcase` as text. An object or an array is not a string, so the expression gives no text, as
+ * the type check of MapLibre GL JS fails for it (#4295). Other values become text as `textOf` makes it.
+ */
+function stringOf(v: unknown, where: string): string {
+    if (typeof v === 'object' && v !== null && !COLORS.has(v)) {
+        // E4295: "upcase" or "downcase" gets an object or an array, for example from ["get", "o"] where the property "o" is an
+        // object. Only a string has an upper or a lower case, and MapLibre GL JS also reports an error for it, so the
+        // expression gives no text.
+        warnOnce(`E4295 ${where}: the value is an object or an array, not a string, so it gives no text. Give it a string.`);
+        return '';
+    }
+    return textOf(v, where, true);
+}
+/**
  * A name that every object has: a read of a property of this name takes `Object.hasOwn`. A read of any other name stays
  * one lookup, because it runs for each feature (`Object.hasOwn` in each read made the expressions 25 to 35 % slower).
  */
@@ -601,8 +615,8 @@ function compileArray(e: any[], flags: Flags): Fn {
         // The browser draws every script without a plugin, so every text is supported.
         case 'is-supported-script': return () => true;
         case 'concat': { const a = args(); return c => a.map(f => textOf(f(c), '"concat"')).join(''); }
-        case 'upcase': { const a = arg(1); return c => textOf(a(c), '"upcase"', true).toUpperCase(); }
-        case 'downcase': { const a = arg(1); return c => textOf(a(c), '"downcase"', true).toLowerCase(); }
+        case 'upcase': { const a = arg(1); return c => stringOf(a(c), '"upcase"').toUpperCase(); }
+        case 'downcase': { const a = arg(1); return c => stringOf(a(c), '"downcase"').toLowerCase(); }
         case 'length': { const a = arg(1); return c => { const v = a(c); return typeof v === 'string' ? [...v].length : v?.length ?? 0; }; }
         case 'in': {
             // MapLibre GL JS raises an evaluation error for a needle that is not a primitive or a haystack that is not text or an array: the result is false here.

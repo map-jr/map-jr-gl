@@ -51,7 +51,7 @@ test('"concat", "format", "upcase" and "downcase" give no text for such a value,
         const texts = (ir.labels[id] ?? []).map(l => l.text.replace(/[^]*/g, '')).sort();
         assert.deepEqual(texts, want, JSON.stringify(field));
         // ("concat" and "format" give the JSON of the value and no warning: #4288.)
-        if (i >= 3) assert.ok(seen.some(m => m.includes(`E4272 ${op}`)), `${JSON.stringify(field)}: a warning E4272: ${seen.join(' | ')}`);
+        if (i >= 3) assert.ok(seen.some(m => m.includes(`E4295 ${op}`)), `${JSON.stringify(field)}: a warning: ${seen.join(' | ')}`);
     }
 });
 
@@ -83,5 +83,24 @@ test('an object or an array that "get", "concat" or "format" gives is its JSON, 
     for (const [i, [field, want]] of cases.entries()) {
         const id = `j${i}`, ir = await buildTile(data, 0, [compileLayer({id, type: 'symbol', source: 'g', layout: {'text-field': field}})!], false);
         assert.deepEqual((ir.labels[id] ?? []).map(l => l.text.replace(/\uE002[^\uE003]*\uE003/g, '')), [want], JSON.stringify(field));
+    }
+});
+
+test('"upcase" and "downcase" of an object or an array give no text, and a string and a number still change case (#4295)', async () => {
+    const features = [{o: {a: 1}, arr: [1, 2], s: 'xY', n: 12}].map(properties => ({type: 'Feature', properties, geometry: {type: 'Point', coordinates: [0, 0]}}));
+    const data = sliceGeoJSON(prepareGeoJSON({type: 'FeatureCollection', features} as any), 0, 0, 0);
+    const cases: [unknown, string[]][] = [
+        [['upcase', ['get', 'o']], []],
+        [['downcase', ['get', 'o']], []],
+        [['upcase', ['get', 'arr']], []],
+        [['downcase', ['get', 'arr']], []],
+        [['upcase', ['get', 's']], ['XY']],
+        [['downcase', ['get', 's']], ['xy']],
+        [['upcase', ['get', 'n']], ['12']],
+    ];
+    // (The warning E4295 is shown once, and the test above checks it.)
+    for (const [i, [field, want]] of cases.entries()) {
+        const id = `u${i}`, ir = await buildTile(data, 0, [compileLayer({id, type: 'symbol', source: 'g', layout: {'text-field': field}})!], false);
+        assert.deepEqual((ir.labels[id] ?? []).map(l => l.text), want, JSON.stringify(field));
     }
 });
