@@ -415,6 +415,41 @@ export default async function linesPatterns({page, mode, decodes, canWorker}) {
         check(`[${mode}] compat: the halo of an SDF icon is not drawn under its fill, so icon-opacity 0.5 shows no halo color (#3222)`,
             r.px?.[0] > 240 && Math.abs(r.px[1] - 127) < 20 && Math.abs(r.px[2] - r.px[1]) < 12, JSON.stringify(r));
     }
+    // #4201: the halo of an SDF icon that icon-text-fit stretches fades as in MapLibre GL JS, whose edge has a width fixed
+    // in units of the distance field, so that the stretch widens it. On the row through the anchor, the outer edge of a
+    // halo of 3 px around a field of 0.125 for each pixel of the image has the levels 232, 176, 107, 44 and 5 of red and
+    // green there (MapLibre GL JS in headless Chromium); before the fix it went from 250 to 26 in one pixel.
+    {
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json();
+            const font = style.layers.find(l => l.layout?.['text-font'])?.layout['text-font'];
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, fadeDuration: 0, style: {version: 8, glyphs: style.glyphs,
+                sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+            await new Promise(res => m.once('load', res));
+            const n = 40, data = new Uint8Array(n * n * 4);
+            for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+                const d = -Math.max(12 - (x + 0.5), x + 0.5 - 28, 12 - (y + 0.5), y + 0.5 - 28);
+                data[(y * n + x) * 4 + 3] = Math.max(0, Math.min(255, Math.round(192 + 32 * d)));
+            }
+            await m.addImage('sq', {width: n, height: n, data}, {sdf: true});
+            m.addLayer({id: 's', type: 'symbol', source: 'p', layout: {'text-field': 'MMMM', 'text-font': font, 'text-size': 20, 'icon-image': 'sq', 'icon-text-fit': 'both',
+                'icon-text-fit-padding': [14, 30, 14, 30], 'icon-allow-overlap': true, 'text-allow-overlap': true}, paint: {'icon-color': '#f00', 'icon-halo-color': '#00f', 'icon-halo-width': 3, 'text-opacity': 0}});
+            let ramp = null;
+            for (const t0 = performance.now(); performance.now() - t0 < 30000;) {
+                const bmp = await createImageBitmap(await m.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                const row = g.getImageData(0, bmp.height >> 1, bmp.width, 1).data, x0 = [...Array(bmp.width).keys()].find(x => row[x * 4] < 250);
+                // (The text is shaped once its glyphs load: the icon is stretched then, and its halo is blue in the middle of its edge.)
+                if (x0 !== undefined && x0 < bmp.width / 2 - 30) { ramp = [0, 1, 2, 3, 4].map(k => row[(x0 + k) * 4]); break; }
+                await new Promise(res => setTimeout(res, 100));
+            }
+            m.remove(); el.remove();
+            return {ramp};
+        }, mode);
+        check(`[${mode}] compat: the halo of an SDF icon that icon-text-fit stretches fades over about 5 px, as in MapLibre GL JS (#4201)`,
+            !!r.ramp && [232, 176, 107, 44, 5].every((v, k) => Math.abs(r.ramp[k] - v) <= 20), JSON.stringify(r));
+    }
     // #1433: a distance-field image as fill-pattern is drawn in fill-color, also a fill-color for each feature, as in
     // MapLibre GL JS (its shader fillPattern with u_sdf_pattern). The image is inside its outline everywhere.
     {

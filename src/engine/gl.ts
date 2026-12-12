@@ -605,9 +605,13 @@ uniform sampler2D u_img; uniform vec2 u_tex; in vec2 v_uv; in float v_alpha; fla
 vec4 bordered(vec2 lo, float wh, out float fade) { vec2 size = vec2(floor(wh / 4096.0), mod(wh, 4096.0)), p = v_uv * u_tex - lo, k = clamp(min(p, size - p) + 0.5, 0.0, 1.0); fade = k.x * k.y; return texture(u_img, clamp(v_uv, (lo + 0.5) / u_tex, (lo + size - 0.5) / u_tex)); }
 void main() {
   vec4 t = texture(u_img, v_uv), c = v_color; float fade = 1.0;
+  // The half width of the edge, in units of the field: about one device pixel (fwidth).
+  float e = max(fwidth(t.a) * 0.7, 0.01);
   // A color alpha below -9.5 marks a distance-field icon that icon-text-fit stretches, whose quad has the border (see
-  // iconQuads): red holds the color (r * 65536 + g * 256 + b, of 0 to 255), green and blue the corner, and the alpha -10 - wh.
-  if (c.a < -9.5) { t = bordered(c.gb, -10.0 - c.a, fade); c = vec4(floor(c.r / 65536.0), mod(floor(c.r / 256.0), 256.0), mod(c.r, 256.0), 255.0) / 255.0; }
+  // iconQuads): red holds the color (r * 65536 + g * 256 + b, of 0 to 255), green the corner's x, blue its y plus 4096
+  // times the icon-size in hundredths of a device pixel, and the alpha -10 - wh. Its edge has the width of MapLibre GL JS
+  // in units of the field, 0.105 / (icon-size * the ratio of device pixels), which the stretch does not narrow.
+  if (c.a < -9.5) { e = 10.5 / floor(c.b / 4096.0); t = bordered(vec2(c.g, mod(c.b, 4096.0)), -10.0 - c.a, fade); c = vec4(floor(c.r / 65536.0), mod(floor(c.r / 256.0), 256.0), mod(c.r, 256.0), 255.0) / 255.0; }
   // A color alpha of -3 marks an image inside text (see iconQuads): its color holds the corner of its place in the sheet and its size (width * 4096 + height).
   // A color alpha of -4 marks an image whose quad has the border: an icon on the ground of the globe (see groundBorder)
   // and an icon that icon-text-fit stretches (see iconQuads).
@@ -619,8 +623,7 @@ void main() {
   // The whole part of the alpha value is the blur (above 100) and the reach (below 100) of a halo, in hundredths of
   // the distance field; the rest is the opacity.
   float w = floor(v_alpha), reach = mod(w, 100.0) / 100.0, alpha = fract(v_alpha) / 0.999, edge = 0.75 - reach;
-  // (In the border the field falls to 0 within one texel, as in MapLibre GL JS, whose edge keeps its width there: the width comes from the field of the image alone.)
-  float g = max(fwidth(t.a) * 0.7, 0.01) + floor(w / 100.0) / 100.0, d = t.a * fade, a = smoothstep(edge - g, edge + g, d);
+  float g = e + floor(w / 100.0) / 100.0, d = t.a * fade, a = smoothstep(edge - g, edge + g, d);
   // A halo (w > 0) stops where the icon starts, as in MapLibre GL JS: the inner cut is the edge of the icon, moved out by the blur.
   if (w > 0.0) a = min(a, 1.0 - smoothstep(0.75, 0.75 + 2.0 * g, d));
   a *= c.a * alpha;
@@ -2594,7 +2597,7 @@ export class GLRenderer {
                 // A halo is the same picture drawn first, in the halo color and out to a lower level of the distance field.
                 for (let pass = ring ? 0 : 1; pass < 2; pass++) {
                     // (The color of a distance-field icon with the border is packed, and its alpha goes into the opacity: see the shader `sprite`.)
-                    const halo = pass === 0, c = halo ? hc : col, sdf = fit && !!i.color, tint = sdf ? [[0, 1, 2].reduce((n, k) => n * 256 + Math.round(Math.min(1, Math.max(0, c[k])) * 255), 0), sx, sy, -10 - (sw * 4096 + sh)] : c;
+                    const halo = pass === 0, c = halo ? hc : col, sdf = fit && !!i.color, tint = sdf ? [[0, 1, 2].reduce((n, k) => n * 256 + Math.round(Math.min(1, Math.max(0, c[k])) * 255), 0), sx, sy + 4096 * Math.min(4095, Math.max(1, Math.round(i.k * (lookup?.(i.name)?.pixelRatio ?? 1) * dpr * 100))), -10 - (sw * 4096 + sh)] : c;
                     const alpha = Math.min(1, Math.max(0, opacity * i.opacity * (P[9] ?? 1) * (sdf ? c[3] : 1))) * 0.999 + (halo ? Math.round(Math.min(0.7, haw / i.k / 8) * 100) + 100 * Math.round(Math.min(0.99, (P[8] ?? ic.haloBlur) * 1.19 / i.k / 8) * 100) : 0);
                     for (let a = 0; a + 3 < gx.length; a += 2) for (let b = 0; b + 3 < gy.length; b += 2) {
                         // The two triangles of a cell: corners (0, 0), (1, 0), (0, 1) and (1, 0), (1, 1), (0, 1).
