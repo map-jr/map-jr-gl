@@ -2756,8 +2756,8 @@ for (const renderer of renderers) {
                 out.two.shorter = await rows(hosts[0]);
                 hosts.forEach(h => h.destroy()); els.forEach(e => e.remove());
             }
-            const builds = async (host, step) => {
-                const list = [], on = e => { if (e.kind === 'trail') list.push(e.n); };
+            const builds = async (host, step, kinds = ['trail']) => {
+                const list = [], on = e => { if (kinds.includes(e.kind)) list.push(e.n); };
                 host._map._tileReport(true); host._map.on('tile', on);
                 await step();
                 host._map._tileReport(false); host._map.off('tile', on);
@@ -2770,6 +2770,34 @@ for (const renderer of renderers) {
                 const list = await builds(host, async () => { for (let i = 1; i <= 800; i++) { host.patch({data: {car: pt(i * 0.00001, Math.sin(i / 7) * 0.00002)}}); if (i % 4 === 0) await frame(); } await wait(500); });
                 out.work = {builds: list.length, largest: Math.max(...list), total: list.reduce((a, b) => a + b, 0)};
                 host.destroy();
+            }
+            // A jump of 30° at zoom 20 and of 10° at zoom 22. A segment longer than a few tiles is built only around the view,
+            // in the tail and in the block, so the jump builds a few thousand vertices and not one for each tile of the way (87,000 and 116,000 before,
+            // in frames of 5 and 6 s), and the line shows east of its start, and in the middle of the way after a move there.
+            {
+                out.jump = [];
+                const redAt = async (host, x) => {
+                    const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                    c.drawImage(i, 0, 0);
+                    const d = c.getImageData(Math.round(x * i.width / 400), i.height >> 1, 1, 1).data;
+                    return d[0] > 200 && d[1] < 100;
+                };
+                for (const [lng, zoom] of [[30, 20], [10, 22]]) {
+                    const host = make(50, zoom, [0, 0]);
+                    await t.idle(host);
+                    let gap = 0, last = performance.now(), on = true;
+                    const tick = () => { const now = performance.now(); gap = Math.max(gap, now - last); last = now; if (on) requestAnimationFrame(tick); };
+                    requestAnimationFrame(tick);
+                    // (The second position makes the long segment a part of the block before the tail.)
+                    const list = await builds(host, async () => { host.patch({data: {car: pt(lng, 0)}}); await wait(300); host.patch({data: {car: pt(lng, 0.001)}}); await wait(300); }, ['trail', 'tail']);
+                    on = false;
+                    const j = {lng, zoom, n: list.reduce((a, b) => a + b, 0), gap: Math.round(gap), east: await redAt(host, 330), west: await redAt(host, 70)};
+                    host.moveTo({center: [lng / 2, 0]});
+                    await wait(500);
+                    j.middle = await redAt(host, 200);
+                    out.jump.push(j);
+                    host.destroy();
+                }
             }
             // A walk of 1,200 positions, 1.4 m a second east with noise of about 2 m, built again at zoom 12 and at zoom 18.
             {
@@ -2806,6 +2834,8 @@ for (const renderer of renderers) {
             && two.shorter.own[0] === 0 && two.shorter.own[2] > 5, JSON.stringify(two));
         check(`[${renderer}] each new position of a live trail builds its last block and not the whole history, and a finished block has fewer vertices at zoom 12 (#4361)`,
             trail.work.builds > 0 && trail.work.largest <= 300 && trail.work.total < 800 * 260 && trail.simplify.z18 > 1200 && trail.simplify.z12 < trail.simplify.z18 * 0.2, JSON.stringify({work: trail.work, simplify: trail.simplify}));
+        check(`[${renderer}] a jump of a live trail of 30° at zoom 20 and of 10° at zoom 22 builds fewer than 5,000 vertices, and the line shows in the view (#4361)`,
+            trail.jump.length === 2 && trail.jump.every(j => j.n < 5000 && j.east && !j.west && j.middle), JSON.stringify(trail.jump));
         check(`[${renderer}] a live trail of more than 10,000 positions, with a line-gradient or with positions that are not whole gives a message, and draws line-color (#4361)`,
             ['E14361', 'E24361', 'E4361'].every(code => trailWarned.some(m => m.includes(`] ${code} `))) && trail.gradient[2] > 200 && trail.gradient[0] < 50, JSON.stringify({trailWarned, gradient: trail.gradient}));
         // The code of the animations is the part `animate`, which loads on demand (#1870). A map without animations does not
