@@ -318,7 +318,9 @@ const esm = (input, extra = {}) => ({
 // imports them, and src/control-specs.ts and src/page/host.ts load them with import(). A chunk that a file loads with import()
 // gets a namespace object, which the bundler builds with a helper in a chunk of its own; the file of an entry has its
 // exports and needs no helper, so the compat entry does not load that chunk up front, #2861.)
-const entries = {'map-jr-gl': 'src/index.ts', 'map-jr-gl-controls-more': 'src/controls/controls-more.ts', 'map-jr-gl-maplibre-compat': 'src/maplibre-compat.ts', vue: 'src/vue.ts', react: 'src/react.ts', svelte: 'src/svelte.ts', element: 'src/element.ts', nuxt: 'src/nuxt.ts', 'nuxt-rasteriser-node': 'src/nuxt-rasteriser-node.ts', 'nuxt-rasteriser-wasm': 'src/nuxt-rasteriser-wasm.ts', 'nuxt-cache': 'src/nuxt-cache.ts', 'nuxt-image': 'src/nuxt-image.ts', 'nuxt-image-server': 'src/nuxt-image-server.ts', 'nuxt-image-route': 'src/nuxt-image-route.ts', controls: 'src/control-specs.ts'};
+// (src/tile-query.ts, the standalone `querySource` and `queryElevation` of #4435, is an entry for the same reason: the main
+// entry loads it with import(), and its file has its exports, so the page script needs no helper for a namespace object.)
+const entries = {'map-jr-gl': 'src/index.ts', 'map-jr-gl-controls-more': 'src/controls/controls-more.ts', 'map-jr-gl-tile-query': 'src/tile-query.ts', 'map-jr-gl-maplibre-compat': 'src/maplibre-compat.ts', vue: 'src/vue.ts', react: 'src/react.ts', svelte: 'src/svelte.ts', element: 'src/element.ts', nuxt: 'src/nuxt.ts', 'nuxt-rasteriser-node': 'src/nuxt-rasteriser-node.ts', 'nuxt-rasteriser-wasm': 'src/nuxt-rasteriser-wasm.ts', 'nuxt-cache': 'src/nuxt-cache.ts', 'nuxt-image': 'src/nuxt-image.ts', 'nuxt-image-server': 'src/nuxt-image-server.ts', 'nuxt-image-route': 'src/nuxt-image-route.ts', controls: 'src/control-specs.ts'};
 // (The production files keep the code of each message and its link, and not its text: scripts/message-codes.mjs, #2148.)
 await run(esm(entries), undefined, [messageCodes, controlCss, noColorsOnPage]);
 // The development build of the same entries (`<name>.dev.js`, the `development` condition of package.json). It differs
