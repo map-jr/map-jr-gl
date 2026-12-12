@@ -337,18 +337,24 @@ export default async function workerFallback({page, mode, workerCan}) {
             const plainUrl = URL.createObjectURL(new Blob([`importScripts(${file});`], {type: 'text/javascript'}));
             let made = 0;
             const hanging = () => (made++, new Worker(hang)), plain = () => new Worker(plainUrl);
-            const one = async createWorker => {
+            // (`main`: the map of the hanging worker waits for an idle on the main thread. The map can go idle in the 50 ms between
+            // the first frame of the worker and its hang, and a map removed then never saw the hang: Firefox on Windows, #4353.)
+            const one = async (createWorker, main) => {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
                 const warnings = [], warn = console.warn, start = performance.now();
                 console.warn = (...a) => warnings.push(a.join(' '));
                 const m = new mod.Map({container: el, style: '/style.json', center: [-74.0065, 40.7085], zoom: 14, attributionControl: false, renderer: 'worker', createWorker});
-                const idle = await Promise.race([m.once('idle').then(() => true), new Promise(r => setTimeout(() => r(false), 60000))]);
+                const idle = await new Promise(r => {
+                    const limit = setTimeout(() => { m.off('idle', on); r(false); }, 60000);
+                    const on = () => { if (!main || m.renderer === 'main') { clearTimeout(limit); m.off('idle', on); r(true); } };
+                    m.on('idle', on);
+                });
                 console.warn = warn;
                 const out = {idle, renderer: m.renderer, ms: Math.round(performance.now() - start), why: (warnings.map(w => /^\[map-jr-gl\] E798 \S+ why="([^"]*)"/.exec(w)).find(Boolean) || [])[1]};
                 m.remove(); el.remove();
                 return out;
             };
-            const first = await one(hanging), before = made, second = await one(hanging), other = await one(plain);
+            const first = await one(hanging, true), before = made, second = await one(hanging), other = await one(plain);
             return {first, second, other, workersOfSecond: made - before};
         });
         check('[worker] a second map after an engine worker that stopped: with the same createWorker, it draws on the main thread at once and starts no engine worker; with another, it draws in a worker (#4196)',
