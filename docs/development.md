@@ -908,8 +908,10 @@ owner when a case is unclear.
 
 To show the owner a branch on a phone, link to the preview of the docs site of its pull request, where
 possible with the code to try in the playground. The workflow `Docs site` builds a preview for each pull request
-with the library of that pull request, and its comment on the pull request gives the address
-(`https://pr-<number>-map-jr-site.belabor.workers.dev`).
+that changes a file of the site, with the library of that pull request, and its comment on the pull request gives
+the address (`https://pr-<number>-map-jr-site.belabor.workers.dev`). For a pull request that changes only `src/`, add
+the label `preview` (`gh pr edit <number> --add-label preview`): the workflow then builds the preview at once and
+again after each push, until the label is removed.
 - Write the code to try as a module of the playground (imports from `@map-jr/map-jr-gl` or the compat entry, a map
   in the element with the id `map`), then `node scripts/agents/play-link.mjs <file> --pr <number>` prints the link to
   `/play` of the preview with that code in it. Without `--pr`, the link goes to `https://map-jr.org/play`.
