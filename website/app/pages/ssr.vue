@@ -784,7 +784,7 @@ onBeforeUnmount(() => {
         <div class="ms-auto flex items-center rounded-sm border border-accented" role="group" aria-label="Zoom of the render">
           <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-minus" aria-label="Zoom out" :disabled="zoom <= 0" @click="zoomTo(Math.ceil(zoom) - 1)" />
           <UDropdownMenu :items="zoomMenu" :content="{align: 'center'}">
-            <button type="button" class="figure-text min-w-16 px-1 text-sm text-highlighted" aria-label="Zoom steps">z{{ zoom.toFixed(1) }}</button>
+            <UButton size="sm" color="neutral" variant="ghost" class="figure-text min-w-16 justify-center" aria-label="Zoom steps">z{{ zoom.toFixed(1) }}</UButton>
           </UDropdownMenu>
           <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-plus" aria-label="Zoom in" :disabled="zoom >= 18" @click="zoomTo(Math.floor(zoom) + 1)" />
         </div>
@@ -792,21 +792,12 @@ onBeforeUnmount(() => {
       <p v-if="styleError && !styleDialog" class="px-4 pt-2 text-sm text-error" role="status">{{ styleError }}</p>
 
       <!-- The places -->
-      <div class="flex gap-1.5 overflow-x-auto px-4 py-3 [mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] [scrollbar-width:none] lg:[mask-image:none] lg:[scrollbar-width:thin]" role="group" aria-label="Places">
-        <button
-          v-for="place in places" :key="place.id" type="button" :title="`${place.label}, zoom ${place.zoom}`"
-          class="flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors"
-          :class="placeId === place.id ? 'border-primary bg-primary/10 text-highlighted' : 'border-muted text-toned hover:border-accented'"
-          :aria-pressed="placeId === place.id" @click="goTo(place, place.id)"
-        >
-          <UIcon :name="place.icon" class="size-4 shrink-0" />
-          {{ place.kind }}
-        </button>
+      <PlaceChips :places="places" :model-value="placeId" class="overflow-x-auto px-4 py-3 [mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] [scrollbar-width:none] lg:[mask-image:none] lg:[scrollbar-width:thin]" @pick="place => goTo(place, place.id)">
         <span v-if="!placeId" class="flex shrink-0 items-center gap-1.5 rounded-full border border-primary bg-primary/10 px-3 py-1.5 text-sm text-highlighted">
           <UIcon name="i-lucide-move" class="size-4" /> Your view
         </span>
         <span class="w-6 shrink-0 lg:hidden" aria-hidden="true" />
-      </div>
+      </PlaceChips>
 
       <!-- The size and the mode of the preview -->
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2 border-y border-muted px-4 py-2" aria-live="polite">
@@ -815,21 +806,13 @@ onBeforeUnmount(() => {
           <span class="hidden text-xs text-dimmed sm:inline">gzip</span>
           <template v-if="base && mine && base.gzip !== mine.gzip">
             <span class="figure-text hidden text-sm text-dimmed line-through sm:inline">{{ formatBytes(base.gzip) }}</span>
-            <span v-if="saved > 0" class="figure-text rounded-sm bg-success/15 px-1.5 text-sm text-success">−{{ Math.round(saved * 100) }}%</span>
-            <span v-else class="figure-text rounded-sm bg-warning/15 px-1.5 text-sm text-warning">{{ saved > -1 ? `+${Math.round(-saved * 100)}%` : `${(1 - saved).toFixed(1)}×` }}</span>
+            <UBadge v-if="saved > 0" color="success" variant="soft" class="figure-text">−{{ Math.round(saved * 100) }}%</UBadge>
+            <UBadge v-else color="warning" variant="soft" class="figure-text">{{ saved > -1 ? `+${Math.round(-saved * 100)}%` : `${(1 - saved).toFixed(1)}×` }}</UBadge>
           </template>
         </div>
         <span class="hidden text-xs text-dimmed sm:inline">{{ mine ? `${formatBytes(mine.bytes)} raw · ${mine.requests} requests · ${Math.round(mine.ms)} ms` : '' }}<template v-if="mine?.links.length"> · <span class="underline decoration-dotted" :title="`The browser loads ${mine.links.length} linked ${mine.links.length === 1 ? 'image' : 'images'} after the HTML: raster tiles and the icon sheet, which the map loads too. Their bytes are not in the size.`">{{ mine.links.length }} linked {{ mine.links.length === 1 ? 'image' : 'images' }}</span></template></span>
         <UIcon v-if="rendering" name="i-lucide-loader-circle" class="size-4 animate-spin text-dimmed" aria-label="Rendering" />
-        <div class="ms-auto flex rounded-sm border border-muted p-0.5" role="group" aria-label="What the preview shows">
-          <button
-            v-for="choice in modes" :key="choice.id" type="button" class="rounded-sm px-2 py-0.5 text-sm"
-            :class="mode === choice.id ? 'bg-elevated text-highlighted' : 'text-muted hover:text-highlighted'"
-            :aria-pressed="mode === choice.id" @click="mode = choice.id"
-          >
-            {{ choice.label }}
-          </button>
-        </div>
+        <SegmentedControl v-model="mode" :items="modes.map(choice => ({value: choice.id, label: choice.label}))" label="What the preview shows" class="ms-auto" />
       </div>
       <p v-if="renderError" class="border-b border-muted px-4 py-2 text-sm text-error" role="status">{{ renderError }}</p>
 
@@ -866,7 +849,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="flex items-center gap-3 border-t border-muted px-4 py-2 text-xs text-muted">
-        <input v-if="mode === 'swipe'" v-model.number="swipe" type="range" min="0" max="100" class="w-40 accent-[var(--ui-primary)]" aria-label="The border between the first view and the map">
+        <USlider v-if="mode === 'swipe'" v-model="swipe" :min="0" :max="100" size="xs" class="w-40" aria-label="The border between the first view and the map" />
         <span v-else>{{ wide ? 'Drag the map to render another view.' : 'Two fingers move the map.' }}</span>
         <span class="ms-auto">{{ width }} × {{ height }}<template v-if="scale < 1"> at {{ Math.round(scale * 100) }}%</template></span>
       </div>
@@ -944,84 +927,43 @@ onBeforeUnmount(() => {
         <div class="px-4 py-4">
           <h2 class="text-sm font-semibold text-highlighted">Detail</h2>
           <p class="mb-3 text-xs text-muted">How much detail every fill and line layer keeps. The sizes are for this view.</p>
-          <div class="grid grid-cols-4 gap-1" role="radiogroup" aria-label="Detail of fills and lines">
-            <button
-              v-for="(level, index) in detailLevels" :key="level.id" type="button" role="radio" :aria-checked="detail === level.id"
-              class="relative rounded-sm border px-1 py-2 text-center transition-colors"
-              :class="detail === level.id ? 'border-primary bg-primary/10' : 'border-muted hover:border-accented'"
-              @click="detail = level.id"
-            >
-              <span class="block text-sm font-medium text-highlighted">{{ level.label }}</span>
-              <span class="figure-text block text-xs text-muted">{{ levelSizes[index] !== undefined ? formatBytes(levelSizes[index]!) : '…' }}</span>
-              <span v-if="suggestedDetail === level.id && level.id !== 'style'" class="absolute -top-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-primary px-1.5 text-[10px] font-medium leading-4 text-inverted">Suggested</span>
-            </button>
-          </div>
+          <OptionCards
+            v-model="detail" label="Detail of fills and lines"
+            :items="detailLevels.map((level, index) => ({value: level.id, label: level.label, figure: levelSizes[index] !== undefined ? formatBytes(levelSizes[index]!) : undefined, suggested: suggestedDetail === level.id && level.id !== 'style'}))"
+          />
           <p class="mt-2 text-xs text-dimmed">{{ detailLevels.find(level => level.id === detail)?.text }}</p>
 
           <h3 class="mt-5 text-sm font-semibold text-highlighted">Tile zoom</h3>
           <p class="mb-3 text-xs text-muted">The server can build the first view from vector tiles of a lower zoom: it loads fewer tiles and draws coarser shapes and fewer labels. The map loads its own tiles.</p>
-          <div class="grid grid-cols-4 gap-1" role="radiogroup" aria-label="Zoom of the tiles of the first view">
-            <button
-              v-for="(offset, index) in tileOffsets" :key="offset" type="button" role="radio" :aria-checked="tileZoomOffset === offset"
-              class="relative rounded-sm border px-1 py-2 text-center transition-colors"
-              :class="tileZoomOffset === offset ? 'border-primary bg-primary/10' : 'border-muted hover:border-accented'"
-              @click="tileZoomOffset = offset"
-            >
-              <span class="block text-sm font-medium text-highlighted">{{ offset ? `−${offset}` : 'Same' }}</span>
-              <span class="figure-text block text-xs text-muted">{{ offsetSizes[index] ? formatBytes(offsetSizes[index]!.gzip) : '…' }}</span>
-              <span class="figure-text block text-[11px] text-dimmed">{{ offsetSizes[index] ? `${offsetSizes[index]!.requests} requests` : '' }}</span>
-              <span v-if="suggestedTiles === offset && offset !== 0" class="absolute -top-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-primary px-1.5 text-[10px] font-medium leading-4 text-inverted">Suggested</span>
-            </button>
-          </div>
+          <OptionCards
+            v-model="tileZoomOffset" label="Zoom of the tiles of the first view"
+            :items="tileOffsets.map((offset, index) => ({value: offset, label: offset ? `−${offset}` : 'Same', figure: offsetSizes[index] ? formatBytes(offsetSizes[index]!.gzip) : undefined, note: offsetSizes[index] ? `${offsetSizes[index]!.requests} requests` : '', suggested: suggestedTiles === offset && offset !== 0}))"
+          />
           <p class="mt-2 text-xs text-dimmed"><code>tileZoomOffset: {{ tileZoomOffset }}</code><template v-if="tileZoomOffset">: vector tiles {{ tileZoomOffset }} {{ tileZoomOffset === 1 ? 'level' : 'levels' }} below the zoom of the view, within the zooms of the source.</template><template v-else>: the tiles of the zoom of the view.</template></p>
 
           <h3 class="mt-5 text-sm font-semibold text-highlighted">Precision</h3>
           <p class="mb-3 text-xs text-muted">The server rounds the points of fills and lines to a grid of this step in pixels of the render. A larger step writes shorter numbers and moves each point by up to half the step. For an element that the page shows twice as large as the render, take 0.5.</p>
-          <div class="grid grid-cols-4 gap-1" role="radiogroup" aria-label="Precision of the points of fills and lines">
-            <button
-              v-for="(step, index) in precisionSteps" :key="step" type="button" role="radio" :aria-checked="precision === step"
-              class="relative rounded-sm border px-1 py-2 text-center transition-colors"
-              :class="precision === step ? 'border-primary bg-primary/10' : 'border-muted hover:border-accented'"
-              @click="precision = step"
-            >
-              <span class="block text-sm font-medium text-highlighted">{{ step }} px</span>
-              <span class="figure-text block text-xs text-muted">{{ precisionSizes[index] !== undefined ? formatBytes(precisionSizes[index]!) : '…' }}</span>
-              <span v-if="suggestedStep === step" class="absolute -top-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-primary px-1.5 text-[10px] font-medium leading-4 text-inverted">Suggested</span>
-            </button>
-          </div>
+          <OptionCards
+            v-model="precision" label="Precision of the points of fills and lines"
+            :items="precisionSteps.map((step, index) => ({value: step, label: `${step} px`, figure: precisionSizes[index] !== undefined ? formatBytes(precisionSizes[index]!) : undefined, suggested: suggestedStep === step}))"
+          />
           <p class="mt-2 text-xs text-dimmed"><code>precision: {{ precision }}</code><template v-if="precision === 1">: the default of a first view, a step of one CSS pixel.</template><template v-else>: points on a grid of {{ precision }} px of the render.</template></p>
           <template v-if="hasTerrain">
             <h3 class="mt-5 text-sm font-semibold text-highlighted">3D terrain</h3>
             <p class="mb-3 text-xs text-muted">The style has 3D terrain. A flat first view loads no elevation tiles for it, and the map adds the terrain when it loads.</p>
-            <div class="grid grid-cols-2 gap-1" role="radiogroup" aria-label="3D terrain in the first view">
-              <button
-                v-for="(value, index) in [false, true]" :key="String(value)" type="button" role="radio" :aria-checked="flat === value"
-                class="rounded-sm border px-1 py-2 text-center transition-colors"
-                :class="flat === value ? 'border-primary bg-primary/10' : 'border-muted hover:border-accented'"
-                @click="flat = value"
-              >
-                <span class="block text-sm font-medium text-highlighted">{{ value ? 'Flat' : 'As styled' }}</span>
-                <span class="figure-text block text-xs text-muted">{{ terrainSizes[index] ? formatBytes(terrainSizes[index]!.gzip) : '…' }}</span>
-                <span class="figure-text block text-[11px] text-dimmed">{{ terrainSizes[index] ? `${terrainSizes[index]!.requests} requests · ${Math.round(terrainSizes[index]!.ms)} ms` : '' }}</span>
-              </button>
-            </div>
+            <OptionCards
+              v-model="flat" label="3D terrain in the first view"
+              :items="[false, true].map((value, index) => ({value, label: value ? 'Flat' : 'As styled', figure: terrainSizes[index] ? formatBytes(terrainSizes[index]!.gzip) : undefined, note: terrainSizes[index] ? `${terrainSizes[index]!.requests} requests · ${Math.round(terrainSizes[index]!.ms)} ms` : ''}))"
+            />
             <p v-if="flat" class="mt-2 text-xs text-dimmed"><code>terrain: null</code> of <code>renderFirstView</code>, and <code>ssr: {terrain: null}</code> of the Vue component.</p>
           </template>
           <template v-if="embed || mine?.links.length">
             <h3 class="mt-5 text-sm font-semibold text-highlighted">Linked images</h3>
             <p class="mb-3 text-xs text-muted">The first view links its raster tiles and the icon sheet by URL, and the browser loads them after the HTML, as the map does. Embedded, they are in the HTML, which needs no more requests but is larger.</p>
-            <div class="grid grid-cols-2 gap-1" role="radiogroup" aria-label="Linked or embedded images">
-              <button
-                v-for="(value, index) in [false, true]" :key="String(value)" type="button" role="radio" :aria-checked="embed === value"
-                class="rounded-sm border px-1 py-2 text-center transition-colors"
-                :class="embed === value ? 'border-primary bg-primary/10' : 'border-muted hover:border-accented'"
-                @click="embed = value"
-              >
-                <span class="block text-sm font-medium text-highlighted">{{ value ? 'Embedded' : 'Linked' }}</span>
-                <span class="figure-text block text-xs text-muted">{{ embedSizes[index] ? formatBytes(embedSizes[index]!.gzip) : '…' }}</span>
-                <span class="figure-text block text-[11px] text-dimmed">{{ embedSizes[index] ? `${embedSizes[index]!.links} linked ${embedSizes[index]!.links === 1 ? 'image' : 'images'}` : '' }}</span>
-              </button>
-            </div>
+            <OptionCards
+              v-model="embed" label="Linked or embedded images"
+              :items="[false, true].map((value, index) => ({value, label: value ? 'Embedded' : 'Linked', figure: embedSizes[index] ? formatBytes(embedSizes[index]!.gzip) : undefined, note: embedSizes[index] ? `${embedSizes[index]!.links} linked ${embedSizes[index]!.links === 1 ? 'image' : 'images'}` : ''}))"
+            />
             <p class="mt-2 text-xs text-dimmed"><code>inlineImages: {{ embed }}</code></p>
           </template>
         </div>
@@ -1081,11 +1023,11 @@ onBeforeUnmount(() => {
                 <div class="grid grid-cols-2 gap-2">
                   <label v-for="key in keysOf(row.layer.type)" :key="key" class="space-y-1">
                     <span class="block text-xs text-muted">{{ fieldLabels[key] }}</span>
-                    <input
-                      type="number" inputmode="decimal" :min="key === 'precision' ? 0.01 : 0" :max="key === 'precision' ? 10 : 200" step="any" :value="changes[row.layer.id]?.[key] ?? ''" :placeholder="placeholder(row.layer, key)"
-                      class="w-full rounded-sm border bg-default px-2 py-1 text-sm placeholder:text-dimmed" :class="changes[row.layer.id]?.[key] !== undefined ? 'border-primary' : 'border-accented'"
+                    <UInput
+                      type="number" inputmode="decimal" :min="key === 'precision' ? 0.01 : 0" :max="key === 'precision' ? 10 : 200" step="any" :model-value="changes[row.layer.id]?.[key] ?? ''" :placeholder="placeholder(row.layer, key)"
+                      size="sm" class="w-full" :highlight="changes[row.layer.id]?.[key] !== undefined"
                       @change="setChange(row.layer.id, key, numberOf($event))"
-                    >
+                    />
                   </label>
                 </div>
                 <div class="flex items-center justify-between gap-2">
@@ -1096,9 +1038,9 @@ onBeforeUnmount(() => {
               </div>
             </li>
           </ul>
-          <button v-if="quietLayers && !filter" type="button" class="mt-2 text-xs text-primary hover:underline" @click="showAll = !showAll">
+          <UButton v-if="quietLayers && !filter" size="xs" variant="link" class="mt-2 px-0" @click="showAll = !showAll">
             {{ showAll ? 'Show only the layers that draw here' : `Show ${quietLayers} layers that draw nothing here` }}
-          </button>
+          </UButton>
         </div>
 
         <!-- 4. Every place -->
@@ -1145,29 +1087,23 @@ onBeforeUnmount(() => {
           <div class="mt-3 space-y-3">
             <div>
               <span class="mb-1 block text-xs text-muted">The size of the map on most screens</span>
-              <div class="flex flex-wrap gap-1.5">
-                <UButton
-                  v-for="item in sizes" :key="item.label" size="xs" :icon="item.icon" color="neutral"
-                  :variant="width === item.width && height === item.height ? 'solid' : 'outline'" @click="width = item.width; height = item.height"
-                >
-                  {{ item.label }}
-                </UButton>
-              </div>
+              <SegmentedControl
+                :model-value="sizes.find(item => item.width === width && item.height === height)?.label ?? ''" :items="sizes.map(item => ({value: item.label, label: item.label, icon: item.icon}))"
+                label="The size of the map" @update:model-value="label => { const item = sizes.find(size => size.label === label)!; width = item.width; height = item.height; }"
+              />
             </div>
             <div class="grid grid-cols-2 gap-3 text-sm">
               <label class="space-y-1">
                 <span class="block text-xs text-muted">Width</span>
-                <input v-model.number.lazy="width" type="number" inputmode="numeric" min="100" max="4096" step="10" class="w-full rounded-sm border border-accented bg-default px-2 py-1">
+                <UInput v-model.number.lazy="width" type="number" inputmode="numeric" min="100" max="4096" step="10" size="sm" class="w-full" />
               </label>
               <label class="space-y-1">
                 <span class="block text-xs text-muted">Height</span>
-                <input v-model.number.lazy="height" type="number" inputmode="numeric" min="100" max="4096" step="10" class="w-full rounded-sm border border-accented bg-default px-2 py-1">
+                <UInput v-model.number.lazy="height" type="number" inputmode="numeric" min="100" max="4096" step="10" size="sm" class="w-full" />
               </label>
               <label class="space-y-1">
                 <span class="block text-xs text-muted">Color scheme</span>
-                <select v-model="scheme" class="w-full rounded-sm border border-accented bg-default px-2 py-1">
-                  <option value="light">Light</option><option value="dark">Dark</option>
-                </select>
+                <USelect v-model="scheme" :items="[{value: 'light', label: 'Light'}, {value: 'dark', label: 'Dark'}]" size="sm" class="w-full" />
               </label>
             </div>
           </div>
@@ -1190,15 +1126,7 @@ onBeforeUnmount(() => {
       <template #body>
         <div class="space-y-3">
           <div class="flex flex-wrap items-center gap-2">
-            <div class="flex rounded-sm border border-muted p-0.5" role="group" aria-label="The form of the code">
-              <button
-                v-for="choice in forms" :key="choice.id" type="button" class="rounded-sm px-2.5 py-1 text-sm"
-                :class="form === choice.id ? 'bg-elevated text-highlighted' : 'text-muted hover:text-highlighted'" :aria-pressed="form === choice.id"
-                @click="form = choice.id"
-              >
-                {{ choice.label }}
-              </button>
-            </div>
+            <SegmentedControl v-model="form" :items="forms.map(choice => ({value: choice.id, label: choice.label}))" label="The form of the code" size="sm" />
             <UButton v-if="form === 'style'" class="ms-auto" size="sm" color="neutral" variant="outline" icon="i-lucide-download" :disabled="!styleJson" @click="downloadStyle">Style with changes</UButton>
             <UButton :class="form === 'style' ? '' : 'ms-auto'" size="sm" icon="i-lucide-copy" @click="copy(code, 'The code')">Copy</UButton>
           </div>
@@ -1223,7 +1151,7 @@ onBeforeUnmount(() => {
           </label>
           <label class="block space-y-1">
             <span class="block text-sm text-muted">Or paste the JSON of a style. The link of the page does not keep it.</span>
-            <textarea v-model="pasteText" rows="5" class="w-full rounded-sm border border-accented bg-default p-2 font-mono text-xs" placeholder="{&quot;version&quot;: 8, …}" />
+            <UTextarea v-model="pasteText" :rows="5" class="w-full" :ui="{base: 'font-mono text-xs'}" placeholder="{&quot;version&quot;: 8, …}" />
           </label>
           <p class="text-xs text-dimmed">The page loads the style, its tiles and its sprite in your browser, so their host must allow requests from other sites (CORS).</p>
           <p v-if="styleError" class="text-sm text-error" role="status">{{ styleError }}</p>

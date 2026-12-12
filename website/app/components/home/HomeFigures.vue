@@ -17,35 +17,32 @@ const expressions = check('MapLibre expression tests');
 // The share of the tests that pass, to one decimal.
 const shareOf = (row?: {passing: number; total: number}) => row ? (row.passing / row.total * 100).toFixed(1) + '%' : '';
 const share = (row?: {passing: number; total: number}) => row ? `${row.passing.toLocaleString('en')} of ${row.total.toLocaleString('en')}` : '';
+// The figure is in the font of the system, which the labels of the elevation styles use.
+const card = {root: 'home-card rounded-none', container: 'gap-y-2 px-5 pt-5 pb-3 sm:px-5 sm:pt-5 sm:pb-3', leading: 'mb-0', body: 'flex flex-col gap-2', title: 'home-heading text-lg text-wrap', description: 'home-text text-toned', footer: 'pt-1'};
+const number = 'home-figure-number font-sans text-3xl/tight font-semibold text-primary tabular-nums';
 </script>
 
 <template>
   <div class="grid grid-cols-1 gap-5 md:grid-cols-3">
-    <article class="home-card home-figure-card" data-figure="size">
-      <p class="home-figure-number" data-home-smaller>{{ smaller('main') }} smaller</p>
-      <h3 class="home-heading">download than MapLibre GL JS</h3>
-      <p class="home-text flex-1">A map with <code>@map-jr/map-jr-gl</code> downloads <span data-home-size>{{ kb(home.sizes.main.total) }}</span> KB (gzip), and one with <code>@map-jr/map-jr-gl/maplibre-compat</code> {{ kb(home.sizes.compat.total) }} KB ({{ smaller('compat') }} smaller). MapLibre GL JS {{ site.maplibre.version }} downloads {{ kb(home.sizes.maplibre.total) }} KB.</p>
-      <UButton to="/guide/size-and-speed" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Size and speed</UButton>
-    </article>
+    <UPageCard variant="ghost" :as="{title: 'h3'}" :ui="card" data-figure="size">
+      <template #leading><p :class="number" data-home-smaller>{{ smaller('main') }} smaller</p></template>
+      <template #title>download than MapLibre GL JS</template>
+      <template #description>A map with <code>@map-jr/map-jr-gl</code> downloads <span data-home-size>{{ kb(home.sizes.main.total) }}</span> KB (gzip), and one with <code>@map-jr/map-jr-gl/maplibre-compat</code> {{ kb(home.sizes.compat.total) }} KB ({{ smaller('compat') }} smaller). MapLibre GL JS {{ site.maplibre.version }} downloads {{ kb(home.sizes.maplibre.total) }} KB.</template>
+      <template #footer><UButton to="/guide/size-and-speed" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Size and speed</UButton></template>
+    </UPageCard>
 
-    <article class="home-card home-figure-card" data-figure="speed">
-      <p class="home-figure-number">{{ percent(home.speed.loadRatio[0]!) }} to {{ percent(home.speed.loadRatio[1]!) }}</p>
-      <h3 class="home-heading">of the time of MapLibre GL JS to idle</h3>
-      <p class="home-text flex-1">The map draws in a worker, so the page stays free while it loads and moves. The figure is from {{ home.speed.rows }} browsers on {{ home.speed.systems }} systems on {{ home.speed.date }}.</p>
-      <UButton to="/guide/size-and-speed#speed-in-browsers" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Speed in browsers</UButton>
-    </article>
+    <UPageCard variant="ghost" :as="{title: 'h3'}" :ui="card" data-figure="speed">
+      <template #leading><p :class="number">{{ percent(home.speed.loadRatio[0]!) }} to {{ percent(home.speed.loadRatio[1]!) }}</p></template>
+      <template #title>of the time of MapLibre GL JS to idle</template>
+      <template #description>The map draws in a worker, so the page stays free while it loads and moves. The figure is from {{ home.speed.rows }} browsers on {{ home.speed.systems }} systems on {{ home.speed.date }}.</template>
+      <template #footer><UButton to="/guide/size-and-speed#speed-in-browsers" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Speed in browsers</UButton></template>
+    </UPageCard>
 
-    <article class="home-card home-figure-card" data-figure="render-tests">
-      <p class="home-figure-number" data-home-render-tests>{{ shareOf(renderTests) }}</p>
-      <h3 class="home-heading">of the render tests of MapLibre GL JS drawn the same or nearly the same</h3>
-      <p class="home-text flex-1">The map draws {{ share(renderTests) }} render tests the same or nearly the same, and it passes {{ shareOf(expressions) }} of the expression tests of MapLibre GL JS ({{ share(expressions) }}).</p>
-      <UButton to="/reference/maplibre-differences" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Every difference from MapLibre GL JS</UButton>
-    </article>
+    <UPageCard variant="ghost" :as="{title: 'h3'}" :ui="card" data-figure="render-tests">
+      <template #leading><p :class="number" data-home-render-tests>{{ shareOf(renderTests) }}</p></template>
+      <template #title>of the render tests of MapLibre GL JS drawn the same or nearly the same</template>
+      <template #description>The map draws {{ share(renderTests) }} render tests the same or nearly the same, and it passes {{ shareOf(expressions) }} of the expression tests of MapLibre GL JS ({{ share(expressions) }}).</template>
+      <template #footer><UButton to="/reference/maplibre-differences" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Every difference from MapLibre GL JS</UButton></template>
+    </UPageCard>
   </div>
 </template>
-
-<style>
-.home-figure-card { align-items: flex-start; gap: 0.5rem; padding: 1.25rem 1.25rem 0.75rem; }
-/* The font of the system, which the labels of the elevation styles use. */
-.home-figure-number { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-weight: 600; font-size: 2.75rem; line-height: 1.05; color: var(--ui-primary); font-variant-numeric: tabular-nums; }
-</style>

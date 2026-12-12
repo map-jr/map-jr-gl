@@ -13,7 +13,7 @@
   (`inlineImages`), which an image cannot load. The render follows a change of each prop, after a pause, and an older
   render that ends later is dropped. It renders only while `active` (the page keeps the component after its first use).
 
-  The cache holds the two renders of one scene (the props, the view and the size), without and with `tuned`, so a switch
+  A picture of an older scene is hidden while the new render runs (`stale`). The cache holds the two renders of one scene (the props, the view and the size), without and with `tuned`, so a switch
   between them, or back from the live map, shows the SVG at once. A change of the scene empties it. A scene that the renderer draws in another way gets one line that says how (`note`),
   and a render that fails shows its message in place of the SVG.
 -->
@@ -30,7 +30,8 @@ const failure = ref('');
 // What the renderer draws in another way than the map, for the props of a scene (docs/reference/server.md).
 const note = computed(() => {
     const projection = (props.mapProps.projection as {type?: string} | undefined)?.type;
-    if (projection === 'equal-earth') return 'The server renderer draws Equal Earth as Mercator.';
+    const flat = {'equal-earth': 'Equal Earth', albers: 'Albers', 'lambert-conformal-conic': 'Lambert conformal conic'}[projection ?? ''];
+    if (flat) return `The server renderer draws ${flat} as Mercator.`;
     const layers = (props.mapProps.layers as {type?: string}[] | undefined) ?? [];
     if (layers.some(layer => layer.type === 'fill-extrusion')) return 'The server renderer draws buildings flat, without walls and roofs.';
     return '';
@@ -49,6 +50,19 @@ const styleOf = (url: string) => {
 const cache: {key: string; urls: Map<boolean, string>} = {key: '', urls: new Map()};
 const retired: string[] = [];
 
+// The key of a scene: the props, the view, the scheme and the size of the stage. The view is rounded, so that a change too
+// small to see after the map has stopped keeps the cache.
+let size = [0, 0];
+function sceneKey() {
+    const view = props.view ?? {bearing: 0, pitch: 0, ...props.camera};
+    const round = (value: number, step: number) => Math.round(value / step) * step;
+    const near = [round(view.center[0], 1e-6), round(view.center[1], 1e-6), round(view.zoom, 1e-3), round(view.bearing, 0.1), round(view.pitch, 0.1)];
+    return JSON.stringify([props.mapProps, near, props.scheme, ...size]);
+}
+// The picture that shows is of another scene: the scene changed while the live map showed. Such a picture is hidden
+// until the new render is there, so that a switch back to the server render does not show the old view for a moment.
+const stale = ref(false);
+
 let asked = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 async function render() {
@@ -64,10 +78,8 @@ async function render() {
         timer = setTimeout(render, 50);
         return;
     }
-    // The view is rounded, so that a change too small to see after the map has stopped keeps the cache.
-    const round = (value: number, step: number) => Math.round(value / step) * step;
-    const near = [round(view.center[0], 1e-6), round(view.center[1], 1e-6), round(view.zoom, 1e-3), round(view.bearing, 0.1), round(view.pitch, 0.1)];
-    const key = JSON.stringify([props.mapProps, near, props.scheme, width, height]);
+    size = [width, height];
+    const key = sceneKey();
     if (key !== cache.key) {
         retired.push(...cache.urls.values());
         cache.urls.clear();
@@ -77,6 +89,7 @@ async function render() {
     const cached = cache.urls.get(tuned);
     if (cached) {
         url.value = cached;
+        stale.value = false;
         status.value = 'done';
         return;
     }
@@ -103,6 +116,7 @@ async function render() {
         const blob = new Blob([result.svg], {type: 'image/svg+xml'});
         url.value = URL.createObjectURL(blob);
         cache.urls.set(tuned, url.value);
+        stale.value = false;
         for (const old of retired.splice(0)) URL.revokeObjectURL(old);
         status.value = 'done';
     } catch (error) {
@@ -112,7 +126,10 @@ async function render() {
     }
 }
 const later = () => { clearTimeout(timer); timer = setTimeout(render, 300); };
-watch(() => [props.mapProps, props.view, props.scheme], later);
+watch(() => [props.mapProps, props.view, props.scheme], () => {
+    if (!props.active) stale.value = !!url.value && sceneKey() !== cache.key;
+    later();
+});
 // After the update of the page, so that the stage is shown again (v-show) before the render measures it.
 watch(() => [props.tuned, props.active], () => { clearTimeout(timer); render(); }, {flush: 'post'});
 onMounted(render);
@@ -125,7 +142,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="root" class="absolute inset-0 z-20 overflow-hidden" :style="{backgroundColor: scheme === 'dark' ? '#17181a' : '#f6f5f2'}" data-home-server :data-render="status">
-    <img v-if="status !== 'failed' && url" :src="url" alt="The server render of the map" class="absolute inset-0 size-full" data-home-server-svg>
+    <img v-if="status !== 'failed' && url && !stale" :src="url" alt="The server render of the map" class="absolute inset-0 size-full" data-home-server-svg>
     <p class="absolute inset-x-0 top-3 mx-auto w-fit max-w-[90%] border border-accented bg-default/90 px-3 py-1 text-center text-sm text-toned" role="status">
       <template v-if="status === 'failed'">The server renderer cannot draw this view: {{ failure }}</template>
       <template v-else-if="status === 'rendering'">Rendering the SVG…</template>

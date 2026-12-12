@@ -1,159 +1,241 @@
 // What the map of the home page shows (components/home/HomeMap.vue). The panel beside the map (components/home/HomeDemo.vue)
-// has seven demos. Each demo has its own choices, a camera, the props of `MapJr` that the choices give, and the description
-// of the main API (`@map-jr/map-jr-gl`) that makes the same map, as text. The first view of the page is the demo "styles"
-// with its first choices: scripts/first-paint.mjs renders that view as the SVG of the first paint.
+// has one set of controls, and every control changes one value of the scene (`SceneState`). The scene gives the props of
+// `MapJr` (`sceneProps`) and the description of the main API (`@map-jr/map-jr-gl`) that makes the same map, as text
+// (`sceneCode`). The camera moves only when the panel asks for it (a projection, a style on a globe, a place).
+// The first view of the page is `firstState()` at `firstCamera`: scripts/first-paint.mjs renders that view as the SVG of
+// the first paint.
 export type Camera = {center: [number, number]; zoom: number; bearing?: number; pitch?: number};
 /** A click on the map and the view of the map, as components/home/HomeMap.vue reports them. */
 export type HomeClick = {point: {x: number; y: number}; lngLat: [number, number]};
 export type HomeView = {center: [number, number]; zoom: number; bearing: number; pitch: number};
 /** What the stage shows: the live map, or the SVG of the server renderer for the same scene. */
 export type StageView = 'live' | 'server';
-export type DemoId = 'styles' | 'markers' | 'terrain' | 'buildings' | 'camera' | 'worker' | 'query';
 
 const base = 'https://styles.map-jr.org/1/';
-export const flatStyle = base + 'elevation-zero.json';
-const terrainStyle = base + 'elevation.json';
+export const styleUrl = (id: string) => `${base}${id}.json`;
 
-// The names and the text follow the table of the styles in the README of map-jr/map-jr-styles (/styles). `short` is one
-// line at the width of a phone.
+/** A property of the global state that one or more of the elevation styles read (README of map-jr/map-jr-styles). */
+export type StateKey = 'language' | 'elevation-unit' | 'relief' | 'contours' | 'imagery' | 'overlay';
+/** The default of each property in the styles. `color-scheme` comes from `colorScheme` and is not listed. */
+export const stateDefaults: Record<StateKey, string | boolean> = {language: '', 'elevation-unit': 'ft', relief: true, contours: true, imagery: 'day', overlay: 'radar'};
+
+// The names and the text follow the table of the styles in the README of map-jr/map-jr-styles (/styles); the text is one
+// line of the menu of styles. `state` lists the
+// properties of the global state that the style reads, `terrain` says that it has the raster-dem source `terrarium`,
+// `buildings` that it has the vector source `openmaptiles` with the layer `building`, and `globe` that the style itself
+// asks for the globe and draws stars.
 export const styleChoices = [
-    {id: 'elevation-zero', label: 'Elevation Zero', short: 'Streets and 3D buildings, without terrain.',
-        text: 'A street map with 3D buildings, without elevation tiles: no hillshade, contour lines or 3D terrain.'},
-    {id: 'elevation', label: 'Elevation', short: 'Terrain with hillshade and contour lines.',
-        text: 'A full-color terrain map with hillshade, contour lines and the names of mountain ranges.'},
-    {id: 'elevation-radar', label: 'Elevation Radar', short: 'A gray base for an overlay, with relief.',
-        text: 'A neutral gray base for an overlay, such as a choropleth or snowfall, with relief and peaks for context.'},
-    {id: 'elevation-atlas', label: 'Elevation Atlas', short: 'An atlas that needs no credit, without streets.',
-        text: 'An atlas from data in the public domain, so the map needs no credit. It has no streets or buildings, and its detail ends at about zoom 9 (zoom 10 in the United States).'},
-    {id: 'elevation-radar-atlas', label: 'Elevation Radar Atlas', short: 'Elevation Radar that needs no credit.',
-        text: 'Elevation Radar on the data of Elevation Atlas: a gray base with relief and peaks that needs no credit, without streets.'},
-] as const;
+    {id: 'elevation-zero', label: 'Elevation Zero', text: 'Streets and 3D buildings, without terrain.',
+        state: ['language'], terrain: false, buildings: true, globe: false},
+    {id: 'elevation', label: 'Elevation', text: 'Terrain with hillshade and contour lines.',
+        state: ['language', 'elevation-unit', 'relief', 'contours'], terrain: true, buildings: true, globe: false},
+    {id: 'elevation-radar', label: 'Elevation Radar', text: 'A gray base for an overlay, with relief.',
+        state: ['language', 'elevation-unit', 'relief'], terrain: true, buildings: true, globe: false},
+    {id: 'elevation-satellite', label: 'Elevation Satellite', text: "NASA's pictures of day and night on a globe.",
+        state: ['language', 'elevation-unit', 'relief', 'imagery', 'overlay'], terrain: false, buildings: false, globe: true},
+    {id: 'elevation-atlas', label: 'Elevation Atlas', text: 'An atlas that needs no credit, without streets.',
+        state: ['language'], terrain: false, buildings: false, globe: false},
+    {id: 'elevation-radar-atlas', label: 'Elevation Radar Atlas', text: 'Elevation Radar that needs no credit.',
+        state: ['language', 'elevation-unit', 'relief'], terrain: false, buildings: false, globe: false},
+] as const satisfies readonly {id: string; label: string; text: string; state: readonly StateKey[]; terrain: boolean; buildings: boolean; globe: boolean}[];
+export type StyleId = typeof styleChoices[number]['id'];
+export const styleOf = (id: StyleId) => styleChoices.find(item => item.id === id)!;
+
 // The language codes are those of the names in the tiles (the global state `language` of the elevation styles).
 export const languageChoices = [
-    {id: '', label: 'Local'},
-    {id: 'en', label: 'English'},
-    {id: 'ja', label: '日本語'},
-] as const;
-export const countChoices = [1000, 10000, 100000] as const;
-export const shapeChoices = [
-    {id: 'pin', label: 'Pin', size: 0.6, anchor: 'bottom',
-        svg: '<svg viewBox="0 0 24 31"><path fill="{{color}}" stroke="#fff" d="M12 30C12 30 2 17 2 11a10 10 0 0 1 20 0c0 6-10 19-10 19z"/></svg>'},
-    {id: 'dot', label: 'Dot', size: 1, anchor: 'center',
-        svg: '<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="{{color}}" stroke="#fff" stroke-width="1.5"/></svg>'},
-    {id: 'diamond', label: 'Diamond', size: 1, anchor: 'center',
-        svg: '<svg viewBox="0 0 14 14"><path fill="{{color}}" stroke="#fff" stroke-width="1.5" d="M7 1.2 12.8 7 7 12.8 1.2 7z"/></svg>'},
-] as const;
-// Each palette has a color for each of the five kinds of point.
-export const paletteChoices = [
-    {id: 'signs', label: 'Five colors', colors: ['#d6453d', '#2f7fd1', '#2e9d5b', '#8a4fd3', '#e08a1e']},
-    {id: 'survey', label: 'One hue', colors: ['#f5ab87', '#ee8a5c', '#d95f30', '#b4441c', '#752f18']},
-] as const;
-export const exaggerationChoices = [1, 1.5, 2] as const;
-export const projectionChoices = [
-    {id: 'mercator', label: 'Mercator'},
-    {id: 'globe', label: 'Globe'},
-    {id: 'equal-earth', label: 'Equal Earth'},
-] as const;
-
-export interface DemoState {
-    style: typeof styleChoices[number]['id'];
-    language: string;
-    projection: typeof projectionChoices[number]['id'];
-    /** The demo "buildings": a color for each building from its seed, rounded corners, and the shape of the roofs. */
-    seedColors: boolean;
-    rounded: boolean;
-    roof: typeof roofChoices[number]['id'];
-    count: number;
-    shape: typeof shapeChoices[number]['id'];
-    palette: typeof paletteChoices[number]['id'];
-    /** The size of a marker, as a factor of the size of its template. */
-    markerSize: number;
-    /** The markers that the visitor added with a click, as positions. */
-    added: [number, number][];
-    terrain: boolean;
-    contours: boolean;
-    exaggeration: number;
-    unit: 'm' | 'ft';
-    /** The position of the last click of the demo "query". */
-    picked: [number, number] | null;
-}
-export const firstState = (): DemoState => ({style: 'elevation-zero', language: '', projection: 'mercator', seedColors: true, rounded: true, roof: 'flat', count: 10000, shape: 'pin', palette: 'signs', markerSize: 1, added: [], terrain: true, contours: true, exaggeration: 1.5, unit: 'm', picked: null});
-
-const newYork: [number, number] = [-74.0065, 40.7085];
-// The first view of the page: San Francisco, where the atlas styles have the detail of the United States (to zoom 10).
-// scripts/first-paint.mjs has the same center and zoom.
-export const firstCamera: Camera = {center: [-122.33, 37.77], zoom: 10};
-const cameras = {
-    globe: {center: [10, 30], zoom: 1.5},
-    'equal-earth': {center: [10, 15], zoom: 0.9},
-    buildings: {center: [-73.9855, 40.7505], zoom: 15.3, pitch: 55, bearing: -20},
-    markers: {center: newYork, zoom: 11.4},
-    terrain: {center: [7.6586, 45.9763], zoom: 12.4, pitch: 60, bearing: 25},
-    // elevation-zero fades its 3D buildings in from zoom 15.5 to 16.5, so the demo starts where they are whole.
-    camera: {center: [-74.0119, 40.7069], zoom: 16.5, pitch: 50, bearing: 30},
-    // Midtown Manhattan: dense, tall 3D buildings in each width of the stage, so the map has work while the page is blocked.
-    worker: {center: [-73.9845, 40.757], zoom: 16.5, pitch: 60, bearing: 30},
-    query: {center: [8.3093, 47.0502], zoom: 12.6},
-} satisfies Record<string, Camera>;
-// The places of the demo "camera".
-export const placeChoices: {label: string; camera: Camera}[] = [
-    {label: 'New York', camera: cameras.camera},
-    {label: 'Tokyo', camera: {center: [139.7671, 35.6812], zoom: 14.5, pitch: 55, bearing: -20}},
-    {label: 'Rio de Janeiro', camera: {center: [-43.1729, -22.9519], zoom: 13.2, pitch: 60, bearing: 150}},
-    {label: 'Lucerne', camera: {center: [8.3093, 47.0502], zoom: 13.2, pitch: 0, bearing: 0}},
+    {value: '', label: 'Local'},
+    {value: 'en', label: 'English'},
+    {value: 'de', label: 'Deutsch'},
+    {value: 'fr', label: 'Français'},
+    {value: 'es', label: 'Español'},
+    {value: 'ja', label: '日本語'},
+    {value: 'zh', label: '中文'},
+    {value: 'ar', label: 'العربية'},
 ];
-
-// Equal Earth is as wide as the Mercator world at the same zoom (512 px at zoom 0). The zoom is the largest one, to 0.1, at which
-// 95% of the width of the stage holds the world. Below the width `lg` the stage is as wide as the window, and above it the
-// window less the widest panel (31rem, pages/index.vue). The zoom of `cameras` is the limit for a wide window.
-const equalEarthCameras = new Map<number, Camera>();
-function equalEarth(): Camera {
-    const width = typeof innerWidth !== 'number' ? 1024 : innerWidth < 1024 ? innerWidth : innerWidth - 496;
-    const zoom = Math.min(cameras['equal-earth'].zoom, Math.floor(Math.log2(width * 0.95 / 512) * 10) / 10);
-    let camera = equalEarthCameras.get(zoom);
-    if (!camera) equalEarthCameras.set(zoom, camera = {...cameras['equal-earth'], zoom});
-    return camera;
+// The templates of the markers. Each shows one more thing that a slot can do: fill an attribute ({{color}}), stand in
+// the text of the SVG ({{price}}), turn a group (rotate({{heading}})), or set the length of an arc ({{level}}). A slot that `params`
+// does not name takes the property of the feature with the same name. Every value comes from a small set, because the
+// map draws one image for each different set of values (at most 1000).
+export const shapeChoices = [
+    {id: 'pin', label: 'Pin', size: 0.6, anchor: 'bottom', slots: '{{color}}',
+        svg: '<svg viewBox="0 0 24 31"><path fill="{{color}}" stroke="#fff" stroke-width="1.5" d="M12 30C12 30 2 17 2 11a10 10 0 0 1 20 0c0 6-10 19-10 19z"/></svg>'},
+    {id: 'price', label: 'Price', size: 1, anchor: 'center', slots: '{{color}}, {{price}}',
+        svg: '<svg viewBox="0 0 40 20"><rect x="1" y="1" width="38" height="18" rx="9" fill="{{color}}" stroke="#fff" stroke-width="1.5"/><text x="20" y="14" fill="#fff" font-family="system-ui, sans-serif" font-size="11" font-weight="700" text-anchor="middle">${{price}}</text></svg>'},
+    {id: 'heading', label: 'Heading', size: 0.8, anchor: 'center', slots: '{{color}}, {{heading}}',
+        svg: '<svg viewBox="0 0 24 24"><g transform="rotate({{heading}} 12 12)"><path fill="{{color}}" stroke="#fff" stroke-width="1.5" stroke-linejoin="round" d="M12 2.5 19 20 12 16 5 20z"/></g></svg>'},
+    // A ring that fills to the level of the point (0 to 100), with the level in the middle. `pathLength="100"` makes the
+    // level the length of the arc. Its color comes from an expression on the level (`levelColor`), not from the kind.
+    {id: 'gauge', label: 'Gauge', size: 0.85, anchor: 'center', slots: '{{color}}, {{level}}',
+        svg: '<svg viewBox="0 0 28 28"><circle cx="14" cy="14" r="11.75" fill="#fff" stroke="#e3e1dc" stroke-width="3.5"/><circle cx="14" cy="14" r="11.75" fill="none" stroke="{{color}}" stroke-width="3.5" pathLength="100" stroke-dasharray="{{level}} 100" transform="rotate(-90 14 14)"/><text x="14" y="17.2" fill="#1d1d1f" font-family="system-ui, sans-serif" font-size="8.75" font-weight="700" letter-spacing="-0.3" text-anchor="middle">{{level}}</text></svg>'},
+] as const;
+// The colors of the five kinds of point, and of a level of the template "gauge" (low, middle, high).
+export const kindColors = ['#d6453d', '#2f7fd1', '#2e9d5b', '#8a4fd3', '#e08a1e'] as const;
+const levelColor = ['step', ['get', 'level'], '#d6453d', 40, '#e08a1e', 70, '#2e9d5b'];
+const byKind = (values: readonly string[]) => ['match', ['get', 'kind'], 0, values[0], 1, values[1], 2, values[2], 3, values[3], values[4]];
+/** The most markers that the panel adds. */
+export const markerLimit = 200000;
+// The projections. The two conic projections are set for the contiguous United States (docs/reference/description.md,
+// `projection`): Albers with its defaults, Lambert with the parallels of the example of the reference. Both turn into
+// Mercator between zoom 4 and 8. `flat` says that the server renderer draws the projection as Mercator.
+export const projectionChoices = [
+    {id: 'mercator', label: 'Mercator', flat: false},
+    {id: 'globe', label: 'Globe', flat: false},
+    {id: 'equal-earth', label: 'Equal Earth', flat: true},
+    {id: 'albers', label: 'Albers', flat: true, spec: {center: [-96, 37.5], parallels: [29.5, 45.5]}},
+    {id: 'lambert-conformal-conic', label: 'Lambert', flat: true, spec: {center: [-96, 37.5], parallels: [33, 45]}},
+] as const;
+/** The `projection` of the description for a choice. */
+export function projectionSpec(id: typeof projectionChoices[number]['id']): Record<string, unknown> {
+    const choice = projectionChoices.find(item => item.id === id)!;
+    return {type: id, ...('spec' in choice ? choice.spec : {})};
 }
-
-/** The camera of a demo. The same object comes back while the choices that move the camera stay as they are. */
-export function demoCamera(id: DemoId, state: DemoState): Camera {
-    if (id === 'styles' && state.projection === 'equal-earth') return equalEarth();
-    if (id === 'styles') return state.projection === 'mercator' ? firstCamera : cameras.globe;
-    return cameras[id];
-}
-
-// Points around New York, each of one of five kinds. The generator is deterministic, so a visit always shows the same
-// points, and the points of a count are made once.
-const pointSets = new Map<number, unknown>();
-function markerData(count: number) {
-    let data = pointSets.get(count);
-    if (data) return data;
-    let seed = 7;
-    const random = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
-    const features = Array.from({length: count}, (_, index) => {
-        const radius = Math.sqrt(random()) * 0.35, angle = random() * 2 * Math.PI;
-        return {type: 'Feature', properties: {kind: index % 5}, geometry: {type: 'Point', coordinates: [newYork[0] + radius * Math.cos(angle) * 1.3, newYork[1] + radius * Math.sin(angle)]}};
-    });
-    pointSets.set(count, data = {type: 'FeatureCollection', features});
-    return data;
-}
-const pointsOf = (positions: [number, number][]) => ({type: 'FeatureCollection', features: positions.map(coordinates => ({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates}}))});
-// The mark of the last click of the demo "query": a ring in the survey color.
-const pickSvg = '<svg viewBox="0 0 22 22"><circle cx="11" cy="11" r="8" fill="none" stroke="#fff" stroke-width="5"/><circle cx="11" cy="11" r="8" fill="none" stroke="#b4441c" stroke-width="2.5"/><circle cx="11" cy="11" r="2" fill="#b4441c"/></svg>';
-const colorOfKind = (colors: readonly string[]) => ['match', ['get', 'kind'], 0, colors[0], 1, colors[1], 2, colors[2], 3, colors[3], colors[4]];
-
-// The demo "buildings": the buildings of the tiles as a fill-extrusion layer of the page. The source of the style has
-// `geometrySeed: true`, so each building has a seed of its own, also where the tiles merge buildings into one feature. The
-// style draws its own 3D buildings from zoom 15.5, so the demo keeps the map below that zoom.
-const buildingColors = ['#e8c37a', '#e39a76', '#86b8a8', '#a3aee0', '#d8d2c6'];
-const buildingsMaxZoom = 15.45;
-const roofColor = '#8f6f62';
 export const roofChoices = [
     {id: 'flat', label: 'Flat'},
     {id: 'hipped', label: 'Hipped'},
     {id: 'dome', label: 'Dome'},
 ] as const;
-const buildingLayer = (state: DemoState) => ({
+
+/**
+ * A group of markers spread evenly over `bounds` ([west, south, east, north]): `total` points, of which the first `count`
+ * show, from the generator of `seed`.
+ */
+export type MarkerBatch = {seed: number; bounds: [number, number, number, number]; total: number; count: number};
+
+export interface SceneState {
+    style: StyleId;
+    /** The global state of the style, by property. Only the properties that the style reads reach the map. */
+    language: string;
+    unit: 'm' | 'ft';
+    relief: boolean;
+    contours: boolean;
+    imagery: 'day' | 'night' | 'auto';
+    overlay: 'radar' | 'atlas' | 'none';
+    projection: typeof projectionChoices[number]['id'];
+    /** 3D terrain from the source `terrarium` of the style, when it has one. */
+    terrain: boolean;
+    exaggeration: number;
+    /** The stars and the Milky Way around the globe (`sky`). `stars` starts as the style has it. */
+    stars: boolean;
+    starIntensity: number;
+    milkyWay: number;
+    /** A fill-extrusion layer of the page over the buildings of the tiles. */
+    buildings: boolean;
+    seedColors: boolean;
+    rounded: boolean;
+    roof: typeof roofChoices[number]['id'];
+    /** The groups of markers that the panel added, each around the center of the view at that moment. */
+    markers: MarkerBatch[];
+    shape: typeof shapeChoices[number]['id'];
+    /** The size of a marker, as a factor of the size of its template. */
+    markerSize: number;
+    /** What a click on the map does: a popup with what is there, or a marker. */
+    click: 'popup' | 'marker';
+    /** The markers that the visitor added with a click, as positions. */
+    clicks: [number, number][];
+}
+export const firstState = (): SceneState => ({
+    style: 'elevation-zero', language: '', unit: 'ft', relief: true, contours: true, imagery: 'day', overlay: 'radar',
+    projection: 'mercator', terrain: false, exaggeration: 1, stars: false, starIntensity: 0.6, milkyWay: 0.3,
+    buildings: false, seedColors: true, rounded: true, roof: 'flat',
+    markers: [], shape: 'pin', markerSize: 1, click: 'popup', clicks: [],
+});
+
+// The first view of the page: San Francisco, where the atlas styles have the detail of the United States (to zoom 10).
+// scripts/first-paint.mjs has the same center and zoom.
+export const firstCamera: Camera = {center: [-122.33, 37.77], zoom: 10};
+export const globeCamera: Camera = {center: [10, 30], zoom: 1.5};
+// The places of the panel. Each section that needs a place to show (buildings, terrain, markers) names one of these.
+export const homePlaces = {
+    'San Francisco': firstCamera,
+    'New York': {center: [-74.0119, 40.7069], zoom: 16.5, pitch: 50, bearing: 30},
+    Midtown: {center: [-73.9855, 40.7505], zoom: 15.3, pitch: 55, bearing: -20},
+    Matterhorn: {center: [7.6586, 45.9763], zoom: 12.4, pitch: 60, bearing: 25},
+    Tokyo: {center: [139.7671, 35.6812], zoom: 14.5, pitch: 55, bearing: -20},
+    'Rio de Janeiro': {center: [-43.1729, -22.9519], zoom: 13.2, pitch: 60, bearing: 150},
+    // The Nile through Cairo: names in Arabic script with the language "Local".
+    Cairo: {center: [31.2243, 30.0459], zoom: 12.2, pitch: 40, bearing: -15},
+} satisfies Record<string, Camera>;
+// The places of "Fly to" (PlaceChips.vue, as on /ssr): each pill names what the map shows there, and its title names the
+// place. `needs` is what the panel turns on when the scene does not show it (components/home/HomeDemo.vue).
+export const flightPlaces = [
+    {id: 'San Francisco', icon: 'i-lucide-shield', label: 'San Francisco', kind: 'Road shields'},
+    {id: 'New York', icon: 'i-lucide-building-2', label: 'Lower Manhattan', kind: '3D buildings'},
+    {id: 'Tokyo', icon: 'i-lucide-tram-front', label: 'Tokyo', kind: 'Rail and transit'},
+    {id: 'Cairo', icon: 'i-lucide-languages', label: 'Cairo', kind: 'Labels in Arabic', needs: 'local-names'},
+    {id: 'Rio de Janeiro', icon: 'i-lucide-sailboat', label: 'Rio de Janeiro', kind: 'Coast and peaks'},
+    {id: 'Matterhorn', icon: 'i-lucide-mountain-snow', label: 'The Matterhorn', kind: 'Hillshade and contours', needs: 'contours'},
+] as const satisfies readonly {id: keyof typeof homePlaces; icon: string; label: string; kind: string; needs?: string}[];
+
+// Equal Earth is as wide as the Mercator world at the same zoom (512 px at zoom 0). The zoom is the largest one, to 0.1, at which
+// 95% of the width of the stage holds the world. Below the width `lg` the stage is as wide as the window, and above it the
+// window less the widest panel (31rem, pages/index.vue).
+export function equalEarthCamera(): Camera {
+    const width = typeof innerWidth !== 'number' ? 1024 : innerWidth < 1024 ? innerWidth : innerWidth - 496;
+    return {center: [10, 15], zoom: Math.min(0.9, Math.floor(Math.log2(width * 0.95 / 512) * 10) / 10)};
+}
+// The contiguous United States in a conic projection: about 58 degrees of longitude take 90% of the width of the stage, at
+// most zoom 3.5. Below zoom 4 the zoom gives the scale of Mercator at the latitude of the center (37.5).
+function conicCamera(): Camera {
+    const width = typeof innerWidth !== 'number' ? 1024 : innerWidth < 1024 ? innerWidth : innerWidth - 496;
+    const zoom = Math.log2(width * 0.9 * 360 / 58 / 512 * Math.cos(37.5 * Math.PI / 180));
+    return {center: [-96, 38.5], zoom: Math.min(3.5, Math.floor(zoom * 10) / 10)};
+}
+/** The camera that a projection starts at. */
+export const projectionCamera = (projection: SceneState['projection']): Camera =>
+    projection === 'globe' ? globeCamera : projection === 'equal-earth' ? equalEarthCamera()
+        : projection === 'albers' || projection === 'lambert-conformal-conic' ? conicCamera() : firstCamera;
+
+// The points of each group, made once by a deterministic generator and kept, so that a group that grows frame by frame
+// only shows more of them. The points are a jittered grid: the bounds are cut into about `total` cells of the same size,
+// and each point lies anywhere in its own cell, so they cover the bounds evenly with no pattern. The cells come in a
+// random order, so a growing group fills the whole bounds at once. Each point has a kind (its color), a price, a heading
+// and a level for the templates.
+const batchPoints = new Map<number, unknown[]>();
+function pointOf(index: number, coordinates: [number, number], random: () => number) {
+    return {type: 'Feature', properties: {kind: index % 5, price: 10 + 5 * Math.floor(random() * 17), heading: 15 * Math.floor(random() * 24), level: 10 * Math.floor(random() * 11)}, geometry: {type: 'Point', coordinates}};
+}
+function pointsOfBatch(batch: MarkerBatch) {
+    let points = batchPoints.get(batch.seed);
+    if (!points) {
+        let seed = batch.seed * 7919 + 7;
+        const random = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+        const [west, south, east, north] = batch.bounds;
+        const aspect = (east - west) * Math.cos((south + north) / 2 * Math.PI / 180) / (north - south);
+        const columns = Math.max(1, Math.round(Math.sqrt(batch.total * aspect))), rows = Math.ceil(batch.total / columns);
+        const cells = Array.from({length: columns * rows}, (_, index) => index);
+        for (let index = cells.length - 1; index > 0; index--) {
+            const other = Math.floor(random() * (index + 1));
+            [cells[index], cells[other]] = [cells[other]!, cells[index]!];
+        }
+        const width = (east - west) / columns, height = (north - south) / rows;
+        points = cells.slice(0, batch.total).map((cell, index) =>
+            pointOf(index, [west + (cell % columns + random()) * width, south + (Math.floor(cell / columns) + random()) * height], random));
+        batchPoints.set(batch.seed, points);
+    }
+    return points.slice(0, batch.count);
+}
+// The data of the markers. The same object comes back while the markers stay as they are, so that a change of another
+// control does not send the points to the map again.
+let markerCache = {key: '', data: undefined as unknown};
+function markerData(state: SceneState) {
+    const key = state.markers.map(batch => `${batch.seed}:${batch.count}`).join() + '|' + state.clicks.length;
+    if (key === markerCache.key) return markerCache.data;
+    let seed = 11;
+    const random = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+    const features = [...state.markers.flatMap(pointsOfBatch), ...state.clicks.map((position, index) => pointOf(index, position, random))];
+    markerCache = {key, data: {type: 'FeatureCollection', features}};
+    return markerCache.data;
+}
+/** The number of markers of a scene. */
+export const markerCount = (state: SceneState) => state.markers.reduce((sum, batch) => sum + batch.count, 0) + state.clicks.length;
+
+// The buildings of the tiles as a fill-extrusion layer of the page. The source of the style has `geometrySeed: true`, so
+// each building has a seed of its own. The style draws its own 3D buildings from zoom 15.5, so the layer keeps the map
+// below that zoom.
+const buildingColors = ['#e8c37a', '#e39a76', '#86b8a8', '#a3aee0', '#d8d2c6'];
+const buildingsMaxZoom = 15.45;
+const roofColor = '#8f6f62';
+const buildingLayer = (state: SceneState) => ({
     id: 'my-buildings', type: 'fill-extrusion', source: 'openmaptiles', 'source-layer': 'building',
     // The corners and the roof shape are layout properties. Rounded corners apply only to a flat roof.
     layout: {'fill-extrusion-rounded-corner-distance': state.rounded ? 12 : 0, 'fill-extrusion-roof-shape': state.roof},
@@ -165,131 +247,110 @@ const buildingLayer = (state: DemoState) => ({
     },
 });
 
-/** The props of `MapJr` for a demo. A prop that a demo does not name is not set. */
-export function demoProps(id: DemoId, state: DemoState): Record<string, unknown> {
-    if (id === 'styles') {
-        return {
-            mapStyle: `${base}${state.style}.json`,
-            ...(state.language ? {globalState: {language: state.language}} : {}),
-            ...(state.projection !== 'mercator' ? {projection: {type: state.projection}} : {}),
-        };
-    }
-    if (id === 'markers') {
-        const shape = shapeChoices.find(choice => choice.id === state.shape)!;
-        const palette = paletteChoices.find(choice => choice.id === state.palette)!;
-        const layout = {'icon-anchor': shape.anchor, 'icon-allow-overlap': true, 'icon-ignore-placement': true};
-        return {
-            mapStyle: flatStyle,
-            images: {marker: shape.svg},
-            data: {places: markerData(state.count), yours: pointsOf(state.added)},
-            layers: [
-                {id: 'places', type: 'symbol', source: 'places', layout: {...layout, 'icon-image': ['image', 'marker', {params: {color: colorOfKind(palette.colors)}}], 'icon-size': shape.size * state.markerSize}},
-                // The markers of the visitor: the same template in one color, twice the size.
-                {id: 'yours', type: 'symbol', source: 'yours', layout: {...layout, 'icon-image': ['image', 'marker', {params: {color: '#1d1d1f'}}], 'icon-size': shape.size * state.markerSize * 2}},
-            ],
-        };
-    }
-    if (id === 'terrain') {
-        return {
-            mapStyle: terrainStyle,
-            // The style draws contour lines in feet or in meters, and the global state `contours` turns them on and off.
-            globalState: {'elevation-unit': state.unit, contours: state.contours},
-            ...(state.terrain ? {terrain: {source: 'terrarium', exaggeration: state.exaggeration}} : {}),
-        };
-    }
-    if (id === 'buildings') return {mapStyle: flatStyle, maxZoom: buildingsMaxZoom, layers: [buildingLayer(state)]};
-    if (id === 'camera' || id === 'worker') return {mapStyle: flatStyle, maxPitch: 85};
-    if (id === 'query') {
-        return {
-            mapStyle: terrainStyle,
-            globalState: {'elevation-unit': 'm'},
-            images: {pick: pickSvg},
-            data: {picked: pointsOf(state.picked ? [state.picked] : [])},
-            layers: [{id: 'picked', type: 'symbol', source: 'picked', layout: {'icon-image': 'pick', 'icon-allow-overlap': true, 'icon-ignore-placement': true}}],
-        };
-    }
-    return {mapStyle: flatStyle};
+/** The global state that the map gets: the properties that the style reads and that differ from their default. */
+export function sceneGlobalState(state: SceneState): Record<string, unknown> {
+    const values: Record<StateKey, unknown> = {language: state.language, 'elevation-unit': state.unit, relief: state.relief, contours: state.contours, imagery: state.imagery, overlay: state.overlay};
+    return Object.fromEntries(styleOf(state.style).state.filter(key => values[key] !== stateDefaults[key]).map(key => [key, values[key]]));
+}
+
+/** The stars of the scene, as the properties of `sky` that change. `null` keeps the sky of the style. */
+export function sceneStars(state: SceneState): Record<string, unknown> | null {
+    const style = styleOf(state.style);
+    if (!state.stars) return style.globe ? {'star-intensity': 0, 'milky-way-intensity': 0} : null;
+    if (style.globe && state.starIntensity === 0.6 && state.milkyWay === 0.3) return null;
+    // The stars fade out between zoom 3 and 5, while the globe fills more of the view.
+    return {'space-color': '#010b19', 'star-intensity': ['interpolate', ['linear'], ['zoom'], 3, state.starIntensity, 5, 0], 'milky-way-intensity': state.milkyWay};
 }
 
 /**
- * The description of `@map-jr/map-jr-gl` that makes the map of a demo, as lines of code. `scheme` is the color scheme
- * that the map draws. Long values are shortened to a comment, so the text is a sketch and not a program.
+ * The props of `MapJr` for a scene. `styleSky` is the `sky` of the style, once the panel has fetched it: the prop `sky`
+ * replaces the whole sky of the style, so the stars are added to it.
  */
-export function demoCode(id: DemoId, state: DemoState, scheme: 'light' | 'dark'): string[] {
-    const camera = demoCamera(id, state);
-    const view = [`center: [${camera.center.join(', ')}]`, `zoom: ${camera.zoom}`, camera.pitch ? `pitch: ${camera.pitch}` : '', camera.bearing ? `bearing: ${camera.bearing}` : ''].filter(Boolean).join(', ');
-    const lines = ["createMap('map', {"];
-    const add = (line: string) => lines.push('  ' + line);
-    if (id === 'styles') {
-        add(`style: '${base}${state.style}.json',`);
-        add(`initialView: {${view}},`);
-        add(`colorScheme: '${scheme}',`);
-        if (state.language) add(`globalState: {language: '${state.language}'},`);
-        if (state.projection !== 'mercator') add(`projection: {type: '${state.projection}'},`);
-    } else if (id === 'markers') {
+export function sceneProps(state: SceneState, styleSky?: Record<string, unknown> | null): Record<string, unknown> {
+    const style = styleOf(state.style);
+    const props: Record<string, unknown> = {mapStyle: styleUrl(state.style)};
+    const globalState = sceneGlobalState(state);
+    if (Object.keys(globalState).length) props.globalState = globalState;
+    if (state.projection !== (style.globe ? 'globe' : 'mercator')) props.projection = projectionSpec(state.projection);
+    if (style.terrain) props.terrain = state.terrain ? {source: 'terrarium', exaggeration: state.exaggeration} : null;
+    const stars = sceneStars(state);
+    if (stars && styleSky !== undefined) props.sky = {...styleSky, ...stars};
+    const images: Record<string, string> = {}, data: Record<string, unknown> = {}, layers: unknown[] = [];
+    if (state.buildings && style.buildings) {
+        props.maxZoom = buildingsMaxZoom;
+        layers.push(buildingLayer(state));
+    }
+    if (markerCount(state)) {
         const shape = shapeChoices.find(choice => choice.id === state.shape)!;
-        const palette = paletteChoices.find(choice => choice.id === state.palette)!;
-        add(`style: '${flatStyle}',`);
-        add(`initialView: {${view}},`);
-        add(`images: {marker: '<svg…><${shape.id === 'dot' ? 'circle' : 'path'} fill="{{color}}" …/></svg>'},`);
-        add(`data: {places${state.added.length ? ', yours' : ''}},  // ${state.count.toLocaleString('en')} points${state.added.length ? ` and ${state.added.length} of yours` : ''}`);
-        add('layers: [{');
-        add("  id: 'places', type: 'symbol', source: 'places',");
-        add('  layout: {');
-        add("    'icon-image': ['image', 'marker', {params: {color:");
-        add(`      ['match', ['get', 'kind'], 0, '${palette.colors[0]}', 1, '${palette.colors[1]}', …]}}],`);
-        if (state.markerSize !== 1) add(`    'icon-size': ${+(shape.size * state.markerSize).toFixed(2)},`);
-        add("    'icon-allow-overlap': true,");
-        add('  },');
-        add('}],');
-    } else if (id === 'terrain') {
-        add(`style: '${terrainStyle}',`);
-        add(`initialView: {${view}},`);
-        add(`globalState: {'elevation-unit': '${state.unit}', contours: ${state.contours}},`);
-        if (state.terrain) add(`terrain: {source: 'terrarium', exaggeration: ${state.exaggeration}},`);
-    } else if (id === 'buildings') {
-        add(`style: '${flatStyle}',  // its source has geometrySeed: true`);
-        add(`initialView: {${view}},`);
-        add(`maxZoom: ${buildingsMaxZoom},`);
-        add('layers: [{');
-        add("  id: 'my-buildings', type: 'fill-extrusion', source: 'openmaptiles', 'source-layer': 'building',");
-        if (state.rounded || state.roof !== 'flat') {
-            add('  layout: {');
-            if (state.rounded) add("    'fill-extrusion-rounded-corner-distance': 12,");
-            if (state.roof !== 'flat') add(`    'fill-extrusion-roof-shape': '${state.roof}',`);
-            add('  },');
-        }
-        add('  paint: {');
-        if (state.seedColors) add(`    'fill-extrusion-color': ['match', ['%', ['get', '$seed'], 5], 0, '${buildingColors[0]}', …],`);
-        else add(`    'fill-extrusion-color': '${buildingColors[4]}',`);
-        add("    'fill-extrusion-height': ['get', 'render_height'],");
-        add("    'fill-extrusion-base': ['get', 'render_min_height'],");
-        if (state.roof !== 'flat') add(`    'fill-extrusion-roof-color': '${roofColor}',`);
-        add('  },');
-        add('}],');
-    } else if (id === 'camera') {
-        lines[0] = "const map = createMap('map', {";
-        add(`style: '${flatStyle}',`);
-        add(`initialView: {${view}},`);
-        add('maxPitch: 85,');
-        lines.push('});', '', '// A slider sets one value of the view, and a place is a flight.', 'map.moveTo({pitch: 70});', 'map.moveTo({center: [139.7671, 35.6812], zoom: 14.5, fly: {preload: true}, duration: 5000});', '', '// The state of the map is a store.', 'map.state.subscribe(state => state.view, view => show(view));');
-        return lines;
-    } else if (id === 'worker') {
-        lines[0] = "const map = createMap('map', {";
-        add(`style: '${flatStyle}',`);
-        add(`initialView: {${view}},`);
-        add("renderer: 'auto',  // the default: a worker where the browser can draw there");
-        lines.push('});', '', '// The thread that draws the map.', 'map.state.subscribe(state => state.renderer, renderer => show(renderer));');
-        return lines;
-    } else {
-        lines[0] = "const map = createMap('map', {";
-        add(`style: '${terrainStyle}',`);
-        add(`initialView: {${view}},`);
+        images.marker = shape.svg;
+        data.places = markerData(state);
+        const params: Record<string, unknown> = {color: shape.id === 'gauge' ? levelColor : byKind(kindColors)};
+        layers.push({id: 'places', type: 'symbol', source: 'places', layout: {
+            'icon-image': ['image', 'marker', {params}], 'icon-size': shape.size * state.markerSize, 'icon-anchor': shape.anchor,
+            'icon-allow-overlap': true, 'icon-ignore-placement': true,
+            // The arrows of "heading" turn with the map.
+            ...(shape.id === 'heading' ? {'icon-rotation-alignment': 'map'} : {}),
+        }});
+    }
+    if (Object.keys(images).length) props.images = images;
+    if (Object.keys(data).length) props.data = data;
+    if (layers.length) props.layers = layers;
+    // Deep pitch for the 3D scenes.
+    props.maxPitch = 85;
+    return props;
+}
+
+const literal = (value: unknown) => typeof value === 'string' ? `'${value}'` : String(value);
+const key = (name: string) => /^[a-z]+$/i.test(name) ? name : `'${name}'`;
+
+/**
+ * The description of `@map-jr/map-jr-gl` that makes the map of a scene, as lines of code. `scheme` is the color scheme
+ * that the map draws and `view` the view of the map. Long values are shortened to a comment, so the text is a sketch and
+ * not a program.
+ */
+export function sceneCode(state: SceneState, scheme: 'light' | 'dark', view: Camera): string[] {
+    const style = styleOf(state.style);
+    const round = (value: number, digits: number) => +value.toFixed(digits);
+    const camera = [`center: [${round(view.center[0], 4)}, ${round(view.center[1], 4)}]`, `zoom: ${round(view.zoom, 1)}`, view.pitch ? `pitch: ${round(view.pitch, 0)}` : '', view.bearing ? `bearing: ${round(view.bearing, 0)}` : ''].filter(Boolean).join(', ');
+    const lines = ["const map = createMap('map', {"];
+    const add = (line: string) => lines.push('  ' + line);
+    add(`style: '${styleUrl(state.style)}',`);
+    add(`initialView: {${camera}},`);
+    add(`colorScheme: '${scheme}',`);
+    const globalState = sceneGlobalState(state);
+    if (Object.keys(globalState).length) add(`globalState: {${Object.entries(globalState).map(([name, value]) => `${key(name)}: ${literal(value)}`).join(', ')}},`);
+    if (state.projection !== (style.globe ? 'globe' : 'mercator')) add(`projection: ${JSON.stringify(projectionSpec(state.projection)).replace(/"([a-z]+)":/g, '$1: ').replace(/"/g, "'").replace(/,/g, ', ')},`);
+    if (style.terrain && state.terrain) add(`terrain: {source: 'terrarium', exaggeration: ${state.exaggeration}},`);
+    else if (style.terrain) add('terrain: null,');
+    const stars = sceneStars(state);
+    if (stars) add(`sky: {...style.sky, ${state.stars ? `'star-intensity': ${state.starIntensity}, 'milky-way-intensity': ${state.milkyWay}` : "'star-intensity': 0"}},`);
+    const count = markerCount(state);
+    if (count) {
+        const shape = shapeChoices.find(choice => choice.id === state.shape)!;
+        add(`images: {marker: '${shape.svg.length > 90 ? shape.svg.slice(0, 60) + '…' : shape.svg}'},  // slots ${shape.slots}`);
+        add(`data: {places},  // ${count.toLocaleString('en')} points`);
+    }
+    const layers: string[] = [];
+    if (state.buildings && style.buildings) {
+        const parts = [`'fill-extrusion-color': ${state.seedColors ? "['match', ['%', ['get', '$seed'], 5], …]" : `'${buildingColors[4]}'`}`];
+        if (state.rounded && state.roof === 'flat') parts.push("'fill-extrusion-rounded-corner-distance': 12");
+        if (state.roof !== 'flat') parts.push(`'fill-extrusion-roof-shape': '${state.roof}'`);
+        layers.push(`{id: 'my-buildings', type: 'fill-extrusion', source: 'openmaptiles', …},  // ${parts.join(', ')}`);
+    }
+    if (count) layers.push("{id: 'places', type: 'symbol', source: 'places', layout: {'icon-image': ['image', 'marker', …]}},");
+    if (layers.length) {
+        add('layers: [');
+        for (const layer of layers) add('  ' + layer);
+        add('],');
+    }
+    if (state.click === 'popup') {
         add('onClick: async ({point, lngLat}) => {');
         add('  const features = await map.queryFeatures(point);');
         add('  const height = await map.queryElevation(lngLat);');
-        add('  show(features, height);');
+        add('  showPopup(lngLat, features, height);');
         add('},');
+    } else {
+        add('onClick: ({lngLat}) => addMarker(lngLat),  // a new point in data.places');
     }
     lines.push('});');
     return lines;
