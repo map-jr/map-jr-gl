@@ -141,7 +141,9 @@ under the shading.
 ### Tokens and property values in text
 
 - **A token that names a member of `Object.prototype`:** In `text-field` and `icon-image`, MapLibre GL JS replaces a token such as `{constructor}`, `{toString}` or `{__proto__}` with the inherited value when the feature has no property of that name, so it draws text such as `function Object() { [native code] }`. This library replaces such a token only with a property that the feature has, so the token gives no text, and `queryRenderedFeatures` agrees with what is drawn.
-- **A property value that cannot become text:** A GeoJSON property can be an object whose own `toString` and `valueOf` are not functions, such as `{"toString": 1, "valueOf": 1}`. MapLibre GL JS throws when a token of `text-field` or `icon-image` reads such a value (an `error` event). It draws the value as JSON when `get`, `concat` or `format` reads it, and it draws no text when `upcase` reads it (maplibre-gl 6.21.0; `downcase` was not tried). This library gives no text for such a value in each of these cases and writes the warning E4272 once. The other features of the source are drawn.
+- **A property value that cannot become text:** A GeoJSON property can be an object whose own `toString` and `valueOf` are not functions, such as `{"toString": 1, "valueOf": 1}`. MapLibre GL JS throws when a token of `text-field` or `icon-image` reads such a value (an `error` event). This library gives no text for such a token, and it writes the warning E4272 once. The other features of the source are drawn.
+- **An object or an array in text:** An expression of `text-field` (`get`, `concat` or `format`) draws an object or an array as JSON in both libraries (`{"a":1}`, `[1,2]`). A `{name}` token draws `String` of the value in both libraries (`[object Object]`, `1,2`). `upcase` and `downcase` give no text for an object or an array in both libraries, and this library writes the warning E4295 once.
+- **`upcase` and `downcase` of a number or a boolean:** MapLibre GL JS fails the type check and draws no text (maplibre-gl 6.21.0, with `upcase` and `downcase` tried on `5` and `true`). This library changes the case of the text of the value, for example `5` or `TRUE`.
 
 ### A pattern or a `line-dasharray` for each feature
 
@@ -281,6 +283,14 @@ A tile is requested again when its `Cache-Control` or `Expires` header says that
 ### GeoJSON sources
 
 Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past its edges in the compat entry, as in MapLibre GL JS, and 16 pixels in the main entry (`@map-jr/map-jr-gl`).
+
+A geometry with `null` where a ring, a line or a position belongs (`{"type": "Polygon", "coordinates": [null]}`, a `null` position in a `LineString`, `{"type": "MultiPoint", "coordinates": [null]}`) fails the whole source in MapLibre GL JS. It fires `error` and draws none of the features of the source (maplibre-gl 6.21.0).
+
+Text where an array belongs (`{"type": "Polygon", "coordinates": ["abc"]}`) does not fail the source in MapLibre GL JS, which draws the other features. In both cases this library leaves out the feature with the bad part, writes the warning E4280 once, and draws the other features of the source.
+
+A feature is left out whole. A `GeometryCollection` with one bad part draws none of its parts, including the valid ones, where MapLibre GL JS fails the source for a `null` part.
+
+A position with a coordinate that is not a finite number (`[0, Infinity]`, `[NaN, 1]`, `[1]`, or text that is not a number) does not fail the source in MapLibre GL JS, and it writes no warning. This library leaves out the feature, writes the warning E4283 once, and draws the other features. A coordinate that is a string of digits (`["1", "2"]`) is read as a number in both.
 
 ### `Marker` and `Popup`
 
