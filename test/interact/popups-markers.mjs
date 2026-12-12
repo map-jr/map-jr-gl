@@ -352,8 +352,8 @@ export default async function popupsMarkers({page, mode}) {
         await page.emulateMedia({reducedMotion: 'no-preference'});
         await page.evaluate(() => { window.a11yMap.remove(); window.a11yEl.remove(); });
         check('[main] the canvas has the role and the name of a map, and the frame of the map shows the keyboard focus', before.role === 'region' && before.label === 'Map' && !before.outline && /2px solid/.test(focused) && !blurred, JSON.stringify({before, focused, blurred}));
-        check('[main] a marker with a popup is a button that Enter and the space bar work; the fullscreen button says what it does',
-            marker.label === 'Map marker' && marker.role === 'button' && marker.tab === 0 && marker.plainRole === null && marker.plainTab === null && marker.open && marker.closed && marker.fullscreen === 'Enter fullscreen' && marker.title === 'Enter fullscreen' && marker.pressed === 'false', JSON.stringify(marker));
+        check('[main] a marker with a popup is a button that Enter and the space bar work, a plain default pin has the role img (#4311); the fullscreen button says what it does',
+            marker.label === 'Map marker' && marker.role === 'button' && marker.tab === 0 && marker.plainRole === 'img' && marker.plainTab === null && marker.open && marker.closed && marker.fullscreen === 'Enter fullscreen' && marker.title === 'Enter fullscreen' && marker.pressed === 'false', JSON.stringify(marker));
         const focus = await page.evaluate(() => window.a11yFocus);
         check('[main] the focus goes into a popup that the keyboard opens, and back to the marker when the popup closes', focus.focusIn && focus.focusBack && focus.focusClick && focus.focusLink && focus.focusSkips && focus.opacity === '1' && focus.scroll === 'true,0,0' && focus.closed, JSON.stringify(focus));
         check('[main] a camera animation jumps with "reduce motion", but for essential: true', moving < 3.9 && reduced === 4 && essential < 3.9, JSON.stringify({moving, reduced, essential}));
@@ -895,6 +895,27 @@ async function overlayFaults({page, mode}) {
         });
         check(`[${mode}] compat: getLngLat() of a marker and a popup on the world copy near the center gives the longitude of that copy, as in MapLibre GL JS (#4311)`,
             copy.marker === 190 && copy.popup === 190, JSON.stringify(copy));
+        // A draggable default pin is a button that takes the focus and that the arrow keys move (10 pixels with Shift), with
+        // the drag events; a plain pin has the role img; the classes of MapLibre GL JS say the anchor and the drag.
+        const keys = await page.evaluate(() => {
+            const mod = window.ofMod, [m] = window.ofMaps;
+            const pin = new mod.Marker({draggable: true}).setLngLat([0, 0]).addTo(m), plain = new mod.Marker({anchor: 'bottom'}).setLngLat([5, 5]).addTo(m);
+            const el = pin.getElement(), events = [];
+            for (const type of ['dragstart', 'drag', 'dragend']) pin.on(type, () => events.push(type));
+            const x0 = m.project(pin.getLngLat()).x, key = (type, key, shiftKey = false) => el.dispatchEvent(new KeyboardEvent(type, {key, shiftKey, bubbles: true, cancelable: true}));
+            el.focus();
+            key('keydown', 'ArrowRight'); key('keydown', 'ArrowRight', true); key('keyup', 'ArrowRight');
+            const dx = Math.round(m.project(pin.getLngLat()).x - x0);
+            const out = {role: el.getAttribute('role'), tabindex: el.getAttribute('tabindex'), classes: [...el.classList].filter(c => c.startsWith('maplibregl-marker-')).sort().join(' '),
+                plainRole: plain.getElement().getAttribute('role'), plainClasses: [...plain.getElement().classList].filter(c => c.startsWith('maplibregl-marker-')).join(' '), dx, events: events.join(' ')};
+            pin.setDraggable(false);
+            out.after = [el.getAttribute('role'), el.getAttribute('tabindex'), el.classList.contains('maplibregl-marker-draggable')].join();
+            pin.remove(); plain.remove();
+            return out;
+        });
+        check(`[${mode}] compat: a draggable default pin has role button and tabindex 0 and moves with the arrow keys, a plain pin has role img, and the classes of MapLibre GL JS are set (#4311)`,
+            keys.role === 'button' && keys.tabindex === '0' && keys.classes === 'maplibregl-marker-anchor-center maplibregl-marker-draggable' && keys.plainRole === 'img' &&
+            keys.plainClasses === 'maplibregl-marker-anchor-bottom' && keys.dx === 11 && keys.events === 'dragstart drag drag dragend' && keys.after === 'img,,false', JSON.stringify(keys));
     } catch (e) { check(`[${mode}] the overlay faults of #4311: the test run was completed`, false, String(e.message).split('\n')[0]); }
     finally { await page.evaluate(() => { for (const m of window.ofMaps ?? []) m.remove(); for (const el of window.ofEls ?? []) el.remove(); }).catch(() => {}); }
 }

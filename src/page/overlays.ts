@@ -337,7 +337,8 @@ export class Marker extends Overlay {
     protected anchor: Anchor;
     private popup?: Popup | null;
     private draggable = false;
-    private ownPin = false;
+    /** Whether the element is the default pin, which the marker made itself. */
+    protected ownPin = false;
     protected makePin(options: MarkerOptions) { return defaultPin(options); }
     protected localize(map: Map) { if (this.ownPin) this.el.setAttribute('aria-label', ui(map, 'Marker.Title', 'Map marker')); }
     constructor(options: MarkerOptions = {}) {
