@@ -38,7 +38,7 @@ const isChunk = f => /^map-jr-gl-(?!worker-).*-[\w-]{8}\.js$/.test(f);
 const distJs = readdirSync('dist').filter(f => f.endsWith('.js'));
 const loadedWithEntries = new Set();
 for (const f of distJs) if (!isChunk(f) || f.startsWith('map-jr-gl-engine-entry')) withStaticImports(f, loadedWithEntries);
-const KNOWN_CHUNKS = new Set(['color-scheme-control', 'compat-style-images', 'cooperative-gestures', 'crs', 'crs-page', 'custom-layers', 'debug-draw', 'dem', 'engine-query', 'flat-of', 'geolocate-track', 'globe', 'hash', 'layers-more', 'mlt', 'pmtiles', 'pmtiles-info', 'projection-handler', 'reproject', 'roof-shapes', 'round-corners', 'space', 'style-images', 'styles-control', 'subdivide', 'vertical', 'video', 'vue-host', 'within']);
+const KNOWN_CHUNKS = new Set(['animate', 'color-scheme-control', 'compat-style-images', 'cooperative-gestures', 'crs', 'crs-page', 'custom-layers', 'debug-draw', 'dem', 'engine-query', 'flat-of', 'geolocate-track', 'globe', 'hash', 'layers-more', 'mlt', 'pmtiles', 'pmtiles-info', 'projection-handler', 'reproject', 'roof-shapes', 'round-corners', 'space', 'style-images', 'styles-control', 'subdivide', 'vertical', 'video', 'vue-host', 'within']);
 const chunkName = f => f.slice('map-jr-gl-'.length, -'-XXXXXXXX.js'.length);
 const hasOwnLine = f => /^map-jr-gl-(geojson|query|sync-query)-/.test(f);
 const onDemandChunks = distJs.filter(f => isChunk(f) && !loadedWithEntries.has(f) && !hasOwnLine(f));
