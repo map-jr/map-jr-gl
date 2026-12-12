@@ -177,6 +177,22 @@ renderElement(): attributes.<attribute> is dropped, because the element already 
 server render: "allowHosts" refuses <url>, because only an http: or https: URL of a listed host, or a data: URL, passes. Write an http: or https: URL of a host in "allowHosts", or a data: URL.
 ```
 
+## E4104
+
+`Warning` `Main API` `Development build only`
+
+```text
+<call>: "occludedOpacity" has an effect only on a marker, so a popup keeps its full opacity. Remove "occludedOpacity", or remove "popup: true".
+```
+
+## E14104
+
+`Warning` `Main API` `Development build only`
+
+```text
+<call>: "occludedOpacity" is <opacity>, which is not a number from 0 to 1. Write for example occludedOpacity: 0.2, or occludedOpacity: 1 to keep the marker fully shown.
+```
+
 ## E5
 
 `Warning` `Main API` `Development build only`
