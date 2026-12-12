@@ -331,7 +331,8 @@ export class Transform {
     }
     /**
      * With 3D terrain: (exaggerated) ground height in meters at a mercator position, used to lift labels onto the surface.
-     * `unknown` is the height where no elevation tile has arrived (the page's camera gives the center's height by default).
+     * `unknown` is the height to return where no elevation tile covers the position, in meters before exaggeration (the
+     * page's `heightAt` multiplies it by the exaggeration). It defaults to the height of the map center.
      */
     heightAt?: (mx: number, my: number, unknown?: number) => number;
     /** With 3D terrain: the lowest and highest ground in view, in the same meters. Tile selection covers both extremes. */
