@@ -374,16 +374,27 @@ export default function RouteProfile() {
 <meta charset="utf-8" />
 <title>Draw the elevation profile of a route</title>
 <!--
-  The profile of the heights along
-  a route, read from the elevation
-  tiles of a raster-dem source,
-  with no map.
+  The map shows a route, and the
+  profile below it has the heights
+  along the route. queryElevation
+  reads them from the elevation
+  tiles of a raster-dem source and
+  needs no map: the map only shows
+  where the route is.
 -->
+<map-jr
+  id="map"
+  map-style="https://styles.map-jr.org/1/elevation-zero.json"
+  center="7.675,45.99"
+  zoom="11.5"
+  style="height: 400px"
+></map-jr>
 <svg width="600" height="160">
   <polyline id="line" fill="none" stroke="#c04020" stroke-width="2" />
 </svg>
 <p id="profile"></p>
 <script type="module">
+  import '@map-jr/map-jr-gl/element';
   import {queryElevation} from '@map-jr/map-jr-gl';
 
   const dem = {
@@ -401,6 +412,19 @@ export default function RouteProfile() {
       [7.75, 45.98],
     ],
   };
+
+  // A key of `data` makes a
+  // GeoJSON source with that id.
+  const map = document.getElementById('map');
+  map.data = {route: {type: 'Feature', properties: {}, geometry: route}};
+  map.layers = [
+    {
+      id: 'route',
+      type: 'line',
+      source: 'route',
+      paint: {'line-color': '#c04020', 'line-width': 4},
+    },
+  ];
 
   // One sample at each vertex and
   // every 50 m between them.

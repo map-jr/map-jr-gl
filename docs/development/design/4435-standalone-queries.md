@@ -54,10 +54,10 @@ The compat entry has nothing to match, so these functions are a feature of this 
 **Recommendation: two functions, named as the methods of `MapInstance` that do the same with a map.**
 
 ```ts
-querySource(source: TileSourceInput, at: SourcePlace, options?: StandaloneSourceOptions): Promise<SourceFeature[]>
-queryElevation(source: TileSourceInput, at: Position, options?: ElevationOptions): Promise<number | null>
-queryElevation(source: TileSourceInput, at: readonly Position[], options?: ElevationOptions): Promise<(number | null)[]>
-queryElevation(source: TileSourceInput, at: LineString, options?: ProfileOptions): Promise<ElevationProfile>
+declare function querySource(source: TileSourceInput, at: SourcePlace, options?: StandaloneSourceOptions): Promise<SourceFeature[]>;
+declare function queryElevation(source: TileSourceInput, at: Position, options?: ElevationOptions): Promise<number | null>;
+declare function queryElevation(source: TileSourceInput, at: readonly Position[], options?: ElevationOptions): Promise<(number | null)[]>;
+declare function queryElevation(source: TileSourceInput, at: LineString, options?: ProfileOptions): Promise<ElevationProfile>;
 ```
 
 `MapInstance.querySource(sourceId, at, options)` (`src/page/host.ts:788`) and

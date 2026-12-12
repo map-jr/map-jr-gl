@@ -1046,7 +1046,7 @@ moveTo(): "fitPadding" and "fitMaxZoom" have an effect only with "bounds", so th
 `Production build`
 
 ```text
-[map-jr-gl] E24 https://map-jr.org/e/24 to=…
+[map-jr-gl] E24 https://map-jr.org/e/24 url=…
 ```
 
 `Development build`
@@ -1552,7 +1552,11 @@ server render: the layer "<layerId>" is not drawn, because the server render doe
 `Development build`
 
 ```text
-<fn>(): the source has "type": <type>. Pass a source object of type "<type>", or leave "type" out.
+<fn>(): the source has "type": <type>. Pass a source object of type "Tile", or leave "type" out.
+```
+
+```text
+<fn>(): the source has "type": <type>. Pass a source object of type "<kind>", or leave "type" out.
 ```
 
 ## E14435
@@ -1808,7 +1812,27 @@ querySource(): "radius" is <radius>. Pass a number that is 0 (no limit) or more.
 `Development build`
 
 ```text
-<fn>(): the source is not an object. Pass a source object of type "<type>", as in a style.
+<fn>(): the source is not an object. Pass a source object of type "Tile", as in a style.
+```
+
+```text
+<fn>(): the source is not an object. Pass a source object of type "<kind>", as in a style.
+```
+
+## E174435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E174435 https://map-jr.org/e/174435 to=…
+```
+
+`Development build`
+
+```text
+the request to <to> was aborted.
 ```
 
 ## E1436

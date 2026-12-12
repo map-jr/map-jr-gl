@@ -151,7 +151,9 @@ querySource(
 <!-- ref:MainExports.querySource:end -->
 
 `querySource` reads the tiles of a `vector` source and returns their features as GeoJSON features in longitude and
-latitude. It needs no map, canvas or style, and it runs in a page, a worker and Node. Its code loads at the first call,
+latitude. It needs no map, canvas or style, and it runs in a page, a worker and Node.
+
+Its code loads at the first call,
 so a page that does not call it does not download it. On a page with a map, it uses the files of the map that the page
 has loaded already and the protocols of [`addProtocol`](#addprotocol). On a page with no map, the first call also
 downloads the file of the map that the queries share with it.
