@@ -310,8 +310,9 @@ Both functions bound the work of one call, because a source can come from anothe
 | `requestTimeout` | 10,000 ms for one request | That tile fails. |
 | The bytes and the pixels of one tile | 32 MB, 4096 x 4096 pixels | That tile fails. |
 
-`0` sets no limit for `maxSamples`, `timeout` and `requestTimeout`. `maxTiles: 0` lifts the default limit, but a call
-still rejects before any request when it needs more than 10,000 tiles, with a message that says so.
+`0` sets no limit for `timeout` and `requestTimeout`. `maxTiles: 0` and `maxSamples: 0` lift the default limit, but a
+call still rejects before any request when it needs more than 10,000 tiles or has more than 1,000,000 samples, with a
+message that says so.
 
 A tile that fails does not reject
 the call: its features are missing, its heights are `null`, and its error is in `errors`. The call rejects when the

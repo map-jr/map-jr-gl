@@ -185,3 +185,11 @@ test('querySource counts the tiles exactly before it builds a list, and "maxTile
     assert.ok(Date.now() - t < 2000);
     assert.equal(asked.length, 0);
 });
+
+test('queryElevation gives "maxSamples: 0" a hard limit, checked before any array is built (#4435)', async () => {
+    const {fetch, asked} = server(() => demTile(5));
+    const t = Date.now();
+    await assert.rejects(queryElevation(dem, {type: 'LineString', coordinates: [[0, 0], [10, 0]]}, {fetch, spacing: 0.01, maxSamples: 0}), /E204435 queryElevation\(\): the call has \d+ samples, more than the 1000000 that "maxSamples: 0" allows\./);
+    assert.ok(Date.now() - t < 2000);
+    assert.equal(asked.length, 0);
+});

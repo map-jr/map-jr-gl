@@ -360,6 +360,7 @@ export async function queryElevation(source: TileSourceInput, at: Position | rea
         if (spacing) for (const d of lengths) count += Math.max(0, Math.ceil(d / spacing) - 1);
         const maxSamples = o.maxSamples ?? 100000;
         const fewer = line ? 'a larger "spacing", a shorter line' : 'fewer positions';
+        if (!maxSamples && count > 1000000) throw new Error(`[map-jr-gl] E204435 queryElevation(): the call has ${count} samples, more than the 1000000 that "maxSamples: 0" allows. Pass ${fewer}.`);
         if (maxSamples && count > maxSamples) throw new Error(`[map-jr-gl] E34435 queryElevation(): the call has ${count} samples, more than "maxSamples" (${maxSamples}). Pass ${fewer} or a larger "maxSamples".`);
         const pts: [number, number][] = [], dist: number[] = [];
         for (let i = 0; i < given.length; i++) {

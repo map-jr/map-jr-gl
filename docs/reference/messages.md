@@ -1863,6 +1863,26 @@ the request to <to> was aborted.
 <fn>(): <what> <needed> tiles at zoom <zoom>, more than the <HARD_TILES> that "maxTiles: 0" allows. Pass fewer positions.
 ```
 
+## E204435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E204435 https://map-jr.org/e/204435 count=… fewer=…
+```
+
+`Development build`
+
+```text
+queryElevation(): the call has <count> samples, more than the 1000000 that "maxSamples: 0" allows. Pass a larger "spacing", a shorter line.
+```
+
+```text
+queryElevation(): the call has <count> samples, more than the 1000000 that "maxSamples: 0" allows. Pass fewer positions.
+```
+
 ## E1436
 
 `Error` `Both entries`
