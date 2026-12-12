@@ -189,11 +189,9 @@ export default async function drawing({page, mode}) {
     // in the frames of the move. Without the fix nearly every frame is more than 0.25 px off (about 0.75 px at worst),
     // and with it none was. A few frames may be over: the worker renderer on a loaded machine can show a frame of the
     // transform before.
-    // (In WebKit with the worker renderer, a read of the canvas in a handler of `render` gets the frame before: the
-    // canvas of the page takes the worker's frame at its next update of the rendering. Against the camera of the frame
-    // before, those icons were 0.08 to 0.18 px off, and against the camera of `render` up to 4.3 px; #4169. So each frame
-    // is measured against the camera of its `render` and against the camera of the `render` before, and the smaller
-    // offset counts. Icons on whole pixels are off against both.)
+    // (Each frame is measured against the camera of its `render`. In WebKit with the worker renderer, a read of the canvas
+    // in a handler of `render` got the frame before, and those icons were up to 4.3 px off; #4192. `behind` counts the
+    // frames that are nearer to the camera of the `render` before.)
     const iconGlide = await page.evaluate(async renderer => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
         for (const kind of ['gpu', 'placed', 'text']) {
@@ -242,7 +240,7 @@ export default async function drawing({page, mode}) {
             // (The mean offset of each image in text is taken for each of the two cameras.)
             const mean = [0, 1].map(c => new Map(kind !== 'text' ? [] : feats.map(f => { const all = seen.flat().filter(i => i.f === f).map(i => i.d[c]); return [f, [all.reduce((a, d) => a + d[0], 0) / all.length, all.reduce((a, d) => a + d[1], 0) / all.length]]; })));
             const off = (frame, c) => Math.max(0, ...frame.map(i => Math.hypot(i.d[c][0] - (mean[c].get(i.f)?.[0] ?? 0), i.d[c][1] - (mean[c].get(i.f)?.[1] ?? 0))));
-            const offs = seen.map(frame => Math.min(off(frame, 0), off(frame, 1))), frames = offs.length, over = offs.filter(v => v > 0.25).length, worst = Math.max(0, ...offs);
+            const offs = seen.map(frame => off(frame, 0)), frames = offs.length, over = offs.filter(v => v > 0.25).length, worst = Math.max(0, ...offs);
             const behind = seen.filter(frame => off(frame, 1) < off(frame, 0)).length;
             await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
             await new Promise(r => { m.once('render', r); m.triggerRepaint(); setTimeout(r, 2000); });

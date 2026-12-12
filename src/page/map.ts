@@ -608,9 +608,10 @@ export class Map {
             // (A style with a Vue reactive proxy in it cannot be cloned: the engine then gets a JSON copy, #242.)
             // (The engine loads the part for 3D terrain, #1849: the page sends the code that it fetches, see `partsComing`.)
             const parts = partUrls(o), coming = partsComing(o, [w]);
-            const [options, buffers] = toWorker ?? forWorker();
-            try { w.postMessage({role: 'engine', canvas: off, options, ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
-            catch { w.postMessage({role: 'engine', canvas: off, options: plain(options), ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
+            // (`late`: in WebKit the engine posts each `frame` after the first in the task after its drawing; see `emit` in worker.ts, #4192.)
+            const [options, buffers] = toWorker ?? forWorker(), late = navigator.vendor.startsWith('Apple');
+            try { w.postMessage({role: 'engine', canvas: off, options, ports, parts, coming, late, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
+            catch { w.postMessage({role: 'engine', canvas: off, options: plain(options), ports, parts, coming, late, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
             this.send = (c, transfer) => w.postMessage(c, transfer ?? []);
             this.renderer = 'worker';
         } else {
