@@ -25,6 +25,11 @@ const accepted = (type: string, options: Record<string, unknown>, names: string[
 };
 import {toLngLat, type LngLatLike as Where} from './geo/geo.ts';
 import type {Map as CoreMap} from './page/map.ts';
+/** The position on the copy of the world that the map draws the overlay at, as in MapLibre GL JS (see `shownLng`; #4311). */
+const shown = (map?: CoreMap, at?: [number, number]): [number, number] | undefined => {
+    const lng = map && at && (map as CompatMap).shownLng(at[0]);
+    return lng === undefined || lng === at![0] ? at : [lng, at![1]];
+};
 /**
  * The popup of the core with the options `focusAfterOpen`, `closeOnMove`, `trackPointer` and `subpixelPositioning` of
  * MapLibre GL JS. `locationOccludedOpacity` has no effect.
@@ -48,7 +53,7 @@ export class Popup extends CorePopup {
         const position = this.update;
         this.update = () => {
             if (this.pointer === null) return;
-            if (this.map && this.pointer) this.lngLat = toLngLat(this.map.unproject(this.pointer));
+            this.lngLat = this.map && this.pointer ? toLngLat(this.map.unproject(this.pointer)) : shown(this.map, this.lngLat);
             position();
         };
         this.round = options.subpixelPositioning ? Number : Math.round;
@@ -106,7 +111,42 @@ export class Marker extends CoreMarker {
     // The pin of the compat entry has its tip 35 pixels from the top of its box, as in MapLibre GL JS.
     protected override makePin(options: MarkerOptions) { return pin(options, 35); }
     // The default pin has the anchor `center` and the offset [0, -14], as in MapLibre GL JS. The main entry keeps `bottom` and [0, 0].
-    constructor(options: MarkerOptions = {}) { super(options.element ? options : {...options, anchor: options.anchor ?? 'center', offset: options.offset ?? [0, -14]}); this.setSubpixelPositioning(!!options.subpixelPositioning); }
+    constructor(options: MarkerOptions = {}) {
+        super(options.element ? options : {...options, anchor: options.anchor ?? 'center', offset: options.offset ?? [0, -14]});
+        const place = this.update;
+        this.update = () => { this.lngLat = shown(this.map, this.lngLat); place(); };
+        this.setSubpixelPositioning(!!options.subpixelPositioning);
+        this.el.classList.add('maplibregl-marker-anchor-' + this.anchor);
+        // As in MapLibre GL JS, an arrow key moves a draggable default pin that has the focus by 1 pixel (10 with Shift), with
+        // `dragstart` at the first key, `drag` at each key and `dragend` when the key is released or the focus leaves.
+        this.el.addEventListener('keydown', e => {
+            const d = ({ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]} as Record<string, number[]>)[e.key], map = this.map, s = e.shiftKey ? 10 : 1;
+            if (!d || !this.ownPin || !this.isDraggable() || !map || !this.lngLat || e.target !== this.el || e.altKey || e.ctrlKey || e.metaKey) return;
+            e.preventDefault(); e.stopPropagation();
+            const p = map.project(this.lngLat);
+            this.setLngLat(map.unproject({x: p.x + d[0] * s, y: p.y + d[1] * s}));
+            if (!this.keyDrag) { this.keyDrag = true; this.fire('dragstart'); }
+            this.fire('drag');
+        });
+        this.el.addEventListener('keyup', e => { if (e.key.startsWith('Arrow')) this.endKeyDrag(); });
+        this.el.addEventListener('blur', () => this.endKeyDrag());
+    }
+    /** True from the first arrow key of a drag with the keyboard to its `dragend`. */
+    private keyDrag = false;
+    private endKeyDrag() { if (this.keyDrag) { this.keyDrag = false; this.fire('dragend'); } }
+    /** Sets whether the marker can be dragged. A draggable default pin also takes the focus and moves with the arrow keys, as in MapLibre GL JS. */
+    setDraggable(on: boolean) { super.setDraggable(on); this.el.classList.toggle('maplibregl-marker-draggable', on); if (!on) this.endKeyDrag(); return this.access(); }
+    setPopup(popup?: CorePopup | null) { super.setPopup(popup); return this.access(); }
+    remove() { this.keyDrag = false; return super.remove(); }
+    /**
+     * The default pin has the role `button` and takes the focus while it is draggable or has a popup, and has the role `img`
+     * otherwise, as in MapLibre GL JS. An element of your own keeps its attributes.
+     */
+    private access() {
+        const live = this.isDraggable() || !!this.getPopup(), el = this.el;
+        if (this.ownPin) { el.setAttribute('role', live ? 'button' : 'img'); if (!live) el.removeAttribute('tabindex'); else if (!el.hasAttribute('tabindex')) el.tabIndex = 0; }
+        return this;
+    }
     /**
      * Places the marker on fractions of a pixel (`true`) or on whole pixels (`false`, the default). As in MapLibre GL JS,
      * a marker without it is on fractions of a pixel while the map moves and on a whole pixel after `moveend` (#2160), and `setLngLat` rounds even while the map moves (#2226).

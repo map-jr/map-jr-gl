@@ -66,7 +66,8 @@ export default async function terrainQueries({page, mode, decodes}) {
                 terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
             const view = {center: [0, 0], bearing: 90, zoom: 14, pitch: 80}, box = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:700px;z-index:60'}));
             const opacity = el => getComputedStyle(el).opacity, frame = () => new Promise(r => requestAnimationFrame(() => r()));
-            // (Waits for the value: the ridge has its height when its elevation tile has arrived.)
+            // (Waits for the values of both markers together: the ridge has its height when its elevation tile has arrived, and
+            // the marker in front can be covered for a moment while only some elevation tiles have arrived.)
             const until = async (f, want) => { let v; for (let t = 0; t < 100; t++) { v = f(); if (v === want) break; await new Promise(r => setTimeout(r, 100)); } return v; };
             const out = {};
             {
@@ -74,7 +75,7 @@ export default async function terrainQueries({page, mode, decodes}) {
                 try {
                     const [behind, front] = [0, 1].map(() => Object.assign(document.createElement('div'), {style: 'width:20px;height:20px;background:red'}));
                     const o = map.overlay(behind, {lngLat: [0.02, 0], occludedOpacity: 0.5}); map.overlay(front, {lngLat: [0, 0], occludedOpacity: 0.5});
-                    out.main = [await until(() => opacity(behind), '0.5'), opacity(front)];
+                    out.main = (await until(() => opacity(behind) + ',' + opacity(front), '0.5,1')).split(',');
                     o.patch({occludedOpacity: 1}); await frame();
                     out.patched = opacity(behind);
                 } finally { map.destroy(); el.remove(); }
@@ -83,7 +84,7 @@ export default async function terrainQueries({page, mode, decodes}) {
                 const el = box(), map = new compat.Map({container: el, style, ...view, renderer, attributionControl: false});
                 try {
                     const behind = new compat.Marker().setLngLat([0.02, 0]).addTo(map), front = new compat.Marker().setLngLat([0, 0]).addTo(map);
-                    out.compat = [await until(() => opacity(behind.getElement()), '0.2'), opacity(front.getElement()), behind.getElement().classList.contains('maplibregl-marker-covered')];
+                    out.compat = (await until(() => [opacity(behind.getElement()), opacity(front.getElement()), behind.getElement().classList.contains('maplibregl-marker-covered')].join(), '0.2,1,true')).split(',').map(v => v === 'true' || v);
                 } finally { map.remove(); el.remove(); }
             }
             return out;
