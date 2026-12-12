@@ -300,7 +300,7 @@ export function validateStyle(style: {sources?: Record<string, any>; layers?: an
             else if (s === 'raster' && l.type !== 'raster') requires('vector');
             else if (s === 'vector' && l['source-layer'] === undefined) found(where, `layer "${l.id}" must specify a "source-layer"`);
             else if (s === 'raster-dem' && l.type !== 'hillshade' && l.type !== 'color-relief') found(where, `raster-dem source can only be used with layer type 'hillshade' or 'color-relief'.`);
-            else if (src && l.type === 'line' && l.paint?.['line-gradient'] && (s !== 'geojson' || !src.lineMetrics)) found(where, `layer "${l.id}" specifies a line-gradient, which requires a GeoJSON source with \`lineMetrics\` enabled.`);
+            else if (src && l.type === 'line' && l.paint?.['line-gradient'] && s !== 'geojson') found(where, `layer "${l.id}" specifies a line-gradient, which requires a GeoJSON source with \`lineMetrics\` enabled.`);
         }
         need(where, l, 'id');
         for (const k of ['minzoom', 'maxzoom']) if (l[k] !== undefined) checkValue(`${where}.${k}`, l[k], '!n0,24', found);

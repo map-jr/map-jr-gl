@@ -219,7 +219,7 @@ The main API (`@map-jr/map-jr-gl`) has no option for the field of view and keeps
 ### `line-gradient` and the GeoJSON option `lineMetrics`
 
 - **MapLibre GL JS:** A line layer with `line-gradient` needs a GeoJSON source with `lineMetrics: true`. Without it, the style fails to load with the error "layer specifies a line-gradient, which requires a GeoJSON source with `lineMetrics` enabled", and the map draws nothing.
-- This library measures the lines of each GeoJSON source that a `line-gradient` layer uses, so the gradient is drawn whether `lineMetrics` is `true`, `false` or missing. It does not read `lineMetrics` and does not warn when it is missing.
+- This library measures the lines of each GeoJSON source that a `line-gradient` layer uses, so the gradient is drawn whether `lineMetrics` is `true`, `false` or missing. It accepts `lineMetrics`, does not need it and does not warn when it is missing, in either entry. A `line-gradient` on a source that is not GeoJSON is not supported, and the development build and `validateStyle` of the compat entry report the text of MapLibre GL JS for it.
 - `line-trim-offset` of Mapbox GL JS (not part of MapLibre GL JS) is not supported. To trim a line by its progress, use a `step` on `line-progress` in `line-gradient`, and move its stop with `setPaintProperty` or `update()`: see [Trim a route by its progress](../recipes/trim-route.md).
 
 ### A small `tileSize` and very large polygons

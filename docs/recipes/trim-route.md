@@ -130,7 +130,8 @@ const slider = Object.assign(document.createElement('input'), {
 map.getContainer().after(slider);
 
 map.on('load', () => {
-  // MapLibre GL JS needs `lineMetrics: true` for `line-gradient`.
+  // MapLibre GL JS needs `lineMetrics: true` for `line-gradient`. Map Jr. GL
+  // accepts it and does not need it.
   map.addSource('route', {type: 'geojson', lineMetrics: true, data: route});
   map.addLayer({
     id: 'route',
@@ -467,8 +468,9 @@ export default function TrimRoute() {
 - In the main API (`@map-jr/map-jr-gl`), a key of [`data`](../reference/description.md#data) makes a GeoJSON source, and
   [`layers`](../reference/description.md#layers) adds the layer. `patch` and `update()` with a new stop change the
   paint of the layer.
-- In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), `setPaintProperty` changes the stop. As in MapLibre GL JS,
-  the source has `lineMetrics: true`. The main API measures the line itself and needs no such option.
+- In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), `setPaintProperty` changes the stop. MapLibre GL JS needs
+  `lineMetrics: true` on the source, so the example sets it. Map Jr. GL accepts the option and measures the line
+  itself, so both entries draw the gradient without it and give no warning.
 - A new stop does not build the tiles of the source again, so the slider can move it in every frame of an animation. To
   set `line-gradient` on a layer that has none, or to remove it, builds the tiles once.
 - The step has no soft edge. To soften the cut, use `interpolate` with two stops that are near each other.

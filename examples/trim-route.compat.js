@@ -18,7 +18,7 @@ const slider = Object.assign(document.createElement('input'), {type: 'range', mi
 map.getContainer().after(slider);
 
 map.on('load', () => {
-  // MapLibre GL JS needs `lineMetrics: true` for `line-gradient`.
+  // MapLibre GL JS needs `lineMetrics: true` for `line-gradient`. Map Jr. GL accepts it and does not need it.
   map.addSource('route', {type: 'geojson', lineMetrics: true, data: route});
   map.addLayer({
     id: 'route',
