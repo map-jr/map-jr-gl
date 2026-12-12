@@ -519,7 +519,7 @@ created, and also in a component outside `MapJr`.
 
 ```ts
 useMapFeatures(
-  at: MaybeRefOrGetter<FeaturePlace | undefined>,
+  at?: MaybeRefOrGetter<FeaturePlace | undefined>,
   options?: MaybeRefOrGetter<FeatureOptions>,
 ): ShallowRef<RenderedFeature[]>
 ```

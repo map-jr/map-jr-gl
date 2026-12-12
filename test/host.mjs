@@ -4902,6 +4902,26 @@ for (const renderer of renderers) {
         check(`[${renderer}] queryFeatures and querySource: a point, a position, a rectangle or the whole map, options in the place of at; watchFeatures and watchSource follow the map`,
             found.drawnInLayer > 0 && found.drawnInLayer === found.drawnInLayerToo && found.inLayer && found.sourceFirst > 0 && found.sourceMoved >= 2 && found.sourceAfter === found.sourceMoved && found.drawnAtPoint > 0 && found.drawnAtPosition > 0 && found.drawnAll > found.drawnAtPoint && found.dataAtPosition > 0 && found.dataInBox > 0 && found.dataAll >= found.dataInBox && found.layer === 'object'
             && found.first === 1 && found.moved >= 2 && found.after === found.moved, JSON.stringify(found));
+        // 5a. The short forms of watchFeatures and watchSource, and a call with no listener (#4345).
+        const watchForms = await page.evaluate(async () => {
+            const h = window.t.host, wait = ms => new Promise(r => setTimeout(r, ms));
+            const sources = Object.keys(window.t.spec.style.sources).filter(id => window.t.spec.style.sources[id].type === 'vector');
+            const n = {}, stops = [], errors = [];
+            h._map.on('error', e => errors.push(String(e.error?.message)));
+            stops.push(h.watchFeatures(f => { n.features = f.length; }));
+            stops.push(h.watchFeatures({layers: []}, f => { n.options = f.length; }));
+            stops.push(h.watchFeatures({x: 450, y: 300}, {}, f => { n.at = f.length; }));
+            stops.push(h.watchSource(sources[0], f => { n.source = f.length; }));
+            stops.push(h.watchSource(sources[0], {radius: 30}, f => { n.sourceOptions = f.length; }));
+            stops.push(h.watchSource(sources[0], undefined, {}, f => { n.sourceAt = f.length; }));
+            const none = h.watchFeatures({layers: ['a']});
+            await wait(1500);
+            stops.forEach(stop => stop());
+            return {n, errors, none: typeof none};
+        });
+        check(`[${renderer}] watchFeatures and watchSource take a listener alone, options and a listener, or all of the arguments; no listener is an error of the map`,
+            ['features', 'options', 'at', 'source', 'sourceOptions', 'sourceAt'].every(k => typeof watchForms.n[k] === 'number') && watchForms.n.options === 0 && watchForms.none === 'function'
+            && watchForms.errors.length === 1 && watchForms.errors[0].includes('watchFeatures(): the last argument is not the listener function'), JSON.stringify(watchForms));
 
         // 5b. A listener that throws stops neither the watch nor the other listeners of the event (#22).
         const thrown = await page.evaluate(async () => {

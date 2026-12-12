@@ -1903,6 +1903,32 @@ setMinPitch(<p>): the pitch must be between 0 and the largest pitch, <maxPitch>.
 <member> has no effect: this library does not have that feature.
 ```
 
+## E4345
+
+`Error` `Main API`
+
+The last argument is the listener. The call does not throw: the map fires an "error" event, and the call returns a function that does nothing.
+
+`Production build`
+
+```text
+[map-jr-gl] E4345 https://map-jr.org/e/4345
+```
+
+`Development build`
+
+```text
+<method>(): the last argument is not a function.
+```
+
+```text
+<method>(): the last argument is not the listener function, or the call has too many arguments. Write watchSource(sourceId, listener), watchSource(sourceId, options, listener) or watchSource(sourceId, at, options, listener).
+```
+
+```text
+<method>(): the last argument is not the listener function, or the call has too many arguments. Write watchFeatures(listener), watchFeatures(options, listener) or watchFeatures(at, options, listener).
+```
+
 ## E10045
 
 `Error` `Compat entry`
