@@ -1,7 +1,7 @@
 // The checks of lines, fills and patterns as MapLibre GL JS draws them, SDF images, updateImage, video and canvas
 // sources, coalesce of images. test/interact.mjs runs them in each renderer, on the page of the demo (see
 // docs/development.md).
-import {browser, check, skip} from './setup.mjs';
+import {browser, check, skip, origin} from './setup.mjs';
 import {browserName, noWorkerRender} from '../launch.mjs';
 
 export default async function linesPatterns({page, mode, decodes, canWorker}) {
@@ -793,11 +793,14 @@ export default async function linesPatterns({page, mode, decodes, canWorker}) {
     // ratio is not the map's. Drawn first at the size of the screen (20 × 20 here), it was filtered twice and drew
     // blurred (line-pattern/3x-on-2x-add-image). SVG is still drawn at the size of the screen. The check reads the messages
     // to the worker, so it needs a browser that renders in a worker: in WebKit on Linux and Windows the map falls back to the
-    // main thread and sends none (#4042).
+    // main thread and sends none (#4042). The check has its own page: on the page of the demo, an engine worker of an
+    // earlier check that drew no first frame within 5 seconds (Firefox on the runners of CI) makes each later map of the
+    // page draw on the main thread (#4196), and the check read no message (#4349).
     const name1739 = 'compat: addImage stores a PNG file and a canvas at their own size, and SVG at the size of the screen (#1739)';
     if (mode === 'worker' && !canWorker) skip(name1739, noWorkerRender);
     else if (mode === 'worker') {
-        const r = await page.evaluate(async () => {
+        const own = await browser.newPage();
+        const r = await own.goto(`${origin}/style.json`).then(() => own.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
             const m = new mod.Map({container: el, renderer: 'worker', pixelRatio: 2, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: []}});
@@ -812,10 +815,11 @@ export default async function linesPatterns({page, mode, decodes, canWorker}) {
                 await m.addImage('png', canvas.toDataURL('image/png'), {pixelRatio: 3});
                 await m.addImage('svg', '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>');
             } finally { [Worker.prototype.postMessage, MessagePort.prototype.postMessage] = posts; }
+            sizes.renderer = m.renderer;
             m.remove(); el.remove();
             return sizes;
-        });
-        check(name1739, String(r.canvas) === '30,30' && String(r.png) === '30,30' && String(r.svg) === '20,20', JSON.stringify(r));
+        })).catch(e => ({error: String(e)})).finally(() => own.close());
+        check(name1739, r.renderer === 'worker' && String(r.canvas) === '30,30' && String(r.png) === '30,30' && String(r.svg) === '20,20', JSON.stringify(r));
     }
     // `coalesce` with images: the icon is the first image that the map has. The map has only the second image (blue)
     // when the layer is added, and it gets the first image (red) after that.
