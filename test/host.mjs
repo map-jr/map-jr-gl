@@ -512,7 +512,10 @@ for (const renderer of renderers) {
         // 2d. update() with the padding going from 0 to unset is no change, and does not cancel a running animation (#1351).
         const padKept = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
-            // (In a worker the engine can stall for 1 to 5 s on a machine without a GPU (#2303, sightings of #1418: `first`
+            // (In a worker the report of the `moveTo` jump can come after the call of `fitBounds`. Before the fix of #4327 that report
+            // ended the move: `moving` was false and the zoom stayed at 3 (`end: 3`, `atFirst: 3`). The check "[worker] the report of
+            // a jump before a fitBounds does not end its move (#4327)" tests that cause. The engine can also stall for 1 to 5 s on a machine
+            // without a GPU (#2303, sightings of #1418: `first`
             // 5032 to 5060, `moving: false`), so that the animation is never reported. An attempt in which no move was
             // seen shows nothing about the padding, and the check makes it again, up to three times. An attempt in which
             // the move was seen and the update cancelled it fails.)
@@ -7047,6 +7050,32 @@ for (const visualizePitch of [undefined, true]) {
             check(`${name}: a pointer held still on a drag of the compass with the ${kind} keeps one bearing`, held.length === 1, JSON.stringify({held}));
         }
     } catch (e) { check(`${name}: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
+// #4327: with the worker renderer, the report of a `moveTo` jump that comes after the call of a `fitBounds` does not end the
+// move of the `fitBounds`. The page holds the `ease` command for 400 ms on its way to the worker, so that the engine reports
+// the jump first, as a loaded machine does: `moving` was then false for the whole flight, and the camera stayed at the jump.
+if (renderers.includes('worker')) {
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        const flight = await page.evaluate(async () => {
+            const W = window.Worker, wait = ms => new Promise(r => setTimeout(r, ms));
+            window.Worker = class extends W { postMessage(m, ...rest) { if (m?.type === 'ease') setTimeout(() => super.postMessage(m, ...rest), 400); else super.postMessage(m, ...rest); } };
+            const lib = await import('/dist/map-jr-gl.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:600px;z-index:99'}));
+            const host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer: 'worker', attribution: false, initialView: {center: [-74, 40.7], zoom: 14}});
+            await new Promise(r => host.state.subscribe(s => s.loaded, v => v && r()));
+            await wait(500);
+            host.moveTo({center: [-74.01, 40.71], zoom: 3});
+            host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]], {duration: 1500});
+            const early = [];
+            for (let i = 0; i < 6; i++) { await wait(60); early.push(host.state.get().moving); }
+            await wait(1800);
+            return {early, end: host.state.get().view.zoom, moving: host.state.get().moving};
+        });
+        check('[worker] the report of a jump before a fitBounds does not end its move (#4327)', flight.early.every(Boolean) && flight.end > 12, JSON.stringify(flight));
+    } catch (e) { check('[worker] a jump before a fitBounds: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 
