@@ -54,6 +54,13 @@ export type ProjectionCRS = index.ProjectionCRS;
 export type TileMatrixSet = index.TileMatrixSet;
 export type FlatProjection = index.FlatProjection;
 export type PointsOptions = pointsModule.PointsOptions<unknown>;
+export type TileSourceInput = index.TileSourceInput;
+export type StandaloneSourceOptions = index.StandaloneSourceOptions;
+export type SourceFeature = index.SourceFeature;
+export type ElevationOptions = index.ElevationOptions;
+export type ProfileOptions = index.ProfileOptions;
+export type ElevationProfile = index.ElevationProfile;
+export type TileQueryInfo = index.TileQueryInfo;
 /** The functions that `@map-jr/map-jr-gl` exports. */
 export type MainExports = typeof index;
 export type NavigationOptions = controls.NavigationOptions;

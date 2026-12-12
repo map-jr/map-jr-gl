@@ -1,6 +1,6 @@
 import {EXTENT, clamp, mercX, mercY, projectionOf, type Proj, type Transform} from '../geo/geo.ts';
 import {decodeVectorTile} from './mvt.ts';
-import {GEOJSON_LAYER} from './geojson.ts';
+import {GEOJSON_LAYER} from './geojson-layer.ts';
 import {compileFilter, compileProp, type MapStates} from '../style/expr.ts';
 import type {TileLayers} from './tile.ts';
 import type {GeoJSONGeometry} from '../page/host.ts';

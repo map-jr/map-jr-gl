@@ -60,6 +60,17 @@ Find features, with the meaning that they have in `@map-jr/map-jr-gl`. `querySou
 
 Gives the elevation at a position from a `raster-dem` source.
 
+### Queries of tile data without a map
+
+`querySource(source, at, options)` and `queryElevation(source, at, options)` of `@map-jr/map-jr-gl` read the features
+of a vector source and the heights of a `raster-dem` source from their tiles, with no map, in a page, a worker or
+Node. A `LineString` given to `queryElevation` gives the profile of a route, with the distance of each sample from the
+start.
+
+MapLibre GL JS has no such function: its `querySourceFeatures` and `queryTerrainElevation` are methods of a map
+that read only the tiles that the map has loaded. The compat entry does not export them. See
+[`querySource`](exports.md#querysource) and [`queryElevation`](exports.md#queryelevation).
+
 ### Contour source
 
 `type: 'contour'` makes contour lines from an elevation source. See [Terrain and elevation](../guide/terrain.md).

@@ -1,6 +1,6 @@
 import {fetchWith, httpError, withCode, withTimeout, type RequestAnswer} from '../tiles/requests.ts';
 import {checkImage, imageSize, MAX_GEOJSON_BYTES, MAX_IMAGE_PIXELS, MAX_JSON_BYTES, MAX_TILE_BYTES, readBody, readJSON} from '../tiles/bounds.ts';
-import {protocolListeners, protocols, toBytes} from './protocols.ts';
+import {answer, protocolListeners, protocols} from './protocols.ts';
 import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '../geo/lnglat.ts';
 import type {FilterSpecification} from '../compat/compat-types.ts';
 import {projectionWait} from './projection-stubs.ts';
@@ -1159,29 +1159,8 @@ export class Map {
     };
     private rulesSent = false;
     private requestRules = () => ({transform: !!this.transformRequest, protocols: [...protocols.keys()]});
-    /** What to do with one request: the transform first, then a custom protocol if the URL has one. */
-    private async answer(url: string, kind: string, signal?: AbortSignal | null): Promise<RequestAnswer> {
-        // (`RasterTile` is the kind of a `raster` or `raster-dem` tile on the way to this function only.)
-        const image = kind === 'RasterTile' || kind === 'Image' || kind === 'SpriteImage';
-        if (kind === 'RasterTile') kind = 'Tile';
-        const t = this.transformRequest?.(url, kind as ResourceType), to = t?.url ?? url, protocol = protocols.get(to.slice(0, to.indexOf(':')));
-        if (!protocol) return {url: to, headers: t?.headers, credentials: t?.credentials, referrerPolicy: t?.referrerPolicy};
-        // The protocol's controller is aborted when the request is no longer wanted (`signal`) or the map is removed.
-        const ac = new AbortController(), stop = () => ac.abort();
-        if (this.removed || signal?.aborted) stop();
-        signal?.addEventListener('abort', stop);
-        this.protocolAborts.add(ac);
-        try {
-            // An image tile, an image (`loadImage`, `addImage` by URL, an image source) and a sprite image have the type
-            // `image` and the `accept` header of MapLibre GL JS (#603, #651). The protocol can answer with the bytes of the
-            // file or with a decoded image, which is copied as bytes are: the copy can go to another thread. A vector tile,
-            // a glyph range and a font file have the type `arrayBuffer`, as in MapLibre GL JS (#1675).
-            const {data} = await protocol({url: to, type: image ? 'image' : kind === 'Tile' || kind === 'Glyphs' || kind === 'Font' ? 'arrayBuffer' : 'json', headers: image ? {...t?.headers, accept: 'image/webp,*/*'} : t?.headers}, ac);
-            const out = image && (data instanceof ImageBitmap || data instanceof HTMLImageElement) ? await createImageBitmap(data) : toBytes(data);
-            if (ac.signal.aborted) { (out as Partial<ImageBitmap>).close?.(); throw new Error(`[map-jr-gl] E24 the request to ${to} was aborted.`); }
-            return {data: out};
-        } finally { this.protocolAborts.delete(ac); signal?.removeEventListener('abort', stop); }
-    }
+    /** What to do with one request: the transform first, then a custom protocol if the URL has one (see `answer` of protocols.ts). The map's protocol requests stop when the map is removed. */
+    private answer = (url: string, kind: string, signal?: AbortSignal | null): Promise<RequestAnswer> => answer(url, kind, this.transformRequest, this.removed ? AbortSignal.abort() : signal, this.protocolAborts);
     /** The controllers of the protocol requests that run: `remove()` aborts them. */
     private protocolAborts = new Set<AbortController>();
     /** A `fetch` for requests that this thread makes itself (the style, its sources, GeoJSON data), with the timeout of `withTimeout`. */

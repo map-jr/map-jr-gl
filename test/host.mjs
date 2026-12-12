@@ -1043,6 +1043,25 @@ for (const renderer of renderers) {
             named[0] === 1000 && named[1] === 2000 && (renderer === 'worker' ? named[2] === '[map-jr-gl] E1214 https://map-jr.org/e/1214 source="none"' : String(named[2]).includes('"none"')), JSON.stringify(named));
         }
 
+        // #4435: the standalone queryElevation of the main entry works on a page with a map: it reads the protocol that
+        // the page added with addProtocol, and gives the height that the map's queryElevation gives.
+        const standalone = await page.evaluate(async renderer => {
+            const lib = window.t.lib, c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+            g.fillStyle = 'rgb(131,232,0)'; g.fillRect(0, 0, 256, 256);
+            const png = await new Promise(r => c.toBlob(b => b.arrayBuffer().then(r), 'image/png'));
+            lib.addProtocol('demq', async () => ({data: png.slice(0)}));
+            const src = {type: 'raster-dem', tiles: ['demq://dem/{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, maxzoom: 10, attribution: '© DEM'};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const host = lib.createMap(el, {style: {version: 8, sources: {dem: src}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false});
+            try {
+                const {type, ...source} = src;
+                const profile = await lib.queryElevation(source, {type: 'LineString', coordinates: [[0, 0], [0.5, 0.1]]}, {spacing: 5000});
+                return [Math.round(await host.queryElevation([0, 0])), Math.round(await lib.queryElevation(source, [0, 0])), profile.positions.length, profile.attribution.join()];
+            } catch (e) { return String(e?.message ?? e); } finally { host.destroy(); el.remove(); lib.removeProtocol('demq'); }
+        }, renderer);
+        check(`[${renderer}] the standalone queryElevation of the main entry reads the page's protocol and agrees with the map's queryElevation (#4435)`,
+            Array.isArray(standalone) && standalone[0] === 1000 && standalone[1] === 1000 && standalone[2] === 13 && standalone[3] === '© DEM', JSON.stringify(standalone));
+
         // 3b. `projection` of the description (#463): it takes the place of the projection of the style, `null` gives the
         // projection of the style back, the same content does nothing, and the control `globe()` switches it.
         const projection = await page.evaluate(async renderer => {

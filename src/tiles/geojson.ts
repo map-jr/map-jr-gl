@@ -6,7 +6,8 @@ import {compileExpr, compileFilter, warnOnce} from '../style/expr.ts';
  * interface the vector-tile decoder exposes, so everything downstream (styling, labels, queries) is shared.
  */
 export const GEOJSON_PREFIX = 'geojson://';
-export const GEOJSON_LAYER = '_geojson';
+import {GEOJSON_LAYER} from './geojson-layer.ts';
+export {GEOJSON_LAYER};
 const DEFAULT_BUFFER = 128;
 
 interface Prepared {
