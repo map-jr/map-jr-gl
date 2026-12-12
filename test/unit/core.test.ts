@@ -2,7 +2,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {Transform, bezier, mercX, mercY, tileProjector} from '../../src/geo/geo.ts';
+import {bezier, mercX, mercY} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform, tileProjector} from '../../src/geo/engine-transform.ts';
 import {compileExpr, compileFilter, compileProp, parseColor, pickImage} from '../../src/style/expr.ts';
 import {applySSROverrides, compileLayer} from '../../src/style/style.ts';
 import {LINE_VERTEX, buildTile, tessellate, type Batch} from '../../src/tiles/tile.ts';

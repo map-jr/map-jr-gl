@@ -3,7 +3,8 @@
 // that two neighbor tiles share the numbers of their edge exactly.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, EXTENT, type TileID} from '../../src/geo/geo.ts';
+import {EXTENT, type TileID} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {screenToTile, clipIn} from '../../src/engine/gl.ts';
 
 const tile = (z: number, x: number, y: number, w = 0): TileID => ({z, x, y, w, key: `${z}/${x}/${y}`});

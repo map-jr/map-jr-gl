@@ -4,7 +4,8 @@
  * A rasterizer drew each triangle of a hillshade as an image with a clip and a mask, which took seconds (Takumi smooths the
  * whole image again for each triangle), and two triangles that share an edge drew it twice or left it open (#3579, #3632).
  */
-import {type Transform, type TileID, EXTENT} from '../geo/geo.ts';
+import {type TileID, EXTENT} from '../geo/geo.ts';
+import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import type {RenderItem} from '../labels/placement.ts';
 import {edgeHeight, sideZooms} from './svg.ts';
 import {horizonOf, onGlobe} from './horizon.ts';

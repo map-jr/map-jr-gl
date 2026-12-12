@@ -3,7 +3,8 @@
 // out here, in the tile grid of NASA GIBS for EPSG:3413 (the example pages of MapLibre GL JS use proj4 for the same).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {MERCATOR, Transform, projectionOf, projections, type ProjectionConverter} from '../../src/geo/geo.ts';
+import {MERCATOR, projectionOf, projections, type ProjectionConverter} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {addProjection, crsLoaded, removeProjection} from '../../src/page/projection-stubs.ts';
 import {resolveStyle, tileURL, type SourceInfo} from '../../src/style/resolve.ts';
 import {prepareSource} from '../../src/tiles/geojson.ts';

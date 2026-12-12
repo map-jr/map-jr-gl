@@ -2,7 +2,8 @@
 // cell of the elevation data wide (#1488). The walk went down in 96 steps of height and stepped over such a crest.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, mercY} from '../../src/geo/geo.ts';
+import {mercY} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 
 test('screenToGround finds a crest one grid cell wide that the view ray crosses', () => {
     const tr = new Transform();
