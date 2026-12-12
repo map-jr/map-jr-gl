@@ -727,8 +727,8 @@ class IconInput {
     ax = 0; ay = 0; move = NO_MOVE; depth = 0;
     /** See `liftOf`. */
     lift: number | undefined = undefined;
-    /** The size of the icon. */
-    isize = 0;
+    /** The size of the icon, and the `icon-size` of the style alone, which `icon-text-fit-padding` does not follow (see `iconAt`). */
+    isize = 0; sz = 1;
     /** The label has the anchors of `text-variable-anchor` (or `text-variable-anchor-offset`): see `iconAt`. */
     centered = false;
     /** `icon-padding` for a box on the ground (see `padBy`). */
@@ -804,7 +804,7 @@ function iconAt(S: IconInput, fit: string, tx: number, ty: number, w: number, h:
         // Stretch the icon around the text, e.g. a road shield around its number. Only the image's
         // stretch ranges grow; its content box ends up around the padded text. As in MapLibre, the
         // icon's own anchor is not used: an axis that is not fitted keeps its size, centered on the text.
-        const [pt, pr, pb, pl] = ic.fitPad.map(v => v * isize), unit = isize / meta.pixelRatio, c = meta.content;
+        const [pt, pr, pb, pl] = ic.fitPad.map(v => v * isize / S.sz), unit = isize / meta.pixelRatio, c = meta.content;
         const ox = ic.offset[0] * isize, oy = ic.offset[1] * isize;
         // The box the content must fill, relative to the label's point.
         let left = tx - ax - w / 2 - pl, top = ty - ay - h / 2 - pt, cw = w + pl + pr, ch = h + pt + pb;
@@ -1179,10 +1179,10 @@ export function* placing(
                 }
                 const key = labelKey(L.id, l, it.id, false);
                 const ic = meta && l.icon, iflat = (!!tr.pitch || tr.globeness > 0) && !!ic && ic.flat && ic.fit === 'none';
-                const isize = ic ? (L.p.iconSize.dd ? ic.size + (ic.size1 - ic.size) * ti : L.p.iconSize.eval(tr.zoom)) * (L.fixedSize ? 1 : iflat ? flatSize(tr, depth) : persp) : 0;
+                const sz = ic ? (L.p.iconSize.dd ? ic.size + (ic.size1 - ic.size) * ti : L.p.iconSize.eval(tr.zoom)) : 0, isize = sz * (L.fixedSize ? 1 : iflat ? flatSize(tr, depth) : persp);
                 // Where the icon goes and its size: see `iconAt`, which reads the label from `S`.
                 const move = ic && iconMoves ? translateAt(tr, it.id, l, ax, ay, itt) : NO_MOVE;
-                if (ic) { S.it = it; S.l = l; S.meta = meta!; S.ax = ax; S.ay = ay; S.move = move; S.depth = depth; S.lift = lift; S.isize = isize; S.centered = anchors.length > 0; S.gpad = gpad; }
+                if (ic) { S.it = it; S.l = l; S.meta = meta!; S.ax = ax; S.ay = ay; S.move = move; S.depth = depth; S.lift = lift; S.isize = isize; S.sz = sz || 1; S.centered = anchors.length > 0; S.gpad = gpad; }
                 let textBox: Box | null = null, tx = ax, ty = ay, missed: Box | undefined;
                 let justify: number | undefined, anchor: string | undefined, chosen = -1;
                 if (twin) { textBox = twin.box; tx = twin.x; ty = twin.y; justify = twin.justify; if (twin.columns && vshaped) { shaped = vshaped; w = vw; h = vh; } }

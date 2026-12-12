@@ -92,8 +92,18 @@ library" names a member that MapLibre GL JS does not have.
 | Name | Type | Description |
 |---|---|---|
 | `on` | `<T extends keyof MapLayerEventType>(type: T, layerId: string \| string[], listener: (e: MapLayerEventType[T]) => void) => Subscription` | Adds a listener and returns a `Subscription`, as in MapLibre GL JS: `unsubscribe()` removes that listener, as `off` with the same arguments does. |
+| `on` | `<T extends keyof MapEventType>(type: T, listener: (e: MapEventType[T]) => void) => Subscription` | Adds a listener and returns a `Subscription`, as in MapLibre GL JS: `unsubscribe()` removes that listener, as `off` with the same arguments does. |
+| `on` | `(type: string, listener: (e: any) => void) => Subscription` | Adds a listener and returns a `Subscription`, as in MapLibre GL JS: `unsubscribe()` removes that listener, as `off` with the same arguments does. |
+| `on` | `(type: string, layerId: string \| string[], listener: (e: any) => void) => Subscription` | Adds a listener and returns a `Subscription`, as in MapLibre GL JS: `unsubscribe()` removes that listener, as `off` with the same arguments does. |
 | `once` | `<T extends keyof MapEventType>(type: T, listener: (e: MapEventType[T]) => void) => this` | Calls `listener` one time, for the next event of `type`, as in MapLibre GL JS. |
+| `once` | `(type: string, listener: (e: any) => void) => this` | Calls `listener` one time, for the next event of `type`, as in MapLibre GL JS. |
+| `once` | `<T extends keyof MapLayerEventType>(type: T, layerId: string \| string[], listener: (e: MapLayerEventType[T]) => void) => this` | Calls `listener` one time, for the next event of `type`, as in MapLibre GL JS. |
+| `once` | `<T extends keyof MapEventType>(type: T, layerId?: string \| string[]) => Promise<MapEventType[T]>` | Calls `listener` one time, for the next event of `type`, as in MapLibre GL JS. |
+| `once` | `(type: string, layerId?: string \| string[]) => Promise<any>` | Calls `listener` one time, for the next event of `type`, as in MapLibre GL JS. |
 | `off` | `<T extends keyof MapLayerEventType>(type: T, layerId: string \| string[], listener: (e: MapLayerEventType[T]) => void) => this` | Removes a listener that `on` added, as in MapLibre GL JS. |
+| `off` | `<T extends keyof MapEventType>(type: T, listener: (e: MapEventType[T]) => void) => this` | Removes a listener that `on` added, as in MapLibre GL JS. |
+| `off` | `(type: string, listener: (e: any) => void) => this` | Removes a listener that `on` added, as in MapLibre GL JS. |
+| `off` | `(type: string, layerId: string \| string[], listener: (e: any) => void) => this` | Removes a listener that `on` added, as in MapLibre GL JS. |
 | `getSource` | `<T extends Source = Source>(id: string) => T \| undefined` | Returns the specification of the source with this id and the methods of its type, or `undefined` when the style has no such source. |
 | `easeTo` | `(o: EaseToOptions, eventData?: EventData) => this` | Moves the camera to a view with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 | [`setStyle`](#setstyle) | `(style: unknown, options?: StyleSwapOptions) => Promise<void>` | Replaces the style with a style URL or a style object, and returns a promise that settles when the new style has loaded. |

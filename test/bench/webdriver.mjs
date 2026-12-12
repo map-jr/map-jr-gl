@@ -101,14 +101,16 @@ const PROBE = `const done = arguments[arguments.length - 1], page = {
         webgl2: !!document.createElement('canvas').getContext('webgl2'), reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches, pixelRatio: devicePixelRatio, screen: screen.width + 'x' + screen.height, userAgent: navigator.userAgent};
     // (Frames in one second, on the page and in a worker: an engine in a worker draws with requestAnimationFrame there.)
     let frames = 0; const tick = () => { frames++; requestAnimationFrame(tick); }; requestAnimationFrame(tick);
-    const code = 'const has = typeof OffscreenCanvas !== "undefined", get = kind => { try { return !!new OffscreenCanvas(1, 1).getContext(kind); } catch (e) { return String(e.message); } };' +
+    const code = 'const has = typeof OffscreenCanvas !== "undefined", get = kind => { try { const c = new OffscreenCanvas(1, 1).getContext(kind); c && c.getExtension && c.getExtension("WEBGL_lose_context") && c.getExtension("WEBGL_lose_context").loseContext(); return !!c; } catch (e) { return String(e.message); } };' +
         'let frames = 0, raf = typeof requestAnimationFrame !== "undefined"; if (raf) { const tick = () => { frames++; requestAnimationFrame(tick); }; requestAnimationFrame(tick); }' +
         'setTimeout(() => postMessage({offscreenCanvas: has, webgl2: has && get("webgl2"), context2d: has && get("2d"), createImageBitmap: typeof createImageBitmap !== "undefined", requestAnimationFrame: raf, frames}), 1000)';
     try {
         const w = new Worker(URL.createObjectURL(new Blob([code], {type: 'text/javascript'})));
-        w.onmessage = e => { page.frames = frames; done({page, worker: e.data}); };
-        w.onerror = e => done({page, worker: {error: String(e.message)}});
-        setTimeout(() => done({page, worker: {error: 'no answer from the worker'}}), 8000);
+        // (The worker is terminated at its answer, its error or the limit of 8 s, so that it keeps no WebGL context for the whole run; #4206.)
+        const end = v => { clearTimeout(limit); w.terminate(); done(v); };
+        w.onmessage = e => { page.frames = frames; end({page, worker: e.data}); };
+        w.onerror = e => end({page, worker: {error: String(e.message)}});
+        const limit = setTimeout(() => end({page, worker: {error: 'no answer from the worker'}}), 8000);
     } catch (e) { done({page, worker: {error: String(e.message)}}); }`;
 
 try {

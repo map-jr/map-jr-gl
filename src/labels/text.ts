@@ -104,6 +104,8 @@ const COMPLEX = /[֐-ࣿऀ-႟ក-៿יִ-﷿ﹰ-﻿]/;
 // The scripts of COMPLEX that MapLibre GL JS draws from a local font also in a style with glyphs (Indic, Thai, Myanmar, Khmer;
 // `codePointIsInComplexShapingScript`). It draws Hebrew and Arabic from the glyph files.
 const LOCAL_SCRIPTS = /[\u0900-\u109F\u1780-\u17FF]/;
+// A point of Hebrew, which takes no advance in the estimate (#4322).
+const HEBREW_POINT = /^[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7]/;
 // The characters that take 1 em: ideographs, kana, Hangul, fullwidth forms and the vertical forms of CJK punctuation (U+FE10
 // to U+FE1F, U+FE30 to U+FE4F), which vertical text puts in place of the horizontal ones (#3463).
 const IDEOGRAPH = /[\uFE10-\uFE1F\uFE30-\uFE4F⺀-鿿가-힯豈-﫿＀-￯]/;
@@ -113,8 +115,13 @@ const segmenter = typeof Intl !== 'undefined' && (Intl as any).Segmenter ? new (
 // characters (ZWJ, ZWNJ, Prepend), the Thai and Lao SARA AM, halfwidth voiced marks, Hangul jamo, and every character
 // outside the BMP (emoji, modifiers, regional indicators). A string without one splits into code points.
 const JOINS = /[\r\p{M}\p{Cf}\p{Cs}\p{Cn}\u0D4E\u0E33\u0EB3\uFF9E\uFF9F\u1100-\u11FF\uA960-\uA97F\uD7B0-\uD7FF\u{10000}-\u{10FFFF}]/u;
+// The clusters of the segmenter, joined after a stacker (Myanmar, Khmer, ...) and before a spacing mark, as MapLibre GL JS
+// joins them (`canCombineGraphemes`, MIT): its letter spacing goes after each of these clusters (#4379).
 export function graphemes(s: string): string[] {
-    return segmenter && JOINS.test(s) ? Array.from(segmenter.segment(s), (x: any) => x.segment) : Array.from(s);
+    if (!segmenter || !JOINS.test(s)) return Array.from(s);
+    const out: string[] = [];
+    for (const {segment: g} of segmenter.segment(s)) if (out.length && (/[\u1039\u17D2\u1A60\u1BAB\u200D\uAAF6]$/.test(out[out.length - 1]) || /^\p{Mc}/u.test(g))) out[out.length - 1] += g; else out.push(g);
+    return out;
 }
 
 // Vertical writing (`text-writing-mode`), as in MapLibre GL JS. UPRIGHT has the characters that stand upright in a
@@ -527,7 +534,7 @@ export class EstimateShaper extends BaseShaper {
         // The map draws a line that the browser must shape with the canvas, not with the glyph files (see `GlyphAtlas`).
         // Such a line asks for no glyph file, unless it is one character, which the map takes from its file (`fromFile`; #3695).
         const simple = !COMPLEX.test(text), files = simple || [...text.replace(STYLE_CHARS, '')].length < 2;
-        let w = 0, n = 0, exact = simple;
+        let w = 0, exact = simple;
         // Each glyph of Open Sans is about 1 px (at 24 px) wider in bold than in regular. Semibold keeps the widths of regular:
         // the glyph files of "Open Sans Semibold" that the render tests of MapLibre GL JS use have them, and the map draws
         // with those files (#3339). The family `system-ui` has a table of its own, which a heavier weight scales (#3687).
@@ -541,9 +548,8 @@ export class EstimateShaper extends BaseShaper {
             const ch = source[i];
             const style = this.styleOf(ch);
             if (style) { scale = style.scale; own = style; continue; }
-            n++;
             // An accented letter takes the advance of its base letter. A combining accent of Latin (U+0300 to U+036F), a vowel mark of Arabic
-            // (U+064B to U+065F, U+0670) and a bidi control (U+200B to U+200F, U+202A to U+202E, U+2066 to U+2069) take none; a mark of another
+            // (U+064B to U+065F, U+0670), a point of Hebrew and a bidi control (U+200B to U+200F, U+202A to U+202E, U+2066 to U+2069) take none; a mark of another
             // script, such as a vowel sign of Devanagari, keeps its width (font-faces/complex-scripts). An Arabic letter that joins only the
             // letter before it (alef, dal, reh, waw and their forms, teh marbuta) or none (hamza) takes 0.3 em, about its width in Noto Sans
             // Arabic (#3463). An Arabic letter that `ARABIC` has takes the width of its form, which its neighbors decide (#3475). Any other
@@ -552,14 +558,15 @@ export class EstimateShaper extends BaseShaper {
             exact &&= known;
             const drop = known && this.drop(ch, own?.font ?? font);
             if (drop) (drops ??= Array(chars.length).fill(0))[chars.length] = drop;
-            const a = scale * (image?.advance ?? (known ? file! : IDEOGRAPH.test(ch) ? EM : /^[\u0300-\u036f\u064b-\u065f\u0670\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(ch) ? 0 : c >= 0 && c < 95 ? (table.charCodeAt(c) - 60) * EM / 24 * k : EM * (arabicAdvance(source, i) ?? (/[\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2-\u06d5]/.test(ch) ? 0.3 : 0.54))));
+            const a = scale * (image?.advance ?? (known ? file! : IDEOGRAPH.test(ch) ? EM : /^[\u0300-\u036f\u064b-\u065f\u0670\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(ch) || HEBREW_POINT.test(ch) ? 0 : c >= 0 && c < 95 ? (table.charCodeAt(c) - 60) * EM / 24 * k : EM * (arabicAdvance(source, i) ?? (/[\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2-\u06d5]/.test(ch) ? 0.3 : 0.54))));
             const wide = a && !image && !known ? a + scale * bold : a;
             // A column of vertical text reads the scale of each glyph (`vertical`).
             glyphs.push(image ?? {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: a, scale, color: own?.color, font: own?.font, file: known, local: this.local || this.withGlyphs && !image && (simple ? !known : !COMPLEX.test(ch) || LOCAL_SCRIPTS.test(ch)) || undefined});
             largest = Math.max(largest, scale); scale = 1; own = undefined;
             w += wide; chars.push(ch); advances.push(wide);
         }
-        return {text, width: w + spacing * Math.max(0, n - 1), chars, advances, glyphs: this.styles.length || this.inline.length || this.withGlyphs && glyphs.some(g => g.local) ? glyphs : undefined, scale: this.styles.length ? largest || 1 : undefined, rtl, exact, ...drops && {drops: chars.map((_, i) => drops![i] ?? 0)}};
+        // (The letter spacing goes after each grapheme, as the map draws it; #4322, #4379.)
+        return {text, width: w + spacing * Math.max(0, graphemes(text.replace(STYLE_CHARS, '')).length - 1), chars, advances, glyphs: this.styles.length || this.inline.length || this.withGlyphs && glyphs.some(g => g.local) ? glyphs : undefined, scale: this.styles.length ? largest || 1 : undefined, rtl, exact, ...drops && {drops: chars.map((_, i) => drops![i] ?? 0)}};
     }
 }
 
@@ -644,7 +651,10 @@ export class GlyphAtlas extends BaseShaper {
         // In a style with glyphs, Hebrew and Arabic keep their place and a glyph from a local font drops (`LOCAL_DROP`), so a line that
         // has both is drawn in runs, each of one kind (#4027).
         const localMix = !!this.glyphsURL && !this.upright && RTL.test(whole) && (IDEOGRAPH.test(whole) || LOCAL_SCRIPTS.test(whole));
-        const parts = !COMPLEX.test(text) ? graphemes(text) : this.upright ? columnsCode!.runs(text, this.rtl) : text !== whole || localMix ? styleRuns(text, rtl, localMix) : [mixed ? RLM + whole : whole];
+        // MapLibre GL JS puts the letter spacing after each grapheme and turns it off only for a label with a cursive script such as
+        // Arabic (`tile.ts`). With letter spacing, a line of complex text is one part for each grapheme, in the order of the screen,
+        // so Hebrew, Devanagari, Thai and Myanmar get it too (#4322, #4379).
+        const parts = !COMPLEX.test(text) ? graphemes(text) : spacing && !this.upright ? styleRuns(text, rtl, true).flatMap(p => { const g = graphemes(p.replace(RLM, '')); return RTL.test(p) ? g.reverse() : g; }) : this.upright ? columnsCode!.runs(text, this.rtl) : text !== whole || localMix ? styleRuns(text, rtl, localMix) : [mixed ? RLM + whole : whole];
         const {glyphs, chars} = this.styled(parts, (p, own) => this.imageGlyph(p) ?? this.glyph(p, own ?? font));
         let width = spacing * Math.max(0, glyphs.length - 1);
         for (const g of glyphs) width += g.advance;

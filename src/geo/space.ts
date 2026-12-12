@@ -21,9 +21,11 @@ import {SHADERS, type Scene, type skyValues} from '../engine/gl.ts';
 // hides most of the stars behind it. The light saturates as 1 - e^-x. The details are made up, so it
 // is not a picture of the sky. u_halo is the change to the globe and the device pixels per pixel; u_stars has the
 // intensity of the stars and of the Milky Way. u_inner is the square of the radius of the sphere inside which nothing is
-// drawn: a little less than 1, so that space reaches under the edge of the globe (see drawSpace).
+// drawn: a little less than 1, so that space reaches under the edge of the globe (see drawSpace). The hash needs integers
+// of 32 bits: WebKit on Linux keeps the default mediump int of a fragment shader at 16 bits, and it drew every faint star
+// in the same place and no Milky Way (#4181).
 export const SPACE: [string, string] = [`layout(location=0) in vec2 a_pos; void main() { gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
-uniform mat3 u_rays; uniform vec3 u_cam; uniform vec4 u_space; uniform vec2 u_stars; uniform vec2 u_halo; uniform vec2 u_view; uniform float u_inner; out vec4 o;
+precision highp int; uniform mat3 u_rays; uniform vec3 u_cam; uniform vec4 u_space; uniform vec2 u_stars; uniform vec2 u_halo; uniform vec2 u_view; uniform float u_inner; out vec4 o;
 const vec3 G = vec3(-0.87344, -0.48384, -0.05488), Y = vec3(-0.44483, 0.74698, 0.49411), N = vec3(-0.19808, 0.45598, -0.86767);
 uint mix32(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; return x ^ (x >> 16); }
 float hash(vec3 i) { uvec3 u = uvec3(ivec3(i) + 4096); return float(mix32(u.x + 8192u * (u.y + 8192u * u.z)) >> 8) / 16777216.0; }

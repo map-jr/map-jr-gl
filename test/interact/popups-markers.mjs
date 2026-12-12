@@ -254,7 +254,8 @@ export default async function popupsMarkers({page, mode}) {
                 m.jumpTo({center: [0, 0]}); await wait(400);
                 const c = m.getContainer().getBoundingClientRect();
                 p = new mod.Popup({trackPointer: true, closeOnClick: false, animate: false}).setText('Pointer').addTo(m);
-                out.hiddenFirst = p.getElement().style.visibility === 'hidden';
+                // #4368: as in MapLibre GL JS, the element is in the container, hidden, before the pointer has moved.
+                out.hiddenFirst = p.getElement().style.visibility === 'hidden' && p.getElement().parentNode === m.getContainer();
                 m.getCanvas().dispatchEvent(new PointerEvent('pointermove', {bubbles: true, pointerType: 'mouse', clientX: c.left + 100, clientY: c.top + 120}));
                 await wait(50);
                 const at = p.getLngLat() ? m.project(p.getLngLat()) : {x: NaN, y: NaN};
@@ -352,8 +353,8 @@ export default async function popupsMarkers({page, mode}) {
         await page.emulateMedia({reducedMotion: 'no-preference'});
         await page.evaluate(() => { window.a11yMap.remove(); window.a11yEl.remove(); });
         check('[main] the canvas has the role and the name of a map, and the frame of the map shows the keyboard focus', before.role === 'region' && before.label === 'Map' && !before.outline && /2px solid/.test(focused) && !blurred, JSON.stringify({before, focused, blurred}));
-        check('[main] a marker with a popup is a button that Enter and the space bar work; the fullscreen button says what it does',
-            marker.label === 'Map marker' && marker.role === 'button' && marker.tab === 0 && marker.plainRole === null && marker.plainTab === null && marker.open && marker.closed && marker.fullscreen === 'Enter fullscreen' && marker.title === 'Enter fullscreen' && marker.pressed === 'false', JSON.stringify(marker));
+        check('[main] a marker with a popup is a button that Enter and the space bar work, a plain default pin has the role img (#4311); the fullscreen button says what it does',
+            marker.label === 'Map marker' && marker.role === 'button' && marker.tab === 0 && marker.plainRole === 'img' && marker.plainTab === null && marker.open && marker.closed && marker.fullscreen === 'Enter fullscreen' && marker.title === 'Enter fullscreen' && marker.pressed === 'false', JSON.stringify(marker));
         const focus = await page.evaluate(() => window.a11yFocus);
         check('[main] the focus goes into a popup that the keyboard opens, and back to the marker when the popup closes', focus.focusIn && focus.focusBack && focus.focusClick && focus.focusLink && focus.focusSkips && focus.opacity === '1' && focus.scroll === 'true,0,0' && focus.closed, JSON.stringify(focus));
         check('[main] a camera animation jumps with "reduce motion", but for essential: true', moving < 3.9 && reduced === 4 && essential < 3.9, JSON.stringify({moving, reduced, essential}));
@@ -704,6 +705,7 @@ export default async function popupsMarkers({page, mode}) {
     await markerGestures({page, mode});
     await popupOffset({page, mode});
     await defaultPinAnchor({page, mode});
+    await overlayFaults({page, mode});
 }
 
 // A drag, a wheel and a double-click that start on a Marker move the map as on the canvas, as in MapLibre GL JS, where the
@@ -811,4 +813,144 @@ async function defaultPinAnchor({page, mode}) {
             out.offset === '0,-14' && out.ownOffset === '2,3' && out.boxOffset === '0,0' && out.cx === 0 && out.cy === -14 && Math.abs(out.tipY) <= 1 && Math.abs(out.gap - 48) <= 2, JSON.stringify(out));
     } catch (e) { check(`[${mode}] the default pin of #4312: the test run was completed`, false, String(e.message).split('\n')[0]); }
     finally { await page.evaluate(() => { window.dpMap?.remove(); window.dpEl?.remove(); }).catch(() => {}); }
+}
+
+// #4311: seven behaviors of Marker and Popup in the compat entry that follow MapLibre GL JS.
+async function overlayFaults({page, mode}) {
+    try {
+        await page.evaluate(async renderer => {
+            const mod = window.ofMod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const box = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:1000'}));
+            const make = (el, center) => new mod.Map({container: el, renderer, attributionControl: false, center, zoom: 3, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            window.ofEls = [box(), box()];
+            window.ofMaps = [make(window.ofEls[0], [0, 0]), make(window.ofEls[1], [170, 0])];
+            await Promise.all(window.ofMaps.map(m => new Promise(r => m.once('load', r))));
+        }, mode);
+        // A marker that is added to a map again, here or on another map, closes its open popup first, as in MapLibre GL JS.
+        const again = await page.evaluate(() => {
+            const mod = window.ofMod, [m, other] = window.ofMaps;
+            const popup = new mod.Popup({animate: false}).setText('A'), marker = new mod.Marker().setLngLat([0, 0]).setPopup(popup).addTo(m);
+            let closes = 0;
+            popup.on('close', () => closes++);
+            marker.togglePopup();
+            marker.addTo(m);
+            const same = {open: popup.isOpen(), closes};
+            marker.togglePopup();
+            marker.addTo(other);
+            const out = {same, open: popup.isOpen(), closes, onOld: window.ofEls[0].contains(popup.getElement()), markerOnNew: window.ofEls[1].contains(marker.getElement())};
+            marker.remove();
+            return out;
+        });
+        check(`[${mode}] compat: Marker.addTo on a marker that is on a map closes its open popup and fires close, as in MapLibre GL JS (#4311)`,
+            !again.same.open && again.same.closes === 1 && !again.open && again.closes === 2 && !again.onOld && again.markerOnNew, JSON.stringify(again));
+        // A number `offset` moves a popup on a corner anchor by round(|offset| / √2) on each axis, as in MapLibre GL JS.
+        const corner = await page.evaluate(() => {
+            const mod = window.ofMod, [m] = window.ofMaps, p = m.project([0, 0]);
+            const shift = (offset, anchor) => {
+                const popup = new mod.Popup({offset, anchor, animate: false}).setLngLat([0, 0]).setText('x').addTo(m);
+                const [x, y] = popup.getElement().style.transform.match(/translate\(([-\d.]+)px,\s*([-\d.]+)px\)/).slice(1).map(Number);
+                popup.remove();
+                return [x - Math.round(p.x), y - Math.round(p.y)].join();
+            };
+            return {topLeft: shift(10, 'top-left'), negative: shift(-10, 'top-left'), bottomRight: shift(10, 'bottom-right'), top: shift(10, 'top')};
+        });
+        check(`[${mode}] compat: a number offset moves a popup on a corner anchor by round(|offset| / √2), as in MapLibre GL JS (#4311)`,
+            corner.topLeft === '7,7' && corner.negative === '7,7' && corner.bottomRight === '-7,-7' && corner.top === '0,10', JSON.stringify(corner));
+        // Marker.setLngLat moves the position of its popup also while the popup is closed, as in MapLibre GL JS.
+        const follows = await page.evaluate(() => {
+            const mod = window.ofMod, [m] = window.ofMaps, popup = new mod.Popup().setText('x'), marker = new mod.Marker().setLngLat([0, 0]).setPopup(popup).addTo(m);
+            marker.setLngLat([5, 6]);
+            const out = popup.getLngLat()?.toArray().join();
+            marker.remove();
+            return out;
+        });
+        check(`[${mode}] compat: Marker.setLngLat moves the position of its closed popup, as in MapLibre GL JS (#4311)`, follows === '5,6', String(follows));
+        // getMaxWidth() gives the max-width of the open popup, and undefined before addTo and after remove().
+        const width = await page.evaluate(() => {
+            const mod = window.ofMod, [m] = window.ofMaps, popup = new mod.Popup({animate: false}).setLngLat([0, 0]).setText('x');
+            const before = popup.getMaxWidth(), open = popup.addTo(m).getMaxWidth();
+            popup.remove();
+            return {before: String(before), open, after: String(popup.getMaxWidth())};
+        });
+        check(`[${mode}] compat: Popup.getMaxWidth() gives "240px" while the popup is open and undefined after remove(), as in MapLibre GL JS (#4311)`,
+            width.before === 'undefined' && width.open === '240px' && width.after === 'undefined', JSON.stringify(width));
+        // A popup without a position or without content adds nothing to the page until it has both, as in MapLibre GL JS.
+        const empty = await page.evaluate(() => {
+            const mod = window.ofMod, [m] = window.ofMaps, root = window.ofEls[0];
+            const noPlace = new mod.Popup({className: 'of-no-place', animate: false}).setText('x').addTo(m), noText = new mod.Popup({className: 'of-no-text', animate: false}).setLngLat([0, 0]).addTo(m);
+            const out = {noPlace: !!root.querySelector('.of-no-place'), noText: !!root.querySelector('.of-no-text'), open: noPlace.isOpen() && noText.isOpen()};
+            noPlace.setLngLat([0, 0]); noText.setText('y');
+            out.later = !!root.querySelector('.of-no-place') && !!root.querySelector('.of-no-text');
+            noPlace.remove(); noText.remove();
+            return out;
+        });
+        check(`[${mode}] compat: Popup.addTo without setLngLat or without content adds nothing to the page until it has both, as in MapLibre GL JS (#4311)`,
+            !empty.noPlace && !empty.noText && empty.open && empty.later, JSON.stringify(empty));
+        // A marker or popup on the world copy near the center gives the longitude of that copy, as in MapLibre GL JS.
+        const copy = await page.evaluate(() => {
+            const mod = window.ofMod, [, m] = window.ofMaps;
+            const marker = new mod.Marker().setLngLat([-170, 0]).addTo(m), popup = new mod.Popup({animate: false}).setLngLat([-170, 10]).setText('x').addTo(m);
+            const out = {marker: marker.getLngLat().lng, popup: popup.getLngLat().lng};
+            marker.remove(); popup.remove();
+            return out;
+        });
+        check(`[${mode}] compat: getLngLat() of a marker and a popup on the world copy near the center gives the longitude of that copy, as in MapLibre GL JS (#4311)`,
+            copy.marker === 190 && copy.popup === 190, JSON.stringify(copy));
+        // A draggable default pin is a button that takes the focus and that the arrow keys move (10 pixels with Shift), with
+        // the drag events; a plain pin has the role img; the classes of MapLibre GL JS say the anchor and the drag.
+        const keys = await page.evaluate(() => {
+            const mod = window.ofMod, [m] = window.ofMaps;
+            const pin = new mod.Marker({draggable: true}).setLngLat([0, 0]).addTo(m), plain = new mod.Marker({anchor: 'bottom'}).setLngLat([5, 5]).addTo(m);
+            const el = pin.getElement(), events = [];
+            for (const type of ['dragstart', 'drag', 'dragend']) pin.on(type, () => events.push(type));
+            const x0 = m.project(pin.getLngLat()).x, key = (type, key, shiftKey = false) => el.dispatchEvent(new KeyboardEvent(type, {key, shiftKey, bubbles: true, cancelable: true}));
+            el.focus();
+            key('keydown', 'ArrowRight'); key('keydown', 'ArrowRight', true); key('keyup', 'ArrowRight');
+            const dx = Math.round(m.project(pin.getLngLat()).x - x0);
+            const out = {role: el.getAttribute('role'), tabindex: el.getAttribute('tabindex'), classes: [...el.classList].filter(c => c.startsWith('maplibregl-marker-')).sort().join(' '),
+                plainRole: plain.getElement().getAttribute('role'), plainClasses: [...plain.getElement().classList].filter(c => c.startsWith('maplibregl-marker-')).join(' '), dx, events: events.join(' ')};
+            pin.setDraggable(false);
+            out.after = [el.getAttribute('role'), el.getAttribute('tabindex'), el.classList.contains('maplibregl-marker-draggable')].join();
+            pin.remove(); plain.remove();
+            return out;
+        });
+        check(`[${mode}] compat: a draggable default pin has role button and tabindex 0 and moves with the arrow keys, a plain pin has role img, and the classes of MapLibre GL JS are set (#4311)`,
+            keys.role === 'button' && keys.tabindex === '0' && keys.classes === 'maplibregl-marker-anchor-center maplibregl-marker-draggable' && keys.plainRole === 'img' &&
+            keys.plainClasses === 'maplibregl-marker-anchor-bottom' && keys.dx === 11 && keys.events === 'dragstart drag drag dragend' && keys.after === 'img,,false', JSON.stringify(keys));
+        // The arrow keys move every draggable marker (#4369): a compat Marker with an element of its own, and an overlay() of
+        // the main entry, with the drag events. A tabindex that the marker set goes when it is not draggable and has no popup;
+        // a tabindex of the element's own stays (the first case of #4368).
+        const own = await page.evaluate(async renderer => {
+            const mod = window.ofMod, [m] = window.ofMaps, lib = await import('/dist/map-jr-gl.js');
+            const make = (attrs = {}) => Object.assign(document.createElement('div'), {style: 'width:20px;height:20px;background:#d00'}, attrs);
+            const key = (el, type, key, shiftKey = false) => el.dispatchEvent(new KeyboardEvent(type, {key, shiftKey, bubbles: true, cancelable: true}));
+            const out = {};
+            const el = make(), mk = new mod.Marker({element: el, draggable: true}).setLngLat([0, 0]).addTo(m), events = [];
+            for (const type of ['dragstart', 'drag', 'dragend']) mk.on(type, () => events.push(type));
+            const x0 = el.getBoundingClientRect().left;
+            el.focus(); key(el, 'keydown', 'ArrowLeft'); key(el, 'keydown', 'ArrowLeft', true); key(el, 'keyup', 'ArrowLeft');
+            out.compat = [el.getAttribute('tabindex'), el.hasAttribute('role'), Math.round(x0 - el.getBoundingClientRect().left), events.join(' ')].join('|');
+            mk.setDraggable(false); out.compatOff = String(el.getAttribute('tabindex'));
+            const mine = make({tabIndex: -1}), mk2 = new mod.Marker({element: mine, draggable: true}).setLngLat([1, 1]).addTo(m);
+            mk2.setDraggable(false); out.mine = mine.getAttribute('tabindex');
+            const role = make({role: 'note'}), mk3 = new mod.Marker({element: role}).setLngLat([2, 2]).setPopup(new mod.Popup()).addTo(m);
+            const withPopup = role.getAttribute('tabindex'); mk3.setPopup(null); out.popupGone = [withPopup, role.getAttribute('tabindex'), role.getAttribute('role')].join('|');
+            mk.remove(); mk2.remove(); mk3.remove();
+            const box = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:1000'}));
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]};
+            const host = lib.createMap(box, {style, view: {center: [0, 0], zoom: 3}, renderer});
+            await new Promise(r => host.state.subscribe(s => s.loaded, l => l && r()));
+            const hev = [], pe = make(), ov = host.overlay(pe, {lngLat: [0, 0], draggable: true, onDragStart: p => hev.push('start'), onDrag: p => hev.push('drag'), onDragEnd: p => hev.push('end:' + Math.round(p[0] * 1e4))});
+            const y0 = pe.getBoundingClientRect().top;
+            pe.focus(); key(pe, 'keydown', 'ArrowDown'); key(pe, 'keydown', 'ArrowDown', true); key(pe, 'keyup', 'ArrowDown');
+            out.main = [pe.getAttribute('tabindex'), Math.round(pe.getBoundingClientRect().top - y0), hev.join(' ').replace(/end:-?\d+/, 'end')].join('|');
+            ov.update({lngLat: [0, 0], draggable: false}); out.mainOff = String(pe.getAttribute('tabindex'));
+            ov.remove(); host.destroy(); box.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] a draggable Marker with an element of its own and a draggable overlay() move with the arrow keys and fire the drag events; the tabindex that the marker set goes, one of the element's own stays (#4369, #4368)`,
+            own.compat === '0|false|11|dragstart drag drag dragend' && own.compatOff === 'null' && own.mine === '-1' && own.popupGone === '0||note' &&
+            own.main === '0|11|start drag drag end' && own.mainOff === 'null', JSON.stringify(own));
+    } catch (e) { check(`[${mode}] the overlay faults of #4311: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    finally { await page.evaluate(() => { for (const m of window.ofMaps ?? []) m.remove(); for (const el of window.ofEls ?? []) el.remove(); }).catch(() => {}); }
 }

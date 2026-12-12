@@ -47,13 +47,17 @@ export default async function terrainQueries({page, mode, decodes}) {
     }
     // #4104: a marker behind the same ridge takes `occludedOpacity` of overlay() in the main API (here 0.5, and 1 after
     // patch), and `opacityWhenCovered` (default 0.2) of the compat Marker, as in MapLibre GL JS. A marker in front of the
-    // ridge keeps its full opacity. (Before #4104 3D terrain covered no marker: all four were 1.)
+    // ridge keeps its full opacity. (Before #4104 3D terrain covered no marker: all four were 1.) The elevation tiles under
+    // the markers (the quarter east and south of lng 0, lat 0) come 1.5 s after the others: until they arrive the height of
+    // the markers is not known, and the marker in front stays whole all the time (`frontMin`; it took 0.5 then, #4386).
     if (!decodes) skip(`[${mode}] 3D terrain: a marker behind a ridge takes occludedOpacity (main API) and opacityWhenCovered (compat), one in front is whole (#4104)`, 'no OffscreenCanvas in the page or in workers');
     else {
         const r = await page.evaluate(async renderer => {
             const compat = await import('/dist/map-jr-gl-maplibre-compat.js'), main = await import('/dist/map-jr-gl.js'), proto = 'ridgemarker' + renderer;
             const ridge = async p => {
-                const [z, x] = p.url.split('://')[1].split('/').map(Number), c = new OffscreenCanvas(256, 256), g = c.getContext('2d'), img = g.createImageData(256, 256);
+                const [z, x, y] = p.url.split('://')[1].split('/').map(Number);
+                if (2 * x >= 2 ** z && 2 * y >= 2 ** z) await new Promise(r => setTimeout(r, 1500));
+                const c = new OffscreenCanvas(256, 256), g = c.getContext('2d'), img = g.createImageData(256, 256);
                 for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) {
                     const lng = (x + (i + 0.5) / 256) / 2 ** z * 360 - 180, v = 1000 + 1500 * Math.exp(-(((lng - 0.01) / 0.003) ** 2)) + 32768, k = (j * 256 + i) * 4;
                     img.data[k] = Math.floor(v / 256); img.data[k + 1] = Math.floor(v % 256); img.data[k + 2] = Math.round(v % 1 * 256); img.data[k + 3] = 255;
@@ -66,15 +70,20 @@ export default async function terrainQueries({page, mode, decodes}) {
                 terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
             const view = {center: [0, 0], bearing: 90, zoom: 14, pitch: 80}, box = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:700px;z-index:60'}));
             const opacity = el => getComputedStyle(el).opacity, frame = () => new Promise(r => requestAnimationFrame(() => r()));
-            // (Waits for the value: the ridge has its height when its elevation tile has arrived.)
+            // (Waits for the values of both markers together: the ridge has its height when its elevation tile has arrived, and
+            // the marker in front can be covered for a moment while only some elevation tiles have arrived.)
             const until = async (f, want) => { let v; for (let t = 0; t < 100; t++) { v = f(); if (v === want) break; await new Promise(r => setTimeout(r, 100)); } return v; };
             const out = {};
             {
                 const el = box(), map = main.createMap(el, {style, renderer, initialView: view});
                 try {
                     const [behind, front] = [0, 1].map(() => Object.assign(document.createElement('div'), {style: 'width:20px;height:20px;background:red'}));
+                    let frontMin = 1;
+                    const seen = new MutationObserver(() => { frontMin = Math.min(frontMin, +(front.style.opacity || 1)); });
+                    seen.observe(front, {attributes: true, attributeFilter: ['style']});
                     const o = map.overlay(behind, {lngLat: [0.02, 0], occludedOpacity: 0.5}); map.overlay(front, {lngLat: [0, 0], occludedOpacity: 0.5});
-                    out.main = [await until(() => opacity(behind), '0.5'), opacity(front)];
+                    out.main = (await until(() => opacity(behind) + ',' + opacity(front), '0.5,1')).split(',');
+                    seen.disconnect(); out.frontMin = frontMin;
                     o.patch({occludedOpacity: 1}); await frame();
                     out.patched = opacity(behind);
                 } finally { map.destroy(); el.remove(); }
@@ -83,13 +92,13 @@ export default async function terrainQueries({page, mode, decodes}) {
                 const el = box(), map = new compat.Map({container: el, style, ...view, renderer, attributionControl: false});
                 try {
                     const behind = new compat.Marker().setLngLat([0.02, 0]).addTo(map), front = new compat.Marker().setLngLat([0, 0]).addTo(map);
-                    out.compat = [await until(() => opacity(behind.getElement()), '0.2'), opacity(front.getElement()), behind.getElement().classList.contains('maplibregl-marker-covered')];
+                    out.compat = (await until(() => [opacity(behind.getElement()), opacity(front.getElement()), behind.getElement().classList.contains('maplibregl-marker-covered')].join(), '0.2,1,true')).split(',').map(v => v === 'true' || v);
                 } finally { map.remove(); el.remove(); }
             }
             return out;
         }, mode);
         check(`[${mode}] 3D terrain: a marker behind a ridge takes occludedOpacity (main API) and opacityWhenCovered (compat), one in front is whole (#4104)`,
-            JSON.stringify(r) === '{"main":["0.5","1"],"patched":"1","compat":["0.2","1",true]}', JSON.stringify(r));
+            JSON.stringify(r) === '{"main":["0.5","1"],"frontMin":1,"patched":"1","compat":["0.2","1",true]}', JSON.stringify(r));
     }
     // #2946, #2952: the camera, the queries and the first elevation requests use the level that the mesh of the ground draws
     // from (one level above the ground tile). The terrain has ridges of about 2 pixels of a tile of level 11, so that each level
