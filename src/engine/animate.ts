@@ -127,7 +127,8 @@ export function followLive(this: any, now: number, tr: Transform): number {
 
 /**
  * Where each live point is at `clockAt`, by source, and whether the map draws the next frame: a point that moves, and a
- * paint value that repeats in a layer that is drawn at this zoom, ask for it. Neither one keeps the map from `idle`.
+ * paint value that repeats in a layer that is drawn at this zoom, ask for it, and so does a trail that is still built for a new
+ * zoom (see `trailFrame`). None of them keeps the map from `idle`. The render items of the trails replace those of their source in `items`.
  */
 export function liveFrame(this: any, clockAt: number, tr: Transform, items?: Map<string, RenderItem<GLTile>[]>): [Map<string, LiveAt[]> | undefined, boolean] {
     // (Scrolled out of view, the map draws no frame for a loop; a glide still draws, so that a follow keeps the view of the page up to date.)
