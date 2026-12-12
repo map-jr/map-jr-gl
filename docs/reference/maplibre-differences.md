@@ -284,6 +284,8 @@ Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past it
 
 A geometry with `null` or text where a ring, a line or a position belongs (`{"type": "Polygon", "coordinates": [null]}`, a `null` position in a `LineString`, `{"type": "MultiPoint", "coordinates": [null]}`) fails the whole source in MapLibre GL JS, which fires `error` and draws none of its features (maplibre-gl 6.21.0). For a ring that is text (`{"type": "Polygon", "coordinates": ["abc"]}`) MapLibre GL JS draws the other features. This library leaves out the feature with the bad part in each of these cases, writes the warning E4280 once, and draws the other features of the source.
 
+A position with a coordinate that is not a finite number (`[0, Infinity]`, `[NaN, 1]`, `[1]`, or text that is not a number) does not fail the source in MapLibre GL JS, and it writes no warning. This library leaves out the feature, writes the warning E4283 once, and draws the other features. A coordinate that is a string of digits stays a number in both.
+
 ### `Marker` and `Popup`
 
 - **Default pin:** `Marker` without `element` has the anchor `center` and the offset `[0, -14]` in `@map-jr/map-jr-gl/maplibre-compat`, as in MapLibre GL JS, so the tip is 6.5 pixels below the position. A `Marker` of the main entry (`@map-jr/map-jr-gl`) has the anchor `bottom` and the offset `[0, 0]`, so the tip is on the position.

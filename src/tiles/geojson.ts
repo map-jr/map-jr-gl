@@ -222,15 +222,16 @@ export function prepareGeoJSON(data: any, promoteId?: string, generateId?: boole
     const out: Prepared[] = [];
     let index = 0;
     const features = !data ? [] : data.type === 'FeatureCollection' ? data.features : data.type === 'Feature' ? [data] : [{type: 'Feature', geometry: data, properties: {}}];
-    // A part that is not an array where one belongs (E4280) drops its feature.
+    // A part that is not an array where one belongs (E4280) or a position that is not finite (E4283) drops its feature.
     const ring = (pts: number[][]) => {
         if (!Array.isArray(pts)) throw 4280;
         const r = new Float64Array(pts.length * 2);
         // (In Web Mercator, as in MapLibre GL JS, the latitude goes through its sine and y stops at the edge of the world: 100° is 80°.)
-        // (A coordinate that is a string becomes the number, as in geojson-vt; text that is not a number gives NaN there as here.)
+        // (A coordinate that is a string becomes the number, as in geojson-vt; text that is not a number leaves its feature out, E4283.)
         pts.forEach((q, i) => {
             if (!Array.isArray(q)) throw 4280;
             const p = [+q[0], +q[1]];
+            if (!isFinite(p[0]) || !isFinite(p[1])) throw 4283;
             const lat = P.wraps ? p[1] : Math.max(-P.maxLat, Math.min(P.maxLat, p[1])), y = P.y(p[0], lat); r[i * 2] = P.x(p[0], lat); r[i * 2 + 1] = P.wraps ? Math.max(0, Math.min(1, y)) : y;
         });
         return r;
@@ -282,16 +283,20 @@ export function prepareGeoJSON(data: any, promoteId?: string, generateId?: boole
             case 'GeometryCollection': if (!Array.isArray(g.geometries)) throw 4280; for (const part of g.geometries) walk(f, part); break;
         }
     };
-    // A feature with a bad part is left out whole, with one warning for each fault (#4280).
+    // A feature with a bad part is left out whole, with one warning for each fault (#4280, #4283).
     for (const f of features) {
         const n = out.length;
         try { walk(f, f.geometry); } catch (e) {
-            if (e !== 4280) throw e;
+            if (e !== 4280 && e !== 4283) throw e;
             out.length = n;
             // E4280: A GeoJSON geometry has null or text where a ring, a line or a position belongs, for example
             // {"type": "Polygon", "coordinates": [null]}. The feature is left out and the other features of the source are
             // drawn. MapLibre GL JS fails the whole source for most of these.
-            warnOnce('E4280 GeoJSON: a feature has a geometry with a part that is not an array (for example null or text where a ring, a line or a position belongs), so the feature is left out. Give each part an array.');
+            if (e === 4280) warnOnce('E4280 GeoJSON: a feature has a geometry with a part that is not an array (for example null or text where a ring, a line or a position belongs), so the feature is left out. Give each part an array.');
+            // E4283: A GeoJSON position has a coordinate that is not a finite number, for example [0, Infinity] or [NaN, 1].
+            // The feature is left out and the other features of the source are drawn. MapLibre GL JS does not fail the
+            // source and has no warning.
+            else warnOnce('E4283 GeoJSON: a feature has a position that is not an array of two finite numbers, so the feature is left out. Give each position as [longitude, latitude].');
         }
         index++;
     }

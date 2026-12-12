@@ -3281,6 +3281,24 @@ number-format: Intl.NumberFormat does not accept the options <options> (<message
 <where>: this is a <group> property. The map reads it here all the same, but MapLibre GL JS rejects the style. Move it to "<group>".
 ```
 
+## E4283
+
+`Warning` `Both entries`
+
+A GeoJSON position has a coordinate that is not a finite number, for example [0, Infinity] or [NaN, 1]. The feature is left out and the other features of the source are drawn. MapLibre GL JS does not fail the source and has no warning.
+
+`Production build`
+
+```text
+[map-jr-gl] E4283 https://map-jr.org/e/4283
+```
+
+`Development build`
+
+```text
+GeoJSON: a feature has a position that is not an array of two finite numbers, so the feature is left out. Give each position as [longitude, latitude].
+```
+
 ## E11683
 
 `Error` `Compat entry` `Development build only`
