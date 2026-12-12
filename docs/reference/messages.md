@@ -1539,6 +1539,350 @@ The workers sent 200 different warnings. Later ones are not shown.
 server render: the layer "<layerId>" is not drawn, because the server render does not draw <kind>. The map draws it in the browser. To leave it out of the server render without this warning, set overrides: {"<layerId>": {hidden: true}}.
 ```
 
+## E4435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E4435 https://map-jr.org/e/4435 fn=… type=… type=…
+```
+
+`Development build`
+
+```text
+<fn>(): the source has "type": <type>. Pass a source object of type "Tile", or leave "type" out.
+```
+
+```text
+<fn>(): the source has "type": <type>. Pass a source object of type "<kind>", or leave "type" out.
+```
+
+## E14435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E14435 https://map-jr.org/e/14435 at=…
+```
+
+`Development build`
+
+```text
+querySource(): the place <at> is not a tile {z, x, y}, a rectangle [west, south, east, north] with west <= east, or a position [lng, lat]. Pass one of these.
+```
+
+## E24435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E24435 https://map-jr.org/e/24435 fn=… what=… needed=… zoom=… maxTiles=… lowerZoom=… smaller=…
+```
+
+`Development build`
+
+```text
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than "maxTiles" (<maxTiles>). Pass a lower "zoom" (<fit> needs <fit>), a smaller rectangle or a larger "maxTiles".
+```
+
+```text
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than "maxTiles" (<maxTiles>). Pass a lower "zoom" (<fit> needs <fit>), fewer positions or a larger "maxTiles".
+```
+
+```text
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than "maxTiles" (<maxTiles>). Pass a smaller rectangle or a larger "maxTiles".
+```
+
+```text
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than "maxTiles" (<maxTiles>). Pass fewer positions or a larger "maxTiles".
+```
+
+## E34435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E34435 https://map-jr.org/e/34435 count=… maxSamples=… fewer=…
+```
+
+`Development build`
+
+```text
+queryElevation(): the call has <count> samples, more than "maxSamples" (<maxSamples>). Pass a larger "spacing", a shorter line or a larger "maxSamples".
+```
+
+```text
+queryElevation(): the call has <count> samples, more than "maxSamples" (<maxSamples>). Pass fewer positions or a larger "maxSamples".
+```
+
+## E44435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E44435 https://map-jr.org/e/44435
+```
+
+`Development build`
+
+```text
+queryElevation(): "at" is not a position [lng, lat], a list of positions or a GeoJSON LineString. Pass one of these.
+```
+
+## E54435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E54435 https://map-jr.org/e/54435 fn=… failed=… first=…
+```
+
+`Development build`
+
+```text
+<fn>(): every tile of the call failed (<failed>). The first failure: <first>
+```
+
+## E64435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E64435 https://map-jr.org/e/64435 fn=… total=…
+```
+
+`Development build`
+
+```text
+<fn>(): the call took longer than the "timeout" of <total> ms. Pass a larger "timeout", or 0 for no limit.
+```
+
+## E74435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E74435 https://map-jr.org/e/74435 fn=… refused=…
+```
+
+`Development build`
+
+```text
+<fn>(): "allowHosts" refuses <refused>. Add its host to "allowHosts", or write an http: or https: URL of a listed host.
+```
+
+## E84435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E84435 https://map-jr.org/e/84435 fn=… option=… amount=…
+```
+
+`Development build`
+
+```text
+<fn>(): "<option>" is <amount>. Pass a number that is 0 (no limit) or more.
+```
+
+## E104435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E104435 https://map-jr.org/e/104435 spacing=…
+```
+
+`Development build`
+
+```text
+queryElevation(): "spacing" is <spacing>. Pass a distance in meters above 0, or leave "spacing" out to sample the vertices only.
+```
+
+## E114435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E114435 https://map-jr.org/e/114435 tile=… minzoom=…
+```
+
+`Development build`
+
+```text
+querySource(): the tile <tile> is below the "minzoom" (<minzoom>) of the source. Pass a tile of zoom <minzoom> or more.
+```
+
+## E124435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E124435 https://map-jr.org/e/124435 shown=… reason=…
+```
+
+`Development build`
+
+```text
+queryElevation(): the tile <shown> could not be decoded (<reason>). The built-in decoder reads PNG and lossless WebP; pass "decodeImage" for another format.
+```
+
+## E134435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E134435 https://map-jr.org/e/134435 fn=… allowHosts=…
+```
+
+`Development build`
+
+```text
+<fn>(): "allowHosts" is <allowHosts>. Pass a list of host names without a scheme, a port or a path, for example ["tiles.example.com"].
+```
+
+## E144435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E144435 https://map-jr.org/e/144435 fn=… requested=…
+```
+
+`Development build`
+
+```text
+<fn>(): the request to <requested> was redirected more than 5 times.
+```
+
+## E154435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E154435 https://map-jr.org/e/154435 radius=…
+```
+
+`Development build`
+
+```text
+querySource(): "radius" is <radius>. Pass a number that is 0 (no limit) or more.
+```
+
+## E164435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E164435 https://map-jr.org/e/164435 fn=… type=…
+```
+
+`Development build`
+
+```text
+<fn>(): the source is not an object. Pass a source object of type "Tile", as in a style.
+```
+
+```text
+<fn>(): the source is not an object. Pass a source object of type "<kind>", as in a style.
+```
+
+## E174435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E174435 https://map-jr.org/e/174435 to=…
+```
+
+`Development build`
+
+```text
+the request to <to> was aborted.
+```
+
+## E194435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E194435 https://map-jr.org/e/194435 fn=… what=… needed=… zoom=… hardTiles=… lowerZoom=… smaller=…
+```
+
+`Development build`
+
+```text
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than the <HARD_TILES> that "maxTiles: 0" allows. Pass a lower "zoom" (<fit> needs <fit>), a smaller rectangle.
+```
+
+```text
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than the <HARD_TILES> that "maxTiles: 0" allows. Pass a lower "zoom" (<fit> needs <fit>), fewer positions.
+```
+
+```text
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than the <HARD_TILES> that "maxTiles: 0" allows. Pass a smaller rectangle.
+```
+
+```text
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than the <HARD_TILES> that "maxTiles: 0" allows. Pass fewer positions.
+```
+
+## E204435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E204435 https://map-jr.org/e/204435 count=… fewer=…
+```
+
+`Development build`
+
+```text
+queryElevation(): the call has <count> samples, more than the 1000000 that "maxSamples: 0" allows. Pass a larger "spacing", a shorter line.
+```
+
+```text
+queryElevation(): the call has <count> samples, more than the 1000000 that "maxSamples: 0" allows. Pass fewer positions.
+```
+
 ## E1436
 
 `Error` `Both entries`
@@ -2641,6 +2985,14 @@ the request for the <resource> <url> failed: <reason>
 Popup.setHTML(): this page requires Trusted Types, and the HTML is a string. Pass a TrustedHTML from a policy of the page, or call setTrustedTypesPolicy() of @map-jr/map-jr-gl/maplibre-compat with that policy first.
 ```
 
+## E4363
+
+`Warning` `Main API` `Development build only`
+
+```text
+sources: "extrapolate" of the option "live" of the source "<source id>" is <extrapolate>, which is not a number of milliseconds above 0, so its points stop at each position. Write for example live: {glide: 1000, extrapolate: 3000}.
+```
+
 ## E10063
 
 `Error` `Both entries`
@@ -2671,6 +3023,18 @@ The source "<source name>" has no "tiles" and no "url". Give it one of them.
 
 ```text
 The Trusted Types policy of the page (setTrustedTypesPolicy) refused the attribution, so the map shows none. Let the createHTML of the policy accept the HTML of the attribution of the sources.
+```
+
+## E14363
+
+`Warning` `Main API` `Development build only`
+
+```text
+data: a feature of the live source "<source id>" has a number in "<property>" but not in "heading", so its point stops at each position. Give "speed" in meters per second and "heading" in degrees clockwise from north, or neither.
+```
+
+```text
+data: a feature of the live source "<source id>" has a number in "<property>" but not in "speed", so its point stops at each position. Give "speed" in meters per second and "heading" in degrees clockwise from north, or neither.
 ```
 
 ## E464

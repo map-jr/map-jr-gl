@@ -1043,6 +1043,25 @@ for (const renderer of renderers) {
             named[0] === 1000 && named[1] === 2000 && (renderer === 'worker' ? named[2] === '[map-jr-gl] E1214 https://map-jr.org/e/1214 source="none"' : String(named[2]).includes('"none"')), JSON.stringify(named));
         }
 
+        // #4435: the standalone queryElevation of the main entry works on a page with a map: it reads the protocol that
+        // the page added with addProtocol, and gives the height that the map's queryElevation gives.
+        const standalone = await page.evaluate(async renderer => {
+            const lib = window.t.lib, c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+            g.fillStyle = 'rgb(131,232,0)'; g.fillRect(0, 0, 256, 256);
+            const png = await new Promise(r => c.toBlob(b => b.arrayBuffer().then(r), 'image/png'));
+            lib.addProtocol('demq', async () => ({data: png.slice(0)}));
+            const src = {type: 'raster-dem', tiles: ['demq://dem/{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, maxzoom: 10, attribution: '© DEM'};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const host = lib.createMap(el, {style: {version: 8, sources: {dem: src}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false});
+            try {
+                const {type, ...source} = src;
+                const profile = await lib.queryElevation(source, {type: 'LineString', coordinates: [[0, 0], [0.5, 0.1]]}, {spacing: 5000});
+                return [Math.round(await host.queryElevation([0, 0])), Math.round((await lib.queryElevation(source, [0, 0])).height), profile.positions.length, profile.attribution.join()];
+            } catch (e) { return String(e?.message ?? e); } finally { host.destroy(); el.remove(); lib.removeProtocol('demq'); }
+        }, renderer);
+        check(`[${renderer}] the standalone queryElevation of the main entry reads the page's protocol and agrees with the map's queryElevation (#4435)`,
+            Array.isArray(standalone) && standalone[0] === 1000 && standalone[1] === 1000 && standalone[2] === 13 && standalone[3] === '© DEM', JSON.stringify(standalone));
+
         // 3b. `projection` of the description (#463): it takes the place of the projection of the style, `null` gives the
         // projection of the style back, the same content does nothing, and the control `globe()` switches it.
         const projection = await page.evaluate(async renderer => {
@@ -2559,6 +2578,38 @@ for (const renderer of renderers) {
             return {notIdle: samples.filter(v => !v).length, moved};
         }, renderer);
         check(`[${renderer}] a map that follows a live point with a loop stays idle while new positions come (#1870)`, followIdle.notIdle === 0 && followIdle.moved > 0.0005, JSON.stringify(followIdle));
+        // With `extrapolate` (#4363), a point fed once a second with `speed` and `heading` moves on from each position: the
+        // camera of `follow`, which is the drawn point at each frame, is within 1 m of the true position of the point. (Without
+        // it, the point is one interval, 5 m, behind.) A wrong `extrapolate`, and a feature with `speed` but no `heading`, warn.
+        const extrapolated = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            // A point that drives north at 5 m/s from 40° N. (M: meters per degree of latitude on the sphere of Web Mercator.)
+            const LNG = 10, LAT = 40, SPEED = 5, M = 40075016.686 / 360, warned = [], warn = console.warn;
+            let T0 = 0;
+            const truth = now => LAT + SPEED * (now - T0) / 1000 / M;
+            const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 0}, geometry: {type: 'Point', coordinates: [LNG, truth(performance.now())]}});
+            console.warn = (...a) => { warned.push(String(a[0])); warn(...a); };
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [LNG, LAT], zoom: 18},
+                sources: {car: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}, wrong: {type: 'geojson', live: {extrapolate: -1}}, half: {type: 'geojson', live: {extrapolate: 1000}}},
+                layers: [{id: 'car', type: 'circle', source: 'car', paint: {'circle-radius': 8, 'circle-color': '#0c0'}}],
+                data: {car: {type: 'FeatureCollection', features: []}, wrong: {type: 'FeatureCollection', features: []}, half: {type: 'Feature', id: 1, properties: {speed: 3}, geometry: {type: 'Point', coordinates: [0, 0]}}}, follow: {source: 'car', id: 'car'}});
+            await t.idle(host);
+            T0 = performance.now();
+            host.patch({data: {car: located()}});
+            const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), errors = [];
+            const off = host.state.subscribe(s => s.view.center, c => { const now = performance.now(); if (now - T0 > 1000) errors.push(Math.hypot((c[1] - truth(now)) * M, (c[0] - LNG) * M * Math.cos(LAT * Math.PI / 180))); });
+            await new Promise(r => setTimeout(r, 4500));
+            // The dot is at the center of the canvas.
+            const b = await host.toBlob(), i = await createImageBitmap(b), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+            c.drawImage(i, 0, 0);
+            const centre = [...c.getImageData(i.width >> 1, i.height >> 1, 1, 1).data].slice(0, 3);
+            await new Promise(r => setTimeout(r, 1500));
+            clearInterval(timer); off(); console.warn = warn;
+            host.destroy(); el.remove();
+            return {frames: errors.length, most: +Math.max(...errors).toFixed(2), centre, wrong: warned.some(w => w.includes('E4363') && w.includes('"wrong"')), half: warned.some(w => w.includes('E14363') && w.includes('"half"')), car: warned.some(w => w.includes('"car"'))};
+        }, renderer);
+        check(`[${renderer}] a live point fed at 1 Hz with speed, heading and extrapolate is within 1 m of its true position at each frame, follow keeps it at the center, and a wrong extrapolate or a speed without heading warns (#4363)`,
+            extrapolated.frames > 30 && extrapolated.most < 1 && extrapolated.centre[1] > 150 && extrapolated.centre[0] < 100 && extrapolated.wrong && extrapolated.half && !extrapolated.car, JSON.stringify(extrapolated));
         // The geolocate control of the main entry draws its dot and its accuracy circle as a live point (#4364), with the
         // position of the browser's geolocation emulation: a click locks on the position at zoom 15, a new position glides
         // in 1 s while the camera follows the dot, a drag ends the lock and the follow, and a click turns tracking off.
@@ -2682,6 +2733,48 @@ for (const renderer of renderers) {
         liveQuery.clicked = await page.evaluate(async () => { await new Promise(r => setTimeout(r, 300)); const c = window.liveClicks; window.liveHost.destroy(); window.liveEl.remove(); return c; });
         check(`[${renderer}] queryFeatures finds the points of a live source with their properties of now (#4358)`,
             JSON.stringify(liveQuery.hit) === '["one"]' && liveQuery.miss.length === 0 && JSON.stringify(liveQuery.layers.slice().sort()) === '["one","tiled","two"]' && JSON.stringify(liveQuery.filter) === '["two"]' && liveQuery.geometry === 'Point' && liveQuery.box.length === 2 && JSON.stringify(liveQuery.renamed) === '["renamed"]' && JSON.stringify(liveQuery.clicked) === '[["renamed"]]', JSON.stringify(liveQuery));
+        // With 3D terrain a live point stands on the ground and the terrain in front hides it, as a circle of a tile (#4359):
+        // a red tiled circle and a green live one at the same distance from the camera have the same row on the screen. The
+        // terrain is 1792 m everywhere ("flat"), or 0 m in the first two columns of the elevation tile east of 0 degrees and
+        // 1792 m east of them ("step": the points are 3.6 pixels of that tile east of its corner, and the bearing 90 puts
+        // both at the same distance). In "ridge", a ridge of 2816 m in the first two rows of each elevation tile hides both
+        // points behind it (without the ridge, they are 10 px below the top of the map).
+        const liveGround = await page.evaluate(async renderer => {
+            const t = window.t, out = {};
+            for (const kind of ['flat', 'step', 'ridge']) {
+                const step = kind === 'step', ridge = kind === 'ridge';
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+                g.fillStyle = ridge ? 'rgb(128,0,0)' : 'rgb(135,0,0)'; g.fillRect(0, 0, 256, 256); // 0 m or 1792 m in the terrarium encoding
+                if (step) { g.fillStyle = 'rgb(128,0,0)'; g.fillRect(0, 0, 2, 256); } // 0 m
+                if (ridge) { g.fillStyle = 'rgb(139,0,0)'; g.fillRect(0, 0, 256, 2); } // 2816 m
+                const pt = d => ({type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: step ? [0.02, -d] : [d, ridge ? 0.006 : 0]}});
+                const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [step ? 0.02 : 0, ridge ? -0.03 : 0], zoom: 14, pitch: 60, bearing: step ? 90 : 0},
+                    style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 10}}, terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                    sources: {tiled: {type: 'geojson'}, live: {type: 'geojson', live: {glide: 0}}}, data: {tiled: pt(-0.002), live: pt(0.002)},
+                    layers: [{id: 'tiled', type: 'circle', source: 'tiled', paint: {'circle-radius': 8, 'circle-color': '#f00'}}, {id: 'live', type: 'circle', source: 'live', paint: {'circle-radius': 8, 'circle-color': '#0f0'}}]});
+                await t.idle(host).catch(() => {});
+                // The mean row of the red pixels and of the green pixels, once both are drawn (or after 5 s; 2 s in "ridge", where neither is).
+                let rows;
+                for (const end = performance.now() + (ridge ? 2000 : 5000); performance.now() < end; await new Promise(r => setTimeout(r, 100))) {
+                    const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                    cx.drawImage(i, 0, 0);
+                    const d = cx.getImageData(0, 0, i.width, i.height).data, sum = {r: [0, 0], g: [0, 0]};
+                    for (let p = 0; p < d.length; p += 4) {
+                        const k = d[p] > 200 && d[p + 1] < 80 && d[p + 2] < 80 ? 'r' : d[p + 1] > 200 && d[p] < 80 && d[p + 2] < 80 ? 'g' : '';
+                        if (k) { sum[k][0]++; sum[k][1] += Math.floor(p / 4 / i.width); }
+                    }
+                    rows = {red: sum.r[0] ? sum.r[1] / sum.r[0] : null, green: sum.g[0] ? sum.g[1] / sum.g[0] : null, height: i.height};
+                    if (rows.red !== null && rows.green !== null) break;
+                }
+                out[kind] = rows;
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer);
+        check(`[${renderer}] with 3D terrain a live point stands on the ground, as a circle of a tile does (#4359)`,
+            ['flat', 'step'].every(k => liveGround[k].red !== null && liveGround[k].green !== null && Math.abs(liveGround[k].red - liveGround[k].green) < 2 * liveGround[k].height / 400)
+            && liveGround.ridge.red === null && liveGround.ridge.green === null, JSON.stringify(liveGround));
         // The trail of a live point (`live.trail`, #4361): a line layer on the live source draws the last positions of each point
         // as a line that ends at the point in every frame, with no gap behind it and nothing ahead of it, through a turn. Each
         // new position builds the last block of 256 positions and not the whole history (the builds that `_tileReport` sends),
@@ -7892,7 +7985,10 @@ for (const form of ['svelte', 'element']) {
 // markers at random, and `animation` is not, because its dot, the camera that follows it and the halo move with time.
 {
     const looks = {markers: Infinity, animation: Infinity};
-    const ids = readdirSync(new URL('../examples/', import.meta.url)).filter(f => /^[\w-]+\.vue$/.test(f) && !f.endsWith('.nuxt.vue')).map(f => f.slice(0, -4)).sort();
+    // (`route-profile` makes no map: it draws the profile of a route that queryElevation reads with no map, #4435. Its
+    // forms are compiled by test/examples.mjs, and the query by test/unit/standalone-query.test.ts.)
+    const noMap = new Set(['route-profile']);
+    const ids = readdirSync(new URL('../examples/', import.meta.url)).filter(f => /^[\w-]+\.vue$/.test(f) && !f.endsWith('.nuxt.vue')).map(f => f.slice(0, -4)).filter(id => !noMap.has(id)).sort();
     const missing = ids.filter(id => !existsSync(new URL(`../examples/${id}.jsx`, import.meta.url)) || !existsSync(new URL(`../examples/${id}.js`, import.meta.url)));
     const shot = async (id, form) => {
         const page = await browser.newPage({viewport: {width: 800, height: 600}}), errors = [];

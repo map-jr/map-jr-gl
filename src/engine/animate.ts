@@ -14,20 +14,31 @@ import {SPEC, blend, ease, mapTranslate, type CompiledLayer, type LayerAnimation
 import {buildTile, toGL} from '../tiles/tile.ts';
 import {GEOJSON_LAYER} from '../tiles/geojson.ts';
 import type {Command} from './engine.ts';
-import type {GLTile} from './gl.ts';
+import type {GLTile, Scene} from './gl.ts';
 import type {RenderItem} from '../labels/placement.ts';
 
 type Item = LayerAnimation & {still?: boolean};
 
-/** A live point on its way: from where it was drawn (0) to where it goes (1), in Mercator units of the world, from `t0` for `span` ms. */
-interface LiveState { id: string | number; x0: number; y0: number; x1: number; y1: number; p0: Record<string, unknown>; p1: Record<string, unknown>; t0: number; span: number }
-type LiveAt = {x: number; y: number; f: Feature};
-/** Where a live point is at a time, and its properties: a number is between its two values, and another value is the new one. */
+/**
+ * A live point on its way, in Mercator units of the world, from the time `t0` of its last position (#1870, #4363). Over
+ * `span` ms (`glide`), it blends from where it was drawn (`x0`, `y0`, moving on at the velocity `vx0`, `vy0` of then) to
+ * its new position (`x1`, `y1`), which moves on at the velocity `vx1`, `vy1` of `speed` and `heading`. Each path moves on
+ * for at most `ext` ms (`extrapolate`). `until`: the time after which the point stands still.
+ */
+interface LiveState { id: string | number; x0: number; y0: number; x1: number; y1: number; vx0: number; vy0: number; vx1: number; vy1: number; p0: Record<string, unknown>; p1: Record<string, unknown>; t0: number; span: number; ext: number; until: number }
+type LiveAt = {x: number; y: number; f: Feature; vx?: number; vy?: number};
+/**
+ * Where a live point is at a time, its velocity then, and its properties: a number is between its two values, and another
+ * value is the new one. The position is dead reckoning with projective velocity blending (Curtiss Murphy, "Believable Dead
+ * Reckoning for Networked Games", Game Engine Gems 2, 2011): without a velocity, it is the straight glide from `x0` to `x1`.
+ */
 function liveAt(p: LiveState, now: number): LiveAt {
-    const t = p.span ? Math.min(1, Math.max(0, (now - p.t0) / p.span)) : 1;
+    const dt = Math.max(0, now - p.t0), t = p.span ? Math.min(1, dt / p.span) : 1, e = Math.min(dt, p.ext);
+    const vx = p.vx0 + (p.vx1 - p.vx0) * t, vy = p.vy0 + (p.vy1 - p.vy0) * t, ox = p.x0 + vx * e, oy = p.y0 + vy * e;
     let properties = p.p1;
     if (t < 1) { properties = {...p.p1}; for (const k in properties) { const a = p.p0[k], b = properties[k]; if (typeof a == 'number' && typeof b == 'number') properties[k] = a + (b - a) * t; } }
-    return {x: p.x0 + (p.x1 - p.x0) * t, y: p.y0 + (p.y1 - p.y0) * t, f: {type: 1, id: p.id, properties} as Feature};
+    const on = dt < p.ext;
+    return {x: ox + (p.x1 + p.vx1 * e - ox) * t, y: oy + (p.y1 + p.vy1 * e - oy) * t, f: {type: 1, id: p.id, properties} as Feature, vx: on ? vx : 0, vy: on ? vy : 0};
 }
 
 /**
@@ -46,7 +57,7 @@ export function animate(this: any, c: Extract<Command, {type: 'animations' | 'li
         let positions = c.data == null ? 0 : Math.max(0, Math.floor(+c.trail!) || 0);
         if (positions > 10000) { warnOnce(`E14361 sources: "live.trail.positions" of the source "${c.source}" is ${c.trail}, and a trail keeps at most 10000 positions, so it keeps 10000. Write a number up to 10000, or put the older positions in a source without "live".`); positions = 10000; }
         trails.set(c.source, positions);
-        setLive.call(this, c.source, c.data == null ? null : points(c.source, c.data), c.glide);
+        setLive.call(this, c.source, c.data == null ? null : points(c.source, c.data), c.glide, c.extrapolate);
         track.call(this, c.source, positions);
         if (had !== !!positions) restyle.call(this);
     }
@@ -89,8 +100,9 @@ export function restyle(this: any) {
 }
 
 /** See the command `live`. */
-function setLive(this: any, source: string, points: LivePoint[] | null, duration: number) {
-    duration = +duration || 0;
+function setLive(this: any, source: string, points: LivePoint[] | null, duration: number, extrapolate?: number) {
+    duration = Math.max(0, +duration || 0);
+    const ext = Math.max(0, +extrapolate! || 0);
     const live: Map<string, Map<string | number, LiveState>> = this.live, had = live.has(source), now = this.clock();
     if (!points) live.delete(source);
     else {
@@ -99,7 +111,11 @@ function setLive(this: any, source: string, points: LivePoint[] | null, duration
             const was = before?.get(p.id), at = was && liveAt(was, now), x = mercX(p.lngLat[0]), y = mercY(p.lngLat[1]), properties = p.properties;
             // (The short way around the world.)
             const x0 = at ? at.x : x, x1 = x0 + ((x - x0 + 0.5) % 1 + 1) % 1 - 0.5;
-            next.set(p.id, {id: p.id, x0, y0: at ? at.y : y, x1, y1: y, p0: at ? at.f.properties! : properties, p1: properties, t0: now, span: at ? Math.max(0, duration) : 0});
+            // The velocity of `speed` (m/s) and `heading` (degrees clockwise from north) in units of the world per ms: a unit
+            // is 40,075,016.686 m times the cosine of the latitude (#4363).
+            const speed = properties.speed, heading = properties.heading as number, k = ext && typeof speed == 'number' && Number.isFinite(speed) && Number.isFinite(heading) ? speed / (40075016686 * Math.cos(p.lngLat[1] * Math.PI / 180)) : 0;
+            const vx1 = k && k * Math.sin(heading * Math.PI / 180), vy1 = k && -k * Math.cos(heading * Math.PI / 180), span = at ? duration : 0;
+            next.set(p.id, {id: p.id, x0, y0: at ? at.y : y, x1, y1: y, vx0: at ? at.vx! : 0, vy0: at ? at.vy! : 0, vx1, vy1, p0: at ? at.f.properties! : properties, p1: properties, t0: now, span, ext, until: now + Math.max(span, vx1 || vy1 ? ext : 0)});
         }
         live.set(source, next);
     }
@@ -122,7 +138,7 @@ export function followLive(this: any, now: number, tr: Transform): number {
     if (!point) return 0;
     const at = liveAt(point, now);
     tr.lng = lngFromMerc(at.x); tr.lat = latFromMerc(at.y); tr.constrain();
-    return now < point.t0 + point.span ? 2 : 1;
+    return now < point.until ? 2 : 1;
 }
 
 /**
@@ -138,7 +154,7 @@ export function liveFrame(this: any, clockAt: number, tr: Transform, items?: Map
         let moving = false;
         for (const p of points.values()) {
             list.push(liveAt(p, clockAt));
-            if (clockAt < p.t0 + p.span) moving = playing = true;
+            if (clockAt < p.until) moving = playing = true;
         }
         (live ??= new Map()).set(source, list);
         if (trails && items) {
@@ -179,10 +195,11 @@ function animateLayer(l: CompiledLayer, a: Item, start: number, live: boolean, c
  * The circles of a live source, drawn by the renderer (`this` is the GLRenderer of gl.ts). Each point is a tile of its own
  * whose corner is the point: the place of the point is in the matrix, which is computed in double precision at each frame,
  * and the four vertices are at 0, 0. Each paint value is evaluated for the point and goes to the GPU as a uniform, so a
- * point can move and change at each frame with no new buffer. (With 3D terrain the circle is at the height 0.)
+ * point can move and change at each frame with no new buffer. With 3D terrain the circle stands on the ground and is hidden
+ * behind it, as a circle of a tile is (#4359).
  */
-export function drawLive(this: any, L: CompiledLayer, points: LiveAt[], tr: Transform) {
-    const gl: WebGL2RenderingContext = this.gl, zoom = tr.zoom, p = L.p, u = this.use('circle', tr), z = Math.max(0, Math.floor(zoom)), n = 2 ** z;
+export function drawLive(this: any, L: CompiledLayer, points: LiveAt[], s: Scene) {
+    const tr = s.tr, t = s.terrain, gl: WebGL2RenderingContext = this.gl, zoom = tr.zoom, p = L.p, u = this.use('circle', tr), z = Math.max(0, Math.floor(zoom)), n = 2 ** z;
     if (!this.liveQuad) {
         this.liveQuad = gl.createVertexArray()!;
         gl.bindVertexArray(this.liveQuad);
@@ -195,14 +212,15 @@ export function drawLive(this: any, L: CompiledLayer, points: LiveAt[], tr: Tran
     // (Attributes without a buffer read these constants: the place 0, 0, a white color, the radius 1 and no part of the next zoom.)
     gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.vertexAttrib4f(12, 1, 1, 1, 1); gl.vertexAttrib2f(2, 0, 0); gl.vertexAttrib1f(3, 1); gl.vertexAttrib1f(5, 1);
     gl.vertexAttrib4f(4, 1, 1, 1, 1); gl.vertexAttrib4f(10, 1, 1, 1, 1); gl.vertexAttrib2f(6, 0, 0); gl.vertexAttrib1f(9, 0); gl.vertexAttrib1f(11, 0);
-    this.bindDem(u, null, 0, 0);
     gl.uniform4f(u.u_zt, 0, 0, 0, 0);
     gl.uniform2f(u.u_ct, 0, 0);
     gl.uniform1f(u.u_scale, tr.worldSize / n / EXTENT);
     gl.uniform1f(u.u_cam, tr.cameraDistance);
     gl.uniform4f(u.u_clip, -1, -1, 1, 1);
-    gl.uniform1f(u.u_lift, 0);
+    // (The lift and the depth of the ground on the screen as for the circles of a tile: see the circles of drawLayers in gl.ts.)
+    gl.uniform1f(u.u_lift, t && this.depthTex ? 40075016.686 / 2 ** zoom / 32 * Math.max(1, t.exaggeration) : 0);
     gl.uniform1i(u.u_depth, 2);
+    if (t && this.depthTex) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.depthTex); gl.activeTexture(gl.TEXTURE0); }
     const ctx = {zoom, f: null as Feature | null};
     for (const {x, y, f} of points) {
         ctx.f = f;
@@ -217,6 +235,10 @@ export function drawLive(this: any, L: CompiledLayer, points: LiveAt[], tr: Tran
         gl.uniform2f(u.u_pitch, +(p.pitchAlign.eval(zoom, f) === 'map'), +(p.pitchScale.eval(zoom, f) !== 'viewport'));
         // (The copy of the world that is nearest to the center of the map.)
         const id = {z, x: x * n, y: y * n, w: Math.round(tr.mx - x), key: ''};
+        // With 3D terrain the heights are those of the elevation tile under the point, moved so that the corner of the
+        // quad (the point) reads the place of the point in that tile. Without a tile the height is that of the center.
+        const cx = Math.floor(id.x), cy = Math.floor(id.y), dem = t?.dem({z, x: ((cx % n) + n) % n, y: cy, w: 0, key: ''}), r = dem?.rect;
+        this.bindDem(u, dem && {...dem, rect: [r![0] + (id.x - cx) * r![2], r![1] + (id.y - cy) * r![2], r![2], r![3]]}, t?.exaggeration ?? 0, t ? tr.elevation : 0);
         this.placeTile(u, id, tr.tileMatrix4(id));
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }

@@ -701,7 +701,8 @@ setTimeout(
 
 | Field of `live` | Type | Default | Description |
 |---|---|---|---|
-| `glide` | `number` | `0` | The time in milliseconds that a point takes to move from its last position to a new one of `data`. |
+| `glide` | `number` | `0` | The time in milliseconds that a point takes to move from its last position to a new one of `data`. With `extrapolate`, it is the time of the blend to the new path. |
+| `extrapolate` | `number` | none | The longest time in milliseconds that a point moves on after its last position, from the properties `speed` and `heading` of its feature. Unset, a point stops at each position. See [Extrapolation](#extrapolation). |
 | `trail` | `{positions: number} \| null` | `null` | The line behind each point, which `line` layers of the source draw. See [The trail of a live point](#the-trail-of-a-live-point). |
 | `trail.positions` | `number` | (required) | The number of positions that the line of each point keeps, counted as they arrive in `data`, at most 10,000. |
 
@@ -715,8 +716,85 @@ setTimeout(
   type, or a `line` layer of a source without `trail`, gets the message [E51870](messages.md#e51870).
 - The data of a live source is a GeoJSON object. A URL gets the message [E41870](messages.md#e41870).
 - Queries find live points where they are drawn now, with their current properties: `onClick`, `state.hover`, `hoverState` and `queryFeatures` report them as they report the features of a tiled circle layer. A point is tested with its `circle-radius` and `circle-stroke-width` at the zoom of the map.
-- With 3D terrain, a live point is drawn at the height 0.
+- With 3D terrain, a live point stands on the ground at its position, and the terrain in front of it hides it, as it
+  hides a circle of other data.
 - A move of a live point does not keep the map from `idle`.
+
+### Extrapolation
+
+Without `extrapolate`, a point reaches a position only at the end of `glide`. A point fed once a second with
+`glide: 1000` is drawn one interval behind: at 50 km/h, that is 13.9 m. With `extrapolate`, the map draws the point
+where it is now. From each position, the point moves on in a straight line at the velocity of two properties of its
+feature:
+
+| Property | Unit |
+|---|---|
+| `speed` | Meters per second. |
+| `heading` | Degrees clockwise from north. |
+
+These are the units of `GeolocationCoordinates` in the browser, so `coords.speed` and `coords.heading` go into
+`properties` as they are. GTFS Realtime calls the direction `bearing`: write it into `heading`.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const style = 'https://styles.map-jr.org/1/elevation-zero.json';
+// The position of the device. `speed` and `heading` are null when the device
+// does not know them, and the point then stops at each position.
+const me = coords => ({
+  type: 'Feature',
+  id: 'me',
+  properties: {speed: coords.speed, heading: coords.heading},
+  geometry: {type: 'Point', coordinates: [coords.longitude, coords.latitude]},
+});
+let description = {
+  style,
+  initialView: {center: [-74.0035, 40.7066], zoom: 17},
+  // The point moves on for at most 3 s after its last position, and a new
+  // position blends in over 1 s.
+  sources: {me: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}},
+  layers: [
+    {
+      id: 'me',
+      type: 'circle',
+      source: 'me',
+      paint: {'circle-color': '#1d6fdc', 'circle-radius': 6},
+    },
+  ],
+  follow: {source: 'me', id: 'me'},
+  onFollowEnd: () => map.update((description = {...description, follow: null})),
+};
+const map = createMap('map', description);
+
+navigator.geolocation.watchPosition(
+  position =>
+    map.update(
+      (description = {...description, data: {me: me(position.coords)}}),
+    ),
+  error => console.warn(`No position: ${error.message}`),
+  {enableHighAccuracy: true},
+);
+```
+
+- A new position does not make the point jump. Over `glide`, the point turns from the path that it was on to the path
+  of the new position (projective velocity blending). With `glide: 0`, it jumps to each new position and moves on
+  from there.
+- After `extrapolate` milliseconds without a new position, the point stops. When positions stop coming, the point can
+  run past the last one by `speed` times `extrapolate`: 41.7 m at 50 km/h with `extrapolate: 3000`.
+- At a turn or a stop, the point runs on past the corner or the place of the stop until the next position brings it
+  back over `glide`.
+- The map uses the time that a position reaches it. A feed whose positions are several seconds old draws the point
+  behind by that time.
+- A feature without a number in both `speed` and `heading` does not move on, and it glides as it does without
+  `extrapolate`. A feature with a `speed` other than 0 and no `heading`, or a `heading` and no `speed`, gets the
+  message [E14363](messages.md#e14363). A `speed` of 0 needs no `heading`, because `GeolocationCoordinates` gives none
+  then.
+- An `extrapolate` that is not a number above 0 gets the message [E4363](messages.md#e4363), and the points stop at
+  each position.
+- While a point moves on, the map draws a frame each frame, for at most `extrapolate` milliseconds after the last
+  position. It does not keep the map from `idle`, and it still runs when the user asks for reduced motion.
+- With [`follow`](#follow-and-onfollowend), the camera moves with the extrapolated point and stops when the point
+  stops. `follow` does not turn the map with `heading`.
 
 ### The trail of a live point
 
@@ -800,7 +878,7 @@ setInterval(() => map.patch({data: {car: located(nextPosition())}}), 1000);
 - `line-gradient` is not drawn on a trail, because the place along the whole line changes as the line grows. The line
   has its `line-color`, and the layer gets the message [E24361](messages.md#e24361).
 - The dashes of `line-dasharray` start again at each block of 256 positions.
-- Queries do not find the trail, as they do not find the points.
+- Queries find the points of a live source and not its trail.
 
 ## `follow` and `onFollowEnd`
 
