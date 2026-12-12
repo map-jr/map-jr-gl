@@ -185,6 +185,14 @@ server render: "allowHosts" refuses <url>, because only an http: or https: URL o
 <call>: "occludedOpacity" has an effect only on a marker, so a popup keeps its full opacity. Remove "occludedOpacity", or remove "popup: true".
 ```
 
+## E14104
+
+`Warning` `Main API` `Development build only`
+
+```text
+<call>: "occludedOpacity" is <opacity>, which is not a number from 0 to 1. Write for example occludedOpacity: 0.2, or occludedOpacity: 1 to keep the marker fully shown.
+```
+
 ## E5
 
 `Warning` `Main API` `Development build only`

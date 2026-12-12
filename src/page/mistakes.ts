@@ -90,6 +90,7 @@ texts[1195] = (control, custom) => custom
 /** The option of an overlay that `option` is with another case of its letters, such as `lngLat` for `lnglat`. */
 const overlayOption = (option: string) => overlayOptions.find(k => k.toLowerCase() === option.toLowerCase());
 texts[214] = call => `${call}: a marker takes "offset" as a pair, [x, y], so a number or an object with a pair for each anchor has no effect. Write a pair, or add "popup: true".`;
+texts[14104] = (call, opacity) => `${call}: "occludedOpacity" is ${opacity}, which is not a number from 0 to 1. Write for example occludedOpacity: 0.2, or occludedOpacity: 1 to keep the marker fully shown.`;
 texts[4104] = call => `${call}: "occludedOpacity" has an effect only on a marker, so a popup keeps its full opacity. Remove "occludedOpacity", or remove "popup: true".`;
 texts[1647] = (option, call) => `${call}: "${option}" is not an option of an overlay, so it has no effect. ${overlayOption(option) ? `Write "${overlayOption(option)}". ` : ''}The options are ${overlayOptions.join(', ')}.`;
 texts[13814] = layer => `${layer}: "fill-extrusion-roof-shape" has no effect on the globe, which cuts each tile to the sphere, so the roofs stay flat. The roof shapes show where the map draws Mercator, from zoom 12. Remove the property, or use the projection "mercator".`;
@@ -664,6 +665,8 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         const o = b as {popup?: boolean; offset?: unknown; occludedOpacity?: number};
         if (a !== 'patch()' && !o.popup && o.offset !== undefined && !Array.isArray(o.offset) && !c.warned.has('214')) { c.warned.add('214'); console.warn(mistake(214, a)); }
         if (a !== 'patch()' && o.popup && o.occludedOpacity !== undefined && !c.warned.has('4104')) { c.warned.add('4104'); console.warn(mistake(4104, a)); }
+        const v = o.occludedOpacity;
+        if (v !== undefined && !(typeof v === 'number' && v >= 0 && v <= 1)) warn(14104, a, JSON.stringify(v));
     }
     else if (kind === 1144) warn(1144);
     else if (kind === 1190) warn(1190);

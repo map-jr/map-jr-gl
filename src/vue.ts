@@ -137,8 +137,8 @@ export const MapOverlay = defineComponent({
          */
         draggable: Boolean,
         /**
-         * The opacity of a marker, from 0 to 1, while its position is hidden: by 3D terrain in front of it, or on the far side
-         * of the globe. `1` keeps it fully shown. A popup keeps its full opacity.
+         * The opacity of a marker, from 0 to 1, while 3D terrain or the far side of the globe occludes its position. `1` keeps
+         * it fully shown. A popup keeps its full opacity.
          * @default 0.2
          */
         occludedOpacity: Number,

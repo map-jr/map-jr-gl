@@ -917,7 +917,7 @@ the focus returns to the element of the map that had it before.
 | `onDragStart` | `(lngLat: Position) => void` | | Called with the position of the element, `[lng, lat]`, when a drag starts. |
 | `onDrag` | `(lngLat: Position) => void` | | Called with the position of the element, `[lng, lat]`, at each move of a drag. |
 | `onDragEnd` | `(lngLat: Position) => void` | | Called with the position where the element was dropped, `[lng, lat]`. |
-| `occludedOpacity` | `number` | `0.2` | The opacity of a marker, from 0 to 1, while its position is hidden: by 3D terrain in front of it, or on the far side of the globe. |
+| `occludedOpacity` | `number` | `0.2` | The opacity of a marker, from 0 to 1, while 3D terrain or the far side of the globe occludes its position. |
 <!-- ref:OverlayOptions:end -->
 
 Without `anchor`, an element that is not a popup has `'center'` at the position. A popup chooses its anchor each time
@@ -938,9 +938,11 @@ by default when `onClose` is set. With `closeOnClick: true`, a click on the map 
 The click that opens the popup does not close it. By default a click on the map leaves the popup open, where
 `Popup` of the compat entry closes on a click.
 
-A marker whose position is hidden takes the opacity `occludedOpacity` (default 0.2) and the class
-`map-jr-marker-covered`. A position is hidden when it is on the far side of the globe, or when 3D terrain is between it
-and the camera on a map with a pitch of 1 degree or more. `occludedOpacity: 1` keeps the marker fully shown.
+A marker whose position is occluded takes the opacity `occludedOpacity` (default 0.2) and the class
+`map-jr-marker-occluded`. A position is occluded when it is on the far side of the globe, or when 3D terrain is between
+it and the camera on a map with a pitch of 1 degree or more. A marker whose position is more than 100 pixels outside the
+view is not tested, and it keeps its opacity until it comes back.
+`occludedOpacity: 1` keeps the marker fully shown.
 
 The map tests the position on the ground, not the top of the element, so a tall marker whose foot is just behind a
 ridge is faint as a whole. A popup keeps its full opacity, and the development build warns for `occludedOpacity` with

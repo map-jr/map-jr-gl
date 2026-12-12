@@ -23,9 +23,11 @@ abstract class Overlay extends Evented {
     protected abstract el: HTMLElement;
     protected abstract anchor: Anchor;
     protected offset: [number, number] = [0, 0];
+    /** The position on the screen at the last `update`, in CSS pixels. */
+    protected at?: {x: number; y: number};
     protected update: () => void = () => {
         if (!this.map || !this.lngLat) return;
-        const p = this.map.project(this.lngLat);
+        const p = this.at = this.map.project(this.lngLat);
         // (A marker can be turned. With the alignment `map`, the angle is from north on the map, so it turns with the map.)
         // With the pitch alignment `map`, it lies on the ground: a `rotateX` by the pitch, as in MapLibre GL JS.
         const turn = this.rotation - (this.rotationAlignment === 'map' ? this.map.getBearing() : 0), tilt = this.pitchAlignment === 'map' ? this.map.getPitch() : 0;
@@ -341,18 +343,20 @@ export class Marker extends Overlay {
         this.el.style.zIndex = '1';
         this.setOpacity(options.opacity, options.opacityWhenCovered);
         // A marker whose position is on the far side of the globe, or behind 3D terrain, takes `opacityWhenCovered` and the
-        // class `map-jr-marker-covered` (`maplibregl-marker-covered`), as in MapLibre GL JS. (`occludedOpacity` of the
-        // main API sets `opacityWhenCovered`.) Otherwise the opacity stays as it is.
+        // class `map-jr-marker-occluded` (`maplibregl-marker-covered`), as in MapLibre GL JS. (`occludedOpacity` of the
+        // main API sets `opacityWhenCovered`.) Otherwise the opacity stays as it is. A marker whose position is more than 100 px
+        // outside the view is not tested, because the test of 3D terrain costs 40 height samples.
+        // It keeps its opacity until it comes back.
         const place = this.update;
         this.update = () => {
             place();
             const map = this.map;
-            if (!map || !this.lngLat) return;
+            if (!map || !this.lngLat || !map.inView(this.at!.x, this.at!.y, 100)) return;
             const covered = map.isLocationOccluded(this.lngLat);
             if (!covered && !this.isCovered) { if (this.opacityGiven) this.el.style.opacity = this.opacityShown; return; }
             this.isCovered = covered;
             this.el.style.opacity = covered ? this.opacityCovered : this.opacityShown;
-            this.el.classList.toggle('map-jr-marker-covered', covered);
+            this.el.classList.toggle('map-jr-marker-occluded', covered);
             this.el.classList.toggle('maplibregl-marker-covered', covered);
         };
         // As in MapLibre GL JS, a click on a marker is also a `click` of the map, so that a popup with `closeOnClick` closes

@@ -215,7 +215,7 @@ library" names a member that MapLibre GL JS does not have.
 | `loaded` | `() => boolean` | As in MapLibre: `false` from a call of `setStyle`, a style edit, a source change or a camera move until the next complete frame (the frame that fires `idle`). |
 | `isMoving` | `() => boolean` | Whether the camera moves now, by the user or by a camera method. |
 | `unproject` | `(point: {x: number; y: number} \| [number, number]) => LngLat` | Converts a point of the screen, in CSS pixels from the top left corner of the map, to a position. |
-| `isLocationOccluded` | `(lngLat: LngLatLike) => boolean` | Only in this library: whether the far side of the globe or 3D terrain in front of it occludes a position from the camera, or the Lambert conformal conic projection does not draw it (the other hemisphere). |
+| `isLocationOccluded` | `(lngLat: LngLatLike) => boolean` | Only in this library: whether the far side of the globe or 3D terrain occludes a position from the camera, or the Lambert conformal conic projection does not draw it (the other hemisphere). |
 | `getBounds` | `() => LngLatBounds` | Returns the smallest box that contains the visible map. |
 | `setRenderWorldCopies` | `(copies?: boolean \| null \| undefined) => Map` | Sets whether copies of the world are drawn beside it, as in MapLibre GL JS. |
 | `getRenderWorldCopies` | `() => boolean` | Returns whether copies of the world are drawn beside it. |
