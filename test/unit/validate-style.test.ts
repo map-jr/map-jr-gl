@@ -44,11 +44,8 @@ const styles = [
         {id: 'a', type: 'raster', source: 'v'}, {id: 'b', type: 'fill', source: 'r'}, {id: 'c', type: 'line', source: 'd'},
         {id: 'd', type: 'hillshade', source: 'v', 'source-layer': 'x'}, {id: 'e', type: 'hillshade', source: 'd'}, {id: 'f', type: 'raster', source: 'r', paint: {'raster-opacity': 0.5, 'raster-fade-duration': -1}},
     ]},
-    // A line-gradient needs a GeoJSON source with lineMetrics (#3625).
-    {sources: {g: {type: 'geojson', data: fc}, m: {type: 'geojson', data: fc, lineMetrics: true}, f: {type: 'geojson', data: fc, lineMetrics: false}, v: {type: 'vector', url: 'https://example.com/v.json'}}, layers: [
-        {id: 'a', type: 'line', source: 'g', paint: {'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, 'red', 1, 'blue']}},
-        {id: 'b', type: 'line', source: 'm', paint: {'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, 'red', 1, 'blue']}},
-        {id: 'c', type: 'line', source: 'f', paint: {'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, 'red', 1, 'blue']}},
+    // A line-gradient on a source that is not GeoJSON gets the text of MapLibre GL JS (#3625). A GeoJSON source gets none, whatever `lineMetrics` is (#4433).
+    {sources: {v: {type: 'vector', url: 'https://example.com/v.json'}, g: {type: 'geojson', data: fc}}, layers: [
         {id: 'd', type: 'line', source: 'v', 'source-layer': 'x', paint: {'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, 'red', 1, 'blue']}},
         {id: 'e', type: 'line', source: 'g', paint: {'line-color': 'red'}},
     ]},
@@ -248,4 +245,13 @@ test('the texts of the structure and of the values of a function are those of Ma
         assert.ok(ours.length > 15);
         assert.deepEqual(ours.sort(), theirs.sort());
     }
+});
+
+test('a line-gradient on a GeoJSON source gets no message whether lineMetrics is true, false or missing (#4433)', () => {
+    const gradient = {'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, 'red', 1, 'blue']};
+    const found: string[] = [];
+    validateStyle({sources: {g: {type: 'geojson', data: fc}, m: {type: 'geojson', data: fc, lineMetrics: true}, f: {type: 'geojson', data: fc, lineMetrics: false}}, layers: [
+        {id: 'a', type: 'line', source: 'g', paint: gradient}, {id: 'b', type: 'line', source: 'm', paint: gradient}, {id: 'c', type: 'line', source: 'f', paint: gradient},
+    ]}, (where, why) => found.push(`${where}: ${why}`));
+    assert.deepEqual(found, []);
 });
