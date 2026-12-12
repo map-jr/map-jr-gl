@@ -2595,6 +2595,31 @@ for (const renderer of renderers) {
             liveSymbols.still.green > 50 && liveSymbols.still.x < 120 && liveSymbols.still.blue > 20
             && liveSymbols.mid.x > 140 && liveSymbols.mid.x < 160 && liveSymbols.mid.y < 100 && liveSymbols.mid.blue > 20
             && liveSymbols.end.x > 185 && liveSymbols.end.blue > 20 && liveSymbols.placed.green > 50 && liveSymbols.placed.blue === 0 && liveSymbols.e4357, JSON.stringify(liveSymbols));
+        // The image of a live icon that the map does not have is asked for with `styleimagemissing`, as for an icon of a tile, and
+        // the icon is drawn when the image arrives (#4357). (The listener gives the image 300 ms later, after the first frames.)
+        const liveMissing = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:100'}));
+            const late = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="#00c000"/></svg>', asked = [];
+            const desc = images => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                images, sources: {v: {type: 'geojson', live: {}}}, data: {v: {type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]}},
+                layers: [{id: 'liveMissing', type: 'symbol', source: 'v', layout: {'icon-image': 'late-4357'}}]});
+            const host = t.lib.createMap(el, desc({}));
+            host.listen('styleimagemissing', e => { asked.push(e.id); if (e.id === 'late-4357') setTimeout(() => host.update(desc({'late-4357': late})), 300); });
+            const green = async () => {
+                const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                c.drawImage(i, 0, 0);
+                const d = c.getImageData(0, 0, i.width, i.height).data;
+                let n = 0;
+                for (let p = 0; p < d.length; p += 4) if (d[p + 1] > 120 && d[p] < 100 && d[p + 2] < 100) n++;
+                return n;
+            };
+            let n = 0;
+            for (const end = performance.now() + 8000; performance.now() < end && !(n = await green());) await new Promise(r => setTimeout(r, 100));
+            host.destroy(); el.remove();
+            return {asked, green: n};
+        }, renderer);
+        check(`[${renderer}] the missing image of a live icon is asked for with styleimagemissing, and the icon is drawn when it arrives (#4357)`,
+            liveMissing.asked.includes('late-4357') && liveMissing.green > 100, JSON.stringify(liveMissing));
         // The code of the animations is the part `animate`, which loads on demand (#1870). A map without animations does not
         // request it, and the first description with them requests it once for the map; the live point is then drawn. With
         // reduced motion, a loop keeps its first value, and a feature without an id gets a message. (A new page: the page
