@@ -321,7 +321,8 @@ export default async function requests({page, mode}) {
     }
     // #3907: a style that changes the `font-faces` of a family takes the old faces out and loads the new ones, and a style that
     // goes back loads the first ones again. The square font draws "HHHH" at text-size 20 about 88 pixels wide, a font of the
-    // device about 60: a query 38 pixels right of the point finds the label only in the square font. Both renderers.
+    // device about 60: a query 38 pixels right of the point finds the label only in the square font. Both renderers. (Firefox
+    // keeps drawing a deleted face in a worker under its family name: `without` was 1 on the worker renderer there; #4183.)
     if (mode === 'main') {
         const {squareFont} = await import('../fixtures/square-font.mjs');
         await page.route(/\/fonts3907\//, route => route.fulfill({status: 200, contentType: 'font/ttf', body: squareFont()}));
