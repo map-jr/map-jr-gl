@@ -2989,6 +2989,22 @@ server render: "<option name>" is <size>. Pass the <option name> in CSS pixels a
 server render: "<option name>" is <size>. Pass the <option name> in CSS pixels as a number greater than 0, for example <option name>: 500.
 ```
 
+## E1870
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E1870 https://map-jr.org/e/1870 property=… id=…
+```
+
+`Development build`
+
+```text
+animations: "<property>" of the layer "<id>" is not a number or a color, and it is not animated. Animate a number or a color.
+```
+
 ## E4070
 
 `Warning` `Both entries`
@@ -3019,6 +3035,22 @@ The layer "<layer>" is left out: <reason>. Correct its paint, layout or filter v
 
 ```text
 addLayer: the layer "<id>" names the source "<source>", which the style does not have. Add the source first.
+```
+
+## E11870
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E11870 https://map-jr.org/e/11870 property=… id=…
+```
+
+`Development build`
+
+```text
+animations: "<property>" of the layer "<id>" has a value for each feature, and only a value for the whole layer is animated. Use a value without "get" and "feature-state".
 ```
 
 ## E14070
@@ -3053,6 +3085,22 @@ The source "<source name>" has no list of tile URLs in "tiles". Give "tiles" as 
 addSource: the style has a source with the id "<id>" already. Remove that source first, or use another id.
 ```
 
+## E21870
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E21870 https://map-jr.org/e/21870 source=… geometryType=…
+```
+
+`Development build`
+
+```text
+data: the source "<source>" has the option "live", which draws Point features only, and a <geometryType> is left out. Put lines and polygons in a source without "live".
+```
+
 ## E24070
 
 `Warning` `Both entries`
@@ -3069,6 +3117,22 @@ addSource: the style has a source with the id "<id>" already. Remove that source
 font-faces: the face of "<font name>" has a "url" that is not a URL or a "unicode-range" that is not a list, and it is left out. Correct that face.
 ```
 
+## E31870
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E31870 https://map-jr.org/e/31870 source=…
+```
+
+`Development build`
+
+```text
+data: a feature of the source "<source>" has no "id", and the option "live" needs one to move the point. Give each feature an "id" at the top level of the feature.
+```
+
 ## E34070
 
 `Warning` `Both entries`
@@ -3083,6 +3147,38 @@ font-faces: the face of "<font name>" has a "url" that is not a URL or a "unicod
 
 ```text
 The entry at index <index> of "sprite" has no "url", and it is left out. Give each entry an "id" and a "url".
+```
+
+## E41870
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E41870 https://map-jr.org/e/41870 source=…
+```
+
+`Development build`
+
+```text
+data: the source "<source>" has the option "live", which takes GeoJSON objects and not a URL. Load the GeoJSON with fetch() and pass the object.
+```
+
+## E51870
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E51870 https://map-jr.org/e/51870 id=… type=… source=…
+```
+
+`Development build`
+
+```text
+layers: the layer "<id>" is of the type "<type>", and the source "<source>" has the option "live", which only "circle" layers draw. Use a circle layer, or a source without "live" for this layer.
 ```
 
 ## E4071

@@ -1,5 +1,5 @@
 /**
- * The parts of the worker code that only some maps need (#79; the globe, #2006; the cut of tiles for the globe, #2075; the layer types heatmap, hillshade and color-relief, #2215; the queries of features, #2342; the table of color names, #72; the decoder of MapLibre Tiles, #1436; the projections of `addProjection`, #1729; the debug drawing, #3075; fill-extrusion-rounded-corner-distance, #1693; fill-extrusion-roof-shape, #3814; vertical text, #3122; space, the stars and the Milky Way around the globe, #4108). In the worker file they are files of their own
+ * The parts of the worker code that only some maps need (#79; the globe, #2006; the cut of tiles for the globe, #2075; the layer types heatmap, hillshade and color-relief, #2215; the queries of features, #2342; the table of color names, #72; the decoder of MapLibre Tiles, #1436; the projections of `addProjection`, #1729; the debug drawing, #3075; fill-extrusion-rounded-corner-distance, #1693; fill-extrusion-roof-shape, #3814; vertical text, #3122; space, the stars and the Milky Way around the globe, #4108; the animations, #1870). In the worker file they are files of their own
  * (`map-jr-gl-worker-<name>.js`), which the worker loads when a map needs one (see `fromUrl` in worker.ts). On the
  * page they are chunks that load on demand, and the built files that contain everything (the server renderer, the
  * worker inside the standalone build) import them (the plugin `all-in-one` of build.mjs).
@@ -25,6 +25,7 @@ export interface Parts {
     roofs: typeof import('../tiles/roof-shapes.ts');
     vertical: typeof import('../labels/vertical.ts');
     space: typeof import('../geo/space.ts');
+    animate: typeof import('./animate.ts');
 }
 export type PartName = keyof Parts;
 
@@ -46,6 +47,7 @@ const loaders: {[K in PartName]: () => Promise<Parts[K]>} = {
     roofs: () => import('../tiles/roof-shapes.ts'),
     vertical: () => import('../labels/vertical.ts'),
     space: () => import('../geo/space.ts'),
+    animate: () => import('./animate.ts'),
 };
 
 /** How this thread loads a part. The worker file replaces it with a loader from URLs. */
