@@ -385,7 +385,8 @@ export class Marker extends Overlay {
         this.el.addEventListener('pointerdown', e => this.startDrag(e));
         this.setDraggable(!!options.draggable);
     }
-    addTo(map: Map) { this.attach(map); return this; }
+    // (A marker that is on a map leaves it first, and its open popup closes, as in MapLibre GL JS.)
+    addTo(map: Map) { this.remove(); this.attach(map); return this; }
     remove() { this.popup?.remove(); this.detach(); return this; }
     // (A marker with a popup is a button for the keyboard and for assistive technology. An element that has a role or a
     // tab position of its own keeps it.)

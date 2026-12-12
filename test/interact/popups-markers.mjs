@@ -704,6 +704,7 @@ export default async function popupsMarkers({page, mode}) {
     await markerGestures({page, mode});
     await popupOffset({page, mode});
     await defaultPinAnchor({page, mode});
+    await overlayFaults({page, mode});
 }
 
 // A drag, a wheel and a double-click that start on a Marker move the map as on the canvas, as in MapLibre GL JS, where the
@@ -811,4 +812,36 @@ async function defaultPinAnchor({page, mode}) {
             out.offset === '0,-14' && out.ownOffset === '2,3' && out.boxOffset === '0,0' && out.cx === 0 && out.cy === -14 && Math.abs(out.tipY) <= 1 && Math.abs(out.gap - 48) <= 2, JSON.stringify(out));
     } catch (e) { check(`[${mode}] the default pin of #4312: the test run was completed`, false, String(e.message).split('\n')[0]); }
     finally { await page.evaluate(() => { window.dpMap?.remove(); window.dpEl?.remove(); }).catch(() => {}); }
+}
+
+// #4311: seven behaviors of Marker and Popup in the compat entry that follow MapLibre GL JS.
+async function overlayFaults({page, mode}) {
+    try {
+        await page.evaluate(async renderer => {
+            const mod = window.ofMod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const box = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:1000'}));
+            const make = (el, center) => new mod.Map({container: el, renderer, attributionControl: false, center, zoom: 3, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            window.ofEls = [box(), box()];
+            window.ofMaps = [make(window.ofEls[0], [0, 0]), make(window.ofEls[1], [170, 0])];
+            await Promise.all(window.ofMaps.map(m => new Promise(r => m.once('load', r))));
+        }, mode);
+        // A marker that is added to a map again, here or on another map, closes its open popup first, as in MapLibre GL JS.
+        const again = await page.evaluate(() => {
+            const mod = window.ofMod, [m, other] = window.ofMaps;
+            const popup = new mod.Popup({animate: false}).setText('A'), marker = new mod.Marker().setLngLat([0, 0]).setPopup(popup).addTo(m);
+            let closes = 0;
+            popup.on('close', () => closes++);
+            marker.togglePopup();
+            marker.addTo(m);
+            const same = {open: popup.isOpen(), closes};
+            marker.togglePopup();
+            marker.addTo(other);
+            const out = {same, open: popup.isOpen(), closes, onOld: window.ofEls[0].contains(popup.getElement()), markerOnNew: window.ofEls[1].contains(marker.getElement())};
+            marker.remove();
+            return out;
+        });
+        check(`[${mode}] compat: Marker.addTo on a marker that is on a map closes its open popup and fires close, as in MapLibre GL JS (#4311)`,
+            !again.same.open && again.same.closes === 1 && !again.open && again.closes === 2 && !again.onOld && again.markerOnNew, JSON.stringify(again));
+    } catch (e) { check(`[${mode}] the overlay faults of #4311: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    finally { await page.evaluate(() => { for (const m of window.ofMaps ?? []) m.remove(); for (const el of window.ofEls ?? []) el.remove(); }).catch(() => {}); }
 }
