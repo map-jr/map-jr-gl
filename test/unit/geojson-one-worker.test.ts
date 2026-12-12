@@ -15,7 +15,7 @@ function engine() {
         query: (_url: string, q: any) => { log.push([i, 'query', q.source]); return Promise.resolve([]); },
         cancel() {}, need() {},
     }));
-    const tr = {proj: {name: 'mercator', x: (lng: number) => (lng + 180) / 360, y: () => 0.4}, zoom: 3};
+    const tr = {proj: {name: 'mercator', x: (lng: number) => (lng + 180) / 360, y: () => 0.4}, zoom: 3, project: () => [0, 0]};
     const e: any = Object.assign(Object.create(Engine.prototype), {
         backends, tr, tiles: new Map(), nextBackend: 0, nextReq: 1, tilesVersion: 0, frameNo: 1, dpr: 1, seq: 0,
         geoHomes: new Map(), stateLog: new Map(), sourceSigs: new Map(), zoomBuilt: new Set(),
