@@ -161,7 +161,11 @@ export default async function demoMap({page, mode, workerCan}) {
             // (The camera of the next `render` is the second one of the next entry.)
             const d = offs.map((o, i) => !o.at ? Infinity : Math.min(...[...o.cams, ...(offs[i + 1] ? [offs[i + 1].cams[1]] : [])].map(q => Math.hypot(o.at.x - q.x, o.at.y - q.y))));
             return {frames: d.length, over2px: d.filter(v => v > 2).length, worst: +Math.max(0, ...d).toFixed(2)}; });
-    })().catch(e => ({error: String(e)}));
+    })().catch(async e => {
+        // (A throw must not leave the map with the busy `render` listener on the page: every later check would run slowly.)
+        await page.evaluate(() => { window.trailMap?.remove(); document.getElementById('trail-4063')?.remove(); }).catch(() => {});
+        return {error: String(e)};
+    });
     check(`[${mode}] on a page whose render listener is busy for 40 ms, project() puts a circle within 2 px of where the canvas shows it in the frames of a wheel zoom (#4063)`,
         trail.frames >= 3 && trail.over2px <= trail.frames / 10, JSON.stringify(trail));
 
