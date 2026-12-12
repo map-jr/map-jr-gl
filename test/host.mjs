@@ -2471,6 +2471,48 @@ for (const renderer of renderers) {
             return {notIdle: samples.filter(v => !v).length, moved};
         }, renderer);
         check(`[${renderer}] a map that follows a live point with a loop stays idle while new positions come (#1870)`, followIdle.notIdle === 0 && followIdle.moved > 0.0005, JSON.stringify(followIdle));
+        // With 3D terrain a live point stands on the ground and the terrain in front hides it, as a circle of a tile (#4359):
+        // a red tiled circle and a green live one at the same distance from the camera have the same row on the screen. The
+        // terrain is 1792 m everywhere ("flat"), or 0 m in the first two columns of the elevation tile east of 0 degrees and
+        // 1792 m east of them ("step": the points are 3.6 pixels of that tile east of its corner, and the bearing 90 puts
+        // both at the same distance). In "ridge", a ridge of 2816 m in the first two rows of each elevation tile hides both
+        // points behind it (without the ridge, they are 10 px below the top of the map).
+        const liveGround = await page.evaluate(async renderer => {
+            const t = window.t, out = {};
+            for (const kind of ['flat', 'step', 'ridge']) {
+                const step = kind === 'step', ridge = kind === 'ridge';
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+                g.fillStyle = ridge ? 'rgb(128,0,0)' : 'rgb(135,0,0)'; g.fillRect(0, 0, 256, 256); // 0 m or 1792 m in the terrarium encoding
+                if (step) { g.fillStyle = 'rgb(128,0,0)'; g.fillRect(0, 0, 2, 256); } // 0 m
+                if (ridge) { g.fillStyle = 'rgb(139,0,0)'; g.fillRect(0, 0, 256, 2); } // 2816 m
+                const pt = d => ({type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: step ? [0.02, -d] : [d, ridge ? 0.006 : 0]}});
+                const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [step ? 0.02 : 0, ridge ? -0.03 : 0], zoom: 14, pitch: 60, bearing: step ? 90 : 0},
+                    style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 10}}, terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                    sources: {tiled: {type: 'geojson'}, live: {type: 'geojson', live: {glide: 0}}}, data: {tiled: pt(-0.002), live: pt(0.002)},
+                    layers: [{id: 'tiled', type: 'circle', source: 'tiled', paint: {'circle-radius': 8, 'circle-color': '#f00'}}, {id: 'live', type: 'circle', source: 'live', paint: {'circle-radius': 8, 'circle-color': '#0f0'}}]});
+                await t.idle(host).catch(() => {});
+                // The mean row of the red pixels and of the green pixels, once both are drawn (or after 5 s; 2 s in "ridge", where neither is).
+                let rows;
+                for (const end = performance.now() + (ridge ? 2000 : 5000); performance.now() < end; await new Promise(r => setTimeout(r, 100))) {
+                    const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                    cx.drawImage(i, 0, 0);
+                    const d = cx.getImageData(0, 0, i.width, i.height).data, sum = {r: [0, 0], g: [0, 0]};
+                    for (let p = 0; p < d.length; p += 4) {
+                        const k = d[p] > 200 && d[p + 1] < 80 && d[p + 2] < 80 ? 'r' : d[p + 1] > 200 && d[p] < 80 && d[p + 2] < 80 ? 'g' : '';
+                        if (k) { sum[k][0]++; sum[k][1] += Math.floor(p / 4 / i.width); }
+                    }
+                    rows = {red: sum.r[0] ? sum.r[1] / sum.r[0] : null, green: sum.g[0] ? sum.g[1] / sum.g[0] : null, height: i.height};
+                    if (rows.red !== null && rows.green !== null) break;
+                }
+                out[kind] = rows;
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer);
+        check(`[${renderer}] with 3D terrain a live point stands on the ground, as a circle of a tile does (#4359)`,
+            ['flat', 'step'].every(k => liveGround[k].red !== null && liveGround[k].green !== null && Math.abs(liveGround[k].red - liveGround[k].green) < 2 * liveGround[k].height / 400)
+            && liveGround.ridge.red === null && liveGround.ridge.green === null, JSON.stringify(liveGround));
         // The code of the animations is the part `animate`, which loads on demand (#1870). A map without animations does not
         // request it, and the first description with them requests it once for the map; the live point is then drawn. With
         // reduced motion, a loop keeps its first value, and a feature without an id gets a message. (A new page: the page

@@ -11,6 +11,7 @@ import {EXTENT, latFromMerc, lngFromMerc, mercX, mercY, type Transform} from '..
 import {compileProp, warnOnce, type Feature, type Prop} from '../style/expr.ts';
 import {SPEC, blend, ease, mapTranslate, type CompiledLayer, type LayerAnimation} from '../style/style.ts';
 import type {Command} from './engine.ts';
+import type {Scene} from './gl.ts';
 
 type Item = LayerAnimation & {still?: boolean};
 
@@ -143,10 +144,11 @@ function animateLayer(l: CompiledLayer, a: Item, start: number, live: boolean, c
  * The circles of a live source, drawn by the renderer (`this` is the GLRenderer of gl.ts). Each point is a tile of its own
  * whose corner is the point: the place of the point is in the matrix, which is computed in double precision at each frame,
  * and the four vertices are at 0, 0. Each paint value is evaluated for the point and goes to the GPU as a uniform, so a
- * point can move and change at each frame with no new buffer. (With 3D terrain the circle is at the height 0.)
+ * point can move and change at each frame with no new buffer. With 3D terrain the circle stands on the ground and is hidden
+ * behind it, as a circle of a tile is (#4359).
  */
-export function drawLive(this: any, L: CompiledLayer, points: LiveAt[], tr: Transform) {
-    const gl: WebGL2RenderingContext = this.gl, zoom = tr.zoom, p = L.p, u = this.use('circle', tr), z = Math.max(0, Math.floor(zoom)), n = 2 ** z;
+export function drawLive(this: any, L: CompiledLayer, points: LiveAt[], s: Scene) {
+    const tr = s.tr, t = s.terrain, gl: WebGL2RenderingContext = this.gl, zoom = tr.zoom, p = L.p, u = this.use('circle', tr), z = Math.max(0, Math.floor(zoom)), n = 2 ** z;
     if (!this.liveQuad) {
         this.liveQuad = gl.createVertexArray()!;
         gl.bindVertexArray(this.liveQuad);
@@ -159,14 +161,15 @@ export function drawLive(this: any, L: CompiledLayer, points: LiveAt[], tr: Tran
     // (Attributes without a buffer read these constants: the place 0, 0, a white color, the radius 1 and no part of the next zoom.)
     gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.vertexAttrib4f(12, 1, 1, 1, 1); gl.vertexAttrib2f(2, 0, 0); gl.vertexAttrib1f(3, 1); gl.vertexAttrib1f(5, 1);
     gl.vertexAttrib4f(4, 1, 1, 1, 1); gl.vertexAttrib4f(10, 1, 1, 1, 1); gl.vertexAttrib2f(6, 0, 0); gl.vertexAttrib1f(9, 0); gl.vertexAttrib1f(11, 0);
-    this.bindDem(u, null, 0, 0);
     gl.uniform4f(u.u_zt, 0, 0, 0, 0);
     gl.uniform2f(u.u_ct, 0, 0);
     gl.uniform1f(u.u_scale, tr.worldSize / n / EXTENT);
     gl.uniform1f(u.u_cam, tr.cameraDistance);
     gl.uniform4f(u.u_clip, -1, -1, 1, 1);
-    gl.uniform1f(u.u_lift, 0);
+    // (The lift and the depth of the ground on the screen as for the circles of a tile: see the circles of drawLayers in gl.ts.)
+    gl.uniform1f(u.u_lift, t && this.depthTex ? 40075016.686 / 2 ** zoom / 32 * Math.max(1, t.exaggeration) : 0);
     gl.uniform1i(u.u_depth, 2);
+    if (t && this.depthTex) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.depthTex); gl.activeTexture(gl.TEXTURE0); }
     const ctx = {zoom, f: null as Feature | null};
     for (const {x, y, f} of points) {
         ctx.f = f;
@@ -181,6 +184,10 @@ export function drawLive(this: any, L: CompiledLayer, points: LiveAt[], tr: Tran
         gl.uniform2f(u.u_pitch, +(p.pitchAlign.eval(zoom, f) === 'map'), +(p.pitchScale.eval(zoom, f) !== 'viewport'));
         // (The copy of the world that is nearest to the center of the map.)
         const id = {z, x: x * n, y: y * n, w: Math.round(tr.mx - x), key: ''};
+        // With 3D terrain the heights are those of the elevation tile under the point, moved so that the corner of the
+        // quad (the point) reads the place of the point in that tile. Without a tile the height is that of the center.
+        const cx = Math.floor(id.x), cy = Math.floor(id.y), dem = t?.dem({z, x: ((cx % n) + n) % n, y: cy, w: 0, key: ''}), r = dem?.rect;
+        this.bindDem(u, dem && {...dem, rect: [r![0] + (id.x - cx) * r![2], r![1] + (id.y - cy) * r![2], r![2], r![3]]}, t?.exaggeration ?? 0, t ? tr.elevation : 0);
         this.placeTile(u, id, tr.tileMatrix4(id));
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }

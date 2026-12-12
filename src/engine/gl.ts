@@ -1623,7 +1623,7 @@ export class GLRenderer {
             }
             if ((L.type === 'fill-extrusion' || L.type === 'circle' && !!s.terrain) !== (pass === 'buildings') && pass !== 'all') continue;
             const live = L.type === 'circle' ? s.live?.get(L.source!) : undefined;
-            if (live) { s.anim!.drawLive.call(this, L, live, tr); continue; }
+            if (live) { s.anim!.drawLive.call(this, L, live, s); continue; }
             if (L.type === 'background' && this.globe && pass === 'all') {
                 // On the globe the background covers the sphere, tile by tile, and not the whole canvas.
                 const name = L.p.pattern.eval(zoom), place = name != null ? pattern(name, L.p.opacity.eval(zoom)) : null;
