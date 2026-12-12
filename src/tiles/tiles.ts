@@ -1,5 +1,5 @@
 import {compileLayer, type CompiledLayer, type LayerJSON} from '../style/style.ts';
-import {compileFor, geo, mergeFeatureState, warnOnce, type MapStates} from '../style/expr.ts';
+import {compileFor, geo, loadMore, mergeFeatureState, warnOnce, type MapStates} from '../style/expr.ts';
 import {buildTile, corners, roofs, packLabels, toGL, unpackLabels, type GlobeBuild, type GlobeCut, type TileGL, type TileIR, type TileLayers} from './tile.ts';
 import {labelShape} from '../labels/label-shape.ts';
 import {decodeElevation, type DemEncoding} from './elevation.ts';
@@ -201,7 +201,11 @@ export class TileBuilder {
     /** (In a projection of `addProjection`, the worker first makes the projection, see projection-handler.ts. A tile waits for that too.) */
     async setGeoJSON(source: string, data: unknown, options?: GeoJSONOptions, maxzoom?: number) {
         const g = await part('geojson'), crs = options?.crs && part('crs').then(p => p.crsReady(options.projection!, options.crs!));
-        if (crs) { this.crsWaits.set(source, crs); await crs; }
+        // (The filter and the cluster properties of a source can use an operator whose code loads on demand: a tile of the
+        // source waits for that code as it waits for the projection, #4430. Without such an operator nothing is awaited here,
+        // so that a tile that was asked for after this call still finds the data.)
+        const more = loadMore([options?.filter, options?.clusterProperties], () => part('within')), wait = crs && more ? Promise.all([crs, more]) : crs || more;
+        if (wait) { this.crsWaits.set(source, wait); await wait; }
         // (The filter and the clusterProperties are compiled after the awaits, when another map or render can have set its global state: #4376.)
         compileFor(this.states);
         this.geojson.set(source, g.prepareSource(data, options, maxzoom));
@@ -386,7 +390,7 @@ export class TileBuilder {
         // The code of the queries is a part that loads on demand (parts.ts): it loads while the tile is read.
         const code = part('query');
         // (A filter of the question can use them where the style does not.)
-        if (!this.geo && /"(within|distance)"/.test(JSON.stringify(q.filter ?? null))) this.geo = this.loadGeo();
+        if (!this.geo) this.geo = loadMore([q.filter, q.sets], () => part('within'));
         if (this.geo) await this.geo;
         if (url.startsWith(GEOJSON_PREFIX)) return this.find(await code, await this.slice(url), q);
         if (url.startsWith('contour://')) return this.find(await code, (await this.contour(url)).layers, q);

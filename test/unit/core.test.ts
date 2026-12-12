@@ -16,6 +16,7 @@ import {cleanCredits} from '../../src/server/svg.ts';
 import {decodePNG, decodeWebPLossless} from '../../src/server/webp.ts';
 import {deflateSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
+import './fixtures/more-expressions.ts';
 
 // A real OpenMapTiles tile of lower Manhattan (© OpenStreetMap contributors, via OpenFreeMap).
 const TILE = {z: 14, x: 4823, y: 6160}, bytes = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));

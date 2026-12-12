@@ -2,8 +2,8 @@
 // give a result at once for the sources whose data the page has. The page loads this file only when the style has
 // such a source, because it needs the expression compiler (for the filters of layers).
 import type {Transform} from '../geo/geo.ts';
-import {prepareSource, sliceGeoJSON, type GeoJSONOptions, type PreparedSource} from '../tiles/geojson.ts';
-import {compileProp} from '../style/expr.ts';
+import {moreFor, prepareSource, sliceGeoJSON, type GeoJSONOptions, type PreparedSource} from '../tiles/geojson.ts';
+import {compileProp, geo, loadMore} from '../style/expr.ts';
 import {circleCenters, circleRadius, circleTouches, featureKey, moveReach, movedCenter, pitchedCircles, queryTile, setReach, shiftBox, tileShift, tilesUnderBox, type QueriedFeature, type QuerySet} from '../tiles/query.ts';
 
 // (By the data and the name of the projection: the features are cut in the projection of the map.)
@@ -11,6 +11,10 @@ const prepared = new WeakMap<object, Record<string, PreparedSource>>();
 
 /** The features of one GeoJSON source that the given style layers draw in a rectangle of the screen. */
 export function queryGeoJSON(source: string, spec: GeoJSONOptions & {data: object; maxzoom?: number}, tr: Transform, box: number[], sets: QuerySet[], /** The feature state of the source, by "sourceLayer|id". */ states?: Record<string, Record<string, unknown>>): QueriedFeature[] {
+    // The code of the operators that load on demand (`within`, `distance`, and MORE_OPS in expr.ts) starts to load when the
+    // source or a layer uses one. This result is made at once, so the first query before the code has arrived leaves out
+    // the features that such a filter decides; the complete result, which is a promise, has them (#4430).
+    if (!geo.code) { const load = () => import('../style/within.ts'); void moreFor(spec, load); void loadMore(sets.map(s => [s.filter, s.also]), load); }
     const proj = tr.proj.name, byProj = prepared.get(spec.data) ?? {};
     prepared.set(spec.data, byProj);
     const data = byProj[proj] ??= prepareSource(spec.data, {...spec, projection: proj}, spec.maxzoom ?? 18);

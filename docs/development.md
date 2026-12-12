@@ -514,7 +514,7 @@ part of the library that they belong to (#104):
 | `src/style/expr.ts` | The expressions |
 | `src/style/expr-check.ts` | The type check of an expression, in the development build only |
 | `src/style/resolve.ts` | A style made ready for the engine on the page |
-| `src/style/within.ts` | The expressions `within` and `distance`, a part of the worker that loads on demand |
+| `src/style/within.ts` | The expressions `within` and `distance` and nine operators that few styles use (`format`, `slice` and others; `MORE_OPS` in `src/style/expr.ts`, #4430), a part of the worker that loads on demand |
 | `src/style/markers.ts` | SVG templates, and the fields `data`, `sources` and `layers` of the description in a style |
 | `src/style/color-names.ts` | The CSS color names |
 | `src/style/style-images.ts` | The images in `metadata['map-jr:images']` of a style (#495) |

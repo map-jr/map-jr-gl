@@ -7,6 +7,7 @@ import {compileFilter, compileProp} from '../../src/style/expr.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import './fixtures/more-expressions.ts';
 
 const require = createRequire(import.meta.url);
 const spec = createRequire(require.resolve('maplibre-gl/package.json'))('@maplibre/maplibre-gl-style-spec');

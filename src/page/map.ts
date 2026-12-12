@@ -2039,7 +2039,8 @@ export class Map {
         const index = (async () => {
             const data = typeof spec.data === 'string' ? await readJSON(await this.fetchAs('Source')(absolute(spec.data, this.styleBase)), MAX_GEOJSON_BYTES, 'GeoJSON', spec.data) : spec.data;
             // Loaded only when a page asks about clusters, so that the page script stays small.
-            const {prepareSource} = await import('../tiles/geojson.ts');
+            const {prepareSource, moreFor} = await import('../tiles/geojson.ts');
+            await moreFor(spec, () => import('../style/within.ts'));
             return prepareSource(data, {...spec, projection: key.split(',')[3]}, spec.maxzoom ?? 18);
         })();
         this.clusterIndexes.set(id, {data: spec.data, key, index});

@@ -28,6 +28,7 @@ import {httpError, requestError} from './tiles/requests.ts';
 import {notJSON} from './tiles/bounds.ts';
 import {PM_PREFIX, fetchTile} from './tiles/tile-fetch.ts';
 import {decodeImage, decodePNG, imageSize, decodeWebPLossless, pngTranslucent} from './server/webp.ts';
+
 export {decodePNG, decodeWebPLossless, type ImageDecoder};
 // The server has no canvas to ask for the value of a color name: it takes the table (#72).
 useColorNames(NAMED);

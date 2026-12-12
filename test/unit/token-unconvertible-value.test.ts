@@ -8,6 +8,7 @@ import {compileLayer} from '../../src/style/style.ts';
 import {buildTile} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 import {renderToSVG} from '../../src/server.ts';
+import './fixtures/more-expressions.ts';
 
 const bad = JSON.parse('{"toString": 1, "valueOf": 1}');
 const collection = {type: 'FeatureCollection', features: [

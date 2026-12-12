@@ -11,7 +11,12 @@ import {cleanSVG} from './clean-svg.ts';
 import {joinLines} from './join-lines.ts';
 import {cutGlobe, disc, halo, horizonOf, onGlobe} from './horizon.ts';
 import {cssFamilies, splitFontKey} from '../style/resolve.ts';
-import {type RGBA, IMAGE_OR, colorT, paintT, compileProp} from '../style/expr.ts';
+import {type RGBA, IMAGE_OR, colorT, geo, paintT, compileProp} from '../style/expr.ts';
+import * as moreExpressions from '../style/within.ts';
+
+// The server renderer contains each part of the worker, so the operators of expressions that load on demand in a
+// browser (`within`, `distance` and the operators of `more` in src/style/within.ts, #4430) are there from the start.
+geo.code = moreExpressions;
 
 /**
  * The path units of a pixel on the screen of a tilted view, where `cut` and `hide` work. The paths are written at the

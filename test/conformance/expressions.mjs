@@ -13,11 +13,12 @@ const root = path.resolve(import.meta.dirname, '../..'), repo = path.join(root, 
 const commit = 'f94442fd4c768a40f1896630ccb64dd50067d94b';
 if (!existsSync(repo)) execSync(`git init -q "${repo}" && git -C "${repo}" fetch -q --depth 1 https://github.com/maplibre/maplibre-style-spec.git ${commit} && git -C "${repo}" checkout -q FETCH_HEAD`, {stdio: 'inherit'});
 // (Node has no canvas to ask for the value of a color name: each bundle takes the table, src/style/color-names.ts.)
-await build({stdin: {contents: "export * from './src/style/expr.ts'; import {useColorNames} from './src/style/expr.ts'; import {NAMED} from './src/style/color-names.ts'; useColorNames(NAMED);", resolveDir: root, loader: 'ts'}, bundle: true, format: 'esm', outfile: path.join(root, '.cache/expr.mjs'), logLevel: 'error'});
-const {compileExpr, compileProp, parseColor, compileFor, pickImage, geo} = await import(path.join(root, '.cache/expr.mjs'));
-// The code of "within" and "distance", which the tile builder loads on demand (src/style/within.ts, #1707).
-await build({entryPoints: [path.join(root, 'src/style/within.ts')], bundle: true, format: 'esm', outfile: path.join(root, '.cache/within.mjs'), logLevel: 'error'});
-geo.code = await import(path.join(root, '.cache/within.mjs'));
+await build({stdin: {contents: "export * from './src/style/expr.ts'; export * as withinCode from './src/style/within.ts'; import {useColorNames} from './src/style/expr.ts'; import {NAMED} from './src/style/color-names.ts'; useColorNames(NAMED);", resolveDir: root, loader: 'ts'}, bundle: true, format: 'esm', outfile: path.join(root, '.cache/expr.mjs'), logLevel: 'error'});
+const {compileExpr, compileProp, parseColor, compileFor, pickImage, geo, withinCode} = await import(path.join(root, '.cache/expr.mjs'));
+// The code of "within" and "distance" and of the operators that few styles use, which the tile builder loads on
+// demand (src/style/within.ts, #1707, #4430). It is in the same bundle as the compiler, because it reads values of
+// src/style/expr.ts (the set of the colors): a bundle of its own would have a second copy of that module.
+geo.code = withinCode;
 // The type check of the development build (#1748): the fixtures that expect a compile error run against it.
 await build({stdin: {contents: "export {expressionErrors} from './src/style/expr-check.ts'; export {zoomCurveError} from './src/page/mistakes.ts'; import {useColorNames} from './src/style/expr.ts'; import {NAMED} from './src/style/color-names.ts'; useColorNames(NAMED);", resolveDir: root, loader: 'ts'},
     bundle: true, format: 'esm', outfile: path.join(root, '.cache/expr-check.mjs'), logLevel: 'error', define: {__DEV__: 'true'}});

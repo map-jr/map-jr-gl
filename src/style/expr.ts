@@ -46,7 +46,7 @@ function byName(s: string): string | undefined {
     return a === ctx!.fillStyle ? a as string : undefined;
 }
 /** Arrays known to be colors, so interpolation can treat them differently from plain number arrays. */
-const COLORS = new WeakSet<object>();
+export const COLORS = new WeakSet<object>();
 const color = (c: RGBA): RGBA => { COLORS.add(c); return c; };
 
 export function parseColor(input: string): RGBA | null {
@@ -219,7 +219,20 @@ export function compileFor(states: MapStates) { compiling = states; }
  * one sets `geo.wanted`; the tile builder then loads the part and sets `geo.code`, and sets `geo.tile` to the tile that
  * it builds or queries. Without the code (the part failed to load), `within` gives false and `distance` NaN.
  */
-export const geo: {wanted?: boolean; code?: typeof import('./within.ts'); tile?: [number, number, number]} = {};
+export const geo: {wanted?: boolean; /** An operator of MORE_OPS was compiled: the engine evaluates such an expression too, where `within` and `distance` are for the tile builder. */ more?: boolean; code?: typeof import('./within.ts'); tile?: [number, number, number]} = {};
+/** Whether a piece of a style (a filter, a property, a sky) names `within`, `distance` or an operator of MORE_OPS. */
+export const usesMore = (json: unknown) => USES_MORE.test(JSON.stringify(json ?? null));
+/**
+ * Loads the code of `geo` when `json` uses `within`, `distance` or an operator of MORE_OPS and the code is not there:
+ * for an expression that is evaluated where no style is compiled first (the filter of a query, the filter and the
+ * cluster properties of a GeoJSON source, the sky and the light). `load` gives the part (`part('within')` of
+ * src/engine/parts.ts). The result is a promise for code that can wait, and nothing when there is nothing to load. A
+ * failed load warns once, as the load for a style does.
+ */
+export function loadMore(json: unknown, load: () => Promise<NonNullable<typeof geo.code>>): Promise<void> | undefined {
+    if (geo.code || !usesMore(json)) return;
+    return load().then(m => { geo.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, '')));
+}
 
 /** An image inside label text (`format` with `image`) travels through the text as its name between these two characters. */
 /** Rich text (`format` with options): the size, font and color of the text that follows, between these two characters. */
@@ -255,7 +268,13 @@ export function colorRamp(expression: unknown, at?: ArrayLike<number>): Uint8Arr
 /** The `colorSpace` of a legacy function. */
 type Space = 'hcl' | 'lab' | 'oklab' | 'oklch';
 const SPACES: Record<string, Space | undefined> = {hcl: 'hcl', lab: 'lab', oklab: 'oklab', oklch: 'oklch'};
-const SURROGATE = /[\ud800-\udfff]/;
+export const SURROGATE = /[\ud800-\udfff]/;
+/**
+ * The operators that few styles use (#4430). Their code is in src/style/within.ts, the part of the worker that also has
+ * `within` and `distance`, and loads with it when a style uses one (`geo`).
+ */
+const MORE_OPS = 'collator|resolved-locale|to-rgba|join|split|array|index-of|slice|format';
+const MORE = new RegExp(`^(${MORE_OPS})$`), USES_MORE = new RegExp(`"(within|distance|${MORE_OPS})"`);
 
 // Colors in the CIELAB space (and its polar form, HCL), with the constants that MapLibre uses.
 const XN = 0.96422, ZN = 0.82521, T0 = 4 / 29, T1 = 6 / 29, T2 = 3 * T1 * T1, T3 = T1 * T1 * T1;
@@ -340,7 +359,7 @@ function lerpInSpace(from: RGBA, to: RGBA, t: number, space: Space): RGBA {
     return fromLab([mix(0), Math.cos(h) * ch, Math.sin(h) * ch, mix(3)]);
 }
 
-function colorize(v: any): any {
+export function colorize(v: any): any {
     return typeof v === 'string' ? (parseColor(v) ?? v) : v;
 }
 
@@ -410,22 +429,6 @@ function compileArray(e: any[], flags: Flags): Fn {
     const unsupported = (): Fn => { warnOnce(`E2148 Unsupported expression "${op}"`); return () => null; };
     switch (op) {
         case 'literal': { const v = e[1]; return () => v; }
-        case 'collator': {
-            const o = e[1] ?? {}, caseFn = compileExpr(o['case-sensitive'] ?? false, flags), marks = compileExpr(o['diacritic-sensitive'] ?? false, flags), locale = compileExpr(o.locale ?? null, flags);
-            const made = new Map<string, Intl.Collator>();
-            return c => {
-                const cs = !!caseFn(c), ds = !!marks(c), lang = locale(c), key = `${cs}|${ds}|${lang}`;
-                let k = made.get(key);
-                if (!k) {
-                    const options: Intl.CollatorOptions = {sensitivity: cs ? (ds ? 'variant' : 'case') : ds ? 'accent' : 'base', usage: 'search'};
-                    try { k = new Intl.Collator(lang ?? undefined, options); } catch { k = new Intl.Collator(undefined, options); } // a language tag that the browser does not know
-                    if (made.size >= 64) made.clear(); // (a locale from the data cannot grow it without limit)
-                    made.set(key, k);
-                }
-                return k;
-            };
-        }
-        case 'resolved-locale': { const k = arg(1); return c => { const v = k(c); return v instanceof Intl.Collator ? v.resolvedOptions().locale : null; }; }
         case 'semiliteral': {
             // An array whose items can be expressions; other values are literals.
             const v = e[1];
@@ -553,13 +556,6 @@ function compileArray(e: any[], flags: Flags): Fn {
                 return typeof v === 'object' ? JSON.stringify(v) : String(v);
             };
         }
-        case 'to-rgba': {
-            // An array that is not a color is a color written as [r, g, b] or [r, g, b, a], with r, g and b from 0 to 255.
-            const a = arg(1);
-            return c => { const v = colorize(a(c)); return !Array.isArray(v) ? null : COLORS.has(v) ? [v[0] * 255, v[1] * 255, v[2] * 255, v[3]] : [v[0], v[1], v[2], v[3] ?? 1]; };
-        }
-        case 'join': { const a = arg(1), b = arg(2); return c => { const v = a(c); return Array.isArray(v) ? v.join(b(c) ?? '') : null; }; }
-        case 'split': { const a = arg(1), b = arg(2); return c => String(a(c) ?? '').split(b(c) ?? ''); }
         case 'ln2': return () => Math.LN2;
         case 'to-number': case 'number': {
             const a = args();
@@ -592,15 +588,6 @@ function compileArray(e: any[], flags: Flags): Fn {
                 return null;
             };
         }
-        case 'array': {
-            // ["array", value, ...], ["array", type, value, ...] or ["array", type, length, value, ...]: the first value
-            // that is an array of that type of item and of that length. A length of null permits every length.
-            const typed = e.length > 2, sized = e.length > 3, a = args(1 + +typed + +sized), t = typed ? e[1] : 'value', n = sized ? e[2] : null;
-            return c => {
-                for (const f of a) { const v = f(c); if (Array.isArray(v) && (n === null || v.length === n) && (t === 'value' || v.every(x => typeof x === t))) return v; }
-                return null;
-            };
-        }
         case 'typeof': {
             const a = arg(1);
             return c => {
@@ -627,26 +614,7 @@ function compileArray(e: any[], flags: Flags): Fn {
                 return h.length > 0 && h.indexOf(n) >= 0; // an empty text has nothing in it, also for an empty needle (the fixture in/empty-string)
             };
         }
-        case 'index-of': {
-            const a = arg(1), b = arg(2), from = e.length > 3 ? arg(3) : null;
-            return c => {
-                const hay = b(c), needle = a(c), start = from ? from(c) : undefined;
-                if (!Array.isArray(hay) && typeof hay !== 'string') return -1;
-                if (typeof hay !== 'string' || !SURROGATE.test(hay)) return hay.indexOf(needle, start);
-                // Positions count whole characters, also for characters that take two code units.
-                const chars = [...hay], offset = chars.slice(0, start ?? 0).join('').length, at = hay.indexOf(needle, offset);
-                return at < 0 ? -1 : [...hay.slice(0, at)].length;
-            };
-        }
         case 'at': { const a = arg(1), b = arg(2); return c => b(c)?.[a(c)] ?? null; }
-        case 'slice': {
-            const a = args();
-            return c => {
-                const v = a[0](c), from = a[1](c), to = a[2] ? a[2](c) : undefined;
-                if (typeof v === 'string' && SURROGATE.test(v)) return [...v].slice(from, to).join('');
-                return typeof v === 'string' || Array.isArray(v) ? v.slice(from, to) : null;
-            };
-        }
         case '+': { const a = args(); return c => a.reduce((s, f) => s + f(c), 0); }
         case '*': { const a = args(); return c => a.reduce((s, f) => s * f(c), 1); }
         case '-': { const a = args(); return a.length === 1 ? c => -a[0](c) : c => a[0](c) - a[1](c); }
@@ -660,34 +628,6 @@ function compileArray(e: any[], flags: Flags): Fn {
         case 'rgb': case 'rgba': {
             const a = args();
             return c => color([a[0](c) / 255, a[1](c) / 255, a[2](c) / 255, a[3] ? a[3](c) : 1]);
-        }
-        case 'format': {
-            // Rich text is flattened to plain text, except for images, which stay in the string as markers (see
-            // IMAGE_OPEN) and are drawn in line with the text. A `coalesce` with an `image` is an image too: its names
-            // (see IMAGE_OR) go into the marker, and the shaper draws the first one that the map has.
-            const parts: Fn[] = [];
-            for (let i = 1; i < e.length; i++) {
-                const part = e[i];
-                if (Array.isArray(part) && (part[0] === 'image' || part[0] === 'coalesce' && part.some((x: unknown) => Array.isArray(x) && x[0] === 'image'))) {
-                    // An image with "vertical-align" gets a style marker that has only the alignment.
-                    const name = compileExpr(part, flags), o = e[i + 1], align = compileExpr(o && typeof o === 'object' && !Array.isArray(o) ? o['vertical-align'] ?? null : null, flags);
-                    parts.push(c => { const n = name(c), a = align(c); return n ? (a ? `${STYLE_OPEN}|||${a}${STYLE_CLOSE}` : '') + IMAGE_OPEN + n + IMAGE_CLOSE + (a ? STYLE_OPEN + STYLE_CLOSE : '') : ''; });
-                }
-                else if (typeof part !== 'object' || Array.isArray(part)) {
-                    // The options after a section change its size, font, color or vertical alignment. They go in the string as a marker
-                    // before the section (see STYLE_OPEN); an empty marker after the section ends them.
-                    const text = arg(i), o = e[i + 1], styled = o && typeof o === 'object' && !Array.isArray(o) && (o['font-scale'] != null || o['text-font'] != null || o['text-color'] != null || o['vertical-align'] != null);
-                    if (!styled) { parts.push(text); continue; }
-                    const scale = compileExpr(o['font-scale'] ?? null, flags), font = compileExpr(o['text-font'] ?? null, flags), tint = compileExpr(o['text-color'] ?? null, flags), align = compileExpr(o['vertical-align'] ?? null, flags);
-                    parts.push(c => {
-                        const t = textOf(text(c), '"format"');
-                        if (t === '') return '';
-                        const f = font(c), col = colorize(tint(c)), a = align(c);
-                        return `${STYLE_OPEN}${scale(c) ?? ''}|${f == null ? '' : String(f).replace(/\|/g, '')}|${Array.isArray(col) ? col.join(',') : ''}${a ? '|' + a : ''}${STYLE_CLOSE}${t}${STYLE_OPEN}${STYLE_CLOSE}`;
-                    });
-                }
-            }
-            return c => parts.map(f => textOf(f(c), '"format"')).join('');
         }
         case 'image': {
             // `params`: values for the slots of an SVG template, each one an expression. They go into the name, and
@@ -758,6 +698,18 @@ function compileArray(e: any[], flags: Flags): Fn {
         }
         default:
             if (math1[op]) { const a = arg(1), f = math1[op]; return c => f(a(c)); }
+            // Few styles use these operators, so their code loads on demand (see MORE_OPS). The arguments are compiled here,
+            // so that the flags are right, and the options of `collator` and `format` are compiled value by value. An
+            // expression that is compiled before the code has arrived counts as one that depends on the zoom: it is not
+            // folded into a constant, and gives its value from the first evaluation after the code is there (#4430).
+            if (MORE.test(op)) {
+                geo.wanted = geo.more = true;
+                if (!geo.code) flags.zoom = true;
+                const options = op === 'collator' || op === 'format';
+                const a = e.slice(1).map((x: any) => options && x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, compileExpr(v, flags)])) : compileExpr(x, flags));
+                let f: Fn | undefined;
+                return c => (f ??= geo.code?.more[op](a as any, e)) ? f(c) : null;
+            }
             if (e === flags.list) return () => e;
             return unsupported();
     }

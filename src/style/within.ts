@@ -1,11 +1,95 @@
 /**
- * The expressions `within` and `distance`: a part of the worker that loads on demand (parts.ts, #1707). It follows
+ * The expressions `within` and `distance`, and the operators that few styles use (`more` below, #4430): a part of the
+ * worker that loads on demand (parts.ts, #1707). The code of `within` and `distance` follows
  * MapLibre GL JS so that its results agree: it is a close translation, changed, of `within.ts`, `distance.ts` and
  * `geometry_util.ts` of maplibre-style-spec and of cheap-ruler for the distances (see ACKNOWLEDGEMENTS.md). Like the search by boxes of
  * MapLibre GL JS, `distance` skips the pieces of two geometries whose boxes are farther apart than the nearest distance
  * so far, which gives the same nearest distance.
  */
-import type {Feature} from './expr.ts';
+import {type Feature, COLORS, IMAGE_CLOSE, IMAGE_OPEN, STYLE_CLOSE, STYLE_OPEN, SURROGATE, colorize, textOf} from './expr.ts';
+
+type Fn = (c: any) => any;
+type Arg = Fn & Record<string, Fn | undefined>;
+const none: Fn = () => null;
+/**
+ * The operators of expressions that few styles use (MORE_OPS in expr.ts, #4430). Each gets its compiled arguments (`a[i]` is the argument
+ * `e[i + 1]`; the options of `collator` and `format` are an object of compiled values) and the expression as written.
+ */
+export const more: Record<string, (a: Arg[], e: any[]) => Fn> = {
+    collator(a) {
+        const o = a[0] ?? {} as Arg, caseFn = o['case-sensitive'] ?? none, marks = o['diacritic-sensitive'] ?? none, locale = o.locale ?? none;
+        const made = new Map<string, Intl.Collator>();
+        return c => {
+            const cs = !!caseFn(c), ds = !!marks(c), lang = locale(c), key = `${cs}|${ds}|${lang}`;
+            let k = made.get(key);
+            if (!k) {
+                const options: Intl.CollatorOptions = {sensitivity: cs ? (ds ? 'variant' : 'case') : ds ? 'accent' : 'base', usage: 'search'};
+                try { k = new Intl.Collator(lang ?? undefined, options); } catch { k = new Intl.Collator(undefined, options); } // a language tag that the browser does not know
+                if (made.size >= 64) made.clear(); // (a locale from the data cannot grow it without limit)
+                made.set(key, k);
+            }
+            return k;
+        };
+    },
+    'resolved-locale': a => c => { const v = a[0](c); return v instanceof Intl.Collator ? v.resolvedOptions().locale : null; },
+    // An array that is not a color is a color written as [r, g, b] or [r, g, b, a], with r, g and b from 0 to 255.
+    'to-rgba': a => c => { const v = colorize(a[0](c)); return !Array.isArray(v) ? null : COLORS.has(v) ? [v[0] * 255, v[1] * 255, v[2] * 255, v[3]] : [v[0], v[1], v[2], v[3] ?? 1]; },
+    join: a => c => { const v = a[0](c); return Array.isArray(v) ? v.join(a[1](c) ?? '') : null; },
+    split: a => c => String(a[0](c) ?? '').split(a[1](c) ?? ''),
+    array(a, e) {
+        // ["array", value, ...], ["array", type, value, ...] or ["array", type, length, value, ...]: the first value
+        // that is an array of that type of item and of that length. A length of null permits every length.
+        const typed = e.length > 2, sized = e.length > 3, values = a.slice(+typed + +sized), t = typed ? e[1] : 'value', n = sized ? e[2] : null;
+        return c => {
+            for (const f of values) { const v = f(c); if (Array.isArray(v) && (n === null || v.length === n) && (t === 'value' || v.every(x => typeof x === t))) return v; }
+            return null;
+        };
+    },
+    'index-of'(a, e) {
+        const from = e.length > 3 ? a[2] : null;
+        return c => {
+            const hay = a[1](c), needle = a[0](c), start = from ? from(c) : undefined;
+            if (!Array.isArray(hay) && typeof hay !== 'string') return -1;
+            if (typeof hay !== 'string' || !SURROGATE.test(hay)) return hay.indexOf(needle, start);
+            // Positions count whole characters, also for characters that take two code units.
+            const chars = [...hay], offset = chars.slice(0, start ?? 0).join('').length, at = hay.indexOf(needle, offset);
+            return at < 0 ? -1 : [...hay.slice(0, at)].length;
+        };
+    },
+    slice: a => c => {
+        const v = a[0](c), from = a[1](c), to = a[2] ? a[2](c) : undefined;
+        if (typeof v === 'string' && SURROGATE.test(v)) return [...v].slice(from, to).join('');
+        return typeof v === 'string' || Array.isArray(v) ? v.slice(from, to) : null;
+    },
+    format(a, e) {
+        // Rich text is flattened to plain text, except for images, which stay in the string as markers (see
+        // IMAGE_OPEN) and are drawn in line with the text. A `coalesce` with an `image` is an image too: its names
+        // (see IMAGE_OR) go into the marker, and the shaper draws the first one that the map has.
+        const parts: Fn[] = [];
+        for (let i = 1; i < e.length; i++) {
+            const part = e[i], o = e[i + 1], given = o && typeof o === 'object' && !Array.isArray(o) ? a[i] : {} as Arg;
+            if (Array.isArray(part) && (part[0] === 'image' || part[0] === 'coalesce' && part.some((x: unknown) => Array.isArray(x) && x[0] === 'image'))) {
+                // An image with "vertical-align" gets a style marker that has only the alignment.
+                const name = a[i - 1], align = given['vertical-align'] ?? none;
+                parts.push(c => { const n = name(c), al = align(c); return n ? (al ? `${STYLE_OPEN}|||${al}${STYLE_CLOSE}` : '') + IMAGE_OPEN + n + IMAGE_CLOSE + (al ? STYLE_OPEN + STYLE_CLOSE : '') : ''; });
+            }
+            else if (typeof part !== 'object' || Array.isArray(part)) {
+                // The options after a section change its size, font, color or vertical alignment. They go in the string as a marker
+                // before the section (see STYLE_OPEN); an empty marker after the section ends them.
+                const text = a[i - 1], styled = given !== a[i] ? false : o['font-scale'] != null || o['text-font'] != null || o['text-color'] != null || o['vertical-align'] != null;
+                if (!styled) { parts.push(text); continue; }
+                const scale = given['font-scale'] ?? none, font = given['text-font'] ?? none, tint = given['text-color'] ?? none, align = given['vertical-align'] ?? none;
+                parts.push(c => {
+                    const t = textOf(text(c), '"format"');
+                    if (t === '') return '';
+                    const f = font(c), col = colorize(tint(c)), al = align(c);
+                    return `${STYLE_OPEN}${scale(c) ?? ''}|${f == null ? '' : String(f).replace(/\|/g, '')}|${Array.isArray(col) ? col.join(',') : ''}${al ? '|' + al : ''}${STYLE_CLOSE}${t}${STYLE_OPEN}${STYLE_CLOSE}`;
+                });
+            }
+        }
+        return c => parts.map(f => textOf(f(c), '"format"')).join('');
+    },
+};
 
 type P = [number, number];
 type Ring = P[];

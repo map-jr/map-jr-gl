@@ -11,7 +11,7 @@ const font = '400\u0000Noto Sans';
 const draw = (field: unknown[], justify = 0) => {
     const shaper = new EstimateShaper();
     shaper.images = name => name === 'tall' ? {width: 20, height: 60, pixelRatio: 1} : name === 'dot' ? {width: 20, height: 20, pixelRatio: 1} : undefined;
-    const shaped = shaper.shape(String(compileExpr(field as any, 0 as any)({} as any)), font, 100, 0, 1.2, 24);
+    const shaped = shaper.shape(String(compileExpr(field as any, {} as any)({} as any)), font, 100, 0, 1.2, 24);
     const tr = new Transform(); tr.width = 200; tr.height = 200; tr.set([0, 0], 2, 0, 0);
     const src = {font, haloWidth: 0, halo: [0, 0, 0, 0], color: [0, 0, 0, 1], spacing: 0, justify};
     const label = {x: 100, y: 100, angle: 0, size: 24, shaped, src, key: 'k', layer: 'l', tile: 't', ax: 100, ay: 100, depth: 1, opacity: 1};

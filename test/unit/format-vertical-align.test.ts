@@ -2,6 +2,7 @@
 // line, as in MapLibre GL JS (#1029).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import './fixtures/more-expressions.ts';
 
 (globalThis as any).OffscreenCanvas ??= class { getContext() { return {}; } };
 const {GlyphAtlas, EM} = await import('../../src/labels/text.ts');
@@ -15,7 +16,7 @@ const shaper = () => {
     return atlas;
 };
 const near = (a: number, b: number, what?: string) => assert.ok(Math.abs(a - b) < 1e-9, `${what ?? ''}: ${a} is not ${b}`);
-const shape = (expr: unknown[]) => shaper().shape(String(compileExpr(expr, 0 as any)({} as any)), '400\u0000Noto Sans', 100, 0, 1.2, 24).lines[0].glyphs;
+const shape = (expr: unknown[]) => shaper().shape(String(compileExpr(expr, {} as any)({} as any)), '400\u0000Noto Sans', 100, 0, 1.2, 24).lines[0].glyphs;
 
 test('format: vertical-align moves a smaller section within the line of a larger one', () => {
     const g = shape(['format', 'A', {'font-scale': 2}, 'b', {}, 'c', {'vertical-align': 'center'}, 'd', {'vertical-align': 'top'}, 'e', {'vertical-align': 'bottom'}]);
@@ -40,7 +41,7 @@ test('format: a section of another font-scale moves down as in MapLibre GL JS', 
     near(g[2].dy, 3.5 * -0.5 + line, 'local glyph, scale 0.5');
     const atlas = shaper();
     atlas.glyph = () => ({x: 0, y: 0, w: 10, h: 10, left: 0, top: 0, advance: EM, file: true});
-    const f = atlas.shape(String(compileExpr(expr, 0 as any)({} as any)), '400\u0000Noto Sans', 100, 0, 1.2, 24).lines[0].glyphs;
+    const f = atlas.shape(String(compileExpr(expr, {} as any)({} as any)), '400\u0000Noto Sans', 100, 0, 1.2, 24).lines[0].glyphs;
     near(f[1].dy, (17 + 0.38 * EM - EM) * 0.8 + line, 'glyph file, scale 1.8');
     assert.equal(shape(['format', 'a', {}, 'b', {}])[0].dy ?? 0, 0, 'a line of scale 1 does not move');
 });
@@ -65,7 +66,7 @@ test('format: an image without vertical-align sits at the bottom of the line, as
 const block = (expr: unknown[], sizePx = 24) => {
     const atlas = shaper();
     atlas.images = (name: string) => ({pin: {width: 12, height: 12, pixelRatio: 1}, tall: {width: 40, height: 42, pixelRatio: 1}} as any)[name];
-    return atlas.shape(String(compileExpr(expr, 0 as any)({} as any)), '400\u0000Noto Sans', 100, 0, 1.2, sizePx);
+    return atlas.shape(String(compileExpr(expr, {} as any)({} as any)), '400\u0000Noto Sans', 100, 0, 1.2, sizePx);
 };
 
 test('format: a line with a tall image makes room for it above its text, as in MapLibre GL JS', async () => {

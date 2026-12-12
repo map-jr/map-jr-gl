@@ -3,6 +3,7 @@
 // "font-scale" puts its baseline lower, as MapLibre GL JS does.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import './fixtures/more-expressions.ts';
 
 (globalThis as any).OffscreenCanvas ??= class { getContext() { return {}; } };
 const {GlyphAtlas, EstimateShaper, EM} = await import('../../src/labels/text.ts');
@@ -17,7 +18,7 @@ test('a glyph of a plain section keeps its place when several formatted labels u
     // The atlas keeps one object for each glyph and gives the same object to every label, as `GlyphAtlas.glyph` does.
     const atlas = new GlyphAtlas('sans-serif') as any, kept = new Map<string, any>();
     atlas.glyph = (p: string) => kept.get(p) ?? kept.set(p, {x: 0, y: 0, w: 10, h: 10, left: 0, top: 0, advance: EM}).get(p);
-    const shape = (name: string) => atlas.shape(String(compileExpr(['format', name, {'font-scale': 1.2}, ' - ', {}, 'street', {'font-scale': 0.8}] as any, 0 as any)({} as any)), '400\u0000Noto Sans', 100, 0, 1.2, 24).lines[0];
+    const shape = (name: string) => atlas.shape(String(compileExpr(['format', name, {'font-scale': 1.2}, ' - ', {}, 'street', {'font-scale': 0.8}] as any, {} as any)({} as any)), '400\u0000Noto Sans', 100, 0, 1.2, 24).lines[0];
     const first = shape('Ritterstraße'), dash = first.glyphs[first.chars.indexOf('-')].dy;
     for (const name of ['Skalitzer Straße', 'Wiener Straße', 'Manteuffelstraße']) shape(name);
     const last = shape('Naunynstraße');

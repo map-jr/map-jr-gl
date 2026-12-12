@@ -14,7 +14,7 @@ const font = '400\u0000Noto Sans';
 const shape = (expr: unknown[], images = true) => {
     const shaper = new EstimateShaper();
     if (images) shaper.images = name => name === 'arrow' ? {width: 20, height: 10, pixelRatio: 1} : undefined;
-    return shaper.vertical(String(compileExpr(expr, 0 as any)({} as any)), font, 10, 0)!;
+    return shaper.vertical(String(compileExpr(expr, {} as any)({} as any)), font, 10, 0)!;
 };
 
 test('renderToSVG draws an image of a vertical column as an image', () => {

@@ -11,7 +11,7 @@ const font = '400\u0000Noto Sans';
 const draw = (alpha?: number, op = 1) => {
     const shaper = new EstimateShaper();
     shaper.images = name => name === 'dot' ? {width: 20, height: 20, pixelRatio: 1} : undefined;
-    const shaped = shaper.shape(String(compileExpr(['format', 'Ab ', {}, ['image', 'dot'], {}], 0 as any)({} as any)), font, 10, 0);
+    const shaped = shaper.shape(String(compileExpr(['format', 'Ab ', {}, ['image', 'dot'], {}], {} as any)({} as any)), font, 10, 0);
     const tr = new Transform(); tr.width = 200; tr.height = 200; tr.set([0, 0], 2, 0, 0);
     // (A `text-opacity` for each feature is in the colors and in `op`, as `buildTile` sets them.)
     const src = {font, haloWidth: 0, halo: [0, 0, 0, 0], color: [0, 0, 0, op], op, spacing: 0, justify: 0};

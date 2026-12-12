@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {cssFamilies, fontKey} from '../../src/style/resolve.ts';
+import './fixtures/more-expressions.ts';
 
 test('a text-font stack becomes a CSS family list with generic keywords unquoted (#927)', () => {
     assert.equal(cssFamilies('system-ui Bold'), 'system-ui');

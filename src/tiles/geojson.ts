@@ -1,5 +1,5 @@
 import {EXTENT, projectionOf, type Proj, type TileMatrixSet} from '../geo/geo.ts';
-import {compileExpr, compileFilter, warnOnce} from '../style/expr.ts';
+import {compileExpr, compileFilter, loadMore, warnOnce} from '../style/expr.ts';
 
 /**
  * GeoJSON as a tile source. The data is projected once, then cut into tiles on demand with the same feature
@@ -164,6 +164,13 @@ export class ClusterIndex {
 
 /** Features and, with `cluster`, the cluster index of a GeoJSON source. */
 export interface PreparedSource { /** The world repeats: a feature past its east or west edge is also cut one world over. */ wraps?: boolean; features: Prepared[]; clusters?: ClusterIndex; points?: Prepared[]; /** In tile units. */ buffer?: number; /** In pixels of a tile 512 pixels wide. */ tolerance?: number; /** No simplification at and above this zoom. */ maxzoom?: number }
+/**
+ * For the page, which prepares a source itself for the cluster queries and the queries of the compat entry: loads the
+ * code of the operators that load on demand when the filter or the cluster properties of the source use one (#4430).
+ * `load` gives the code (src/style/within.ts). The tile builder does the same before it prepares a source.
+ */
+export const moreFor = (o: GeoJSONOptions, load: Parameters<typeof loadMore>[1]) => loadMore([o.filter, o.clusterProperties], load);
+
 export function prepareSource(data: unknown, o: GeoJSONOptions = {}, sourceMaxZoom = 18): PreparedSource {
     const P = projectionOf(o.projection), wraps = P.wraps;
     let all = prepareGeoJSON(data, typeof o.promoteId === 'string' ? o.promoteId : o.promoteId?._geojsonTileLayer, o.generateId, P);

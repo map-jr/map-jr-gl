@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {resolveStyle, loadSprite, fontFaces} from '../../src/style/resolve.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {compileExpr} from '../../src/style/expr.ts';
+import './fixtures/more-expressions.ts';
 
 const quiet = <T>(f: () => T): [T, string[]] => {
     const said: string[] = [], warn = console.warn;
