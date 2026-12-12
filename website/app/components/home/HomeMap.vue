@@ -119,7 +119,8 @@ async function onClick(event: HomeClick) {
     const instance = ready ? map.value as unknown as {queryFeatures: (at: {x: number; y: number}) => Promise<{properties: Record<string, unknown>; layer: {id: string; type: string}}[]>; queryElevation: (at: [number, number]) => Promise<number | null>} | null : null;
     if (!instance) return;
     const mine = ++asked;
-    answer.value = {lngLat: event.lngLat, elevation: null, features: answer.value?.features ?? [], asking: true};
+    // The first click shows that the map is asked. A later click keeps the old answer until the new one is there.
+    if (!answer.value) answer.value = {lngLat: event.lngLat, elevation: null, features: [], asking: true};
     try {
         // A style without a raster-dem source has no elevation: queryElevation rejects (E11214), and the popup shows the
         // features alone.
@@ -184,7 +185,7 @@ defineExpose({instance: () => ready ? map.value : null});
             </li>
             <li v-if="!answer.features.length" class="opacity-60">No style layer draws a feature here.</li>
           </ul>
-          <p class="mt-2 figure-text text-[10px] whitespace-nowrap opacity-50">{{ answer.elevation === null ? 'queryFeatures' : 'queryFeatures · queryElevation' }}</p>
+          <p class="mt-2 figure-text text-[10px] whitespace-nowrap opacity-50">{{ answer.elevation === null ? 'queryFeatures' : `queryFeatures · queryElevation: ${Math.round(answer.elevation).toLocaleString('en')} m` }}</p>
         </div>
       </MapOverlay>
     </MapJr>

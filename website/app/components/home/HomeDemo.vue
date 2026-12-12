@@ -9,9 +9,10 @@
   that draws it (components/home/HomeMap.vue). `mapState` is the state of the map: until it is "idle" the controls are
   disabled (they stay in their places, so that the layout does not move when the map has loaded), and a line says why.
 
-  Above the sections, "Server render" shows the SVG of the server renderer for the scene in place of the live map, and a
+  The section "Server render" shows the SVG of the server renderer for the scene in place of the live map, and a
   checkbox applies the settings of the style for the server render (`update:tuned`). Choices that the server renderer
-  draws in another way are disabled while it shows.
+  draws in another way are disabled while it shows. The sections "Server render" and "Worker" are not open at once,
+  because the worker section needs the live map.
 -->
 <script setup lang="ts">
 import type {AccordionItem} from '@nuxt/ui';
@@ -216,6 +217,18 @@ async function save() {
 
 // The sections. Style and View are open at first.
 const open = ref<string[]>(['style', 'view']);
+// The sections Server render and Worker are not open at once: the worker section shows the live map moving while the
+// page is busy, which a still SVG cannot show. Opening Worker closes Server render and goes back to the live map, and
+// opening Server render closes Worker.
+watch(open, (next, previous) => {
+    const opened = next.filter(value => !previous.includes(value));
+    if (opened.includes('thread')) {
+        stageView.value = 'live';
+        if (next.includes('server')) open.value = next.filter(value => value !== 'server');
+    } else if (opened.includes('server') && next.includes('thread')) {
+        open.value = next.filter(value => value !== 'thread');
+    }
+});
 const onOff = (on: boolean) => on ? 'On' : 'Off';
 const sections = computed<AccordionItem[]>(() => [
     {value: 'style', slot: 'style', icon: 'i-lucide-palette', label: 'Style', summary: `${style.value.label} · ${scheme.value}`},

@@ -1345,11 +1345,16 @@ try {
             await homeStopped(page);
             await page.mouse.click(stageBox.x + stageBox.width / 2, stageBox.y + stageBox.height / 2);
             const answered = await page.locator('[data-home-answer]').getByText('queryElevation').waitFor({timeout: 15000}).then(() => true, () => false);
-            check('home page: a click shows a popup with the features and the elevation at the point', answered && /\d[\d,]* m/.test(await page.locator('[data-home-answer]').textContent()), answered ? await page.locator('[data-home-answer]').textContent() : 'no popup');
-            // A second click keeps a popup open: the old answer stays until the new one is there.
+            check('home page: a click shows a popup with the features and the elevation at the point', answered && /queryElevation: -?[\d,]+ m/.test(await page.locator('[data-home-answer]').textContent()), answered ? await page.locator('[data-home-answer]').textContent() : 'no popup');
+            // A second click keeps the first answer until the new one is there: the text "Asking the map…" does not flash.
+            await page.evaluate(() => {
+                window.__homeFlash = false;
+                new MutationObserver(() => { if (document.querySelector('[data-home-answer]')?.textContent.includes('Asking the map')) window.__homeFlash = true; }).observe(document.body, {childList: true, subtree: true, characterData: true});
+            });
             await page.mouse.click(stageBox.x + stageBox.width / 2 + 40, stageBox.y + stageBox.height / 2 + 20);
             await page.waitForTimeout(1500);
             check('home page: a second click keeps the popup open', await page.locator('[data-home-answer]').count() === 1);
+            check('home page: a second click does not make the text of the popup flash', !await page.evaluate(() => window.__homeFlash));
             await page.keyboard.press('Escape');
             // The section Worker names the renderer, and its button blocks the page and then says so.
             await section('Worker');
@@ -1406,6 +1411,17 @@ try {
             check('home page: quick switches between "Live map" and "Server render" end in a drawn render', switched === 'done', switched);
             await choose('live');
             check('home page: the choice "Live map" hides the server render', !await page.locator('[data-home-server]').isVisible());
+            // The sections Server render and Worker are not open at once, because the section Worker needs the live map:
+            // opening Worker closes Server render and shows the live map, and opening Server render closes Worker.
+            const trigger = label => page.locator('[data-home-demo] [data-slot="trigger"]', {hasText: label}).first();
+            await choose('server');
+            await section('Worker');
+            await page.waitForTimeout(300);
+            const apart = {server: await page.locator('[data-home-server]').isVisible(), serverSection: await trigger('Server render').getAttribute('data-state')};
+            check('home page: opening the section Worker closes Server render and shows the live map', !apart.server && apart.serverSection !== 'open', JSON.stringify(apart));
+            await section('Server render');
+            await page.waitForTimeout(300);
+            check('home page: opening the section Server render closes Worker', await trigger('Worker').getAttribute('data-state') !== 'open');
             // Equal Earth is the whole world in the stage, also at the width of a phone.
             await page.locator('[aria-label="Projection"] [data-choice="equal-earth"]').click();
             const earth = await page.waitForFunction(() => (document.querySelector('[data-home-code]')?.textContent ?? '').includes('equal-earth'), null, {timeout: 5000}).then(() => page.locator('[data-home-code]').textContent(), () => '');
