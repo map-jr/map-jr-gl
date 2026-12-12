@@ -13,12 +13,45 @@ export interface TrackHost {
     follow(p: GeolocationPosition): void;
 }
 
-/** Returns `click()` (one step of the button) and `remove()`. */
-export function tracker(host: TrackHost, map: Map, b: HTMLButtonElement, positionOptions: PositionOptions | undefined, showDot: boolean, showCircle: boolean) {
-    let state: WatchState = 'OFF', watch: number | undefined, last: GeolocationPosition | undefined, own = false, dot: HTMLElement | undefined, circle: HTMLElement | undefined;
-    // The dot and the accuracy circle are elements over the map that follow the position at every `move` (which a zoom
-    // fires too). They show while tracking is on.
+// In a map of the main API (#4364), the position is a point of a live source (see animate.ts, #1870), which glides to
+// each new position in GLIDE ms, and the center of the camera follows that point while tracking is locked on it.
+const ID = 'map-jr-geolocate', GLIDE = 1000;
+// The look of the elements of the compat entry (controls.ts): a dot of 15 px with a white ring of 2 px and a shadow, and
+// a circle of #1da1f2 at 20%, whose radius is `r` (the accuracy in pixels at zoom 0, see `draw`) at zoom 0 and doubles
+// at each zoom. The accuracy circle lies flat on the map, as in MapLibre GL JS.
+const LAYERS = [
+    {id: ID + '-accuracy', paint: {'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 0, ['get', 'r'], 24, ['*', ['get', 'r'], 2 ** 24]], 'circle-color': '#1da1f2', 'circle-opacity': 0.2, 'circle-pitch-alignment': 'map'}},
+    {id: ID + '-shadow', paint: {'circle-radius': 12.5, 'circle-color': '#000', 'circle-opacity': 0.35, 'circle-blur': 0.48, 'circle-pitch-scale': 'viewport'}},
+    {id: ID + '-dot', paint: {'circle-radius': 7.5, 'circle-color': ['case', ['>', ['get', 'stale'], 0.5], '#aaa', '#1da1f2'], 'circle-stroke-width': 2, 'circle-stroke-color': '#fff', 'circle-pitch-scale': 'viewport'}},
+];
+
+/** Returns `click()` (one step of the button) and `remove()`. `live`: the map is one of the main API (see above). */
+export function tracker(host: TrackHost, map: Map, b: HTMLButtonElement, positionOptions: PositionOptions | undefined, showDot: boolean, showCircle: boolean, live: boolean) {
+    let state: WatchState = 'OFF', watch: number | undefined, last: GeolocationPosition | undefined, own = false, dot: HTMLElement | undefined, circle: HTMLElement | undefined, shown = false, following = false;
+    const layers = live && showDot ? LAYERS.slice(showCircle ? 0 : 1) : [];
+    // (A new style has none of the layers: they are added again.)
+    const addLayers = () => {
+        if (!map.getSource(ID)) map.addSource(ID, {type: 'geojson', data: {type: 'FeatureCollection', features: []}});
+        for (const l of layers) if (!map.getLayer(l.id)) map.addLayer(Object.assign({type: 'circle', source: ID}, l));
+    };
+    const onStyle = () => { if (shown) addLayers(); };
+    const unfollow = () => { if (following) { following = false; map._follow(null); } };
+    // The live point is there while tracking is on, also without `showUserLocation`, because the camera follows it.
+    const draw = () => {
+        if (!last || state === 'OFF') {
+            if (shown) { shown = false; map._live(ID, null); for (const l of layers) if (map.getLayer(l.id)) map.removeLayer(l.id); if (map.getSource(ID)) map.removeSource(ID); }
+            return;
+        }
+        const {longitude, latitude, accuracy} = last.coords;
+        if (!shown) { shown = true; addLayers(); }
+        // (The meters of one pixel at zoom 0 are the circumference of the earth at the latitude over 512 pixels.)
+        const r = accuracy ? accuracy * 512 / (40075016.686 * Math.max(Math.cos(latitude * Math.PI / 180), 1e-6)) : 0;
+        map._live(ID, {type: 'Feature', id: 1, properties: {r, stale: +state.endsWith('ERROR')}, geometry: {type: 'Point', coordinates: [longitude, latitude]}}, GLIDE);
+    };
+    // The dot and the accuracy circle of the compat entry are elements over the map that follow the position at every
+    // `move` (which a zoom fires too). They show while tracking is on.
     const place = () => {
+        if (live) { draw(); return; }
         if (!last || state === 'OFF' || !showDot) { dot?.remove(); circle?.remove(); return; }
         const container = map.getContainer(), ll = [last.coords.longitude, last.coords.latitude] as [number, number], {x, y} = map.project(ll), at = `translate(${x}px,${y}px) translate(-50%,-50%)`;
         // As in MapLibre GL JS 6.17: the diameter is twice the accuracy (meters) over the meters of one pixel, measured over 100 px at the position.
@@ -37,12 +70,15 @@ export function tracker(host: TrackHost, map: Map, b: HTMLButtonElement, positio
     // The class names of the button are those of MapLibre GL JS (`maplibregl-ctrl-geolocate-active` and others).
     const set = (s: WatchState) => {
         state = s;
+        if (s !== 'ACTIVE_LOCK') unfollow();
         for (const [name, on] of [['active', s === 'ACTIVE_LOCK'], ['active-error', s === 'ACTIVE_ERROR'], ['background', s === 'BACKGROUND'], ['background-error', s === 'BACKGROUND_ERROR'], ['waiting', s === 'WAITING_ACTIVE']] as const) toggleClass(b, 'ctrl-geolocate-' + name, on);
         b.setAttribute('aria-pressed', String(s !== 'OFF'));
         place();
     };
     // `own` is set after easeTo, so that the end of an earlier move that easeTo stops does not clear it.
-    const follow = (p: GeolocationPosition) => { host.follow(p); own = true; };
+    // In the main API the camera then follows the live point: the move of `follow` comes first, and the engine follows the
+    // point once that move ends (see `followLive` in animate.ts).
+    const follow = (p: GeolocationPosition) => { host.follow(p); own = true; if (live) { following = true; map._follow({source: ID, id: 1}); } };
     const stop = () => { if (watch !== undefined) navigator.geolocation.clearWatch(watch); watch = undefined; set('OFF'); };
     const bg = () => state.startsWith('BACKGROUND');
     const onPosition = (p: GeolocationPosition) => {
@@ -50,7 +86,7 @@ export function tracker(host: TrackHost, map: Map, b: HTMLButtonElement, positio
         last = p;
         if (!host.found(p)) set(bg() ? 'BACKGROUND_ERROR' : 'ACTIVE_ERROR');
         else if (state === 'BACKGROUND_ERROR') set('BACKGROUND');
-        else if (state === 'BACKGROUND') place();
+        else if (state === 'BACKGROUND' || following) place();
         else { set('ACTIVE_LOCK'); follow(p); }
     };
     const onError = (err: GeolocationPositionError) => {
@@ -65,9 +101,13 @@ export function tracker(host: TrackHost, map: Map, b: HTMLButtonElement, positio
         if (state !== 'ACTIVE_LOCK') return;
         set('BACKGROUND'); host.fire('trackuserlocationend'); host.fire('userlocationlostfocus');
     };
-    const onMoveStart = (e: object) => { if (!own && !(e as {geolocateSource?: boolean}).geolocateSource) onUserMove(); };
+    // (A move of the camera that follows the live point is not the user's. A move that ends the follow, such as `moveTo`,
+    // can start while the map is moving with the follow, with no `movestart`: the end of the follow ends the lock too.)
+    const onMoveStart = (e: object) => { if (!own && !(e as {geolocateSource?: boolean}).geolocateSource && !(following && map._followMoving)) onUserMove(); };
     const onMoveEnd = () => { own = false; };
-    map.on('movestart', onMoveStart); map.on('dragstart', onUserMove); map.on('moveend', onMoveEnd); map.on('move', place);
+    const onFollowEnd = () => { if (following) { following = false; onUserMove(); } };
+    map.on('movestart', onMoveStart); map.on('dragstart', onUserMove); map.on('moveend', onMoveEnd);
+    if (live) { map.on('styledata', onStyle); map.on('_followend', onFollowEnd); } else map.on('move', place);
     return {
         click() {
             switch (state) {
@@ -86,7 +126,8 @@ export function tracker(host: TrackHost, map: Map, b: HTMLButtonElement, positio
         remove() {
             if (watch !== undefined) navigator.geolocation.clearWatch(watch);
             watch = undefined; state = 'OFF';
-            map.off('movestart', onMoveStart).off('dragstart', onUserMove).off('moveend', onMoveEnd).off('move', place);
+            map.off('movestart', onMoveStart).off('dragstart', onUserMove).off('moveend', onMoveEnd).off('move', place).off('styledata', onStyle).off('_followend', onFollowEnd);
+            unfollow(); draw();
             dot?.remove(); circle?.remove();
         },
     };

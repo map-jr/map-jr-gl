@@ -1309,7 +1309,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         }
     };
     map.on('styledata', giveData);
-    map.on('_followend', () => now.onFollowEnd?.());
+    // (The geolocate control of the main API follows a live point of its own, #4364: its end is not the end of `follow`.)
+    map.on('_followend', e => { const f = (e as {follow?: FollowInput}).follow, d = now.follow; if (f && d && f.source === d.source && f.id === d.id) now.onFollowEnd?.(); });
     // (At `idle`, and not when the style comes: an application can add a layer or a source itself in `load`.)
     map.on('idle', () => check(1));
 
