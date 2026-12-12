@@ -1003,6 +1003,9 @@ it and the camera on a map with a pitch of 1 degree or more. A marker whose posi
 view is not tested, and it keeps its opacity until it comes back.
 `occludedOpacity: 1` keeps the marker fully shown.
 
+A position whose elevation tile has not arrived is not occluded, so a marker keeps its full opacity while the map loads
+the elevation tiles under it.
+
 The map tests the position on the ground, not the top of the element, so a tall marker whose foot is just behind a
 ridge is faint as a whole. A popup keeps its full opacity, and the development build warns for `occludedOpacity` with
 `popup: true` ([E4104](messages.md#e4104)).
