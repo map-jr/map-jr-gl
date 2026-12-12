@@ -255,7 +255,8 @@ function checkTiles(fn: Fn, what: string, count: (z: number) => number, zoom: nu
     let fit = zoom - 1;
     while (fit >= minzoom && count(fit) > limit) fit--;
     const lowerZoom = fit >= minzoom ? `a lower "zoom" (${fit} needs ${count(fit)}), ` : '', smaller = fn === 'querySource' ? 'a smaller rectangle' : 'fewer positions';
-    throw new Error(`[map-jr-gl] E24435 ${fn}(): ${what} ${needed} tiles at zoom ${zoom}, more than ${maxTiles ? `"maxTiles" (${maxTiles})` : `the ${HARD_TILES} that "maxTiles: 0" allows`}. Pass ${lowerZoom}${smaller}${maxTiles ? ' or a larger "maxTiles"' : ''}.`);
+    if (!maxTiles) throw new Error(`[map-jr-gl] E194435 ${fn}(): ${what} ${needed} tiles at zoom ${zoom}, more than the ${HARD_TILES} that "maxTiles: 0" allows. Pass ${lowerZoom}${smaller}.`);
+    throw new Error(`[map-jr-gl] E24435 ${fn}(): ${what} ${needed} tiles at zoom ${zoom}, more than "maxTiles" (${maxTiles}). Pass ${lowerZoom}${smaller} or a larger "maxTiles".`);
 }
 
 /** Runs `work` for each tile, `POOL` at a time. A failed tile is in `errors`; the call rejects when every tile failed or `signal` aborts. */

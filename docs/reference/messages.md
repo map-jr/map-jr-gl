@@ -1835,6 +1835,34 @@ querySource(): "radius" is <radius>. Pass a number that is 0 (no limit) or more.
 the request to <to> was aborted.
 ```
 
+## E194435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E194435 https://map-jr.org/e/194435 fn=… what=… needed=… zoom=… hardTiles=… lowerZoom=… smaller=…
+```
+
+`Development build`
+
+```text
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than the <HARD_TILES> that "maxTiles: 0" allows. Pass a lower "zoom" (<fit> needs <fit>), a smaller rectangle.
+```
+
+```text
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than the <HARD_TILES> that "maxTiles: 0" allows. Pass a lower "zoom" (<fit> needs <fit>), fewer positions.
+```
+
+```text
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than the <HARD_TILES> that "maxTiles: 0" allows. Pass a smaller rectangle.
+```
+
+```text
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than the <HARD_TILES> that "maxTiles: 0" allows. Pass fewer positions.
+```
+
 ## E1436
 
 `Error` `Both entries`

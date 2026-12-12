@@ -161,12 +161,14 @@ downloads the file of the map that the queries share with it.
 - At a tile, it reads that tile. A tile above the source's `maxzoom` is read from its ancestor at `maxzoom`, and a tile
   below `minzoom` rejects.
 - At a rectangle or a position, it reads the tiles of zoom `zoom` (default the source's `maxzoom`) that the rectangle,
-  or the circle of `radius` meters around the position, covers.
+  or the circle of `radius` meters around the position, covers. A rectangle or a circle that crosses the antimeridian
+  reads the tiles on both sides of it.
 - A feature with an `id` is in the result once. With `geometry: true`, the result has one feature for each tile that
   has a piece of it, and each piece is cut at the edge of its tile with the buffer of the tile. The pieces are not
   joined, and each feature has the tile that it came from in `tile`. A feature without an `id` is given by the one tile
   that its bounding box touches, as in [`querySource`](map.md#querysource) of a map.
-- The result has `attribution`, the attribution texts of the source, and `errors`, the failures of single tiles. A
+- The result has `attribution`, the attribution texts of the source, and `errors`, the failures of single tiles. The
+  `attribution` option of the source wins over the one of its TileJSON, as on a map. A
   page or a server that shows the result shows this attribution.
 
 ```js
@@ -267,7 +269,8 @@ position whose tile has no data (HTTP 404 or 204) gives `null`.
   as [`queryElevation`](map.md#queryelevation) of a map reads them. Each height is sampled bilinearly in its tile.
 - For a `LineString`, the result is an `ElevationProfile` (its members are in the table below). Each vertex is a sample. With
   `spacing`, the points between two vertices at each multiple of `spacing` meters from the start of the segment are
-  samples too. `distances` is the length along the line from the start, and `ascent` and `descent` add the rises and
+  samples too. The points lie on a straight line in longitude and latitude, and a segment that crosses the
+  antimeridian takes the short way around the globe. `distances` is the length along the line from the start, and `ascent` and `descent` add the rises and
   the falls between samples. Both depend on `spacing` and on the zoom: a smaller `spacing` finds more of the small
   rises.
 - In a browser, the browser decodes the tile images. Where there is no browser that can decode them (Node, a worker
@@ -301,13 +304,14 @@ Both functions bound the work of one call, because a source can come from anothe
 
 | Limit | Default | When it is exceeded |
 |---|---|---|
-| `maxTiles` | 64 for `querySource`, 256 for `queryElevation` | The call rejects before any request, and the message names the highest zoom that fits. |
+| `maxTiles` | 64 for `querySource`, 256 for `queryElevation` | The call rejects before any request, and the message gives the exact number of tiles and names the highest zoom that fits. |
 | `maxSamples` | 100,000 | `queryElevation` rejects before any request. |
 | `timeout` | 30,000 ms for the whole call | The call rejects. |
 | `requestTimeout` | 10,000 ms for one request | That tile fails. |
 | The bytes and the pixels of one tile | 32 MB, 4096 x 4096 pixels | That tile fails. |
 
-`0` sets no limit for `maxTiles`, `maxSamples`, `timeout` and `requestTimeout`.
+`0` sets no limit for `maxSamples`, `timeout` and `requestTimeout`. `maxTiles: 0` lifts the default limit, but a call
+still rejects before any request when it needs more than 10,000 tiles, with a message that says so.
 
 A tile that fails does not reject
 the call: its features are missing, its heights are `null`, and its error is in `errors`. The call rejects when the

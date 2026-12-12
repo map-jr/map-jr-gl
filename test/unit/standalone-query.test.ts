@@ -157,3 +157,31 @@ test('the queries follow transformRequest and addProtocol, and stop at an abort 
     ac.abort(new Error('stopped'));
     await assert.rejects(queryElevation(dem, [6.1, 45.9], {fetch, signal: ac.signal}), /stopped/);
 });
+
+test('queryElevation spaces samples the short way across the antimeridian (#4435)', async () => {
+    const {fetch} = server(() => demTile(5));
+    const p = await queryElevation(dem, {type: 'LineString', coordinates: [[179.9, 10], [-179.9, 10]]}, {fetch, spacing: 5000});
+    assert.ok(p.distances.at(-1)! < 23000 && p.distances.at(-1)! > 21000, `${p.distances.at(-1)}`);
+    assert.ok(p.positions.every(q => Math.abs(q[0]) > 179.8 && Math.abs(q[0]) <= 180), JSON.stringify(p.positions));
+    for (let i = 1; i < p.distances.length - 1; i++) assert.ok(Math.abs(p.distances[i] - p.distances[i - 1] - 5000) < 20, `step ${i}`);
+});
+
+test('querySource reads the tiles on both sides of the antimeridian for a position near it (#4435)', async () => {
+    const src = {tiles: ['https://v.test/{z}/{x}/{y}.pbf'], maxzoom: 14};
+    for (const lng of [-179.99999, 179.99999]) {
+        const {fetch, asked} = server(() => new Uint8Array(pbf));
+        const r = await querySource(src, [lng, 10], {fetch, radius: 1000});
+        assert.deepEqual(asked.map(u => Number(/\/14\/(\d+)\//.exec(u)![1])).sort((a, b) => a - b), [0, 16383], `${lng}: ${asked}`);
+        assert.ok(Array.isArray(r));
+    }
+});
+
+test('querySource counts the tiles exactly before it builds a list, and "maxTiles: 0" has a hard limit (#4435)', async () => {
+    const {fetch, asked} = server(() => new Uint8Array(pbf));
+    const src = {tiles: ['https://v.test/{z}/{x}/{y}.pbf'], maxzoom: 14};
+    const t = Date.now();
+    await assert.rejects(querySource(src, [-180, -85, 180, 85], {fetch}), /needs 2\d\d\d\d\d\d\d\d tiles at zoom 14, more than "maxTiles" \(64\)/);
+    await assert.rejects(querySource(src, [-180, -85, 180, 85], {fetch, maxTiles: 0}), /E194435 querySource\(\): the rectangle needs \d+ tiles at zoom 14, more than the 10000 that "maxTiles: 0" allows\. Pass a lower "zoom"/);
+    assert.ok(Date.now() - t < 2000);
+    assert.equal(asked.length, 0);
+});
