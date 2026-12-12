@@ -2,9 +2,14 @@
 
 This is the design for #4435. Two functions would read tile data with no map, canvas or style. The first returns the
 features of a vector source. The second returns the elevations of a `raster-dem` source at positions or along a route.
-They are meant for a list, a search, an elevation chart or a value that a server computes in advance. The owner has not
-decided yet. The questions for the owner are at the end. Each section gives a recommendation first and then the
-alternatives.
+They are meant for a list, a search, an elevation chart or a value that a server computes in advance. Each section
+gives a recommendation first and then the alternatives.
+
+The owner decided on 2026-12-12 (the Decision lines of #4435). Every recommendation holds except the entry: the
+functions are exports of `@map-jr/map-jr-gl` in the shared ESM build, so that a page with a map reuses its chunks and
+its `addProtocol` registry, and the build moves what they need out of the chunk `map`, so that a page without a map
+does not download that chunk. The 2 bytes more of the main page script and 26 of compat are accepted. The route
+profile of `MapInstance.queryElevation` is #4438.
 
 The numbers below come from a prototype (a module of about 120 lines, not committed). It was built in two
 throwaway worktrees of `main` at `3287452f`, one for each place that the functions could live.
