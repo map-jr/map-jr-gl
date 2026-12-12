@@ -864,6 +864,15 @@ async function overlayFaults({page, mode}) {
             return out;
         });
         check(`[${mode}] compat: Marker.setLngLat moves the position of its closed popup, as in MapLibre GL JS (#4311)`, follows === '5,6', String(follows));
+        // getMaxWidth() gives the max-width of the open popup, and undefined before addTo and after remove().
+        const width = await page.evaluate(() => {
+            const mod = window.ofMod, [m] = window.ofMaps, popup = new mod.Popup({animate: false}).setLngLat([0, 0]).setText('x');
+            const before = popup.getMaxWidth(), open = popup.addTo(m).getMaxWidth();
+            popup.remove();
+            return {before: String(before), open, after: String(popup.getMaxWidth())};
+        });
+        check(`[${mode}] compat: Popup.getMaxWidth() gives "240px" while the popup is open and undefined after remove(), as in MapLibre GL JS (#4311)`,
+            width.before === 'undefined' && width.open === '240px' && width.after === 'undefined', JSON.stringify(width));
     } catch (e) { check(`[${mode}] the overlay faults of #4311: the test run was completed`, false, String(e.message).split('\n')[0]); }
     finally { await page.evaluate(() => { for (const m of window.ofMaps ?? []) m.remove(); for (const el of window.ofEls ?? []) el.remove(); }).catch(() => {}); }
 }

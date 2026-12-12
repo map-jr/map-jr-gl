@@ -208,7 +208,8 @@ export class Popup extends Overlay {
     }
     setOffset(offset?: PopupOffset) { this.options.offset = offset; this.applyAnchor(this.anchor); this.update(); return this; }
     setMaxWidth(maxWidth: string) { this.options.maxWidth = this.box.style.maxWidth = maxWidth; return this; }
-    getMaxWidth() { return this.options.maxWidth; }
+    /** The CSS max-width of the box while the popup is on the page (default `'240px'`), and `undefined` otherwise, as in MapLibre GL JS. */
+    getMaxWidth() { return this.isOpen() && this.el.parentNode ? this.box.style.maxWidth : undefined; }
 
     setText(text: string) { this.content.textContent = text; return this; }
     /** Sets HTML content. As in MapLibre, the caller is responsible for it being safe. */
