@@ -282,6 +282,8 @@ A tile is requested again when its `Cache-Control` or `Expires` header says that
 
 Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past its edges in the compat entry, as in MapLibre GL JS, and 16 pixels in the main entry (`@map-jr/map-jr-gl`).
 
+A geometry with `null` or text where a ring, a line or a position belongs (`{"type": "Polygon", "coordinates": [null]}`, a `null` position in a `LineString`, `{"type": "MultiPoint", "coordinates": [null]}`) fails the whole source in MapLibre GL JS, which fires `error` and draws none of its features (maplibre-gl 6.21.0). For a ring that is text (`{"type": "Polygon", "coordinates": ["abc"]}`) MapLibre GL JS draws the other features. This library leaves out the feature with the bad part in each of these cases, writes the warning E4280 once, and draws the other features of the source.
+
 ### `Marker` and `Popup`
 
 - **Default pin:** `Marker` without `element` has the anchor `center` and the offset `[0, -14]` in `@map-jr/map-jr-gl/maplibre-compat`, as in MapLibre GL JS, so the tip is 6.5 pixels below the position. A `Marker` of the main entry (`@map-jr/map-jr-gl`) has the anchor `bottom` and the offset `[0, 0]`, so the tip is on the position.
