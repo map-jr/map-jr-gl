@@ -1038,8 +1038,10 @@ export class Map {
         } else if (e.type === 'icons') {
             this.spriteNames = e.names;
         } else if (e.type === 'followEnd') {
+            // (The live point that was followed, so that the description's `onFollowEnd` is called only for its own `follow`, #4364.)
+            const follow = this.followed;
             this.followed = undefined;
-            this.fire('_followend');
+            this.fire('_followend', {follow});
         } else if (e.type === 'idle') {
             // (The engine has run every command up to e.seq: a turn that left the camera as it was gets no camera report.)
             if (e.seq > this.reported) this.reported = e.seq;

@@ -143,6 +143,28 @@ keeps its zoom. The map fires these events of [`MapEvents`](events.md#mapevents)
 
 For a position outside of [`maxBounds`](description.md#maxbounds), the map does not move and fires no event.
 
+With `trackUserLocation: true`, a click turns tracking on, and the map moves to the position and locks on it. The map
+draws the position as a point of a [`live`](description.md#live) source, in the canvas and not as page elements, so
+the image of `toBlob` has it:
+
+- The dot is blue, 15 px wide, with a white ring. It is gray while the browser reports an error.
+- The accuracy circle has a radius of `coords.accuracy` in meters, and it lies flat on the map.
+- Each new position glides from the last one in 1 second.
+
+While tracking is locked, the center of the camera follows the dot, as [`follow`](description.md#follow-and-onfollowend)
+does, and the map stays idle. Zoom, bearing and pitch stay free.
+
+A drag, a camera move by `moveTo` and any other move of the center end the lock. The button then shows the state
+"background", and the dot glides to each new position while the camera stays. A click locks on the position again,
+and the next click turns tracking off and removes the dot. With `showUserLocation: false`, the map draws neither the
+dot nor the circle, and the camera still follows the position.
+
+The control adds the source `map-jr-geolocate` and the circle layers `map-jr-geolocate-accuracy`,
+`map-jr-geolocate-shadow` and `map-jr-geolocate-dot` on top of the layers of the style while tracking is on, and adds
+them again after a new style. A layer of `layers` that the map adds later is drawn above them. The camera
+follows one live point at a time: a lock of the control replaces a `follow` of the description, a new `follow` of the
+description replaces the lock, and neither one calls `onFollowEnd` when the other replaces it.
+
 ### `GeolocateOptions`
 
 <!-- ref:GeolocateOptions:start -->
@@ -151,7 +173,7 @@ For a position outside of [`maxBounds`](description.md#maxbounds), the map does 
 | `zoom` | `number` | `14` | The zoom level that the map moves to when it finds the position. |
 | `positionOptions` | `PositionOptions` | | The options that the control passes to `navigator.geolocation`. |
 | `trackUserLocation` | `boolean` | `false` | Whether the button turns tracking of the position on and off, instead of moving the map once. |
-| `showUserLocation` | `boolean` | `true` | Whether the map shows a dot at the position of the user while it tracks the position. |
+| `showUserLocation` | `boolean` | `true` | Whether the map draws a dot at the position of the user and a circle of its accuracy while it tracks the position. |
 <!-- ref:GeolocateOptions:end -->
 
 ## `terrain()`
