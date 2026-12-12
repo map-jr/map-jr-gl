@@ -335,14 +335,21 @@ export default async function requests({page, mode}) {
                 const m = new mod.Map({container: document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'})),
                     style: style(square), center: [0, 0], zoom: 2, renderer, attributionControl: false, fadeDuration: 0});
                 const at = async () => { const c = m.project([0, 0]); return (await m.queryRenderedFeatures([c.x + 38, c.y], {layers: ['label']})).length; };
-                // (Waits for the wanted result: 1 for the square font, 0 for the font of the device.)
-                const settle = async want => { for (let i = 0; i < 30 && await at() !== want; i++) await new Promise(r => setTimeout(r, 100)); return await at(); };
+                // (Waits for `idle` and then for the same count in 5 reads in a row, 100 ms apart: 1 for the square font, 0 for the
+                // font of the device. After setStyle the label is placed again, and a read can give 0 for a moment even while the
+                // deleted face is still drawn; `idle` can come before that moment, so it alone is not enough; #4400.)
+                const settle = async () => {
+                    await new Promise(r => { m.once('idle', r); setTimeout(r, 5000); });
+                    let last = await at(), same = 1;
+                    for (let i = 0; i < 60 && same < 5; i++) { await new Promise(r => setTimeout(r, 100)); const n = await at(); same = n === last ? same + 1 : 1; last = n; }
+                    return last;
+                };
                 await new Promise(r => m.once('load', r));
-                const first = await settle(1);
+                const first = await settle();
                 m.setStyle(style({}));
-                const without = await settle(0), kept = renderer === 'main' ? [...document.fonts].filter(f => f.family.includes('F3907')).length : 0;
+                const without = await settle(), kept = renderer === 'main' ? [...document.fonts].filter(f => f.family.includes('F3907')).length : 0;
                 m.setStyle(style(square));
-                const back = await settle(1);
+                const back = await settle();
                 out[renderer] = {first, without, kept, back};
                 const el = m.getContainer(); m.remove(); el.remove();
             }
