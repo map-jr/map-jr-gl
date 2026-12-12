@@ -860,9 +860,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             // A raster tile of a PMTiles archive is read from the archive and always embedded, because a browser cannot load a
             // `pmtiles://` URL. A tile that the archive or the server does not have, or that is empty, gets no image.
             // The map draws the part of a loaded ancestor in its place (`renderItems`), so the render asks for the ancestors of
-            // a missing tile, up to `minzoom` and within `maxTiles`, each once for all of its children. An ancestor that fails leaves the hole (#3309).
+            // a missing tile, up to `minzoom` and at most 10 levels above, as in the map (#4340), within `maxTiles`, each once for all
+            // of its children. An ancestor that fails leaves the hole (#3309).
             if (pixels) {
-                for (let dz = 0; dz <= id.z - src.minzoom; dz++) {
+                for (let dz = 0; dz <= Math.min(10, id.z - src.minzoom); dz++) {
                     const key = `${id.z - dz}/${id.x >> dz}/${id.y >> dz}`;
                     let one = rasters.get(key);
                     if (!one) {
