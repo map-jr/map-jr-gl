@@ -1408,8 +1408,13 @@ for (const renderer of renderers) {
         } catch (e) { loadingGrid.error = String(e); }
         await page.evaluate(() => { const t = window.t; t.grid?.destroy(); t.gridEl?.remove(); t.grid = t.gridEl = undefined; });
         await page.unroute(/\/t3945\//);
-        check(`[${renderer}] loadingGrid: a map without tiles draws the grid by default, darker on a light background and lighter on a dark one; false turns it off, a color sets it, and a map with its tiles or without sources draws none (#3945); a hillshade tile covers no slot unless the map has no other source (#4102)`,
-            JSON.stringify(loadingGrid) === JSON.stringify({light: true, off: 0, red: true, dark: true, tiles: 0, none: 0, hillshade: true, hillOnly: 0}), JSON.stringify(loadingGrid));
+        // (The part of #4102 is a check of its own: an elevation tile is decoded with OffscreenCanvas in a worker, and without
+        // it, as in WebKit on Windows, the tile never arrives and the grid stays: the check prints SKIP there; #4348.)
+        const {hillshade, hillOnly, ...grid3945} = loadingGrid;
+        check(`[${renderer}] loadingGrid: a map without tiles draws the grid by default, darker on a light background and lighter on a dark one; false turns it off, a color sets it, and a map with its tiles or without sources draws none (#3945)`,
+            JSON.stringify(grid3945) === JSON.stringify({light: true, off: 0, red: true, dark: true, tiles: 0, none: 0}), JSON.stringify(grid3945));
+        await checkDecoding(page, `[${renderer}] loadingGrid: a hillshade tile covers no slot while the map has another source, and a map whose only source is the elevation source draws no grid once its tile is there (#4102)`,
+            hillshade === true && hillOnly === 0, JSON.stringify({hillshade, hillOnly, ...loadingGrid.error && {error: loadingGrid.error}}));
         // #1085: in the main entry, a GeoJSON source without `buffer` keeps 16 pixels past the edges of a tile (the compat
         // entry keeps 128). A line 40 pixels right of a tile edge, 120 pixels wide, is cut at that edge: the tile to the
         // left does not have it. With buffer 128 the tile to the left draws its part.
