@@ -13,7 +13,8 @@ const spec = JSON.parse(readFileSync(require.resolve('@maplibre/maplibre-gl-styl
 test('the known properties of each layer type are those of the style specification', () => {
     for (const type of Object.keys(spec.layer.type.values)) {
         const want = [...Object.keys(spec['paint_' + type] ?? {}), ...Object.keys(spec['layout_' + type] ?? {})].sort();
-        assert.deepEqual([...new Set(layerProperties(type))].sort(), want, type);
+        // (line-occlusion-opacity is a property of this library that the MapLibre style specification does not have, #4109.)
+        assert.deepEqual([...new Set(layerProperties(type))].filter(n => n !== 'line-occlusion-opacity').sort(), want, type);
     }
     assert.equal(layerProperties('custom'), undefined);
 });

@@ -119,6 +119,13 @@ off in `@map-jr/map-jr-gl/maplibre-compat`, where the option `loadingGrid` of `n
 The tiles of a source that only `hillshade` or `color-relief` layers use do not count as tiles to draw, so the grid also shows
 under the shading.
 
+### The paint property `line-occlusion-opacity`
+
+- **MapLibre GL JS:** The property is not in the MapLibre style specification, and MapLibre GL JS does not read it. A line layer below a `fill-extrusion` layer is hidden where a building covers it, and a line layer above one is drawn over the buildings.
+- **This library (both entries):** `line-occlusion-opacity` on a `line` layer draws the part of the line that a building of a `fill-extrusion` layer hides at that opacity, times `line-opacity`, and the rest of the line as before. The value is a number from 0 to 1, or an expression of the zoom. A line layer without the property draws as in MapLibre GL JS. The name and the meaning follow the [Mapbox style specification](https://docs.mapbox.com/style-spec/reference/layers/#paint-line-line-occlusion-opacity).
+
+  A line layer below the fill-extrusion layers shows through the first fill-extrusion layer above it. A line layer above them is hidden by the buildings of all of the fill-extrusion layers below it. The property has no effect with 3D terrain, with an expression of the feature, or with `line-layer-opacity` below 1 or a `line-layer-blend` other than `normal`. `icon-occlusion-opacity` and `text-occlusion-opacity` are not supported.
+
 ## What is different
 
 ### The attribution after a change of the global state
