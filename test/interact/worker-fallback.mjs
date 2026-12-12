@@ -2,6 +2,7 @@
 // lost. test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
 import {check, skip} from './setup.mjs';
 import {noWorkerRender} from '../launch.mjs';
+import {PNG} from 'pngjs';
 
 export default async function workerFallback({page, mode, workerCan}) {
     // CSS on `.maplibregl-map` sizes the container before the map measures it, as in MapLibre GL JS (#248).
@@ -193,6 +194,43 @@ export default async function workerFallback({page, mode, workerCan}) {
         });
         check('[worker] two maps that fall back and share a style object with a GeoJSON source that fails: each map fires one error (#777)',
             pair.every(p => p.renderer === 'main' && p.errors === 1), JSON.stringify(pair));
+    }
+    // `setLoadingGrid(false)` before the fall back to the main thread (#4381): the engine on the main thread draws no grid, as
+    // the option `loadingGrid: true` alone would. The tiles of `v` never answer; the map is read from screenshots, once its
+    // corner has the color of the background (#f0e8d8), as in drawing.mjs (#3945).
+    if (mode === 'worker') {
+        const held = [];
+        await page.route(/\/t4381\//, route => { held.push(route); });
+        const seen = {};
+        try {
+            seen.renderer = await page.evaluate(async () => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const code = `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; } importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+                const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
+                window.fall4381El = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:160px;z-index:1000;background:#000'}));
+                const style = {version: 8, sources: {v: {type: 'vector', tiles: [location.origin + '/t4381/{z}/{x}/{y}.pbf']}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f0e8d8'}}, {id: 'f', type: 'fill', source: 'v', 'source-layer': 'water'}]};
+                window.fall4381 = new mod.Map({container: window.fall4381El, renderer: 'worker', createWorker: () => new Worker(url), attributionControl: false, center: [0, 0], zoom: 1, style, loadingGrid: true});
+                window.fall4381.setLoadingGrid(false);
+                return window.fall4381.renderer;
+            });
+            const lines = async () => {
+                const {data: d} = PNG.sync.read(await page.screenshot({clip: {x: 0, y: 0, width: 200, height: 160}})), off = i => Math.abs(d[i] - 0xf0) + Math.abs(d[i + 1] - 0xe8) + Math.abs(d[i + 2] - 0xd8) > 12;
+                if (off(0)) return -1;
+                let n = 0;
+                for (let i = 0; i < d.length; i += 4) if (off(i)) n++;
+                return n;
+            };
+            let n = -1;
+            for (const end = performance.now() + 15000; n < 0 && performance.now() < end; await new Promise(r => setTimeout(r, 100))) n = await lines();
+            // (Half a second after the background shows: the grid shows in the same frame as the background.)
+            if (n >= 0) { await new Promise(r => setTimeout(r, 500)); n = await lines(); }
+            seen.lines = n;
+            seen.renderer = await page.evaluate(() => window.fall4381.renderer);
+        } catch (e) { seen.error = String(e); }
+        await page.evaluate(() => { window.fall4381?.remove(); window.fall4381El?.remove(); window.fall4381 = window.fall4381El = undefined; });
+        await Promise.all(held.map(route => route.fulfill({status: 200, body: ''}).catch(() => {})));
+        await page.unroute(/\/t4381\//);
+        check('[worker] setLoadingGrid(false) before the fall back to the main thread: the engine there draws no grid (#4381)', seen.renderer === 'main' && seen.lines === 0, JSON.stringify(seen));
     }
     // The same with the engine chunk delayed by 6 seconds, on a page of its own (the chunk is not in its module cache).
     // The watch of the worker must not count while the chunk loads: one warning, no `webglcontextlost`, one canvas.
