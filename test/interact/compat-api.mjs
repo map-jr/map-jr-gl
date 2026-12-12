@@ -93,6 +93,33 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
         check('maplibre-compat: options with no effect (logoPosition, fadeDuration, pitchWithRotate and locationOccludedOpacity of Popup) each warn once, and validateStyle (#1748), visualizePitch, crossSourceCollisions (#1728) and opacityWhenCovered do not warn',
             Object.entries(r).every(([k, n]) => n === (k === 'validateStyle' || k === 'visualizePitch' || k === 'opacityWhenCovered' || k === 'crossSourceCollisions' ? 0 : 1)), JSON.stringify(r));
     }
+    // #1925: the handler classes of MapLibre GL JS that `@maptiler/sdk` imports. `instanceof` is true for the handler of
+    // the map with the same name, and `new` of a class and the methods of an instance warn once in the development build.
+    {
+        const r = await page.evaluate(async () => {
+            const names = ['DragPanHandler', 'DragRotateHandler', 'DoubleClickZoomHandler', 'KeyboardHandler', 'ScrollZoomHandler', 'BoxZoomHandler', 'CooperativeGesturesHandler',
+                'TwoFingersTouchPitchHandler', 'TwoFingersTouchRotateHandler', 'TwoFingersTouchZoomHandler', 'TwoFingersTouchZoomRotateHandler', 'Style'];
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), dev = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            const handlers = {DragPanHandler: m.dragPan, DragRotateHandler: m.dragRotate, DoubleClickZoomHandler: m.doubleClickZoom, KeyboardHandler: m.keyboard, ScrollZoomHandler: m.scrollZoom,
+                BoxZoomHandler: m.boxZoom, CooperativeGesturesHandler: m.cooperativeGestures, TwoFingersTouchPitchHandler: m.touchPitch, TwoFingersTouchZoomRotateHandler: m.touchZoomRotate};
+            const out = {missing: names.filter(n => typeof mod[n] !== 'function'), wrong: [], noEffect: []};
+            for (const [n, h] of Object.entries(handlers)) for (const k of names) if ((h instanceof mod[k]) !== (k === n)) out.wrong.push(n + ' ' + k);
+            for (const n of ['TwoFingersTouchRotateHandler', 'TwoFingersTouchZoomHandler', 'Style']) if (m.touchZoomRotate instanceof mod[n] || {} instanceof mod[n]) out.noEffect.push(n);
+            out.made = new mod.DragPanHandler() instanceof mod.DragPanHandler;
+            m.remove(); el.remove();
+            const warns = [], warn = console.warn;
+            console.warn = (...a) => warns.push(String(a[0]));
+            try {
+                for (const n of names) { const x = new dev[n](); x.enable?.(); x.disable?.(); x.isEnabled?.(); new dev[n](); }
+            } finally { console.warn = warn; }
+            out.warns = names.map(n => warns.filter(w => w.includes('E1925') && w.includes(n + '(')).length).join('');
+            return out;
+        });
+        check('maplibre-compat: the handler classes of MapLibre GL JS and Style are exported, instanceof matches the handler of the map with the same name, and a class warns once in the development build (#1925)',
+            !r.missing.length && !r.wrong.length && !r.noEffect.length && r.made && r.warns === '111111111111', JSON.stringify(r));
+    }
     // #3136: fire() leaves the `points` of a custom event as they are when they are not coordinates (mapbox-gl-draw fires
     // `draw.selectionchange` with GeoJSON features), and still turns a list of [x, y] into Points.
     {

@@ -655,6 +655,8 @@ export class Map extends CoreMap {
             set();
             this.once('remove', () => el.classList.remove('maplibregl-' + name));
         }
+        // (`instanceof DragPanHandler` and the other classes of maplibre-compat.ts read this tag.)
+        for (const k of ['dragPan', 'scrollZoom', 'doubleClickZoom', 'dragRotate', 'touchZoomRotate', 'touchPitch', 'keyboard', 'boxZoom', 'cooperativeGestures'] as const) (this[k] as {_handler?: string})._handler = k;
         if (typeof o.style === 'string') this.styleUrl = o.style;
         if (o.maxBounds) this.setMaxBounds(o.maxBounds);
         if (o.cooperativeGestures) this.cooperativeGestures.enable();
