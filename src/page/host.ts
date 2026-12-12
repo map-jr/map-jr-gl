@@ -1209,7 +1209,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         const view = viewOf();
         // (A new size of the map changes only `bounds`.)
         // (A move that only follows a live point keeps the map idle, #1870.)
-        const idle = map.followMoving && state.get().idle;
+        const idle = map._followMoving && state.get().idle;
         if (same(view, state.get().view) && view.bounds + '' === state.get().view.bounds + '') return state.set({moving, idle});
         if (fresh) { run = 0; fresh = false; }
         reported.push(view); run++;

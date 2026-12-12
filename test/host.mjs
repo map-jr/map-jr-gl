@@ -2432,9 +2432,10 @@ for (const renderer of renderers) {
             await wait(700);
             const lng1 = host.state.get().view.center[0];
             await wait(600);
-            const lng2 = host.state.get().view.center[0], idleWhile = host.state.get().idle, shotAt = performance.now();
+            const lng2 = host.state.get().view.center[0], idleWhile = host.state.get().idle;
             await host.toBlob();
-            const shot = performance.now() - shotAt;
+            // (The image does not wait for the end of the glide: the camera is still on its way.)
+            const shot = host.state.get().view.center[0];
             await wait(2200);
             const follow = (await pixels()).x, lng3 = host.state.get().view.center[0], endedBefore = ended;
             host.moveTo({center: [20, 0]});
@@ -2443,13 +2444,13 @@ for (const renderer of renderers) {
             await wait(300);
             const lng4 = host.state.get().view.center[0];
             host.destroy(); el.remove();
-            return {before, after, tiles, start, mid1, mid2, end, lng1, lng2, idleWhile, shot: Math.round(shot), follow, lng3, endedBefore, ended, lng4};
+            return {before, after, tiles, start, mid1, mid2, end, lng1, lng2, idleWhile, shot, follow, lng3, endedBefore, ended, lng4};
         }, renderer);
         const a = animations;
         check(`[${renderer}] animations, a live source and follow: a paint loop changes the color with no tile work, a live point glides, the camera follows it while the map is idle, and moveTo ends the follow (#1870)`,
             a.before[0] > 200 && a.before[2] < 50 && a.after[2] > 200 && a.after[0] < 50 && a.tiles.length === 0
             && Math.abs(a.start - 54) < 4 && Math.abs(a.end - 146) < 4 && a.mid1 > a.start + 10 && a.mid2 > a.mid1 + 10 && a.end > a.mid2 + 10
-            && a.lng1 < 7 && a.lng1 > -7 && a.lng2 < a.lng1 - 1 && a.lng2 > -7.5 && a.idleWhile && a.shot < 1000 && Math.abs(a.lng3 + 8) < 0.01 && Math.abs(a.follow - 100) < 2
+            && a.lng1 < 7 && a.lng1 > -7 && a.lng2 < a.lng1 - 1 && a.lng2 > -7.5 && a.idleWhile && a.shot > -7 && Math.abs(a.lng3 + 8) < 0.01 && Math.abs(a.follow - 100) < 2
             && a.endedBefore === 0 && a.ended === 1 && Math.abs(a.lng4 - 20) < 0.01, JSON.stringify(a));
         // The code of the animations is the part `animate`, which loads on demand (#1870). A map without animations does not
         // request it, and the first description with them requests it once for the map; the live point is then drawn. With

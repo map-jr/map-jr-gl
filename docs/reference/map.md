@@ -33,9 +33,6 @@ map.moveTo({zoom: 15, duration: 500});
 | [`watchFeatures`](#watchfeatures) | `(at: FeaturePlace \| undefined, options: `[`FeatureOptions`](#featureoptions)`, listener: (features: `[`RenderedFeature`](types.md#renderedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `queryFeatures` now and again each time that the result changes. |
 | [`watchSource`](#watchsource) | `(sourceId: string, at: FeaturePlace \| undefined, options: `[`SourceOptions`](#sourceoptions)`, listener: (features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `querySource` now and again each time that the result changes. |
 | [`setFeatureState`](#setfeaturestate) | `(target: {source: string; sourceLayer?: string; id: number \| string}, state: Record<string, unknown>) => void` | Merges `state` into the feature state of one feature, which `feature-state` expressions read. |
-| [`setAnimations`](#setanimations) | `(list: LayerAnimation[]) => void` | Experimental: paint values that go from one value to another and repeat. |
-| [`setLivePoints`](#setlivepoints) | `(source: string, points: LivePoint[] \| null, duration?: number) => void` | Experimental: the points of a GeoJSON source that the renderer draws itself at each frame, for the `circle` layers of the source, in place of its tiles. |
-| [`followLivePoint`](#followlivepoint) | `(source: string \| null, id?: string \| number) => void` | Experimental: the center of the camera follows a live point at each frame, until the user moves the map or another call moves the camera. |
 | [`removeFeatureState`](#removefeaturestate) | `(target: {source: string; sourceLayer?: string; id?: number \| string}, key?: string) => void` | Removes one key of the feature state of a feature, or its whole state when `key` is left out. |
 | [`queryElevation`](#queryelevation) | `(at: Position \| {x: number; y: number}, options?: {source?: string; zoom?: number}) => Promise<number \| null>` | Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, read from the elevation tiles of a `raster-dem` source of the style. |
 | [`toBlob`](#toblob) | `(type?: string, quality?: number) => Promise<Blob>` | Returns the map as an image once the map is idle, in the size of the canvas in device pixels. |
@@ -1041,106 +1038,6 @@ is called after `destroy`.
 ## `container`
 
 `map.container` is the element that holds the map, as `createMap` received it or found it by its id.
-
-## Experimental
-
-These three methods are a draft of animations in the renderer. They exist in `@map-jr/map-jr-gl` only, and
-any release can change or remove them. The compat entry does not have them.
-
-### `setAnimations`
-
-<!-- ref:MapInstance.setAnimations:start -->
-```ts
-setAnimations(list: LayerAnimation[]): void
-```
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `list` **required** | `LayerAnimation[]` | | The animations, in place of the ones before. |
-
-**Returns:** `void`.
-<!-- ref:MapInstance.setAnimations:end -->
-
-Each animation names a `layer`, and for each paint property under `paint` the two values that it goes between. Only a
-number or a color is animated, and only a value for the whole layer, unless the layer draws a source of
-[`setLivePoints`](#setlivepoints). `duration` is the time of one pass in milliseconds, `delay` moves the passes later,
-`repeat` is `true` (the default; each pass starts again), `'alternate'` (back and forth) or `false` (one pass), and
-`easing` is `'linear'` (the default), `'ease'` or `'ease-out'`.
-
-The code of `setAnimations`, [`setLivePoints`](#setlivepoints) and [`followLivePoint`](#followlivepoint) loads on
-demand. The first call of one of them requests one more file (`map-jr-gl-worker-animate.js`, or a chunk of the library
-with `renderer: 'main'`), and the map applies the call when the file has loaded. A map that calls none of them does not
-request it. When the file does not load, the map reports an error through `onError` and draws without the animations.
-
-```js
-import {createMap} from '@map-jr/map-jr-gl';
-
-const map = createMap('map', {
-  style: 'https://tiles.openfreemap.org/styles/positron',
-  initialView: {center: [-74.0065, 40.7085], zoom: 15},
-  data: {me: {type: 'Point', coordinates: [-74.0065, 40.7085]}},
-  layers: [
-    {
-      id: 'me-pulse',
-      type: 'circle',
-      source: 'me',
-      paint: {'circle-radius': 9, 'circle-color': '#0a7aff'},
-    },
-  ],
-});
-map.setAnimations([
-  {
-    layer: 'me-pulse',
-    paint: {'circle-radius': [9, 30], 'circle-opacity': [0.4, 0]},
-    duration: 1800,
-    easing: 'ease-out',
-  },
-]);
-```
-
-### `setLivePoints`
-
-<!-- ref:MapInstance.setLivePoints:start -->
-```ts
-setLivePoints(
-  source: string,
-  points: LivePoint[] | null,
-  duration?: number,
-): void
-```
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `source` **required** | `string` | | The id of the source. |
-| `points` **required** | `LivePoint[] \| null` | | The points, or `null` to give the source its tiles back. |
-| `duration` | `number` | | The time of a move in milliseconds. |
-
-**Returns:** `void`.
-<!-- ref:MapInstance.setLivePoints:end -->
-
-Each point has an `id`, a `lngLat` and `properties`, which the paint expressions of the layer read with `get`. The
-`circle` layers of the source draw these points in place of the tiles of the source, and no other layer type draws
-them. `null` gives the source its tiles back.
-
-### `followLivePoint`
-
-<!-- ref:MapInstance.followLivePoint:start -->
-```ts
-followLivePoint(
-  source: string | null,
-  id?: string | number,
-): void
-```
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `source` **required** | `string \| null` | | The id of the source, or `null` to end it. |
-| `id` | `string \| number` | | The id of the point. |
-
-**Returns:** `void`.
-<!-- ref:MapInstance.followLivePoint:end -->
-
-The camera keeps its zoom, bearing and pitch, and its center is the place of the point in each frame.
 
 ## A lost WebGL context
 

@@ -969,7 +969,7 @@ export class Map {
             if (h && e.grab && e.grab[2] >= h.from) h.at = [e.grab[0], e.grab[1]];
             if (h?.at && h.x !== undefined && !this.tr.heightAt && !this.tr.globeness && performance.now() - h.t < 100) this.tr.setLocationAt(h.at[0], h.at[1], h.x, h.y!);
             // (A move that only follows a live point keeps the map loaded and idle, #1870.)
-            this.followMoving = !!e.follow;
+            this._followMoving = !!e.follow;
             if (!e.follow) this.tilesLoaded = false;
             // After a drag is released with inertia, the last drag frame can report "not moving" before the inertia's
             // first frame arrives. Movement has not ended until the inertia has been seen to start and then stop.
@@ -1886,7 +1886,7 @@ export class Map {
     private inView?: IntersectionObserver;
     private motion?: MediaQueryList;
     /** The camera of the engine moves only because it follows a live point: the map stays idle (see `follow` of the event `camera`). */
-    followMoving = false;
+    _followMoving = false;
     private sendAnimations() {
         const still = !!this.motion?.matches;
         this.post({type: 'animations', list: this.animations!.map(a => ({...a, still: still && !a.essential})), hidden: this.outOfView});

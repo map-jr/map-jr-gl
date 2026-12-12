@@ -53,6 +53,8 @@ const map = createMap('map', {
   renderer: q.get('renderer') ?? 'auto',
   projection: q.has('projection') ? {type: q.get('projection')} : undefined,
   initialView: {center: START, zoom: num('zoom', 15.5), pitch: num('pitch', 0)},
+  // The location dot and the crowd are live sources: the renderer draws them at each frame and glides each point.
+  sources: {me: {type: 'geojson', live: {glide}}, crowd: {type: 'geojson', live: {glide}}},
   data: {
     me: {type: 'FeatureCollection', features: []},
     fixes: {type: 'FeatureCollection', features: []},
@@ -75,33 +77,34 @@ const map = createMap('map', {
 await map.once('load');
 // (`off`: no animation, and `pan`: the camera moves all the time. Together they give the frame rate of a map that only moves.)
 if (q.has('pan')) { let k = 0; const go = () => map.moveTo({center: [START[0] + (k++ % 2 ? 0.004 : -0.004), START[1]], duration: 4000}); go(); setInterval(go, 4000); }
-if (!q.has('off')) map.setAnimations([
+if (!q.has('off')) map.patch({animations: [
   {layer: 'me-pulse', paint: {'circle-radius': [9, 30], 'circle-opacity': [0.4, 0]}, duration: 1800, easing: 'ease-out'},
   {layer: 'me-dot', paint: {'circle-radius': [7, 8]}, duration: 900, repeat: 'alternate', easing: 'ease'},
   ...(dots ? [{layer: 'dots', paint: {'circle-radius': [3, 7]}, duration: 1200, repeat: 'alternate', easing: 'ease'}] : []),
-]);
+]});
 
 // The simulated GPS.
 const colors = ['#d6453d', '#2e9d5b', '#8a4fd3', '#e08a1e'];
 const crowd = Array.from({length: extra}, (_, i) => ({id: i, lngLat: [START[0] + (Math.random() - 0.5) * 0.02, START[1] + (Math.random() - 0.5) * 0.014], properties: {color: colors[i % 4]}}));
+const feature = p => ({type: 'Feature', id: p.id, properties: p.properties, geometry: {type: 'Point', coordinates: p.lngLat}});
 const began = performance.now();
 let count = 0;
 function fix() {
   if (q.has('off')) return;
   const traveled = (performance.now() - began) / 1000 * speed, lngLat = at(traveled);
   const accuracy = 25 + 20 * Math.sin(count++ / 4);
-  map.setLivePoints('me', [{id: 'me', lngLat, properties: {accuracy}}], glide);
-  map.patch({data: {fixes: {type: 'Point', coordinates: lngLat}}});
+  const data = {me: feature({id: 'me', lngLat, properties: {accuracy}}), fixes: {type: 'Point', coordinates: lngLat}};
   if (extra) {
     for (const p of crowd) p.lngLat = [p.lngLat[0] + (Math.random() - 0.5) * 0.0006, p.lngLat[1] + (Math.random() - 0.5) * 0.0004];
-    map.setLivePoints('crowd', crowd, glide);
+    data.crowd = {type: 'FeatureCollection', features: crowd.map(feature)};
   }
+  map.patch({data});
 }
 fix();
 setInterval(fix, 1000 / hz);
 // (`follow=page`: the page moves the camera to each position, for a comparison.)
 if (q.get('follow') === 'page') setInterval(() => map.moveTo({center: at((performance.now() - began) / 1000 * speed), duration: glide}), 1000 / hz);
-else if (q.has('follow')) map.followLivePoint('me', 'me');
+else if (q.has('follow')) map.patch({follow: {source: 'me', id: 'me'}, onFollowEnd: () => map.patch({follow: null})});
 
 // The frames of the page (the time between two animation frames), to see a frame that came late.
 let last = 0, worst = 0, late = 0, frames = 0, fps = 0;

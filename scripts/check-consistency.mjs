@@ -30,7 +30,7 @@ for (const f of spec) if (!descriptionDoc.includes('`' + f + '`')) fail('docs/re
 
 // 2. Each field of the description is a prop (or an event) of the Vue component, and is in its document.
 //    A field that Vue gives in another way is named here with the reason.
-const vueOther = {style: 'the prop mapStyle', onViewChange: 'v-model:view', onColorSchemeChange: 'v-model:color-scheme', onClick: 'the event click', onError: 'the event error'};
+const vueOther = {style: 'the prop mapStyle', onViewChange: 'v-model:view', onColorSchemeChange: 'v-model:color-scheme', onClick: 'the event click', onFollowEnd: 'the event followend', onError: 'the event error'};
 const vue = read('src/vue.ts'), vueDoc = read('docs/reference/vue.md');
 // The props of MapJr: other components of the file have props too, so the slice starts at the name (#716).
 const mapJr = vue.indexOf("name: 'MapJr'");
@@ -45,7 +45,7 @@ for (const f of spec) {
 // 2b. Each field of the description is a property or an attribute of the element <map-jr> (src/element.ts, and the
 //     table of attributes in src/page/element-attributes.ts), and is in docs/reference/element.md. A field that the element gives in
 //     another way is named here with the word that the document must have.
-const elementOther = {nonce: 'nonce', onViewChange: 'map-viewchange', onColorSchemeChange: 'map-colorschemechange', onClick: 'map-click', onError: 'map-error'};
+const elementOther = {nonce: 'nonce', onViewChange: 'map-viewchange', onColorSchemeChange: 'map-colorschemechange', onClick: 'map-click', onFollowEnd: 'map-followend', onError: 'map-error'};
 {
     const element = read('src/element.ts'), elementDoc = read('docs/reference/element.md');
     const properties = element.match(/const PROPERTIES = \[([^\]]*)\]/)?.[1] ?? '', attributes = read('src/page/element-attributes.ts').match(/export const ATTRIBUTES = \{([^}]*)\}/)?.[1] ?? '';
