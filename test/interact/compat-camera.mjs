@@ -955,26 +955,41 @@ export default async function compatCamera({page, mode}) {
             m1040.ml.length === m1040.compat.length && m1040.ml.every((v, i) => Math.abs(v - m1040.compat[i]) < 1e-6) && m1040.compat.slice(1, 4).every(z => Math.abs(z * 2 - Math.round(z * 2)) < 1e-9), JSON.stringify(m1040));
         // #4274: a press of the mouse on the canvas during a wheel zoom leaves the zoom running to its target, with `dragPan` on and
         // off and with both renderers, as in MapLibre GL JS (served at /ml/), whose press only calls `camera.stop()`.
-        // (Real input of the page: the wheel steps and the press come as the browser sends them.)
+        // (Real input of the page: the wheel steps and the press come as the browser sends them. Each step waits until the zoom has
+        // moved and then stood still, so that each step is a batch of its own and every run has the same target: steps that come
+        // in one frame add up to a smaller zoom than steps in separate frames, and Chromium on macOS grouped three quick steps
+        // differently from run to run; #4401. A step is 50 notches of a mouse wheel (a multiple of 4.000244140625), so that Chromium
+        // and Firefox send it to the map at once and not after the wait of 40 ms for a step that could be a trackpad; WebKit rounds
+        // the delta and waits. The press comes as soon as `scrollZoom.isActive()` says that the map has the third step, before its
+        // zoom has gone far: a press that waited for the zoom to move came near the end of the zoom on a macOS runner.)
         const run4274 = async (lib, renderer, dragPan, click) => {
             await page.evaluate(async ([lib, renderer, dragPan]) => {
                 if (lib === 'ml') (await import('/ml/maplibre-gl.mjs')).setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
                 const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'm4274', style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99999'}));
-                window.m4274 = new mod.Map({container: el, renderer, dragPan, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 2, fadeDuration: 0, attributionControl: false});
-                await new Promise(r => window.m4274.loaded?.() ? r() : window.m4274.once('load', r));
+                const m = window.m4274 = new mod.Map({container: el, renderer, dragPan, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 2, fadeDuration: 0, attributionControl: false});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                el.addEventListener('pointerdown', () => { window.atPress4274 = m.getZoom(); }, true);
             }, [lib, renderer, dragPan]);
+            const step = async press => {
+                const before = await page.evaluate(() => { window.z4274 = undefined; return window.m4274.getZoom(); });
+                await page.mouse.wheel(0, -4.000244140625 * 50);
+                if (press) { await page.waitForFunction(() => window.m4274.scrollZoom.isActive(), null, {polling: 10}); await page.mouse.down(); await page.mouse.up(); } else await page.waitForFunction(before => window.m4274.getZoom() > before, before, {polling: 'raf'});
+                await page.waitForFunction(() => {
+                    const z = window.m4274.getZoom(), now = performance.now();
+                    if (z !== window.z4274) { window.z4274 = z; window.zAt4274 = now; }
+                    return now - window.zAt4274 > 300 && !window.m4274.scrollZoom.isActive();
+                }, null, {polling: 20});
+            };
             await page.mouse.move(150, 100);
-            for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -200);
-            await page.waitForTimeout(40);
-            if (click) { await page.mouse.down(); await page.mouse.up(); }
-            await page.waitForTimeout(1500);
-            return page.evaluate(() => { const z = window.m4274.getZoom(); window.m4274.remove(); document.getElementById('m4274').remove(); return z; });
+            await step(false); await step(false); await step(click);
+            return page.evaluate(() => { const out = {end: window.m4274.getZoom(), atPress: window.atPress4274}; delete window.atPress4274; window.m4274.remove(); document.getElementById('m4274').remove(); return out; });
         };
         const m4274 = {ml: await run4274('ml', undefined, true, true)};
         for (const renderer of ['main', 'worker']) for (const dragPan of [true, false]) m4274[renderer + dragPan] = [await run4274('ours', renderer, dragPan, true), await run4274('ours', renderer, dragPan, false)];
+        // (The press came before the zoom was near its end, `atPress` more than 0.05 below it, and the zoom ended where it ends without it.)
         check('[main] maplibre-compat: a press of the mouse during a wheel zoom leaves the zoom running to its target, with both renderers and with dragPan on and off, as in MapLibre (#4274)',
-            ['main', 'worker'].every(r => [true, false].every(d => Math.abs(m4274[r + d][0] - m4274[r + d][1]) < 0.05)) && m4274.ml > 2.3, JSON.stringify(m4274));
+            ['main', 'worker'].every(r => [true, false].every(d => { const [press, none] = m4274[r + d]; return press.atPress < press.end - 0.05 && Math.abs(press.end - none.end) < 0.05; })) && m4274.ml.end > 2.3, JSON.stringify(m4274));
         // #1198: fitBounds and fitScreenCoordinates with `pitch` end at that pitch and fit the box as seen from above, and
         // without `pitch` keep the pitch of the map, as in MapLibre GL JS (served at /ml/).
         const m1198 = await page.evaluate(async () => {

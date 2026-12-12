@@ -81,9 +81,11 @@ export default async function workerFallback({page, mode, workerCan}) {
             ptr('pointerup', 200);
             await new Promise(r => setTimeout(r, 400));
             m.remove(); el.remove();
-            // Pixels that the centre moved east between two reports, from the last report before the drag.
+            // Pixels that the centre moved east between two reports, from the last report before the drag. A report that does
+            // not move the centre is left out: the stop of the `easeTo` can come in a frame of its own before the first move,
+            // and a report of 0 px then came first in some runs (#4402).
             const i0 = log.findIndex(s => s.t >= t0), perDegree = 512 * 8 / 360;
-            return {renderer: m.renderer, steps: log.slice(Math.max(0, i0 - 1), i0 + 6).map((s, i, a) => i ? Math.round((s.lng - a[i - 1].lng) * perDegree) : null).slice(1)};
+            return {renderer: m.renderer, steps: log.slice(Math.max(0, i0 - 1), i0 + 12).map((s, i, a) => i ? Math.round((s.lng - a[i - 1].lng) * perDegree) : null).slice(1).filter(d => d !== 0).slice(0, 6)};
         });
         // (Each move goes 10 px west, and the centre goes east. A jump back is a step west: the page's camera is 50 ms and
         // more than 57 px behind the engine's. The first step is 10 px or more: it is one move when the worker draws a
