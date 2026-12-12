@@ -756,8 +756,17 @@ export default async function linesPatterns({page, mode, decodes, canWorker}) {
     // #979: 500 × updateImage of a 64 × 64 image in one task send the pixels once (16 KB), not 500 times, and the
     // icon shows the pixels of the last call. (Each call sent its pixels, 8 MB in all, and at a pixel ratio of 3 the
     // pixels went at 192 × 192: the bench scenario `images` ended the Safari page on an iPhone.)
-    {
-        const r = await page.evaluate(async mode => {
+    // The count reads the messages to the engine worker, so the part of the worker renderer needs a map that draws in a
+    // worker: it skips where the browser cannot (WebKit on Linux and Windows), and runs on its own page, because on the
+    // page of the demo an engine worker of an earlier check that drew no first frame within 5 seconds (Firefox) makes
+    // each later map draw on the main thread (#4196), and the check counted 0 bytes and passed (#4375).
+    const name979 = `[${mode}] compat: 500 × updateImage in one task send the pixels once and draw the last ones (#979)`;
+    if (mode === 'worker' && !canWorker) skip(name979, noWorkerRender);
+    else {
+        const own = mode === 'worker' && await browser.newPage();
+        const on = own || page;
+        if (own) await own.goto(`${new URL(page.url()).origin}/style.json`);
+        const r = await on.evaluate(async mode => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
             const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
@@ -783,11 +792,12 @@ export default async function linesPatterns({page, mode, decodes, canWorker}) {
                 g.drawImage(bmp, 0, 0);
                 px = Array.from(g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data);
             }
+            const renderer = m.renderer;
             m.remove(); el.remove();
-            return {bytes, px};
-        }, mode);
-        check(`[${mode}] compat: 500 × updateImage in one task send the pixels once and draw the last ones (#979)`,
-            (mode !== 'worker' || r.bytes <= 2 * 64 * 64 * 4) && r.px?.[2] > 200 && r.px[0] < 60, JSON.stringify(r));
+            return {bytes, px, renderer};
+        }, mode).catch(e => ({error: String(e)})).finally(() => own && own.close());
+        // (In the worker renderer the pixels go once: 16 KB, and at most twice that. 0 bytes means that nothing was counted.)
+        check(name979, (mode !== 'worker' || r.renderer === 'worker' && r.bytes > 0 && r.bytes <= 2 * 64 * 64 * 4) && r.px?.[2] > 200 && r.px[0] < 60, JSON.stringify(r));
     }
     // #1739: a raster image (a PNG file, a canvas) is stored at its own size, as in MapLibre GL JS, also when its pixel
     // ratio is not the map's. Drawn first at the size of the screen (20 × 20 here), it was filtered twice and drew
