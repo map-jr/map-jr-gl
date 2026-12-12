@@ -257,6 +257,34 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
         } catch (e) { check(`maplibre-compat (${mode}): while the page repaints in each frame, the worker engine asks for no animation frame at once to send idle (#3172)`, false, String(e.message).split('\n')[0]); }
         await own.close();
     }
+    // A paint value that the page sets in each frame, with the default transition of 300 ms, keeps the memory of the
+    // engine bounded (#4406). Each transition kept the scope of the change of the style that started it, with the
+    // compiled layers before it, so every style that the page made stayed in memory: the compat animation example grew the
+    // heap of the worker engine by about 70 MB a second until the tab crashed. The check runs the engine on the page (the
+    // main renderer), where the heap of the page is the heap of the engine, and reads it after a garbage collection.
+    if (mode !== 'main' || browserName !== 'chromium') skip(`maplibre-compat (${mode}): setPaintProperty() in each frame keeps the memory of the engine bounded (#4406)`, 'the heap of the engine is read in the main renderer of Chromium');
+    else {
+        const cdp = await page.context().newCDPSession(page);
+        const heap = async () => { await cdp.send('HeapProfiler.collectGarbage'); return (await cdp.send('Runtime.getHeapUsage')).usedSize; };
+        await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            // (100 layers, so that each style that stays in memory is large enough to measure.)
+            const layers = Array.from({length: 100}, (_, i) => ({id: `bg${i}`, type: 'background', paint: {'background-color': '#abc', 'background-opacity': 0.5}}));
+            const m = window.leakMap = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers}});
+            await new Promise(res => m.once('load', res));
+            window.leakRun = n => new Promise(res => { let i = 0; const step = () => { m.setPaintProperty('bg0', 'background-opacity', (i % 10) / 10); if (++i < n) setTimeout(step, 16); else res(); }; step(); });
+            await window.leakRun(50);
+        });
+        const before = await heap();
+        await page.evaluate(() => window.leakRun(400));
+        const after = await heap();
+        await page.evaluate(() => { window.leakMap.getContainer().remove(); window.leakMap.remove(); delete window.leakMap; delete window.leakRun; });
+        await cdp.detach();
+        // (400 styles of 100 layers that stay kept add about 60 MB; with the fix the heap stays within a few MB.)
+        const grew = Math.round((after - before) / 1e6);
+        check(`maplibre-compat (${mode}): setPaintProperty() in each frame keeps the memory of the engine bounded (#4406)`, grew < 15, `the heap grew by ${grew} MB over 400 changes`);
+    }
     // The `idle` after a change that the page asks for once comes in the next frame after the frame that shows it, not
     // two frames later: the worker renderer waited 34 ms before it asked for that frame after any change, which made each
     // `idle` 35 to 40 ms later (#3477). The count is of the frames of the page between the last `render` and `idle` (with no
