@@ -703,6 +703,7 @@ export default async function popupsMarkers({page, mode}) {
     } catch (e) { check(`[${mode}] the rotate drags of #557: the test run was completed`, false, String(e.message).split('\n')[0]); }
     await markerGestures({page, mode});
     await popupOffset({page, mode});
+    await defaultPinAnchor({page, mode});
 }
 
 // A drag, a wheel and a double-click that start on a Marker move the map as on the canvas, as in MapLibre GL JS, where the
@@ -787,4 +788,27 @@ async function popupOffset({page, mode}) {
         check(`[${mode}] compat: a drag that starts on the pin of a marker with an open popup moves the marker (#4309)`, moved > 3, String(moved));
     } catch (e) { check(`[${mode}] the popup offset of #4309: the test run was completed`, false, String(e.message).split('\n')[0]); }
     finally { await page.evaluate(() => { window.poMap?.remove(); window.poEl?.remove(); }).catch(() => {}); }
+}
+
+// #4312: the default pin of Marker in the compat entry has the anchor center and the offset [0, -14], as in MapLibre GL JS.
+async function defaultPinAnchor({page, mode}) {
+    try {
+        const out = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = window.dpEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:1000'}));
+            const m = window.dpMap = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 3, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            const pin = new mod.Marker().setLngLat([0, 0]).addTo(m);
+            const own = new mod.Marker({offset: [2, 3], anchor: 'top'}).setLngLat([0, 0]).addTo(m);
+            const box = new mod.Marker({element: Object.assign(document.createElement('div'), {style: 'width:10px;height:10px'})}).setLngLat([0, 0]).addTo(m);
+            await new Promise(r => setTimeout(r, 200));
+            pin.setPopup(new mod.Popup({closeButton: false}).setText('P')).togglePopup();
+            await new Promise(r => setTimeout(r, 400));
+            const p = m.project([0, 0]), r = el.getBoundingClientRect(), b = pin.getElement().getBoundingClientRect(), pop = pin.getPopup().getElement().firstElementChild.getBoundingClientRect();
+            return {offset: [pin.getOffset().x, pin.getOffset().y].join(), ownOffset: [own.getOffset().x, own.getOffset().y].join(), boxOffset: [box.getOffset().x, box.getOffset().y].join(), cx: Math.round(b.left + b.width / 2 - (p.x + r.left)), cy: Math.round(b.top + b.height / 2 - (p.y + r.top)), tipY: Math.round((() => { const path = pin.getElement().querySelector('path'), bb = path.getBoundingClientRect(); return bb.bottom - (p.y + r.top); })()), tipX: 0, gap: Math.round(p.y + r.top - pop.bottom)};
+        }, mode);
+        check(`[${mode}] compat: the default pin has the anchor center and the offset [0, -14], and its popup still ends 48 px above the point (#4312)`,
+            out.offset === '0,-14' && out.ownOffset === '2,3' && out.boxOffset === '0,0' && out.cx === 0 && out.cy === -14 && Math.abs(out.tipY) <= 1 && Math.abs(out.gap - 48) <= 2, JSON.stringify(out));
+    } catch (e) { check(`[${mode}] the default pin of #4312: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    finally { await page.evaluate(() => { window.dpMap?.remove(); window.dpEl?.remove(); }).catch(() => {}); }
 }
