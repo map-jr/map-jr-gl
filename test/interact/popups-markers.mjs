@@ -254,7 +254,8 @@ export default async function popupsMarkers({page, mode}) {
                 m.jumpTo({center: [0, 0]}); await wait(400);
                 const c = m.getContainer().getBoundingClientRect();
                 p = new mod.Popup({trackPointer: true, closeOnClick: false, animate: false}).setText('Pointer').addTo(m);
-                out.hiddenFirst = p.getElement().style.visibility === 'hidden';
+                // #4368: as in MapLibre GL JS, the element is in the container, hidden, before the pointer has moved.
+                out.hiddenFirst = p.getElement().style.visibility === 'hidden' && p.getElement().parentNode === m.getContainer();
                 m.getCanvas().dispatchEvent(new PointerEvent('pointermove', {bubbles: true, pointerType: 'mouse', clientX: c.left + 100, clientY: c.top + 120}));
                 await wait(50);
                 const at = p.getLngLat() ? m.project(p.getLngLat()) : {x: NaN, y: NaN};
