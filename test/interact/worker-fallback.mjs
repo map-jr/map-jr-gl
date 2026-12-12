@@ -265,6 +265,7 @@ export default async function workerFallback({page, mode, workerCan}) {
             'the same while the page is hidden for 8 seconds: the map stays with the worker for that time, and goes to the main thread 5 seconds later',
             'a worker that stops after its first frame at its first start, with no lost context: the map goes to the main thread after 5 seconds, warns once, and load and idle fire',
             'a worker that stops 3 seconds after its first frame, on a map at rest: the map goes to the main thread, warns once, and load and idle fire (#4393)',
+            'a worker whose animation frames stop after 15 seconds stays the engine of its map for 35 seconds more (#4393)',
             'a second map after an engine worker that stopped: with the same createWorker, it draws on the main thread at once and starts no engine worker; with another, it draws in a worker (#4196)']) skip(`[worker] ${name}`, noWorkerRender);
     } else if (mode === 'worker') {
         // (One run of a case: the page script returns what it saw. `slowStart` says that the first worker did not draw in time.)
@@ -356,6 +357,24 @@ export default async function workerFallback({page, mode, workerCan}) {
             const first = await one(hanging), before = made, second = await one(hanging), other = await one(plain);
             return {first, second, other, workersOfSecond: made - before};
         });
+        // A browser can stop the animation frames of a healthy worker (a page that is out of view, a phone). After the first
+        // 15 seconds of the watch, the engine answers a ping from its message handler, so the map stays with that worker (#4393).
+        const frames = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const file = JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js');
+            const url = URL.createObjectURL(new Blob([`const raf = self.requestAnimationFrame; self.requestAnimationFrame = cb => performance.now() > 15000 ? 0 : raf.call(self, cb); importScripts(${file});`], {type: 'text/javascript'}));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const warnings = [], warn = console.warn;
+            console.warn = (...a) => warnings.push(a.join(' '));
+            const m = new mod.Map({container: el, style: '/style.json', center: [-74.0065, 40.7085], zoom: 14, attributionControl: false, renderer: 'worker', createWorker: () => new Worker(url)});
+            const idle = await Promise.race([m.once('idle').then(() => true), new Promise(r => setTimeout(() => r(false), 60000))]);
+            await new Promise(r => setTimeout(r, 35000));
+            console.warn = warn;
+            const out = {idle, renderer: m.renderer, warnings: warnings.filter(w => /E798/.test(w)).length};
+            m.remove(); el.remove();
+            return out;
+        });
+        check('[worker] a worker whose animation frames stop after 15 seconds stays the engine of its map for 35 seconds more (#4393)', frames.idle && frames.renderer === 'worker' && frames.warnings === 0, JSON.stringify(frames));
         check('[worker] a second map after an engine worker that stopped: with the same createWorker, it draws on the main thread at once and starts no engine worker; with another, it draws in a worker (#4196)',
             again.first.renderer === 'main' && again.first.ms >= 5000 && again.second.idle && again.second.renderer === 'main' && /did not draw or answer within 5 seconds before/.test(again.second.why ?? '')
                 && again.workersOfSecond === 0 && again.other.idle && again.other.renderer === 'worker', JSON.stringify(again));
