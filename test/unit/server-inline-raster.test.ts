@@ -25,3 +25,18 @@ test('with inlineImages, an unrotated raster tile without alpha is drawn on whol
     assert.ok(offsets.length > 0, svg.slice(0, 600));
     for (const [x, y] of offsets) assert.ok(Number.isInteger(x) && Number.isInteger(y), `offset ${x} ${y}`);
 });
+
+test('with inlineImages, a raster tile that answers 404 shows an ancestor at most 10 levels above, as the map does (#4340)', async () => {
+    // At zoom 12 a view of 300 px shows tiles of zoom 13. Every tile answers 404 but those of zoom 2 and 3: 13 - 3 is 10 levels.
+    const run = async (z: number) => {
+        const asked: string[] = [];
+        const fetch = (async (url: string) => { asked.push(url); return url.includes(`/${z}/`) ? png(z) : new Response('', {status: 404}); }) as typeof fetch;
+        const {svg} = await renderToSVG({style, center: [13.418056, 52.499167], zoom: 12, width: 300, height: 300, inlineImages: true, fetch} as never);
+        return {svg, asked};
+    };
+    const uri = (n: number) => btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, n));
+    assert.equal((await run(3)).svg.includes(uri(3)), true);
+    const two = await run(2);
+    assert.equal(two.svg.includes(uri(2)), false);
+    assert.equal(two.asked.some(u => u.includes('/2/')), false, two.asked.join(' '));
+});
