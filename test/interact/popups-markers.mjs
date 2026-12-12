@@ -842,6 +842,19 @@ async function overlayFaults({page, mode}) {
         });
         check(`[${mode}] compat: Marker.addTo on a marker that is on a map closes its open popup and fires close, as in MapLibre GL JS (#4311)`,
             !again.same.open && again.same.closes === 1 && !again.open && again.closes === 2 && !again.onOld && again.markerOnNew, JSON.stringify(again));
+        // A number `offset` moves a popup on a corner anchor by round(|offset| / √2) on each axis, as in MapLibre GL JS.
+        const corner = await page.evaluate(() => {
+            const mod = window.ofMod, [m] = window.ofMaps, p = m.project([0, 0]);
+            const shift = (offset, anchor) => {
+                const popup = new mod.Popup({offset, anchor, animate: false}).setLngLat([0, 0]).setText('x').addTo(m);
+                const [x, y] = popup.getElement().style.transform.match(/translate\(([-\d.]+)px,\s*([-\d.]+)px\)/).slice(1).map(Number);
+                popup.remove();
+                return [x - Math.round(p.x), y - Math.round(p.y)].join();
+            };
+            return {topLeft: shift(10, 'top-left'), negative: shift(-10, 'top-left'), bottomRight: shift(10, 'bottom-right'), top: shift(10, 'top')};
+        });
+        check(`[${mode}] compat: a number offset moves a popup on a corner anchor by round(|offset| / √2), as in MapLibre GL JS (#4311)`,
+            corner.topLeft === '7,7' && corner.negative === '7,7' && corner.bottomRight === '-7,-7' && corner.top === '0,10', JSON.stringify(corner));
     } catch (e) { check(`[${mode}] the overlay faults of #4311: the test run was completed`, false, String(e.message).split('\n')[0]); }
     finally { await page.evaluate(() => { for (const m of window.ofMaps ?? []) m.remove(); for (const el of window.ofEls ?? []) el.remove(); }).catch(() => {}); }
 }

@@ -172,8 +172,10 @@ export class Popup extends Overlay {
         this.anchor = anchor;
         const o = this.options.offset ?? 0;
         const [x, y] = part(anchor), side = anchor.split('-')[0];
-        // (One number moves the popup away from the position: down and to the right for `top-left`.)
-        this.offset = typeof o === 'number' ? [(1 - x / 50) * o, (1 - y / 50) * o] : Array.isArray(o) || 'x' in o ? xy(o as PointLike) : xy((o as Partial<Record<Anchor, PointLike>>)[anchor] ?? [0, 0]);
+        // (One number moves the popup away from the position: down and to the right for `top-left`. On a corner it moves
+        // round(|o| / √2) on each axis, as in MapLibre GL JS, so that the distance is about the same on every side.)
+        const n = typeof o === 'number' && x !== 50 && y !== 50 ? Math.round(Math.abs(o) / Math.SQRT2) : o as number;
+        this.offset = typeof o === 'number' ? [(1 - x / 50) * n, (1 - y / 50) * n] : Array.isArray(o) || 'x' in o ? xy(o as PointLike) : xy((o as Partial<Record<Anchor, PointLike>>)[anchor] ?? [0, 0]);
         // (Across the top or the bottom, the pointer is 14 pixels from the left edge, in the middle, or 14 pixels from the right edge.)
         this.box.dataset.side = side; // (for the CSS of the main API, which draws the tip as a part of the box)
         this.tip.style.cssText = side === 'center' ? 'display:none' : `position:absolute;width:12px;height:12px;background:inherit;transform:rotate(45deg);${side}:-5px;` +
