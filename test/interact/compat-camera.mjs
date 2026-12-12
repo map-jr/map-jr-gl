@@ -958,9 +958,10 @@ export default async function compatCamera({page, mode}) {
         // (Real input of the page: the wheel steps and the press come as the browser sends them. Each step waits until the zoom has
         // moved and then stood still, so that each step is a batch of its own and every run has the same target: steps that come
         // in one frame add up to a smaller zoom than steps in separate frames, and Chromium on macOS grouped three quick steps
-        // differently from run to run; #4401. A step is 50 notches of a mouse wheel (a multiple of 4.000244140625), so that it goes
-        // to the map at once and not after the wait of 40 ms for a step that could be a trackpad. The press comes right after the
-        // third step, before its zoom has gone far: a press that waited for the zoom to move came near its end on a macOS runner.)
+        // differently from run to run; #4401. A step is 50 notches of a mouse wheel (a multiple of 4.000244140625), so that Chromium
+        // and Firefox send it to the map at once and not after the wait of 40 ms for a step that could be a trackpad; WebKit rounds
+        // the delta and waits. The press comes as soon as `scrollZoom.isActive()` says that the map has the third step, before its
+        // zoom has gone far: a press that waited for the zoom to move came near the end of the zoom on a macOS runner.)
         const run4274 = async (lib, renderer, dragPan, click) => {
             await page.evaluate(async ([lib, renderer, dragPan]) => {
                 if (lib === 'ml') (await import('/ml/maplibre-gl.mjs')).setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
@@ -973,11 +974,11 @@ export default async function compatCamera({page, mode}) {
             const step = async press => {
                 const before = await page.evaluate(() => { window.z4274 = undefined; return window.m4274.getZoom(); });
                 await page.mouse.wheel(0, -4.000244140625 * 50);
-                if (press) { await page.mouse.down(); await page.mouse.up(); } else await page.waitForFunction(before => window.m4274.getZoom() > before, before, {polling: 'raf'});
+                if (press) { await page.waitForFunction(() => window.m4274.scrollZoom.isActive(), null, {polling: 10}); await page.mouse.down(); await page.mouse.up(); } else await page.waitForFunction(before => window.m4274.getZoom() > before, before, {polling: 'raf'});
                 await page.waitForFunction(() => {
                     const z = window.m4274.getZoom(), now = performance.now();
                     if (z !== window.z4274) { window.z4274 = z; window.zAt4274 = now; }
-                    return now - window.zAt4274 > 300;
+                    return now - window.zAt4274 > 300 && !window.m4274.scrollZoom.isActive();
                 }, null, {polling: 20});
             };
             await page.mouse.move(150, 100);
