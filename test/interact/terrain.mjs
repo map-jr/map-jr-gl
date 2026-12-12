@@ -113,18 +113,24 @@ export default async function terrain({page, mode, decodes}) {
             requestAnimationFrame(tick);
             await new Promise(r => setTimeout(r, 2500)); // the elevation tile is there and the first picture is made
             window.go4300 = true;
-            await new Promise(r => setTimeout(r, 3000));
-            done = true; m.remove(); el.remove();
-            return frames;
+            // (The frames are counted for 3 seconds, and then until a frame has the water and the labels, up to 20 seconds: a
+            // slow runner (Firefox on Windows, #4352) drew the tile later than 3 seconds after it arrived.)
+            const start = performance.now();
+            const whole = () => { const f = frames.at(-1); return f && f[0] > 1000 && f[1] > 100; };
+            while (performance.now() - start < 20000 && (performance.now() - start < 3000 || !whole())) await new Promise(r => setTimeout(r, 100));
+            done = true;
+            const out = {frames, renderer: m.renderer, ms: Math.round(performance.now() - start)};
+            m.remove(); el.remove();
+            return out;
         }, [mode, tag]);
         const go = await page.waitForFunction(() => window.go4300, null, {timeout: 20000}).then(() => true, () => false);
         releaseU(); await new Promise(r => setTimeout(r, 150)); release();
-        const frames = await run.catch(e => String(e));
+        const result = await run.catch(e => String(e)), frames = result?.frames ?? result;
         await page.evaluate(() => { window.go4300 = false; });
         await page.unroute(v, later); await page.unroute(u, laterU); await page.unroute(never, none);
         const bad = Array.isArray(frames) ? frames.filter(([water, text]) => text > 20 && water < 50).length : -1, last = Array.isArray(frames) ? frames.at(-1) : frames;
         check(`[${mode}] 3D terrain: the labels of a vector tile that arrives show in the same frame as its fills, also while the picture of the ground tile waits for more data (#4300)`,
-            go && bad === 0 && last?.[0] > 1000 && last?.[1] > 100, JSON.stringify({go, bad, frames: Array.isArray(frames) ? frames.length : 0, last}));
+            go && bad === 0 && last?.[0] > 1000 && last?.[1] > 100, JSON.stringify({go, bad, frames: Array.isArray(frames) ? frames.length : 0, last, renderer: result?.renderer, ms: result?.ms}));
     }
     await page.screenshot({path: `${out}/terrain-${mode}.png`});
 }

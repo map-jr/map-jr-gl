@@ -165,7 +165,8 @@ jobs:
           # The seconds of each suite go to the log of the job, on lines "TIMING" that the filter below passes on stderr (#4301).
           timed() { s=$SECONDS; eval "$1"; echo "TIMING $1: $((SECONDS - s)) s" >&2; }
           if [ "${{ matrix.part }}" = interact ]; then suites="timed '$run node test/interact.mjs results/shots'"; else suites="timed '$run node test/host.mjs'; timed '$run node test/vue.mjs'; timed '$run node test/element.mjs'; timed '$run node test/react.mjs'"; fi
-          ((eval "$suites") 2>&1 | grep -E "^(PASS|FAIL|TIMING)" | cut -c1-600 | tee "results/$name-tests.txt" | grep -E "^TIMING" ) || true
+          # A PASS line is cut at 600 characters and a FAIL line at 4,000, so that the detail of a failing check stays whole (#4195).
+          ((eval "$suites") 2>&1 | grep -E "^(PASS|FAIL|TIMING)" | awk '{ print substr($0, 1, ($0 ~ /^FAIL/ ? 4000 : 600)) }' | tee "results/$name-tests.txt" | grep -E "^TIMING" ) || true
           sed -i.bak '/^TIMING/d' "results/$name-tests.txt"; rm -f "results/$name-tests.txt.bak"
           rm -rf results/shots
       - uses: actions/upload-artifact@v7

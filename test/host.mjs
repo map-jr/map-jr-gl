@@ -512,7 +512,10 @@ for (const renderer of renderers) {
         // 2d. update() with the padding going from 0 to unset is no change, and does not cancel a running animation (#1351).
         const padKept = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
-            // (In a worker the engine can stall for 1 to 5 s on a machine without a GPU (#2303, sightings of #1418: `first`
+            // (In a worker the report of the `moveTo` jump can come after the call of `fitBounds`. Before the fix of #4327 that report
+            // ended the move: `moving` was false and the zoom stayed at 3 (`end: 3`, `atFirst: 3`). The check "[worker] the report of
+            // a jump before a fitBounds does not end its move (#4327)" tests that cause. The engine can also stall for 1 to 5 s on a machine
+            // without a GPU (#2303, sightings of #1418: `first`
             // 5032 to 5060, `moving: false`), so that the animation is never reported. An attempt in which no move was
             // seen shows nothing about the padding, and the check makes it again, up to three times. An attempt in which
             // the move was seen and the update cancelled it fails.)
@@ -1408,8 +1411,13 @@ for (const renderer of renderers) {
         } catch (e) { loadingGrid.error = String(e); }
         await page.evaluate(() => { const t = window.t; t.grid?.destroy(); t.gridEl?.remove(); t.grid = t.gridEl = undefined; });
         await page.unroute(/\/t3945\//);
-        check(`[${renderer}] loadingGrid: a map without tiles draws the grid by default, darker on a light background and lighter on a dark one; false turns it off, a color sets it, and a map with its tiles or without sources draws none (#3945); a hillshade tile covers no slot unless the map has no other source (#4102)`,
-            JSON.stringify(loadingGrid) === JSON.stringify({light: true, off: 0, red: true, dark: true, tiles: 0, none: 0, hillshade: true, hillOnly: 0}), JSON.stringify(loadingGrid));
+        // (The part of #4102 is a check of its own: an elevation tile is decoded with OffscreenCanvas in a worker, and without
+        // it, as in WebKit on Windows, the tile never arrives and the grid stays: the check prints SKIP there; #4348.)
+        const {hillshade, hillOnly, ...grid3945} = loadingGrid;
+        check(`[${renderer}] loadingGrid: a map without tiles draws the grid by default, darker on a light background and lighter on a dark one; false turns it off, a color sets it, and a map with its tiles or without sources draws none (#3945)`,
+            JSON.stringify(grid3945) === JSON.stringify({light: true, off: 0, red: true, dark: true, tiles: 0, none: 0}), JSON.stringify(grid3945));
+        await checkDecoding(page, `[${renderer}] loadingGrid: a hillshade tile covers no slot while the map has another source, and a map whose only source is the elevation source draws no grid once its tile is there (#4102)`,
+            hillshade === true && hillOnly === 0, JSON.stringify({hillshade, hillOnly, ...loadingGrid.error && {error: loadingGrid.error}}));
         // #1085: in the main entry, a GeoJSON source without `buffer` keeps 16 pixels past the edges of a tile (the compat
         // entry keeps 128). A line 40 pixels right of a tile edge, 120 pixels wide, is cut at that edge: the tile to the
         // left does not have it. With buffer 128 the tile to the left draws its part.
@@ -2316,12 +2324,15 @@ for (const renderer of renderers) {
             extendData.before === 0 && extendData.after === 1 && extendData.jumps === 0, JSON.stringify(extendData));
 
         // 3d. A worker renderer keeps drawing while the page sets 10,000 points in each frame for 1 s (#856): at least 5 frames,
-        // and no stretch of more than 400 ms without a frame. Without the fix, the engine worker drew no frame until the
-        // updates stopped, because each update filled its queue with copies of the data. The check measures that stretch and
-        // not the number of frames, because the frame rate depends on the machine: with CPU_THROTTLE=4 on 2026-11-18, the
-        // fix gave 45 to 49 frames with stretches of 36 to 68 ms, and without it 0 to 2 frames with stretches of 824 to
-        // 1000 ms. A CI runner drew 20 to 24 frames (about 50 ms each). The newest data that a query sees during the second
-        // is not checked: it was as high without the fix. A smaller map has few tiles to build and kept up in some runs.
+        // and at most one update of the source on its way to the engine at a time. Without the fix, each update went to the
+        // engine worker at once and filled its queue with copies of the data, so that the engine drew no frame until the
+        // updates stopped. The page counts the `geojson` messages that it sends to the engine worker and the `geojsonDone`
+        // answers. The number on the way does not depend on the speed of the machine: on 2026-12-11 on an M-series Mac
+        // without the fix, it rose to 23 to 46 in Firefox and to 3 in Chromium, where the map drew about one frame for each
+        // update and a check of time saw no fault. With the fix it is 1. (Until 2026-12-11 the check failed on a stretch of
+        // more than 400 ms without a frame. A Firefox runner of CI, whose page ran only 30 frames in that second, drew 9 to
+        // 16 frames with stretches of 473 to 775 ms with the fix, #4229.) The newest data that a query sees during the second
+        // is not checked: it was as high without the fix.
         const streamName = `[${renderer}] 10,000 points set in each frame for 1 s: the map draws new data during that second (#856)`;
         if (renderer === 'worker' && !await workerRenders(page)) skip(streamName, noWorkerRender);
         else if (renderer === 'worker') {
@@ -2331,8 +2342,18 @@ for (const renderer of renderers) {
                 const pre = Array.from({length: 70}, (_, i) => points(i));
                 const spec = {style: t.style, initialView: {center: [-74.0065, 40.7085], zoom: 13}, renderer, attribution: false,
                     sources: {v: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}, layers: [{id: 'v-dots', type: 'circle', source: 'v', paint: {'circle-radius': 3}}]};
-                const host = t.lib.createMap(el, spec);
-                await t.idle(host);
+                // (The page of /bench gives each worker its own `postMessage`: the counter wraps it. The map starts its engine
+                // worker after an `await`, so the wrapper stays until the map is idle.)
+                let sent = 0, done = 0, most = 0;
+                const Real = window.Worker;
+                window.Worker = function (...a) {
+                    const w = new Real(...a), post = w.postMessage.bind(w);
+                    w.addEventListener('message', e => { if (e.data?.type === 'geojsonDone') done++; });
+                    w.postMessage = (m, ...rest) => { if (m?.type === 'geojson') most = Math.max(most, ++sent - done); return post(m, ...rest); };
+                    return w;
+                };
+                let host;
+                try { host = t.lib.createMap(el, spec); await t.idle(host); } finally { window.Worker = Real; }
                 host.update({...spec, data: {v: pre[0]}});
                 await t.idle(host);
                 let frames = 0, newest = 0, asking = false, updates = 0, last = 0, gap = 0;
@@ -2345,10 +2366,10 @@ for (const renderer of renderers) {
                 gap = Math.round(Math.max(gap, 1000 - last));
                 const used = host.state.get().renderer;
                 off(); host.destroy(); el.remove();
-                return {frames, updates, gap, newest, used};
+                return {frames, updates, gap, newest, used, sent, most};
             }, renderer);
             if (stream.used !== 'worker') skip(streamName, 'the map fell back to the main thread');
-            else check(streamName, stream.frames >= 5 && stream.gap <= 400, JSON.stringify(stream));
+            else check(streamName, stream.frames >= 5 && stream.sent > 1 && stream.most === 1, JSON.stringify(stream));
         }
 
         // 3d. setFeatureState and removeFeatureState of the host: queryFeatures reads the state, the fill draws it, and a new style keeps it (#485).
@@ -6603,6 +6624,90 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
     } catch (e) { check('fill-extrusion-roof-shape: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// A `step` `line-gradient` on `line-progress` that moves each frame trims a route (#4409): the stop is a paint value of the whole
+// layer, so a change of it builds no tile again and the cut moves; to set or to remove the gradient builds the tiles (the positive
+// control, because the report could be empty). The route has 5000 vertices, and a rebuild of each tile in each frame stalls the map.
+for (const renderer of ['worker', 'main']) {
+    const page = await browser.newPage({viewport: {width: 400, height: 400}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            const route = [];
+            for (let i = 0; i < 5000; i++) { const t = i / 4999; route.push([-0.004 + 0.008 * t, 0]); }
+            const trim = p => ['step', ['line-progress'], 'rgba(0,0,0,0)', Math.max(p, 1e-6), '#3887be'];
+            let host, spec;
+            const idle = () => new Promise((resolve, reject) => {
+                const ok = s => s.loaded && s.idle;
+                if (ok(host.state.get())) return resolve();
+                const timer = setTimeout(() => { off(); reject(new Error('the map was not idle after 15000 ms')); }, 15000);
+                const off = host.state.subscribe(ok, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
+            });
+            const make = paint => ({style: {version: 8, sources: {g: {type: 'geojson', lineMetrics: true, data: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: route}}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type: 'line', source: 'g', paint: {'line-color': '#0000ff', 'line-width': 6, ...paint}}]},
+                initialView: {center: [0, 0], zoom: 15}, renderer, attribution: false});
+            window.trimMap = async paint => {
+                host?.destroy(); spec = make(paint); host = lib.createMap(el, spec);
+                await new Promise(r => setTimeout(r, 500)); await idle(); await new Promise(r => setTimeout(r, 300));
+            };
+            // Sets the paint of the layer 'l' (a value of undefined removes it), and counts the tile steps that follow.
+            window.trimPaint = async (name, value, wait = 1200) => {
+                const steps = {};
+                host._map._tileReport(true);
+                host._map.on('tile', e => { if (e.kind !== 'frame') steps[e.kind] = (steps[e.kind] ?? 0) + 1; });
+                const paint = {...spec.style.layers[1].paint}; if (value === undefined) delete paint[name]; else paint[name] = value;
+                spec = {...spec, style: {...spec.style, layers: spec.style.layers.map(l => l.id === 'l' ? {...l, paint} : l)}};
+                host.update(spec);
+                await new Promise(r => setTimeout(r, wait)); await idle(); await new Promise(r => setTimeout(r, 300));
+                return steps;
+            };
+            // Moves the stop from 0 to 1 over 3 s with one update() in each frame.
+            window.trimRun = () => new Promise(resolve => {
+                const steps = {}; let frames = 0; const t0 = performance.now();
+                host._map._tileReport(true);
+                host._map.on('tile', e => { if (e.kind !== 'frame') steps[e.kind] = (steps[e.kind] ?? 0) + 1; });
+                const frame = () => {
+                    const p = Math.min(1, (performance.now() - t0) / 3000); frames++;
+                    const paint = {...spec.style.layers[1].paint, 'line-gradient': trim(p)};
+                    spec = {...spec, style: {...spec.style, layers: spec.style.layers.map(l => l.id === 'l' ? {...l, paint} : l)}};
+                    host.update(spec);
+                    if (p < 1) requestAnimationFrame(frame); else setTimeout(() => resolve({frames, steps}), 500);
+                };
+                requestAnimationFrame(frame);
+            });
+            window.trimExpr = trim;
+        }, renderer);
+        // The blue pixels of the middle row (the step shows the line from its stop on; the first blue pixel is the cut) (the line is 6 px wide, so the row is inside it).
+        const shot = async () => {
+            const b64 = (await page.screenshot()).toString('base64');
+            return page.evaluate(async b64 => {
+                const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+                const c = Object.assign(document.createElement('canvas'), {width: 400, height: 400}).getContext('2d'); c.drawImage(img, 0, 0, 400, 400);
+                const d = c.getImageData(0, 200, 400, 1).data, xs = [];
+                for (let x = 0; x < 400; x++) if (d[x * 4 + 2] > 100 && d[x * 4] < 150 && d[x * 4 + 2] - d[x * 4] > 60) xs.push(x);
+                return {from: xs[0] ?? -1, to: xs.at(-1) ?? -1, n: xs.length};
+            }, b64);
+        };
+        const tag = `line-gradient (${renderer})`;
+        await page.evaluate(() => window.trimMap({}));
+        const whole = await shot();
+        const set = await page.evaluate(() => window.trimPaint('line-gradient', window.trimExpr(0.5)));
+        const half = await shot();
+        const moved = await page.evaluate(() => window.trimPaint('line-gradient', window.trimExpr(0.75)));
+        const quarter = await shot();
+        const run = await page.evaluate(() => window.trimRun());
+        const end = await shot();
+        const removed = await page.evaluate(() => window.trimPaint('line-gradient', undefined));
+        const back = await shot();
+        const detail = JSON.stringify({whole, half, quarter, end, back, set, moved, run, removed});
+        check(`${tag}: to set the gradient builds the tiles again and cuts the line at its stop (#4409)`, (set.rebuild ?? 0) > 0 && whole.n > 300 && half.n < whole.n * 0.65 && half.n > whole.n * 0.35, detail);
+        check(`${tag}: a stop that moves to another value shows at once and builds no tile again (#4409)`, !moved.rebuild && !moved.req && quarter.n < half.n - 30, detail);
+        check(`${tag}: a stop that moves in each frame for 3 s builds no tile again, and the line ends cut at 1 (#4409)`, run.frames > 10 && !run.steps.rebuild && !run.steps.req && end.n < 20, detail);
+        check(`${tag}: to remove the gradient builds the tiles again and draws the whole line (#4409)`, (removed.rebuild ?? 0) > 0 && back.n === whole.n, detail);
+    } catch (e) { check(`line-gradient (${renderer}): the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // fill-extrusion-roof-shape on a building that a tile edge cuts (#3814): the roof is sloped on both sides of the edge (not the
 // flat cap of a piece) and the ridge goes on across it. The building is long from west to east and lies on the edge at
 // longitude 0, so a sloped roof shows two shades on each side, and the colors next to the edge are the same on both sides.
@@ -7165,6 +7270,32 @@ for (const visualizePitch of [undefined, true]) {
             check(`${name}: a pointer held still on a drag of the compass with the ${kind} keeps one bearing`, held.length === 1, JSON.stringify({held}));
         }
     } catch (e) { check(`${name}: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
+// #4327: with the worker renderer, the report of a `moveTo` jump that comes after the call of a `fitBounds` does not end the
+// move of the `fitBounds`. The page holds the `ease` command for 400 ms on its way to the worker, so that the engine reports
+// the jump first, as a loaded machine does: `moving` was then false for the whole flight, and the camera stayed at the jump.
+if (renderers.includes('worker')) {
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        const flight = await page.evaluate(async () => {
+            const W = window.Worker, wait = ms => new Promise(r => setTimeout(r, ms));
+            window.Worker = class extends W { postMessage(m, ...rest) { if (m?.type === 'ease') setTimeout(() => super.postMessage(m, ...rest), 400); else super.postMessage(m, ...rest); } };
+            const lib = await import('/dist/map-jr-gl.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:600px;z-index:99'}));
+            const host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer: 'worker', attribution: false, initialView: {center: [-74, 40.7], zoom: 14}});
+            await new Promise(r => host.state.subscribe(s => s.loaded, v => v && r()));
+            await wait(500);
+            host.moveTo({center: [-74.01, 40.71], zoom: 3});
+            host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]], {duration: 1500});
+            const early = [];
+            for (let i = 0; i < 6; i++) { await wait(60); early.push(host.state.get().moving); }
+            await wait(1800);
+            return {early, end: host.state.get().view.zoom, moving: host.state.get().moving};
+        });
+        check('[worker] the report of a jump before a fitBounds does not end its move (#4327)', flight.early.every(Boolean) && flight.end > 12, JSON.stringify(flight));
+    } catch (e) { check('[worker] a jump before a fitBounds: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 
@@ -8990,16 +9121,16 @@ for (const renderer of renderers) {
         await page.evaluate(async renderer => {
             const lib = await import('/dist/map-jr-gl.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
-            const spec = font => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+            const spec = (font, field = 'iiiiiiiiiiii', spacing = 0) => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
                 data: {pts: {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]}},
-                layers: [{id: 'l', type: 'symbol', source: 'pts', layout: {'text-field': 'iiiiiiiiiiii', 'text-font': font, 'text-size': 20}, paint: {'text-color': '#000'}}],
+                layers: [{id: 'l', type: 'symbol', source: 'pts', layout: {'text-field': field, 'text-font': font, 'text-size': 20, 'text-letter-spacing': spacing}, paint: {'text-color': '#000'}}],
                 initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false, fontFamily: 'sans-serif'});
             const host = lib.createMap(el, spec(['No Such Font A']));
             const idle = () => new Promise(r => { const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); setTimeout(r, 15000); });
-            window.label = async font => { host.update(spec(font)); await new Promise(r => setTimeout(r, 300)); await idle(); await new Promise(r => setTimeout(r, 300)); };
+            window.label = async (font, field, spacing) => { host.update(spec(font, field, spacing)); await new Promise(r => setTimeout(r, 300)); await idle(); await new Promise(r => setTimeout(r, 300)); };
         }, renderer);
-        const width = async font => {
-            await page.evaluate(font => window.label(font), font);
+        const width = async (font, field, spacing) => {
+            await page.evaluate(a => window.label(...a), [font, field, spacing]);
             const b64 = (await page.screenshot({clip: {x: 0, y: 0, width: 400, height: 300}})).toString('base64');
             return page.evaluate(async b64 => {
                 const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
@@ -9013,10 +9144,19 @@ for (const renderer of renderers) {
         const sans = await width(['No Such Font A']), mono = await width(['monospace']), stack = await width(['No Such Font A', 'No Such Font B Bold', 'monospace']);
         check(`[${renderer}] text-font: an unquoted generic family and the later names of a stack are used before fontFamily (#927)`,
             sans > 10 && mono > sans * 1.5 && Math.abs(stack - mono) <= 3, JSON.stringify({sans, mono, stack}));
+        // text-letter-spacing goes after each grapheme of a script that the canvas shapes, and not only of Latin, as in MapLibre
+        // GL JS (#4322, #4379). At 20 px, 0.5 em is 10 px for each gap: Thai has 12 graphemes, Devanagari 3 and Hebrew 7.
+        const gain = {};
+        for (const [name, text, gaps] of [['thai', 'กรุงเทพมหานคร', 11], ['devanagari', 'नमस्ते', 2], ['hebrew', 'ירושלים', 6]]) {
+            const plain = await width(['sans-serif'], text, 0), spaced = await width(['sans-serif'], text, 0.5);
+            gain[name] = {plain, spaced, want: gaps * 10, ok: plain > 10 && Math.abs(spaced - plain - gaps * 10) <= 4};
+        }
+        check(`[${renderer}] text-letter-spacing spaces the graphemes of Thai, Devanagari and Hebrew, as in MapLibre GL JS (#4322, #4379)`,
+            Object.values(gain).every(g => g.ok), JSON.stringify(gain));
     } catch (e) { check(`[${renderer}] the text-font stack was checked`, false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
 // (Chromium on 2026-11-19 printed 158 results with RENDERER=main and 94 with RENDERER=worker.)
-tally((renderers.includes('main') ? 147 : 0) + (renderers.includes('worker') ? 86 : 0));
+tally((renderers.includes('main') ? 148 : 0) + (renderers.includes('worker') ? 87 : 0));
 await browser.close();
 process.exit(failed ? 1 : 0);

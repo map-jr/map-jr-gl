@@ -441,10 +441,13 @@ export function transition(l: CompiledLayer, json: LayerJSON, was: CompiledLayer
         if (end <= now) continue;
         last = Math.max(last, end);
         // An outline color that the style did not set was the fill color (as in MapLibre GL JS), so it changes from that color.
-        const start = k === 'outline' && l.type === 'fill' && !was.outlined && !was.p.color.dd ? was.p.color : from;
+        // (A transition that has ended starts from its last value: it does not keep the one before it, #4406.)
+        let start: Prop = k === 'outline' && l.type === 'fill' && !was.outlined && !was.p.color.dd ? was.p.color : from;
+        if ((start as any).end <= now) start = (start as any).to;
         l.p[k] = {dd: false, zoom: true, tokens: to.tokens, end, to, eval(zoom, f) {
             const t = clock();
-            if (t >= end) return to.eval(zoom, f);
+            // (As `prior = null` of MapLibre GL JS: the value before goes once the transition has ended.)
+            if (t >= end) { start = to; return to.eval(zoom, f); }
             const a = start.eval(zoom, f);
             return t < begin ? a : blend(a, to.eval(zoom, f), ease((t - begin) / span), kind === 'color' || kind === 'colorArray');
         }} as Prop;

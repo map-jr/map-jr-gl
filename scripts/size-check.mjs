@@ -32,6 +32,17 @@ const ml = 'node_modules/maplibre-gl/dist/';
 let maplibre;
 try { maplibre = ['maplibre-gl.mjs', 'maplibre-gl-shared.mjs', 'maplibre-gl-worker.mjs', 'maplibre-gl.css'].reduce((sum, f) => sum + gzipSync(readFileSync(ml + f)).length, 0) / 1024; }
 catch { console.error(`The size check needs the files of MapLibre GL JS in ${ml}. Run \`pnpm install\`.`); process.exit(1); }
+// A chunk of the bundler has a hash of eight characters at the end of its name. The files that load with an entry file are
+// counted in the row of that entry, and the others are chunks that load on demand.
+const isChunk = f => /^map-jr-gl-(?!worker-).*-[\w-]{8}\.js$/.test(f);
+const distJs = readdirSync('dist').filter(f => f.endsWith('.js'));
+const loadedWithEntries = new Set();
+for (const f of distJs) if (!isChunk(f) || f.startsWith('map-jr-gl-engine-entry')) withStaticImports(f, loadedWithEntries);
+const KNOWN_CHUNKS = new Set(['animate', 'color-scheme-control', 'compat-style-images', 'cooperative-gestures', 'crs', 'crs-page', 'custom-layers', 'debug-draw', 'dem', 'engine-query', 'flat-of', 'geolocate-track', 'globe', 'hash', 'layers-more', 'mlt', 'pmtiles', 'pmtiles-info', 'projection-handler', 'reproject', 'roof-shapes', 'round-corners', 'space', 'style-images', 'styles-control', 'subdivide', 'vertical', 'video', 'vue-host', 'within']);
+const chunkName = f => f.slice('map-jr-gl-'.length, -'-XXXXXXXX.js'.length);
+const hasOwnLine = f => /^map-jr-gl-(geojson|query|sync-query)-/.test(f);
+const onDemandChunks = distJs.filter(f => isChunk(f) && !loadedWithEntries.has(f) && !hasOwnLine(f));
+const unknownChunks = onDemandChunks.filter(f => !KNOWN_CHUNKS.has(chunkName(f)));
 const worker = gz(['map-jr-gl-worker.js']), line = maplibre * 0.4;
 // The limit of the compat download is the limit of the main entry plus 9.5 KB (the owner, 2026-12-10, #4130), the
 // compat-only page script as #3171 measured it (9,500 bytes gzip, rounded up to the next 0.5 KB). #3171 found no part
@@ -51,8 +62,9 @@ const sizes = [
     // (104 KB: the owner's decision of 2026-12-04, #1007. 106 KB: the owner's decision of 2026-12-07 in #3290.
     // 108 KB: the owner's decision of 2026-12-08 in #3814, for the roof shapes. 110 KB: the owner's decision of
     // 2026-12-09 in #3945, for the grid of `loadingGrid`. 112 KB: the owner's decision of 2026-12-10 in #3963, for the
-    // images of formatted text on line labels.)
-    ['engine on the main thread, on demand', gz(engine), 114],
+    // images of formatted text on line labels. 114 KB: 2026-12-11, #4287. 116 KB: the owner's decision of 2026-12-12 in #2255,
+    // for the animations of #4172, which were 50 bytes over 114 KB.)
+    ['engine on the main thread, on demand', gz(engine), 116],
     // The control functions (`@map-jr/map-jr-gl/controls`). They load the control classes, and with them the map,
     // only when the map adds a control, so a page can import them before it makes the map (#160).
     ['controls.js, up front (' + [...withStaticImports('controls.js')].length + ' files)', gz(withStaticImports('controls.js')), 4],
@@ -85,6 +97,11 @@ const sizes = [
     ['svelte.js', gz(['svelte.js']), 1],
     ...readdirSync('dist').filter(f => /^map-jr-gl-(geojson|query)-[\w-]+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), 5]),
     ...readdirSync('dist').filter(f => /^map-jr-gl-sync-query-[\w-]+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), 1.5]),
+    // The other chunks of the page and of the engine on the main thread that load on demand (#4299). The ceiling is 12 KB
+    // for each, the same as for a part of the worker (the owner's decision of 2026-12-12 in #4299), and 20 KB for the
+    // decoder of MapLibre Tiles, as for its part of the worker. A chunk that is not in KNOWN_CHUNKS fails the check, so that
+    // a new chunk gets a line. A chunk that an entry file imports when it loads is part of that entry and is not listed.
+    ...onDemandChunks.map(f => [`${f}, on demand`, gz([f]), /^map-jr-gl-mlt-/.test(f) ? 20 : 12]),
     // The server renderer (`@map-jr/map-jr-gl/server`), with the files that it imports when it loads. It contains every
     // part that it uses, the decoder of MapLibre Tiles included (#1436). The ceiling is 100 KB since the owner's decision
     // of 2026-12-02 in #1047, which placed labels whose box reaches into the view from outside it.
@@ -112,4 +129,5 @@ console.log(`info  MapLibre GL JS downloads ${maplibre.toFixed(1)} KB gzip (page
 // with the loader of the checks for common mistakes, and that file of checks is downloaded after the map has started.
 const dev = withStaticImports('map-jr-gl.dev.js'), mistakes = readdirSync('dist').filter(f => /^map-jr-gl-mistakes-.*\.js$/.test(f));
 console.log(`info  page script of the development build, up front: ${gz(dev).toFixed(1)} KB gzip (${Math.round((gz(dev) - gz(page)) * 1024)} bytes more), and ${gz(mistakes).toFixed(1)} KB gzip of checks on demand`);
+for (const f of unknownChunks) { ok = false; console.error(`OVER  ${f}: a chunk that loads on demand and has no line in scripts/size-check.mjs. Add its name to KNOWN_CHUNKS (ceiling 12 KB).`); }
 if (!ok) { console.error('The built library is larger than a limit. Make it smaller. The limit of the download is 40% of MapLibre GL JS; a change of a limit or of a ceiling needs the owner.'); process.exit(1); }

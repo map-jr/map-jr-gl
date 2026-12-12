@@ -247,7 +247,7 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
     // (The icon of a label at a point with `text-pitch-alignment` `map` is found on the box that MapLibre GL JS projects from the ground
     // (`groundIconBox`), which differs by a few pixels from the box that placement keeps: #2336.)
     for (const t of own) if (t.icon && !t.line && t.m && groundIcon(L, f, z)) {
-        const img = imageNamed.call(this, textOf(L.p.icon.eval(z, f), where).trim().split(VARIANT)[0]);
+        const img = imageNamed.call(this, textOf(L.p.icon.eval(z, f), where, true).trim().split(VARIANT)[0]);
         // (An icon that `icon-text-fit` stretches around text is found on the box that placement made on the ground (#2505): its size is not the size of the image. #3036.)
         if (!img || L.p.iconFit.eval(z, f) !== 'none') { if (touches(t.box, box)) return true; continue; }
         const depth = tr.pitch || tr.globeness ? tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, t.m[0] * EXTENT, t.m[1] * EXTENT)[2] : 0;
@@ -258,9 +258,9 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
     const points = g?.type === 'Point' ? [g.coordinates as number[]] : g?.type === 'MultiPoint' ? g.coordinates as number[][] : null;
     // (A `{name}` token of the text is replaced as the tiles replace it, so that the text is the one that is drawn: a name that
     // every object has, such as `constructor`, is a property only when the feature has it. #4268.)
-    const field = textOf(L.p.field.eval(z, f), where), text = L.p.field.tokens ? field.replace(/\{([^}]+)\}/g, (_, k) => textOf(ownProperty(f.properties, k), where)) : field;
-    const name = pickImage(textOf(L.p.icon.eval(z, f), where), n => imageNamed.call(this, n.split(VARIANT)[0])).split(VARIANT)[0];
-    const image = imageNamed.call(this, (L.p.icon.tokens ? name.replace(/\{([^}]+)\}/g, (_, k) => textOf(ownProperty(f.properties, k), where)) : name).trim());
+    const field = textOf(L.p.field.eval(z, f), where), text = L.p.field.tokens ? field.replace(/\{([^}]+)\}/g, (_, k) => textOf(ownProperty(f.properties, k), where, true)) : field;
+    const name = pickImage(textOf(L.p.icon.eval(z, f), where, true), n => imageNamed.call(this, n.split(VARIANT)[0])).split(VARIANT)[0];
+    const image = imageNamed.call(this, (L.p.icon.tokens ? name.replace(/\{([^}]+)\}/g, (_, k) => textOf(ownProperty(f.properties, k), where, true)) : name).trim());
     // (A line or a polygon with an icon and no text is found only on its shown labels, as in MapLibre GL JS: its icon is always
     // placed among the labels (see `batchedIcon`). #2243, #3509.)
     if (!points) return !!g && !!text && labelInPolygon.call(this, g, box, shown, text.toLowerCase().replace(/\s/g, ''));

@@ -141,7 +141,9 @@ under the shading.
 ### Tokens and property values in text
 
 - **A token that names a member of `Object.prototype`:** In `text-field` and `icon-image`, MapLibre GL JS replaces a token such as `{constructor}`, `{toString}` or `{__proto__}` with the inherited value when the feature has no property of that name, so it draws text such as `function Object() { [native code] }`. This library replaces such a token only with a property that the feature has, so the token gives no text, and `queryRenderedFeatures` agrees with what is drawn.
-- **A property value that cannot become text:** A GeoJSON property can be an object whose own `toString` and `valueOf` are not functions, such as `{"toString": 1, "valueOf": 1}`. MapLibre GL JS throws when a token of `text-field` or `icon-image` reads such a value (an `error` event). It draws the value as JSON when `get`, `concat` or `format` reads it, and it draws no text when `upcase` reads it (maplibre-gl 6.21.0; `downcase` was not tried). This library gives no text for such a value in each of these cases and writes the warning E4272 once. The other features of the source are drawn.
+- **A property value that cannot become text:** A GeoJSON property can be an object whose own `toString` and `valueOf` are not functions, such as `{"toString": 1, "valueOf": 1}`. MapLibre GL JS throws when a token of `text-field` or `icon-image` reads such a value (an `error` event). This library gives no text for such a token, and it writes the warning E4272 once. The other features of the source are drawn.
+- **An object or an array in text:** An expression of `text-field` (`get`, `concat` or `format`) draws an object or an array as JSON in both libraries (`{"a":1}`, `[1,2]`). A `{name}` token draws `String` of the value in both libraries (`[object Object]`, `1,2`). `upcase` and `downcase` give no text for an object or an array in both libraries, and this library writes the warning E4295 once.
+- **`upcase` and `downcase` of a number or a boolean:** MapLibre GL JS fails the type check and draws no text (maplibre-gl 6.21.0, with `upcase` and `downcase` tried on `5` and `true`). This library changes the case of the text of the value, for example `5` or `TRUE`.
 
 ### A pattern or a `line-dasharray` for each feature
 
@@ -218,6 +220,7 @@ The main API (`@map-jr/map-jr-gl`) has no option for the field of view and keeps
 
 - **MapLibre GL JS:** A line layer with `line-gradient` needs a GeoJSON source with `lineMetrics: true`. Without it, the style fails to load with the error "layer specifies a line-gradient, which requires a GeoJSON source with `lineMetrics` enabled", and the map draws nothing.
 - This library measures the lines of each GeoJSON source that a `line-gradient` layer uses, so the gradient is drawn whether `lineMetrics` is `true`, `false` or missing. It does not read `lineMetrics` and does not warn when it is missing.
+- `line-trim-offset` of Mapbox GL JS (not part of MapLibre GL JS) is not supported. To trim a line by its progress, use a `step` on `line-progress` in `line-gradient`, and move its stop with `setPaintProperty` or `update()`: see [Trim a route by its progress](../recipes/trim-route.md).
 
 ### A small `tileSize` and very large polygons
 
@@ -281,6 +284,14 @@ A tile is requested again when its `Cache-Control` or `Expires` header says that
 ### GeoJSON sources
 
 Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past its edges in the compat entry, as in MapLibre GL JS, and 16 pixels in the main entry (`@map-jr/map-jr-gl`).
+
+A geometry with `null` where a ring, a line or a position belongs (`{"type": "Polygon", "coordinates": [null]}`, a `null` position in a `LineString`, `{"type": "MultiPoint", "coordinates": [null]}`) fails the whole source in MapLibre GL JS. It fires `error` and draws none of the features of the source (maplibre-gl 6.21.0).
+
+Text where an array belongs (`{"type": "Polygon", "coordinates": ["abc"]}`) does not fail the source in MapLibre GL JS, which draws the other features. In both cases this library leaves out the feature with the bad part, writes the warning E4280 once, and draws the other features of the source.
+
+A feature is left out whole. A `GeometryCollection` with one bad part draws none of its parts, including the valid ones, where MapLibre GL JS fails the source for a `null` part.
+
+A position with a coordinate that is not a finite number (`[0, Infinity]`, `[NaN, 1]`, `[1]`, or text that is not a number) does not fail the source in MapLibre GL JS, and it writes no warning. This library leaves out the feature, writes the warning E4283 once, and draws the other features. A coordinate that is a string of digits (`["1", "2"]`) is read as a number in both.
 
 ### `Marker` and `Popup`
 
@@ -408,7 +419,7 @@ One difference stays: `extend()` replaces the corners of the bounds with new `Ln
 ### `Marker`, `Popup`
 
 - **MapLibre GL JS:** Full API.
-- **This library:** `Popup.addTo(map)` on a popup that is open on that map fires `close` and then `open`, as in MapLibre GL JS, and plays no opening animation, so a popup that calls `addTo` on each `mousemove` does not flicker. A repeated call keeps one `closeOnClick` listener. `addTo` on another map while the popup is open fires `close` and then `open` too, and plays the animation there, as does `addTo` after `remove()`. The usual parts of the API: position, popup, drag, anchor, offset. `Map.remove()` removes the popups and the markers of the map from the page at once, and each open popup fires `close`, as in MapLibre GL JS. `offset` and `setOffset` take `[x, y]`, `{x, y}` or a `Point`. `getOffset()` returns a `Point`, as in MapLibre GL JS.
+- **This library:** `Popup.addTo(map)` on a popup that is open on that map fires `close` and then `open`, as in MapLibre GL JS, and plays no opening animation, so a popup that calls `addTo` on each `mousemove` does not flicker. A repeated call keeps one `closeOnClick` listener. `addTo` on another map while the popup is open fires `close` and then `open` too, and plays the animation there, as does `addTo` after `remove()`. The usual parts of the API: position, popup, drag, anchor, offset. `Map.remove()` removes the popups and the markers of the map from the page at once, and each open popup fires `close`, as in MapLibre GL JS. `offset` and `setOffset` take `[x, y]`, `{x, y}` or a `Point`. `getOffset()` returns a `Point`, as in MapLibre GL JS. As in MapLibre GL JS, `Marker.addTo` on a marker that is on a map closes its open popup first, and `Marker.setLngLat` also moves a closed popup. `getLngLat()` gives the longitude of the copy of the world that the map draws the marker or popup on (190 for a marker at -170 on a map centered at 170). A number as the `offset` of a popup on a corner anchor moves it by round(|offset| / √2) on each axis. A popup adds nothing to the page until it has a position and content, and `getMaxWidth()` returns `'240px'` by default while the popup is open and `undefined` before and after. The default pin has the role `img`, or `button` while it is draggable or has a popup. A marker takes `tabindex="0"` while it is draggable or has a popup, unless its element has a `tabindex` of its own, and an arrow key moves a draggable marker that has the focus (the default pin or an element of your own) by 1 pixel (10 with Shift) with the events `dragstart`, `drag` and `dragend`. The tabindex that the marker set goes when it is not draggable and has no popup. A marker has the classes `maplibregl-marker-anchor-*` and, while it is draggable, `maplibregl-marker-draggable`. An element of your own that gets a popup also gets the role `button` when it has no role, where MapLibre GL JS leaves its role alone.
 
 ### The Escape key in a `Popup`
 

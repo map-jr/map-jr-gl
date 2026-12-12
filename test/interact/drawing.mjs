@@ -64,13 +64,17 @@ export default async function drawing({page, mode}) {
             for (let i = 0; i < d.length; i += 4) if (off(i)) n++;
             return n;
         };
-        const until = async ok => { let n; for (const end = performance.now() + 6000; performance.now() < end; await new Promise(r => setTimeout(r, 100))) if (ok(n = await lines())) return n; return n; };
+        const until = async ok => { let n; for (const end = performance.now() + 20000; performance.now() < end; await new Promise(r => setTimeout(r, 100))) if (ok(n = await lines())) return n; return n; };
         await make();
         // (Half a second after the background shows: the grid of the main entry shows in the same frame as the background.)
         if (await until(n => n >= 0) >= 0) await new Promise(r => setTimeout(r, 500));
         grid.default = await lines();
+        // (Each wait lasts up to 20 seconds: in Firefox the page sometimes stops for 10 seconds, its timers included, and a
+        // frame that the worker drew with the grid shows only after that; #4351. `ms` says how long the grid took.)
         await page.evaluate(() => window.grid3945.setLoadingGrid(true));
+        const asked = performance.now();
         grid.set = await until(n => n > 100) > 100;
+        grid.ms = Math.round(performance.now() - asked);
         await make(true);
         grid.option = await until(n => n > 100) > 100;
     } catch (e) { grid.error = String(e); }
@@ -78,7 +82,7 @@ export default async function drawing({page, mode}) {
     await Promise.all(held.map(route => route.fulfill({status: 200, body: ''}).catch(() => {})));
     await page.unroute(/\/t3945c\//);
     check(`[${mode}] the compat entry draws no grid where tiles have not arrived, unless setLoadingGrid(true) or the option loadingGrid turns it on (#3945)`,
-        JSON.stringify(grid) === JSON.stringify({default: 0, set: true, option: true}), JSON.stringify(grid));
+        JSON.stringify({...grid, ms: undefined}) === JSON.stringify({default: 0, set: true, option: true}), JSON.stringify(grid));
     // #2346: at the `idle` after `setData` of another source, `getCanvas().toBlob()` in the `idle` listener and
     // `map.toBlob()` give the map with its symbols (a red icon at the center), on Mercator and on the globe, with
     // `preserveDrawingBuffer` as a page that reads the canvas writes it.
@@ -205,7 +209,7 @@ export default async function drawing({page, mode}) {
             m.addLayer({id: 'sq', type: 'symbol', source: 'pts', layout: kind === 'text' ? {'text-field': ['format', ['image', 'sq']], 'text-allow-overlap': true, 'text-ignore-placement': true}
                 : {'icon-image': 'sq', ...kind === 'gpu' ? {'icon-allow-overlap': true, 'icon-ignore-placement': true} : {}}});
             await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
-            const cv = m.getCanvas(), g = new OffscreenCanvas(cv.width, cv.height).getContext('2d', {willReadFrequently: true});
+            const cv = m.getCanvas(), g = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(cv.width, cv.height) : Object.assign(document.createElement('canvas'), {width: cv.width, height: cv.height})).getContext('2d', {willReadFrequently: true}); // (WebKit on Windows has no OffscreenCanvas; #4180)
             /** The centroid of the magenta of each icon in device pixels, and its distance in CSS pixels from where `project()` puts its point. */
             const project = () => feats.map(f => m.project(f.geometry.coordinates));
             /** For each icon, `{f, cx, cy}` and its offset in CSS pixels from its point in each list of points of `cams` (`d`, a list of `[dx, dy]`). */
