@@ -23,12 +23,24 @@ abstract class Overlay extends Evented {
     protected abstract el: HTMLElement;
     protected abstract anchor: Anchor;
     protected offset: [number, number] = [0, 0];
+    /** False for a popup until it has content (`setText`, `setHTML` or `setDOMContent`). */
+    protected filled = true;
+    /**
+     * Puts the element on the map when the overlay has a position and content, and says whether it has them. As in MapLibre
+     * GL JS, `addTo` before `setLngLat` or before the content of a popup adds nothing to the page.
+     */
+    protected shown() {
+        const c = this.map?.getContainer();
+        if (!c || !this.lngLat || !this.filled) return false;
+        if (this.el.parentNode !== c) c.appendChild(this.el);
+        return true;
+    }
     protected update: () => void = () => {
-        if (!this.map || !this.lngLat) return;
-        const p = this.map.project(this.lngLat);
+        if (!this.shown()) return;
+        const p = this.map!.project(this.lngLat!);
         // (A marker can be turned. With the alignment `map`, the angle is from north on the map, so it turns with the map.)
         // With the pitch alignment `map`, it lies on the ground: a `rotateX` by the pitch, as in MapLibre GL JS.
-        const turn = this.rotation - (this.rotationAlignment === 'map' ? this.map.getBearing() : 0), tilt = this.pitchAlignment === 'map' ? this.map.getPitch() : 0;
+        const turn = this.rotation - (this.rotationAlignment === 'map' ? this.map!.getBearing() : 0), tilt = this.pitchAlignment === 'map' ? this.map!.getPitch() : 0;
         this.el.style.transform = `translate(${this.round(p.x + this.offset[0])}px,${this.round(p.y + this.offset[1])}px) translate(-${part(this.anchor).join('%,-')}%)${tilt ? ` rotateX(${tilt}deg)` : ''}${turn ? ` rotate(${turn}deg)` : ''}`;
     };
     protected rotation = 0;
@@ -54,7 +66,6 @@ abstract class Overlay extends Evented {
         this.detach();
         this.map = map;
         Object.assign(this.el.style, {position: 'absolute', left: '0', top: '0', willChange: 'transform'});
-        map.getContainer().appendChild(this.el);
         this.localize(map);
         map.on('_locale', this.relocalize);
         map.on('move', this.update);
@@ -162,7 +173,7 @@ export class Popup extends Overlay {
         // Positioning re-checks which side has room every time the map moves.
         const position = this.update;
         this.update = () => {
-            if (this.map && this.lngLat && !this.options.anchor) this.applyAnchor(this.chooseAnchor());
+            if (this.shown() && !this.options.anchor) this.applyAnchor(this.chooseAnchor());
             position();
         };
     }
@@ -211,10 +222,13 @@ export class Popup extends Overlay {
     /** The CSS max-width of the box while the popup is on the page (default `'240px'`), and `undefined` otherwise, as in MapLibre GL JS. */
     getMaxWidth() { return this.isOpen() && this.el.parentNode ? this.box.style.maxWidth : undefined; }
 
-    setText(text: string) { this.content.textContent = text; return this; }
+    protected filled = false;
+    setText(text: string) { this.content.textContent = text; return this.fill(); }
     /** Sets HTML content. As in MapLibre, the caller is responsible for it being safe. */
-    setHTML(html: string) { setPageHTML(this.content, html); return this; }
-    setDOMContent(node: Node) { this.content.replaceChildren(node); return this; }
+    setHTML(html: string) { setPageHTML(this.content, html); return this.fill(); }
+    setDOMContent(node: Node) { this.content.replaceChildren(node); return this.fill(); }
+    /** The popup has content: an open popup with a position comes on the page. */
+    private fill() { this.filled = true; this.update(); return this; }
     isOpen() { return !!this.map && !this.closing; }
     /** The popup's box relative to the map position it points at, in pixels: [left, top, right, bottom]. */
     getBox(): [number, number, number, number] | null {
@@ -242,7 +256,8 @@ export class Popup extends Overlay {
         if (!this.isOpen()) return this;
         const map = this.map!;
         map.off('click', this.closeOnMapClick);
-        const animation = this.transition(true), content = this.content, ghost = content.cloneNode(true) as HTMLElement;
+        // (A popup that is not on the page, because it has no position or content, has no animation.)
+        const animation = this.el.parentNode ? this.transition(true) : null, content = this.content, ghost = content.cloneNode(true) as HTMLElement;
         // (Moving the content drops a focus inside it to `body`, so the focus is read before.)
         const root = this.el.getRootNode() as Document | ShadowRoot, focused = this.el.contains(root.activeElement);
         // (A copy of the content fades out: an application often takes its element out of the popup when it closes, and the

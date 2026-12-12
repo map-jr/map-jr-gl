@@ -873,6 +873,18 @@ async function overlayFaults({page, mode}) {
         });
         check(`[${mode}] compat: Popup.getMaxWidth() gives "240px" while the popup is open and undefined after remove(), as in MapLibre GL JS (#4311)`,
             width.before === 'undefined' && width.open === '240px' && width.after === 'undefined', JSON.stringify(width));
+        // A popup without a position or without content adds nothing to the page until it has both, as in MapLibre GL JS.
+        const empty = await page.evaluate(() => {
+            const mod = window.ofMod, [m] = window.ofMaps, root = window.ofEls[0];
+            const noPlace = new mod.Popup({className: 'of-no-place', animate: false}).setText('x').addTo(m), noText = new mod.Popup({className: 'of-no-text', animate: false}).setLngLat([0, 0]).addTo(m);
+            const out = {noPlace: !!root.querySelector('.of-no-place'), noText: !!root.querySelector('.of-no-text'), open: noPlace.isOpen() && noText.isOpen()};
+            noPlace.setLngLat([0, 0]); noText.setText('y');
+            out.later = !!root.querySelector('.of-no-place') && !!root.querySelector('.of-no-text');
+            noPlace.remove(); noText.remove();
+            return out;
+        });
+        check(`[${mode}] compat: Popup.addTo without setLngLat or without content adds nothing to the page until it has both, as in MapLibre GL JS (#4311)`,
+            !empty.noPlace && !empty.noText && empty.open && empty.later, JSON.stringify(empty));
     } catch (e) { check(`[${mode}] the overlay faults of #4311: the test run was completed`, false, String(e.message).split('\n')[0]); }
     finally { await page.evaluate(() => { for (const m of window.ofMaps ?? []) m.remove(); for (const el of window.ofEls ?? []) el.remove(); }).catch(() => {}); }
 }
