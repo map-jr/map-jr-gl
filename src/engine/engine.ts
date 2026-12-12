@@ -1185,7 +1185,7 @@ export class Engine {
                 const bytes = await res.arrayBuffer();
                 const key = f.family.toLowerCase();
                 let family = this.atlas.own.get(key);
-                if (!family) this.atlas.own.set(key, family = `map-jr ${this.fontId}${this.fontNames++} ${f.family}`);
+                if (!family) this.atlas.own.set(key, family = `map-jr ${this.fontId}-${this.fontNames++} ${f.family}`);
                 const face = new FontFace(family, bytes, {weight: String(f.weight ?? '400'), style: f.style ?? 'normal', ...(f.unicodeRange ? {unicodeRange: f.unicodeRange} : {})});
                 return {rec, face: await face.load()};
             } catch (err) {
