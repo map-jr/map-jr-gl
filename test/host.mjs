@@ -2316,12 +2316,15 @@ for (const renderer of renderers) {
             extendData.before === 0 && extendData.after === 1 && extendData.jumps === 0, JSON.stringify(extendData));
 
         // 3d. A worker renderer keeps drawing while the page sets 10,000 points in each frame for 1 s (#856): at least 5 frames,
-        // and no stretch of more than 400 ms without a frame. Without the fix, the engine worker drew no frame until the
-        // updates stopped, because each update filled its queue with copies of the data. The check measures that stretch and
-        // not the number of frames, because the frame rate depends on the machine: with CPU_THROTTLE=4 on 2026-11-18, the
-        // fix gave 45 to 49 frames with stretches of 36 to 68 ms, and without it 0 to 2 frames with stretches of 824 to
-        // 1000 ms. A CI runner drew 20 to 24 frames (about 50 ms each). The newest data that a query sees during the second
-        // is not checked: it was as high without the fix. A smaller map has few tiles to build and kept up in some runs.
+        // and at most one update of the source on its way to the engine at a time. Without the fix, each update went to the
+        // engine worker at once and filled its queue with copies of the data, so that the engine drew no frame until the
+        // updates stopped. The page counts the `geojson` messages that it sends to the engine worker and the `geojsonDone`
+        // answers. The number on the way does not depend on the speed of the machine: on 2026-12-11 on an M-series Mac
+        // without the fix, it rose to 23 to 46 in Firefox and to 3 in Chromium, where the map drew about one frame for each
+        // update and a check of time saw no fault. With the fix it is 1. (Until 2026-12-11 the check failed on a stretch of
+        // more than 400 ms without a frame. A Firefox runner of CI, whose page ran only 30 frames in that second, drew 9 to
+        // 16 frames with stretches of 473 to 775 ms with the fix, #4229.) The newest data that a query sees during the second
+        // is not checked: it was as high without the fix.
         const streamName = `[${renderer}] 10,000 points set in each frame for 1 s: the map draws new data during that second (#856)`;
         if (renderer === 'worker' && !await workerRenders(page)) skip(streamName, noWorkerRender);
         else if (renderer === 'worker') {
@@ -2331,8 +2334,18 @@ for (const renderer of renderers) {
                 const pre = Array.from({length: 70}, (_, i) => points(i));
                 const spec = {style: t.style, initialView: {center: [-74.0065, 40.7085], zoom: 13}, renderer, attribution: false,
                     sources: {v: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}, layers: [{id: 'v-dots', type: 'circle', source: 'v', paint: {'circle-radius': 3}}]};
-                const host = t.lib.createMap(el, spec);
-                await t.idle(host);
+                // (The page of /bench gives each worker its own `postMessage`: the counter wraps it. The map starts its engine
+                // worker after an `await`, so the wrapper stays until the map is idle.)
+                let sent = 0, done = 0, most = 0;
+                const Real = window.Worker;
+                window.Worker = function (...a) {
+                    const w = new Real(...a), post = w.postMessage.bind(w);
+                    w.addEventListener('message', e => { if (e.data?.type === 'geojsonDone') done++; });
+                    w.postMessage = (m, ...rest) => { if (m?.type === 'geojson') most = Math.max(most, ++sent - done); return post(m, ...rest); };
+                    return w;
+                };
+                let host;
+                try { host = t.lib.createMap(el, spec); await t.idle(host); } finally { window.Worker = Real; }
                 host.update({...spec, data: {v: pre[0]}});
                 await t.idle(host);
                 let frames = 0, newest = 0, asking = false, updates = 0, last = 0, gap = 0;
@@ -2345,10 +2358,10 @@ for (const renderer of renderers) {
                 gap = Math.round(Math.max(gap, 1000 - last));
                 const used = host.state.get().renderer;
                 off(); host.destroy(); el.remove();
-                return {frames, updates, gap, newest, used};
+                return {frames, updates, gap, newest, used, sent, most};
             }, renderer);
             if (stream.used !== 'worker') skip(streamName, 'the map fell back to the main thread');
-            else check(streamName, stream.frames >= 5 && stream.gap <= 400, JSON.stringify(stream));
+            else check(streamName, stream.frames >= 5 && stream.sent > 1 && stream.most === 1, JSON.stringify(stream));
         }
 
         // 3d. setFeatureState and removeFeatureState of the host: queryFeatures reads the state, the fill draws it, and a new style keeps it (#485).
