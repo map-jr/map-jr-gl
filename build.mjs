@@ -309,13 +309,7 @@ const esm = (input, extra = {}) => ({
         // (A chunk of the files of the module for Nuxt, such as the hash of <MapJrImage>, keeps the prefix `nuxt-`, which the ceiling of scripts/size-check.mjs covers.)
         chunkFileNames: chunk => chunk.name.startsWith('nuxt-') ? '[name]-[hash].js' : 'map-jr-gl-[name]-[hash].js',
         // (The map and the styles of its controls are always loaded together: one file is smaller after gzip than two.)
-        // (The files that the standalone queries of src/tile-query.ts share with the map are a chunk of their own, so that a
-        // page that only queries does not download the chunk `map`; #4435.)
-        // (A group of higher priority takes a file first: the chunk `map` would also take the files that its files import.)
-        ...(extra.codeSplitting === false ? {} : {codeSplitting: {groups: [
-            {name: 'sources', priority: 2, test: id => /^(resolve|pmtiles-url|geo|requests|bounds|protocols|distorted)\.ts$/.test(srcBase(id))},
-            {name: 'map', priority: 1, test: id => /^(map|controls|lnglat|markers|overlays)\.ts$/.test(srcBase(id))},
-        ]}}), ...extra}},
+        ...(extra.codeSplitting === false ? {} : {manualChunks: id => /^(map|controls|lnglat|markers|overlays)\.ts$/.test(srcBase(id)) ? 'map' : undefined}), ...extra}},
 });
 // Two entries in one build, so that they share their chunks: the main entry (the new API) and the entry that is a
 // replacement for MapLibre GL JS.
@@ -325,7 +319,7 @@ const esm = (input, extra = {}) => ({
 // gets a namespace object, which the bundler builds with a helper in a chunk of its own; the file of an entry has its
 // exports and needs no helper, so the compat entry does not load that chunk up front, #2861.)
 // (src/tile-query.ts, the standalone `querySource` and `queryElevation` of #4435, is an entry for the same reason: the main
-// entry loads it with import(), and a page with no map loads it without the chunk `map`.)
+// entry loads it with import(), and its file has its exports, so the page script needs no helper for a namespace object.)
 const entries = {'map-jr-gl': 'src/index.ts', 'map-jr-gl-controls-more': 'src/controls/controls-more.ts', 'map-jr-gl-tile-query': 'src/tile-query.ts', 'map-jr-gl-maplibre-compat': 'src/maplibre-compat.ts', vue: 'src/vue.ts', react: 'src/react.ts', svelte: 'src/svelte.ts', element: 'src/element.ts', nuxt: 'src/nuxt.ts', 'nuxt-rasteriser-node': 'src/nuxt-rasteriser-node.ts', 'nuxt-rasteriser-wasm': 'src/nuxt-rasteriser-wasm.ts', 'nuxt-cache': 'src/nuxt-cache.ts', 'nuxt-image': 'src/nuxt-image.ts', 'nuxt-image-server': 'src/nuxt-image-server.ts', 'nuxt-image-route': 'src/nuxt-image-route.ts', controls: 'src/control-specs.ts'};
 // (The production files keep the code of each message and its link, and not its text: scripts/message-codes.mjs, #2148.)
 await run(esm(entries), undefined, [messageCodes, controlCss, noColorsOnPage]);
