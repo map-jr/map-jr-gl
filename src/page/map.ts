@@ -744,7 +744,8 @@ export class Map {
      *
      * An engine that has answered such a question but not yet the question of 2 seconds before is busy, not lost: the
      * watch goes on until it answers that question, and fails when a question waits for more than `2 * limit` seconds. It
-     * ends after `3 * limit` seconds. (Firefox on the macOS runner of CI waits for the link of each new shader program
+     * goes on for as long as the engine lives, with one question a second, so that an engine that stops later is found as well
+     * (#4393). (Firefox on the macOS runner of CI waits for the link of each new shader program
      * in the frame that needs it. The frames after the first blocked its worker for 3.2 s and for more than 4 s in two
      * runs while the questions waited, and a move to this thread would compile the same programs again; #3541.)
      *
@@ -763,11 +764,7 @@ export class Map {
             if (turn !== this.watchTurn || this.removed) return;
             if (!document.hidden && this.tr.width && this.tr.height) {
                 if (this.drew) atFrame ||= n;
-                if (n >= limit) {
-                    if (this.drew && this.pong >= n - 2) return;
-                    if (!this.drew || this.pong <= atFrame || n - this.pong > 2 * limit) { this.contextLost(true); return; }
-                    if (n >= 3 * limit) return;
-                }
+                if (n >= limit && (!this.drew || this.pong <= atFrame || n - this.pong > 2 * limit)) { this.contextLost(true); return; }
                 this.send({type: 'ping', n: ++n});
             }
             setTimeout(tick, 1000);
