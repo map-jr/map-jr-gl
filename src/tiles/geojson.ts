@@ -1,13 +1,12 @@
 import {EXTENT, projectionOf, type Proj, type TileMatrixSet} from '../geo/geo.ts';
 import {compileExpr, compileFilter, warnOnce} from '../style/expr.ts';
+import {GEOJSON_LAYER} from './geojson-layer.ts';
 
 /**
  * GeoJSON as a tile source. The data is projected once, then cut into tiles on demand with the same feature
  * interface the vector-tile decoder exposes, so everything downstream (styling, labels, queries) is shared.
  */
 export const GEOJSON_PREFIX = 'geojson://';
-import {GEOJSON_LAYER} from './geojson-layer.ts';
-export {GEOJSON_LAYER};
 const DEFAULT_BUFFER = 128;
 
 interface Prepared {
