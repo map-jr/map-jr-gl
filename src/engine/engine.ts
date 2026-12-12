@@ -484,7 +484,10 @@ export class Engine {
     private anim?: typeof import('./animate.ts');
     /** The live point that the camera follows (see animate.ts, #1870); a drag, an ease or a jump to a center ends it. */
     private followed?: unknown;
-    /** The camera moves in this frame only because it follows a live point: that does not keep the map from `idle` (#1870). */
+    /**
+     * The camera follows a live point, and nothing else moves it (#1870). Its moves, and the placement and the fades of
+     * labels that they bring, do not keep the map from `idle`: only tiles and data that load do.
+     */
     private followOnly = false;
     /** The time of the frame that is drawn: all animated values of a frame are of one moment (#1870). */
     private drawnAt = 0;
@@ -1754,9 +1757,9 @@ export class Engine {
             if (t >= 1) this.fling = null, this.target = null;
         }
         // The camera follows a live point (see `followLive` in animate.ts, #1870). A move of the follow alone does not keep the map from `idle`.
-        const follow = !!this.anim?.followLive.call(this, now, tr), other = !!(this.ease || (this.wheel && this.wheel.doneAt === undefined) || glide);
-        this.followOnly = follow && !other;
-        return follow || other;
+        const follow = this.anim?.followLive.call(this, now, tr) ?? 0, other = !!(this.ease || (this.wheel && this.wheel.doneAt === undefined) || glide);
+        this.followOnly = follow > 0 && !other;
+        return follow > 1 || other;
     }
 
     /** The tile of a key, requested again first when its request failed and the time to try again has come. */
@@ -2773,7 +2776,8 @@ export class Engine {
             this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, follow: this.followOnly || undefined, seq: this.seq,
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
-        const busy = animating && !this.followOnly || fading || clockAt < this.transitionEnd || this.placeDirty || !!this.placeJob || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || this.meshBehind || !!terrain && (this.demLoading || !this.terrainCode && !!this.terrainPart) || centreWaits;
+        const labelWork = fading || this.placeDirty || !!this.placeJob;
+        const busy = animating && !this.followOnly || labelWork && !this.followOnly || clockAt < this.transitionEnd || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || this.meshBehind || !!terrain && (this.demLoading || !this.terrainCode && !!this.terrainPart) || centreWaits;
         const idle = complete && !busy && !settling && !this.spritePending && !this.contourWait && !this.atlas.loading;
         // (The frame for the map at rest comes when the 200 ms are over, not 200 ms after this frame.)
         if (settling && !busy) setTimeout(() => this.repaint(), 200 - (began - this.cameraMovedAt));
@@ -2810,7 +2814,7 @@ export class Engine {
         // (`busy` first: the two extra frames below run no `render()` of images, and a busy frame must; #2279.)
         // (A frame that drew an image of the page for the first time is followed by one that calls its `render()`, which can
         // animate it: the event before a frame names the images of the frame before; #2784.)
-        if (busy || playing || this.preFrames && this.usedImages(frameNo).some(n => !this.preImages.includes(n))) this.repaint();
+        if (busy || playing || labelWork || this.preFrames && this.usedImages(frameNo).some(n => !this.preImages.includes(n))) this.repaint();
         // (One more frame after the first `idle`: it requests the overview tiles.)
         // (After the first `idle`, the code of the queries starts to load here and in the tile workers, so that it does not
         // delay the first picture; #2342.)

@@ -2452,6 +2452,25 @@ for (const renderer of renderers) {
             && Math.abs(a.start - 54) < 4 && Math.abs(a.end - 146) < 4 && a.mid1 > a.start + 10 && a.mid2 > a.mid1 + 10 && a.end > a.mid2 + 10
             && a.lng1 < 7 && a.lng1 > -7 && a.lng2 < a.lng1 - 1 && a.lng2 > -7.5 && a.idleWhile && a.shot > -7 && Math.abs(a.lng3 + 8) < 0.01 && Math.abs(a.follow - 100) < 2
             && a.endedBefore === 0 && a.ended === 1 && Math.abs(a.lng4 - 20) < 0.01, JSON.stringify(a));
+        // With a style of vector tiles and labels, a map that follows a live point fed once a second, with a loop, stays
+        // idle once loaded: the moves of the follow, the placement of labels and the new positions do not clear `idle` (#1870).
+        const followIdle = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px'}));
+            const FROM = [-74.0063, 40.7041], TO = [-74.0008, 40.7077];
+            let step = 0;
+            const located = () => { const k = step++ / 20; return {type: 'Feature', id: 'me', properties: {}, geometry: {type: 'Point', coordinates: [FROM[0] + (TO[0] - FROM[0]) * k, FROM[1] + (TO[1] - FROM[1]) * k]}}; };
+            const host = t.lib.createMap(el, {style: await (await fetch('/style.json')).json(), renderer, attribution: false, initialView: {center: FROM, zoom: 16}, sources: {me: {type: 'geojson', live: {glide: 1000}}},
+                layers: [{id: 'me', type: 'circle', source: 'me', paint: {'circle-color': '#2f7fd1'}}], animations: [{layer: 'me', paint: {'circle-radius': [8, 24]}, duration: 1500}],
+                data: {me: located()}, follow: {source: 'me', id: 'me'}});
+            await t.idle(host);
+            const timer = setInterval(() => host.patch({data: {me: located()}}), 1000), samples = [];
+            for (let i = 0; i < 20; i++) { await new Promise(r => setTimeout(r, 250)); samples.push(host.state.get().idle); }
+            clearInterval(timer);
+            const moved = host.state.get().view.center[0] - FROM[0];
+            host.destroy(); el.remove();
+            return {notIdle: samples.filter(v => !v).length, moved};
+        }, renderer);
+        check(`[${renderer}] a map that follows a live point with a loop stays idle while new positions come (#1870)`, followIdle.notIdle === 0 && followIdle.moved > 0.0005, JSON.stringify(followIdle));
         // The code of the animations is the part `animate`, which loads on demand (#1870). A map without animations does not
         // request it, and the first description with them requests it once for the map; the live point is then drawn. With
         // reduced motion, a loop keeps its first value, and a feature without an id gets a message. (A new page: the page

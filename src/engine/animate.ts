@@ -88,14 +88,15 @@ function setLive(this: any, source: string, points: LivePoint[] | null, duration
 
 /**
  * The camera follows a live point. The center is the place of the point at the time `now` of the frame, which is also
- * the time that the point is drawn at, so the point does not move on the screen. True while the point moves.
+ * the time that the point is drawn at, so the point does not move on the screen. 0: no point to follow; 1: the camera
+ * follows a point at rest; 2: the point moves.
  */
-export function followLive(this: any, now: number, tr: Transform): boolean {
+export function followLive(this: any, now: number, tr: Transform): number {
     const fl = this.followed, point: LiveState | undefined = fl && !this.ease && this.live.get(fl[0])?.get(fl[1]);
-    if (!point) return false;
+    if (!point) return 0;
     const at = liveAt(point, now);
     tr.lng = lngFromMerc(at.x); tr.lat = latFromMerc(at.y); tr.constrain();
-    return now < point.t0 + point.span;
+    return now < point.t0 + point.span ? 2 : 1;
 }
 
 /**
