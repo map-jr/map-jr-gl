@@ -8859,16 +8859,16 @@ for (const renderer of renderers) {
         await page.evaluate(async renderer => {
             const lib = await import('/dist/map-jr-gl.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
-            const spec = font => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+            const spec = (font, field = 'iiiiiiiiiiii', spacing = 0) => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
                 data: {pts: {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]}},
-                layers: [{id: 'l', type: 'symbol', source: 'pts', layout: {'text-field': 'iiiiiiiiiiii', 'text-font': font, 'text-size': 20}, paint: {'text-color': '#000'}}],
+                layers: [{id: 'l', type: 'symbol', source: 'pts', layout: {'text-field': field, 'text-font': font, 'text-size': 20, 'text-letter-spacing': spacing}, paint: {'text-color': '#000'}}],
                 initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false, fontFamily: 'sans-serif'});
             const host = lib.createMap(el, spec(['No Such Font A']));
             const idle = () => new Promise(r => { const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); setTimeout(r, 15000); });
-            window.label = async font => { host.update(spec(font)); await new Promise(r => setTimeout(r, 300)); await idle(); await new Promise(r => setTimeout(r, 300)); };
+            window.label = async (font, field, spacing) => { host.update(spec(font, field, spacing)); await new Promise(r => setTimeout(r, 300)); await idle(); await new Promise(r => setTimeout(r, 300)); };
         }, renderer);
-        const width = async font => {
-            await page.evaluate(font => window.label(font), font);
+        const width = async (font, field, spacing) => {
+            await page.evaluate(a => window.label(...a), [font, field, spacing]);
             const b64 = (await page.screenshot({clip: {x: 0, y: 0, width: 400, height: 300}})).toString('base64');
             return page.evaluate(async b64 => {
                 const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
@@ -8882,10 +8882,19 @@ for (const renderer of renderers) {
         const sans = await width(['No Such Font A']), mono = await width(['monospace']), stack = await width(['No Such Font A', 'No Such Font B Bold', 'monospace']);
         check(`[${renderer}] text-font: an unquoted generic family and the later names of a stack are used before fontFamily (#927)`,
             sans > 10 && mono > sans * 1.5 && Math.abs(stack - mono) <= 3, JSON.stringify({sans, mono, stack}));
+        // text-letter-spacing goes after each grapheme of a script that the canvas shapes, and not only of Latin, as in MapLibre
+        // GL JS (#4322, #4379). At 20 px, 0.5 em is 10 px for each gap: Thai has 12 graphemes, Devanagari 3 and Hebrew 7.
+        const gain = {};
+        for (const [name, text, gaps] of [['thai', 'กรุงเทพมหานคร', 11], ['devanagari', 'नमस्ते', 2], ['hebrew', 'ירושלים', 6]]) {
+            const plain = await width(['sans-serif'], text, 0), spaced = await width(['sans-serif'], text, 0.5);
+            gain[name] = {plain, spaced, want: gaps * 10, ok: plain > 10 && Math.abs(spaced - plain - gaps * 10) <= 4};
+        }
+        check(`[${renderer}] text-letter-spacing spaces the graphemes of Thai, Devanagari and Hebrew, as in MapLibre GL JS (#4322, #4379)`,
+            Object.values(gain).every(g => g.ok), JSON.stringify(gain));
     } catch (e) { check(`[${renderer}] the text-font stack was checked`, false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
 // (Chromium on 2026-11-19 printed 158 results with RENDERER=main and 94 with RENDERER=worker.)
-tally((renderers.includes('main') ? 147 : 0) + (renderers.includes('worker') ? 86 : 0));
+tally((renderers.includes('main') ? 148 : 0) + (renderers.includes('worker') ? 87 : 0));
 await browser.close();
 process.exit(failed ? 1 : 0);

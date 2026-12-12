@@ -1,6 +1,6 @@
-// `text-letter-spacing` and Hebrew (#4322). MapLibre GL JS spaces the letters of Hebrew, which do not join, and turns the
-// spacing off only for a cursive script such as Arabic (#1791). The canvas draws a line of complex text as one glyph, so a
-// line of Hebrew with letter spacing is one glyph for each grapheme, in the order of the screen.
+// `text-letter-spacing` and complex scripts (#4322, #4379). MapLibre GL JS puts the spacing after each grapheme and turns it
+// off only for a label with a cursive script such as Arabic, which `tile.ts` does (#1791). The canvas draws a line of complex
+// text as one glyph, so a line of complex text with letter spacing is one glyph for each grapheme, in the order of the screen.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -35,6 +35,14 @@ test('Latin then Hebrew in one line keeps the Latin from left to right and the H
     assert.deepEqual(line(atlas(), 'Tel Aviv תל אביב', 0.5).chars, [...'Tel Aviv ', ...'תל אביב'].slice(0, 9).concat([...'תל אביב'].reverse()));
 });
 
-test('a line of Arabic with letter spacing stays one glyph, because its letters join (#4322)', () => {
-    assert.equal(line(atlas(), 'القاهرة', 0.5).glyphs.length, 1);
+test('Thai, Devanagari and Myanmar with letter spacing have one glyph for each grapheme, as in MapLibre GL JS (#4379)', () => {
+    // (The counts of MapLibre GL JS 5, measured in Chromium at 24 px: Thai +132 px, Devanagari +24 px, Myanmar +48 px at 0.5.)
+    for (const [text, clusters] of [['กรุงเทพมหานคร', 12], ['नमस्ते', 3], ['ရန်ကုန်မြို့', 5], ['လား', 1]] as const) {
+        const a = atlas(), spaced = line(a, text, 0.5);
+        assert.equal(spaced.glyphs.length, clusters, text);
+        assert.equal(spaced.chars.join(''), text, 'from left to right');
+        const e = new EstimateShaper();
+        assert.equal(line(e, text, 0.5).width - line(e, text, 0).width, (clusters - 1) * 0.5 * EM, `the estimate of ${text} has a gap after each grapheme`);
+    }
+    assert.equal(line(atlas(), 'กรุงเทพมหานคร', 0).glyphs.length, 1, 'without spacing, the canvas shapes the line as one glyph');
 });
