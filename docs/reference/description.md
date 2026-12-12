@@ -879,6 +879,7 @@ setInterval(() => map.patch({data: {car: located(nextPosition())}}), 1000);
   has its `line-color`, and the layer gets the message [E24361](messages.md#e24361).
 - The dashes of `line-dasharray` start again at each block of 256 positions.
 - Queries find the points of a live source and not its trail.
+- With 3D terrain, the map draws the points of a live source and not its trail.
 
 ## `follow` and `onFollowEnd`
 
