@@ -147,10 +147,14 @@ scope.onmessage = e => {
         // a page whose `render` listeners take longer than a frame of the worker got a queue of frames that grew during a
         // move, and its camera (`project()`, the markers) trailed the drawn picture by up to a second (#4063). A `frame`
         // that waits goes before `idle`, because `render` comes before `idle`.
-        let engine: Engine, frames = 0;
+        // A `frame` goes in a task after the one that drew it, and the messages after it wait behind it (`late`): the frame of the `OffscreenCanvas`
+        // goes to the page at the end of the task that drew it, and in WebKit a `frame` posted in that task reached the page
+        // before the frame, so that a read of the canvas in a handler of `render` got the frame before (#4192).
+        let engine: Engine, frames = 0, late = 0;
         const emit = (ev: {type: string}) => {
             if (ev.type == 'idle') seen();
-            if (ev.type != 'frame' || !frames++) scope.postMessage(ev); else frames = 2;
+            if (ev.type != 'frame' ? late : !frames++) { late++; setTimeout(() => { late--; scope.postMessage(ev); }); }
+            else if (ev.type != 'frame') scope.postMessage(ev); else frames = 2;
         };
         const seen = () => { if (frames > 1) { frames = 0; emit({type: 'frame'}); } };
         // (The code of a part that the page fetched still comes after the engine has started: #1849.)
