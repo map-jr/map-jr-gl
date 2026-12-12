@@ -2513,6 +2513,44 @@ for (const renderer of renderers) {
         check(`[${renderer}] with 3D terrain a live point stands on the ground, as a circle of a tile does (#4359)`,
             ['flat', 'step'].every(k => liveGround[k].red !== null && liveGround[k].green !== null && Math.abs(liveGround[k].red - liveGround[k].green) < 2 * liveGround[k].height / 400)
             && liveGround.ridge.red === null && liveGround.ridge.green === null, JSON.stringify(liveGround));
+        // In a projection of addProjection with a tile grid (a CRS, here plate carrée in kilometers of degrees), a live point
+        // is drawn where a circle of a tile at the same position is (#4360). The registry of projections is per page, so the
+        // check has a page of its own; a map in a CRS renders on the main thread.
+        {
+            const own = await browser.newPage();
+            await own.goto(`${origin}/bench`);
+            const liveCrs = await own.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.dev.js'), conv = 'const plate = {forward: ([lng, lat]) => [lng * 1000, lat * 1000], inverse: ([x, y]) => [x / 1000, y / 1000]};';
+                (0, eval)(conv + 'window.plate = plate;');
+                lib.addProjection({name: 'test:plate', definition: 'test:plate', projection: window.plate, tileMatrixSet: {origin: [-180000, 180000], extentAtZoom0: 360000}});
+                // (The tile workers make the converter from the definition, to cut the GeoJSON of the circle of a tile.)
+                await lib.importScriptInWorkers(URL.createObjectURL(new Blob([conv + 'self.setProjectionHandler(() => plate);'], {type: 'text/javascript'})));
+                const out = {};
+                for (const which of ['tiled', 'live']) {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                    const host = lib.createMap(el, {renderer, attribution: false, initialView: {center: [20, 40], zoom: 2},
+                        style: {version: 8, projection: {type: 'test:plate'}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                        sources: {p: which === 'live' ? {type: 'geojson', live: {glide: 0}} : {type: 'geojson'}}, data: {p: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [35, 30]}}},
+                        layers: [{id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 6, 'circle-color': '#0a0'}}]});
+                    // The mean place of the green pixels, once the circle is drawn (or after 5 s).
+                    let at = null;
+                    for (const end = performance.now() + 5000; !at && performance.now() < end; await new Promise(r => setTimeout(r, 100))) {
+                        const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                        cx.drawImage(i, 0, 0);
+                        const d = cx.getImageData(0, 0, i.width, i.height).data, k = i.width / 300;
+                        let n = 0, sx = 0, sy = 0;
+                        for (let p = 0; p < d.length; p += 4) if (d[p + 1] > 120 && d[p] < 80 && d[p + 2] < 80) { n++; sx += p / 4 % i.width; sy += Math.floor(p / 4 / i.width); }
+                        if (n > 50) at = [sx / n / k, sy / n / k];
+                    }
+                    out[which] = at;
+                    host.destroy(); el.remove();
+                }
+                return out;
+            }, renderer);
+            await own.close();
+            check(`[${renderer}] in a projection of addProjection with a tile grid, a live point is drawn where a circle of a tile is (#4360)`,
+                !!liveCrs.tiled && !!liveCrs.live && Math.hypot(liveCrs.tiled[0] - liveCrs.live[0], liveCrs.tiled[1] - liveCrs.live[1]) < 1.5, JSON.stringify(liveCrs));
+        }
         // The code of the animations is the part `animate`, which loads on demand (#1870). A map without animations does not
         // request it, and the first description with them requests it once for the map; the live point is then drawn. With
         // reduced motion, a loop keeps its first value, and a feature without an id gets a message. (A new page: the page

@@ -171,7 +171,10 @@ export function drawLive(this: any, L: CompiledLayer, points: LiveAt[], s: Scene
     gl.uniform1i(u.u_depth, 2);
     if (t && this.depthTex) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.depthTex); gl.activeTexture(gl.TEXTURE0); }
     const ctx = {zoom, f: null as Feature | null};
-    for (const {x, y, f} of points) {
+    for (const {x: mx, y: my, f} of points) {
+        // (A live point is kept in Mercator. Its place in the world of the map's projection, which a projection of
+        // `addProjection` changes, #4360.)
+        const lng = lngFromMerc(mx), lat = latFromMerc(my), x = tr.proj.x(lng, lat), y = tr.proj.y(lng, lat);
         ctx.f = f;
         if (L.filter && !L.filter(ctx)) continue;
         const c = p.color.eval(zoom, f), sc = p.strokeColor.eval(zoom, f), tl = mapTranslate(p.translate.eval(zoom, f), p.translateAnchor.eval(zoom, f), tr.bearing);
