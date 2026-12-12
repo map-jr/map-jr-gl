@@ -10,6 +10,9 @@
 import {EXTENT, latFromMerc, lngFromMerc, mercX, mercY, type Transform} from '../geo/geo.ts';
 import {compileProp, warnOnce, type Feature, type Prop} from '../style/expr.ts';
 import {SPEC, blend, ease, mapTranslate, type CompiledLayer, type LayerAnimation} from '../style/style.ts';
+import {FULL_CLIP, placeLabels, CollisionGrid, type Placed, type RenderItem} from '../labels/placement.ts';
+import {symbolSrc} from '../labels/symbol-src.ts';
+import type {LabelSrc} from '../tiles/tile.ts';
 import type {Command} from './engine.ts';
 import type {Scene} from './gl.ts';
 
@@ -17,13 +20,14 @@ type Item = LayerAnimation & {still?: boolean};
 
 /** A live point on its way: from where it was drawn (0) to where it goes (1), in Mercator units of the world, from `t0` for `span` ms. */
 interface LiveState { id: string | number; x0: number; y0: number; x1: number; y1: number; p0: Record<string, unknown>; p1: Record<string, unknown>; t0: number; span: number }
-type LiveAt = {x: number; y: number; f: Feature};
+/** A live point at a time (see `liveAt`). On its way it also has the part of the way `t` and the feature with its properties at the start and at the end (`ends`). */
+type LiveAt = {x: number; y: number; f: Feature; t?: number; ends?: [Feature, Feature]};
 /** Where a live point is at a time, and its properties: a number is between its two values, and another value is the new one. */
 function liveAt(p: LiveState, now: number): LiveAt {
-    const t = p.span ? Math.min(1, Math.max(0, (now - p.t0) / p.span)) : 1;
+    const t = p.span ? Math.min(1, Math.max(0, (now - p.t0) / p.span)) : 1, feature = (properties: Record<string, unknown>) => ({type: 1, id: p.id, properties}) as Feature;
     let properties = p.p1;
     if (t < 1) { properties = {...p.p1}; for (const k in properties) { const a = p.p0[k], b = properties[k]; if (typeof a == 'number' && typeof b == 'number') properties[k] = a + (b - a) * t; } }
-    return {x: p.x0 + (p.x1 - p.x0) * t, y: p.y0 + (p.y1 - p.y0) * t, f: {type: 1, id: p.id, properties} as Feature};
+    return {x: p.x0 + (p.x1 - p.x0) * t, y: p.y0 + (p.y1 - p.y0) * t, f: feature(properties), ...t < 1 && {t, ends: [feature(p.p0), feature(p.p1)]}};
 }
 
 /**
@@ -60,7 +64,7 @@ function points(source: string, data: any): LivePoint[] {
 export function restyle(this: any) {
     const now = this.clock(), starts = new Map<string, number>();
     for (const l of this.layers as CompiledLayer[]) for (const k in l.p) { const base = (l.p[k] as any).base; if (base) l.p[k] = base; }
-    for (const l of this.layers as CompiledLayer[]) if (l.type !== 'circle' && this.live.has(l.source!)) warnOnce(`E51870 layers: the layer "${l.id}" is of the type "${l.type}", and the source "${l.source}" has the option "live", which only "circle" layers draw. Use a circle layer, or a source without "live" for this layer.`);
+    for (const l of this.layers as CompiledLayer[]) if (l.type !== 'circle' && l.type !== 'symbol' && this.live.has(l.source!)) warnOnce(`E51870 layers: the layer "${l.id}" is of the type "${l.type}", and the source "${l.source}" has the option "live", which only "circle" and "symbol" layers draw. Use a circle or symbol layer, or a source without "live" for this layer.`);
     for (const a of this.anims as Item[]) {
         const key = JSON.stringify(a), start = this.animStarts?.get(key) ?? now, l = (this.layers as CompiledLayer[]).find(x => x.id === a.layer);
         starts.set(key, start);
@@ -194,4 +198,52 @@ export function drawLive(this: any, L: CompiledLayer, points: LiveAt[], s: Scene
         this.placeTile(u, id, tr.tileMatrix4(id));
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
+}
+
+/** An angle in degrees on the way from its value at the start of a live point to its value at the end, the short way around (#4357). */
+function turned(q: Prop, zoom: number, a: LiveAt): number {
+    const from = q.eval(zoom, a.ends![0]), d = q.eval(zoom, a.ends![1]) - from;
+    return from + ((d % 360 + 540) % 360 - 180) * a.t!;
+}
+
+/**
+ * The symbols of the live points (#4357): adds to `labels` the icons and the text of each symbol layer of a live source,
+ * placed at the point in this frame, and sorts `labels` by layer again. They are placed in each frame and without
+ * collision: an icon as with `icon-allow-overlap` and `icon-ignore-placement`, and text only when the layer has both
+ * `text-allow-overlap` and `text-ignore-placement` (else the text is left out with a message). The labels of the tiles do
+ * not avoid them. Each point is a label of a tile of its own zoom level, so the placement gives it the size, the anchor, the
+ * offset, the alignment and the height on 3D terrain of a symbol of a tile. `icon-rotate` and `text-rotate` turn the short
+ * way while the point moves.
+ */
+export function liveLabels(this: any, tr: Transform, live: Map<string, LiveAt[]>, labels: Placed[]) {
+    const layers = (this.layers as CompiledLayer[]).filter(L => L.type === 'symbol' && live.has(L.source!));
+    if (!layers.length) return;
+    const zoom = tr.zoom, z = Math.max(0, Math.floor(zoom)), n = 2 ** z, ctx = {zoom, f: null as Feature | null};
+    const items = new Map<string, RenderItem<{labels: Record<string, LabelSrc[]>; z: number}>>();
+    for (const L of layers) for (const a of live.get(L.source!)!) {
+        ctx.f = a.f;
+        if (L.filter && !L.filter(ctx)) continue;
+        const l = symbolSrc(L.p, a.f, zoom, z, z + 1, false, `layer "${L.id}"`), ic = l?.icon;
+        if (!l) continue;
+        if (l.text && !(l.overlap && l.ignore)) {
+            warnOnce(`E4357 layers: the symbol layer "${L.id}" draws the source "${L.source}", which has the option "live", and its text is left out, because a live point draws text without collision only. Set "text-allow-overlap" and "text-ignore-placement" of the layer to true, or use a source without "live" for this layer.`);
+            l.text = '';
+            if (!ic) continue;
+        }
+        if (ic) { ic.overlap = ic.ignore = true; if (a.ends) ic.rotate = turned(L.p.iconRotate, zoom, a); }
+        if (a.ends) l.rotate = turned(L.p.rotate, zoom, a) * Math.PI / 180;
+        // (The place of the point in the world of the map's projection, as in `drawLive`, in the copy of the world that is nearest to the center.)
+        const lng = lngFromMerc(a.x), lat = latFromMerc(a.y), px = tr.proj.x(lng, lat), x = px * n, y = tr.proj.y(lng, lat) * n, w = Math.round(tr.mx - px), tx = Math.floor(x), ty = Math.floor(y), key = `${z}/${tx}/${ty}`;
+        let it = items.get(key + '/' + w);
+        if (!it) {
+            const id = {z, x: tx, y: ty, w, key};
+            items.set(key + '/' + w, it = {id, matrix: tr.tileMatrix(id), matrix4: tr.tileMatrix4(id), scale: tr.tileScale(z), clip: FULL_CLIP, tile: {labels: {}, z}});
+        }
+        (it.tile.labels[L.id] ??= []).push({...l, x: (x - tx) * EXTENT, y: (y - ty) * EXTENT, at: 0, angle: null, len: 0});
+    }
+    const placed = placeLabels(tr, [...items.values()], layers, this.atlas, new CollisionGrid(), this.icon);
+    if (!placed.length) return;
+    labels.push(...placed);
+    const index = new Map((this.layers as CompiledLayer[]).map((L, i) => [L.id, i]));
+    labels.sort((a, b) => (index.get(a.layer) ?? -1) - (index.get(b.layer) ?? -1));
 }

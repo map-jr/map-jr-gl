@@ -707,7 +707,16 @@ setTimeout(
 - A live source draws `Point` features only. A feature without an `id` gets the message
   [E31870](messages.md#e31870), and a feature that is not a point gets [E21870](messages.md#e21870); the map leaves
   both out.
-- Only `circle` layers draw a live source. A layer of another type gets the message [E51870](messages.md#e51870).
+- `circle` and `symbol` layers draw a live source. A layer of another type gets the message
+  [E51870](messages.md#e51870).
+- A symbol layer draws the icon and the text of each point at its position in each frame, without collision: the
+  symbols of a live source do not hide each other, and the labels of other sources do not avoid them. An icon is drawn
+  as with `icon-allow-overlap` and `icon-ignore-placement` set to `true`, whatever the layer says. Text is drawn only
+  when the layer sets both `text-allow-overlap` and `text-ignore-placement` to `true`; otherwise the map leaves the
+  text out, draws the icon, and gives the message [E4357](messages.md#e4357). `symbol-placement` `line` and
+  `line-center` draw nothing at a point, as for other data.
+- While a point glides, `icon-rotate` and `text-rotate` turn the short way between their two values, so a
+  heading of 350 that becomes 10 turns by 20 degrees.
 - The data of a live source is a GeoJSON object. A URL gets the message [E41870](messages.md#e41870).
 - Queries do not find live points: `onClick`, `state.hover` and `queryFeatures` leave them out.
 - With 3D terrain, a live point stands on the ground at its position, and the terrain in front of it hides it, as it

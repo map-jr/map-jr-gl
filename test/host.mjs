@@ -2551,6 +2551,50 @@ for (const renderer of renderers) {
             check(`[${renderer}] in a projection of addProjection with a tile grid, a live point is drawn where a circle of a tile is (#4360)`,
                 !!liveCrs.tiled && !!liveCrs.live && Math.hypot(liveCrs.tiled[0] - liveCrs.live[0], liveCrs.tiled[1] - liveCrs.live[1]) < 1.5, JSON.stringify(liveCrs));
         }
+        // A symbol layer draws a live source (#4357): an icon whose `icon-rotate` turns the short way while the point glides,
+        // and text when `text-allow-overlap` and `text-ignore-placement` are true. The icon is a green bar from its anchor up,
+        // so the green pixels are above the anchor while the icon turns from 300° to 60° through 0°, and below it on the long
+        // way through 180°. Text that uses placement is left out with the message E4357, and the icon is still drawn.
+        const liveSymbols = await page.evaluate(async renderer => {
+            const t = window.t, warns = [], warn = console.warn;
+            console.warn = (...a) => { warns.push(a.join(' ')); warn(...a); };
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:100'}));
+            const arrow = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="8" y="0" width="8" height="12" fill="#00c000"/></svg>';
+            const pt = (lng, bearing) => ({type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {bearing, name: 'R7'}, geometry: {type: 'Point', coordinates: [lng, 0]}}]});
+            const text = {'text-field': ['get', 'name'], 'text-size': 20, 'text-offset': [0, 1.5], 'text-allow-overlap': true, 'text-ignore-placement': true};
+            const desc = (data, layout, bg = '#fff') => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': bg}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                images: {arrow}, sources: {v: {type: 'geojson', live: {glide: 4000}}}, data: {v: data},
+                layers: [{id: 'liveSymbols', type: 'symbol', source: 'v', layout: {'icon-image': 'arrow', 'icon-rotate': ['get', 'bearing'], 'icon-size': 2, ...layout}, paint: {'text-color': '#00f'}}]});
+            // The centroid of the green pixels in CSS pixels, and the count of the blue pixels of the text.
+            const pixels = async host => {
+                const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                c.drawImage(i, 0, 0);
+                const d = c.getImageData(0, 0, i.width, i.height).data, k = i.width / 300;
+                let n = 0, sx = 0, sy = 0, blue = 0;
+                for (let p = 0; p < d.length; p += 4) {
+                    if (d[p + 1] > 120 && d[p] < 100 && d[p + 2] < 100) { n++; sx += p / 4 % i.width; sy += Math.floor(p / 4 / i.width); }
+                    if (d[p + 2] > 150 && d[p] < 100 && d[p + 1] < 100) blue++;
+                }
+                return {green: n, x: n ? +(sx / n / k).toFixed(1) : null, y: n ? +(sy / n / k).toFixed(1) : null, blue};
+            };
+            // The first pixels that `ok` accepts, or the last ones after 8 s.
+            const until = async (host, ok) => { let px; for (const end = performance.now() + 8000; performance.now() < end; await new Promise(r => setTimeout(r, 50))) if (ok(px = await pixels(host))) break; return px; };
+            const host = t.lib.createMap(el, desc(pt(-8, 300), text));
+            // (At zoom 2, 8° is 45 px from the center, 150 and 100; the turned bar moves the centroid by up to 12 px.)
+            const still = await until(host, p => p.green > 50 && p.blue > 20);
+            host.update(desc(pt(8, 60), text));
+            const mid = await until(host, p => p.x > 140 && p.x < 160);
+            const end = await until(host, p => p.x > 185);
+            host.update(desc(pt(8, 0), {...text, 'text-allow-overlap': false}, '#fefefe'));
+            const placed = await until(host, p => p.blue === 0 && warns.some(w => w.includes('E4357')));
+            host.destroy(); el.remove();
+            console.warn = warn;
+            return {still, mid, end, placed, e4357: warns.some(w => w.includes('E4357'))};
+        }, renderer);
+        check(`[${renderer}] a symbol layer draws the icon and the text of a live point, both glide, icon-rotate turns the short way, and text that uses placement gets E4357 (#4357)`,
+            liveSymbols.still.green > 50 && liveSymbols.still.x < 120 && liveSymbols.still.blue > 20
+            && liveSymbols.mid.x > 140 && liveSymbols.mid.x < 160 && liveSymbols.mid.y < 100 && liveSymbols.mid.blue > 20
+            && liveSymbols.end.x > 185 && liveSymbols.end.blue > 20 && liveSymbols.placed.green > 50 && liveSymbols.placed.blue === 0 && liveSymbols.e4357, JSON.stringify(liveSymbols));
         // The code of the animations is the part `animate`, which loads on demand (#1870). A map without animations does not
         // request it, and the first description with them requests it once for the map; the live point is then drawn. With
         // reduced motion, a loop keeps its first value, and a feature without an id gets a message. (A new page: the page

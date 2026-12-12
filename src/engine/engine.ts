@@ -2769,6 +2769,8 @@ export class Engine {
         for (const ideal of ideals.values()) if (ideal.length > gridTiles.length) gridTiles = ideal;
         // (#1870): where each live point is now, and whether an animation asks for the next frame (see `liveFrame` in animate.ts).
         const [live, playing] = this.anim?.liveFrame.call(this, clockAt, tr) ?? [];
+        // (The icons and the text of the symbol layers of live sources join the labels: see `liveLabels`, #4357.)
+        if (live) this.anim!.liveLabels.call(this, tr, live, labels);
         const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.style.light, sky: globeScene && this.globeName !== 'globe' ? undefined : this.style.sky, moving: settling, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
             // terrain around a camera in the wrong place; #2589.)

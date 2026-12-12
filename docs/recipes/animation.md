@@ -629,7 +629,8 @@ positions for the dot, and `jumpTo` for the camera until the event `dragstart`.
 ## Limits
 
 - `animations`, `live` and `follow` exist only in `@map-jr/map-jr-gl`. The compat entry has none of them.
-- Only `circle` layers draw a `live` source.
+- Only `circle` and `symbol` layers draw a `live` source. A symbol layer draws its icons without collision, and its
+  text only when `text-allow-overlap` and `text-ignore-placement` are both `true`.
 - `onClick`, hover and queries do not find the points of a `live` source.
 
 ## Variations
