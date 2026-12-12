@@ -54,6 +54,8 @@ export type Command =
     | {type: 'rotate'; delta: number; pitch?: number; roll?: number; x?: number; y?: number}
     | {type: 'fling'; dx: number; dy: number; ms: number; bearing?: number}
     | {type: 'stop'}
+    /** Requests the tiles of a view and keeps them (`preload` of the main API; #4114). The answer is `true` when they have all arrived, `false` when a newer `preload` or a movement replaced it first. */
+    | ({type: 'preload'; id: number} & CameraOptions)
     /** Commands that the page sent in one task, run in one task here, so that no frame comes between them (#3942). */
     | {type: 'many'; list: Command[]}
     | {type: 'limits'; minZoom: number; maxZoom: number; maxPitch: number; minPitch?: number; maxBounds?: [number, number, number, number] | null; worldCopies?: boolean; keep?: boolean; /** See `Transform.aniso`. */ aniso: number}
@@ -217,6 +219,8 @@ const MAX_TILES = 160;
 const STATE_LOG = 256;
 /** How long the zoom must be still before new contour tiles are made, in milliseconds. */
 const CONTOUR_WAIT = 250;
+/** At most this many tiles, over all sources, are requested by one `preload` (#4114): a view of 1920 x 1080 pixels at pitch 60 needs about 40 of one source. */
+const PRELOAD_TILES = 64;
 /** At most this many tiles of each source are requested early for one movement (#361). */
 const PREFETCH_TILES = 6;
 /** How often labels are re-decided while the map moves, and how long they take to fade. Between decisions they stay pinned to the map. */
@@ -412,6 +416,8 @@ export class Engine {
     private target: Transform | null = null;
     /** Tiles requested for a target that are on their way: they finish when a newer movement replaces it (#361). */
     private early = new Set<string>();
+    /** The tiles of the last `preload` (#4114), kept in the cache until a movement of the camera by a call or a newer `preload`; `id` is the query that waits for them. */
+    private held: {id: number; keys: string[]; done?: boolean} | null = null;
     /** The average time from the request of a tile to its arrival, in milliseconds (see `request`). */
     private lag = 500;
     /** When the engine started. A map that never becomes idle (a long animation, a style that keeps repainting) requests
@@ -1295,6 +1301,7 @@ export class Engine {
                 this.emit({type: 'resized', width: c.width, height: c.height, dpr: c.dpr, buffer: [this.renderer.gl.drawingBufferWidth, this.renderer.gl.drawingBufferHeight]});
                 return;
             case 'jump': // (A change of the field of view alone keeps a running animation, as in MapLibre GL JS; #1858.)
+                if (!c.gesture && (c.center || c.zoom !== undefined || c.bearing !== undefined || c.pitch !== undefined)) this.release();
                 if (Object.keys(c).some(k => k !== 'type' && k !== 'seq' && k !== 'fov')) this.stop();
                 if (c.padding) tr.padding = c.padding; if (c.fov) tr.fov = c.fov; tr.set(c.center, c.zoom, c.bearing, c.pitch, c.roll); if (c.center || c.zoom !== undefined) this.centreGiven = true;
                 // (A turn or a tilt by a call is not a gesture: over 3D terrain the camera solves the pitch and the zoom again, as in MapLibre GL JS, #1486.)
@@ -1307,6 +1314,7 @@ export class Engine {
                 break;
             case 'ease': {
                 this.stop();
+                this.release();
                 const to = new Transform();
                 // (The target is constrained as a jump is: it needs the size, the padding and the bounds of the map.)
                 Object.assign(to, tr, {padding: c.padding ?? tr.padding});
@@ -1388,6 +1396,29 @@ export class Engine {
                 break;
             }
             case 'stop': this.stop(); break;
+            case 'preload': {
+                this.release();
+                const to = Object.assign(new Transform(), tr, {padding: c.padding ?? tr.padding}), keys: string[] = [];
+                to.set(c.center, c.zoom, c.bearing, c.pitch, c.roll);
+                // (The tiles of each source that a layer draws at the zoom of the view, the nearest to its center first, as a frame
+                // would request them; image and video sources have no tiles.)
+                for (const source in this.style?.sources) {
+                    const src = this.style.sources[source], ground = this.style.terrain?.source === source;
+                    if (src.coordinates || !ground && !this.layers.some(l => l.source === source && l.visible && to.zoom >= l.minzoom && to.zoom < l.maxzoom)) continue;
+                    const ideal = to.tileCover(src.minzoom, src.maxzoom, ground ? src.tileSize * 2 : src.tileSize, !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source]);
+                    // (And the coarse overview 3 levels up that a frame of that view keeps; see `frame`.)
+                    const dz = Math.min(3, ideal.length ? ideal[0].z - src.minzoom : 0);
+                    for (const id of [...ideal, ...dz > 0 ? ideal.map(i => { const z = Math.max(src.minzoom, i.z - dz), x = i.x >> i.z - z, y = i.y >> i.z - z; return {z, x, y, w: i.w, key: `${z}/${x}/${y}`}; }) : []]) {
+                        const key = source + '|' + id.key;
+                        if (keys.length >= PRELOAD_TILES || keys.includes(key)) continue;
+                        keys.push(key);
+                        if (!this.tiles.has(key)) this.request(source, id, key);
+                    }
+                }
+                this.held = {id: c.id, keys};
+                this.repaint();
+                break;
+            }
             case 'many': for (const x of c.list) this.command(x); return;
             case 'limits': Object.assign(tr, {minZoom: c.minZoom, maxZoom: c.maxZoom, maxPitch: c.maxPitch, minPitch: c.minPitch ?? 0, maxBounds: c.maxBounds ?? null, worldCopies: c.worldCopies ?? true, aniso: c.aniso});
                 // (`keep`: setRenderWorldCopies does not move the view, as in MapLibre GL JS; the next camera change does.)
@@ -1561,6 +1592,8 @@ export class Engine {
         for (const [source, id, key] of e.route = [...counts.values()].sort((a, b) => b[3] - a[3] || a[1].z - b[1].z).slice(0, 20)) { this.request(source, id, key); const t = this.tiles.get(key); if (t) { t.used = -1; this.early.add(key); } }
         if (wait > 0) e.hold = this.clock() + +wait;
     }
+    /** Ends the hold of the tiles of the last `preload`: its answer is `false` when they had not all arrived. */
+    private release() { if (this.held && !this.held.done) this.emit({type: 'result', id: this.held.id, value: false}); this.held = null; }
     private stop() { this.ease = null; this.wheel = null; this.fling = null; this.grab = null; this.target = null; }
 
     /** Sets the view whose tiles are requested early. A newer movement replaces the view of an older one. */
@@ -2344,6 +2377,13 @@ export class Engine {
         const aim = this.target;
         // (The coarse tiles of the path of a flight are kept while it runs; see `route`.)
         for (const [, , key] of this.ease?.route ?? []) { const t = this.tiles.get(key); if (t) { wanted.add(key); if (t.state !== 'loading') t.used = frameNo; } }
+        // (The tiles of `preload` are kept and stay on their way; its answer comes when none of them is loading.)
+        const kept = this.held;
+        if (kept) {
+            let waiting = false;
+            for (const key of kept.keys) { const t = this.tiles.get(key); if (t) { wanted.add(key); if (t.state === 'loading') waiting = true; else t.used = frameNo; } }
+            if (!waiting && !kept.done) { kept.done = true; this.emit({type: 'result', id: kept.id, value: true}); }
+        }
         const prefetch = (source: string, ground: boolean) => {
             if (!aim) return;
             const src = this.style.sources[source];

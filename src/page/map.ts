@@ -1467,6 +1467,15 @@ export class Map {
     fitBounds(bounds: Parameters<Map['cameraForBounds']>[0], o: Parameters<Map['cameraForBounds']>[1] & {duration?: number} = {}) {
         return this.easeTo({...this.cameraForBounds(bounds, o), duration: o.duration ?? 800});
     }
+    /**
+     * Requests the tiles of a view and keeps them until the next movement by a call, or a newer call (`preload` of the main API; #4114).
+     * Resolves `true` when they have arrived, `false` after `timeout` ms, when a newer call or a movement came first, or when the map is removed.
+     * @internal
+     */
+    preloadView(o: CameraInput, timeout: number): Promise<boolean> {
+        const answer = this.ask<boolean>(id => ({type: 'preload', id, center: o.center && toLngLat(o.center), zoom: o.zoom, bearing: o.bearing, pitch: o.pitch, roll: o.roll, padding: o.padding === undefined ? undefined : paddingOf(o.padding)})).catch(() => false);
+        return Promise.race([answer, new Promise<boolean>(r => setTimeout(r, timeout, false))]);
+    }
 
     private limits(keep?: boolean) { this.post({type: 'limits', keep, minZoom: this.tr.minZoom, maxZoom: this.tr.maxZoom, maxPitch: this.tr.maxPitch, minPitch: this.tr.minPitch, maxBounds: this.tr.maxBounds, worldCopies: this.tr.worldCopies, aniso: this.tr.aniso}); return this; }
     /**

@@ -7377,6 +7377,41 @@ for (const how of ['waits', 'bounded', 'replaced', 'true']) {
     } catch (e) { check(`flight path, ${how}: the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page?.close();
 }
+// `preload` of the main API (#4114), in both renderers. Each tile answers 300 ms late. (1) After `preload` of a view 1 degree
+// east has resolved `true`, a jump there requests no tile before `idle`. (2) A newer `preload` resolves the older one `false`.
+// (3) A movement by `moveTo` resolves a `preload` whose tiles are on their way `false`.
+for (const renderer of ['main', 'worker']) {
+    let page;
+    try {
+        page = await browser.newPage({viewport: {width: 900, height: 600}});
+        const asked = [];
+        await page.goto(`${origin}/bench`);
+        await page.route(/\/tiles\/\d+\/\d+\/\d+\.pbf/, async route => {
+            asked.push(new URL(route.request().url()).pathname);
+            await new Promise(r => setTimeout(r, 300));
+            route.continue().catch(() => {});
+        });
+        await page.evaluate(async ([from, renderer]) => {
+            const lib = await import('/dist/map-jr-gl.js'), style = await (await fetch('/style.json')).json();
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            window.host = lib.createMap(el, {style, initialView: {center: from, zoom: 13}, renderer, attribution: false});
+            window.idle = () => new Promise(r => { const s = window.host.state; if (s.get().idle) r(); else { const off = s.subscribe(x => x.idle, idle => idle && (off(), r())); } });
+            await window.idle();
+            // (Idle at the view `t`: the state has the view of the jump and `idle` after it.)
+            window.there = t => new Promise(r => { const ok = x => Math.abs(x.view.center[0] - t.center[0]) < 1e-6 && x.idle, s = window.host.state; if (ok(s.get())) r(); else { const off = s.subscribe(ok, v => v && (off(), r())); } });
+        }, [from, renderer]);
+        const target = {center: [from[0] + 1, from[1]], zoom: 13};
+        const got = await page.evaluate(t => window.host.preload(t, {timeout: 20000}), target);
+        const before = asked.length;
+        await page.evaluate(async t => { window.host.moveTo(t); await window.there(t); }, target);
+        check(`preload (${renderer}): after preload resolves, a jump to its view requests no tile (#4114)`, got === true && before > 0 && asked.length === before, JSON.stringify({got, preloaded: before, after: asked.length - before}));
+        const [older, newer] = await page.evaluate(([a, b]) => Promise.all([window.host.preload(a), window.host.preload(b)]), [{center: [from[0] + 2, from[1]], zoom: 13}, {center: [from[0] + 3, from[1]], zoom: 13}]);
+        check(`preload (${renderer}): a newer preload resolves the older one false (#4114)`, older === false && newer === true, JSON.stringify({older, newer}));
+        const moved = await page.evaluate(([a, b]) => { const p = window.host.preload(a); window.host.moveTo(b); return p; }, [{center: [from[0] + 4, from[1]], zoom: 13}, {center: from, zoom: 12}]);
+        check(`preload (${renderer}): a moveTo before the tiles arrive resolves preload false (#4114)`, moved === false, JSON.stringify({moved}));
+    } catch (e) { check(`preload (${renderer}): the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page?.close();
+}
 // A flight requests only the tiles that the view still draws when they arrive (#3937). Each tile answers 600 ms late, and
 // `moveTo` with `fly` goes 1 degree east at zoom 13 in 3 s. Before the fix, the flight requested the tiles of each view
 // that it passed and canceled 40 of 51.

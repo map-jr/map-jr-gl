@@ -41,6 +41,7 @@ map.moveTo({zoom: 15, duration: 500});
 | [`clusterLeaves`](#clusterleaves) | `(sourceId: string, clusterId: number, options?: {limit?: number; offset?: number}) => Promise<`[`ClusterFeature`](types.md#clusterfeature)`[]>` | Returns the points of a cluster. |
 | [`moveTo`](#moveto) | `(view: `[`MoveToOptions`](#movetooptions)`) => void` | Moves the camera to a view or to `bounds`, with an animation when `duration` is more than 0 or `fly` is set. |
 | [`fitBounds`](#fitbounds) | `(bounds: Bounds, options?: Omit<`[`MoveToOptions`](#movetooptions)`, 'bounds' \| 'center' \| 'zoom'>) => void` | Moves the camera to fit a box, as `moveTo({bounds, ...options})`. |
+| [`preload`](#preload) | `(view: `[`InitialView`](types.md#initialview)`, options?: {timeout?: number}) => Promise<boolean>` | Requests the tiles of a view before the camera goes there, so that a later `moveTo` to that view draws its tiles in its first frame. |
 | [`project`](#project) | `(lngLat: Position) => {x: number; y: number}` | Converts a position to a point of the screen. |
 | [`unproject`](#unproject) | `(point: {x: number; y: number}) => [number, number]` | Converts a point of the screen, in CSS pixels from the top left corner of the map, to a position. |
 | [`overlay`](#overlay) | `(element: HTMLElement, options: `[`OverlayOptions`](#overlayoptions)`) => `[`MapOverlay`](#mapoverlay) | Places an element of the page at a position of the map, as a marker, a label or a popup; the element moves with the map. |
@@ -810,6 +811,44 @@ fitBounds(
 
 **Returns:** `void`.
 <!-- ref:MapInstance.fitBounds:end -->
+
+## `preload`
+
+`preload` requests the tiles of a view before the camera goes there, for example the next stop of a story map while the reader is still on the current one. A later `moveTo` to that view then draws its tiles in its first frame instead of the loading grid. The call does not move the camera.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const map = createMap(document.getElementById('map'), {
+  style: 'https://tiles.openfreemap.org/styles/liberty',
+});
+const next = {center: [2.3522, 48.8566], zoom: 12};
+await map.preload(next, {timeout: 3000});
+map.moveTo(next);
+```
+
+- **The bound.** One call requests at most 64 tiles over all sources, the nearest to the center of the view first. These are the tiles that the layers draw at the zoom of the view and the tiles 3 levels coarser that the map keeps as an overview. Tiles that the map has are not requested again. Image and video sources are not preloaded.
+- **How long the tiles stay.** The map keeps the tiles until the next movement of the camera by `moveTo`, `fitBounds` or a new `view`, or until the next call of `preload`. After that, they age in the cache like other tiles. A gesture does not end the hold.
+- **A newer call.** A newer call of `preload`, or a movement by a call, resolves the promise of the older call with `false`. The tiles of the older call that are still loading are canceled unless the view needs them.
+- **The time limit.** After `timeout` the promise resolves with `false`, and the tiles stay on their way and stay kept.
+
+The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) has no `preload`, because MapLibre GL JS has no such method.
+
+<!-- ref:MapInstance.preload:start -->
+```ts
+preload(
+  view: InitialView,
+  options?: {timeout?: number},
+): Promise<boolean>
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `view` **required** | [`InitialView`](types.md#initialview) | | Where the camera will go, as in `moveTo`. |
+| `options` | `{timeout?: number}` | | `timeout` is the longest wait in milliseconds (default 5000). |
+
+**Returns:** `Promise<boolean>`. A promise of `true` when the tiles have arrived (or failed), and `false` after `timeout`, or when a newer `preload`, a movement by a call or the removal of the map came first. It does not reject.
+<!-- ref:MapInstance.preload:end -->
 
 ## `project`
 
