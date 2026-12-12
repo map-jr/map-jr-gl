@@ -4,7 +4,8 @@
 // in them agree. The map draws the conic at zoom 2 and Mercator from zoom 8, as it does `equal-earth`.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, flatName, globeStops, mercX, mercY, typeOf} from '../../src/geo/geo.ts';
+import {flatName, globeStops, mercX, mercY, typeOf} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {conic, of} from '../../src/geo/reproject.ts';
 
 const RAD = Math.PI / 180, W = 1000, H = 640, MAX_LAT = 85.051129;

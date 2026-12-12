@@ -2,7 +2,8 @@
 // MapLibre GL JS), and the images that draw themselves with WebGL (`StyleImageWebGLData`). The compat map loads this
 // file with its first custom layer or such image, after it has moved to the main-thread renderer, because the code of
 // the user draws into the WebGL context of the map.
-import {mercX, mercY, EARTH_CIRCUMFERENCE as EARTH, type TileID, type Transform} from '../geo/geo.ts';
+import {mercX, mercY, EARTH_CIRCUMFERENCE as EARTH, type TileID} from '../geo/geo.ts';
+import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import type {GLRenderer, Scene} from '../engine/gl.ts';
 import type {Map} from './compat-map.ts';
 import type {CustomLayerInterface, CustomRenderMethodInput, ProjectionData, StyleImageInterface, StyleImageWebGLData} from './compat-types.ts';

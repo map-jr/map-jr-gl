@@ -3,7 +3,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Engine} from '../../src/engine/engine.ts';
-import {Transform} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import * as globe from '../../src/geo/globe.ts';
 
 const engine = (since: number) => {

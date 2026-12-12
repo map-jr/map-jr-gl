@@ -1,4 +1,5 @@
-import {type Transform, type TileID, EXTENT, apply, tileProjector} from '../geo/geo.ts';
+import {type TileID, EXTENT, apply} from '../geo/geo.ts';
+import {type EngineTransform as Transform, tileProjector} from '../geo/engine-transform.ts';
 import {screenTranslate, type CompiledLayer} from '../style/style.ts';
 import {type Batch, type Geom, type TileImage, type TileIR, LINE_CAPS, LINE_JOINS, batchedLayer, batchedIcon} from '../tiles/tile.ts';
 import type {Light, Sprite} from '../style/style.ts';

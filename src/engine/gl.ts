@@ -1,4 +1,5 @@
-import {EXTENT, MERCATOR, clamp, tileOrder, type Proj, type TileID, type Transform} from '../geo/geo.ts';
+import {EXTENT, MERCATOR, clamp, tileOrder, type Proj, type TileID} from '../geo/geo.ts';
+import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {withFilter, mapTranslate, type CompiledLayer, type Light} from '../style/style.ts';
 import {compileProp, colorT as colorFactors, IMAGE_OR, paintT, sizeT, type Prop} from '../style/expr.ts';
 import type {Sky} from '../style/resolve.ts';

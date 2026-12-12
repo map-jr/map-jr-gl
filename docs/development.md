@@ -523,6 +523,7 @@ part of the library that they belong to (#104):
 | `src/labels/placement.ts` | The placement of labels |
 | `src/labels/collision.ts` | The boxes and circles of placed labels in a grid |
 | `src/geo/geo.ts` | Camera and projection calculations |
+| `src/geo/engine-transform.ts` | The camera of the engine (`EngineTransform`): the methods of `Transform` that the page does not call, so that the page script does not contain them (#4424) |
 | `src/geo/globe.ts` | The globe projection and its GLSL (`GLOBE_GLSL`, `HALO`), which load on demand as the part `globe` |
 | `src/geo/crs.ts` | The projection of a coordinate reference system of `addProjection` |
 | `src/geo/lnglat.ts` | `LngLat` and `LngLatBounds` |

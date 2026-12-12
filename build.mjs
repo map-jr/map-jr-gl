@@ -381,7 +381,8 @@ const contourOnly = {
 // Of src/tiles/exact-pixels.ts, the server renderer needs only `decodePixels` with a decoder: it always has one (`decodeImage`,
 // with a default), and it has no browser that could decode an image or an `ImageBitmap` to decode.
 const serverDrops = {
-    'geo.ts': {Transform: ['perspectiveAt', 'mercToScreen', 'screenToGround', 'fogRange', 'project', 'unproject', 'panned', 'unprojectFlat', 'recenterOnGround', 'setLocationAt']},
+    'geo.ts': {Transform: ['perspectiveAt', 'mercToScreen', 'screenToGround', 'project', 'unproject', 'setLocationAt']},
+    'engine-transform.ts': {EngineTransform: ['fogRange', 'panned', 'unprojectFlat', 'recenterOnGround']},
     'tiles.ts': {TileBuilder: ['loadImage', 'find', 'query']},
     'geojson.ts': {ClusterIndex: ['expansionZoom']},
 };
@@ -470,6 +471,14 @@ if (process.env.COMPILE_HINTS === 'page') {
 // The compat entry does not set the class map-jr-glass, so the files that it loads up front do not have the look of the
 // main API (src/controls/glass-css.ts, #2596).
 for (const f of withStaticImports('map-jr-gl-maplibre-compat.js', fromDist)) if (fromDist(f).includes(':where(.map-jr-glass)')) throw new Error(`build.mjs: dist/${f}, which the compat entry loads up front, has the style sheet of src/controls/glass-css.ts. Only src/page/host.ts and src/server/server-controls.ts may import it.`);
+// The files that an entry loads up front have the camera of the page only (`Transform`). The methods of the camera that
+// only the engine calls are in src/geo/engine-transform.ts: a page-side file that imports it puts them back into the
+// page script (#4424).
+for (const entry of ['map-jr-gl.js', 'map-jr-gl-maplibre-compat.js']) for (const f of withStaticImports(entry, fromDist)) {
+    let sources = [];
+    try { sources = JSON.parse(fromDist(f + '.map')).sources; } catch { /* a file that only passes exports on has no map */ }
+    if (sources.some(s => /(^|\/)geo\/engine-transform\.ts$/.test(s))) throw new Error(`build.mjs: dist/${f}, which dist/${entry} loads up front, contains src/geo/engine-transform.ts. Only the engine, the worker and the server renderer may import it: a file of the page uses Transform of src/geo/geo.ts.`);
+}
 const upfront =[...withStaticImports('map-jr-gl.js', fromDist)];
 // Neither entry loads the chunk of the bundler's helpers up front: a module that is loaded with `import()` and that the
 // files up front contain makes one, and costs a request (src/page/vue-host.ts, the entry map-jr-gl-controls-more above, #2861).
