@@ -653,6 +653,43 @@ const animations = [
 ];
 ```
 
+### Draw the dot where the car is now
+
+The dot of the example reaches each position when the next one arrives, so it is one second behind the car. With
+[`extrapolate`](../reference/description.md#extrapolation), the dot moves on from each position at the `speed` (meters
+per second) and the `heading` (degrees clockwise from north) of its feature. Replace `sources` and `located` with
+these:
+
+```js
+// The dot moves on for at most 3 s after its last position, and a new
+// position blends in over 1 s.
+const sources = {me: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}};
+// The speed and the heading of the simulated car, from its last position. A
+// GPS gives them as coords.speed and coords.heading of watchPosition().
+let last;
+const located = lngLat => {
+  // (Meters per degree: 111320 north, and less to the east by the cosine of
+  // the latitude.)
+  const from = last ?? lngLat;
+  const cos = Math.cos((lngLat[1] * Math.PI) / 180);
+  const east = (lngLat[0] - from[0]) * 111320 * cos;
+  const north = (lngLat[1] - from[1]) * 111320;
+  last = lngLat;
+  return {
+    type: 'Feature',
+    id: 'me',
+    properties: {
+      speed: Math.hypot(east, north),
+      heading: (Math.atan2(east, north) * 180) / Math.PI,
+    },
+    geometry: {type: 'Point', coordinates: lngLat},
+  };
+};
+```
+
+When the car turns back at the end of its road, the dot runs on past the end for one second and then blends back over
+one second.
+
 ### Start with the map still
 
 Remove the line `follow: FOLLOW,` from `createMap`, and create the button with `hidden: false`. The map follows the dot

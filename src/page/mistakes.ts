@@ -55,6 +55,8 @@ export const earlyMethod = (k: PropertyKey) => Object.hasOwn(methods, k);
 texts[1148] = call => `${call}: the description has both "view" and "initialView.bounds". "view" wins, so the map does not fit "initialView.bounds". Remove "view" to fit the bounds, or remove "bounds" from "initialView".`;
 texts[1144] = () => 'update(): this is the description object that the map already has, so a field that you changed in it has no effect. Write a new object for each change, for example map.update({...description, data: {...description.data, points}}), or call map.patch({...}).';
 texts[1190] = () => 'update(): "view" is a view that the map reported earlier, so the map does not move. The map ignores such a view so that a slow application does not pull it back while the user moves it. To return to a stored view, call moveTo(view).';
+texts[4363] = (sourceId, extrapolate) => `sources: "extrapolate" of the option "live" of the source "${sourceId}" is ${extrapolate}, which is not a number of milliseconds above 0, so its points stop at each position. Write for example live: {glide: 1000, extrapolate: 3000}.`;
+texts[14363] = (sourceId, property) => `data: a feature of the live source "${sourceId}" has a number in "${property}" but not in "${property === 'speed' ? 'heading' : 'speed'}", so its point stops at each position. Give "speed" in meters per second and "heading" in degrees clockwise from north, or neither.`;
 texts[3936] = (call, preload) => `${call}: "fly.preload" is ${preload}, which is not a number of milliseconds of 0 or more, true or false. Write for example fly: {preload: 1000}, or fly: {preload: true} for up to 2000 ms.`;
 texts[1147] = (target, option) => `${target}: "${option}" is not an option of a fit, so it has no effect. For the fit of "bounds", write "fit${option[0].toUpperCase() + option.slice(1)}". "${option}" of the description applies to the map for good.`;
 texts[1189] = sourceId => `sources: the GeoJSON source "${sourceId}" has no "data", and "data" of the description has no key "${sourceId}", so the source has no features. Give the source its own "data", or write the features as "data: {${sourceId}: geojson}".`;
@@ -601,6 +603,20 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         if (!before && next.view && (next.initialView as {bounds?: unknown} | undefined)?.bounds) warn(1148, c.name);
         for (const id in next.sources) { const x = next.sources[id] as {type?: string; data?: unknown} | null; if (x?.type === 'geojson' && x.data == null && !(next.data && id in next.data)) warn(1189, id); }
         for (const k in next) if (k !== 'glyphs' && !descriptionFields.has(k)) k === 'extend' ? warn(10524) : warn(524, k);
+        // (The option `extrapolate` of a live source, and the features of its data that it cannot move on: #4363. A speed of 0 needs
+        // no heading, as GeolocationCoordinates gives none then.)
+        for (const id in next.sources) {
+            const e = (next.sources[id] as {live?: {extrapolate?: unknown} | null} | null)?.live?.extrapolate;
+            if (e == null) continue;
+            if (!(typeof e === 'number' && e > 0 && e < Infinity)) { warn(4363, id, String(JSON.stringify(e))); continue; }
+            const data = next.data?.[id] as {type?: string; features?: unknown[]} | undefined;
+            if (data === before?.data?.[id] || !data || typeof data !== 'object') continue;
+            for (const f of (data.type === 'FeatureCollection' && Array.isArray(data.features) ? data.features : [data]).slice(0, 1000) as {properties?: {speed?: unknown; heading?: unknown} | null}[]) {
+                const speed = f?.properties?.speed, heading = f?.properties?.heading, hasSpeed = Number.isFinite(speed), hasHeading = Number.isFinite(heading);
+                if (hasSpeed && speed !== 0 && !hasHeading) warn(14363, id, 'speed');
+                else if (hasHeading && !hasSpeed) warn(14363, id, 'heading');
+            }
+        }
         if (next.controls !== before?.controls) {
             const keys = new Set<string>();
             for (const {key} of (next.controls ?? []).filter(c => typeof c?.key === 'string')) { if (keys.has(key)) key.startsWith('custom:') ? warn(1195, key.slice(7), 'c') : warn(1195, key.slice(0, key.indexOf('{'))); keys.add(key); }

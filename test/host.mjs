@@ -2471,6 +2471,38 @@ for (const renderer of renderers) {
             return {notIdle: samples.filter(v => !v).length, moved};
         }, renderer);
         check(`[${renderer}] a map that follows a live point with a loop stays idle while new positions come (#1870)`, followIdle.notIdle === 0 && followIdle.moved > 0.0005, JSON.stringify(followIdle));
+        // With `extrapolate` (#4363), a point fed once a second with `speed` and `heading` moves on from each position: the
+        // camera of `follow`, which is the drawn point at each frame, is within 1 m of the true position of the point. (Without
+        // it, the point is one interval, 5 m, behind.) A wrong `extrapolate`, and a feature with `speed` but no `heading`, warn.
+        const extrapolated = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            // A point that drives north at 5 m/s from 40° N. (M: meters per degree of latitude on the sphere of Web Mercator.)
+            const LNG = 10, LAT = 40, SPEED = 5, M = 40075016.686 / 360, warned = [], warn = console.warn;
+            let T0 = 0;
+            const truth = now => LAT + SPEED * (now - T0) / 1000 / M;
+            const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 0}, geometry: {type: 'Point', coordinates: [LNG, truth(performance.now())]}});
+            console.warn = (...a) => { warned.push(String(a[0])); warn(...a); };
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [LNG, LAT], zoom: 18},
+                sources: {car: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}, wrong: {type: 'geojson', live: {extrapolate: -1}}, half: {type: 'geojson', live: {extrapolate: 1000}}},
+                layers: [{id: 'car', type: 'circle', source: 'car', paint: {'circle-radius': 8, 'circle-color': '#0c0'}}],
+                data: {car: {type: 'FeatureCollection', features: []}, wrong: {type: 'FeatureCollection', features: []}, half: {type: 'Feature', id: 1, properties: {speed: 3}, geometry: {type: 'Point', coordinates: [0, 0]}}}, follow: {source: 'car', id: 'car'}});
+            await t.idle(host);
+            T0 = performance.now();
+            host.patch({data: {car: located()}});
+            const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), errors = [];
+            const off = host.state.subscribe(s => s.view.center, c => { const now = performance.now(); if (now - T0 > 1000) errors.push(Math.hypot((c[1] - truth(now)) * M, (c[0] - LNG) * M * Math.cos(LAT * Math.PI / 180))); });
+            await new Promise(r => setTimeout(r, 4500));
+            // The dot is at the center of the canvas.
+            const b = await host.toBlob(), i = await createImageBitmap(b), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+            c.drawImage(i, 0, 0);
+            const centre = [...c.getImageData(i.width >> 1, i.height >> 1, 1, 1).data].slice(0, 3);
+            await new Promise(r => setTimeout(r, 1500));
+            clearInterval(timer); off(); console.warn = warn;
+            host.destroy(); el.remove();
+            return {frames: errors.length, most: +Math.max(...errors).toFixed(2), centre, wrong: warned.some(w => w.includes('E4363') && w.includes('"wrong"')), half: warned.some(w => w.includes('E14363') && w.includes('"half"')), car: warned.some(w => w.includes('"car"'))};
+        }, renderer);
+        check(`[${renderer}] a live point fed at 1 Hz with speed, heading and extrapolate is within 1 m of its true position at each frame, follow keeps it at the center, and a wrong extrapolate or a speed without heading warns (#4363)`,
+            extrapolated.frames > 30 && extrapolated.most < 1 && extrapolated.centre[1] > 150 && extrapolated.centre[0] < 100 && extrapolated.wrong && extrapolated.half && !extrapolated.car, JSON.stringify(extrapolated));
         // The code of the animations is the part `animate`, which loads on demand (#1870). A map without animations does not
         // request it, and the first description with them requests it once for the map; the live point is then drawn. With
         // reduced motion, a loop keeps its first value, and a feature without an id gets a message. (A new page: the page

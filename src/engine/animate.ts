@@ -14,15 +14,26 @@ import type {Command} from './engine.ts';
 
 type Item = LayerAnimation & {still?: boolean};
 
-/** A live point on its way: from where it was drawn (0) to where it goes (1), in Mercator units of the world, from `t0` for `span` ms. */
-interface LiveState { id: string | number; x0: number; y0: number; x1: number; y1: number; p0: Record<string, unknown>; p1: Record<string, unknown>; t0: number; span: number }
-type LiveAt = {x: number; y: number; f: Feature};
-/** Where a live point is at a time, and its properties: a number is between its two values, and another value is the new one. */
+/**
+ * A live point on its way, in Mercator units of the world, from the time `t0` of its last position (#1870, #4363). Over
+ * `span` ms (`glide`), it blends from where it was drawn (`x0`, `y0`, moving on at the velocity `vx0`, `vy0` of then) to
+ * its new position (`x1`, `y1`), which moves on at the velocity `vx1`, `vy1` of `speed` and `heading`. Each path moves on
+ * for at most `ext` ms (`extrapolate`). `until`: the time after which the point stands still.
+ */
+interface LiveState { id: string | number; x0: number; y0: number; x1: number; y1: number; vx0: number; vy0: number; vx1: number; vy1: number; p0: Record<string, unknown>; p1: Record<string, unknown>; t0: number; span: number; ext: number; until: number }
+type LiveAt = {x: number; y: number; f: Feature; vx?: number; vy?: number};
+/**
+ * Where a live point is at a time, its velocity then, and its properties: a number is between its two values, and another
+ * value is the new one. The position is dead reckoning with projective velocity blending (Curtiss Murphy, "Believable Dead
+ * Reckoning for Networked Games", Game Engine Gems 2, 2011): without a velocity, it is the straight glide from `x0` to `x1`.
+ */
 function liveAt(p: LiveState, now: number): LiveAt {
-    const t = p.span ? Math.min(1, Math.max(0, (now - p.t0) / p.span)) : 1;
+    const dt = Math.max(0, now - p.t0), t = p.span ? Math.min(1, dt / p.span) : 1, e = Math.min(dt, p.ext);
+    const vx = p.vx0 + (p.vx1 - p.vx0) * t, vy = p.vy0 + (p.vy1 - p.vy0) * t, ox = p.x0 + vx * e, oy = p.y0 + vy * e;
     let properties = p.p1;
     if (t < 1) { properties = {...p.p1}; for (const k in properties) { const a = p.p0[k], b = properties[k]; if (typeof a == 'number' && typeof b == 'number') properties[k] = a + (b - a) * t; } }
-    return {x: p.x0 + (p.x1 - p.x0) * t, y: p.y0 + (p.y1 - p.y0) * t, f: {type: 1, id: p.id, properties} as Feature};
+    const on = dt < p.ext;
+    return {x: ox + (p.x1 + p.vx1 * e - ox) * t, y: oy + (p.y1 + p.vy1 * e - oy) * t, f: {type: 1, id: p.id, properties} as Feature, vx: on ? vx : 0, vy: on ? vy : 0};
 }
 
 /**
@@ -34,7 +45,7 @@ export function animate(this: any, c: Extract<Command, {type: 'animations' | 'li
     this.anims ??= [];
     this.live ??= new Map();
     if (c.type === 'animations') { this.anims = c.list; this.animHidden = !!c.hidden; restyle.call(this); }
-    else if (c.type === 'live') setLive.call(this, c.source, c.data == null ? null : points(c.source, c.data), c.glide);
+    else if (c.type === 'live') setLive.call(this, c.source, c.data == null ? null : points(c.source, c.data), c.glide, c.extrapolate);
     else this.followed = c.source == null ? null : [c.source, c.id!];
     this.repaint();
 }
@@ -69,8 +80,9 @@ export function restyle(this: any) {
 }
 
 /** See the command `live`. */
-function setLive(this: any, source: string, points: LivePoint[] | null, duration: number) {
-    duration = +duration || 0;
+function setLive(this: any, source: string, points: LivePoint[] | null, duration: number, extrapolate?: number) {
+    duration = Math.max(0, +duration || 0);
+    const ext = Math.max(0, +extrapolate! || 0);
     const live: Map<string, Map<string | number, LiveState>> = this.live, had = live.has(source), now = this.clock();
     if (!points) live.delete(source);
     else {
@@ -79,7 +91,11 @@ function setLive(this: any, source: string, points: LivePoint[] | null, duration
             const was = before?.get(p.id), at = was && liveAt(was, now), x = mercX(p.lngLat[0]), y = mercY(p.lngLat[1]), properties = p.properties;
             // (The short way around the world.)
             const x0 = at ? at.x : x, x1 = x0 + ((x - x0 + 0.5) % 1 + 1) % 1 - 0.5;
-            next.set(p.id, {id: p.id, x0, y0: at ? at.y : y, x1, y1: y, p0: at ? at.f.properties! : properties, p1: properties, t0: now, span: at ? Math.max(0, duration) : 0});
+            // The velocity of `speed` (m/s) and `heading` (degrees clockwise from north) in units of the world per ms: a unit
+            // is 40,075,016.686 m times the cosine of the latitude (#4363).
+            const speed = properties.speed, heading = properties.heading as number, k = ext && typeof speed == 'number' && Number.isFinite(speed) && Number.isFinite(heading) ? speed / (40075016686 * Math.cos(p.lngLat[1] * Math.PI / 180)) : 0;
+            const vx1 = k && k * Math.sin(heading * Math.PI / 180), vy1 = k && -k * Math.cos(heading * Math.PI / 180), span = at ? duration : 0;
+            next.set(p.id, {id: p.id, x0, y0: at ? at.y : y, x1, y1: y, vx0: at ? at.vx! : 0, vy0: at ? at.vy! : 0, vx1, vy1, p0: at ? at.f.properties! : properties, p1: properties, t0: now, span, ext, until: now + Math.max(span, vx1 || vy1 ? ext : 0)});
         }
         live.set(source, next);
     }
@@ -96,7 +112,7 @@ export function followLive(this: any, now: number, tr: Transform): number {
     if (!point) return 0;
     const at = liveAt(point, now);
     tr.lng = lngFromMerc(at.x); tr.lat = latFromMerc(at.y); tr.constrain();
-    return now < point.t0 + point.span ? 2 : 1;
+    return now < point.until ? 2 : 1;
 }
 
 /**
@@ -108,7 +124,7 @@ export function liveFrame(this: any, clockAt: number, tr: Transform): [Map<strin
     let live: Map<string, LiveAt[]> | undefined, playing = !this.animHidden && (this.anims as Item[]).some(a => !a.still && (this.layers as CompiledLayer[]).some(l => l.id === a.layer && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom));
     for (const [source, points] of this.live as Map<string, Map<string | number, LiveState>>) {
         const list: LiveAt[] = [];
-        for (const p of points.values()) { list.push(liveAt(p, clockAt)); if (clockAt < p.t0 + p.span) playing = true; }
+        for (const p of points.values()) { list.push(liveAt(p, clockAt)); if (clockAt < p.until) playing = true; }
         (live ??= new Map()).set(source, list);
     }
     return [live, playing];

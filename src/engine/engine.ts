@@ -99,9 +99,10 @@ export type Command =
     /**
      * The data of a GeoJSON source with the option `live` (#1870), which the engine draws itself at each frame (`null`: the
      * source has tiles again). A point with an id that the source had moves from where it is drawn now to its new
-     * position, and its numbers go to their new values, over `glide` milliseconds.
+     * position, and its numbers go to their new values, over `glide` milliseconds. With `extrapolate`, a point with `speed`
+     * and `heading` moves on from each position for up to that many milliseconds (#4363).
      */
-    | {type: 'live'; source: string; data: unknown; glide: number}
+    | {type: 'live'; source: string; data: unknown; glide: number; extrapolate?: number}
     /** The center of the camera follows a live point (`follow` of the description, #1870) until a drag, an ease or a jump to a center (`source: null` ends it too). */
     | {type: 'follow'; source: string | null; id?: string | number}
     /** The map was removed: free the memory of the GPU. */

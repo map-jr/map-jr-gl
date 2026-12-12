@@ -2601,6 +2601,14 @@ the request for the <resource> <url> failed: <reason>
 Popup.setHTML(): this page requires Trusted Types, and the HTML is a string. Pass a TrustedHTML from a policy of the page, or call setTrustedTypesPolicy() of @map-jr/map-jr-gl/maplibre-compat with that policy first.
 ```
 
+## E4363
+
+`Warning` `Main API` `Development build only`
+
+```text
+sources: "extrapolate" of the option "live" of the source "<source id>" is <extrapolate>, which is not a number of milliseconds above 0, so its points stop at each position. Write for example live: {glide: 1000, extrapolate: 3000}.
+```
+
 ## E10063
 
 `Error` `Both entries`
@@ -2631,6 +2639,18 @@ The source "<source name>" has no "tiles" and no "url". Give it one of them.
 
 ```text
 The Trusted Types policy of the page (setTrustedTypesPolicy) refused the attribution, so the map shows none. Let the createHTML of the policy accept the HTML of the attribution of the sources.
+```
+
+## E14363
+
+`Warning` `Main API` `Development build only`
+
+```text
+data: a feature of the live source "<source id>" has a number in "<property>" but not in "heading", so its point stops at each position. Give "speed" in meters per second and "heading" in degrees clockwise from north, or neither.
+```
+
+```text
+data: a feature of the live source "<source id>" has a number in "<property>" but not in "speed", so its point stops at each position. Give "speed" in meters per second and "heading" in degrees clockwise from north, or neither.
 ```
 
 ## E464

@@ -105,9 +105,17 @@ export interface LiveOptions {
     /**
      * The time in milliseconds that a point takes to move from its last position to a new one of `data`. A point is the
      * same point when its feature has the same `id`. Its number properties move to their new values in the same time.
+     * With `extrapolate`, it is the time in which the point blends from the path that it was on to the path of the new
+     * position.
      * @default 0
      */
     glide?: number;
+    /**
+     * The longest time in milliseconds that a point moves on after its last position, from the properties `speed` (meters
+     * per second) and `heading` (degrees clockwise from north) of its feature, so that it is drawn where it is now and not
+     * where it was. A feature without both numbers does not move on. Unset, a point stops at each position.
+     */
+    extrapolate?: number;
 }
 
 export type {LayerAnimation} from '../style/style.ts';
@@ -1303,7 +1311,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         for (const id in now.data) {
             const data = now.data[id], live = liveOf(now, id);
             if (sent.get(id) === data) continue;
-            if (live) { sent.set(id, data); map._live(id, data, live.glide); continue; }
+            if (live) { sent.set(id, data); map._live(id, data, live.glide, live.extrapolate); continue; }
             const source = map.getSource(id) as {setData?: (data: unknown) => void} | undefined;
             if (source?.setData) { sent.set(id, data); source.setData(data); }
         }
