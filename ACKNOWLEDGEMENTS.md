@@ -230,6 +230,9 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
   (`src/geo/reproject.ts`). A published formula is not protected by copyright, and the paper has no license that
   restricts its use. The code is new and copies no code of d3-geo, PROJ or another library. The inverse is a Newton
   iteration of this library.
+- Curtiss Murphy, "Believable Dead Reckoning for Networked Games", Game Engine Gems 2 (2011): the method of projective
+  velocity blending that the option `extrapolate` of a live source follows (`liveAt` in `src/engine/animate.ts`). A
+  published method is not protected by copyright. The code is new and copies no code of the article.
 
 ## Tools and data for development, tests and the examples
 
