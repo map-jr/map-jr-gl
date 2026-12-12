@@ -744,11 +744,12 @@ export class Map {
      *
      * An engine that has answered such a question but not yet the question of 2 seconds before is busy, not lost: the
      * watch goes on until it answers that question, and fails when a question waits for more than `2 * limit` seconds. It
-     * goes on for as long as the engine lives, with one question a second, so that an engine that stops later is found as well
-     * (#4393). After `3 * limit` seconds the engine answers at once and not in an animation frame, because a browser can
-     * stop the frames of a healthy worker (a page that is out of view); it still shows that the worker takes messages. (Firefox on the macOS runner of CI waits for the link of each new shader program
-     * in the frame that needs it. The frames after the first blocked its worker for 3.2 s and for more than 4 s in two
-     * runs while the questions waited, and a move to this thread would compile the same programs again; #3541.)
+     * goes on for as long as the engine lives, with one question a second, so that an engine that stops later is found as
+     * well (#4393). After `3 * limit` seconds the engine answers at once and not in an animation frame, because a browser
+     * can stop the frames of a healthy worker (a page that is out of view); the answer still shows that the worker takes
+     * messages. (Firefox on the macOS runner of CI waits for the link of each new shader program in the frame that needs
+     * it. The frames after the first blocked its worker for 3.2 s and for more than 4 s in two runs while the questions
+     * waited, and a move to this thread would compile the same programs again; #3541.)
      *
      * A second counts only while the page is visible and the map has a size, because an engine draws no frame without
      * them. The clock is a timer and not the frames of the page.
