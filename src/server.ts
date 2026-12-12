@@ -593,7 +593,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // The `sky` and the `light` of the options take the place of those of the style, and `null` removes them, as in the map (#4136).
     for (const k of ['sky', 'light'] as const) if (o[k] !== undefined) { full = {...full}; if (o[k]) full[k] = o[k]; else delete full[k]; }
     // A cache of its own: the data of a GeoJSON source is fetched again for each render, within the limits of that render (#3219).
-    const style = await resolveStyle(full, request('source'), base, undefined, undefined, undefined, new WeakMap());
+    const style = await resolveStyle(full, request('source'), base, undefined, undefined, undefined, undefined, new WeakMap());
     // A custom encoding with a factor that is not finite is read as `mapbox`, as in the map (E590 there), with one warning for each source.
     for (const [source, src] of Object.entries(style.sources)) {
         const bad = (e?: string | number[]) => typeof e == 'object' && !e.every(Number.isFinite);
