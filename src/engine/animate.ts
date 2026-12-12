@@ -7,7 +7,8 @@
 // The functions below run as methods of the engine (src/engine/engine.ts) or of the renderer (src/engine/gl.ts, `drawLive`):
 // each is called with `fn.call(this, ...)` and reads the members of the engine, as the functions of the queries do
 // (src/engine/engine-query.ts). The build gives each `this.name` the same short name in every file (scripts/private-names.mjs).
-import {EXTENT, latFromMerc, lngFromMerc, mercX, mercY, type Transform} from '../geo/geo.ts';
+import {EXTENT, latFromMerc, lngFromMerc, mercX, mercY} from '../geo/geo.ts';
+import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {compileProp, warnOnce, type Feature, type Prop} from '../style/expr.ts';
 import {SPEC, blend, ease, mapTranslate, type CompiledLayer, type LayerAnimation} from '../style/style.ts';
 import type {Command} from './engine.ts';
