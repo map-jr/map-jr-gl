@@ -1193,7 +1193,10 @@ new function as a change, so a framework can pass a new function in each render.
 | `'main'` | On the main thread. |
 
 A map that draws in a worker moves to the main thread when the worker does not draw or answer within 5 seconds while
-the page is visible. Safari 27.2 on a macOS CI runner does this for each worker. After that, each new map of the page that makes
+the page is visible. It also moves later, when the worker leaves a question of the map unanswered for more than 10
+seconds in which the page is visible.
+
+In Safari 27.2 on a macOS CI runner, every map that draws in a worker moves in this way. After a move, each new map of the page that makes
 its workers in the same way (the same `workerUrl` or `createWorker`) draws on the main thread from its start, with
 `'auto'` and with `'worker'`. The page keeps this until it is reloaded.
 

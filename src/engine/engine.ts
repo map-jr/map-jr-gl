@@ -99,8 +99,8 @@ export type Command =
     | {type: 'frames'; on: boolean}
     /** Asks for a `beforeFrame` event before each frame (images with `render()`, #2128). The frame does not wait for the page. */
     | {type: 'beforeFrames'; on: boolean}
-    /** Asks for a `pong` event with the same number: in the next animation frame when the engine has drawn and has no frame planned, otherwise after the next frame that it has drawn to its end. */
-    | {type: 'ping'; n: number}
+    /** Asks for a `pong` event with the same number: in the next animation frame when the engine has drawn and has no frame planned, otherwise after the next frame that it has drawn to its end. With `now`, an engine that has drawn answers at once (#4393). */
+    | {type: 'ping'; n: number; now?: boolean}
     /** In a worker: answers with the next frame that is drawn, encoded as an image (a Blob), taken in the same task as the frame (#965). */
     | {type: 'snapshot'; id: number; mime: string; quality?: number}
     /** For the benchmark page (#360): report the steps of each tile and the tiles of the view of each frame with `tile` events. */
@@ -1527,6 +1527,9 @@ export class Engine {
                 // drawing: the answer shows that the worker still takes messages, runs its animation frames and has its
                 // context, and a map at rest draws no frame for it (#2562). Otherwise the next frame answers.
                 this.pinged = c.n;
+                // (`now`: the page has asked for 15 seconds, and a browser can stop the animation frames of a healthy worker, a
+                // page that is out of view for example: the worker answers at once, which shows that it takes messages; #4393.)
+                if (c.now && this.drew) { this.pong(); return; }
                 if (!this.drew || this.scheduled) break;
                 raf(() => this.pong());
                 return;
