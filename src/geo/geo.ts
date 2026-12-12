@@ -329,8 +329,11 @@ export class Transform {
         const d = this.cameraDistance, c = d * Math.cos(this.pitch * Math.PI / 180);
         return Math.abs(c - z) < 0.01 * d ? c + (z > c ? 0.01 : -0.01) * d : z;
     }
-    /** With 3D terrain: (exaggerated) ground height in meters at a mercator position, used to lift labels onto the surface. */
-    heightAt?: (mx: number, my: number) => number;
+    /**
+     * With 3D terrain: (exaggerated) ground height in meters at a mercator position, used to lift labels onto the surface.
+     * `unknown` is the height where no elevation tile has arrived (the page's camera gives the center's height by default).
+     */
+    heightAt?: (mx: number, my: number, unknown?: number) => number;
     /** With 3D terrain: the lowest and highest ground in view, in the same meters. Tile selection covers both extremes. */
     groundRange?: [number, number];
     /** With 3D terrain: the lowest ground of the elevation tile under the center, in the same meters (see `farZ`). */
