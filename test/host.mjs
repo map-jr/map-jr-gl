@@ -6493,6 +6493,90 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
     } catch (e) { check('fill-extrusion-roof-shape: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// A `step` `line-gradient` on `line-progress` that moves each frame trims a route (#4409): the stop is a paint value of the whole
+// layer, so a change of it builds no tile again and the cut moves; to set or to remove the gradient builds the tiles (the positive
+// control, because the report could be empty). The route has 5000 vertices, and a rebuild of each tile in each frame stalls the map.
+for (const renderer of ['worker', 'main']) {
+    const page = await browser.newPage({viewport: {width: 400, height: 400}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            const route = [];
+            for (let i = 0; i < 5000; i++) { const t = i / 4999; route.push([-0.004 + 0.008 * t, 0]); }
+            const trim = p => ['step', ['line-progress'], 'rgba(0,0,0,0)', Math.max(p, 1e-6), '#3887be'];
+            let host, spec;
+            const idle = () => new Promise((resolve, reject) => {
+                const ok = s => s.loaded && s.idle;
+                if (ok(host.state.get())) return resolve();
+                const timer = setTimeout(() => { off(); reject(new Error('the map was not idle after 15000 ms')); }, 15000);
+                const off = host.state.subscribe(ok, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
+            });
+            const make = paint => ({style: {version: 8, sources: {g: {type: 'geojson', lineMetrics: true, data: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: route}}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type: 'line', source: 'g', paint: {'line-color': '#0000ff', 'line-width': 6, ...paint}}]},
+                initialView: {center: [0, 0], zoom: 15}, renderer, attribution: false});
+            window.trimMap = async paint => {
+                host?.destroy(); spec = make(paint); host = lib.createMap(el, spec);
+                await new Promise(r => setTimeout(r, 500)); await idle(); await new Promise(r => setTimeout(r, 300));
+            };
+            // Sets the paint of the layer 'l' (a value of undefined removes it), and counts the tile steps that follow.
+            window.trimPaint = async (name, value, wait = 1200) => {
+                const steps = {};
+                host._map._tileReport(true);
+                host._map.on('tile', e => { if (e.kind !== 'frame') steps[e.kind] = (steps[e.kind] ?? 0) + 1; });
+                const paint = {...spec.style.layers[1].paint}; if (value === undefined) delete paint[name]; else paint[name] = value;
+                spec = {...spec, style: {...spec.style, layers: spec.style.layers.map(l => l.id === 'l' ? {...l, paint} : l)}};
+                host.update(spec);
+                await new Promise(r => setTimeout(r, wait)); await idle(); await new Promise(r => setTimeout(r, 300));
+                return steps;
+            };
+            // Moves the stop from 0 to 1 over 3 s with one update() in each frame.
+            window.trimRun = () => new Promise(resolve => {
+                const steps = {}; let frames = 0; const t0 = performance.now();
+                host._map._tileReport(true);
+                host._map.on('tile', e => { if (e.kind !== 'frame') steps[e.kind] = (steps[e.kind] ?? 0) + 1; });
+                const frame = () => {
+                    const p = Math.min(1, (performance.now() - t0) / 3000); frames++;
+                    const paint = {...spec.style.layers[1].paint, 'line-gradient': trim(p)};
+                    spec = {...spec, style: {...spec.style, layers: spec.style.layers.map(l => l.id === 'l' ? {...l, paint} : l)}};
+                    host.update(spec);
+                    if (p < 1) requestAnimationFrame(frame); else setTimeout(() => resolve({frames, steps}), 500);
+                };
+                requestAnimationFrame(frame);
+            });
+            window.trimExpr = trim;
+        }, renderer);
+        // The blue pixels of the middle row (the step shows the line from its stop on; the first blue pixel is the cut) (the line is 6 px wide, so the row is inside it).
+        const shot = async () => {
+            const b64 = (await page.screenshot()).toString('base64');
+            return page.evaluate(async b64 => {
+                const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+                const c = Object.assign(document.createElement('canvas'), {width: 400, height: 400}).getContext('2d'); c.drawImage(img, 0, 0, 400, 400);
+                const d = c.getImageData(0, 200, 400, 1).data, xs = [];
+                for (let x = 0; x < 400; x++) if (d[x * 4 + 2] > 100 && d[x * 4] < 150 && d[x * 4 + 2] - d[x * 4] > 60) xs.push(x);
+                return {from: xs[0] ?? -1, to: xs.at(-1) ?? -1, n: xs.length};
+            }, b64);
+        };
+        const tag = `line-gradient (${renderer})`;
+        await page.evaluate(() => window.trimMap({}));
+        const whole = await shot();
+        const set = await page.evaluate(() => window.trimPaint('line-gradient', window.trimExpr(0.5)));
+        const half = await shot();
+        const moved = await page.evaluate(() => window.trimPaint('line-gradient', window.trimExpr(0.75)));
+        const quarter = await shot();
+        const run = await page.evaluate(() => window.trimRun());
+        const end = await shot();
+        const removed = await page.evaluate(() => window.trimPaint('line-gradient', undefined));
+        const back = await shot();
+        const detail = JSON.stringify({whole, half, quarter, end, back, set, moved, run, removed});
+        check(`${tag}: to set the gradient builds the tiles again and cuts the line at its stop (#4409)`, (set.rebuild ?? 0) > 0 && whole.n > 300 && half.n < whole.n * 0.65 && half.n > whole.n * 0.35, detail);
+        check(`${tag}: a stop that moves to another value shows at once and builds no tile again (#4409)`, !moved.rebuild && !moved.req && quarter.n < half.n - 30, detail);
+        check(`${tag}: a stop that moves in each frame for 3 s builds no tile again, and the line ends cut at 1 (#4409)`, run.frames > 10 && !run.steps.rebuild && !run.steps.req && end.n < 20, detail);
+        check(`${tag}: to remove the gradient builds the tiles again and draws the whole line (#4409)`, (removed.rebuild ?? 0) > 0 && back.n === whole.n, detail);
+    } catch (e) { check(`line-gradient (${renderer}): the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // fill-extrusion-roof-shape on a building that a tile edge cuts (#3814): the roof is sloped on both sides of the edge (not the
 // flat cap of a piece) and the ridge goes on across it. The building is long from west to east and lies on the edge at
 // longitude 0, so a sloped roof shows two shades on each side, and the colors next to the edge are the same on both sides.
