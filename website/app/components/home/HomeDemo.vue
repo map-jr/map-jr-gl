@@ -1,7 +1,7 @@
 <!--
   The panel beside the map of the home page. One set of compact controls changes one scene (utils/home-scenes.ts): the
   style and each property of its global state, the view, the stars, 3D terrain, a layer of buildings, markers, what a
-  and the thread that draws. A click on the map shows what is there in a popup (HomeMap.vue). Each change sets the props of the map (`update:mapProps`); the camera moves only
+  click does, the server render and the thread that draws. A click on the map shows what is there in a popup (HomeMap.vue). Each change sets the props of the map (`update:mapProps`); the camera moves only
   for a projection, a style on a globe or a place (`update:camera`). Below the controls is the description of
   `@map-jr/map-jr-gl` that makes the same map; a line that a change made is marked for a moment.
 
@@ -137,7 +137,8 @@ const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').match
 
 // The markers: a group spreads evenly over the bounds of the view, or over the bounds that the view would have at zoom 14
 // when it is closer, so that a close view still gets a neighborhood of markers. The group grows over about 2.5 s, by a
-// varied number in each frame, so the map takes in new data while it draws.
+// varied number in each frame, so the map takes in new data while it draws. When the system asks for reduced motion, the
+// whole group arrives at once.
 const adding = ref(false);
 let markerSeed = 1;
 let addFrame = 0;
@@ -156,6 +157,10 @@ function viewBounds(): [number, number, number, number] {
 function addMarkers(amount: number) {
     const batch = reactive({seed: markerSeed++, bounds: viewBounds(), total: amount, count: 0});
     state.markers.push(batch);
+    if (reducedMotion()) {
+        batch.count = amount;
+        return;
+    }
     adding.value = true;
     const frames = 150;
     const grow = () => {
@@ -414,7 +419,7 @@ const note = 'text-xs text-pretty text-muted';
               <span class="figure-text w-11 text-end text-muted">{{ state.markerSize.toFixed(1) }}×</span>
             </span>
           </div>
-          <p :class="note">The markers spread evenly over the view (at most the area of zoom 14) and arrive over about 2.5 seconds, in one symbol layer. Each template fills its slots ({{ shapeChoices.find(item => item.id === state.shape)!.slots }}) from the data of each point.</p>
+          <p :class="note">The markers spread evenly over the view (at most the area of zoom 14) and arrive over about 2.5 seconds (at once when your system asks for reduced motion), in one symbol layer. Each template fills its slots ({{ shapeChoices.find(item => item.id === state.shape)!.slots }}) from the data of each point.</p>
         </template>
 
         <template #click-body>

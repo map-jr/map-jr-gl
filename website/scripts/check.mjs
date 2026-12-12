@@ -1604,6 +1604,11 @@ try {
             await page.locator('[data-home-demo] [data-place="Tokyo"]').click();
             const flight = await page.waitForFunction(() => document.querySelector('[data-home-map]').dataset.camera || false, null, {timeout: 15000}).then(handle => handle.jsonValue(), () => '');
             check('home page: reduced motion makes a cut and no flight', flight === 'cut', flight);
+            // With reduced motion, "+1,000" of the section Markers adds all the markers at once, not over 2.5 s.
+            await page.locator('[data-home-demo] [data-slot="trigger"]', {hasText: 'Markers'}).first().click();
+            await page.locator('[data-home-add="1000"]').click();
+            const atOnce = await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(document.querySelector('[data-home-added]').textContent)))));
+            check('home page: reduced motion adds the markers at once', atOnce.includes('1,000'), atOnce);
             await close();
         }
     });
