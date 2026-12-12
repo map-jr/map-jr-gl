@@ -545,7 +545,7 @@ export interface OverlayOptions {
      */
     closeOnClick?: boolean;
     /**
-     * Whether the user can drag the element. A popup cannot be dragged. To keep a dropped element in place across updates, pass its
+     * Whether the user can drag the element, with the mouse, a finger, a pen or the arrow keys (1 pixel, 10 with Shift) while it has the focus. A popup cannot be dragged. To keep a dropped element in place across updates, pass its
      * new position to `lngLat` in `onDragEnd`.
      * @default false
      */

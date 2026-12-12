@@ -916,6 +916,40 @@ async function overlayFaults({page, mode}) {
         check(`[${mode}] compat: a draggable default pin has role button and tabindex 0 and moves with the arrow keys, a plain pin has role img, and the classes of MapLibre GL JS are set (#4311)`,
             keys.role === 'button' && keys.tabindex === '0' && keys.classes === 'maplibregl-marker-anchor-center maplibregl-marker-draggable' && keys.plainRole === 'img' &&
             keys.plainClasses === 'maplibregl-marker-anchor-bottom' && keys.dx === 11 && keys.events === 'dragstart drag drag dragend' && keys.after === 'img,,false', JSON.stringify(keys));
+        // The arrow keys move every draggable marker (#4369): a compat Marker with an element of its own, and an overlay() of
+        // the main entry, with the drag events. A tabindex that the marker set goes when it is not draggable and has no popup;
+        // a tabindex of the element's own stays (the first case of #4368).
+        const own = await page.evaluate(async renderer => {
+            const mod = window.ofMod, [m] = window.ofMaps, lib = await import('/dist/map-jr-gl.js');
+            const make = (attrs = {}) => Object.assign(document.createElement('div'), {style: 'width:20px;height:20px;background:#d00'}, attrs);
+            const key = (el, type, key, shiftKey = false) => el.dispatchEvent(new KeyboardEvent(type, {key, shiftKey, bubbles: true, cancelable: true}));
+            const out = {};
+            const el = make(), mk = new mod.Marker({element: el, draggable: true}).setLngLat([0, 0]).addTo(m), events = [];
+            for (const type of ['dragstart', 'drag', 'dragend']) mk.on(type, () => events.push(type));
+            const x0 = el.getBoundingClientRect().left;
+            el.focus(); key(el, 'keydown', 'ArrowLeft'); key(el, 'keydown', 'ArrowLeft', true); key(el, 'keyup', 'ArrowLeft');
+            out.compat = [el.getAttribute('tabindex'), el.hasAttribute('role'), Math.round(x0 - el.getBoundingClientRect().left), events.join(' ')].join('|');
+            mk.setDraggable(false); out.compatOff = String(el.getAttribute('tabindex'));
+            const mine = make({tabIndex: -1}), mk2 = new mod.Marker({element: mine, draggable: true}).setLngLat([1, 1]).addTo(m);
+            mk2.setDraggable(false); out.mine = mine.getAttribute('tabindex');
+            const role = make({role: 'note'}), mk3 = new mod.Marker({element: role}).setLngLat([2, 2]).setPopup(new mod.Popup()).addTo(m);
+            const withPopup = role.getAttribute('tabindex'); mk3.setPopup(null); out.popupGone = [withPopup, role.getAttribute('tabindex'), role.getAttribute('role')].join('|');
+            mk.remove(); mk2.remove(); mk3.remove();
+            const box = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:1000'}));
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]};
+            const host = lib.createMap(box, {style, view: {center: [0, 0], zoom: 3}, renderer});
+            await new Promise(r => host.state.subscribe(s => s.loaded, l => l && r()));
+            const hev = [], pe = make(), ov = host.overlay(pe, {lngLat: [0, 0], draggable: true, onDragStart: p => hev.push('start'), onDrag: p => hev.push('drag'), onDragEnd: p => hev.push('end:' + Math.round(p[0] * 1e4))});
+            const y0 = pe.getBoundingClientRect().top;
+            pe.focus(); key(pe, 'keydown', 'ArrowDown'); key(pe, 'keydown', 'ArrowDown', true); key(pe, 'keyup', 'ArrowDown');
+            out.main = [pe.getAttribute('tabindex'), Math.round(pe.getBoundingClientRect().top - y0), hev.join(' ').replace(/end:-?\d+/, 'end')].join('|');
+            ov.update({lngLat: [0, 0], draggable: false}); out.mainOff = String(pe.getAttribute('tabindex'));
+            ov.remove(); host.destroy(); box.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] a draggable Marker with an element of its own and a draggable overlay() move with the arrow keys and fire the drag events; the tabindex that the marker set goes, one of the element's own stays (#4369, #4368)`,
+            own.compat === '0|false|11|dragstart drag drag dragend' && own.compatOff === 'null' && own.mine === '-1' && own.popupGone === '0||note' &&
+            own.main === '0|11|start drag drag end' && own.mainOff === 'null', JSON.stringify(own));
     } catch (e) { check(`[${mode}] the overlay faults of #4311: the test run was completed`, false, String(e.message).split('\n')[0]); }
     finally { await page.evaluate(() => { for (const m of window.ofMaps ?? []) m.remove(); for (const el of window.ofEls ?? []) el.remove(); }).catch(() => {}); }
 }

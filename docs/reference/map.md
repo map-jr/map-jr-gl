@@ -943,6 +943,11 @@ The pointer events of an overlay reach the page as usual, and a press on an over
 element with `draggable` starts once the pointer has moved 3 pixels. A click without that move calls no drag
 callback, and the click at the end of a drag does not reach the element.
 
+A draggable element also takes the keyboard focus: it gets `tabindex="0"` unless it has a `tabindex` of its own, and
+the map removes the one that it set when `draggable` becomes false. With the focus on the element, an arrow key moves
+it by 1 pixel (10 with Shift). `onDragStart` runs at the first key, `onDrag` at each key, and `onDragEnd` when the key
+is released or the focus leaves the element. See [Accessibility](../guide/accessibility.md).
+
 A popup with a close button (see `closeButton`) closes on the Escape key while the keyboard focus is inside it. A popup
 stays open when the map moves.
 
@@ -963,7 +968,7 @@ the focus returns to the element of the map that had it before.
 | `onClose` | `() => void` | | Called when the user closes the popup. |
 | `closeButton` | `boolean` | true when `onClose` is set, else false | Whether the popup has a button to close it. |
 | `closeOnClick` | `boolean` | `false` | Whether a click on the map closes the popup. |
-| `draggable` | `boolean` | `false` | Whether the user can drag the element. |
+| `draggable` | `boolean` | `false` | Whether the user can drag the element, with the mouse, a finger, a pen or the arrow keys (1 pixel, 10 with Shift) while it has the focus. |
 | `onDragStart` | `(lngLat: Position) => void` | | Called with the position of the element, `[lng, lat]`, when a drag starts. |
 | `onDrag` | `(lngLat: Position) => void` | | Called with the position of the element, `[lng, lat]`, at each move of a drag. |
 | `onDragEnd` | `(lngLat: Position) => void` | | Called with the position where the element was dropped, `[lng, lat]`. |
