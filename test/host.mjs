@@ -7565,7 +7565,10 @@ for (const form of ['svelte', 'element']) {
 // markers at random, and `animation` is not, because its dot, the camera that follows it and the halo move with time.
 {
     const looks = {markers: Infinity, animation: Infinity};
-    const ids = readdirSync(new URL('../examples/', import.meta.url)).filter(f => /^[\w-]+\.vue$/.test(f) && !f.endsWith('.nuxt.vue')).map(f => f.slice(0, -4)).sort();
+    // (`route-profile` makes no map: it draws the profile of a route that queryElevation reads with no map, #4435. Its
+    // forms are compiled by test/examples.mjs, and the query by test/unit/standalone-query.test.ts.)
+    const noMap = new Set(['route-profile']);
+    const ids = readdirSync(new URL('../examples/', import.meta.url)).filter(f => /^[\w-]+\.vue$/.test(f) && !f.endsWith('.nuxt.vue')).map(f => f.slice(0, -4)).filter(id => !noMap.has(id)).sort();
     const missing = ids.filter(id => !existsSync(new URL(`../examples/${id}.jsx`, import.meta.url)) || !existsSync(new URL(`../examples/${id}.js`, import.meta.url)));
     const shot = async (id, form) => {
         const page = await browser.newPage({viewport: {width: 800, height: 600}}), errors = [];
