@@ -2528,6 +2528,38 @@ for (const renderer of renderers) {
                 && after.mid.dot > dragged.dot + 5 && after.mid.dot < dragged.dot + step - 5 && Math.abs(after.end.dot - dragged.dot - step) < 2 && after.ended === 0
                 && off.state === '' && off.dot === null && off.circle === 0,
                 JSON.stringify({first, glide, moved, dragged, after, off}));
+            // The control and a `follow` of the description take the camera from each other (#4364): the lock calls `onFollowEnd` of
+            // the description, a new `follow` ends the lock (the button leaves "active"), and a description that drops its old
+            // `follow` does not end the lock.
+            const swap = await geoPage.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.dev.js'), {geolocate} = await import('/dist/controls.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:99'}));
+                const feature = (id, x) => ({type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [x, 40]}});
+                let ended = 0;
+                const describe = (follow, ids) => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 10}, renderer, attribution: false,
+                    sources: {pts: {type: 'geojson', live: true, data: {type: 'FeatureCollection', features: ids.map(i => feature(i, 20 + i))}}}, layers: [{id: 'p', type: 'circle', source: 'pts'}],
+                    follow, onFollowEnd: () => { ended++; }, controls: [geolocate({trackUserLocation: true, zoom: 15})]});
+                const host = lib.createMap(el, describe({source: 'pts', id: 1}, [1, 2]));
+                await wait(1500);
+                const state = () => [...el.querySelector('button.map-jr-ctrl-geolocate').classList].filter(c => c.startsWith('map-jr-ctrl-geolocate-')).join(' '), out = {};
+                el.querySelector('button.map-jr-ctrl-geolocate').click();
+                await wait(2500);
+                out.locked = {ended, state: state()};
+                host.update(describe({source: 'pts', id: 2}, [1, 2]));
+                await wait(500);
+                out.taken = {ended, state: state()};
+                el.querySelector('button.map-jr-ctrl-geolocate').click();
+                await wait(2500);
+                out.relocked = {ended, state: state()};
+                host.update(describe(undefined, [1, 2]));
+                await wait(500);
+                out.dropped = {ended, state: state()};
+                host.destroy(); el.remove();
+                return out;
+            }, renderer);
+            check(`[${renderer}] the lock of geolocate() calls onFollowEnd of a description's follow, a new follow ends the lock, and dropping an old follow keeps it (#4364)`,
+                swap.locked.ended === 1 && swap.locked.state === 'map-jr-ctrl-geolocate-active' && swap.taken.ended === 1 && swap.taken.state === 'map-jr-ctrl-geolocate-background'
+                && swap.relocked.ended === 2 && swap.relocked.state === 'map-jr-ctrl-geolocate-active' && swap.dropped.ended === 2 && swap.dropped.state === 'map-jr-ctrl-geolocate-active', JSON.stringify(swap));
         } finally { await geoPage.close(); }
         // The code of the animations is the part `animate`, which loads on demand (#1870). A map without animations does not
         // request it, and the first description with them requests it once for the map; the live point is then drawn. With

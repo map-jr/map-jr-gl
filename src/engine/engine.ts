@@ -136,7 +136,7 @@ export type EngineEvent =
         seq?: number}
     | {type: 'idle'; seq: number}
     /** A drag, an ease or a jump to a center ended the follow of a live point (#1870). */
-    | {type: 'followEnd'}
+    | {type: 'followEnd'; source: string; id: string | number}
     /** The names of the icons of the style's sprites, with the prefix `<id>:` for a sheet that is not `default`. */
     | {type: 'icons'; names: string[]}
     /** The tiles of a source for the view are all loaded, or are no longer all loaded. */
@@ -1597,7 +1597,7 @@ export class Engine {
         if (wait > 0) e.hold = this.clock() + +wait;
     }
     /** Ends the follow of a live point, and tells the page (`onFollowEnd`, #1870). */
-    private unfollow() { if (this.followed) { this.followed = null; this.emit({type: 'followEnd'}); } }
+    private unfollow() { const f = this.followed as [string, string | number] | null | undefined; if (f) { this.followed = null; this.emit({type: 'followEnd', source: f[0], id: f[1]}); } }
     private stop() { this.ease = null; this.wheel = null; this.fling = null; this.grab = null; this.target = null; }
 
     /** Sets the view whose tiles are requested early. A newer movement replaces the view of an older one. */

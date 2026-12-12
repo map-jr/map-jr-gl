@@ -1038,10 +1038,9 @@ export class Map {
         } else if (e.type === 'icons') {
             this.spriteNames = e.names;
         } else if (e.type === 'followEnd') {
-            // (The live point that was followed, so that the description's `onFollowEnd` is called only for its own `follow`, #4364.)
-            const follow = this.followed;
-            this.followed = undefined;
-            this.fire('_followend', {follow});
+            // (The event names the point whose follow ended. A follow that a newer one replaced was told by `_follow` already, #4364.)
+            const f = this.followed;
+            if (f && f.source === e.source && f.id === e.id) { this.followed = undefined; this.fire('_followend', {follow: f}); }
         } else if (e.type === 'idle') {
             // (The engine has run every command up to e.seq: a turn that left the camera as it was gets no camera report.)
             if (e.seq > this.reported) this.reported = e.seq;
@@ -1920,8 +1919,13 @@ export class Map {
         this.post({type: 'live', source, data, glide});
     }
     /** The live point that the camera follows (`follow`, #1870), or `null`. */
-    _follow(f: {source: string; id: string | number} | null) {
+    _follow(f: {source: string; id: string | number} | null, only?: {source: string; id: string | number}) {
+        const was = this.followed;
+        // (`only`: end the follow of this point and no other, so that the description does not end the follow of the geolocate control.)
+        if (!f && only && !(was && was.source === only.source && was.id === only.id)) return;
         this.followed = f ?? undefined;
+        // (A new point takes the camera from the old one, which is told with the event of the end of a follow, #4364.)
+        if (was && f && (was.source !== f.source || was.id !== f.id)) this.fire('_followend', {follow: was});
         this.post({type: 'follow', source: f?.source ?? null, id: f?.id});
     }
     /**
