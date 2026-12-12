@@ -2662,6 +2662,10 @@ export class Engine {
             // (An anchor that is too far away or beyond the horizon is not drawn in this frame, as at a placement (#924).
             // It keeps its state, as on the globe.)
             if (tooFar(tr, q[2], far)) continue;
+            // (Nor is a label along a line whose anchor is more than 256 pixels outside the map, as in MapLibre GL JS
+            // (`updateLineLabels`). Between placements a fast pan of a tilted map carries such an anchor toward the camera,
+            // where its glyphs on the ground grew to cover the map for a frame, #4337.)
+            if (p.line !== undefined && !(q[0] > -256 && q[0] < tr.width + 256 && q[1] > -256 && q[1] < tr.height + 256)) continue;
             let d = st.drawn!;
             if (st.drawnFrom !== p) {
                 d = st.drawn = {...p, icon: p.icon && {...p.icon, gx: p.icon.gx?.slice(), gy: p.icon.gy?.slice(), frame: p.icon.frame?.slice()}, curve: p.curve?.slice(), ground: p.ground?.slice(), frame: p.frame?.slice()};
