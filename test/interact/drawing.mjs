@@ -203,7 +203,7 @@ export default async function drawing({page, mode}) {
             m.addLayer({id: 'sq', type: 'symbol', source: 'pts', layout: kind === 'text' ? {'text-field': ['format', ['image', 'sq']], 'text-allow-overlap': true, 'text-ignore-placement': true}
                 : {'icon-image': 'sq', ...kind === 'gpu' ? {'icon-allow-overlap': true, 'icon-ignore-placement': true} : {}}});
             await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
-            const cv = m.getCanvas(), g = new OffscreenCanvas(cv.width, cv.height).getContext('2d', {willReadFrequently: true});
+            const cv = m.getCanvas(), g = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(cv.width, cv.height) : Object.assign(document.createElement('canvas'), {width: cv.width, height: cv.height})).getContext('2d', {willReadFrequently: true}); // (WebKit on Windows has no OffscreenCanvas; #4180)
             /** The centroid of the magenta of each icon in device pixels, and its distance in CSS pixels from where `project()` puts its point. */
             const project = () => feats.map(f => m.project(f.geometry.coordinates));
             /** For each icon, `{f, cx, cy}` and its offset in CSS pixels from its point in each list of points of `cams` (`d`, a list of `[dx, dy]`). */

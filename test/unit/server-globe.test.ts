@@ -186,7 +186,9 @@ test('a ring that crosses the horizon many times is cut in time that grows about
         return performance.now() - t;
     };
     await render(1000);
-    const small = await render(2000), large = await render(16000);
+    // (The least of three renders of each size: one timed render can be slowed by a busy machine, #4354.)
+    const best = async (n: number) => Math.min(await render(n), await render(n), await render(n));
+    const small = await best(2000), large = await best(16000);
     // (8 times the teeth: at most 8 times the time when it is linear, about 64 times when it is quadratic.)
     assert.ok(large < Math.max(small, 20) * 12, `2000 teeth: ${small.toFixed(0)} ms, 16000 teeth: ${large.toFixed(0)} ms`);
 });

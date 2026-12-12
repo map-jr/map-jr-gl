@@ -1,5 +1,5 @@
 import {EXTENT, projectionOf, type Proj, type TileMatrixSet} from '../geo/geo.ts';
-import {compileExpr, compileFilter} from '../style/expr.ts';
+import {compileExpr, compileFilter, warnOnce} from '../style/expr.ts';
 
 /**
  * GeoJSON as a tile source. The data is projected once, then cut into tiles on demand with the same feature
@@ -222,11 +222,18 @@ export function prepareGeoJSON(data: any, promoteId?: string, generateId?: boole
     const out: Prepared[] = [];
     let index = 0;
     const features = !data ? [] : data.type === 'FeatureCollection' ? data.features : data.type === 'Feature' ? [data] : [{type: 'Feature', geometry: data, properties: {}}];
+    // A part that is not an array where one belongs (E4280) or a position that is not finite (E4283) drops its feature.
     const ring = (pts: number[][]) => {
+        if (!Array.isArray(pts)) throw 4280;
         const r = new Float64Array(pts.length * 2);
         // (In Web Mercator, as in MapLibre GL JS, the latitude goes through its sine and y stops at the edge of the world: 100° is 80°.)
-        // (A coordinate that is a string becomes the number, as in geojson-vt; text that is not a number gives NaN there as here.)
-        pts.forEach((q, i) => { const p = [+q[0], +q[1]], lat = P.wraps ? p[1] : Math.max(-P.maxLat, Math.min(P.maxLat, p[1])), y = P.y(p[0], lat); r[i * 2] = P.x(p[0], lat); r[i * 2 + 1] = P.wraps ? Math.max(0, Math.min(1, y)) : y; });
+        // (A coordinate that is a string becomes the number, as in geojson-vt; text that is not a number leaves its feature out, E4283.)
+        pts.forEach((q, i) => {
+            if (!Array.isArray(q)) throw 4280;
+            const p = [+q[0], +q[1]];
+            if (!isFinite(p[0]) || !isFinite(p[1])) throw 4283;
+            const lat = P.wraps ? p[1] : Math.max(-P.maxLat, Math.min(P.maxLat, p[1])), y = P.y(p[0], lat); r[i * 2] = P.x(p[0], lat); r[i * 2 + 1] = P.wraps ? Math.max(0, Math.min(1, y)) : y;
+        });
         return r;
     };
     const add = (f: any, type: 1 | 2 | 3, rings: Float64Array[]) => {
@@ -240,14 +247,14 @@ export function prepareGeoJSON(data: any, promoteId?: string, generateId?: boole
         const n = typeof id === 'string' && !promoteId && /^\d+$/.test(id) ? +id : NaN;
         if (rings.length) out.push({type, id: Number.isSafeInteger(n) ? n : typeof id === 'number' || typeof id === 'string' ? id : undefined, properties: f.properties ?? {}, rings, bbox});
     };
-    const open = (r: number[][]) => ring(r.length > 1 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1] ? r.slice(0, -1) : r);
+    const open = (r: number[][]) => ring(Array.isArray(r) && Array.isArray(r[0]) && r.length > 1 && Array.isArray(r[r.length - 1]) && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1] ? r.slice(0, -1) : r);
     // The rings of polygons, wound as geojson-vt `rewind` in MapLibre GL JS winds them: each outer ring with a negative
     // and each hole with a positive signed area in mercator units (y down), so that `eachPolygon` of tile.ts reads ring 0
     // of each polygon as outer and the others as holes, whatever their winding in the input (#1821, #2171). A reversed
     // ring keeps its first point first, as the reversal of a closed ring in geojson-vt does.
     const polygons = (ps: number[][][][]) => {
         const out: Float64Array[] = [];
-        for (const p of ps) p.forEach((pts, i) => {
+        for (const p of ps) if (!Array.isArray(p)) throw 4280; else p.forEach((pts, i) => {
             const r = open(pts);
             let a = 0;
             for (let k = 0, j = r.length - 2; k < r.length; j = k, k += 2) a += (r[k] - r[j]) * (r[k + 1] + r[j + 1]);
@@ -273,10 +280,26 @@ export function prepareGeoJSON(data: any, promoteId?: string, generateId?: boole
             // point keeps its last point, as in MapLibre GL JS.
             case 'Polygon': add(f, 3, polygons([c])); break;
             case 'MultiPolygon': add(f, 3, polygons(c)); break;
-            case 'GeometryCollection': for (const part of g.geometries) walk(f, part); break;
+            case 'GeometryCollection': if (!Array.isArray(g.geometries)) throw 4280; for (const part of g.geometries) walk(f, part); break;
         }
     };
-    for (const f of features) walk(f, f.geometry), index++;
+    // A feature with a bad part is left out whole, with one warning for each fault (#4280, #4283).
+    for (const f of features) {
+        const n = out.length;
+        try { walk(f, f.geometry); } catch (e) {
+            if (e !== 4280 && e !== 4283) throw e;
+            out.length = n;
+            // E4280: A GeoJSON geometry has null or text where a ring, a line or a position belongs, for example
+            // {"type": "Polygon", "coordinates": [null]}. The whole feature is left out and the other features of the source are
+            // drawn. MapLibre GL JS fails the whole source for null and draws the other features for text.
+            if (e === 4280) warnOnce('E4280 GeoJSON: a feature has a geometry with a part that is not an array (for example null or text where a ring, a line or a position belongs), so the whole feature is left out. Write each ring, line and position as an array.');
+            // E4283: A GeoJSON position has a coordinate that is not a finite number, for example [0, Infinity] or [NaN, 1].
+            // The feature is left out and the other features of the source are drawn. MapLibre GL JS does not fail the
+            // source and has no warning.
+            else warnOnce('E4283 GeoJSON: a feature has a position that is not an array of two finite numbers, so the whole feature is left out. Write each position as [longitude, latitude].');
+        }
+        index++;
+    }
     return out;
 }
 
