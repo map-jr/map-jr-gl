@@ -117,34 +117,17 @@ export class Marker extends CoreMarker {
         this.update = () => { this.lngLat = shown(this.map, this.lngLat); place(); };
         this.setSubpixelPositioning(!!options.subpixelPositioning);
         this.el.classList.add('maplibregl-marker-anchor-' + this.anchor);
-        // As in MapLibre GL JS, an arrow key moves a draggable default pin that has the focus by 1 pixel (10 with Shift), with
-        // `dragstart` at the first key, `drag` at each key and `dragend` when the key is released or the focus leaves.
-        this.el.addEventListener('keydown', e => {
-            const d = ({ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]} as Record<string, number[]>)[e.key], map = this.map, s = e.shiftKey ? 10 : 1;
-            if (!d || !this.ownPin || !this.isDraggable() || !map || !this.lngLat || e.target !== this.el || e.altKey || e.ctrlKey || e.metaKey) return;
-            e.preventDefault(); e.stopPropagation();
-            const p = map.project(this.lngLat);
-            this.setLngLat(map.unproject({x: p.x + d[0] * s, y: p.y + d[1] * s}));
-            if (!this.keyDrag) { this.keyDrag = true; this.fire('dragstart'); }
-            this.fire('drag');
-        });
-        this.el.addEventListener('keyup', e => { if (e.key.startsWith('Arrow')) this.endKeyDrag(); });
-        this.el.addEventListener('blur', () => this.endKeyDrag());
     }
-    /** True from the first arrow key of a drag with the keyboard to its `dragend`. */
-    private keyDrag = false;
-    private endKeyDrag() { if (this.keyDrag) { this.keyDrag = false; this.fire('dragend'); } }
-    /** Sets whether the marker can be dragged. A draggable default pin also takes the focus and moves with the arrow keys, as in MapLibre GL JS. */
-    setDraggable(on: boolean) { super.setDraggable(on); this.el.classList.toggle('maplibregl-marker-draggable', on); if (!on) this.endKeyDrag(); return this.access(); }
+    /** Sets whether the marker can be dragged. The class `maplibregl-marker-draggable` follows it. */
+    setDraggable(on: boolean) { super.setDraggable(on); this.el.classList.toggle('maplibregl-marker-draggable', on); return this.access(); }
     setPopup(popup?: CorePopup | null) { super.setPopup(popup); return this.access(); }
-    remove() { this.keyDrag = false; return super.remove(); }
     /**
-     * The default pin has the role `button` and takes the focus while it is draggable or has a popup, and has the role `img`
-     * otherwise, as in MapLibre GL JS. An element of your own keeps its attributes.
+     * The default pin has the role `button` while it is draggable or has a popup, and the role `img` otherwise, as in MapLibre GL JS.
+     * An element of your own keeps its role.
      */
     private access() {
         const live = this.isDraggable() || !!this.getPopup(), el = this.el;
-        if (this.ownPin) { el.setAttribute('role', live ? 'button' : 'img'); if (!live) el.removeAttribute('tabindex'); else if (!el.hasAttribute('tabindex')) el.tabIndex = 0; }
+        if (this.ownPin) el.setAttribute('role', live ? 'button' : 'img');
         return this;
     }
     /**
