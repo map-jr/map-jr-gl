@@ -964,7 +964,7 @@ export class Map {
             // With 3D terrain, positions on this thread follow the ground too (clicks, project/unproject, DOM markers).
             const k = e.exaggeration;
             this.tr.groundRange = e.groundRange;
-            this.tr.heightAt = k > 0 ? (mx, my) => groundHeight(this.heights, mx, my, e.dem, 0, e.elevation / k) * k : undefined;
+            this.tr.heightAt = k > 0 ? (mx, my, u = e.elevation / k) => groundHeight(this.heights, mx, my, e.dem, 0, u) * k : undefined;
             // (During a drag the engine's report can be older than the last pointer move that the page has already applied.)
             const h = this.held;
             if (h && e.grab && e.grab[2] >= h.from) h.at = [e.grab[0], e.grab[1]];
@@ -1328,11 +1328,12 @@ export class Map {
     /**
      * Only in this library: whether the far side of the globe or 3D terrain occludes a position from the camera, or the
      * Lambert conformal conic projection does not draw it (the other hemisphere). It is `false` on a Mercator map without
-     * 3D terrain.
+     * 3D terrain, and for a position whose elevation tile has not arrived.
      */
     isLocationOccluded(lngLat: LngLatLike) {
-        const [lng, lat] = toLngLat(lngLat), tr = this.tr;
-        return tr.globeness ? tr.globe!.hidden(tr, mercX(lng), mercY(lat)) : tr.occluded(tr.proj.x(lng, lat), tr.proj.y(lng, lat));
+        // (A position of unknown height: a marker in front of a ridge took the covered opacity while the tiles came, #4386.)
+        const [lng, lat] = toLngLat(lngLat), tr = this.tr, x = tr.proj.x(lng, lat), y = tr.proj.y(lng, lat);
+        return tr.globeness ? tr.globe!.hidden(tr, mercX(lng), mercY(lat)) : tr.occluded(x, y, tr.heightAt?.(x, y, NaN));
     }
     /** Returns the smallest box that contains the visible map. */
     getBounds() {

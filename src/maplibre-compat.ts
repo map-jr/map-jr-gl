@@ -52,12 +52,19 @@ export class Popup extends CorePopup {
         if (close) close.style.cssText = 'position:absolute;top:0;right:0;border:0;border-radius:0 3px 0 0;background:transparent;cursor:pointer;color:inherit;font:13.3333px Arial,sans-serif;padding:1px 6px;margin:0;width:auto;height:auto';
         const position = this.update;
         this.update = () => {
-            if (this.pointer === null) return;
+            if (this.pointer === null) { this.shown(); return; }
             this.lngLat = this.map && this.pointer ? toLngLat(this.map.unproject(this.pointer)) : shown(this.map, this.lngLat);
             position();
         };
         this.round = options.subpixelPositioning ? Number : Math.round;
         if (options.trackPointer) this.trackPointer();
+    }
+    /** A popup that follows the pointer is on the page, hidden, from `addTo`, before it has a position, as in MapLibre GL JS. */
+    protected shown() {
+        const c = this.pointer === null && this.map?.getContainer();
+        if (!c || !this.filled) return super.shown();
+        if (this.el.parentNode !== c) c.appendChild(this.el);
+        return true;
     }
     setSubpixelPositioning(value: boolean) { this.options.subpixelPositioning = value; this.round = value ? Number : Math.round; this.update(); }
     /** Sets the distance in pixels from the edges of the map inside which the popup changes its anchor to stay in view. */
