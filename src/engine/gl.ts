@@ -642,7 +642,8 @@ const second = (q: number[] | undefined, k: number, u: number, v: number) => q &
 /** The shaders of each program. The part for elevation data adds the program `terrain` when it loads (#1849), the globe adds `halo`, and the part `layers` adds the programs of its layer types (#2215). */
 /** The built-in programs that each type of layer draws with first (see `linkNew`). */
 const PROGRAMS_OF: Record<string, ProgramName[]> = {background: ['fill'], fill: ['fill', 'edge'], line: ['line'], symbol: ['text', 'glyphSdf', 'sprite'], circle: ['circle'], 'fill-extrusion': ['extrusion'], raster: ['raster']};
-export const SHADERS: Partial<Record<ProgramName, string[]>> & typeof BUILTIN = BUILTIN;
+// (A copy, so that `BUILTIN` keeps only the built-in programs: `linkNew` tells by it which programs a part has added; #4175.)
+export const SHADERS: Partial<Record<ProgramName, string[]>> & typeof BUILTIN = {...BUILTIN};
 // A line with a `step` gradient has a program of its own, which is linked at its first use and not with the others:
 // SwiftShader (WebGL without a GPU) spends the time of the search of the stops on each pixel of every line, even where
 // a branch skips it. In the line program that made a quad of 1000 x 700 pixels 35% slower to draw (#1808).
@@ -995,8 +996,8 @@ export class GLRenderer {
      * - A program that a part has added (terrain, hillshade, heatmap) at once: the part loads because a layer needs it.
      * The engine waits for `terrain` with `linked`.
      *
-     * Without KHR_parallel_shader_compile (Firefox) only the programs of the layers start here. The others and the globe
-     * variants link at their first use, as in MapLibre GL JS, because the next query of LINK_STATUS waits for every link
+     * Without KHR_parallel_shader_compile (Firefox) only the programs of the layers start here. The others, the programs
+     * of the parts (the part `layers` adds four) and the globe variants link at their first use, as in MapLibre GL JS, because the next query of LINK_STATUS waits for every link
      * that has started. On the macOS runner of CI, a frame of the worker in Firefox waited 3.6 s in getProgramParameter:
      * 15 programs had started, and the layers of the map needed 9 of them (#4065).
      */
@@ -1011,7 +1012,7 @@ export class GLRenderer {
         }
         // (0x91B1 is COMPLETION_STATUS_KHR, which does not wait for the compile.)
         this.linkedAll ||= this.parallel && Object.values(this.programs).every(p => !p.shaders || this.gl.getProgramParameter(p.prog, 0x91B1));
-        for (const n in SHADERS) if ((this.linkedAll || !(n in BUILTIN)) && !['lineStep', 'linePattern', 'sphere'].includes(n)) this.start(n as ProgramName);
+        for (const n in SHADERS) if ((this.linkedAll || this.parallel && !(n in BUILTIN)) && !['lineStep', 'linePattern', 'sphere'].includes(n)) this.start(n as ProgramName);
         // (A map whose style has the globe and that shows Mercator at this zoom: the variants are linked when it zooms out.)
         if (this.linkedAll && s.tr.globe) this.linkGlobe(s.tr.globe);
     }
