@@ -790,7 +790,8 @@ setInterval(() => map.patch({data: {car: located(nextPosition())}}), 1000);
 - A new position builds the newest block of the line again and not the whole line, so a long trail costs as much for
   each position as a short one. The trails of up to 8 points share their tiles on the GPU, so the newest blocks of the
   other points of the group are built with it, and a finished block joins a tile of up to 8 finished blocks, which is
-  built again. A new style or new properties of a point build its whole trail again before the next frame. A new zoom
+  built again.
+- A new style or new properties of a point build its whole trail again before the next frame. A new zoom
   level builds the trails again over the next frames, with about 4 ms of building in each frame, and the map draws the
   build of the previous zoom until then.
 - A segment longer than 4 tiles of the zoom is built only in and around the view, so a jump of the point across a
