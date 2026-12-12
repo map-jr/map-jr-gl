@@ -2559,6 +2559,97 @@ for (const renderer of renderers) {
             return {notIdle: samples.filter(v => !v).length, moved};
         }, renderer);
         check(`[${renderer}] a map that follows a live point with a loop stays idle while new positions come (#1870)`, followIdle.notIdle === 0 && followIdle.moved > 0.0005, JSON.stringify(followIdle));
+        // The geolocate control of the main entry draws its dot and its accuracy circle as a live point (#4364), with the
+        // position of the browser's geolocation emulation: a click locks on the position at zoom 15, a new position glides
+        // in 1 s while the camera follows the dot, a drag ends the lock and the follow, and a click turns tracking off.
+        // (A page of its own, with the permission `geolocation`.)
+        let geoPage;
+        try { geoPage = await browser.newPage({viewport: {width: 900, height: 600}, permissions: ['geolocation'], geolocation: {latitude: 40, longitude: 10, accuracy: 50}}); } catch (e) { skip(`[${renderer}] geolocate() draws a live dot (#4364)`, `no geolocation emulation: ${e.message.split('\n')[0]}`); }
+        if (geoPage) try {
+            await geoPage.goto(`${origin}/bench`);
+            await geoPage.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.dev.js'), {geolocate} = await import('/dist/controls.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:99'}));
+                const g = window.g = {ended: 0, el};
+                g.host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 10}, renderer, attribution: false,
+                    controls: [geolocate({trackUserLocation: true, zoom: 15})], onFollowEnd: () => { g.ended++; }});
+                await new Promise(r => { const off = g.host.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); if (g.host.state.get().idle) r(); });
+                // The middle row of the canvas: the columns of the dot (blue) and of the accuracy circle (any color but white).
+                g.row = async () => {
+                    const i = await createImageBitmap(await g.host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                    c.drawImage(i, 0, 0);
+                    const row = c.getImageData(0, i.height >> 1, i.width, 1).data, k = i.width / 600, dot = [], tint = [];
+                    for (let x = 0; x < i.width; x++) { const [r, gr, b] = row.slice(x * 4, x * 4 + 3); if (b > 200 && r < 120) dot.push(x / k); if (r < 245) tint.push(x / k); }
+                    const mid = a => a.length ? +((a[0] + a[a.length - 1]) / 2).toFixed(1) : null;
+                    return {dot: mid(dot), dotWidth: dot.length ? +(dot[dot.length - 1] - dot[0]).toFixed(1) : 0, circle: tint.length ? +((tint[tint.length - 1] - tint[0]) / 2).toFixed(1) : 0};
+                };
+                g.button = () => el.querySelector('button.map-jr-ctrl-geolocate');
+                g.state = () => [...g.button().classList].filter(c => c.startsWith('map-jr-ctrl-geolocate-')).join(' ');
+                g.lng = () => g.host.state.get().view.center[0];
+                g.glide = async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), out = []; await wait(400); out.push({lng: g.lng(), dot: (await g.row()).dot}); await wait(1300); out.push({lng: g.lng(), dot: (await g.row()).dot}); return {mid: out[0], end: out[1], state: g.state(), ended: g.ended}; };
+            }, renderer);
+            await geoPage.evaluate(() => g.button().click());
+            await geoPage.waitForFunction(() => Math.abs(g.lng() - 10) < 1e-6 && Math.abs(g.host.state.get().view.zoom - 15) < 1e-6 && g.host.state.get().idle, null, {timeout: 10000}).catch(() => {});
+            const first = await geoPage.evaluate(async () => ({state: g.state(), ...(await g.row()), elements: document.querySelectorAll('.map-jr-user-location-dot, .map-jr-user-location-accuracy-circle').length}));
+            await geoPage.context().setGeolocation({latitude: 40, longitude: 10.002, accuracy: 50});
+            const glide = await geoPage.evaluate(() => g.glide());
+            // (moveTo ends the lock and the follow of the control; the description has no `follow`, so its onFollowEnd is not called. A click locks again.)
+            const moved = await geoPage.evaluate(async () => { g.host.moveTo({center: [10.01, 40]}); await new Promise(r => setTimeout(r, 500)); const out = {state: g.state(), lng: g.lng(), ended: g.ended}; g.button().click(); return out; });
+            await geoPage.waitForFunction(() => Math.abs(g.lng() - 10.002) < 1e-6 && g.state() === 'map-jr-ctrl-geolocate-active' && g.host.state.get().idle, null, {timeout: 10000}).catch(() => {});
+            // (Inertia carries the drag on a little.)
+            await geoPage.mouse.move(300, 200); await geoPage.mouse.down(); await geoPage.mouse.move(250, 200, {steps: 5}); await geoPage.mouse.move(200, 200, {steps: 5}); await geoPage.mouse.up();
+            await geoPage.waitForTimeout(800);
+            const dragged = await geoPage.evaluate(async () => ({state: g.state(), lng: g.lng(), dot: (await g.row()).dot}));
+            await geoPage.context().setGeolocation({latitude: 40, longitude: 10.004, accuracy: 50});
+            const after = await geoPage.evaluate(() => g.glide());
+            await geoPage.evaluate(() => { g.button().click(); g.button().click(); });
+            await geoPage.waitForTimeout(300);
+            const off = await geoPage.evaluate(async () => ({state: g.state(), ...(await g.row())}));
+            await geoPage.evaluate(() => { g.host.destroy(); g.el.remove(); });
+            // 50 m at latitude 40 and zoom 15 is 27.3 px, and 0.002° of longitude at zoom 15 is 93.2 px.
+            const radius = 50 / (40075016.686 * Math.cos(40 * Math.PI / 180) / (512 * 2 ** 15)), step = 0.002 / 360 * 512 * 2 ** 15;
+            check(`[${renderer}] geolocate() draws the dot and the accuracy circle (50 m in px) in the canvas, the camera follows the dot as it glides, moveTo and a drag end the lock, and onFollowEnd of the description is not called (#4364)`,
+                first.state === 'map-jr-ctrl-geolocate-active' && Math.abs(first.dot - 300) < 1.5 && first.dotWidth > 10 && first.dotWidth < 16 && Math.abs(first.circle - radius) < 2 && first.elements === 0
+                && glide.mid.lng > 10.0002 && glide.mid.lng < 10.0018 && Math.abs(glide.end.lng - 10.002) < 1e-6 && Math.abs(glide.mid.dot - 300) < 2 && Math.abs(glide.end.dot - 300) < 1.5 && glide.state === 'map-jr-ctrl-geolocate-active'
+                && moved.state === 'map-jr-ctrl-geolocate-background' && Math.abs(moved.lng - 10.01) < 1e-6 && moved.ended === 0
+                && dragged.state === 'map-jr-ctrl-geolocate-background' && dragged.dot < 280 && dragged.dot > 150 && Math.abs(after.end.lng - dragged.lng) < 1e-9
+                && after.mid.dot > dragged.dot + 5 && after.mid.dot < dragged.dot + step - 5 && Math.abs(after.end.dot - dragged.dot - step) < 2 && after.ended === 0
+                && off.state === '' && off.dot === null && off.circle === 0,
+                JSON.stringify({first, glide, moved, dragged, after, off}));
+            // The control and a `follow` of the description take the camera from each other (#4364): the lock calls `onFollowEnd` of
+            // the description, a new `follow` ends the lock (the button leaves "active"), and a description that drops its old
+            // `follow` does not end the lock.
+            const swap = await geoPage.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.dev.js'), {geolocate} = await import('/dist/controls.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:99'}));
+                const feature = (id, x) => ({type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [x, 40]}});
+                let ended = 0;
+                const describe = (follow, ids) => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 10}, renderer, attribution: false,
+                    sources: {pts: {type: 'geojson', live: true, data: {type: 'FeatureCollection', features: ids.map(i => feature(i, 20 + i))}}}, layers: [{id: 'p', type: 'circle', source: 'pts'}],
+                    follow, onFollowEnd: () => { ended++; }, controls: [geolocate({trackUserLocation: true, zoom: 15})]});
+                const host = lib.createMap(el, describe({source: 'pts', id: 1}, [1, 2]));
+                await wait(1500);
+                const state = () => [...el.querySelector('button.map-jr-ctrl-geolocate').classList].filter(c => c.startsWith('map-jr-ctrl-geolocate-')).join(' '), out = {};
+                el.querySelector('button.map-jr-ctrl-geolocate').click();
+                await wait(2500);
+                out.locked = {ended, state: state()};
+                host.update(describe({source: 'pts', id: 2}, [1, 2]));
+                await wait(500);
+                out.taken = {ended, state: state()};
+                el.querySelector('button.map-jr-ctrl-geolocate').click();
+                await wait(2500);
+                out.relocked = {ended, state: state()};
+                host.update(describe(undefined, [1, 2]));
+                await wait(500);
+                out.dropped = {ended, state: state()};
+                host.destroy(); el.remove();
+                return out;
+            }, renderer);
+            check(`[${renderer}] the lock of geolocate() calls onFollowEnd of a description's follow, a new follow ends the lock, and dropping an old follow keeps it (#4364)`,
+                swap.locked.ended === 1 && swap.locked.state === 'map-jr-ctrl-geolocate-active' && swap.taken.ended === 1 && swap.taken.state === 'map-jr-ctrl-geolocate-background'
+                && swap.relocked.ended === 2 && swap.relocked.state === 'map-jr-ctrl-geolocate-active' && swap.dropped.ended === 2 && swap.dropped.state === 'map-jr-ctrl-geolocate-active', JSON.stringify(swap));
+        } finally { await geoPage.close(); }
+
         // The points of a live source are in no tile: the queries, `onClick` and `state.hover` test them where they are drawn,
         // with their properties of now (#4358).
         const liveQuery = await page.evaluate(async renderer => {
