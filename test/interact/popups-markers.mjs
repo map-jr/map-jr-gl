@@ -145,6 +145,44 @@ export default async function popupsMarkers({page, mode}) {
             return {connected: p.getElement().isConnected, open: p.isOpen()};
         });
         check('[main] Popup: remove() removes the element when the closing animation never ends', !stuck.connected && !stuck.open, JSON.stringify(stuck));
+        // #4307: addTo on an open popup of the same map plays no opening animation, fires `close` and then `open`, and keeps one
+        // `closeOnClick` listener. remove() then addTo, and addTo on another map, animate again.
+        const again = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), m = window.a11yMap, wait = t => new Promise(r => setTimeout(r, t));
+            const other = new mod.Map({container: Object.assign(document.body.appendChild(document.createElement('div')), {style: 'position:fixed;right:0;top:0;width:200px;height:150px'}),
+                renderer: 'main', center: [0, 0], zoom: 1, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            const animate = Element.prototype.animate; let animations = 0;
+            Element.prototype.animate = function (...a) { animations++; return animate.apply(this, a); };
+            const count = async fn => { animations = 0; await fn(); return animations; };
+            try {
+                const p = new mod.Popup().setLngLat([0, 0]).setText('a'), events = [];
+                p.on('open', () => events.push('open')); p.on('close', () => events.push('close'));
+                const first = await count(() => p.addTo(m));
+                await wait(300);
+                events.length = 0;
+                // (The handlers of 'click' that the popup holds on the map: `on` and `off` of the map are followed.)
+                const held = []; const on = m.on, off = m.off;
+                m.on = function (t, ...a) { if (t === 'click' && a.length === 1) held.push(a[0]); return on.call(this, t, ...a); };
+                m.off = function (t, ...a) { if (t === 'click' && a.length === 1) { const i = held.indexOf(a[0]); if (i >= 0) held.splice(i, 1); } return off.call(this, t, ...a); };
+                const repeat = await count(async () => { p.addTo(m); p.addTo(m); });
+                await wait(50);
+                m.on = on; m.off = off;
+                const net = held.length, seen = events.join();
+                const edits = await count(async () => { p.setLngLat([1, 1]); p.setHTML('<b>b</b>'); p.setText('c'); p.setDOMContent(document.createElement('i')); });
+                await wait(50);
+                p.remove(); await wait(400);
+                const reopened = await count(() => p.addTo(m));
+                await wait(300);
+                events.length = 0;
+                const moved = await count(() => p.addTo(other));
+                const movedEvents = events.join();
+                p.remove(); await wait(400); other.remove();
+                return {first, repeat, edits, events: seen, net, reopened, moved, movedEvents};
+            } finally { Element.prototype.animate = animate; }
+        });
+        check('[main] Popup: addTo on an open popup plays no animation and fires close and then open, remove() and addTo or another map animate again, the edits play none (#4307)',
+            again.first >= 1 && again.repeat === 0 && again.edits === 0 && again.events === 'close,open,close,open' && again.reopened >= 1 && again.moved >= 1 && again.movedEvents === 'close,open', JSON.stringify(again));
+        check('[main] Popup: a repeated addTo keeps one closeOnClick listener (one handler of click is held, #4307)', again.net === 1, JSON.stringify(again));
         // #435: the other cases in which the closing animation does not play. The element leaves the page on a hidden page
         // (at once), in a container with `display: none`, and when the map is removed (at once, open or fading out).
         const left = await page.evaluate(async () => {
@@ -663,4 +701,114 @@ export default async function popupsMarkers({page, mode}) {
         const spun = await page.evaluate(() => { const b = window.turnMap.getBearing(); window.turnMap.remove(); window.turnEl.remove(); window.turnMap = undefined; return b; });
         check(`[${mode}] compat: a rotate drag released while it moves turns on with inertia (#679)`, spun - atRelease > 3, JSON.stringify({atRelease, end: spun}));
     } catch (e) { check(`[${mode}] the rotate drags of #557: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await markerGestures({page, mode});
+    await popupOffset({page, mode});
+    await defaultPinAnchor({page, mode});
+}
+
+// A drag, a wheel and a double-click that start on a Marker move the map as on the canvas, as in MapLibre GL JS, where the
+// marker is inside the element that the handlers listen on (#4310). A draggable marker keeps its own drag, and a click on
+// a marker still reaches the marker after a press that did not move.
+async function markerGestures({page, mode}) {
+    try {
+        await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = window.mgEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:1000'}));
+            const m = window.mgMap = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 3, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            window.mgPlain = new mod.Marker().setLngLat([0, 0]).addTo(m);
+            window.mgDrag = new mod.Marker({draggable: true}).setLngLat([10, 0]).addTo(m);
+            window.mgClicks = 0;
+            window.mgPlain.getElement().addEventListener('click', () => window.mgClicks++);
+            await new Promise(r => m.once('load', r));
+        }, mode);
+        const centre = () => page.evaluate(() => { const c = window.mgMap.getCenter(); return {lng: c.lng, zoom: window.mgMap.getZoom()}; });
+        const at = name => page.evaluate(n => { const r = window[n].getElement().getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }, name);
+        const settle = () => page.waitForTimeout(700);
+        const p = await at('mgPlain');
+        await page.mouse.move(p.x, p.y); await page.mouse.down();
+        for (let i = 1; i <= 10; i++) await page.mouse.move(p.x + i * 8, p.y);
+        await page.waitForTimeout(300);
+        await page.mouse.up(); await settle();
+        const dragged = await centre();
+        check(`[${mode}] compat: a drag that starts on a marker pans the map (#4310)`, dragged.lng < -5, JSON.stringify(dragged));
+        const after = await at('mgPlain');
+        await page.mouse.move(after.x, after.y); await page.mouse.wheel(0, -100); await settle();
+        const wheeled = await centre();
+        check(`[${mode}] compat: a wheel on a marker zooms the map (#4310)`, wheeled.zoom > dragged.zoom, JSON.stringify({dragged, wheeled}));
+        const again = await at('mgPlain');
+        await page.mouse.dblclick(again.x, again.y); await settle();
+        const doubled = await centre();
+        check(`[${mode}] compat: a double-click on a marker zooms the map (#4310)`, doubled.zoom > wheeled.zoom, JSON.stringify({wheeled, doubled}));
+        // A press that does not move is a click of the marker, and the map does not move.
+        await page.evaluate(() => window.mgMap.jumpTo({center: [0, 0], zoom: 3}));
+        await settle();
+        const q = await at('mgPlain');
+        await page.evaluate(() => { window.mgClicks = 0; });
+        await page.mouse.move(q.x, q.y); await page.mouse.down(); await page.mouse.move(q.x + 1, q.y); await page.mouse.up(); await settle();
+        const still = await centre(), clicks = await page.evaluate(() => window.mgClicks);
+        check(`[${mode}] compat: a click on a marker still reaches the marker and does not move the map (#4310)`, clicks === 1 && Math.abs(still.lng) < 0.5, JSON.stringify({clicks, still}));
+        // A draggable marker drags itself, and the map stays.
+        await page.evaluate(() => window.mgMap.jumpTo({center: [0, 0], zoom: 3}));
+        await settle();
+        const d = await at('mgDrag');
+        await page.mouse.move(d.x, d.y); await page.mouse.down();
+        for (let i = 1; i <= 8; i++) await page.mouse.move(d.x + i * 6, d.y + 10);
+        await page.mouse.up(); await settle();
+        const own = await page.evaluate(() => ({lng: window.mgDrag.getLngLat().lng, center: window.mgMap.getCenter().lng}));
+        check(`[${mode}] compat: a draggable marker still drags itself and the map stays (#4310)`, own.lng > 10 && Math.abs(own.center) < 0.01, JSON.stringify(own));
+    } catch (e) { check(`[${mode}] the marker gestures of #4310: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    finally { await page.evaluate(() => { window.mgMap?.remove(); window.mgEl?.remove(); }).catch(() => {}); }
+}
+
+// #4309: setPopup gives a popup that has no offset of its own the offsets of MapLibre GL JS: for the default pin one for each
+// anchor (the box ends 48 px above the point), for another
+// element the offset of the marker, and a popup with an offset keeps it. A drag that starts on the pin with its popup open moves the marker.
+async function popupOffset({page, mode}) {
+    try {
+        const out = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = window.poEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:1000'}));
+            const m = window.poMap = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 3, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            const pin = window.poPin = new mod.Marker({draggable: true}).setLngLat([0, 0]).setPopup(new mod.Popup({closeButton: false}).setText('Pin')).addTo(m);
+            pin.togglePopup();
+            const own = new mod.Marker().setLngLat([10, 0]).setPopup(new mod.Popup({offset: 7}).setText('Own')).addTo(m);
+            const custom = new mod.Marker({element: Object.assign(document.createElement('div'), {style: 'width:10px;height:10px'}), offset: [3, 4]}).setLngLat([-10, 0]).setPopup(new mod.Popup().setText('Custom')).addTo(m);
+            await new Promise(r => setTimeout(r, 400));
+            const p = m.project([0, 0]), r = el.getBoundingClientRect(), box = pin.getPopup().getElement().firstElementChild.getBoundingClientRect();
+            return {gap: Math.round(p.y + r.top - box.bottom), own: own.getPopup().options.offset, custom: custom.getPopup().options.offset};
+        }, mode);
+        check(`[${mode}] compat: a popup with no offset of its own gets the offsets of MapLibre GL JS from Marker.setPopup (#4309)`,
+            Math.abs(out.gap - 48) <= 2 && out.own === 7 && JSON.stringify(out.custom) === '[3,4]', JSON.stringify(out));
+        const at = await page.evaluate(() => { const r = window.poPin.getElement().getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; });
+        await page.mouse.move(at.x, at.y); await page.mouse.down();
+        for (let i = 1; i <= 8; i++) await page.mouse.move(at.x + i * 6, at.y + 10);
+        await page.mouse.up(); await page.waitForTimeout(400);
+        const moved = await page.evaluate(() => window.poPin.getLngLat().lng);
+        check(`[${mode}] compat: a drag that starts on the pin of a marker with an open popup moves the marker (#4309)`, moved > 3, String(moved));
+    } catch (e) { check(`[${mode}] the popup offset of #4309: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    finally { await page.evaluate(() => { window.poMap?.remove(); window.poEl?.remove(); }).catch(() => {}); }
+}
+
+// #4312: the default pin of Marker in the compat entry has the anchor center and the offset [0, -14], as in MapLibre GL JS.
+async function defaultPinAnchor({page, mode}) {
+    try {
+        const out = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = window.dpEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:1000'}));
+            const m = window.dpMap = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 3, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            const pin = new mod.Marker().setLngLat([0, 0]).addTo(m);
+            const own = new mod.Marker({offset: [2, 3], anchor: 'top'}).setLngLat([0, 0]).addTo(m);
+            const box = new mod.Marker({element: Object.assign(document.createElement('div'), {style: 'width:10px;height:10px'})}).setLngLat([0, 0]).addTo(m);
+            await new Promise(r => setTimeout(r, 200));
+            pin.setPopup(new mod.Popup({closeButton: false}).setText('P')).togglePopup();
+            await new Promise(r => setTimeout(r, 400));
+            const p = m.project([0, 0]), r = el.getBoundingClientRect(), b = pin.getElement().getBoundingClientRect(), pop = pin.getPopup().getElement().firstElementChild.getBoundingClientRect();
+            return {offset: [pin.getOffset().x, pin.getOffset().y].join(), ownOffset: [own.getOffset().x, own.getOffset().y].join(), boxOffset: [box.getOffset().x, box.getOffset().y].join(), cx: Math.round(b.left + b.width / 2 - (p.x + r.left)), cy: Math.round(b.top + b.height / 2 - (p.y + r.top)), tipY: Math.round((() => { const path = pin.getElement().querySelector('path'), bb = path.getBoundingClientRect(); return bb.bottom - (p.y + r.top); })()), tipX: 0, gap: Math.round(p.y + r.top - pop.bottom)};
+        }, mode);
+        check(`[${mode}] compat: the default pin has the anchor center and the offset [0, -14], and its popup still ends 48 px above the point (#4312)`,
+            out.offset === '0,-14' && out.ownOffset === '2,3' && out.boxOffset === '0,0' && out.cx === 0 && out.cy === -14 && Math.abs(out.tipY) <= 1 && Math.abs(out.gap - 48) <= 2, JSON.stringify(out));
+    } catch (e) { check(`[${mode}] the default pin of #4312: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    finally { await page.evaluate(() => { window.dpMap?.remove(); window.dpEl?.remove(); }).catch(() => {}); }
 }

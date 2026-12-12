@@ -4,7 +4,7 @@
 import {httpError} from '../tiles/requests.ts';
 import {MAX_GEOJSON_BYTES, MAX_JSON_BYTES, readJSON} from '../tiles/bounds.ts';
 import type {GeoJSONOptions} from '../tiles/geojson.ts';
-import {MERCATOR, projectionOf, type TileMatrixSet} from '../geo/geo.ts';
+import {MERCATOR, projectionOf, typeOf, type TileMatrixSet} from '../geo/geo.ts';
 // (The reader for PMTiles archives is loaded only for a style that has one: the page script stays small.)
 import {isPmtiles} from './pmtiles-url.ts';
 export {isPmtiles};
@@ -83,7 +83,7 @@ export interface ResolvedStyle { layers: LayerJSON[]; /** The `raster-fade-durat
     own?: string[];
     /** 3D terrain: the raster-dem source that shapes the ground, and how much to exaggerate it. */
     terrain?: {source: string; exaggeration: number};
-    /** The root property `projection` of the style, as it is (see `globeStops` in geo.ts). */
+    /** The root property `projection` of the style, with the `type` of `typeOf` of geo.ts (see `globeStops` there). */
     projection?: {type?: unknown};
     /** For an engine in a worker: the GLSL and the `definition` of the projection of `addProjection` that reprojects Mercator tiles (see `flatOf` of reproject.ts). */
     flat?: {name: string; pre?: string; glsl: string; d?: string};
@@ -194,7 +194,7 @@ function once(fetched: Fetched, raw: object, url: string, load: () => Promise<an
  * With `fail`, a source that cannot be used (its request failed, or it has no tiles) is reported to that function and
  * left out: the other sources and their layers are drawn. Without it, such a source makes the whole style fail.
  */
-export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) => fetch(...a), base?: string, partial?: Partial, fail = partial?.fail, geojsonBuffer?: number, cache = fetched): Promise<ResolvedStyle> {
+export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) => fetch(...a), base?: string, partial?: Partial, fail = partial?.fail, geojsonBuffer?: number, sparse = true, cache = fetched): Promise<ResolvedStyle> {
     const bad = (error: unknown): typeof SKIP => { if (!fail) throw error; fail(error); return SKIP; };
     // A source that cannot be used: each map (its `fail`) hears of it one time for the source object.
     const badOnce = (raw: object, error: () => Error) => {
@@ -243,7 +243,7 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
             // (`geojsonBuffer` is the buffer of a source that gives none: 128 in the compat entry, as in MapLibre GL JS.)
             // (The tile workers cut the features in the projection of the map. A projection of `addProjection` goes with its
             // `definition`, from which the projection handler of the workers makes it: see projection-handler.ts.)
-            const P = projectionOf(style.projection?.type), crs = P.c, projection = P === MERCATOR ? undefined : P.name;
+            const P = projectionOf(typeOf(style.projection)), crs = P.c, projection = P === MERCATOR ? undefined : P.name;
             const buffer = raw.buffer ?? geojsonBuffer, tolerance = raw.tolerance;
             return {type: 'geojson', data, options: raw.cluster || raw.promoteId || raw.filter || raw.generateId || buffer !== undefined || tolerance !== undefined || projection ? {projection, crs, filter: raw.filter, buffer, tolerance, cluster: raw.cluster, clusterRadius: raw.clusterRadius, clusterMaxZoom: raw.clusterMaxZoom, clusterMinPoints: raw.clusterMinPoints, clusterProperties: raw.clusterProperties, promoteId: raw.promoteId, generateId: raw.generateId} : undefined, tiles: [`geojson://${name}/{z}/{x}/{y}`], minzoom: 0, maxzoom: raw.maxzoom ?? 18, tileSize: 512, attribution: raw.attribution};
         }
@@ -277,7 +277,8 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
                 return j;
             }, name);
             if (json === SKIP) return;
-            src = {...json, ...Object.fromEntries(Object.entries(raw).filter(([k]) => k !== 'url'))};
+            // (A key of the source that is undefined is not set, so the TileJSON's value stays, for example its `sparse: false`.)
+            src = {...json, ...Object.fromEntries(Object.entries(raw).filter(([k, v]) => k !== 'url' && v !== undefined))};
             src.tiles = tileList(src.tiles, url, name);
         } else {
             try { src = {...src, tiles: tileList(src.tiles, base, name)}; } catch (err) { badOnce(raw, () => err as Error); return; }
@@ -293,7 +294,9 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
             mlt: raw.type === 'vector' && src.encoding === 'mlt' || undefined,
             promoteId: raw.type === 'vector' ? raw.promoteId : undefined,
             seed: raw.type !== 'vector' ? undefined : raw.geometrySeed === true ? '$seed' : typeof raw.geometrySeed === 'string' && raw.geometrySeed || undefined,
-            sparse: raw.type === 'vector' && src.sparse === true || undefined,
+            // (`sparse` is the default of a vector source that does not set it, from the style or its TileJSON: true in the main entry
+            // and false in the compat entry, as in the style specification and MapLibre GL JS; #4316.)
+            sparse: raw.type === 'vector' && (src.sparse ?? sparse) === true || undefined,
             layerIds: Array.isArray(src.vector_layers) ? src.vector_layers.map((l: any) => String(l?.id)) : undefined,
         };
     }));
@@ -342,7 +345,7 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
     // (A relative URL: joined by hand, because `{fontstack}` must stay as it is.)
     const g = style.glyphs, glyphs = typeof g !== 'string' ? undefined : /^[a-z][a-z0-9+.-]*:/i.test(g) || !base ? g : g.startsWith('//') ? new URL(base).protocol + g : g[0] === '/' ? new URL(base).origin + g : base.replace(/[?#].*$/, '').replace(/[^/]*$/, '') + g;
     const given = (style as any).metadata?.['map-jr:images'], own = given && typeof given === 'object' && !Array.isArray(given) ? Object.keys(given).slice(0, 500) : undefined;
-    return {layers, sources, unsupported: [...unsupported], sprite, own, glyphs, fonts, terrain, state, light: (style as any).light, sky: (style as any).sky, transition: (style as any).transition, projection: (style as any).projection, waiting: partial && Object.keys(style.sources ?? {}).some(id => !sources[id] && cache.get(style.sources[id]) && !cache.get(style.sources[id])!.err)};
+    return {layers, sources, unsupported: [...unsupported], sprite, own, glyphs, fonts, terrain, state, light: (style as any).light, sky: (style as any).sky, transition: (style as any).transition, projection: style.projection && {...style.projection, type: typeOf(style.projection)}, waiting: partial && Object.keys(style.sources ?? {}).some(id => !sources[id] && cache.get(style.sources[id]) && !cache.get(style.sources[id])!.err)};
 }
 
 /** `url` joined to `base`, or undefined when it is not a URL. */

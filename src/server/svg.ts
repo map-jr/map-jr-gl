@@ -502,7 +502,7 @@ export interface SVGScene {
  * add up to less than full coverage and a lighter line shows between them (#388). Each tile reaches half a pixel (in image units)
  * past its right and bottom edge, under the neighbor that is drawn later.
  */
-/** The key of `SVGScene.items` before the id of a `hillshade` layer, whose tiles are images that the server shades (#3210). */
+/** The key of `SVGScene.items` before the id of a `hillshade` or `color-relief` layer, whose tiles are images that the server computes (#3210, #647). */
 export const HILLSHADE = '\0hillshade:';
 /** How far (px) a point of a raster tile of a tilted view may be from its place on the screen before its cell is halved. */
 const FIT = 4;
@@ -600,7 +600,7 @@ export function svgParts(s: SVGScene): SVGParts {
     // The keys of the raster tiles that can have alpha in a view without bearing and pitch (#3754): a source with a tile whose header
     // allows alpha, or with a tile that the SVG links, whose alpha the server cannot know. (In a turned or tilted view, edges that meet
     // and add up left light lines along the tiles in Chromium with or without a GPU, measured; there the tiles still overlap.)
-    const blends = new Set(tilt ? [] : [...s.items].filter(([k, l]) => !k.startsWith(HILLSHADE) && l.every(it => !it.matrix[1] && !it.matrix[2]) && l.some(it => 'href' in it.tile && (it.tile.alpha || !it.tile.href.startsWith('data:')))).map(([k]) => k));
+    const blends = new Set(tilt ? [] : [...s.items].filter(([k, l]) => !k.startsWith(HILLSHADE) && l.every(it => !it.matrix[1] && !it.matrix[2]) && l.some(it => 'href' in it.tile)).map(([k]) => k));
     // With 3D terrain, what the ground of the view covers (see `hider`).
     const hide = hider(tr);
     // (In a tilted view the clip is the part of the tile in front of the near plane, on the screen in path units. On the
@@ -1037,10 +1037,11 @@ export function svgParts(s: SVGScene): SVGParts {
         marks.push([L.id, body.length]);
         if (L.type === 'symbol') { if (airAt < 0 && byLayer.get(L.id)?.length && L.visible && zoom >= L.minzoom && zoom < L.maxzoom) airAt = body.length; symbols(byLayer.get(L.id) ?? [], L); byLayer.delete(L.id); continue; }
         if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom) continue;
-        if (L.type === 'heatmap' || L.type === 'color-relief') { s.skipped?.(L.id, L.type + ' layers'); continue; } // drawn by the client only for now
-        // (A `hillshade` layer is drawn as raster tiles, which the server shades, under the key `HILLSHADE` and its id; #3210.)
+        if (L.type === 'heatmap') { s.skipped?.(L.id, L.type + ' layers'); continue; } // drawn by the client only for now
+        // (A `hillshade` or `color-relief` layer is drawn as raster tiles, which the server computes, under the key `HILLSHADE` and its
+        // id; #3210, #647. The images of a color-relief layer have its opacity in their alpha.)
         op[0] = !L.p.opacity || L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
-        const p = L.p, opacity = op[0], image = L.type === 'raster' || L.type === 'hillshade', key = L.type === 'hillshade' ? HILLSHADE + L.id : L.source!;
+        const p = L.p, opacity = op[0], dem = L.type === 'hillshade' || L.type === 'color-relief', image = L.type === 'raster' || dem, key = dem ? HILLSHADE + L.id : L.source!;
         const uniform = !p.color || p.color.dd ? null : p.color.eval(zoom) as RGBA;
         if (L.type === 'line' && (p.pattern.dd || p.pattern.eval(zoom))) { s.skipped?.(L.id, 'line-pattern'); continue; } // a pattern along a line is not drawn in SVG output
         // (A fill or a fill-extrusion with an image pattern: the name of each batch, or of the layer.)
@@ -1196,7 +1197,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     // fraction of a pixel is drawn part covered on both sides, which showed a light line along each edge (#3210).
                     // In a view without bearing, the part of the tile that the clip keeps goes onto whole pixels: the neighbors share
                     // each rounded edge, and a device with 2 or 3 pixels for each pixel of the view draws no partial edge either.
-                    if (!pad && !tilt && !it.matrix[1] && !it.matrix[2]) {
+                    if (!tilt && !it.matrix[1] && !it.matrix[2]) {
                         const [x0, y0, x1, y1] = it.clip.map(v => v / Q), k = [0, 1].map(d => {
                             const a = it.matrix[d * 3] * Q, b = it.matrix[4 + d], lo = a * (d ? y0 : x0) + b, hi = a * (d ? y1 : x1) + b, f = (Math.round(hi) - Math.round(lo)) / (hi - lo);
                             return [a * f, Math.round(lo) - a * f * (d ? y0 : x0)];

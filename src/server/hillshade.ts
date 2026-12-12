@@ -1,7 +1,8 @@
 /**
  * The `hillshade` layer of the server render (#3210): each elevation tile is shaded on the CPU as the map's shaders shade
  * it (`demPrepare` of src/engine/gl.ts, then `hillshade` of src/engine/layers-more.ts, which follow MapLibre GL JS), and
- * becomes one PNG image, which the SVG draws as a raster tile.
+ * becomes one PNG image, which the SVG draws as a raster tile. A `color-relief` layer takes the same path (#647): `reliefTile`
+ * colors each pixel of the tile as the map's shader `color-relief` (src/engine/layers-more.ts) does.
  */
 import {hillshadeLights} from '../style/hillshade-lights.ts';
 import {decodeElevation, type DemEncoding} from '../tiles/elevation.ts';
@@ -18,16 +19,7 @@ const PI = Math.PI, clamp = (v: number, lo: number, hi: number) => v < lo ? lo :
  * the result is `cw + 2m` by `ch + 2m`, with the pixels that the whole tile has there (#3568).
  */
 export function shadeTile(L: CompiledLayer, zoom: number, bearing: number, P: Proj, z: number, y: number, w: number, h: number, px: Uint8Array, encoding: DemEncoding, around?: (dx: number, dy: number) => Uint8Array | undefined, margin = 0, crop?: number[]): Float32Array {
-    const [ci, cj, cw, ch] = crop ?? [0, 0, w, h];
-    const e = new Float32Array(w * h);
-    for (let k = 0; k < w * h; k++) e[k] = decodeElevation(px, k * 4, encoding);
-    // A pixel past the edge is that of the neighbor tile, as in MapLibre GL JS (its `backfillBorder`), so that the slopes at the
-    // edge are those of the ground and the tiles meet without a step; without the neighbor, the pixel repeats the edge.
-    const at = (i: number, j: number) => {
-        if (i >= 0 && j >= 0 && i < w && j < h) return e[j * w + i];
-        const dx = i < 0 ? -1 : i < w ? 0 : 1, dy = j < 0 ? -1 : j < h ? 0 : 1, n = around?.(dx, dy);
-        return n ? decodeElevation(n, ((j - dy * h) * w + i - dx * w) * 4, encoding) : e[clamp(j, 0, h - 1) * w + clamp(i, 0, w - 1)];
-    };
+    const [ci, cj, cw, ch] = crop ?? [0, 0, w, h], at = heights(w, h, px, encoding, around);
     const factor = z < 2 ? 0.4 : z < 4.5 ? 0.35 : 0.3, scale = w / 2 ** ((z < 15 ? (z - 15) * factor : 0) + (P.wraps ? 28.2562 : Math.log2(P.m(0)) + 3) - z);
     const n = 2 ** z, top = P.wraps ? P.lat(0, y / n) : 0, bottom = P.wraps ? P.lat(0, (y + 1) / n) : 0;
     const p = L.p, k = p.exaggeration.eval(zoom), lt = hillshadeLights(p, zoom, p.anchor.eval(zoom) === 'viewport' ? bearing * PI / 180 : 0);
@@ -66,6 +58,39 @@ export function shadeTile(L: CompiledLayer, zoom: number, bearing: number, P: Pr
             for (let m = 0; m < 3; m++) out[q + m] = clamp(o[m], 0, alpha);
             out[q + 3] = alpha;
         }
+    }
+    return out;
+}
+
+/**
+ * The elevation in meters of the pixel (i, j) of a tile of `w` by `h` RGBA pixels. A pixel past the edge is that of the neighbor
+ * tile (`around`), as in MapLibre GL JS (its `backfillBorder`), so that the slopes at the edge are those of the ground and the
+ * tiles meet without a step; without the neighbor, the pixel repeats the edge.
+ */
+function heights(w: number, h: number, px: Uint8Array, encoding: DemEncoding, around?: (dx: number, dy: number) => Uint8Array | undefined) {
+    const e = new Float32Array(w * h);
+    for (let k = 0; k < w * h; k++) e[k] = decodeElevation(px, k * 4, encoding);
+    return (i: number, j: number) => {
+        if (i >= 0 && j >= 0 && i < w && j < h) return e[j * w + i];
+        const dx = i < 0 ? -1 : i < w ? 0 : 1, dy = j < 0 ? -1 : j < h ? 0 : 1, n = around?.(dx, dy);
+        return n ? decodeElevation(n, ((j - dy * h) * w + i - dx * w) * 4, encoding) : e[clamp(j, 0, h - 1) * w + clamp(i, 0, w - 1)];
+    };
+}
+
+/**
+ * The pixels (RGBA, premultiplied, 0 to 1) of the `color-relief` layer `L` on an elevation tile, at the zoom `zoom`, with the
+ * arguments of `shadeTile`. As in the map's shader (and MapLibre GL JS), the color of a pixel is the linear mix of the colors
+ * (`L.ramp`, premultiplied) of the two stops of `color-relief-color` (`L.relief`) around its elevation, times `color-relief-opacity`.
+ */
+export function reliefTile(L: CompiledLayer, zoom: number, w: number, h: number, px: Uint8Array, encoding: DemEncoding, around?: (dx: number, dy: number) => Uint8Array | undefined, margin = 0, crop?: number[]): Float32Array {
+    const [ci, cj, cw, ch] = crop ?? [0, 0, w, h], at = heights(w, h, px, encoding, around), stops = L.relief!, ramp = L.ramp!, a = L.p.opacity.eval(zoom) / 255;
+    const ow = cw + 2 * margin, out = new Float32Array(ow * (ch + 2 * margin) * 4);
+    for (let j = cj - margin; j < cj + ch + margin; j++) for (let i = ci - margin; i < ci + cw + margin; i++) {
+        const e = at(i, j), q = ((j - cj + margin) * ow + i - ci + margin) * 4;
+        let l = 0, r = stops.length - 1;
+        while (r - l > 1) { const m = (l + r) >> 1; if (e < stops[m]) r = m; else l = m; }
+        const d = stops[r] - stops[l], t = d > 0 ? clamp((e - stops[l]) / d, 0, 1) : 0;
+        for (let m = 0; m < 4; m++) out[q + m] = (ramp[l * 4 + m] + (ramp[r * 4 + m] - ramp[l * 4 + m]) * t) * a;
     }
     return out;
 }

@@ -275,6 +275,9 @@ export default function EqualEarth() {
 - The central meridian is the longitude of the center of the view. `fitBounds` and `initialView.bounds` fit the box as
   the map draws it, in the middle of the area inside the padding.
 - Text and icons on the ground, and text along a line, keep their shape and their size on the sphere, as on the globe.
+- For a map of one country, `{type: 'albers', center: [-96, 37.5], parallels: [29.5, 45.5]}` draws the Albers
+  equal-area conic projection and `{type: 'lambert-conformal-conic', ...}` the Lambert conformal conic projection, in
+  the same way. See [`projection`](../reference/description.md#projection).
 
 ## Limits
 

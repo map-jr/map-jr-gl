@@ -1,5 +1,5 @@
 import {toLngLat, type LngLatLike} from '../geo/geo.ts';
-import {LngLat} from '../geo/lnglat.ts';
+import {LngLat, lngLat} from '../geo/lnglat.ts';
 import type {Map, PointLike} from './map.ts';
 import {cls, ui} from '../controls/controls.ts';
 import {Evented} from './evented.ts';
@@ -38,7 +38,7 @@ abstract class Overlay extends Evented {
     protected pitchAlignment = 'auto';
     setLngLat(lngLat: LngLatLike) { this.lngLat = toLngLat(lngLat); this.update(); return this; }
     /** The map position. Before `setLngLat`, it is `undefined`, although the type says `LngLat`, as in MapLibre GL JS. */
-    getLngLat(): LngLat { return (this.lngLat ? new LngLat(this.lngLat[0], this.lngLat[1]) : undefined) as LngLat; }
+    getLngLat(): LngLat { return (this.lngLat ? lngLat(this.lngLat[0], this.lngLat[1]) : undefined) as LngLat; }
     getElement() { return this.el; }
     addClassName(name: string) { this.el.classList.add(name); }
     removeClassName(name: string) { this.el.classList.remove(name); }
@@ -223,11 +223,15 @@ export class Popup extends Overlay {
     addTo(map: Map) {
         // (A popup that opens again during its closing animation closes now, so that the animation cannot remove it later.)
         this.closing?.();
-        this.attach(map);
-        this.outline();
-        // Deferred so the click that opened the popup does not immediately close it.
-        if (this.options.closeOnClick !== false) setTimeout(() => this.isOpen() && this.map === map && map.on('click', this.closeOnMapClick));
-        this.transition(false);
+        // (An open popup on the same map stays where it is and plays no animation, so that a hover popup that calls `addTo` on each
+        // `mousemove` does not flicker. The events are those of MapLibre GL JS: `close` and then `open`.)
+        const again = this.isOpen() && this.map === map;
+        // (A popup that is open on another map leaves it: `close` there, and its click listener goes with it.)
+        if (this.isOpen()) { this.map!.off('click', this.closeOnMapClick); this.fire('close'); }
+        if (again) this.update(); else { this.attach(map); this.outline(); }
+        // Deferred so the click that opened the popup does not immediately close it. (`off` first: a repeated call adds one listener.)
+        if (this.options.closeOnClick !== false) setTimeout(() => { if (this.isOpen() && this.map === map) { map.off('click', this.closeOnMapClick); map.on('click', this.closeOnMapClick); } });
+        if (!again) this.transition(false);
         return this.fire('open');
     }
     /** (`closing` ends the closing animation that runs: the popup is removed. It fired `close` when the animation started.) */
@@ -297,10 +301,12 @@ export interface MarkerOptions { element?: HTMLElement; color?: string; anchor?:
  * @param options `color` is a CSS color, and `scale` multiplies the size (default 1).
  * @returns A new element.
  */
-export function defaultPin(options: {color?: string; scale?: number} = {}): HTMLElement {
+export function defaultPin(options: {color?: string; scale?: number} = {}): HTMLElement { return pin(options, 41); }
+/** The pin with its tip at `tip` pixels from the top of its 27 by 41 box: 41 for `defaultPin`, 35 for the pin of the compat `Marker`, as in MapLibre GL JS. */
+export function pin(options: {color?: string; scale?: number}, tip: number): HTMLElement {
     const s = +(options.scale ?? 1) || 1, el = document.createElement('div');
     el.innerHTML = trustedHTML(`<svg width="${27 * s}" height="${41 * s}" viewBox="0 0 27 41">` +
-        `<path d="M13.5 0C6 0 0 6 0 13.5 0 23 13.5 41 13.5 41S27 23 27 13.5C27 6 21 0 13.5 0z"/><circle cx="13.5" cy="13.5" r="5.5" fill="#fff"/></svg>`);
+        `<path d="M13.5 0C6 0 0 6 0 13.5 0 ${tip - 18} 13.5 ${tip} 13.5 ${tip}S27 ${tip - 18} 27 13.5C27 6 21 0 13.5 0z"/><circle cx="13.5" cy="13.5" r="5.5" fill="#fff"/></svg>`);
     // (The color can come from data: it is set as an attribute, never as HTML.)
     el.querySelector('path')!.setAttribute('fill', options.color ?? '#3fb1ce');
     // (A style property, not a `style` attribute in the HTML, which a strict `style-src` blocks.)
@@ -314,6 +320,7 @@ export class Marker extends Overlay {
     private popup?: Popup | null;
     private draggable = false;
     private ownPin = false;
+    protected makePin(options: MarkerOptions) { return defaultPin(options); }
     protected localize(map: Map) { if (this.ownPin) this.el.setAttribute('aria-label', ui(map, 'Marker.Title', 'Map marker')); }
     constructor(options: MarkerOptions = {}) {
         super();
@@ -325,7 +332,7 @@ export class Marker extends Overlay {
         this.offset = xy(options.offset ?? [0, 0]);
         if (options.element) this.el = options.element;
         else {
-            this.el = defaultPin(options);
+            this.el = this.makePin(options);
             // (As in MapLibre GL JS. An element of your own keeps the attributes that you gave it.)
             this.el.setAttribute('aria-label', 'Map marker');
             this.ownPin = true;
@@ -385,6 +392,9 @@ export class Marker extends Overlay {
     setPopup(popup?: Popup | null) {
         this.popup?.remove(); this.popup = popup;
         if (popup) {
+            // A popup with no offset of its own clears the marker, as in MapLibre GL JS: the default pin gets an offset for each
+            // anchor, and another element gets the offset of the marker (#4309).
+            if (!('offset' in popup.options)) popup.setOffset(this.ownPin ? {top: [0, 0], 'top-left': [0, 0], 'top-right': [0, 0], bottom: [0, -38.1], 'bottom-left': [9.55, -34.15], 'bottom-right': [-9.55, -34.15], left: [13.5, -24.6], right: [-13.5, -24.6]} : [this.offset[0], this.offset[1]]);
             popup.opener = this.el;
             if (!this.el.hasAttribute('tabindex')) this.el.tabIndex = 0;
             if (!this.el.hasAttribute('role')) this.el.setAttribute('role', 'button');

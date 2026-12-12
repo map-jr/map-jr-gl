@@ -209,15 +209,26 @@ export const touches = (a: TileID, b: TileID) => {
  * (reproject.ts), which uses the path of the globe. An `interpolate` on `zoom` between such a name and `mercator` has
  * that name, and its stops say where the map turns into Mercator (see `globeStops`).
  */
-export const flatName = (type: unknown): string | undefined => Array.isArray(type) ? type.map(flatName).find(v => v) : type === 'equal-earth' || type === 'equirectangular' || flats.has(type) ? type as string : undefined;
+export const flatName = (type: unknown): string | undefined => Array.isArray(type) ? type.map(flatName).find(v => v) : type === 'equal-earth' || type === 'equirectangular' || flats.has(type) || /^(albers|lambert-conformal-conic) /.test(type as string) ? type as string : undefined;
+
+/**
+ * The `type` of the projection `p` of a style, which the rest of the map reads. A conic projection (`albers`,
+ * `lambert-conformal-conic`) gets its `center` and its `parallels` in the name, after a space each
+ * (`albers -96,37.5 29.5,45.5`): two maps with other parallels then have other names, and the engine worker makes the
+ * projection from the name alone (`conic` of reproject.ts, which fills in the defaults and checks the values).
+ */
+export const typeOf = (p?: {type?: unknown; center?: unknown; parallels?: unknown} | null) => p?.type === 'albers' || p?.type === 'lambert-conformal-conic' ? `${p.type} ${p.center ?? ''} ${p.parallels ?? ''}` : p?.type;
 
 /**
  * A flat projection. `f` takes the longitude from the central meridian `l` and the latitude `p`, in radians, to x and
  * y on the plane in radii. `glsl` is the body of the same function in GLSL: it reads the floats `l` and `p` and returns
  * a vec2. A projection of `addProjection` that reprojects Mercator tiles (see `flatOf` of reproject.ts) also has the inverse
- * `i` (x and y in radii to `l` and `p`), the GLSL `pre` that comes before that body, and its `definition` `d`.
+ * `i` (x and y in radii to `l` and `p`), the GLSL `pre` that comes before that body, and its `definition` `d`. A conic
+ * projection (`conic` of reproject.ts) has the fixed central meridian `m` and the latitude `p0` of its `center` in
+ * degrees; the others take the longitude of the center of the view. A Lambert conformal conic projection draws only the
+ * hemisphere of its parallels, which `cut` names: 1 for the north and -1 for the south (see `cutAt` of reproject.ts).
  */
-export interface Flat { f(l: number, p: number): number[]; glsl: string; i?(x: number, y: number): [number, number]; pre?: string; d?: string }
+export interface Flat { f(l: number, p: number): number[]; glsl: string; i?(x: number, y: number): [number, number]; pre?: string; d?: string; m?: number; p0?: number; cut?: number }
 /**
  * The projections of `addProjection` without a `tileMatrixSet`, which the map draws from Mercator tiles, by name: on the
  * page those that crs-page.ts has checked, and in an engine worker those that it made from their `definition` with the
@@ -333,6 +344,10 @@ export class Transform {
         FLAT_GLSL?: string;
         /** In a flat projection: `f` of `Flat`, the longitude from the central meridian and the latitude in radians to x and y in radii. */
         plane?: Flat['f'];
+        /** In a conic projection: the latitude of its `center` (see `scaleLat`). */
+        p0?: number;
+        /** In a conic projection: keeps its world in view (`keep` of reproject.ts). */
+        keep?(tr: Transform, keepZoom: boolean): void;
     };
     globeStops: number[] | null = null;
     /** The name of the flat projection of the style (`flatName`), which `constrain` keeps in view. */
@@ -363,12 +378,20 @@ export class Transform {
         // with the latitude instead, as in MapLibre GL JS. (`constrain` applies the floor of the zoom after it has kept
         // a flat world in view, which can move the center back and the zoom with it; #2816.)
         if (zoom !== undefined) this.zoom = clamp(zoom, this.minZoom, this.maxZoom);
-        else if (center && globenessAt(this.globeStops, this.zoom)) this.zoom = Math.min(this.zoom + keepSize(lat0, this.lat), this.maxZoom);
+        else if (center && globenessAt(this.globeStops, this.zoom)) this.zoom = Math.min(this.zoom + keepSize(this.scaleLat(lat0), this.scaleLat()), this.maxZoom);
         this.constrain(zoom !== undefined);
         if (bearing !== undefined) this.bearing = ((bearing + 180) % 360 + 360) % 360 - 180;
         // (As in MapLibre GL JS, the roll is kept as it is given; an animation takes the shorter way.)
         if (roll !== undefined) this.roll = roll;
     }
+
+    /**
+     * The latitude whose scale of Mercator the plane of a flat projection or the globe has at the center (`frame` of
+     * reproject.ts and of globe.ts): the latitude `lat` of the center. A conic projection takes the latitude of its
+     * `center` instead (`p0` of `Flat`) while it is not mixed with Mercator, and the mix goes from one to the other: a
+     * move of the center then changes neither the size of its world nor the zoom.
+     */
+    scaleLat(lat = this.lat) { const p0 = this.globe?.p0; return p0 === undefined ? lat : p0 + (lat - p0) * (1 - globenessAt(this.globeStops, this.zoom)); }
 
     /** The lowest zoom: `minZoom`, or the zoom at which the world is as tall as the view (not on a globe, which can be smaller than the view). */
     // (A world that does not repeat, as that of `identity`, can be less tall than the view, as in MapLibre GL JS.)
@@ -388,7 +411,9 @@ export class Transform {
         // With `keepZoom` (a zoom that is passed) the zoom stays. Otherwise the size of the world stays: a drag that
         // lowers the zoom as it moves the center to a pole gets that zoom back when the center comes back. (This comes
         // before the floor of the zoom, which the zoom that comes back can be above.)
-        if (this.flat && globenessAt(this.globeStops, this.zoom)) {
+        // (A conic projection, whose name has a space, keeps its world in view on the plane once reproject.ts has loaded.)
+        if (this.flat?.includes(' ')) { if (globenessAt(this.globeStops, this.zoom)) this.globe?.keep?.(this, keepZoom); }
+        else if (this.flat && globenessAt(this.globeStops, this.zoom)) {
             const Y = (lat: number) => flatY(this.flat!, lat), cos = (lat: number) => Math.cos(Math.min(lat, MAX_LAT) * Math.PI / 180), abs = Math.abs(this.lat);
             const out = (lat: number) => Y(lat) + this.height / 2 / (this.worldSize / (2 * Math.PI * cos(keepZoom ? lat : abs))) > Y(90);
             if (out(abs)) {
@@ -879,8 +904,10 @@ export class Transform {
         const mid = [quad.reduce((t, q) => t + q[0], 0) / quad.length, quad.reduce((t, q) => t + q[1], 0) / quad.length];
         const d = this.cameraDistance, ws = this.worldSize, cx = this.mx, cy = this.my;
         // (The rule takes the height of the camera above the plane of the center, as MapLibre GL JS does, also when the center
-        // has an `elevation` above flat ground (#1854). Above a pitch of 90 the camera can be below that plane.)
-        const cam = this.cameraPosition(), camZ = Math.max(1e-3 * d, Math.abs(Math.cos(this.pitch * Math.PI / 180) * d)) / ws;
+        // has an `elevation` above flat ground (#1854). Above a pitch of 90 the camera can be below that plane. At a pitch of
+        // 90, to which terrain can raise a camera, that height is almost 0, as in MapLibre GL JS: the tile under the camera
+        // takes the deepest level and the tiles beside the camera's tiles keep their own level (#4147).)
+        const cam = this.cameraPosition(), camZ = Math.abs(Math.cos(this.pitch * Math.PI / 180) * d) / ws;
         // Separating-axis test between that convex area and a tile's square.
         const overlaps = (x0: number, y0: number, x1: number, y1: number) => {
             if (Math.max(...quad.map(q => q[0])) < x0 || Math.min(...quad.map(q => q[0])) > x1 || Math.max(...quad.map(q => q[1])) < y0 || Math.min(...quad.map(q => q[1])) > y1) return false;

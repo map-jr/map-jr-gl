@@ -293,6 +293,22 @@ server render: the layer "<id>" has a line-blur that differs between features, a
 <member> is not available in @map-jr/map-jr-gl/maplibre-compat. Remove the use, or see docs/reference/maplibre-differences.md for what replaces it.
 ```
 
+## E4107
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E4107 https://map-jr.org/e/4107 projection=… center=… parallels=… defaultCenter=… defaultParallels=…
+```
+
+`Development build`
+
+```text
+The projection "<projection>" cannot take the center [<center>] and the parallels [<parallels>], so it uses the center [<defaultCenter>] and the parallels [<defaultParallels>]. Give "center" as [longitude, latitude] and "parallels" as two latitudes between -90 and 90 whose sum is not 0.
+```
+
 ## E8
 
 `Warning` `Main API` `Development build only`
@@ -2615,6 +2631,54 @@ the style: the code for metadata["map-jr:images"] did not load, so the map has n
 <call>: tileWorkers: <written> is not a positive integer, so the map uses the default number of tile workers. Write a whole number from 1 up, for example tileWorkers: 2, or leave it out.
 ```
 
+## E4264
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E4264 https://map-jr.org/e/4264 lng=… lat=…
+```
+
+`Development build`
+
+```text
+new LngLat(<lng>, <lat>): the longitude and the latitude must be numbers. Pass two finite numbers.
+```
+
+## E14264
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E14264 https://map-jr.org/e/14264 lng=… lat=…
+```
+
+`Development build`
+
+```text
+new LngLat(<lng>, <lat>): the latitude must be between -90 and 90. Pass a latitude in that range.
+```
+
+## E24264
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E24264 https://map-jr.org/e/24264
+```
+
+`Development build`
+
+```text
+LngLat.convert(): the argument must be a LngLat, an object {lng, lat} or {lon, lat}, or an array [lng, lat]. Pass one of these.
+```
+
 ## E65
 
 `Error` `Main API`
@@ -3037,6 +3101,24 @@ The registry of `<MapJrImage>` in this server process is full (1000 new images),
 new Map(): "<member>" is not an option of the map, so it has no effect. Did you mean "<near>"? Check the spelling against the options of MapLibre GL JS, or remove "<member>".
 ```
 
+## E4272
+
+`Warning` `Both entries`
+
+A property of a GeoJSON feature is an object whose own "toString" and "valueOf" are not functions (for example {"toString": 1, "valueOf": 1}), and "text-field" or "icon-image" reads it with a token, an expression or "concat", "format", "upcase" or "downcase". Such a value cannot become text. It gives no text, and the other features of the source are drawn.
+
+`Production build`
+
+```text
+[map-jr-gl] E4272 https://map-jr.org/e/4272 where=…
+```
+
+`Development build`
+
+```text
+<where>: a feature has a value that cannot become text, so it gives no text there. Give the property a string or a number.
+```
+
 ## E4073
 
 `Error` `Both entries`
@@ -3179,6 +3261,14 @@ controls: an item has no "key", so the map leaves it out. Build each item with a
 
 ```text
 renderToImage(): "inlineImages" has no effect, because the image always embeds raster tiles and icons. Remove "inlineImages".
+```
+
+## E4282
+
+`Warning` `Server renderer`
+
+```text
+server render: the data of the GeoJSON source "<source>" could not be read, so the source draws nothing. Check its "data". The error: <reason>
 ```
 
 ## E583

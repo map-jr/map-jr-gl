@@ -329,9 +329,11 @@ export interface MapDescription extends MapSetup {
     /** Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. */
     controls?: ControlSpec[] | null;
     /**
-     * The projection in place of the `projection` of the style, as `{type: 'globe'}`: `type` is `mercator`, `globe`,
-     * `equal-earth`, `equirectangular`, `identity` or a name of `addProjection` (`EPSG:3413`). Without this field, the map uses the projection of the style. A globe changes to
-     * Mercator between zoom 11 and 12, and `equal-earth` and `equirectangular` between zoom 4 and 8. `identity` is the
+     * The projection in place of the `projection` of the style, as `{type: 'globe'}`: `type` is a built-in name, such as
+     * `equal-earth` or `albers`, or a name of `addProjection` (`EPSG:3413`). The built-in names are `mercator`, `globe`,
+     * `equal-earth`, `equirectangular`, `albers`, `lambert-conformal-conic` and `identity`. Without this field, the map uses the projection of the style. A globe changes to
+     * Mercator between zoom 11 and 12, and `equal-earth`, `equirectangular`, `albers` and `lambert-conformal-conic` between zoom 4 and 8. The two conic
+     * projections take `center` and `parallels`, as `{type: 'albers', center: [-96, 37.5], parallels: [29.5, 45.5]}`. `identity` is the
      * built-in projection of MapLibre GL JS 6 for image-space maps: x is the longitude and y the latitude, tile 0/0/0
      * spans -90..90 on both axes, and the world has no copies.
      */
@@ -387,7 +389,8 @@ export interface MapDescription extends MapSetup {
     renderWorldCopies?: boolean | null;
     /**
      * Whether the map draws a faint grid where it has no tile to draw yet, nor a tile of another
-     * zoom level that stands in, so that a movement shows while the tiles load. `true` takes the color of the lines from the
+     * zoom level that stands in, so that a movement shows while the tiles load. A tile of a source that only `hillshade`
+     * or `color-relief` layers use does not count, unless the map draws no other source of tiles. `true` takes the color of the lines from the
      * background of the style (darker on a light background, lighter on a dark one), a CSS color sets it, and `false`
      * turns the grid off. The grid follows the pitch, the globe and 3D terrain, and a style without a source of tiles has none.
      * @default true

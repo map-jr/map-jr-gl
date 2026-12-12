@@ -280,9 +280,9 @@ function flight(tr: Transform, to: Transform, [rho, speed, screenSpeed, minZoom,
     const [pt, pr, pb, pl] = to.padding, world = tr.worldSize;
     // On the globe (as in MapLibre GL JS): the zooms are those of the same size of the globe at the equator (see
     // `keepSize`), and the length of the way is that of the great circle on the globe at the start, in pixels.
-    const z = (t: Transform, zoom = t.zoom) => globe ? zoom + keepSize(t.lat, 0) : zoom, z0 = z(tr), z1 = z(to);
+    const z = (t: Transform, zoom = t.zoom) => globe ? zoom + keepSize(t.scaleLat(), 0) : zoom, z0 = z(tr), z1 = z(to);
     const cos = (lat: number) => Math.cos(lat * Math.PI / 180), arc = () => Math.acos(clamp(Math.sin(tr.lat * Math.PI / 180) * Math.sin(to.lat * Math.PI / 180) + cos(tr.lat) * cos(to.lat) * cos(to.lng - tr.lng), -1, 1));
-    const u1 = globe ? arc() * world / (2 * Math.PI * cos(Math.min(Math.abs(tr.lat), 85.051129))) : Math.hypot((to.mx - tr.mx) * world, (to.my - tr.my) * world);
+    const u1 = globe ? arc() * world / (2 * Math.PI * cos(Math.min(Math.abs(tr.scaleLat()), 85.051129))) : Math.hypot((to.mx - tr.mx) * world, (to.my - tr.my) * world);
     const w0 = Math.max(tr.width - pl - pr, tr.height - pt - pb), w1 = w0 / 2 ** (z1 - z0);
     if (minZoom > -99) rho = Math.sqrt(w0 / 2 ** (Math.max(z(to, tr.minZoom), Math.min(z(to, minZoom), z0, z1)) - z0) / u1 * 2);
     const rho2 = rho * rho, zr = (i: number) => {
@@ -341,7 +341,7 @@ function pose(tr: Transform, e: Ease, k: number) {
     if (e.around && e.anchor) tr.setLocationAt(e.anchor[0], e.anchor[1], e.around[0], e.around[1]);
     else if (e.way) { [tr.lng, tr.lat] = globeWay(e.way, part); tr.constrain(); }
     else { [tr.lng, tr.lat] = tr.toLngLat(v[0], v[1]); tr.constrain(); }
-    if (e.globe) { tr.zoom = clamp(v[2] + keepSize(0, tr.lat), tr.minZoom, tr.maxZoom); tr.constrain(); }
+    if (e.globe) { tr.zoom = clamp(v[2] + keepSize(0, tr.scaleLat()), tr.minZoom, tr.maxZoom); tr.constrain(); }
 }
 const defaultEasing = bezier(0.25, 0.1, 0.25, 1), inertiaEasing = bezier(0, 0, 0.3, 1);
 const WHEEL_STEP = 4.000244140625, WHEEL_RATE = 1 / 450, TRACKPAD_RATE = 1 / 100;
@@ -1333,7 +1333,7 @@ export class Engine {
                 const short = (d: number) => ((d + 180) % 360 + 360) % 360 - 180, db = short(to.bearing - tr.bearing);
                 // On the globe the zoom is animated as the zoom that the same size of the globe has at the equator, so
                 // that the globe keeps its size while the center moves north or south (as in MapLibre GL JS).
-                const globe = !!tr.globeness && !c.around, z = (t: Transform) => globe ? t.zoom + keepSize(t.lat, 0) : t.zoom;
+                const globe = !!tr.globeness && !c.around, z = (t: Transform) => globe ? t.zoom + keepSize(t.scaleLat(), 0) : t.zoom;
                 const fly = c.fly && flight(tr, to, c.fly, c.duration, globe);
                 this.ease = {
                     from: [tr.mx, tr.my, z(tr), tr.bearing, tr.pitch, ...tr.padding, tr.roll], to: [to.mx, to.my, z(to), tr.bearing + db, to.pitch, ...(c.padding ?? tr.padding), tr.roll + short(to.roll - tr.roll)],
@@ -2745,7 +2745,7 @@ export class Engine {
         if (globeness) {
             // (The shader of the globe takes the longitude from the center: its x as a float, with sin and cos of exactly that x.)
             const f = tr.globe!.frame(tr), x = Math.fround(tr.mx - Math.floor(tr.mx)), a = (x - 0.5) * 2 * Math.PI;
-            globeScene = {m: Float32Array.from(f.m), horizon: f.horizon, cam: f.cam, rays: tr.globe!.rays(tr), t: globeness, cosLat: Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * Math.PI / 180), lng: [x, Math.sin(a), Math.cos(a)], tiles: tr.tileCover(0, 5, TILE_SIZE)};
+            globeScene = {m: Float32Array.from(f.m), horizon: f.horizon, cam: f.cam, rays: tr.globe!.rays(tr), t: globeness, cosLat: Math.cos(Math.min(Math.abs(tr.scaleLat()), 85.051129) * Math.PI / 180), lng: [x, Math.sin(a), Math.cos(a)], tiles: tr.tileCover(0, 5, TILE_SIZE)};
         }
         // (The tiles of the grid of `loadingGrid`: the tiles of the view of the source with the most tiles, see `drawGrid`.)
         let gridTiles: TileID[] = [];

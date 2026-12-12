@@ -57,7 +57,7 @@ The fields with an object, a list or a function as value have no attribute: set 
 | `min-zoom`, `max-zoom`, `max-pitch`, `center-elevation` | `minZoom`, `maxZoom`, `maxPitch`, `centerElevation` | A number. |
 | `padding` | `padding` | A number of CSS pixels for each side. |
 | `interactive-layers` | `interactiveLayers` | The ids of style layers with spaces between them. |
-| `projection` | `projection.type` | `mercator`, `globe`, `equal-earth`, `equirectangular`, `identity`, or a name of `addProjection` such as `EPSG:3413`. For a projection with more fields, set the property `projection`. |
+| `projection` | `projection.type` | `mercator`, `globe`, `equal-earth`, `equirectangular`, `identity`, or a name of `addProjection`. For `albers`, `lambert-conformal-conic` and other fields, set the property `projection`. |
 | `hover-state`, `cooperative-gestures`, `antialias` | `hoverState`, `cooperativeGestures`, `antialias` | A boolean attribute: present is `true`. |
 | `no-interactive` | `interactive` | A boolean attribute: present is `false`. To turn off single gestures, set the property `interactive` to an object such as `{scrollZoom: false}`. |
 | `no-render-world-copies` | `renderWorldCopies` | A boolean attribute: present is `false`. |

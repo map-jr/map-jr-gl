@@ -39,7 +39,7 @@ const map = createMap('map', {
 | [`images`](#images) | `Record<string, ImageInput> \| null` | | Images for `icon-image` and the pattern properties of style layers, by name: an SVG document as a string, the URL of an image, or `{image, width, height}`. |
 | [`sprite`](#sprite) | [`SpriteInput`](#spriteinput)`[] \| null` | | Sprites to add to the sprite of the style, as `[{id: 'pins', url: 'https://example.com/sprites/pins'}]`. |
 | [`controls`](#controls) | `ControlSpec[] \| null` | | Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. |
-| [`projection`](#projection) | `ProjectionSpecification \| null` | | The projection in place of the `projection` of the style, as `{type: 'globe'}`: `type` is `mercator`, `globe`, `equal-earth`, `equirectangular`, `identity` or a name of `addProjection` (`EPSG:3413`). |
+| [`projection`](#projection) | `ProjectionSpecification \| null` | | The projection in place of the `projection` of the style, as `{type: 'globe'}`: `type` is a built-in name, such as `equal-earth` or `albers`, or a name of `addProjection` (`EPSG:3413`). |
 | [`globalState`](#globalstate) | `Record<string, unknown> \| null` | | Values for the `global-state` expressions of the style, by name, for example `{season: 'winter'}`. |
 | [`interactiveLayers`](#interactivelayers) | `string[] \| null` | | The ids of the style layers that respond to the pointer: their features appear in [`state.hover`](state.md#mapstate) and in `onClick`. |
 | [`hoverState`](#hoverstate) | `boolean \| null` | `false` | Whether the top feature of `interactiveLayers` under the pointer has the feature state `hover: true`, for `feature-state` expressions. |
@@ -156,6 +156,28 @@ A source has one of the types of the MapLibre style specification, `video` and `
 A `url` of a `vector`, `raster` or `raster-dem` source that ends in `.pmtiles` (the query and the hash are ignored, and the case does not matter) reads a PMTiles archive, for example `url: 'https://example.com/world.pmtiles'`. See [PMTiles](../recipes/pmtiles.md).
 
 To change the features of a GeoJSON source, set them in [`data`](#data). A changed source in `sources` [loads the style again](#style).
+
+### `sparse`
+
+A `vector` source is sparse by default in `@map-jr/map-jr-gl`: where the server answers a tile with HTTP 404, the map
+draws the nearest ancestor tile that the server has, cut to the area of the missing tile. A tileset that leaves out
+empty tiles (open ocean, for example) then shows no holes.
+
+The map requests the ancestors one zoom level at a time until one answers with a tile, so a tile that answers 404 costs
+more requests. The tiles of one view share them. The server render (`renderToSVG`, `renderToImage`) builds
+the tile from its ancestor in the same way. A tile that answers 204 is empty on purpose and draws nothing. A
+source whose server answers 404 for many tiles and that needs no stand-in sets `sparse: false`.
+
+| Value | Result |
+|---|---|
+| `true` or not set | A tile that answers 404 draws its nearest ancestor. This is the default. |
+| `false` | A tile that answers 404 draws nothing. |
+
+`sparse` of the source in the style or in `sources` comes first, then `sparse` of its TileJSON. A key of a source that
+has a `url` and whose value is `undefined` counts as not set, so the TileJSON gives the value (`sparse` and each other
+key). The entry `@map-jr/map-jr-gl/maplibre-compat` keeps `false` as the default, as the style specification and
+MapLibre GL JS do. See
+[A vector tile that the server does not have](maplibre-differences.md#a-vector-tile-that-the-server-does-not-have-and-the-source-property-sparse).
 
 ### Size bounds of files
 
@@ -746,6 +768,8 @@ See [Controls](controls.md) for the functions and their options.
 | `{type: 'vertical-perspective'}` | A globe at every zoom. |
 | `{type: 'equal-earth'}` | The world in the Equal Earth projection, which turns into Mercator between zoom 4 and 8. |
 | `{type: 'equirectangular'}` | The world with longitude as x and latitude as y, which turns into Mercator between zoom 4 and 8. |
+| `{type: 'albers', center: [-96, 37.5], parallels: [29.5, 45.5]}` | The world in the Albers equal-area conic projection, which turns into Mercator between zoom 4 and 8. |
+| `{type: 'lambert-conformal-conic', center: [-96, 37.5], parallels: [33, 45]}` | The hemisphere of the parallels in the Lambert conformal conic projection, which turns into Mercator (the whole world) between zoom 4 and 8. |
 | `{type: 'identity'}` | The flat map in the built-in projection `identity` of MapLibre GL JS 6, for image-space maps. |
 | `{type: 'EPSG:3413'}` | The flat map in a projection that the page registered with [`addProjection`](exports.md#addprojection) under that name. |
 | `{type: 'ESRI:54009'}` | The world in a projection that the page registered with [`addProjection`](exports.md#a-projection-of-the-world-without-a-tile-grid) without a tile grid, which turns into Mercator between zoom 4 and 8. |
@@ -778,6 +802,42 @@ In `equal-earth`, `equirectangular` and a projection of `addProjection` without 
 - The edge of the world is not smoothed: the outline has no antialiasing.
 - The names `equal-earth` and `equirectangular` are names of this library. MapLibre GL JS 6.21 ships neither, and a
   later MapLibre GL JS may use other names.
+
+`albers` and `lambert-conformal-conic` are conic projections for a map of one country or one region. They follow the
+list above, with these differences:
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `center` | `[number, number]` | `[-96, 37.5]` in `albers`, `[0, 30]` in `lambert-conformal-conic` | The longitude and the latitude of the origin, in degrees. The longitude is the central meridian. |
+| `parallels` | `[number, number]` | `[29.5, 45.5]` in `albers`, `[30, 30]` in `lambert-conformal-conic` | The two standard parallels, in degrees, where the scale is true. Two equal values give a cone with one standard parallel. |
+
+- The central meridian stays at the longitude of `center`, so north is up only there. Away from it, north leans toward
+  the apex of the cone: at 21 degrees east of the central meridian of the default `albers`, by 12.7 degrees. The view
+  does not turn as it pans.
+- The view keeps the world in view, as Equal Earth does, but on the plane of the cone: along each axis, the center
+  stays at the middle of the world while the world is smaller than the view, and the edge of the world does not come
+  inside the view while it is larger. The world goes up to the latitudes of Mercator (85.05 degrees) here. In `albers`
+  the lowest zoom is `minZoom` (-2 by default), where the world is small in the middle of the view.
+- `lambert-conformal-conic` draws only the hemisphere of its parallels, from the equator: the northern hemisphere for
+  parallels north of the equator, and the southern one for parallels south of it. The other hemisphere would be a ring
+  many times larger than this one, so the whole map would not fit a phone. The view does not zoom out past the zoom at
+  which this hemisphere fits the view in width and in height (or past `minZoom`, when that is higher): on a view of
+  390 by 600 pixels with the `center` [-96, 38] and the `parallels` [33, 45], that zoom is -0.05.
+- Between zoom 4 and 8 the cut of `lambert-conformal-conic` moves from the equator past the far pole, and from zoom 8
+  Mercator draws the whole world. Below zoom 4, `view.bounds` stops at the equator, and reaches the pole and all
+  longitudes when the pole is in view. A label anchored in the other hemisphere is not placed, and `isLocationOccluded`
+  (in `@map-jr/map-jr-gl/maplibre-compat`) is `true` there.
+- Below zoom 4, the zoom gives the scale of Mercator at the latitude of `center`, wherever the center of the view is: a
+  pan does not change the size of the world, and each step of a zoom changes it by the same amount. Between zoom 4 and
+  8 the scale goes over to that of Mercator at the center of the view.
+- Below zoom 8, the longitude of the center in the state (`view.center`) stays within 180 degrees of the central
+  meridian, and can be past -180 or 180: `-186` for 174 degrees east with the central meridian -96.
+- `albers` keeps areas. `lambert-conformal-conic` keeps shapes.
+- A `center` or `parallels` that is not two numbers, a latitude past 90, or parallels whose sum is 0 (a cylinder and not
+  a cone) writes a warning once, and the map uses the defaults.
+- The fields take plain values. An `interpolate` on `zoom` between these names and `mercator` is not supported.
+- The names follow `albers` and `lambertConformalConic` of the Mapbox style specification, in the kebab case of the other
+  names of this library. MapLibre GL JS 6.21 has neither.
 
 In `identity`:
 
@@ -930,7 +990,11 @@ While the tiles of a place load, the map draws a faint grid of small squares the
 flight shows its movement before the tiles arrive.
 
 The grid is drawn only on the tiles of the view where no source has a tile to draw, nor a tile of another zoom level
-that stands in for it. It is drawn over the `background` layers and below the other layers, and it follows the pitch,
+that stands in for it. A tile of a source that only `hillshade` or `color-relief` layers use does not count, so the grid
+also shows where the shading has arrived and the other tiles have not. When the map draws no other source of tiles at
+the current zoom, the tiles of such a source count.
+
+The grid is drawn over the `background` layers and below the other layers, and it follows the pitch,
 the globe and 3D terrain. A map whose style has no source of tiles draws no grid.
 
 | Value | Effect |

@@ -9,7 +9,7 @@ import {LINE_VERTEX, buildTile, tessellate, type Batch} from '../../src/tiles/ti
 import {queryTile} from '../../src/tiles/query.ts';
 import {sampleElevation} from '../../src/tiles/elevation.ts';
 import {CollisionGrid, renderItems} from '../../src/labels/placement.ts';
-import {fillTemplate, sizedSVG, svgSize, templateSlots, VARIANT} from '../../src/style/markers.ts';
+import {escapeXML, fillTemplate, sizedSVG, svgSize, templateSlots, VARIANT} from '../../src/style/markers.ts';
 import {renderToSVG} from '../../src/server.ts';
 import {cleanCredits} from '../../src/server/svg.ts';
 import {decodePNG, decodeWebPLossless} from '../../src/server/webp.ts';
@@ -97,6 +97,19 @@ test('transform: with a center elevation above flat ground the pitched tile cove
     const t = new Transform(); t.width = 800; t.height = 500; t.maxPitch = 105;
     t.set([-74.01318, 40.713], 15.5, -17.6, 85); t.elevation = 541;
     assert.equal(t.tileCover(0, 14).map(c => c.key).sort().join(' '), '10/300/384 11/602/768 11/603/768 12/1204/1538 12/1204/1539 12/1205/1538 12/1206/1538 13/2410/3078 13/2410/3079 13/2411/3078 13/2411/3079 13/2412/3078 13/2412/3079 14/4823/6160 6/18/23');
+});
+
+test('transform: at a pitch of 90 the pitched tile cover takes the levels of MapLibre GL JS (#4147)', () => {
+    // The camera of the render test high-pitch/terrain-pitch95 after the terrain raised it to pitch 90, on flat ground. The
+    // list is `map.coveringTiles({tileSize: 256, maxzoom: 17, roundZoom: true})` of MapLibre GL JS 6.21.0 on that 512x512
+    // map (measured 2026-12-11 in headless Chromium). The camera is almost at the height of the center, so the tile beside
+    // the camera's own tiles keeps its level: 12/2178/1435 and not its child 13/4357/2870. (The culling differs: MapLibre GL
+    // JS keeps two tiles under the camera that this cover leaves out, and this cover keeps two tiles below zoom 9 at the horizon.)
+    const maplibre = '10/545/358 11/1088/716 11/1089/716 12/2178/1434 12/2178/1435 12/2179/1434 13/4358/2870 15/17432/11484 15/17432/11485 15/17433/11484 17/69732/45940 9/272/178'.split(' ');
+    const t = new Transform(); t.width = 512; t.height = 512; t.maxPitch = 180;
+    t.set([11.52517, 47.34487], 13.0055, 0, 90); t.elevation = 1500;
+    const cover = t.tileCover(0, 17, 256, true).map(c => c.key);
+    assert.ok(cover.includes('12/2178/1435') && cover.every(k => +k.split('/')[0] < 9 || maplibre.includes(k)), cover.join(' '));
 });
 
 test('easing: bezier hits its endpoints and is monotonic', () => {
@@ -1493,4 +1506,8 @@ test('parseSVG skips a long prolog in linear time (#3234)', () => {
     const so = Math.max(open(2000), 1), bo = open(16000);
     assert.ok(bo < so * 8 * 4, `16000 unclosed comments took ${bo} ms, 2000 took ${so} ms`);
     assert.match(sizedSVG('<!--a-->'.repeat(5000) + '<svg width="9" height="9"></svg>', 2, 2), /width="2"/);
+});
+
+test('escapeXML drops the characters that XML 1.0 does not allow and keeps tab, LF and CR (#4267)', () => {
+    assert.equal(escapeXML('a\u000bb\u000cc￾d￿e\u0000f\u001fg\t\n\r<'), 'abcdefg\t\n\r&#60;');
 });

@@ -1,6 +1,8 @@
 export {Map, Map as MapLibreMap} from './compat/compat-map.ts';
 export {InteractionHandler, type RenderedFeature, type PointLike, type FeatureOptions, type FeaturePlace} from './page/map.ts';
 export {addProtocol, removeProtocol, type ProtocolFunction} from './page/protocols.ts';
+import {addLngLatBoundsMethods} from './compat/lnglat-extras.ts';
+addLngLatBoundsMethods();
 export {LngLat, LngLatBounds, type LngLatInput, type LngLatBoundsInput} from './geo/lnglat.ts';
 export type {Anchor} from './style/markers.ts';
 export type {FeatureQuery} from './engine/engine.ts';
@@ -12,7 +14,7 @@ export {AttributionControl, type Control, type ControlPosition} from './controls
 // with `new` and MapLibre GL JS calls `onAdd` and their methods synchronously, and 11 of 65 packages use them; #3166.)
 export {NavigationControl, ScaleControl, GeolocateControl, TerrainControl, LogoControl} from './controls/controls-more.ts';
 export type {MarkerOptions, PopupOptions} from './page/overlays.ts';
-import {Marker as CoreMarker, Popup as CorePopup, type MarkerOptions, type PopupOptions} from './page/overlays.ts';
+import {pin, Marker as CoreMarker, Popup as CorePopup, type MarkerOptions, type PopupOptions} from './page/overlays.ts';
 /** Options of MapLibre GL JS that `Marker` and `Popup` accept with no effect: each warns once per page. */
 const noEffect: Record<string, 1> = {};
 const accepted = (type: string, options: Record<string, unknown>, names: string[]) => {
@@ -101,7 +103,10 @@ export {Evented};
  * option `subpixelPositioning` of MapLibre GL JS.
  */
 export class Marker extends CoreMarker {
-    constructor(options: MarkerOptions = {}) { super(options); this.setSubpixelPositioning(!!options.subpixelPositioning); }
+    // The pin of the compat entry has its tip 35 pixels from the top of its box, as in MapLibre GL JS.
+    protected override makePin(options: MarkerOptions) { return pin(options, 35); }
+    // The default pin has the anchor `center` and the offset [0, -14], as in MapLibre GL JS. The main entry keeps `bottom` and [0, 0].
+    constructor(options: MarkerOptions = {}) { super(options.element ? options : {...options, anchor: options.anchor ?? 'center', offset: options.offset ?? [0, -14]}); this.setSubpixelPositioning(!!options.subpixelPositioning); }
     /**
      * Places the marker on fractions of a pixel (`true`) or on whole pixels (`false`, the default). As in MapLibre GL JS,
      * a marker without it is on fractions of a pixel while the map moves and on a whole pixel after `moveend` (#2160), and `setLngLat` rounds even while the map moves (#2226).

@@ -1264,43 +1264,62 @@ try {
             await page.evaluate(() => scrollTo(0, 0));
             await page.waitForFunction(() => scrollY === 0);
 
+            // The panel is one set of sections (components/home/HomeDemo.vue); `section` opens one by the text of its trigger.
+            const section = async label => {
+                const trigger = page.locator('[data-home-demo] [data-slot="trigger"]', {hasText: label}).first();
+                if (await trigger.getAttribute('data-state') !== 'open') await trigger.click();
+            };
             // A choice of the panel changes the description of the map, and the text of the description shows the change.
-            await page.locator('[data-home-demo] [data-choice="ja"]').click();
+            await page.locator('[data-home-demo] [aria-label="Language of the names"]').click();
+            await page.getByRole('option', {name: '日本語'}).click();
             const language = await page.waitForFunction(() => document.querySelector('[data-home-map]').__homeMap.description.globalState?.language === 'ja', null, {timeout: 5000}).then(() => true, () => false);
             check('home page: the choice "日本語" sets the global state `language` of the map', language);
             check('home page: the description of the panel shows the choice', (await page.locator('[data-home-code]').textContent()).includes("globalState: {language: 'ja'}"));
             // The choice "Dark" changes the map and not the page.
             const pageDark = () => page.evaluate(() => document.documentElement.classList.contains('dark'));
             const wasDark = await pageDark();
-            await page.locator('[data-home-demo] [data-choice="dark"]').click();
+            await page.locator('[aria-label="Color scheme of the map"] [data-choice="dark"]').click();
             const mapDark = await page.waitForFunction(() => document.querySelector('[data-home-map]').__homeMap.state.get().colorScheme === 'dark', null, {timeout: 5000}).then(() => true, () => false);
             check('home page: the choice "Dark" of the panel makes the map dark and leaves the page as it was', mapDark && await pageDark() === wasDark);
-            await page.locator('[data-home-demo] [data-choice="light"]').click();
-            // Another demo flies the camera to its place and draws its markers.
-            await page.locator('[data-demo-tab="markers"]').click();
-            const flight = await page.waitForFunction(() => document.querySelector('[data-home-map]').dataset.camera || false, null, {timeout: 15000}).then(handle => handle.jsonValue(), () => '');
-            check('home page: the camera flies to the place of another demo', flight === 'fly', flight);
-            const layers = await page.waitForFunction(() => document.querySelector('[data-home-map]').__homeMap.description.layers?.[0]?.id === 'places', null, {timeout: 5000}).then(() => true, () => false);
-            check('home page: the demo "Markers" adds its symbol layer to the map', layers);
-            // A click on the map adds a marker of the visitor.
+            await page.locator('[aria-label="Color scheme of the map"] [data-choice="light"]').click();
+            // After a use of the panel, the wheel zooms the map (the map leaves cooperative gestures).
+            check('home page: after a use of the panel the map has no cooperative gestures', await page.evaluate(() => document.querySelector('[data-home-map]').__homeMap.description.cooperativeGestures !== true));
+            // The panel has nine sections, and each trigger is inside the panel.
+            const sections = await page.locator('[data-home-demo]').evaluate(panel => {
+                const box = panel.getBoundingClientRect();
+                const triggers = [...panel.querySelectorAll('[data-slot="trigger"]')].map(trigger => trigger.getBoundingClientRect());
+                return {count: triggers.length, inside: triggers.every(trigger => trigger.left >= box.left - 0.5 && trigger.right <= box.right + 0.5)};
+            });
+            check('home page: the panel has nine sections inside it', sections.count === 9 && sections.inside, JSON.stringify(sections));
+            // Markers: "+1,000" adds the symbol layer of the markers, which fills in over a few frames.
+            await section('Markers');
+            await page.locator('[data-home-add="1000"]').click();
+            const layers = await page.waitForFunction(() => document.querySelector('[data-home-map]').__homeMap.description.layers?.some(layer => layer.id === 'places'), null, {timeout: 5000}).then(() => true, () => false);
+            check('home page: "+1,000" of the section Markers adds the symbol layer of the markers', layers);
+            const thousand = await page.waitForFunction(() => document.querySelector('[data-home-added]')?.textContent.includes('1,000'), null, {timeout: 15000}).then(() => true, () => false);
+            check('home page: the markers reach the number that was added', thousand, await page.locator('[data-home-added]').textContent());
+            // With "Adds a marker", a click on the map adds one more.
+            await section('Click');
+            await page.locator('[aria-label="What a click on the map does"] [data-choice="marker"]').click();
             const stageBox = await page.locator('[data-home-map]').boundingBox();
             await page.waitForFunction(() => document.querySelector('[data-home-map]').dataset.mapState === 'idle', null, {timeout: 60000}).catch(() => {});
             await page.mouse.click(stageBox.x + stageBox.width / 2, stageBox.y + stageBox.height / 2);
-            const added = await page.getByText('1 added with a click.').waitFor({timeout: 5000}).then(() => true, () => false);
-            check('home page: a click on the map in the demo "Markers" adds a marker', added);
-            // The demo "Camera": a slider sets the pitch of the map, and the panel shows the view of the map.
-            await page.locator('[data-demo-tab="camera"]').click();
-            await page.waitForFunction(() => document.querySelector('[data-home-map]').dataset.mapState === 'idle', null, {timeout: 60000}).catch(() => {});
-            await page.locator('[data-home-slider="pitch"]').fill('20');
-            const pitched = await page.waitForFunction(() => Math.round(document.querySelector('[data-home-map]').__homeMap.state.get().view.pitch) === 20, null, {timeout: 5000}).then(() => true, () => false);
-            check('home page: the slider "Pitch" of the demo "Camera" sets the pitch of the map', pitched);
+            const added = await page.waitForFunction(() => document.querySelector('[data-home-added]')?.textContent.includes('1,001'), null, {timeout: 5000}).then(() => true, () => false);
+            check('home page: a click on the map with "Adds a marker" adds a marker', added, await page.locator('[data-home-added]').textContent());
+            await page.locator('[aria-label="What a click on the map does"] [data-choice="popup"]').click();
+            // View: the slider "Pitch" sets the pitch of the map (the key End sets its highest value, 85).
+            await section('View');
+            await page.locator('[data-home-slider="pitch"] [role="slider"]').focus();
+            await page.keyboard.press('End');
+            const pitched = await page.waitForFunction(() => Math.round(document.querySelector('[data-home-map]').__homeMap.state.get().view.pitch) === 85, null, {timeout: 5000}).then(() => true, () => false);
+            check('home page: the slider "Pitch" sets the pitch of the map', pitched);
             // A place of "Fly to" is a flight, also when it is far: on the way the map is between the two places. The flight
             // starts after `preload: true` has waited up to 2 s for tiles and lasts 5 s. The samples run until the map has
             // stopped at Tokyo, for at most 30 s. In software WebGL on a busy machine a frame can take longer than the whole
             // flight, and then the view changes once, at the end (#4018); the map is "moving" for the time of the flight all
             // the same, and a jump or an ease of 500 ms is not. So the flight shows in a view between the places, or in
             // 4.5 s of `moving` when the samples show fewer than 3 places (rounded to degrees).
-            await page.locator('[data-choice="place-Tokyo"]').click();
+            await page.locator('[data-home-demo] [data-place="Tokyo"]').click();
             const flying = await page.evaluate(() => new Promise(done => {
                 const map = document.querySelector('[data-home-map]').__homeMap;
                 const start = map.state.get().view.center[0], seen = [];
@@ -1319,33 +1338,29 @@ try {
                 }, 50);
             }));
             check('home page: "Fly to" Tokyo flies and does not jump', flying.between || flying.views < 3 && flying.took >= 4500, `${flying.seen}, ${flying.views} places, moving for ${Math.round(flying.took)} ms`);
-            // The demo "Query": a click asks the map, and the panel shows the answer.
-            await page.locator('[data-demo-tab="query"]').click();
-            const answerHeight = () => page.locator('[data-home-answer]').evaluate(element => element.getBoundingClientRect().height);
-            const emptyHeight = await answerHeight();
-            // The click waits for the flight to the Alps, which a click would stop.
+            check('home page: the camera of "Fly to" is a flight', await page.locator('[data-home-map]').getAttribute('data-camera') === 'fly');
+            // A click shows a popup with the features and the elevation at the point. "Hillshade and contours" goes to the
+            // Matterhorn in the style Elevation, which has elevation tiles.
+            await page.locator('[data-home-demo] [data-place="Matterhorn"]').click();
             await homeStopped(page);
             await page.mouse.click(stageBox.x + stageBox.width / 2, stageBox.y + stageBox.height / 2);
-            const answered = await page.locator('[data-home-answer]').getByText('queryFeatures:').waitFor({timeout: 15000}).then(() => true, () => false);
-            // The box of the answer has a fixed height, so the panel and the page do not move when the answer arrives.
-            check('home page: the box of the answer of the demo "Query" keeps its height', emptyHeight > 100 && Math.abs(await answerHeight() - emptyHeight) < 0.5, `${emptyHeight} -> ${await answerHeight()}`);
-            // A second click keeps the first answer until the new one is there: the text of the empty box does not flash.
+            const answered = await page.locator('[data-home-answer]').getByText('queryElevation').waitFor({timeout: 15000}).then(() => true, () => false);
+            check('home page: a click shows a popup with the features and the elevation at the point', answered && /queryElevation: -?[\d,]+ m/.test(await page.locator('[data-home-answer]').textContent()), answered ? await page.locator('[data-home-answer]').textContent() : 'no popup');
+            // A second click keeps the first answer until the new one is there: the text "Asking the map…" does not flash.
             await page.evaluate(() => {
-                const box = document.querySelector('[data-home-answer]');
                 window.__homeFlash = false;
-                new MutationObserver(() => { if (box.textContent.includes('Nothing is asked yet')) window.__homeFlash = true; }).observe(box, {childList: true, subtree: true, characterData: true});
+                new MutationObserver(() => { if (document.querySelector('[data-home-answer]')?.textContent.includes('Asking the map')) window.__homeFlash = true; }).observe(document.body, {childList: true, subtree: true, characterData: true});
             });
             await page.mouse.click(stageBox.x + stageBox.width / 2 + 40, stageBox.y + stageBox.height / 2 + 20);
             await page.waitForTimeout(1500);
-            check('home page: a second click in the demo "Query" does not show the empty box', !await page.evaluate(() => window.__homeFlash));
-            check('home page: a click in the demo "Query" shows the features and the elevation at the point', answered && /queryElevation: -?[\d,]+ m/.test(await page.locator('[data-home-answer]').textContent()), await page.locator('[data-home-answer]').textContent());
-            // The demo "Worker" names the renderer, and its button blocks the page and then says so.
-            await page.locator('[data-demo-tab="worker"]').click();
+            check('home page: a second click keeps the popup open', await page.locator('[data-home-answer]').count() === 1);
+            check('home page: a second click does not make the text of the popup flash', !await page.evaluate(() => window.__homeFlash));
+            await page.keyboard.press('Escape');
+            // The section Worker names the renderer, and its button blocks the page and then says so.
+            await section('Worker');
             const renderer = await page.locator('[data-home-renderer]').getAttribute('data-renderer');
-            check('home page: the demo "Worker" names the renderer of the map', renderer === 'worker' || renderer === 'main', renderer ?? '');
-            // The demos that need the live map have no server render, and the bar of "Worker" moves with the frames of the page.
-            check('home page: the choice "Server render" is disabled in the demo "Worker"', await page.locator('[data-choice="stage-server"]').isDisabled());
-            const framesAt = async () => Number((await page.locator('[data-home-frames]').textContent()).replace(/,/g, ''));
+            check('home page: the section Worker names the renderer of the map', renderer === 'worker' || renderer === 'main', renderer ?? '');
+            const framesAt = async () => Number(await page.locator('[data-home-frames]').getAttribute('data-home-frames'));
             const firstFrames = await framesAt();
             // Wait for the counter to change (up to 15 s) instead of a fixed time, because a loaded machine draws few frames.
             let lastFrames = firstFrames;
@@ -1353,52 +1368,62 @@ try {
                 await page.waitForTimeout(100);
                 lastFrames = await framesAt();
             }
-            check('home page: the bar of the demo "Worker" counts the frames of the page', lastFrames > firstFrames, `${firstFrames} -> ${lastFrames} (waited up to 15 s for the counter to change)`);
+            check('home page: the bar of the section Worker counts the frames of the page', lastFrames > firstFrames, `${firstFrames} -> ${lastFrames} (waited up to 15 s for the counter to change)`);
             await page.locator('[data-home-block]').click();
             const blockedText = await page.getByText('The page was busy for 2 seconds').waitFor({timeout: 15000}).then(() => true, () => false);
-            check('home page: the button of the demo "Worker" blocks the page and reports it', blockedText);
-            // The demos are seven pills that wrap inside the panel.
-            const tabs = await page.locator('[data-home-demo-tabs]').evaluate(list => {
-                const box = list.getBoundingClientRect();
-                const pills = [...list.querySelectorAll('[data-demo-tab]')].map(pill => pill.getBoundingClientRect());
-                return {count: pills.length, inside: pills.every(pill => pill.left >= box.left - 0.5 && pill.right <= box.right + 0.5)};
-            });
-            check('home page: the demos are seven pills inside the panel', tabs.count === 7 && tabs.inside, JSON.stringify(tabs));
+            check('home page: the button of the section Worker blocks the page and reports it', blockedText);
             // The view "Server render" loads the server renderer only when it is chosen, and shows the SVG as an image.
             check('home page: the server renderer is not fetched before the view "Server render"', !fetched.some(path => /map-jr-gl-server/.test(path)), fetched.filter(path => /server/.test(path)).join(' '));
-            await page.locator('[data-demo-tab="buildings"]').click();
-            // The map stops first (the flight to the buildings, the turn of the demo "Worker"), so that the view, and with it the
-            // scene of the cache, stays.
+            // The buildings layer of the panel, at Midtown Manhattan (Elevation Zero, where the layer applies).
+            await page.locator('[data-home-style]').click();
+            await page.getByRole('option').filter({hasText: 'Streets and 3D buildings'}).click();
+            await section('Buildings');
+            await page.getByRole('button', {name: 'Go to Midtown Manhattan'}).click();
+            // The map stops first (the flight, the turn of the section Worker), so that the view, and with it the scene of the
+            // cache, stays.
             await homeStopped(page);
-            await page.locator('[data-choice="stage-server"]').click();
+            await section('Server render');
+            const choose = view => page.locator(`[data-home-stage] [data-choice="${view}"]`).click();
+            const tunedBox = page.getByRole('checkbox', {name: 'Settings of the style'});
+            await choose('server');
             const rendered = await page.locator('[data-home-server][data-render="done"] [data-home-server-svg]').waitFor({timeout: 60000}).then(() => true, () => false);
             check('home page: the view "Server render" shows the SVG as an image of a blob URL', rendered && (await page.locator('[data-home-server-svg]').getAttribute('src')).startsWith('blob:'));
             check('home page: the view "Server render" says that buildings are flat', (await page.locator('[data-home-server] p').textContent()).includes('buildings flat'));
-            // The checkbox under "Server render" renders with the settings of the style for the first view, and links to /ssr.
+            // The checkbox "Settings of the style" renders with the settings of the style for the first view, and links to /ssr.
             const plainSrc = await page.locator('[data-home-server-svg]').getAttribute('src');
-            await page.locator('[data-choice="stage-tuned"]').click();
+            await tunedBox.click();
             const tuned = await page.waitForFunction(previous => {
                 const image = document.querySelector('[data-home-server][data-render="done"] [data-home-server-svg]');
                 return !!image && image.getAttribute('src') !== previous;
             }, plainSrc, {timeout: 60000}).then(() => true, () => false);
             check('home page: the settings of the style render again and link to /ssr', tuned && await page.locator('[data-home-server] a[href="/ssr"]').count() === 1);
             // The two renders of the scene are in a cache: a switch back shows the first one at once.
-            await page.locator('[data-choice="stage-tuned"]').click();
+            await tunedBox.click();
             const again = await page.evaluate(() => ({render: document.querySelector('[data-home-server]').dataset.render, src: document.querySelector('[data-home-server-svg]')?.getAttribute('src')}));
             check('home page: the server render comes from the cache when the checkbox goes back', again.render === 'done' && again.src === plainSrc, JSON.stringify(again));
             // Quick switches, also while a render runs, end in a drawn render: the hidden stage is never measured (E1670).
             for (let round = 0; round < 4; round++) {
-                await page.locator('[data-choice="stage-live"]').click();
-                await page.locator('[data-choice="stage-server"]').click();
-                if (round === 1) await page.locator('[data-choice="stage-tuned"]').click();
+                await choose('live');
+                await choose('server');
+                if (round === 1) await tunedBox.click();
             }
             const switched = await page.locator('[data-home-server][data-render="done"] [data-home-server-svg]').waitFor({timeout: 60000}).then(() => 'done', async () => page.locator('[data-home-server] p').textContent());
             check('home page: quick switches between "Live map" and "Server render" end in a drawn render', switched === 'done', switched);
-            await page.locator('[data-choice="stage-live"]').click();
+            await choose('live');
             check('home page: the choice "Live map" hides the server render', !await page.locator('[data-home-server]').isVisible());
+            // The sections Server render and Worker are not open at once, because the section Worker needs the live map:
+            // opening Worker closes Server render and shows the live map, and opening Server render closes Worker.
+            const trigger = label => page.locator('[data-home-demo] [data-slot="trigger"]', {hasText: label}).first();
+            await choose('server');
+            await section('Worker');
+            await page.waitForTimeout(300);
+            const apart = {server: await page.locator('[data-home-server]').isVisible(), serverSection: await trigger('Server render').getAttribute('data-state')};
+            check('home page: opening the section Worker closes Server render and shows the live map', !apart.server && apart.serverSection !== 'open', JSON.stringify(apart));
+            await section('Server render');
+            await page.waitForTimeout(300);
+            check('home page: opening the section Server render closes Worker', await trigger('Worker').getAttribute('data-state') !== 'open');
             // Equal Earth is the whole world in the stage, also at the width of a phone.
-            await page.locator('[data-demo-tab="styles"]').click();
-            await page.locator('[data-choice="equal-earth"]').click();
+            await page.locator('[aria-label="Projection"] [data-choice="equal-earth"]').click();
             const earth = await page.waitForFunction(() => (document.querySelector('[data-home-code]')?.textContent ?? '').includes('equal-earth'), null, {timeout: 5000}).then(() => page.locator('[data-home-code]').textContent(), () => '');
             const earthZoom = Number(earth.match(/zoom: (-?[\d.]+)/)?.[1]);
             const stageWidth = await page.locator('[data-home-map]').evaluate(element => element.getBoundingClientRect().width);
@@ -1592,9 +1617,14 @@ try {
             // A reader who prefers reduced motion gets a cut.
             const {page, close} = await open('/', {reducedMotion: 'reduce'});
             await page.locator('[data-home-map][data-map-state="idle"]').waitFor({timeout: 90000}).catch(() => {});
-            await page.locator('[data-demo-tab="markers"]').click();
+            await page.locator('[data-home-demo] [data-place="Tokyo"]').click();
             const flight = await page.waitForFunction(() => document.querySelector('[data-home-map]').dataset.camera || false, null, {timeout: 15000}).then(handle => handle.jsonValue(), () => '');
             check('home page: reduced motion makes a cut and no flight', flight === 'cut', flight);
+            // With reduced motion, "+1,000" of the section Markers adds all the markers at once, not over 2.5 s.
+            await page.locator('[data-home-demo] [data-slot="trigger"]', {hasText: 'Markers'}).first().click();
+            await page.locator('[data-home-add="1000"]').click();
+            const atOnce = await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(document.querySelector('[data-home-added]').textContent)))));
+            check('home page: reduced motion adds the markers at once', atOnce.includes('1,000'), atOnce);
             await close();
         }
     });
@@ -1630,20 +1660,13 @@ try {
             check('home page at 390 px: a choice of the panel and at least 200 px of the map are in the window together', together.choice && together.map >= 200, JSON.stringify(together));
             const wide = await overflow(page);
             check('home page at 390 px: no horizontal scroll', wide <= 0, String(wide));
-            const pills = await page.locator('[data-home-demo-tabs]').evaluate(list => {
-                const box = list.getBoundingClientRect();
-                const rects = [...list.querySelectorAll('[data-demo-tab]')].map(pill => pill.getBoundingClientRect());
-                return {count: rects.length, rows: new Set(rects.map(pill => Math.round(pill.top))).size, inside: rects.every(pill => pill.left >= box.left - 0.5 && pill.right <= box.right + 0.5)};
+            // The chips of "Fly to" wrap inside the panel.
+            const chips = await page.locator('[data-home-demo] [role="group"][aria-label="Places"]').evaluate(list => {
+                const box = list.closest('[data-home-demo]').getBoundingClientRect();
+                const rects = [...list.querySelectorAll('[data-place]')].map(chip => chip.getBoundingClientRect());
+                return {count: rects.length, inside: rects.every(chip => chip.left >= box.left - 0.5 && chip.right <= box.right + 0.5)};
             });
-            check('home page at 390 px: the seven pills of the demos are one row inside the panel', pills.count === 7 && pills.inside && pills.rows === 1, JSON.stringify(pills));
-            // The option "First view" is beside the switch of the stage, and the description of the style is one line.
-            const stageRow = await page.evaluate(() => {
-                const toggle = document.querySelector('[data-home-stage] [role="group"]').getBoundingClientRect();
-                const option = document.querySelector('[data-home-tuned]').getBoundingClientRect();
-                const text = [...document.querySelectorAll('[data-home-style-text]')].find(each => each.offsetParent);
-                return {sameRow: Math.abs((toggle.top + toggle.bottom) / 2 - (option.top + option.bottom) / 2) < 4, right: Math.round(option.right), width: innerWidth, textHeight: Math.round(text?.getBoundingClientRect().height ?? 0)};
-            });
-            check('home page at 390 px: "First view" is beside the switch of the stage, and the description of the style is one line', stageRow.sameRow && stageRow.right <= stageRow.width && stageRow.textHeight > 0 && stageRow.textHeight <= 24, JSON.stringify(stageRow));
+            check('home page at 390 px: the six places of "Fly to" are inside the panel', chips.count === 6 && chips.inside, JSON.stringify(chips));
             check('home page at 390 px: no failed request and no error', problems.length === 0, problems.join(' | '));
             await close();
         }

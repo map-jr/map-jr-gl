@@ -772,6 +772,8 @@ export interface TerrainTile {
     view: Transform; items: Map<string, RenderItem<GLTile>[]>;
     /** Changes whenever the picture on this tile would. */
     signature: string;
+    /** The part of `signature` from the sources that also have labels (see `updateDrapes`): empty while none of their tiles is there. */
+    labels: string;
     /** The direction of the light in the picture (a step of the map's bearing), for relief that is lit from the viewer's side. */
     light: number;
     /** For each source with a layer that fill-translate or line-translate moves: this tile and its neighbors. */
@@ -2030,12 +2032,16 @@ export class GLRenderer {
 
     /**
      * `loadingGrid` (#3945): a grid of 16 by 16 cells, with lines 1.5 CSS pixels wide, on each tile of the view (`gridTiles`) where no
-     * source has a tile, nor a tile of another zoom that stands in, so that the movement of the camera shows before the tiles
+     * source has a tile, nor a tile of another zoom that stands in (a source of hillshade or color-relief layers counts only
+     * in a map without another source), so that the movement of the camera shows before the tiles
      * arrive. It is drawn with the program `grid`, one draw for each tile, with the matrix of the tile, so it follows the
      * pitch and the globe, and with 3D terrain it is in the picture of the ground tile. A map without a source of tiles draws none.
      */
     private drawGrid(s: Scene, tr: Transform, bySource: Map<string, RenderItem<GLTile>[]>, target: [number, number], pass: string) {
-        const gl = this.gl, lists = [...bySource.values()].filter(l => !l[0]?.corners);
+        // (A tile of a source of hillshade or color-relief layers does not cover a slot, unless the map has no other source
+        // of tiles: shading alone does not show that the map is still loading, #4102.)
+        const gl = this.gl, all = [...bySource].filter(([, l]) => !l[0]?.corners), dem = new Set(s.layers.filter(L => L.type === 'hillshade' || L.type === 'color-relief').map(L => L.source));
+        const own = all.filter(([k]) => !dem.has(k)), lists = (own.length ? own : all).map(([, l]) => l);
         // (A frame whose program `grid` has not linked yet draws no grid and asks for the next frame. The picture of a ground
         // tile is kept until its tiles change, so it waits for the link.)
         if (!lists.length || pass !== 'ground' && !this.linked('grid') && (this.fading = true)) return;
@@ -2199,7 +2205,7 @@ export class GLRenderer {
         gl.uniform4fv(u.u_unpack, dem.unpack);
     }
 
-    private drapes = new Map<string, {tex: WebGLTexture; size: number; signature: string; used: number; /** When the picture was last made. */ at?: number; light?: number; shift?: string; /** Made at half the size while the camera moved. */ rough?: boolean}>();
+    private drapes = new Map<string, {tex: WebGLTexture; size: number; signature: string; labels?: string; used: number; /** When the picture was last made. */ at?: number; light?: number; shift?: string; /** Made at half the size while the camera moved. */ rough?: boolean}>();
     private frame = 0;
     private grid?: {vao: WebGLVertexArrayObject; count: number; /** For each skirt vertex, the grid vertex it hangs from. */ skirt: number[]};
     private meshHeights = new Map<string, {buffer: WebGLBuffer; version: number; used: number}>();

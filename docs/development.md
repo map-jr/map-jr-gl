@@ -24,7 +24,7 @@ pnpm install
 | `pnpm test:frameworks` | Builds a Next.js application with the React adapter (`test/next-fixture/`) and a SvelteKit application with the Svelte action (`test/sveltekit-fixture/`), renders the page of each on the server and loads it in Chromium (#701). `node test/frameworks.mjs next` or `node test/frameworks.mjs sveltekit` runs one of them. Run `pnpm build` first. It installs each framework from npm into a folder outside the repository, so it needs the network. CI runs it only if the job `frameworks` is kept. |
 | `pnpm test:render` | Runs the MapLibre render tests. This takes about 10 minutes. |
 | `pnpm test:render-server` | Compares the server render with the map for each render-test fixture that is a first view. This takes about 3 minutes. See [The server render against the map](#the-server-render-against-the-map). |
-| `pnpm test:size` | Prints the bytes (gzip) of each built file, and how far the page script and the worker file together are from their target, a third of what MapLibre GL JS downloads (#2596). The target of `@map-jr/map-jr-gl/maplibre-compat` is that third plus 9.5 KB for the page script that only the compat entry loads (#3166). Fails if they are more than 40% of it (for the compat entry, 40% plus the same 9.5 KB, #4130), or if another built file is larger than its ceiling in `scripts/size-check.mjs`. Run `pnpm build` first. |
+| `pnpm test:size` | Prints the bytes (gzip) of each built file. Fails if the page script and the worker file together are more than 40% of what MapLibre GL JS downloads (for `@map-jr/map-jr-gl/maplibre-compat`, 40% plus 9.5 KB for the page script that only the compat entry loads, #4130), or if another built file is larger than its ceiling in `scripts/size-check.mjs`. Run `pnpm build` first. |
 | `pnpm test:package` | Packs the tarball with `pnpm pack` into `.cache/package` and runs `publint` and `arethetypeswrong` (profile `esm-only`) on it. Then it unpacks the tarball into `node_modules` of a copy of the application in `test/consumer`, which imports `@map-jr/map-jr-gl`, `@map-jr/map-jr-gl/controls` and `@map-jr/map-jr-gl/maplibre-compat`, and builds that application with Vite in production mode. This step needs no network. Fails if the build of the application fails, if a file that `package.json` names is not in the tarball, if a source map points at the wrong lines of `src/`, if an image is in the tarball, or if `README.md` shows an image by a relative path (npm shows the README without the images of the repository, so the README uses `https://raw.githubusercontent.com/map-jr/map-jr-gl/main/docs/images/...`). Run `pnpm build` first. |
 | `node test/conformance/ecosystem.mjs --write` | Reads the plugins and frameworks for MapLibre GL JS of the catalog of Make with MapLibre, and the packages of `EXTRA` in the script, from npm and writes which parts of the MapLibre API they use that the entry `@map-jr/map-jr-gl/maplibre-compat` does not have, or accepts with no effect (`docs/ecosystem.md`). It reads that entry with `test/conformance/compat-surface.mjs`. |
 | `node test/conformance/plugins.mjs --write` | Runs plugins with the library in a browser, each in a short scenario. The plugins come from the catalog of Make with MapLibre (`test/conformance/catalog.mjs`, downloaded into `.cache/catalog` and kept for a day); `NOT_RUN` in the script lists those that it does not run, with the reason. `--uncovered` prints the entries of the catalog for MapLibre GL JS that no tool covers. |
@@ -351,12 +351,20 @@ The maps of the recipes and of `/play` run code that the reader can change:
 
 The home page is `website/app/pages/index.vue` with the components of `website/app/components/home/`:
 
-- It has one live map (`HomeMap.vue`) and a panel of demos beside it (`HomeDemo.vue`). Each choice of the panel changes
-  the props of the map, and `website/app/utils/home-scenes.ts` has the props, the camera and the code of each demo.
-  A demo that reads the map (the view, a query, a picture) calls the map that `HomeMap.vue` exposes.
+- It has one live map (`HomeMap.vue`) and a panel beside it (`HomeDemo.vue`). The panel is a list of sections (the
+  style and its global state, the view, the stars, 3D terrain, buildings, markers, the click, the server render and
+  the worker), and every control changes one value of one scene. `website/app/utils/home-scenes.ts` has the state of the
+  scene, the props of the map that it gives, and its code. The camera moves only for a projection, a style on a globe or
+  a place of "Fly to". A control that reads the map (the view, a picture) calls the map that `HomeMap.vue` exposes, and a
+  click on the map shows a popup of `HomeMap.vue` with the features and the elevation at the point.
+- The map has `cooperativeGestures` until the visitor uses a control of the panel. It has the control `styles()`, and a
+  choice there sets the style of the panel. The server renderer does not draw that control yet (#4332), so the first
+  paint has the navigation where the map later has the button of the styles.
+- `components/SegmentedControl.vue` (the rounded toggles), `components/PlaceChips.vue` (the places of /ssr and of
+  "Fly to") and `components/OptionCards.vue` (the cards of /ssr) are shared by the pages.
 - `HomeCode.vue` draws the code of the page with the colors of the code blocks of the docs
   (`website/app/utils/highlight.ts`).
-- The switch "Live map | Server render" shows `HomeServerRender.vue`: the SVG of `renderToSVG` for the scene of the
+- The section "Server render" of the panel shows `HomeServerRender.vue`: the SVG of `renderToSVG` for the scene of the
   panel, as an `<img>`. It loads the server renderer with `import()`, and `website/nuxt.config.ts` leaves that file out
   of the prefetch of the site, so the page loads it only when a visitor uses the switch.
   It keeps the two renders of the current scene (with and without the settings of the style for the server) in a cache.
@@ -364,9 +372,10 @@ The home page is `website/app/pages/index.vue` with the components of `website/a
   view of `home-scenes.ts` changes.
 - `HomeStyles.vue` shows pictures of a style in the light and the dark scheme. They are SVG files of the server
   renderer in `website/public/home/`, which `pnpm style-previews` writes. Run it again when the styles change.
-- The sections below the map share one scale of text and spacing: the classes `home-title`, `home-lead`,
-  `home-heading`, `home-text`, `home-note` and `home-gap` of `index.vue`. A new section uses them and sets no size of its
-  own, and `website/scripts/check.mjs` checks the sizes and the widths at 375, 768 and 1440 px.
+- The sections below the map share one scale of text: the Tailwind utilities `home-title`, `home-lead`,
+  `home-heading`, `home-text`, `home-note` and `home-card` of `website/app/assets/css/main.css`. The constant `gap` of
+  `index.vue` is the space between the sections. A new section uses them and sets no size of its own, and
+  `website/scripts/check.mjs` checks the sizes and the widths at 375, 768 and 1440 px.
 - `HomeCopyPrompt.vue` is the button "Copy prompt" of the migration prompt, which the compat section and the install
   block show. It and the copy of the install command use `useCopy()` of `website/app/composables/useCopy.ts`.
 - The page measures nothing. Each figure of the cards comes from `docs/status.json` through `site.home` of the app

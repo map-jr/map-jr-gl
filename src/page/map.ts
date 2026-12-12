@@ -1,10 +1,10 @@
 import {fetchWith, httpError, withCode, withTimeout, type RequestAnswer} from '../tiles/requests.ts';
 import {checkImage, imageSize, MAX_GEOJSON_BYTES, MAX_IMAGE_PIXELS, MAX_JSON_BYTES, MAX_TILE_BYTES, readBody, readJSON} from '../tiles/bounds.ts';
 import {protocolListeners, protocols, toBytes} from './protocols.ts';
-import {LngLat, LngLatBounds, type LngLatBoundsInput} from '../geo/lnglat.ts';
+import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '../geo/lnglat.ts';
 import type {FilterSpecification} from '../compat/compat-types.ts';
 import {projectionWait} from './projection-stubs.ts';
-import {MAX_PITCH, aboveSeaLevel, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, flats, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from '../geo/geo.ts';
+import {MAX_PITCH, aboveSeaLevel, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, flats, globeStops, typeOf, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from '../geo/geo.ts';
 import type {PreparedSource} from '../tiles/geojson.ts';
 import {DEFAULT_FONT, absolute, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
 import {layerRules} from '../engine/rules.ts';
@@ -87,8 +87,8 @@ export interface MapOptions extends CameraOptions, LoadOptions {
     /** Multisample antialiasing for the whole canvas. Smoother polygon edges, at a real cost in fill rate. */
     antialias?: boolean;
     /**
-     * Only in this library: a faint grid where the map has no tile to draw yet, so that a movement
-     * shows before the tiles arrive. `true` takes the color from the background of the style, and a CSS color sets it.
+     * Only in this library: a faint grid where the map has no tile to draw yet (a tile of a source that only `hillshade`
+     * or `color-relief` layers use does not count), so that a movement shows before the tiles arrive. `true` takes the color from the background of the style, and a CSS color sets it.
      * The default is `false`; the main API turns it on (`loadingGrid` of the description).
      */
     loadingGrid?: boolean | string;
@@ -1255,7 +1255,7 @@ export class Map {
 
     // ---- camera ----
     /** Returns the map center. */
-    getCenter() { return new LngLat(this.tr.lng, this.tr.lat); }
+    getCenter() { return lngLat(this.tr.lng, this.tr.lat); }
     /** Returns the zoom level. */
     getZoom() { return this.tr.zoom; }
     /** Returns the bearing in degrees clockwise from north. */
@@ -1320,9 +1320,9 @@ export class Map {
     unproject(point: {x: number; y: number} | [number, number]) {
         const [x, y] = Array.isArray(point) ? point : [point.x, point.y];
         const [lng, lat] = this.tr.unproject(x, y, true);
-        return new LngLat(lng, lat);
+        return lngLat(lng, lat);
     }
-    /** Only in this library: whether the far side of the globe hides a position from the camera. It is always `false` for Mercator. */
+    /** Only in this library: whether the far side of the globe hides a position from the camera, or the Lambert conformal conic projection does not draw it (the other hemisphere). It is always `false` for Mercator. */
     isLocationOccluded(lngLat: LngLatLike) {
         const [lng, lat] = toLngLat(lngLat);
         return !!this.tr.globeness && this.tr.globe!.hidden(this.tr, mercX(lng), mercY(lat));
@@ -1330,7 +1330,7 @@ export class Map {
     /** Returns the smallest box that contains the visible map. */
     getBounds() {
         // (On the globe: the edges of the screen and of the globe, and a pole in view; see `bounds` in globe.ts.)
-        if (this.tr.globeness) return new LngLatBounds(this.tr.globe!.bounds(this.tr));
+        if (this.tr.globeness) return boundsOf(this.tr.globe!.bounds(this.tr));
         // With 3D terrain, as in MapLibre GL JS: the top edge moves down to the horizon, and the corners are taken on the
         // plane of the map center, so that the far ground at the top of the screen is in the box (#898).
         const tr = this.tr, {width: w, height: h} = tr, top = tr.heightAt ? Math.max(0, h / 2 - tr.horizon()) : 0;
@@ -1339,7 +1339,7 @@ export class Map {
             const [mx, my] = tr.screenToMerc(x, y, tr.flatZ, true);
             return tr.toLngLat(mx, my);
         });
-        return new LngLatBounds([Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))]);
+        return boundsOf([Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))]);
     }
     jumpTo(o: CameraInput) {
         // Applied locally as well, so reads immediately after a write are correct even when the engine is in a worker.
@@ -1634,7 +1634,7 @@ export class Map {
     private styleEvents(whole: boolean) {
         this.syncVideos();
         // (As in MapLibre, a whole new style puts its projection in place first, and that fires `projectiontransition`.)
-        if (whole) this.fire('projectiontransition', {newProjection: projectionName(this.rawStyle?.projection?.type)});
+        if (whole) this.fire('projectiontransition', {newProjection: projectionName(this.projectionType).split(' ')[0]});
         this.fire('styledata', {dataType: 'style'});
         this.fire('data', {dataType: 'style'});
         if (whole) this.fire('style.load');
@@ -1652,6 +1652,8 @@ export class Map {
     protected adjusted() { return false; }
     /** The buffer of a GeoJSON source that gives none, in pixels; `undefined` keeps the default of the tiles (16). */
     protected geojsonBuffer(): number | undefined { return undefined; }
+    /** Whether a vector source that does not set `sparse` is sparse: true in the main entry, false in the compat entry (#4316). */
+    protected sparse(): boolean { return true; }
     /** The `raster-fade-duration` of a raster layer that gives none, in ms: 0 here, so that a tile shows at once. */
     protected rasterFade() { return 0; }
     private fades() { return {rasterFade: this.rasterFade(), noFade: Object.keys(this.rawStyle?.sources ?? {}).filter(id => !(+(this.sourceFade?.[id] as number) > 0))}; }
@@ -1759,7 +1761,7 @@ export class Map {
     }
     /** The style resolved for the engine. A projection of `addProjection` comes first: its code loads on demand (projection-stubs.ts). */
     private resolveNow(partial?: Parameters<typeof resolveStyle>[3]) {
-        const resolve = () => resolveStyle(this.rawStyle, this.fetchAs('Source'), this.styleBase, partial, this.sourceFailed, this.geojsonBuffer()), wait = projectionWait(this.rawStyle.projection?.type);
+        const resolve = () => resolveStyle(this.rawStyle, this.fetchAs('Source'), this.styleBase, partial, this.sourceFailed, this.geojsonBuffer(), this.sparse()), wait = projectionWait(this.projectionType);
         return wait ? wait.then(resolve) : resolve();
     }
     /**
@@ -1767,12 +1769,12 @@ export class Map {
      * draws a globe (#463). A map without a globe never loads it. (The engine has the same code built in.)
      */
     private globeReady(): Promise<unknown> {
-        const type = this.rawStyle?.projection?.type, stops = globeStops(type);
+        const type = this.projectionType, stops = globeStops(type);
         this.tr.globeStops = stops; this.tr.flat = flatName(type);
         this.setProj(type);
         // (A projection of `addProjection` waits for its code. A newer projection of the style replaces it meanwhile.)
         const wait = projectionWait(type);
-        if (wait) return wait.then(() => { if (!this.removed && this.rawStyle?.projection?.type === type) return flatName(type) ? this.globeReady() : this.setProj(type, true); });
+        if (wait) return wait.then(() => { if (!this.removed && this.projectionType === type) return flatName(type) ? this.globeReady() : this.setProj(type, true); });
         // (A flat projection that the map draws from Mercator tiles has its own code, reproject.ts. The page calls only
         // the functions of the camera, which that code has: the renderer takes the rest from globe.ts.)
         const flat = this.tr.flat, code = stops ? flat ?? 'globe' : this.globeName;
@@ -1781,6 +1783,8 @@ export class Map {
         return this.globeLoad = (flat ? import('../geo/reproject.ts').then(m => m.of(flat, flats.get(flat)) as unknown as typeof import('../geo/globe.ts')) : import('../geo/globe.ts'))
             .then(m => { if (!this.removed && this.globeName === code) this.tr.globe = m; }, error => this.fire('error', {error}));
     }
+    /** The `type` of the projection of the style, with the parameters of a conic projection (`typeOf` of geo.ts). */
+    private get projectionType() { return typeOf(this.rawStyle?.projection); }
     /** The code that `tr.globe` has or waits for (`globe`, or the name of a flat projection), and its load. */
     private globeName?: string;
     private globeLoad: Promise<unknown> = Promise.resolve();
@@ -1800,13 +1804,13 @@ export class Map {
      * reprojects Mercator tiles and has no `definition` (see `flats` of geo.ts).
      */
     private mainOnly() {
-        const t = this.rawStyle?.projection?.type, name = flatName(t);
+        const t = this.projectionType, name = flatName(t);
         return !!projectionOf(t).c || (name && flats.has(name) && !flats.get(name)!.d ? `the projection "${name}" has no "definition", from which a worker can make it` : false);
     }
 
     /** Warns once per map for a projection that the library does not draw (it draws Mercator). */
     private checkProjection() {
-        const t = this.rawStyle?.projection?.type, said = this.projectionWarned;
+        const t = this.projectionType, said = this.projectionWarned;
         // (A map in a worker moves to this thread for a projection of `addProjection` that the engine worker cannot make, as for a custom layer.)
         const own = this.renderer === 'worker' && this.ready && !this.restarting && this.mainOnly();
         if (own) { if (typeof own == 'string') this.fellBack(own); void this.toMainThread(); }
@@ -1815,31 +1819,31 @@ export class Map {
         console.warn(`[map-jr-gl] E238 The style has the projection ${JSON.stringify(t)}, which is not supported, so the map uses "mercator".`);
     }
     /**
-     * Sets the projection of the style to `'mercator'`, `'globe'`, `'identity'`, `'equal-earth'`, `'equirectangular'`
-     * or the name of a projection of `addProjection`. As in MapLibre GL JS, `null` is the default (Mercator), and the
+     * Sets the projection of the style to `'mercator'`, `'globe'`, `'identity'`, `'equal-earth'`, `'equirectangular'`,
+     * `'albers'`, `'lambert-conformal-conic'` or the name of a projection of `addProjection`. As in MapLibre GL JS, `null` is the default (Mercator), and the
      * call fires `projectiontransition` when the name of the projection changes. MapLibre GL JS does not have
-     * `equal-earth` and `equirectangular`.
+     * `equal-earth`, `equirectangular`, `albers` and `lambert-conformal-conic`.
      */
     setProjection(projection?: ProjectionSpecification | null) {
-        const name = projectionName(projection?.type);
+        const name = projectionName(typeOf(projection));
         // (As in MapLibre, the same name gives no event and no new style; the object is kept for getProjection.)
-        if (this.rawStyle && name === projectionName(this.rawStyle.projection?.type)) {
+        if (this.rawStyle && name === projectionName(this.projectionType)) {
             if (projection) this.rawStyle.projection = projection; else delete this.rawStyle.projection;
             return this;
         }
         return this.editStyle(s => {
-            const was = projectionName(s.projection?.type);
+            const was = projectionName(typeOf(s.projection));
             if (projection) s.projection = projection; else delete s.projection;
             // (`project` and `unproject` take the new projection at once, as in MapLibre GL JS.)
             // (The code of a globe, of a flat projection or of a projection of `addProjection` loads on demand: `move` fires
             // when it has, because `project` and `unproject` change then and a control that reads them, as the scale
             // control does, must read them again.)
-            const type = s.projection?.type, crs = projectionWait(type), load = this.globeReady(), code = this.globeName;
-            if (crs || this.tr.globeStops && !this.tr.globe) load.then(() => { if (!this.removed && (crs ? this.rawStyle?.projection?.type === type : this.tr.globe && this.globeName === code)) this.fire('move'); });
+            const type = typeOf(s.projection), crs = projectionWait(type), load = this.globeReady(), code = this.globeName;
+            if (crs || this.tr.globeStops && !this.tr.globe) load.then(() => { if (!this.removed && (crs ? this.projectionType === type : this.tr.globe && this.globeName === code)) this.fire('move'); });
             this.tr.constrain();
-            if (name !== was) this.fire('projectiontransition', {newProjection: name});
+            if (name !== was) this.fire('projectiontransition', {newProjection: name.split(' ')[0]});
             // (The tile workers cut the tiles of the globe with the part `subdivide`: the page fetches it once for all of them, #2075.)
-            if (globeStops(s.projection?.type) && this.tilePool) { prefetchParts(this.options, s, false); this.tilePool.parts(); }
+            if (globeStops(type) && this.tilePool) { prefetchParts(this.options, s, false); this.tilePool.parts(); }
         });
     }
     /** The projection of the style as it was given (`undefined` when the style has none), as in MapLibre GL JS. */
@@ -2533,6 +2537,7 @@ export class Map {
             radius: l.type === 'line' ? lineReach(number(l.paint?.['line-width'], 1), number(l.paint?.['line-gap-width'], 0)) : l.type === 'circle' ? number(l.paint?.['circle-radius'], 5) + number(l.paint?.['circle-stroke-width'], 0) : l.type === 'symbol' ? 10 : 0,
             size: size(l),
             ring: l.type === 'line',
+            kind: l.type === 'circle' || l.type === 'fill' ? l.type as 'circle' | 'fill' : undefined,
             // On a tilted map a circle is tested where the shader draws it (see `circleTouches`).
             pitch: l.type === 'circle' ? [l.paint?.['circle-pitch-alignment'] === 'map', l.paint?.['circle-pitch-scale'] !== 'viewport'] as [boolean, boolean] : undefined,
             translate: /^(circle|fill|line|fill-extrusion)$/.test(l.type) ? shift(l.paint?.[`${l.type}-translate`], l.paint?.[`${l.type}-translate-anchor`]) : undefined,
@@ -2684,7 +2689,9 @@ export class Map {
     private bindInput() {
         // (`fingers`: the ids of the pointers of `pointers` that are touches.)
         const el = this.canvas, pointers = new globalThis.Map<number, {x: number; y: number}>(), fingers = new Set<number>();
+        const handlers: Record<string, (e: any) => void> = {}; // (what a marker passes on, see "A marker" below)
         const listen = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, opts?: AddEventListenerOptions) => {
+            handlers[type] = fn;
             el.addEventListener(type, fn, opts);
             this.inputCleanup.push(() => el.removeEventListener(type, fn, opts));
         };
@@ -2785,9 +2792,9 @@ export class Map {
         near('pointercancel', e => aside.delete(e.pointerId), window);
         this.inputCleanup.push(() => aside.clear());
         listen('pointerdown', e => { if (e.pointerType === 'touch') join(); down(e); });
-        const down = (e: PointerEvent) => {
+        const down = (e: PointerEvent, capture = true) => {
             this.flushRelease();
-            try { el.setPointerCapture(e.pointerId); } catch { /* synthetic events have no capturable pointer */ }
+            try { if (capture) el.setPointerCapture(e.pointerId); } catch { /* synthetic events have no capturable pointer */ }
             const p = pos(e), now = performance.now();
             lastPointerType = e.pointerType;
             pointers.set(e.pointerId, p);
@@ -3168,6 +3175,34 @@ export class Map {
         }, {passive: false});
         listen('dblclick', e => { if (lastPointerType === 'touch') return; /* touch double-taps are handled above, uniformly across browsers */ const p = pos(e); mouseEvent('dblclick', e, {}, () => { if (this.doubleClickZoom.isEnabled()) this.easeTo({zoom: this.tr.zoom + (e.shiftKey ? -1 : 1), aroundPoint: [p.x, p.y], duration: 300}); }); });
         listen('contextmenu', e => { e.preventDefault(); mouseEvent('contextmenu', e); });
+        // A marker: it lies in the container above the canvas, so a gesture that starts on it reaches these handlers here,
+        // as in MapLibre GL JS, where the handlers listen on the canvas container (#4310). A draggable marker stops its own
+        // `pointerdown`, so its drag stays its own. The pointer is not captured at the start, because a capture would send the
+        // `click` to the canvas and the marker would lose it. It is captured once it has moved 3 px, and the moves and the
+        // release before that come from the window.
+        const onMarker = (t: EventTarget | null) => t instanceof Element && t !== el && !!t.closest('.map-jr-marker') && this.container.contains(t);
+        const viaMarker = new globalThis.Map<number, {x: number; y: number}>();
+        const onBox = <K extends keyof HTMLElementEventMap>(target: EventTarget, type: K, fn: (e: HTMLElementEventMap[K]) => void, capture = false) => {
+            target.addEventListener(type, fn as EventListener, capture);
+            this.inputCleanup.push(() => { target.removeEventListener(type, fn as EventListener, capture); viaMarker.clear(); });
+        };
+        onBox(c, 'pointerdown', e => {
+            if (!onMarker(e.target)) return;
+            if (e.pointerType === 'touch') join();
+            viaMarker.set(e.pointerId, {x: e.clientX, y: e.clientY});
+            down(e, false);
+        });
+        onBox(window, 'pointermove', e => {
+            const from = viaMarker.get(e.pointerId);
+            if (!from || e.target === el) return;
+            if (Math.hypot(e.clientX - from.x, e.clientY - from.y) >= 3) try { el.setPointerCapture(e.pointerId); } catch { /* synthetic events have no capturable pointer */ }
+            handlers.pointermove(e);
+        }, true);
+        for (const type of ['pointerup', 'pointercancel'] as const) onBox(window, type, e => {
+            const forward = viaMarker.delete(e.pointerId) && e.target !== el;
+            if (forward) handlers[type](e);
+        }, true);
+        for (const type of ['wheel', 'dblclick', 'contextmenu'] as const) onBox(c, type, e => { if (onMarker(e.target)) handlers[type](e); });
         listen('pointerenter', e => { if (e.pointerType === 'mouse') mouseEvent('mouseover', e); });
         listen('pointerleave', e => { if (e.pointerType === 'mouse') mouseEvent('mouseout', e); });
         // The keyboard focus shows on the frame of the map. (The canvas has no outline of its own: it is scaled.)

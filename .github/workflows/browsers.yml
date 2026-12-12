@@ -105,7 +105,8 @@ jobs:
         # limit of 45 minutes (#2991). Two parts run at the same time, each with its own limit.
         part: [interact, rest]
     runs-on: ${{ (matrix.os == 'ubuntu-latest' && vars.LINUX_RUNNER) || (matrix.os == 'macos-latest' && vars.MACOS_RUNNER) || (matrix.os == 'windows-latest' && vars.WINDOWS_RUNNER) || matrix.os }}
-    timeout-minutes: 45
+    # The macOS Firefox jobs ran 38 to 45 minutes and were cancelled at 45 (#4301): they get 60.
+    timeout-minutes: ${{ (matrix.os == 'macos-latest' && matrix.browser == 'firefox') && 60 || 45 }}
     defaults:
       run:
         shell: bash
@@ -126,6 +127,31 @@ jobs:
         shell: bash
         run: for i in 1 2 3; do pnpm exec playwright install --with-deps ${{ matrix.browser }} && exit 0; echo "::warning::the install failed (attempt $i of 3)"; sleep 30; done; exit 1
       - run: node build.mjs && node scripts/site.mjs
+      # The screen of the macOS runner is 1024 x 768. Firefox runs there with a window (HEADED=1), and its window showed
+      # 592 of the 700 px of the page of test/interact.mjs, so Playwright delivered some pointer events 108 px away from
+      # where they were sent (#4254). The display offers taller modes (up to 1600 x 1200 on 2026-12-11), and the
+      # tallest one gives each page of the suites room in the window. The check "a pointer move to the lowest row of a page"
+      # of test/interact/camera-events.mjs fails when a page does not fit.
+      # displayplacer (MIT) is the fixed release v1.4.0, the asset displayplacer-apple-v140 (arm64) of
+      # https://github.com/jakehilborn/displayplacer/releases/tag/v1.4.0. Its SHA-256 below was computed from that asset on
+      # 2026-12-11; a download or a checksum that fails leaves the screen as it is, with a warning.
+      - name: Raise the screen resolution (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          dp="$RUNNER_TEMP/displayplacer"
+          for i in 1 2 3; do curl -fsSL -o "$dp" https://github.com/jakehilborn/displayplacer/releases/download/v1.4.0/displayplacer-apple-v140 && break; echo "::warning::the download of displayplacer failed (attempt $i of 3)"; sleep 10; done
+          echo "0572c3d2918e47c7e0b9d7723907864e2ea2b53b9d3b02379769fffcf44f7ea0  $dp" | shasum -a 256 -c || { echo "::warning::displayplacer is missing or its SHA-256 differs; the screen stays at its size"; exit 0; }
+          chmod +x "$dp"
+          displayplacer() { "$dp" "$@"; }
+          list=$(displayplacer list) || { echo "::warning::displayplacer does not run; the screen stays at its size"; exit 0; }
+          id=$(awk '/^Persistent screen id:/ {print $4; exit}' <<< "$list")
+          # (The tallest mode of the list, by the height of "res:<width>x<height>".)
+          mode=$(awk '/^ *mode [0-9]+:/ && match($0, /res:[0-9]+x[0-9]+/) { split(substr($0, RSTART + 4, RLENGTH - 4), r, "x"); if (r[2] + 0 > best) { best = r[2] + 0; m = $2 } } END { sub(":", "", m); print m }' <<< "$list")
+          displayplacer "id:$id mode:$mode" || true
+          height=$(displayplacer list | awk '/^Resolution:/ { split($2, r, "x"); print r[2]; exit }')
+          echo "screen $id: mode $mode, height $height"
+          # (A page of 700 px needs about 810 px of screen: the menu bar and the toolbars of Firefox take about 110.)
+          if [ "${height:-0}" -lt 900 ]; then echo "::warning::the screen is ${height:-of unknown height} px high; Firefox can deliver pointer events away from where they were sent (#4254)"; fi
       - name: Behavior tests
         run: |
           PORT=8080 node demo/serve.mjs &
@@ -136,8 +162,11 @@ jobs:
           # The behaviour tests, in this browser. The failures are recorded here, and the step "Fail on a new failure" below
           # fails the job after the results are uploaded (#704).
           name="$(node -e "console.log(require('os').platform())")-${{ matrix.browser }}-${{ matrix.part }}"
-          if [ "${{ matrix.part }}" = interact ]; then suites="$run node test/interact.mjs results/shots"; else suites="$run node test/host.mjs; $run node test/vue.mjs; $run node test/element.mjs; $run node test/react.mjs"; fi
-          ((eval "$suites") 2>&1 | grep -E "^(PASS|FAIL)" | cut -c1-600 > "results/$name-tests.txt") || true
+          # The seconds of each suite go to the log of the job, on lines "TIMING" that the filter below passes on stderr (#4301).
+          timed() { s=$SECONDS; eval "$1"; echo "TIMING $1: $((SECONDS - s)) s" >&2; }
+          if [ "${{ matrix.part }}" = interact ]; then suites="timed '$run node test/interact.mjs results/shots'"; else suites="timed '$run node test/host.mjs'; timed '$run node test/vue.mjs'; timed '$run node test/element.mjs'; timed '$run node test/react.mjs'"; fi
+          ((eval "$suites") 2>&1 | grep -E "^(PASS|FAIL|TIMING)" | cut -c1-600 | tee "results/$name-tests.txt" | grep -E "^TIMING" ) || true
+          sed -i.bak '/^TIMING/d' "results/$name-tests.txt"; rm -f "results/$name-tests.txt.bak"
           rm -rf results/shots
       - uses: actions/upload-artifact@v7
         if: always()
