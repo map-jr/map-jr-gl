@@ -114,6 +114,12 @@ export interface ProfileOptions extends ElevationOptions {
     spacing?: number;
 }
 
+/** The result of `queryElevation` at one position: the height in meters (`null` where the tile has no data), with `attribution` and `errors`. */
+export interface Elevation extends TileQueryInfo {
+    /** The height in meters, or `null` where the tile has no data or failed. */
+    height: number | null;
+}
+
 /** The heights at a list of positions, in meters (`null` where the tile has no data), with `attribution` and `errors`. */
 export type Elevations = (number | null)[] & TileQueryInfo;
 
@@ -302,12 +308,12 @@ export async function querySource(source: TileSourceInput, at: SourcePlace, opti
  * @param source A `raster-dem` source as in a style: `url` (TileJSON or PMTiles) or `tiles`, `encoding` and its other fields.
  * @param at A position `[lng, lat]`, a list of positions, or a GeoJSON `LineString`, which gives a profile of the route.
  * @param options `zoom`, `spacing` (meters, for a `LineString`), `decodeImage`, `maxSamples`, and the request options.
- * @returns For a position, a promise of the height or of `null` where the tile has no data; for a list, a list of these with `attribution` and `errors`; for a `LineString`, an `ElevationProfile`.
+ * @returns For a position, a promise of `{height, attribution, errors}` (the height is `null` where the tile has no data); for a list, a list of heights with `attribution` and `errors`; for a `LineString`, an `ElevationProfile`.
  */
-export function queryElevation(source: TileSourceInput, at: Position, options?: ElevationOptions): Promise<number | null>;
+export function queryElevation(source: TileSourceInput, at: Position, options?: ElevationOptions): Promise<Elevation>;
 export function queryElevation(source: TileSourceInput, at: readonly Position[], options?: ElevationOptions): Promise<Elevations>;
 export function queryElevation(source: TileSourceInput, at: {type: 'LineString'; coordinates: readonly Position[]}, options?: ProfileOptions): Promise<ElevationProfile>;
-export async function queryElevation(source: TileSourceInput, at: Position | readonly Position[] | {type: 'LineString'; coordinates: readonly Position[]}, options: ProfileOptions = {}): Promise<number | null | Elevations | ElevationProfile> {
+export async function queryElevation(source: TileSourceInput, at: Position | readonly Position[] | {type: 'LineString'; coordinates: readonly Position[]}, options: ProfileOptions = {}): Promise<Elevation | Elevations | ElevationProfile> {
     const fn = 'queryElevation', o = options, {signal, tileFetch, sourceFetch, done} = setup(fn, o);
     try {
         const line = at && !Array.isArray(at) && (at as {type?: string}).type === 'LineString' ? (at as {coordinates: readonly Position[]}).coordinates : undefined;
@@ -354,7 +360,7 @@ export async function queryElevation(source: TileSourceInput, at: Position | rea
             for (const i of samples) { const t = tileAt(pts[i][0], pts[i][1], z); heights[i] = sampleElevation(px.data, px.width, px.height, t.u, t.v, encoding); }
         });
         const info = {attribution: attributionOf(src), errors};
-        if (one && !line) return heights[0];
+        if (one && !line) return {height: heights[0], ...info};
         if (!line) return Object.assign(heights, info);
         let ascent = 0, descent = 0, last: number | null = null;
         for (const h of heights) if (h !== null) { if (last !== null) h > last ? ascent += h - last : descent += last - h; last = h; }

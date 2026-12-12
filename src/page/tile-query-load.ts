@@ -2,7 +2,7 @@
 // demand at the first call: a page that does not call them does not download it, and a page with a map reuses the
 // map's chunks and its `addProtocol` registry. (src/tile-query.ts is an entry of the build, so that its file has its
 // exports and the page script needs no helper for a namespace object: see `entries` in build.mjs.)
-import type {ElevationOptions, ElevationProfile, Elevations, ProfileOptions, SourceFeatures, SourcePlace, StandaloneSourceOptions, TileSourceInput} from '../tile-query.ts';
+import type {Elevation, ElevationOptions, ElevationProfile, Elevations, ProfileOptions, SourceFeatures, SourcePlace, StandaloneSourceOptions, TileSourceInput} from '../tile-query.ts';
 import type {Position} from './host.ts';
 
 const load = () => import('../tile-query.ts');
@@ -23,11 +23,11 @@ export function querySource(source: TileSourceInput, at: SourcePlace, options?: 
  * @param source A `raster-dem` source as in a style: `url` (TileJSON or PMTiles) or `tiles`, `encoding`, and its other fields.
  * @param at A position `[lng, lat]`, a list of positions, or a GeoJSON `LineString`.
  * @param options `zoom`, `spacing` (meters, for a `LineString`), `decodeImage`, `maxSamples`, and the request options.
- * @returns For a position, a promise of the height or of `null` where the tile has no data; for a list, a list of these with `attribution` and `errors`; for a `LineString`, an `ElevationProfile`.
+ * @returns For a position, a promise of `{height, attribution, errors}` (the height is `null` where the tile has no data); for a list, a list of heights with `attribution` and `errors`; for a `LineString`, an `ElevationProfile`.
  */
-export function queryElevation(source: TileSourceInput, at: Position, options?: ElevationOptions): Promise<number | null>;
+export function queryElevation(source: TileSourceInput, at: Position, options?: ElevationOptions): Promise<Elevation>;
 export function queryElevation(source: TileSourceInput, at: readonly Position[], options?: ElevationOptions): Promise<Elevations>;
 export function queryElevation(source: TileSourceInput, at: {type: 'LineString'; coordinates: readonly Position[]}, options?: ProfileOptions): Promise<ElevationProfile>;
-export function queryElevation(source: TileSourceInput, at: Position | readonly Position[] | {type: 'LineString'; coordinates: readonly Position[]}, options?: ProfileOptions): Promise<number | null | Elevations | ElevationProfile> {
+export function queryElevation(source: TileSourceInput, at: Position | readonly Position[] | {type: 'LineString'; coordinates: readonly Position[]}, options?: ProfileOptions): Promise<Elevation | Elevations | ElevationProfile> {
     return load().then(m => m.queryElevation(source, at as Position, options));
 }

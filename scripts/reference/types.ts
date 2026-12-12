@@ -59,6 +59,7 @@ export type StandaloneSourceOptions = index.StandaloneSourceOptions;
 export type SourceFeature = index.SourceFeature;
 export type ElevationOptions = index.ElevationOptions;
 export type ProfileOptions = index.ProfileOptions;
+export type Elevation = index.Elevation;
 export type ElevationProfile = index.ElevationProfile;
 export type TileQueryInfo = index.TileQueryInfo;
 /** The functions that `@map-jr/map-jr-gl` exports. */
