@@ -655,7 +655,7 @@ const animations = [
 
 ### Move dashes along a line
 
-The paint property `line-dash-offset` of `@map-jr/map-jr-gl` moves the dashes of a line, in line widths. An animation
+The paint property `line-dash-offset` moves the dashes of a line, in line widths. An animation
 from `0` to the sum of the `line-dasharray` (here 3 + 4 = 7) moves the dashes by one period in each pass, so the loop has
 no jump. Add a dashed line layer to `layers` and an item to `animations`:
 
@@ -685,7 +685,7 @@ const animations = [
 ```
 
 Write `data: {me: located(start), route}` in `createMap`. A value of `line-dash-offset` that grows moves the dashes toward the end of the
-line, and `[7, 0]` moves them toward its start. The compat entry does not draw `line-dash-offset`; see
+line, and `[7, 0]` moves them toward its start. Both entries draw `line-dash-offset`, and MapLibre GL JS rejects it; see
 [MapLibre differences](../reference/maplibre-differences.md#the-paint-property-line-dash-offset).
 
 ### Start with the map still

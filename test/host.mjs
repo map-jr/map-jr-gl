@@ -2454,8 +2454,8 @@ for (const renderer of renderers) {
             && a.endedBefore === 0 && a.ended === 1 && Math.abs(a.lng4 - 20) < 0.01, JSON.stringify(a));
         // The paint property line-dash-offset of this library (#4362), in line widths: a dashed line (width 8, dasharray
         // [2, 2], a period of 32 px) moves its dashes toward the end of the line with no tile work, a transition moves them
-        // through the values between, and a loop of `animations` moves them. The compat entry reports the property as unknown
-        // and draws the dashes where they were.
+        // through the values between, and a loop of `animations` moves them. The compat entry draws it too (#4362, the owner's
+        // decision of 2026-12-12): it moves the dashes by the same distance and reports no error.
         const dashOffset = await (async () => {
             const wait = ms => new Promise(r => setTimeout(r, ms));
             // The dark pixels of the middle row of the map, 300 × 60 CSS pixels at the top left of the page.
@@ -2516,9 +2516,9 @@ for (const renderer of renderers) {
             return out;
         })();
         const d = dashOffset;
-        check(`[${renderer}] line-dash-offset moves the dashes toward the end of the line with no tile work, a transition moves them smoothly, animations loops them, and the compat entry reports it and does not draw it (#4362)`,
+        check(`[${renderer}] line-dash-offset moves the dashes toward the end of the line with no tile work, a transition moves them smoothly, animations loops them, and the compat entry moves them the same way with no error (#4362)`,
             d.dashes > 80 && d.jump === 8 && d.mid1 > 8 && d.mid1 < d.mid2 && d.mid2 < 24 && d.end === 24 && d.loop?.[0] !== d.loop?.[1] && d.tiles?.length === 0 && d.warnings?.length === 0
-            && d.compat === 0 && d.compatErrors > 0, JSON.stringify(d));
+            && d.compat === 8 && d.compatErrors === 0, JSON.stringify(d));
         // With a style of vector tiles and labels, a map that follows a live point fed once a second, with a loop, stays
         // idle once loaded: the moves of the follow, the placement of labels and the new positions do not clear `idle` (#1870).
         const followIdle = await page.evaluate(async renderer => {

@@ -83,7 +83,7 @@ archive still load. MapLibre GL JS with the `pmtiles` plugin has no such limit.
 
 - **MapLibre GL JS:** The style specification has no property that moves the dashes of a line. MapLibre GL JS reports
   `line-dash-offset` as an unknown property and rejects the style.
-- **This library:** `@map-jr/map-jr-gl` and the server renderer accept `line-dash-offset`, a paint property of a `line`
+- **This library:** `@map-jr/map-jr-gl`, `@map-jr/map-jr-gl/maplibre-compat` and the server renderer accept `line-dash-offset`, a paint property of a `line`
   layer that moves its dashes along the line. Its value is a number in line widths, the unit of `line-dasharray`, and
   the default is `0`. A value that grows moves the dashes toward the end of the line, in the order of its coordinates.
   The value also moves the image of `line-pattern`.
@@ -94,8 +94,8 @@ archive still load. MapLibre GL JS with the `pmtiles` plugin has no such limit.
     See [Move dashes along a line](../recipes/animation.md#move-dashes-along-a-line).
   - In SVG and in the canvas 2D API, a positive dash offset moves the dashes toward the start of the path, which is the
     other direction.
-  - The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) does not draw it, and its development build reports it as
-    MapLibre GL JS reports an unknown property.
+  - A style that has it works in MapLibre GL JS only after the property is removed, so a style written for the compat
+    entry that must also load there leaves it out.
 
 ### Changes for the server in the style
 

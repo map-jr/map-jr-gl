@@ -889,8 +889,6 @@ export class Map extends CoreMap {
     protected sparse() { return false; }
     /** As in MapLibre GL JS, a raster layer without `raster-fade-duration` fades a tile in over 300 ms (the main entry shows it at once). */
     protected rasterFade() { return 300; }
-    // (line-dash-offset is a property of the main entry, which MapLibre GL JS does not have: the compat entry does not draw it; #4362.)
-    protected specOnly() { return true; }
     private keepExpired = false;
     /** As in MapLibre GL JS, `refreshExpiredTiles: false` keeps a tile when it expires. */
     protected override noExpiry() { return this.keepExpired; }

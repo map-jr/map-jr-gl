@@ -247,12 +247,12 @@ export function zoomCurveErrors(style: {sources?: Record<string, any>; layers?: 
  * property and the coordinates of an image or video), and a source of type `canvas` is an error, as in MapLibre. The values of
  * `icon-image`, `text-field` and `text-variable-anchor-offset` are checked whether or not they are expressions.
  */
-export function validateStyle(style: {sources?: Record<string, any>; layers?: any[]} | undefined, found: (where: string, why: string, warning?: boolean) => void, own?: boolean) {
+export function validateStyle(style: {sources?: Record<string, any>; layers?: any[]} | undefined, found: (where: string, why: string, warning?: boolean) => void) {
     const need = (where: string, o: any, k: string) => { if (o[k] === undefined) found(where, `missing required property "${k}"`); };
     const values: Record<string, string> = {};
     for (const [g, t] of [['paint', paintValues], ['layout', layoutValues], ['paint=', paintExpressions], ['layout=', layoutExpressions]]) for (const e of t.split('|')) { const [type, k, ...c] = e.split(' '); values[`${g} ${type} ${k}`] = c.join(' '); }
-    // (`own`, the main entry: line-dash-offset of this library is a number, and an expression of it reads the zoom and no feature; #4362.)
-    if (own) { values['paint line line-dash-offset'] = 'n,'; values['paint= line line-dash-offset'] = 'n zi'; }
+    // (line-dash-offset of this library is a number, and an expression of it reads the zoom and no feature; #4362.)
+    values['paint line line-dash-offset'] = 'n,'; values['paint= line line-dash-offset'] = 'n zi';
     const types = layerTypes.split(' '), sourceTypes = ['vector', 'raster', 'raster-dem', 'geojson', 'video', 'image'];
     const sourceCodes: Record<string, string> = {};
     for (const e of sourceValues.split('|')) { const [type, k, c] = e.split(' '); sourceCodes[`${type} ${k}`] = c; }
@@ -493,9 +493,9 @@ const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON
 /** The properties of the style specification that the map does not read (and so are not in `SPEC` of src/style/style.ts), by layer type. */
 const unread: Record<string, string> = {line: 'line-gradient', symbol: 'symbol-avoid-edges', heatmap: 'heatmap-color',
     'color-relief': 'color-relief-color'};
-/** The paint and layout properties of the style specification for the layer type `type` (with `own`, also line-dash-offset of this library, #4362), or undefined for a type that the map does not know or that has none. */
-export const layerProperties = (type: string, own?: boolean) => Object.hasOwn(SPEC, type) && type !== 'custom'
-    ? [...Object.values(SPEC[type]).map(p => p[0]).filter(n => n !== 'heatmap-no-such-property' && (own || n !== 'line-dash-offset')), 'visibility', ...unread[type]?.split(' ') ?? []] : undefined;
+/** The paint and layout properties of the style specification for the layer type `type` (with line-dash-offset of this library, #4362), or undefined for a type that the map does not know or that has none. */
+export const layerProperties = (type: string) => Object.hasOwn(SPEC, type) && type !== 'custom'
+    ? [...Object.values(SPEC[type]).map(p => p[0]).filter(n => n !== 'heatmap-no-such-property'), 'visibility', ...unread[type]?.split(' ') ?? []] : undefined;
 /** The edit distance of `a` and `b` (Levenshtein). */
 const distance = (a: string, b: string) => {
     let row = [...Array(b.length + 1).keys()];
@@ -509,11 +509,11 @@ const distance = (a: string, b: string) => {
 /**
  * Calls `found` for each key of `paint` and `layout` of the layers that the style specification does not have for the
  * type of the layer, with the group, the key and the nearest property of that type ('' when none is near). A key of
- * `paint` that is a property and `-transition` is known. (#1139) With `own` (the main entry), line-dash-offset of this library is known too (#4362).
+ * `paint` that is a property and `-transition` is known. (#1139)
  */
-export function unknownProperties(layers: unknown, found: (layer: {id: string; type: string}, group: string, key: string, near: string, right: string) => void, own?: boolean) {
+export function unknownProperties(layers: unknown, found: (layer: {id: string; type: string}, group: string, key: string, near: string, right: string) => void) {
     for (const l of Array.isArray(layers) ? layers : []) {
-        const known = layerProperties(l?.type, own);
+        const known = layerProperties(l?.type);
         if (known) for (const g of ['paint', 'layout']) for (const k in l[g]) {
             // (A name of the other group is a fault too: the map reads `paint ?? layout`, MapLibre GL JS does not. #1683)
             if (known.includes(k)) {
@@ -568,7 +568,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         for (const l of Array.isArray(layers) ? layers : []) { const v = l?.type === 'fill-extrusion' && l.layout?.['fill-extrusion-roof-shape']; if (typeof v === 'string' && !roofShapes.includes(v)) warn(43814, `the fill-extrusion layer "${l.id}"`, JSON.stringify(v.slice(0, 40))); }
         // (The globe builds each tile cut to the sphere, and that cut keeps a roof flat: #3814.)
         if (projection?.type === 'globe') for (const l of Array.isArray(layers) ? layers : []) { const s = l?.type === 'fill-extrusion' && l.layout?.['fill-extrusion-roof-shape']; if (s && s !== 'flat') warn(13814, `the fill-extrusion layer "${l.id}"`); }
-        unknownProperties(layers, (l, g, k, near, right) => right ? warn(1683, `the ${l.type} layer "${l.id}", ${g} property "${k}"`, right) : warn(1139, `the ${l.type} layer "${l.id}", ${g} property "${k}"`, near), true);
+        unknownProperties(layers, (l, g, k, near, right) => right ? warn(1683, `the ${l.type} layer "${l.id}", ${g} property "${k}"`, right) : warn(1139, `the ${l.type} layer "${l.id}", ${g} property "${k}"`, near));
         // (Accepted, and read neither here nor by MapLibre GL JS 6.17: #1692.)
         for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'symbol' && l.layout?.['symbol-avoid-edges'] != null) warn(1692, `the symbol layer "${l.id}"`);
         // (Vertical text stays horizontal on the ground of a tilted map: #1009.)
@@ -687,7 +687,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             const m = /^layers\[(\d+)\]\.?/.exec(where), l = m && all[+m[1]], rest = m ? where.slice(m[0].length) : '';
             // (`volatile` of a source has its own warning, 20648.)
             if (!warning && !why.endsWith('unknown property "volatile"')) warn(3830, typeof l?.id === 'string' ? `the layer "${l.id}"${rest && ', ' + rest}` : where.replace(/^sources\.([^.]+)(\.)?/, (_, id, dot) => `the source "${id}"${dot ? ', ' : ''}`), why);
-        }, true);
+        });
         // (Accepted, and read neither here nor by MapLibre GL JS 6.17: #1712.)
         if (a.centerAltitude != null) warn(1712);
         // (`volatile` of a source is read neither here nor by MapLibre GL JS 6.17: #648.)

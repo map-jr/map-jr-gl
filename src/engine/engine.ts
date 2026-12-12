@@ -1016,10 +1016,9 @@ export class Engine {
         this.states.g = style.state ?? {};
         compileFor(this.states);
         const olds = new Map(this.layers.map(l => [l.id, l])), at = this.clock();
-        // (`rasterFade`: the `raster-fade-duration` of a raster layer that gives none, 300 ms in the compat entry and 0 in the main entry.
-        // `specOnly`: the compat entry draws no line-dash-offset, a property of this library that MapLibre GL JS does not have; #4362.)
+        // (`rasterFade`: the `raster-fade-duration` of a raster layer that gives none, 300 ms in the compat entry and 0 in the main entry.)
         this.layers = style.layers.map(l => compileLayer(style.rasterFade && l.type === 'raster' && l.paint?.['raster-fade-duration'] === undefined ? {...l, paint: {...l.paint, 'raster-fade-duration': style.rasterFade}}
-            : style.specOnly && l.type === 'line' ? {...l, paint: {...l.paint, 'line-dash-offset': 0}} : l)).filter((l): l is CompiledLayer => !!l);
+            : l)).filter((l): l is CompiledLayer => !!l);
         // The code of `within` and `distance` for the filter of a symbol layer that reads the pitch or the bearing: the placement evaluates it here (#3803).
         if (!geo.code && this.layers.some(l => l.cameraGeometry)) part('within').then(m => { geo.code = m; if (!this.lost) this.invalidate(); }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
         // (The page names in the attribution only the sources that a visible layer uses, #1032.)

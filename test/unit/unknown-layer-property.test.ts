@@ -12,7 +12,8 @@ const spec = JSON.parse(readFileSync(require.resolve('@maplibre/maplibre-gl-styl
 
 test('the known properties of each layer type are those of the style specification', () => {
     for (const type of Object.keys(spec.layer.type.values)) {
-        const want = [...Object.keys(spec['paint_' + type] ?? {}), ...Object.keys(spec['layout_' + type] ?? {})].sort();
+        // (line-dash-offset is a property of this library, in both entries, #4362.)
+        const want = [...Object.keys(spec['paint_' + type] ?? {}), ...Object.keys(spec['layout_' + type] ?? {}), ...type === 'line' ? ['line-dash-offset'] : []].sort();
         assert.deepEqual([...new Set(layerProperties(type))].sort(), want, type);
     }
     assert.equal(layerProperties('custom'), undefined);
@@ -83,9 +84,8 @@ test('the compat entry reports a property in the wrong group with the error text
     assert.ok(mine[3].startsWith('[map-jr-gl] E11683 layers.n.layout.line-color: unknown property "line-color". '), mine[3]);
 });
 
-// line-dash-offset is a paint property of the main entry (#4362): the main API knows it and checks its value, and the compat
-// entry reports it as MapLibre GL JS reports an unknown property.
-test('line-dash-offset is known in the main API, with a check of its value, and unknown in the compat entry (#4362)', () => {
+// line-dash-offset is a paint property of this library (#4362): the main API and the compat entry both know it and check its value.
+test('line-dash-offset is known in the main API and in the compat entry, with a check of its value (#4362)', () => {
     const own = {layers: [
         {id: 'd', type: 'line', source: 's', paint: {'line-dash-offset': 2, 'line-dash-offset-transition': {duration: 0}}},
         {id: 'g', type: 'line', source: 's', paint: {'line-dash-offset': ['get', 'n']}},
@@ -102,5 +102,8 @@ test('line-dash-offset is known in the main API, with a check of its value, and 
     } finally { console.warn = warn; }
     const errors: string[] = [];
     zoomCurveErrors({layers: [own.layers[0]]}, new Set(), e => errors.push(e.message));
-    assert.deepEqual(errors.map(e => e.split(':')[0]), ['[map-jr-gl] E11139 layers.d.paint.line-dash-offset', '[map-jr-gl] E11139 layers.d.paint.line-dash-offset-transition']);
+    assert.deepEqual(errors, []);
+    zoomCurveErrors({layers: [own.layers[2]]}, new Set(), e => errors.push(e.message));
+    assert.equal(errors.filter(e => e.includes('E11139')).length, 0, JSON.stringify(errors));
+    assert.ok(errors.some(e => e.includes('E1748') && e.includes('line-dash-offset')), JSON.stringify(errors));
 });
