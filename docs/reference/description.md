@@ -709,7 +709,7 @@ setTimeout(
   both out.
 - Only `circle` layers draw a live source. A layer of another type gets the message [E51870](messages.md#e51870).
 - The data of a live source is a GeoJSON object. A URL gets the message [E41870](messages.md#e41870).
-- Queries do not find live points: `onClick`, `state.hover` and `queryFeatures` leave them out.
+- Queries find live points where they are drawn now, with their current properties: `onClick`, `state.hover`, `hoverState` and `queryFeatures` report them as they report the features of a tiled circle layer. A point is tested with its `circle-radius` and `circle-stroke-width` at the zoom of the map.
 - With 3D terrain, a live point is drawn at the height 0.
 - A move of a live point does not keep the map from `idle`.
 

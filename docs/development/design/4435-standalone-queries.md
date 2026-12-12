@@ -9,7 +9,7 @@ The owner decided on 2026-12-12 (the Decision lines of #4435). Every recommendat
 functions are exports of `@map-jr/map-jr-gl` in the shared ESM build, so that a page with a map reuses its chunks and
 its `addProtocol` registry, and the build moves what they need out of the chunk `map`, so that a page without a map
 does not download that chunk. The 2 bytes more of the main page script and 26 of compat are accepted. The route
-profile of `MapInstance.queryElevation` is #4438.
+profile of `MapInstance.queryElevation` is #4438. A later decision adds `attribution: string[]` to the result of both functions, from the source option and the TileJSON, so the result types below change from those of the prototype.
 
 The numbers below come from a prototype (a module of about 120 lines, not committed). It was built in two
 throwaway worktrees of `main` at `3287452f`, one for each place that the functions could live.
