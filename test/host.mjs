@@ -1326,14 +1326,16 @@ for (const renderer of renderers) {
                 g.drawImage(bmp, 0, 0);
                 return '#' + [...g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data.slice(0, 3)].map(v => (v >> 4).toString(16)).join('');
             };
-            const fetches = () => performance.getEntriesByType('resource').length;
-            let spec = {style: make(1), globalState: {tone: '#00f'}, renderer, attribution: false};
+            // (Only the requests of this map count, through its transformRequest: a request of another map of the page,
+            // which a count of the page's resource entries also sees, must not fail the check, #4207.)
+            const sent = [], fetches = () => sent.length;
+            let spec = {style: make(1), globalState: {tone: '#00f'}, renderer, attribution: false, transformRequest: url => { sent.push(url); }};
             const host = t.lib.createMap(el, spec), out = {};
             await new Promise(r => host.state.subscribe(s => s.loaded, l => l && r()));
             out.start = await colour();
             const before = fetches();
             host.update(spec = {...spec, globalState: {tone: '#0f0'}}); out.changed = await colour();
-            out.requests = fetches() - before;
+            out.requests = fetches() - before; if (out.requests) out.urls = sent.slice(before);
             host.update(spec = {...spec, globalState: {}}); out.cleared = await colour();
             host.update(spec = {...spec, globalState: {tone: '#0f0'}, style: make(0.999)});
             await t.idle(host);
@@ -1587,14 +1589,15 @@ for (const renderer of renderers) {
                 return '#' + [...g.getImageData(bmp.width * x | 0, bmp.height * y | 0, 1, 1).data.slice(0, 3)].map(v => (v >> 4).toString(16)).join('');
             };
             const both = async () => (await at(0.1, 0.1)) + ' ' + (await at(0.5, 0.5));
-            const fetches = () => performance.getEntriesByType('resource').length;
-            let spec = {style, colorScheme: 'light', images: {sq: '<svg viewBox="0 0 30 30"><rect width="30" height="30" fill="{{fill}}"/></svg>'}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false};
+            // (Only the requests of this map count, through its transformRequest, as in the check of globalState, #4207.)
+            const sent = [], fetches = () => sent.length;
+            let spec = {style, colorScheme: 'light', images: {sq: '<svg viewBox="0 0 30 30"><rect width="30" height="30" fill="{{fill}}"/></svg>'}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false, transformRequest: url => { sent.push(url); }};
             const host = t.lib.createMap(el, spec), out = {};
             await t.idle(host);
             out.light = await both();
             const before = fetches();
             host.update(spec = {...spec, colorScheme: 'dark'}); out.dark = await both();
-            out.requests = fetches() - before;
+            out.requests = fetches() - before; if (out.requests) out.urls = sent.slice(before);
             host.update(spec = {...spec, globalState: {'color-scheme': 'light'}}); out.forced = await both();
             host.update(spec = {...spec, globalState: {}}); out.back = await both();
             host.destroy(); el.remove();

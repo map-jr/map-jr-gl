@@ -736,8 +736,11 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // With `missing`, an image that the server does not have (404) or that is empty (204) gives '', as a vector tile of 404 or
     // 204 is an empty tile: a raster tile draws nothing, and an image source is left out with a warning (#3203).
     // (`seen` gets the bytes of the image.)
+    // (`empty`: the URLs that answered 204. An empty raster tile draws nothing and keeps its ancestor from showing, as in the map (#4336).)
+    const empty = new Set<string>();
     const dataURI = async (kind: string, url: string, missing?: boolean, seen?: (b: Uint8Array) => void) => {
         const res = await request(kind, missing)(url);
+        if (res.status === 204) empty.add(url);
         if (res.status === 404 || res.status === 204) return '';
         if (!res.ok) throw httpError(kind, show(url), res.status);
         const b = new Uint8Array(await res.arrayBuffer());
@@ -835,7 +838,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         // (`tiles` of the result are those that the live map requests, at the zoom of the render, whatever `tileZoomOffset` is.)
         // (Not the tiles of a PMTiles archive: a page cannot request a `pmtiles://` URL.)
         if (v) for (const id of dz ? cover(source, src.minzoom, src.maxzoom, src.tileSize) : ideal) if (!outside(src, id.z, id.x, id.y)) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX)) urls.push(url); }
+        const urlOf = new Map<string, string>();
         const rasters = new Map<string, Promise<TileImage | ElevationTile | string | 0 | false | null | undefined>>();
+        const ancestors = new Map<string, Promise<TileIR | null>>();
         let extra = 0;
         // (The bytes of the raster tiles whose header allows alpha, for the image of the view below.)
         const tileBytes = new Map<TileImage, Uint8Array>();
@@ -855,22 +860,46 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             // A raster tile of a PMTiles archive is read from the archive and always embedded, because a browser cannot load a
             // `pmtiles://` URL. A tile that the archive or the server does not have, or that is empty, gets no image.
             // The map draws the part of a loaded ancestor in its place (`renderItems`), so the render asks for the ancestors of
-            // a missing tile, up to `minzoom` and within `maxTiles`, each once for all of its children. An ancestor that fails leaves the hole (#3309).
+            // a missing tile, up to `minzoom` and at most 10 levels above, as in the map (#4340), within `maxTiles`, each once for all
+            // of its children. An ancestor that fails leaves the hole (#3309).
             if (pixels) {
-                for (let dz = 0; dz <= id.z - src.minzoom; dz++) {
+                for (let dz = 0; dz <= Math.min(10, id.z - src.minzoom); dz++) {
                     const key = `${id.z - dz}/${id.x >> dz}/${id.y >> dz}`;
                     let one = rasters.get(key);
                     if (!one) {
                         if (dz && ++extra + ideal.length > tr.maxTiles) throw tooMany(source);
-                        const get = rasterTile(tileURL(src, id.z - dz, id.x >> dz, id.y >> dz, o.highDensity ? 2 : 1));
+                        const tile = tileURL(src, id.z - dz, id.x >> dz, id.y >> dz, o.highDensity ? 2 : 1), get = rasterTile(tile);
                         rasters.set(key, one = dz ? get.catch(() => undefined) : get);
+                        urlOf.set(key, tile);
                     }
                     const got = await one;
                     if (got) { loaded.set(key, typeof got === 'string' ? {href: got} : got as TileImage); return; }
+                    if (empty.has(urlOf.get(key)!)) return;
                 }
                 return;
             }
-            loaded.set(id.key, await builder.loadIR({id: req++, source, url, at: [id.z, id.x, id.y], z: id.z, overscaled: (id.z >= maxzoom || dz < 0) && Math.floor(tr.zoom), maxZoom: v ? tr.maxZoom : undefined}));
+            const ask = (url: string, cut?: [number, number, number], again?: boolean) => builder.loadIR({id: req++, source, url, at: [id.z, id.x, id.y], cut, again, z: id.z, overscaled: (id.z >= maxzoom || dz < 0) && Math.floor(tr.zoom), maxZoom: v ? tr.maxZoom : undefined});
+            let ir = await ask(url);
+            // A vector tile of a `sparse` source that the server does not have (404, or none in a PMTiles archive) is built from
+            // its nearest ancestor that the server has, cut to the tile and laid out at the zoom of the tile, as the map does
+            // (`standIn` in engine.ts). Each ancestor is requested once for all of its children, within `maxTiles`. An ancestor
+            // that fails ends the search and leaves the tile empty (#4325).
+            if (ir.empty && src.sparse) for (let up = 1; up <= id.z - src.minzoom; up++) {
+                const cut: [number, number, number] = [id.z - up, id.x >> up, id.y >> up], key = cut.join('/');
+                let has = ancestors.get(key), first = false;
+                if (!has) {
+                    if (++extra + ideal.length > tr.maxTiles) throw tooMany(source);
+                    first = true;
+                    ancestors.set(key, has = ask(tileURL(src, ...cut, o.highDensity ? 2 : 1), cut).catch(() => null));
+                }
+                const got = await has;
+                if (got === null) break;
+                if (got.empty) continue;
+                // (The first child got its cut from the request of the ancestor. Another one is cut from the bytes that the builder keeps.)
+                ir = first ? got : await ask(tileURL(src, ...cut, o.highDensity ? 2 : 1), cut, true).catch(() => ir);
+                break;
+            }
+            loaded.set(id.key, ir);
         }));
         const list = renderItems(tr, ideal, k => loaded.get(k));
         // A raster tile reaches a pixel under its neighbors, and in a turned or tilted view, on 3D terrain and on the globe its

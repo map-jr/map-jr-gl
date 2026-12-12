@@ -351,12 +351,20 @@ The maps of the recipes and of `/play` run code that the reader can change:
 
 The home page is `website/app/pages/index.vue` with the components of `website/app/components/home/`:
 
-- It has one live map (`HomeMap.vue`) and a panel of demos beside it (`HomeDemo.vue`). Each choice of the panel changes
-  the props of the map, and `website/app/utils/home-scenes.ts` has the props, the camera and the code of each demo.
-  A demo that reads the map (the view, a query, a picture) calls the map that `HomeMap.vue` exposes.
+- It has one live map (`HomeMap.vue`) and a panel beside it (`HomeDemo.vue`). The panel is a list of sections (the
+  style and its global state, the view, the stars, 3D terrain, buildings, markers, the click, the server render and
+  the worker), and every control changes one value of one scene. `website/app/utils/home-scenes.ts` has the state of the
+  scene, the props of the map that it gives, and its code. The camera moves only for a projection, a style on a globe or
+  a place of "Fly to". A control that reads the map (the view, a picture) calls the map that `HomeMap.vue` exposes, and a
+  click on the map shows a popup of `HomeMap.vue` with the features and the elevation at the point.
+- The map has `cooperativeGestures` until the visitor uses a control of the panel. It has the control `styles()`, and a
+  choice there sets the style of the panel. The server renderer does not draw that control yet (#4332), so the first
+  paint has the navigation where the map later has the button of the styles.
+- `components/SegmentedControl.vue` (the rounded toggles), `components/PlaceChips.vue` (the places of /ssr and of
+  "Fly to") and `components/OptionCards.vue` (the cards of /ssr) are shared by the pages.
 - `HomeCode.vue` draws the code of the page with the colors of the code blocks of the docs
   (`website/app/utils/highlight.ts`).
-- The switch "Live map | Server render" shows `HomeServerRender.vue`: the SVG of `renderToSVG` for the scene of the
+- The section "Server render" of the panel shows `HomeServerRender.vue`: the SVG of `renderToSVG` for the scene of the
   panel, as an `<img>`. It loads the server renderer with `import()`, and `website/nuxt.config.ts` leaves that file out
   of the prefetch of the site, so the page loads it only when a visitor uses the switch.
   It keeps the two renders of the current scene (with and without the settings of the style for the server) in a cache.
@@ -364,9 +372,10 @@ The home page is `website/app/pages/index.vue` with the components of `website/a
   view of `home-scenes.ts` changes.
 - `HomeStyles.vue` shows pictures of a style in the light and the dark scheme. They are SVG files of the server
   renderer in `website/public/home/`, which `pnpm style-previews` writes. Run it again when the styles change.
-- The sections below the map share one scale of text and spacing: the classes `home-title`, `home-lead`,
-  `home-heading`, `home-text`, `home-note` and `home-gap` of `index.vue`. A new section uses them and sets no size of its
-  own, and `website/scripts/check.mjs` checks the sizes and the widths at 375, 768 and 1440 px.
+- The sections below the map share one scale of text: the Tailwind utilities `home-title`, `home-lead`,
+  `home-heading`, `home-text`, `home-note` and `home-card` of `website/app/assets/css/main.css`. The constant `gap` of
+  `index.vue` is the space between the sections. A new section uses them and sets no size of its own, and
+  `website/scripts/check.mjs` checks the sizes and the widths at 375, 768 and 1440 px.
 - `HomeCopyPrompt.vue` is the button "Copy prompt" of the migration prompt, which the compat section and the install
   block show. It and the copy of the install command use `useCopy()` of `website/app/composables/useCopy.ts`.
 - The page measures nothing. Each figure of the cards comes from `docs/status.json` through `site.home` of the app

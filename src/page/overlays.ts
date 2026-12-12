@@ -301,10 +301,12 @@ export interface MarkerOptions { element?: HTMLElement; color?: string; anchor?:
  * @param options `color` is a CSS color, and `scale` multiplies the size (default 1).
  * @returns A new element.
  */
-export function defaultPin(options: {color?: string; scale?: number} = {}): HTMLElement {
+export function defaultPin(options: {color?: string; scale?: number} = {}): HTMLElement { return pin(options, 41); }
+/** The pin with its tip at `tip` pixels from the top of its 27 by 41 box: 41 for `defaultPin`, 35 for the pin of the compat `Marker`, as in MapLibre GL JS. */
+export function pin(options: {color?: string; scale?: number}, tip: number): HTMLElement {
     const s = +(options.scale ?? 1) || 1, el = document.createElement('div');
     el.innerHTML = trustedHTML(`<svg width="${27 * s}" height="${41 * s}" viewBox="0 0 27 41">` +
-        `<path d="M13.5 0C6 0 0 6 0 13.5 0 23 13.5 41 13.5 41S27 23 27 13.5C27 6 21 0 13.5 0z"/><circle cx="13.5" cy="13.5" r="5.5" fill="#fff"/></svg>`);
+        `<path d="M13.5 0C6 0 0 6 0 13.5 0 ${tip - 18} 13.5 ${tip} 13.5 ${tip}S27 ${tip - 18} 27 13.5C27 6 21 0 13.5 0z"/><circle cx="13.5" cy="13.5" r="5.5" fill="#fff"/></svg>`);
     // (The color can come from data: it is set as an attribute, never as HTML.)
     el.querySelector('path')!.setAttribute('fill', options.color ?? '#3fb1ce');
     // (A style property, not a `style` attribute in the HTML, which a strict `style-src` blocks.)
@@ -318,6 +320,7 @@ export class Marker extends Overlay {
     private popup?: Popup | null;
     private draggable = false;
     private ownPin = false;
+    protected makePin(options: MarkerOptions) { return defaultPin(options); }
     protected localize(map: Map) { if (this.ownPin) this.el.setAttribute('aria-label', ui(map, 'Marker.Title', 'Map marker')); }
     constructor(options: MarkerOptions = {}) {
         super();
@@ -329,7 +332,7 @@ export class Marker extends Overlay {
         this.offset = xy(options.offset ?? [0, 0]);
         if (options.element) this.el = options.element;
         else {
-            this.el = defaultPin(options);
+            this.el = this.makePin(options);
             // (As in MapLibre GL JS. An element of your own keeps the attributes that you gave it.)
             this.el.setAttribute('aria-label', 'Map marker');
             this.ownPin = true;

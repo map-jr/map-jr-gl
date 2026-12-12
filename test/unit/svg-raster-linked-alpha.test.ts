@@ -42,11 +42,12 @@ for (const zoom of [3.3, 4.71]) {
     });
 }
 
-test('svg: linked raster tiles add up in an isolated group without clips, and inlined RGB tiles and turned views keep their overlap', async () => {
+test('svg: linked raster tiles add up in an isolated group without clips, an inlined tile is drawn as a linked one, and turned views keep their overlap', async () => {
     const {svg} = await linked({});
     assert.match(svg, /<g data-layer="r"><g style="isolation:isolate"><g transform="matrix\([^)]+\)" style="mix-blend-mode:plus-lighter"><image href="https:/);
     const fetch = (async () => new Response(solidPNG(256, [80, 80, 80]), {headers: {'content-type': 'image/png'}})) as unknown as typeof globalThis.fetch;
     const inlined = (await renderToSVG({center: [10.3, 20.2], zoom: 3.3, width: 300, height: 200, fetch, inlineImages: true, style})).svg;
-    assert.doesNotMatch(inlined, /plus-lighter|isolation/);
+    assert.match(inlined, /<g data-layer="r"><g style="isolation:isolate"><g transform="matrix\([^)]+\)" style="mix-blend-mode:plus-lighter"><image href="data:/);
+    assert.doesNotMatch(inlined, /width="2056"/);
     assert.doesNotMatch((await linked({bearing: 20})).svg, /plus-lighter|isolation/);
 });
