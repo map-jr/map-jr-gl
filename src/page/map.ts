@@ -1892,7 +1892,7 @@ export class Map {
     private followed?: {source: string; id: string | number};
     /** Whether the element of the map is out of view (an `IntersectionObserver`, made at the first animation). */
     private outOfView = false;
-    private inView?: IntersectionObserver;
+    private viewWatch?: IntersectionObserver;
     private motion?: MediaQueryList;
     /** The camera of the engine moves only because it follows a live point: the map stays idle (see `follow` of the event `camera`). */
     _followMoving = false;
@@ -1904,9 +1904,9 @@ export class Map {
     /** The paint loops of `animations` (#1870), in place of the ones before. */
     _animations(list: LayerAnimation[]) {
         this.animations = list;
-        if (list.length && !this.inView && typeof IntersectionObserver != 'undefined') {
-            this.inView = new IntersectionObserver(e => { const out = !e[e.length - 1].isIntersecting; if (out !== this.outOfView && this.animations) { this.outOfView = out; this.sendAnimations(); } });
-            this.inView.observe(this.container);
+        if (list.length && !this.viewWatch && typeof IntersectionObserver != 'undefined') {
+            this.viewWatch = new IntersectionObserver(e => { const out = !e[e.length - 1].isIntersecting; if (out !== this.outOfView && this.animations) { this.outOfView = out; this.sendAnimations(); } });
+            this.viewWatch.observe(this.container);
             this.motion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
             this.motion?.addEventListener('change', () => { if (this.animations && !this.removed) this.sendAnimations(); });
         }
@@ -3276,7 +3276,7 @@ export class Map {
         for (const fn of this.inputCleanup) fn();
         this.tilePool?.release();
         this.observer?.disconnect();
-        this.inView?.disconnect();
+        this.viewWatch?.disconnect();
         for (const fn of this.cleanup) fn();
         this.syncVideos();
         // The engine frees the memory of the GPU first. A worker is stopped a moment later, so that it gets the message.
