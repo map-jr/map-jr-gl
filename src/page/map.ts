@@ -2805,7 +2805,7 @@ export class Map {
                 return;
             }
             flushPan();
-            this.post({type: 'stop'});
+            if (!this.scrollZoom.active) this.post({type: 'stop'}); // (MapLibre GL JS: a press does not end a wheel zoom, #4274)
             if (pointers.size === 1) {
                 // (As in MapLibre, a mouse button that is down makes `dragPan` active before the pointer moves.)
                 this.dragPan.active = e.pointerType === 'mouse' && !rotating && this.dragPan.isEnabled();
