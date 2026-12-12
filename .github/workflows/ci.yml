@@ -4,16 +4,27 @@
 # push would repeat the browser and render jobs on the same tree. A pull request runs "checks" and "nuxt" (#3558);
 # the merge queue is the evidence for the browser jobs and "render".
 # (The workflow "Browsers" measures and tests in three browsers on three systems after a merge; it does not gate.)
+# The workflow "On demand" calls this workflow with `on_demand: render` when a pull request gets the label `run: render`
+# (#4416). Such a run has only the jobs "changes" and "render", it has a concurrency group of its own, and its checks are
+# named "<the job of On demand> / <the job here>", so it never cancels a run of CI and never stands in for a required check.
+# A called workflow sees the event of its caller (`pull_request`), so every job here tests `inputs.on_demand` first.
 name: CI
 on:
   pull_request:
   merge_group:
   push:
     branches: [main]
+  workflow_call:
+    inputs:
+      on_demand:
+        description: The job to run alone ("render"); the workflow "On demand" sets it
+        type: string
+        required: true
 permissions:
   contents: read
 concurrency:
-  group: ci-${{ github.ref }}
+  # For the events of CI itself, `inputs` is empty and the group is ci-<ref>.
+  group: ${{ inputs.on_demand && format('ci-on-demand-{0}-{1}', inputs.on_demand, github.ref) || format('ci-{0}', github.ref) }}
   cancel-in-progress: true
 jobs:
   # Which of the slow jobs the event needs. A group of the merge queue runs all of them. A push to main runs none of
@@ -35,7 +46,10 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
+          ON_DEMAND: ${{ inputs.on_demand }}
         run: |
+          if [ "$ON_DEMAND" = render ]; then echo "browser=false" >> "$GITHUB_OUTPUT"; echo "render=true" >> "$GITHUB_OUTPUT"; echo "render: true (the label run: render)" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          if [ -n "$ON_DEMAND" ]; then echo "::error::on_demand \"$ON_DEMAND\" is not a job of CI that runs alone; use \"render\""; exit 1; fi
           if [ "$EVENT" = push ]; then echo "browser=false" >> "$GITHUB_OUTPUT"; echo "render=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "$EVENT" != pull_request ]; then echo "browser=true" >> "$GITHUB_OUTPUT"; echo "render=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           files="$(git diff --name-only "$BASE"...HEAD)"
@@ -48,6 +62,7 @@ jobs:
 
   # Types, build, unit tests, conformance floors, size budgets, examples, and the agreement of code and documents.
   checks:
+    if: ${{ !inputs.on_demand }}
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
@@ -185,7 +200,7 @@ jobs:
   # failure: a cancelled job never passes a required check, and a failure then always means a failed test.
   browser:
     needs: [changes, browser-part]
-    if: always()
+    if: ${{ always() && !inputs.on_demand }}
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
@@ -287,6 +302,7 @@ jobs:
   # A Nuxt application with the module `@map-jr/map-jr-gl/nuxt` (#700): test/nuxt.mjs installs the packed package and
   # Nuxt from npm, builds test/nuxt-fixture/, renders its page on the server and loads the map in Chromium.
   nuxt:
+    if: ${{ !inputs.on_demand }}
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
@@ -307,6 +323,7 @@ jobs:
   # test/frameworks.mjs installs the packed package and each framework from npm, builds test/next-fixture/ and
   # test/sveltekit-fixture/, renders the page of each on the server and loads the map in Chromium.
   frameworks:
+    if: ${{ !inputs.on_demand }}
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:

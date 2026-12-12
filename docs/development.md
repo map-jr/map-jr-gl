@@ -703,6 +703,22 @@ the loop for the main renderer and every check after it. Without the variable a 
 `pnpm test:browser` is the same as before. Another value fails the suite with a message. A suite that fails is run one more
 time, because the tiles come from the live network. A test that fails two times fails the job.
 
+### Jobs started by a label
+
+A pull request does not run `render` or Safari by itself. A label on the pull request starts one run of such a job
+(the workflow `On demand`, `.github/workflows/on-demand.yml`, #4416):
+
+| Label | Runs | Add it when the change touches |
+|---|---|---|
+| `run: render` | The job `render` of `CI`: `pnpm test:render` and `pnpm test:render-server` (9.5 minutes on 2026-12-12) | what a map draws, text, or `src/server/` |
+| `run: safari` | The job `safari` of `Browsers` on the macOS runner, as a start by hand with `safari_only`; it does not write `bench-results` | the choice of the renderer, the workers or the canvas |
+
+The workflow removes the label when it starts, so each time the label is added starts one run; add it again after a
+new push. A label adds nothing to the required checks: its checks are named `run render / render` and
+`run safari / safari`, and its runs have concurrency groups of their own, so they neither cancel `CI` nor stand in
+for `checks`, `browser` or `render`. The jobs run on the merge of the pull request with `main`. Only a branch of this
+repository runs them. Add a label with `gh api repos/map-jr/map-jr-gl/issues/<number>/labels -f 'labels[]=run: render'`.
+
 ### Where a check of `test/interact.mjs` goes
 
 `test/interact.mjs` runs the checks of the files of `test/interact/`, one file for each area (#1864). An area is a
@@ -926,7 +942,8 @@ again after each push, until the label is removed.
   on an http address.
 
 The workflow `Browsers` can run Safari itself on a macOS runner, but only when it is started by hand (the inputs
-`safari`, `safari_only` and `simulator`). Start it when a change touches the choice of
+`safari`, `safari_only` and `simulator`) or by the label `run: safari` of a pull request (see "Jobs started by a
+label"). Start it when a change touches the choice of
 the renderer, the workers or the canvas, and read its results before you ask the owner to test in Safari. On that
 runner the worker renderer loads but takes several seconds to reach `idle` (5.8 s against 1.25 s on the main
 thread on 2026-11-14), while an iPhone shows no such gap, and the frame rates mean little: a slow or failing worker
