@@ -165,7 +165,7 @@ async function answer(url: string, kind: string, transform?: RequestTransform, s
 
 type Tile = {z: number; x: number; y: number};
 type Fn = 'querySource' | 'queryElevation';
-const R = 6371008.8, POOL = 6;
+const R = 6371008.8, POOL = 6, HARD_TILES = 10000;
 const isNum = (v: unknown): v is number => typeof v == 'number' && Number.isFinite(v);
 const isPos = (p: unknown): p is Position => Array.isArray(p) && p.length >= 2 && isNum(p[0]) && isNum(p[1]);
 
@@ -181,12 +181,16 @@ function tileAt(lng: number, lat: number, z: number) {
     return {x: Math.floor(mx), y: Math.floor(my), u: mx - Math.floor(mx), v: my - Math.floor(my)};
 }
 
-/** The tiles of zoom `z` that a rectangle in degrees covers. */
-function tilesIn([w, s, e, n]: readonly number[], z: number): Tile[] {
-    const a = tileAt(w, n, z), b = tileAt(Math.min(e, 180 - 1e-9), s, z), out: Tile[] = [];
-    if ((b.x - a.x + 1) * (b.y - a.y + 1) > 1e6) return Array(1e6) as Tile[];
-    for (let x = a.x; x <= b.x; x++) for (let y = a.y; y <= b.y; y++) out.push({z, x, y});
-    return out;
+/**
+ * The tiles of zoom `z` that a rectangle in degrees covers: their exact count, and a function that lists them. A
+ * rectangle past 180 or -180 degrees wraps around the antimeridian: its columns are `ux`, counted from the west edge
+ * without wrapping, and `x` is the column of the tile.
+ */
+function tilesIn([w, s, e, n]: readonly number[], z: number) {
+    const m = 2 ** z, wraps = w < -180 || e > 180, a = tileAt(w, n, z), b = tileAt(wraps ? 0 : Math.min(e, 180 - 1e-9), s, z);
+    const x0 = wraps ? Math.floor(mercX(w) * m) : a.x, x1 = wraps ? Math.floor(mercX(e) * m) : b.x, cols = Math.min(x1 - x0 + 1, m), rows = b.y - a.y + 1;
+    const list = () => { const out: (Tile & {ux: number})[] = []; for (let i = 0; i < cols; i++) for (let y = a.y; y <= b.y; y++) out.push({z, x: ((x0 + i) % m + m) % m, ux: x0 + i, y}); return out; };
+    return {count: cols * rows, list};
 }
 
 /** Checks the options that are numbers, and returns a `fetch` with the request rules and the limits of the call, and the signal that ends it. */
@@ -246,11 +250,12 @@ const aborted = (signal: AbortSignal) => new Promise<never>((_, fail) => { const
 /** Rejects when the tiles are more than `max`, with the highest zoom from `z` down that fits. */
 function checkTiles(fn: Fn, what: string, count: (z: number) => number, zoom: number, minzoom: number, maxTiles: number) {
     const needed = count(zoom);
-    if (!maxTiles || needed <= maxTiles) return;
+    const limit = maxTiles || HARD_TILES;
+    if (needed <= limit) return;
     let fit = zoom - 1;
-    while (fit >= minzoom && count(fit) > maxTiles) fit--;
+    while (fit >= minzoom && count(fit) > limit) fit--;
     const lowerZoom = fit >= minzoom ? `a lower "zoom" (${fit} needs ${count(fit)}), ` : '', smaller = fn === 'querySource' ? 'a smaller rectangle' : 'fewer positions';
-    throw new Error(`[map-jr-gl] E24435 ${fn}(): ${what} ${needed} tiles at zoom ${zoom}, more than "maxTiles" (${maxTiles}). Pass ${lowerZoom}${smaller} or a larger "maxTiles".`);
+    throw new Error(`[map-jr-gl] E24435 ${fn}(): ${what} ${needed} tiles at zoom ${zoom}, more than ${maxTiles ? `"maxTiles" (${maxTiles})` : `the ${HARD_TILES} that "maxTiles: 0" allows`}. Pass ${lowerZoom}${smaller}${maxTiles ? ' or a larger "maxTiles"' : ''}.`);
 }
 
 /** Runs `work` for each tile, `POOL` at a time. A failed tile is in `errors`; the call rejects when every tile failed or `signal` aborts. */
@@ -304,9 +309,9 @@ export async function querySource(source: TileSourceInput, at: SourcePlace, opti
             // A position: the radius in degrees of latitude and of longitude, for the tiles that it reaches.
             const dLat = radius / 111320, dLng = dLat / Math.max(Math.cos(lat * Math.PI / 180), 1e-6);
             const rect = list!.length === 4 ? list! : [lng - dLng, Math.max(lat - dLat, -85.05), lng + dLng, Math.min(lat + dLat, 85.05)];
-            checkTiles(fn, list!.length === 4 ? 'the rectangle needs' : 'the position needs', z => tilesIn(rect, z).length, z, src.minzoom, max);
-            asks = tilesIn(rect, z).map(t => {
-                const to = (lng: number, lat: number) => { const p = tileAt(lng, lat, z); return [(p.x - t.x + p.u) * EXTENT, (p.y - t.y + p.v) * EXTENT]; };
+            checkTiles(fn, list!.length === 4 ? 'the rectangle needs' : 'the position needs', z => tilesIn(rect, z).count, z, src.minzoom, max);
+            asks = tilesIn(rect, z).list().map(t => {
+                const to = (lng: number, lat: number) => { const p = tileAt(lng, lat, z); return [(mercX(lng) * 2 ** z - t.ux) * EXTENT, (p.y - t.y + p.v) * EXTENT]; };
                 if (list!.length === 2) { const [px, py] = to(lng, lat); return {...t, px, py, r: radius / (40075016.686 * Math.cos(lat * Math.PI / 180) / 2 ** z) * EXTENT}; }
                 const [x0, y0] = to(list![0], list![3]), [x1, y1] = to(list![2], list![1]);
                 return {...t, box: [x0, y0, x1, y1]};
@@ -348,7 +353,7 @@ export async function queryElevation(source: TileSourceInput, at: Position | rea
             throw new Error(`[map-jr-gl] E44435 queryElevation(): "at" is not a position [lng, lat], a list of positions or a GeoJSON LineString. Pass one of these.`);
         if (line && o.spacing !== undefined && !(o.spacing > 0)) throw new Error(`[map-jr-gl] E104435 queryElevation(): "spacing" is ${o.spacing}. Pass a distance in meters above 0, or leave "spacing" out to sample the vertices only.`);
         // The samples: each vertex, and with `spacing` the points between two vertices at each multiple of it from the
-        // start of the segment, placed linearly in longitude and latitude. Counted before any request.
+        // start of the segment, placed linearly in longitude (the short way across the antimeridian) and latitude. Counted before any request.
         const spacing = line && o.spacing, lengths = line ? given.slice(1).map((p, i) => distance(given[i], p)) : [];
         let count = given.length;
         if (spacing) for (const d of lengths) count += Math.max(0, Math.ceil(d / spacing) - 1);
@@ -361,7 +366,8 @@ export async function queryElevation(source: TileSourceInput, at: Position | rea
             if (!spacing || i === given.length - 1) continue;
             const a = given[i], b = given[i + 1], steps = Math.ceil(lengths[i] / spacing);
             for (let k = 1; k < steps; k++) {
-                const f = k * spacing / lengths[i], p: [number, number] = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+                // The longitude difference takes the short way around the globe, and the result is wrapped to -180..180.
+                const f = k * spacing / lengths[i], dl = ((b[0] - a[0]) % 360 + 540) % 360 - 180, lng = a[0] + dl * f, p: [number, number] = [lng > 180 ? lng - 360 : lng < -180 ? lng + 360 : lng, a[1] + (b[1] - a[1]) * f];
                 pts.push(p); dist.push(dist[dist.length - 1] + distance(pts[pts.length - 2], p));
             }
         }
