@@ -30,8 +30,8 @@ map.moveTo({zoom: 15, duration: 500});
 | [`state`](#state) (read only) | [`Readable`](state.md#readable)`<`[`MapState`](state.md#mapstate)`>` | A store of the state of the map (`MapState`): `state.get()` returns it, and `state.subscribe(fn)` calls `fn` at each change. |
 | [`queryFeatures`](#queryfeatures) | `(at?: FeaturePlace \| `[`FeatureOptions`](#featureoptions)`, options?: `[`FeatureOptions`](#featureoptions)`) => Promise<`[`RenderedFeature`](types.md#renderedfeature)`[]>` | Returns the features that the style layers render at a place, the top one first. |
 | [`querySource`](#querysource) | `(sourceId: string, at?: FeaturePlace \| `[`SourceOptions`](#sourceoptions)`, options?: `[`SourceOptions`](#sourceoptions)`) => Promise<`[`QueriedFeature`](types.md#queriedfeature)`[]>` | Returns the features of the tile data of a source, with no need of a style layer. |
-| [`watchFeatures`](#watchfeatures) | `(at: FeaturePlace \| undefined, options: `[`FeatureOptions`](#featureoptions)`, listener: (features: `[`RenderedFeature`](types.md#renderedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `queryFeatures` now and again each time that the result changes. |
-| [`watchSource`](#watchsource) | `(sourceId: string, at: FeaturePlace \| undefined, options: `[`SourceOptions`](#sourceoptions)`, listener: (features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `querySource` now and again each time that the result changes. |
+| [`watchFeatures`](#watchfeatures) | `(listener: (features: `[`RenderedFeature`](types.md#renderedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `queryFeatures` now and again each time that the result changes. |
+| [`watchSource`](#watchsource) | `(sourceId: string, listener: (features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `querySource` now and again each time that the result changes. |
 | [`setFeatureState`](#setfeaturestate) | `(target: {source: string; sourceLayer?: string; id: number \| string}, state: Record<string, unknown>) => void` | Merges `state` into the feature state of one feature, which `feature-state` expressions read. |
 | [`removeFeatureState`](#removefeaturestate) | `(target: {source: string; sourceLayer?: string; id?: number \| string}, key?: string) => void` | Removes one key of the feature state of a feature, or its whole state when `key` is left out. |
 | [`queryElevation`](#queryelevation) | `(at: Position \| {x: number; y: number}, options?: {source?: string; zoom?: number}) => Promise<number \| null>` | Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, read from the elevation tiles of a `raster-dem` source of the style. |
@@ -347,6 +347,28 @@ const inView = await map.querySource('openmaptiles', {sourceLayers: ['park']});
 <!-- ref:MapInstance.watchFeatures:start -->
 ```ts
 watchFeatures(
+  listener: (features: RenderedFeature[]) => void,
+): () => void
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `listener` **required** | `(features: `[`RenderedFeature`](types.md#renderedfeature)`[]) => void` | | Called with the features at the start and after each change of the result. |
+
+```ts
+watchFeatures(
+  options: FeatureOptions,
+  listener: (features: RenderedFeature[]) => void,
+): () => void
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `options` **required** | [`FeatureOptions`](#featureoptions) | | The options of `queryFeatures`. |
+| `listener` **required** | `(features: `[`RenderedFeature`](types.md#renderedfeature)`[]) => void` | | Called with the features at the start and after each change of the result. |
+
+```ts
+watchFeatures(
   at: FeaturePlace | undefined,
   options: FeatureOptions,
   listener: (features: RenderedFeature[]) => void,
@@ -363,6 +385,8 @@ watchFeatures(
 <!-- ref:MapInstance.watchFeatures:end -->
 
 The result changes when tiles load, when the style changes, and for a place of the screen when the map moves.
+
+The call has three forms. `watchFeatures(listener)` watches the whole map, `watchFeatures(options, listener)` passes options, and `watchFeatures(at, options, listener)` watches a place. A call whose last argument is not a function, or that has more than three arguments, fires an `error` event of the map and returns a function that does nothing.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -389,6 +413,32 @@ throws, the browser reports the error as an unhandled rejection, and the watch g
 ```ts
 watchSource(
   sourceId: string,
+  listener: (features: QueriedFeature[]) => void,
+): () => void
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `sourceId` **required** | `string` | | The id of a source of the style or of `sources`. |
+| `listener` **required** | `(features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void` | | Called with the features at the start and after each change of the result. |
+
+```ts
+watchSource(
+  sourceId: string,
+  options: SourceOptions,
+  listener: (features: QueriedFeature[]) => void,
+): () => void
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `sourceId` **required** | `string` | | The id of a source of the style or of `sources`. |
+| `options` **required** | [`SourceOptions`](#sourceoptions) | | The options of `querySource`. |
+| `listener` **required** | `(features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void` | | Called with the features at the start and after each change of the result. |
+
+```ts
+watchSource(
+  sourceId: string,
   at: FeaturePlace | undefined,
   options: SourceOptions,
   listener: (features: QueriedFeature[]) => void,
@@ -405,7 +455,7 @@ watchSource(
 **Returns:** `() => void`. A function that stops the calls.
 <!-- ref:MapInstance.watchSource:end -->
 
-`watchSource` follows the rules of [`watchFeatures`](#watchfeatures).
+`watchSource` follows the rules of [`watchFeatures`](#watchfeatures). Its forms are `watchSource(sourceId, listener)`, `watchSource(sourceId, options, listener)` and `watchSource(sourceId, at, options, listener)`.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -917,6 +967,7 @@ the focus returns to the element of the map that had it before.
 | `onDragStart` | `(lngLat: Position) => void` | | Called with the position of the element, `[lng, lat]`, when a drag starts. |
 | `onDrag` | `(lngLat: Position) => void` | | Called with the position of the element, `[lng, lat]`, at each move of a drag. |
 | `onDragEnd` | `(lngLat: Position) => void` | | Called with the position where the element was dropped, `[lng, lat]`. |
+| `occludedOpacity` | `number` | `0.2` | The opacity of a marker, from 0 to 1, while 3D terrain or the far side of the globe occludes its position. |
 <!-- ref:OverlayOptions:end -->
 
 Without `anchor`, an element that is not a popup has `'center'` at the position. A popup chooses its anchor each time
@@ -936,6 +987,16 @@ the position on every side, also when the popup chooses its own anchor. An objec
 by default when `onClose` is set. With `closeOnClick: true`, a click on the map closes the popup and calls `onClose`.
 The click that opens the popup does not close it. By default a click on the map leaves the popup open, where
 `Popup` of the compat entry closes on a click.
+
+A marker whose position is occluded takes the opacity `occludedOpacity` (default 0.2) and the class
+`map-jr-marker-occluded`. A position is occluded when it is on the far side of the globe, or when 3D terrain is between
+it and the camera on a map with a pitch of 1 degree or more. A marker whose position is more than 100 pixels outside the
+view is not tested, and it keeps its opacity until it comes back.
+`occludedOpacity: 1` keeps the marker fully shown.
+
+The map tests the position on the ground, not the top of the element, so a tall marker whose foot is just behind a
+ridge is faint as a whole. A popup keeps its full opacity, and the development build warns for `occludedOpacity` with
+`popup: true` ([E4104](messages.md#e4104)).
 
 ### `MapOverlay`
 

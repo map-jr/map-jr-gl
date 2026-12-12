@@ -600,6 +600,12 @@ export interface OverlayOptions {
     onDrag?: (lngLat: Position) => void;
     /** Called with the position where the element was dropped, `[lng, lat]`. */
     onDragEnd?: (lngLat: Position) => void;
+    /**
+     * The opacity of a marker, from 0 to 1, while 3D terrain or the far side of the globe occludes its position. `1` keeps
+     * it fully shown. A popup keeps its full opacity.
+     * @default 0.2
+     */
+    occludedOpacity?: number;
 }
 /** An element that `overlay` placed on the map. */
 export interface MapOverlay {
@@ -825,20 +831,42 @@ export interface MapInstance {
      */
     querySource(sourceId: string, at?: FeaturePlace | SourceOptions, options?: SourceOptions): Promise<QueriedFeature[]>;
     /**
-     * Calls `listener` with the result of `queryFeatures` now and again each time that the result changes.
-     * @param at A place as for `queryFeatures`, or `undefined` for the whole map.
-     * @param options The options of `queryFeatures`.
+     * Calls `listener` with the result of `queryFeatures` now and again each time that the result changes. The forms are
+     * `watchFeatures(listener)`, `watchFeatures(options, listener)` and `watchFeatures(at, options, listener)`.
      * @param listener Called with the features at the start and after each change of the result.
      * @returns A function that stops the calls.
      */
+    watchFeatures(listener: (features: RenderedFeature[]) => void): () => void;
+    /**
+     * @param options The options of `queryFeatures`.
+     * @param listener Called with the features at the start and after each change of the result.
+     */
+    watchFeatures(options: FeatureOptions, listener: (features: RenderedFeature[]) => void): () => void;
+    /**
+     * @param at A place as for `queryFeatures`, or `undefined` for the whole map.
+     * @param options The options of `queryFeatures`.
+     * @param listener Called with the features at the start and after each change of the result.
+     */
     watchFeatures(at: FeaturePlace | undefined, options: FeatureOptions, listener: (features: RenderedFeature[]) => void): () => void;
     /**
-     * Calls `listener` with the result of `querySource` now and again each time that the result changes.
+     * Calls `listener` with the result of `querySource` now and again each time that the result changes. The forms are
+     * `watchSource(sourceId, listener)`, `watchSource(sourceId, options, listener)` and `watchSource(sourceId, at, options, listener)`.
+     * @param sourceId The id of a source of the style or of `sources`.
+     * @param listener Called with the features at the start and after each change of the result.
+     * @returns A function that stops the calls.
+     */
+    watchSource(sourceId: string, listener: (features: QueriedFeature[]) => void): () => void;
+    /**
+     * @param sourceId The id of a source of the style or of `sources`.
+     * @param options The options of `querySource`.
+     * @param listener Called with the features at the start and after each change of the result.
+     */
+    watchSource(sourceId: string, options: SourceOptions, listener: (features: QueriedFeature[]) => void): () => void;
+    /**
      * @param sourceId The id of a source of the style or of `sources`.
      * @param at A place as for `querySource`, or `undefined` for the tiles of the view.
      * @param options The options of `querySource`.
      * @param listener Called with the features at the start and after each change of the result.
-     * @returns A function that stops the calls.
      */
     watchSource(sourceId: string, at: FeaturePlace | undefined, options: SourceOptions, listener: (features: QueriedFeature[]) => void): () => void;
     /**
@@ -1516,6 +1544,18 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         check(6, at, {...o, id});
         return map.querySource(id, at as FeaturePlace | undefined, o);
     };
+    /** Reads the forms of `watchFeatures` and `watchSource`: `(listener)`, `(options, listener)` and `(at, options, listener)`. */
+    const watchArgs = (method: string, args: unknown[]): [FeaturePlace | undefined, any, (features: any[]) => void] => {
+        const listener = args[args.length - 1];
+        if (typeof listener !== 'function' || args.length > 3) {
+            // E4345: The last argument is the listener. The call does not throw: the map fires an "error" event, and the call returns a function that does nothing.
+            reject(4345, method, `${method}(): the last argument is not a function.`).catch(error => { if (alive) map.fire('error', {error}); });
+            return [undefined, {}, () => {}];
+        }
+        if (args.length === 1) return [undefined, {}, listener as any];
+        if (args.length === 2) return isOptions(args[0]) || args[0] == null ? [undefined, args[0] ?? {}, listener as any] : [args[0] as FeaturePlace, {}, listener as any];
+        return [args[0] as FeaturePlace | undefined, args[1] ?? {}, listener as any];
+    };
     /** Runs `ask` now and after each change that can change its answer, and gives each new answer to `listener`. */
     const watch = <T extends {layer?: unknown; source: string; id?: unknown; properties: unknown}>(at: FeaturePlace | undefined, source: string | undefined, ask: () => Promise<T[]>, listener: (features: T[]) => void) => {
         // One question at a time. An event during a question asks again after it.
@@ -1596,8 +1636,14 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             return s.getClusterLeaves(clusterId, options?.limit, options?.offset);
         }),
         querySource,
-        watchFeatures: (at, o, listener) => watch(at, undefined, () => queryFeatures(at, o), listener),
-        watchSource: (id, at, o, listener) => watch(at, id, () => querySource(id, at, o), listener),
+        watchFeatures: (...args: unknown[]) => {
+            const [at, o, listener] = watchArgs('watchFeatures', args);
+            return watch(at, undefined, () => queryFeatures(at, o), listener);
+        },
+        watchSource: (id: string, ...args: unknown[]) => {
+            const [at, o, listener] = watchArgs('watchSource', args);
+            return watch(at, id, () => querySource(id, at, o), listener);
+        },
         queryElevation: (at, options) => map.queryElevation(at, options),
         toBlob: (type, quality) => map.toBlob(type, quality),
         moveTo,
@@ -1609,7 +1655,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             let now = o;
             const make = () => {
                 if (!now.popup) {
-                    const m = new Marker({element, anchor: now.anchor, offset: Array.isArray(now.offset) ? now.offset : undefined, draggable: now.draggable}).setLngLat(now.lngLat).addTo(map);
+                    const m = new Marker({element, anchor: now.anchor, offset: Array.isArray(now.offset) ? now.offset : undefined, draggable: now.draggable, opacityWhenCovered: now.occludedOpacity}).setLngLat(now.lngLat).addTo(map);
                     // (The callbacks of the latest options run, so that a framework can pass a new function each render.)
                     const at = (): Position => { const p = m.getLngLat(); return [p.lng, p.lat]; };
                     m.on('dragstart', () => now.onDragStart?.(at())); m.on('drag', () => now.onDrag?.(at())); m.on('dragend', () => now.onDragEnd?.(at()));
@@ -1632,7 +1678,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
                 now = next;
                 if (!made) return;
                 if (again) { const old = made; made = null; old.remove(); made = make(); return; }
-                if (made instanceof Marker) made.setDraggable(!!next.draggable);
+                if (made instanceof Marker) made.setDraggable(!!next.draggable).setOpacity(undefined, next.occludedOpacity ?? 0.2);
                 if (moved) made.setLngLat(next.lngLat);
             };
             const overlay: MapOverlay = {

@@ -177,6 +177,22 @@ renderElement(): attributes.<attribute> is dropped, because the element already 
 server render: "allowHosts" refuses <url>, because only an http: or https: URL of a listed host, or a data: URL, passes. Write an http: or https: URL of a host in "allowHosts", or a data: URL.
 ```
 
+## E4104
+
+`Warning` `Main API` `Development build only`
+
+```text
+<call>: "occludedOpacity" has an effect only on a marker, so a popup keeps its full opacity. Remove "occludedOpacity", or remove "popup: true".
+```
+
+## E14104
+
+`Warning` `Main API` `Development build only`
+
+```text
+<call>: "occludedOpacity" is <opacity>, which is not a number from 0 to 1. Write for example occludedOpacity: 0.2, or occludedOpacity: 1 to keep the marker fully shown.
+```
+
 ## E5
 
 `Warning` `Main API` `Development build only`
@@ -1901,6 +1917,32 @@ setMinPitch(<p>): the pitch must be between 0 and the largest pitch, <maxPitch>.
 
 ```text
 <member> has no effect: this library does not have that feature.
+```
+
+## E4345
+
+`Error` `Main API`
+
+The last argument is the listener. The call does not throw: the map fires an "error" event, and the call returns a function that does nothing.
+
+`Production build`
+
+```text
+[map-jr-gl] E4345 https://map-jr.org/e/4345
+```
+
+`Development build`
+
+```text
+<method>(): the last argument is not a function.
+```
+
+```text
+<method>(): the last argument is not the listener function, or the call has too many arguments. Write watchSource(sourceId, listener), watchSource(sourceId, options, listener) or watchSource(sourceId, at, options, listener).
+```
+
+```text
+<method>(): the last argument is not the listener function, or the call has too many arguments. Write watchFeatures(listener), watchFeatures(options, listener) or watchFeatures(at, options, listener).
 ```
 
 ## E10045

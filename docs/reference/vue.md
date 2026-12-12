@@ -359,6 +359,7 @@ const popupOpen = ref(true);
 | `closeButton` | `boolean` | true when `onClose` is set, else false | Whether the popup has a button to close it. |
 | `closeOnClick` | `boolean` | `false` | Whether a click on the map closes the popup. |
 | `draggable` | `boolean` | `false` | Whether the user can drag the content. |
+| `occludedOpacity` | `number` | `0.2` | The opacity of a marker, from 0 to 1, while 3D terrain or the far side of the globe occludes its position. |
 | `color` | `string` | `'#3fb1ce'` | The color of the default pin, a CSS color. |
 <!-- ref:VueMapOverlayProps:end -->
 
@@ -522,7 +523,7 @@ created, and also in a component outside `MapJr`.
 
 ```ts
 useMapFeatures(
-  at: MaybeRefOrGetter<FeaturePlace | undefined>,
+  at?: MaybeRefOrGetter<FeaturePlace | undefined>,
   options?: MaybeRefOrGetter<FeatureOptions>,
 ): ShallowRef<RenderedFeature[]>
 ```
