@@ -710,7 +710,7 @@ A pull request does not run `render` or Safari by itself. A label on the pull re
 
 | Label | Runs | Add it when the change touches |
 |---|---|---|
-| `run: render` | The job `render` of `CI`: `pnpm test:render` and `pnpm test:render-server` (about 15 minutes) | what a map draws, text, or `src/server/` |
+| `run: render` | The job `render` of `CI`: `pnpm test:render` and `pnpm test:render-server` (9.5 minutes on 2026-12-12) | what a map draws, text, or `src/server/` |
 | `run: safari` | The job `safari` of `Browsers` on the macOS runner, as a start by hand with `safari_only`; it does not write `bench-results` | the choice of the renderer, the workers or the canvas |
 
 The workflow removes the label when it starts, so each time the label is added starts one run; add it again after a
