@@ -426,24 +426,27 @@ export default function RouteProfile() {
     },
   ];
 
+  const line = document.getElementById('line'),
+    text = document.getElementById('profile');
   // One sample at each vertex and
   // every 50 m between them.
   // `distances` is the length
   // from the start in meters.
-  const profile = await queryElevation(dem, route, {spacing: 50});
-  const heights = profile.positions.map(p => p[2] ?? 0),
-    low = Math.min(...heights);
-  const span = Math.max(...heights) - low || 1;
-  const total = profile.distances.at(-1);
-  const points = profile.distances.map(
-    (d, i) => `${(d / total) * 600},${150 - ((heights[i] - low) / span) * 140}`,
-  );
-  document.getElementById('line').setAttribute('points', points.join(' '));
-  // A page that shows the result
-  // shows the attribution of the
-  // source.
-  document.getElementById('profile').textContent =
-    `${(total / 1000).toFixed(1)} km, ${Math.round(profile.ascent)} m up, ${Math.round(profile.descent)} m down. ${profile.attribution.join(', ')}`;
+  queryElevation(dem, route, {spacing: 50}).then(profile => {
+    const heights = profile.positions.map(p => p[2] ?? 0),
+      low = Math.min(...heights);
+    const span = Math.max(...heights) - low || 1;
+    const total = profile.distances.at(-1);
+    const points = profile.distances.map(
+      (d, i) =>
+        `${(d / total) * 600},${150 - ((heights[i] - low) / span) * 140}`,
+    );
+    line.setAttribute('points', points.join(' '));
+    // A page that shows the
+    // result shows the
+    // attribution of the source.
+    text.textContent = `${(total / 1000).toFixed(1)} km, ${Math.round(profile.ascent)} m up, ${Math.round(profile.descent)} m down. ${profile.attribution.join(', ')}`;
+  });
 </script>
 ```
 <!-- example:route-profile:end -->
