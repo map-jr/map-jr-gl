@@ -85,13 +85,21 @@ jobs:
   # host-worker: one run of every suite and one rerun of host.mjs), plus a margin of 20 percent, from the 12 runs of
   # CI on main of 2026-12-03 and 2026-12-04 (#3112). The slowest run of the step "Behaviour tests" took 21.6 minutes
   # (interact-main before the split; the same areas took 17.5 to 18.2 minutes on 2026-12-09, of which 7.3 minutes
-  # are the three slow areas, so interact-main takes about 10.5 minutes and interact-main-slow about 7.5), 17.1 (host-main), 13.8 (interact-worker) and 14.1 (host-worker, every suite once).
+  # are the three slow areas, so interact-main takes about 10.5 minutes and interact-main-slow about 7.5), 13.8 (interact-worker) and 14.1 (host-worker, every suite once).
   # The limit of host-worker was set from those numbers and cut off six runs of 2026-12-05 to 2026-12-11 that ran
   # host.mjs again (#4326): from the 97 runs of that week, host-worker takes at most 16.1 minutes with every suite once
   # (host.mjs 7.5, vue 1.2, element 0.8, react 0.5, loading 6.1) and 7.8 minutes for the rerun of host.mjs, and its setup
   # takes at most 1.7. Its limit is (1.7 + 16.1 + 7.8) * 1.2 = 31 minutes. For the other parts, the setup (the job without that step)
-  # took at most 1.3 minutes in the runs of 2026-12-03 and 2026-12-04; two runs have an outlier in the install of the browser (6.2 and 12.4), which the limits do not cover. The
-  # limit of host-main is (1.3 + 2 * 17.1) * 1.2 = 43 minutes. Measure again when a suite gets slower.
+  # took at most 1.3 minutes in the runs of 2026-12-03 and 2026-12-04; two runs have an outlier in the install of the browser (6.2 and 12.4), which the limits do not cover.
+  # The limit of host-main was set from 17.1 minutes and cancelled 15 runs of 2026-12-09 to 2026-12-11 that ran host.mjs
+  # again (#4329). From the 218 runs of CI on main and in the merge queue since 2026-12-04, the step takes a median of 21.7
+  # minutes, at most 25.6 minutes in a run without a rerun and at most 26.5 minutes for the first run of a run with one
+  # (the first runs of the 15 took 17.8 to 26.5), and the setup takes at most 1.6. No rerun finished, because each was
+  # cancelled at the limit, so the rerun is taken as 26.5, the slowest full run. Of the 15 reruns, 10 came from
+  # raster-fade-duration, 3 from the check of colorScheme (#4207, removed in #4342) and 2 from the example pages of the
+  # harness. The limit of host-main is (1.6 + 2 * 26.5) * 1.2 = 66 minutes, which is a long wait for one job: splitting
+  # host.mjs as interact-main was split would let a rerun cover only the area that failed. Measure again when a suite
+  # gets slower.
   browser-part:
     needs: changes
     if: needs.changes.outputs.browser == 'true'
@@ -119,7 +127,7 @@ jobs:
           - part: host-main
             renderer: main
             suites: 'test/host.mjs'
-            timeout: 34
+            timeout: 66
           - part: host-worker
             renderer: worker
             suites: 'test/host.mjs test/vue.mjs test/element.mjs test/react.mjs test/loading.mjs'

@@ -3866,7 +3866,7 @@ for (const renderer of renderers) {
             } finally { console.warn = log; }
             return said; });
         check(`[${renderer}] an unknown option of overlay(), update() and patch() gives one warning for each option, which names the option and the known options`,
-            overlayUnknown.length === 3 && overlayUnknown[0] === '[map-jr-gl] E1647 overlay(): "lnglat" is not an option of an overlay, so it has no effect. Write "lngLat". The options are lngLat, anchor, offset, popup, onClose, closeButton, closeOnClick, draggable, onDragStart, onDrag, onDragEnd.'
+            overlayUnknown.length === 3 && overlayUnknown[0] === '[map-jr-gl] E1647 overlay(): "lnglat" is not an option of an overlay, so it has no effect. Write "lngLat". The options are lngLat, anchor, offset, popup, onClose, closeButton, closeOnClick, draggable, onDragStart, onDrag, onDragEnd, occludedOpacity.'
             && overlayUnknown[1].startsWith('[map-jr-gl] E1647 update(): "colour" is not an option of an overlay, so it has no effect. The options are')
             && overlayUnknown[2].startsWith('[map-jr-gl] E1647 patch(): "Anchor" is not an option of an overlay, so it has no effect. Write "anchor".'), JSON.stringify(overlayUnknown));
         // A draggable overlay (#167): a click is a click, a drag starts after a move, the map does not pan under it, and
@@ -4218,6 +4218,23 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] a popup of overlay() takes offset as a number, a pair, and a pair for each anchor, and a marker with a number warns`,
             popupOffset.up.join() === '20,10,30,0' && popupOffset.warned.length === 1 && popupOffset.warned[0].includes('E214') && popupOffset.warned[0].includes('overlay()'), JSON.stringify(popupOffset));
+        // #4104: `occludedOpacity` is an option of a marker: a marker takes it without a warning, a popup with it warns once, and a
+        // value outside 0 to 1 warns.
+        const occluded = await page.evaluate(async () => {
+            const t = window.t, lngLat = t.host.state.get().view.center, warned = [], log = console.warn, made = [];
+            console.warn = m => { warned.push(String(m)); log(m); };
+            // (The check of the development build loads on demand.)
+            try {
+                for (const popup of [false, true, true]) made.push(t.host.overlay(Object.assign(document.createElement('div'), {textContent: 'z'}), {lngLat, popup, occludedOpacity: 0.5}));
+                made.push(t.host.overlay(Object.assign(document.createElement('div'), {textContent: 'z'}), {lngLat, occludedOpacity: 20}));
+                await new Promise(r => setTimeout(r, 500));
+            } finally { console.warn = log; }
+            for (const o of made) o.remove();
+            return warned.filter(m => m.includes('occludedOpacity'));
+        });
+        check(`[${renderer}] occludedOpacity of overlay(): a marker takes it without a warning, a popup with it warns once (E4104), and 20 warns (E14104)`,
+            occluded.length === 2 && occluded[0].includes('E4104') && occluded[0].includes('overlay()')
+            && occluded[1] === '[map-jr-gl] E14104 overlay(): "occludedOpacity" is 20, which is not a number from 0 to 1. Write for example occludedOpacity: 0.2, or occludedOpacity: 1 to keep the marker fully shown.', JSON.stringify(occluded));
         const closeOnClick = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), lngLat = t.host.state.get().view.center, closes = [];
             const make = (name, options) => { const el = document.createElement('div'); el.textContent = name; const o = t.host.overlay(el, {lngLat, popup: true, anchor: 'bottom', onClose: () => closes.push(name), ...options}); return {el, o}; };
@@ -6221,6 +6238,47 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
         await page.evaluate(() => window.host.destroy());
         check('format sections: the text-color of a section is drawn on a label along a line (#2173)', n.red > 200 && n.blue > 200, JSON.stringify(n));
     } catch (e) { check('format sections on a line label: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+// A fast pan of a tilted map carries labels along a line below the map, toward the camera, before the next placement. Their
+// glyphs lie on the ground and grew there, so that one glyph covered most of the map for a frame (#4337). The lines run at an
+// angle, as the streets of Manhattan do on a map that faces north. Each frame of four pans is read in its `render` event
+// (main renderer), and the share of the text color stays that of the labels (under 1%; 11% to 28% with the fault).
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 400}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        const pans = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const lines = {type: 'FeatureCollection', features: Array.from({length: 201}, (_, i) => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-1, -1.1 + i * 0.006], [1, -0.1 + i * 0.006]]}}))};
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+            const c2 = Object.assign(document.createElement('canvas'), {width: 100, height: 100}).getContext('2d', {willReadFrequently: true});
+            const frame = () => new Promise(r => requestAnimationFrame(r)), pans = [];
+            // (Steps of 0.03 to 0.06 degrees to the north, 44 to 87 pixels of the world at zoom 10, one in each frame: a
+            // placement comes every 250 ms only. Each pan has a new map.)
+            for (const step of [0.03, 0.04, 0.05, 0.06]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+                const host = lib.createMap(el, {style, renderer: 'main', attribution: false, initialView: {center: [0, -0.5], zoom: 10, pitch: 60}, fonts: {'Test Square Regular': '/test-fonts/square.ttf'},
+                    sources: {l: {type: 'geojson', data: lines}},
+                    layers: [{id: 'label', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line', 'text-field': 'AAAA', 'text-font': ['Test Square Regular'], 'text-size': 20, 'text-allow-overlap': true}, paint: {'text-color': '#000'}}]});
+                await new Promise(r => { const t = setTimeout(r, 15000); host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(t); setTimeout(r, 300); } }); });
+                const canvas = el.querySelector('canvas'), out = [];
+                const off = host.listen('render', () => {
+                    c2.clearRect(0, 0, 100, 100); c2.drawImage(canvas, 0, 0, 100, 100);
+                    const d = c2.getImageData(0, 0, 100, 100).data; let n = 0;
+                    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200 && d[i] < 80 && d[i + 1] < 80 && d[i + 2] < 80) n++;
+                    out.push(n / 1e4);
+                });
+                for (let k = 0; k < 20; k++) { const v = host.state.get().view; host.moveTo({center: [v.center[0], v.center[1] + step], duration: 0}); await frame(); }
+                for (let k = 0; k < 10; k++) await frame();
+                off(); host.destroy(); el.remove();
+                pans.push({step, frames: out.length, max: Math.max(...out)});
+            }
+            return pans;
+        });
+        check('labels along a line: a fast pan of a tilted map draws no glyph that covers the map before the next placement (#4337)',
+            pans.every(p => p.frames >= 20 && p.max < 0.05), JSON.stringify(pans));
+    } catch (e) { check('labels along a line in a fast pan of a tilted map: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 // A `fill-extrusion-color` of the zoom and of the feature (composite) builds the tiles of its source for the zoom of the map

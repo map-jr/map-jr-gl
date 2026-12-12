@@ -90,6 +90,8 @@ texts[1195] = (control, custom) => custom
 /** The option of an overlay that `option` is with another case of its letters, such as `lngLat` for `lnglat`. */
 const overlayOption = (option: string) => overlayOptions.find(k => k.toLowerCase() === option.toLowerCase());
 texts[214] = call => `${call}: a marker takes "offset" as a pair, [x, y], so a number or an object with a pair for each anchor has no effect. Write a pair, or add "popup: true".`;
+texts[14104] = (call, opacity) => `${call}: "occludedOpacity" is ${opacity}, which is not a number from 0 to 1. Write for example occludedOpacity: 0.2, or occludedOpacity: 1 to keep the marker fully shown.`;
+texts[4104] = call => `${call}: "occludedOpacity" has an effect only on a marker, so a popup keeps its full opacity. Remove "occludedOpacity", or remove "popup: true".`;
 texts[1647] = (option, call) => `${call}: "${option}" is not an option of an overlay, so it has no effect. ${overlayOption(option) ? `Write "${overlayOption(option)}". ` : ''}The options are ${overlayOptions.join(', ')}.`;
 texts[13814] = layer => `${layer}: "fill-extrusion-roof-shape" has no effect on the globe, which cuts each tile to the sphere, so the roofs stay flat. The roof shapes show where the map draws Mercator, from zoom 12. Remove the property, or use the projection "mercator".`;
 texts[33814] = (layer, property) => `${layer}: "${property}" ${property === 'fill-extrusion-roof-direction' ? 'is below 0 or above 360, so the map draws the roof as if the direction were not set. Write a bearing from 0 to 360 degrees' : 'is below 0, so the map draws the roof at its default height. Write a height of 0 or more'}. MapLibre GL JS rejects the style.`;
@@ -182,7 +184,7 @@ export const stylesOptionMistakes = (options: {entries?: object[]}): string[] =>
     return out;
 };
 /** The options of `overlay()` (`OverlayOptions`). `pnpm test:consistency` compares the list with src/page/host.ts. Other options warn (#1647). */
-const overlayOptions = ['lngLat', 'anchor', 'offset', 'popup', 'onClose', 'closeButton', 'closeOnClick', 'draggable', 'onDragStart', 'onDrag', 'onDragEnd'];
+const overlayOptions = ['lngLat', 'anchor', 'offset', 'popup', 'onClose', 'closeButton', 'closeOnClick', 'draggable', 'onDragStart', 'onDrag', 'onDragEnd', 'occludedOpacity'];
 /** A query at a point or a position, and not in a rectangle or on the whole map. */
 const place = (at: unknown) => !!at && !(Array.isArray(at) && typeof at[0] !== 'number');
 /** MapLibre GL JS's error for the expression `e` of a property when `e` uses ["zoom"] where MapLibre does not accept it,
@@ -660,8 +662,11 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
     else if (kind === 1647) {
         for (const k in b) if (!overlayOptions.includes(k) && !c.warned.has('1647 ' + k)) { c.warned.add('1647 ' + k); console.warn(mistake(1647, k, a)); }
         // (`overlay()` and `update()` have the complete options. A marker takes a pair only: another form of `offset` has no effect.)
-        const o = b as {popup?: boolean; offset?: unknown};
+        const o = b as {popup?: boolean; offset?: unknown; occludedOpacity?: number};
         if (a !== 'patch()' && !o.popup && o.offset !== undefined && !Array.isArray(o.offset) && !c.warned.has('214')) { c.warned.add('214'); console.warn(mistake(214, a)); }
+        if (a !== 'patch()' && o.popup && o.occludedOpacity !== undefined && !c.warned.has('4104')) { c.warned.add('4104'); console.warn(mistake(4104, a)); }
+        const v = o.occludedOpacity;
+        if (v !== undefined && !(typeof v === 'number' && v >= 0 && v <= 1)) warn(14104, a, JSON.stringify(v));
     }
     else if (kind === 1144) warn(1144);
     else if (kind === 1190) warn(1190);
