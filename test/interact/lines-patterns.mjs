@@ -450,6 +450,42 @@ export default async function linesPatterns({page, mode, decodes, canWorker}) {
         check(`[${mode}] compat: the halo of an SDF icon that icon-text-fit stretches fades over about 5 px, as in MapLibre GL JS (#4201)`,
             !!r.ramp && [232, 176, 107, 44, 5].every((v, k) => Math.abs(r.ramp[k] - v) <= 20), JSON.stringify(r));
     }
+    // #4382: the halo of an SDF icon is measured against icon-size, as in MapLibre GL JS (`fontScale`), not against the
+    // pixelRatio of the image. A circle with the same field for each pixel of the screen at pixelRatio 1 and 2 and
+    // icon-halo-width 2 has 4 red pixels across its middle row at both (MapLibre GL JS); before the fix the image with
+    // pixelRatio 2 had 8.
+    {
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), red = {};
+            for (const pr of [1, 2]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+                const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, fadeDuration: 0, pixelRatio: 1, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+                await new Promise(res => m.once('load', res));
+                const n = 48 * pr, data = new Uint8Array(n * n * 4);
+                for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+                    const d = Math.hypot(x + 0.5 - n / 2, y + 0.5 - n / 2) - 10 * pr;
+                    data[(y * n + x) * 4 + 3] = Math.max(0, Math.min(255, Math.round(192 - d * 32 / pr)));
+                }
+                await m.addImage('dot', {width: n, height: n, data}, {sdf: true, pixelRatio: pr});
+                m.addLayer({id: 'i', type: 'symbol', source: 'p', layout: {'icon-image': 'dot', 'icon-allow-overlap': true}, paint: {'icon-color': '#000', 'icon-halo-color': '#f00', 'icon-halo-width': 2}});
+                for (const t0 = performance.now(); performance.now() - t0 < 30000;) {
+                    const bmp = await createImageBitmap(await m.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d');
+                    g.drawImage(bmp, 0, 0);
+                    const row = g.getImageData(0, bmp.height >> 1, bmp.width, 1).data;
+                    let dark = 0, hits = 0;
+                    for (let x = 0; x < bmp.width; x++) { const R = row[x * 4], G = row[x * 4 + 1]; if (R < 100 && G < 100) dark++; else if (R > 150 && G < 100) hits++; }
+                    // (The icon is drawn once its image is placed: its fill is dark across the middle of the row then.)
+                    if (dark > 10) { red[pr] = hits; break; }
+                    await new Promise(res => setTimeout(res, 100));
+                }
+                m.remove(); el.remove();
+            }
+            return red;
+        }, mode);
+        check(`[${mode}] compat: the halo of an SDF icon is as wide from an image with pixelRatio 2 as with pixelRatio 1, as in MapLibre GL JS (#4382)`,
+            r[1] > 0 && r[1] <= 6 && Math.abs(r[2] - r[1]) <= 1, JSON.stringify(r));
+    }
     // #1433: a distance-field image as fill-pattern is drawn in fill-color, also a fill-color for each feature, as in
     // MapLibre GL JS (its shader fillPattern with u_sdf_pattern). The image is inside its outline everywhere.
     {
