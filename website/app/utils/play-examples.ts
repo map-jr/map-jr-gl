@@ -238,6 +238,18 @@ export default {
   attribution: {compact: true},
 };
 `},
+        {label: 'Your location', icon: 'i-lucide-locate-fixed', code: `import {geolocate, navigation, scale} from '@map-jr/map-jr-gl/controls';
+
+// Click the button at the top right and allow the browser to share your position. The map moves to it and draws it as
+// a blue dot with its accuracy circle. trackUserLocation keeps following the position: a drag ends the lock, and the
+// next click locks on the position again.
+export default {
+  style: '${style}',
+  initialView: {center: [-74.0065, 40.7085], zoom: 13.6},
+  controls: [navigation(), geolocate({trackUserLocation: true}), scale({position: 'bottom-left'})],
+  attribution: {compact: true},
+};
+`},
         {label: 'Dark colors', icon: 'i-lucide-moon', code: `${controls}
 
 // colorScheme sets the colors of the controls, and the style reads the scheme from the global state, so the map is
