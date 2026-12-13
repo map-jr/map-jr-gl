@@ -97,6 +97,11 @@ export interface Shaper {
      */
     measures?: number;
     shape(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number): Shaped;
+    /**
+     * Puts the glyphs of shaped text that a label shows into the atlas, before the label is placed: a run that the browser
+     * shapes takes its place only then (see `GlyphAtlas.commit`). False when they do not fit, and the label is not placed.
+     */
+    commit?(shaped: Shaped): boolean;
     /** The text in vertical writing (see `Shaped.columns`), or null when it has no character that stands upright in a column. */
     vertical?(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number): Shaped | null }
 
@@ -610,6 +615,14 @@ export class GlyphAtlas extends BaseShaper {
      */
     keep = false;
     private glyphs = new Map<string, Glyph>();
+    /**
+     * The runs that the browser shapes (Arabic, Hebrew, Indic, ...) that are measured and not drawn yet, each with what
+     * draws it: the CSS font, the direction, the text and the offsets of the drawing. Such a run is one entry for each
+     * label line, of thousands of pixels, and most labels of a dense view lose in the collision test: a run takes its place
+     * in the atlas when a label that shows it is placed (`commit`). (Before, every run that a placement shaped took one,
+     * and the text of a dense view at Cairo needed about eight atlases, so that a placement emptied the atlas again and again, #4504.)
+     */
+    private pending = new Map<Glyph, [string, CanvasDirection, string, number, number]>();
     /** Called when the atlas had to be emptied, invalidating any shaped text held elsewhere. */
     onReset?: () => void;
     private ctx!: Canvas2D;
@@ -721,7 +734,7 @@ export class GlyphAtlas extends BaseShaper {
         // A canvas context remembers which font it resolved for a given font string, so after new fonts load it
         // would keep drawing with the old fallback. A fresh context resolves them again.
         if (fontsChanged) { this.ctx = this.newContext(); this.warmed.clear(); this.fontsRev++; }
-        this.data.fill(0); this.glyphs.clear(); this.reset(!full); this.drawnSent();
+        this.data.fill(0); this.glyphs.clear(); this.pending.clear(); this.reset(!full); this.drawnSent();
         this.penX = this.penY = 1; this.shelf = 0;
         this.version++; this.resets++; this.dirty = []; this.keep = false;
     }
@@ -847,7 +860,8 @@ export class GlyphAtlas extends BaseShaper {
     private glyph(text: string, font: string): Glyph {
         const key = font + '|' + text;
         let g = this.glyphs.get(key);
-        if (g) return g;
+        // (Rich text copies its glyphs, so a run that waits is drawn before the copy: see `pending`.)
+        if (g) return this.pending.has(g) && (this.styles.length || this.inline.length) && !this.draw(g) ? this.full() : g;
         const stack = this.glyphsURL && splitFontKey(font)[2];
         // A face of `font-faces` that covers the character draws it before the glyph file, as in MapLibre GL JS; while the face
         // loads, the text waits for it (#4139).
@@ -875,17 +889,30 @@ export class GlyphAtlas extends BaseShaper {
         const local = !this.glyphsURL || !COMPLEX.test(text) || LOCAL_SCRIPTS.test(text);
         g = {x: 0, y: 0, w, h, left: -left, top: local ? top - LOCAL_DROP : top, advance: m.width, local: local || undefined};
         if (gw && gh && w < this.width) {
-            // (The place in the atlas comes first: when the atlas is full, it is emptied, and the canvas with it.)
-            if (!this.pack(g, null, w, h)) return this.full();
-            const [x, y] = this.place(w, h), c = this.ctx;
-            c.font = css; c.direction = direction; c.textAlign = 'left';
-            c.textBaseline = 'alphabetic';
-            c.fillStyle = '#000';
-            c.fillText(text, x + B + left, y + B + top);
-            this.drawn.push([x, y, g.x, g.y, w, h]);
+            this.pending.set(g, [css, direction, text, left, top]);
+            if (!(COMPLEX.test(text) && !this.styles.length && !this.inline.length) && !this.draw(g)) { this.pending.delete(g); return this.full(); }
         } else { g.w = g.h = 0; }
         this.glyphs.set(key, g);
         return g;
+    }
+    /** Gives a glyph of `pending` its place in the atlas and draws it on the canvas; false when the full atlas keeps its glyphs. */
+    private draw(g: Glyph): boolean {
+        const [css, direction, text, left, top] = this.pending.get(g)!, B = SDF_BUFFER;
+        // (The place in the atlas comes first: when the atlas is full, it is emptied, and the canvas with it.)
+        if (!this.pack(g, null, g.w, g.h)) return false;
+        this.pending.delete(g);
+        const [x, y] = this.place(g.w, g.h), c = this.ctx;
+        c.font = css; c.direction = direction; c.textAlign = 'left';
+        c.textBaseline = 'alphabetic';
+        c.fillStyle = '#000';
+        c.fillText(text, x + B + left, y + B + top);
+        this.drawn.push([x, y, g.x, g.y, g.w, g.h]);
+        return true;
+    }
+    /** See `Shaper.commit`. When a glyph empties the full atlas, the glyphs of the text before it are stale, as in `shape`. */
+    commit(shaped: Shaped): boolean {
+        if (this.pending.size) for (const l of shaped.lines) for (const g of l.glyphs ?? []) if (this.pending.has(g) && !this.draw(g)) return false;
+        return true;
     }
 }
 

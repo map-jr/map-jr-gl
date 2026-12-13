@@ -17,6 +17,9 @@ function atlas() {
         return ctx;
     };
     a.ctx = fake(128); a.newContext = fake;
+    // (A run that the browser shapes is drawn when a label that shows it is placed: see `commit`, #4504.)
+    const shape = a.shape.bind(a);
+    a.shape = (...args: unknown[]) => { const s = shape(...args); a.commit(s); return s; };
     return {a, drawn};
 }
 const font = '600|Open Sans|Open Sans';

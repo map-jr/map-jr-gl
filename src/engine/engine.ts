@@ -673,6 +673,8 @@ export class Engine {
             get measures() { return atlas.measures; },
             shape: (...a) => call(() => atlas.shape(...a)),
             vertical: (...a) => call(() => atlas.vertical(...a)),
+            // (Drawing the glyphs of a label that is placed can empty the atlas too, so it counts as a call.)
+            commit: s => { let ok = false; call(() => { ok = atlas.commit(s); return null; }); return ok; },
         };
         // (The atlas is emptied because it is full, or for another view: the text keeps its sizes, and the labels outside
         // the view whose text cannot reach into it are still skipped before they are shaped; see `LabelSrc.reach`.)
