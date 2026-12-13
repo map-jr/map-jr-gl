@@ -7,6 +7,7 @@ import {libraryFolder} from './build/library';
 import {navFile, readNav, routeOf, sourceDirOf} from './build/nav';
 import {writeStylePages} from './build/styles';
 import {variantHeadScript} from './build/variants';
+import {serveSandbox} from './scripts/serve.mjs';
 
 const nav = readNav();
 const library = JSON.parse(readFileSync(resolve(import.meta.dirname, '../package.json'), 'utf8'));
@@ -133,9 +134,9 @@ export default defineNuxtConfig({
         ],
     },
     icon: {clientBundle: {scan: true}},
-    // The library for the map frames of the recipes and of /play (app/utils/map-frame.ts). The frames have an opaque
-    // origin, so the files need CORS: public/_headers sets the header on the published site, and the rule below in
-    // `nuxt dev`.
+    // The library for the map frames of the recipes and of /play (app/utils/map-frame.ts). The frames run at the origin
+    // of the frame host (app/utils/sandbox.ts), so the files need CORS: public/_headers sets the header on the published
+    // site, and the rule below in `nuxt dev`.
     routeRules: {'/lib/**': {headers: {'access-control-allow-origin': '*'}}},
     nitro: {
         publicAssets: [{dir: libraryFolder(), baseURL: '/lib', maxAge: 0}],
@@ -157,6 +158,19 @@ export default defineNuxtConfig({
         },
     },
     hooks: {
+        // `pnpm dev` serves the frame page of the map frames on the port of the site + 1 (app/utils/sandbox.ts), as
+        // scripts/serve.mjs does, so that the code of a frame runs at another origin than the site.
+        // A restart of the development server in the same process keeps the server of the first start.
+        listen(server) {
+            const address = server.address();
+            if (!address || typeof address === 'string') return;
+            const port = address.port + 1;
+            const state = globalThis as {mapJrSandbox?: Promise<unknown>};
+            state.mapJrSandbox ??= serveSandbox(port).then(
+                () => console.log(`The frame page of the map frames: http://127.0.0.1:${port}/`),
+                (error: Error) => console.warn(`[map-jr-gl site] The frame page of the map frames needs the port ${port}, the port of the site + 1: ${error.message}. Start the site on another port.`),
+            );
+        },
         // The desktop and the phone form of the code (build/format.mjs), the blocks of the examples, and the order of the
         // sections of the page of the messages.
         async 'content:file:beforeParse'(ctx) {

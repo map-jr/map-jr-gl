@@ -962,6 +962,35 @@ try {
                 await phone.close();
             }
 
+            // The code of a map frame runs at the origin of the frame host, not at the origin of the site (#4459,
+            // app/utils/sandbox.ts). It cannot read the page, the storage or the cookies of the site, and geolocate() gets
+            // the position that the browser grants, which WebKit refuses to an opaque origin.
+            {
+                const located = await own.newContext({viewport: {width: 1440, height: 900}, geolocation: {latitude: 48.8584, longitude: 2.2945, accuracy: 20}, permissions: ['geolocation']});
+                await located.addCookies([{name: 'site_secret', value: '1', url: base}]);
+                const sitePage = await located.newPage();
+                await sitePage.goto(base + '/play', {waitUntil: 'load'});
+                await sitePage.evaluate(() => { localStorage.setItem('site_secret', '1'); window.siteSecret = 1; });
+                const frame = sitePage.frameLocator('.map-frame iframe');
+                await shown(frame.locator('#map canvas').first());
+                const reach = await frame.locator('html').evaluate(() => {
+                    const read = get => { try { return 'read ' + get(); } catch (error) { return error.name; } };
+                    return {origin: location.origin, parent: read(() => parent.document.title), top: read(() => top.location.href), global: read(() => parent.siteSecret), cookie: document.cookie, storage: localStorage.getItem('site_secret')};
+                });
+                check(`${engine}: /play: the frame has an origin of its own, not opaque and not the origin of the site`, /^https?:\/\//.test(reach.origin) && reach.origin !== new URL(base).origin, reach.origin);
+                check(`${engine}: /play: the code of the frame cannot read the page, its globals, its cookies or its storage`, reach.parent === 'SecurityError' && reach.top === 'SecurityError' && reach.global === 'SecurityError' && !reach.cookie.includes('site_secret') && reach.storage === null, JSON.stringify(reach));
+                await sitePage.locator('.cm-content').click();
+                await sitePage.keyboard.press('ControlOrMeta+a');
+                await sitePage.keyboard.insertText("import {geolocate} from '@map-jr/map-jr-gl/controls';\n\nexport default {\n  style: {version: 8, sources: {}, layers: [{id: 'b', type: 'background', paint: {'background-color': '#ccc'}}]},\n  initialView: {center: [0, 0], zoom: 1},\n  controls: [geolocate({trackUserLocation: true})],\n};");
+                await sitePage.waitForTimeout(1000);
+                await frame.getByRole('button', {name: 'Find my location'}).click();
+                await until(() => sitePage.evaluate(() => /view=[\d.]+\/48\.8\d*\/2\.29/.test(location.hash)), 15000);
+                const view = new URLSearchParams(new URL(sitePage.url()).hash.slice(1)).get('view');
+                const frameLog = await sitePage.locator('.map-frame [role="log"]').allTextContents();
+                check(`${engine}: /play: geolocate({trackUserLocation: true}) in the frame moves the map to the granted position`, /^[\d.]+\/48\.8\d*\/2\.29/.test(view ?? '') && !frameLog.join(''), `${view} ${frameLog.join(' | ')}`);
+                await located.close();
+            }
+
             // The grabber between the editor and the map (#1337): a pointer and the keys change the split, the map follows,
             // and the page below the width "lg" has no grabber.
             await page.goto(base + '/play', {waitUntil: 'load'});
