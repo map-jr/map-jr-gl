@@ -630,7 +630,7 @@ createMap('map', {
   the message [E11870](messages.md#e11870). In a layer of a [`live`](#live) source, a value can read the properties
   of the point.
 - The paint property `line-dash-offset` of this library moves the dashes of a line, and an item that animates it
-  makes the dashes move along the line. See [Move dashes along a line](../recipes/animation.md#move-dashes-along-a-line).
+  makes the dashes move along the line. See [Show a moving location dot that the map follows](../recipes/animation.md), where the route has moving dashes.
 - While an item is in `animations`, its values replace the paint values of the layer. When the item is removed, the
   layer returns to its own paint value.
 - When the user asks for reduced motion (`prefers-reduced-motion: reduce`), the layer keeps the first of the two
