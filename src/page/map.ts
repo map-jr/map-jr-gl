@@ -93,10 +93,23 @@ export interface MapOptions extends CameraOptions, LoadOptions {
      */
     loadingGrid?: boolean | string;
     /**
+     * Only in this library, after the option of Mapbox GL JS: text and icons of every symbol layer are drawn this many
+     * times larger, and the labels are placed again at that size. A value that is not a number above 0 counts as 1.
+     * The default is 1. `setScaleFactor` changes it.
+     */
+    scaleFactor?: number;
+    /**
      * The nonce of a Content Security Policy with `style-src 'nonce-…'`. The map sets it on the `<style>` element of
      * its style sheet, which it uses where the browser cannot adopt a constructed style sheet.
      */
     nonce?: string;
+}
+
+/** `scaleFactor` (#4105): a number above 0, or 1 with a warning. */
+function scaleOf(scale: number | undefined) {
+    if (scale === undefined || scale > 0 && scale < Infinity) return scale ?? 1;
+    if (__DEV__) console.warn(`[map-jr-gl] E4105 scaleFactor ${scale}: the factor must be a number above 0, so the map uses 1. Pass a number such as 1.5.`);
+    return 1;
 }
 
 /**
@@ -319,10 +332,25 @@ export class Map {
     private imageTurn(name: string) { const turn = (this.imageTurns.get(name) ?? 0) + 1; this.imageTurns.set(name, turn); return turn; }
     private imageResolver: ((id: string, later?: boolean) => void | Promise<void>) | null = null;
     private tilesLoaded = false;
+    /** Only jumps and new data of GeoJSON sources have been sent since the last `idle`: the camera reports then say whether tiles are missing (#4431). */
+    private onlyJumps = false;
+    /** From a jump to the next frame of the page, as in MapLibre GL JS, where `_update` marks the sources dirty until the next render (#4431). The timer ends it in a hidden page. */
+    private jumpDirty = false;
+    /** The `seq` of the jump that set `jumpDirty`, and whether the next frame of the page has come: the flag ends when both the frame and the engine's report of that jump are in, as MapLibre GL JS ends it at the render that draws the jump. */
+    private jumpSeq = 0;
+    private jumpFrame = false;
+    private jumpEnd(force?: boolean) {
+        if (!this.jumpDirty || !force && !this.jumpFrame) return;
+        this.jumpDirty = false;
+        // (The end fires `render` when the map is loaded now, as the render of MapLibre GL JS does: a page that waits for `loaded()` on `render` goes on.)
+        if (!this.removed && this.loaded()) this.fire('render');
+    }
+    /** The `seq` of the last new data in that case: the report of an older camera does not tell that its tiles have loaded. */
+    private dataSeq = 0;
     /** The number of the last command to the engine that can change what is loaded. */
     private seq = 0;
     /** The number of the last command that is not a camera jump. Until the first `load`, a report of this number or later counts as current: MapLibre GL JS fires `load` while the page jumps in each frame (#4477). */
-    private dataSeq = 0;
+    private nonJumpSeq = 0;
     /** The `seq` of the last jumpTo, which wrote `this.tr` in advance: an older camera report does not overwrite it (#548). */
     protected jumped = 0;
     /** Whether a report of the camera fires the events of a move. The compat entry fires those of its jumps during the call instead (#2340). */
@@ -535,7 +563,7 @@ export class Map {
         const engineOptions = {
             style: {...this.resolved, ...this.fades(), flat: flatSpec(this.resolved.projection?.type)}, width: tr.width, height: tr.height, dpr: this.dpr, fontFamily: o.fontFamily ?? DEFAULT_FONT, fonts: fontFaces(o.fonts, document.baseURI),
             center: [tr.lng, tr.lat] as [number, number], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll,
-            minZoom: tr.minZoom, maxZoom: tr.maxZoom, maxPitch: tr.maxPitch, worldCopies: tr.worldCopies, antialias: o.antialias, grid: o.loadingGrid,
+            minZoom: tr.minZoom, maxZoom: tr.maxZoom, maxPitch: tr.maxPitch, worldCopies: tr.worldCopies, antialias: o.antialias, grid: o.loadingGrid, scale: scaleOf(o.scaleFactor),
             // (A new engine, after a fall back or a restart too, gets the rules with the style: otherwise its first tiles
             // would be fetched before `resend` sends them, without `transformRequest`; #355.)
             requests: this.rulesSent ? this.requestRules() : undefined, early, noExpiry: this.noExpiry(), bySource: this.bySource, noSkirt: this.noSkirt,
@@ -678,7 +706,7 @@ export class Map {
             for (const w of this.workers.splice(0)) w.terminate();
             this.tilePool?.release();
             this.tilePool = undefined; // (a `remove` during the start below must not give the same workers back again)
-            this.ready = false; this.queue = []; this.tilesLoaded = false; this.seq = this.dataSeq = 0; this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = 0;
+            this.ready = false; this.queue = []; this.tilesLoaded = this.onlyJumps = false; this.seq = this.nonJumpSeq = 0; this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = 0;
             this.loadedSources.clear(); // (the new engine has no tiles)
             const fresh = this.canvas.cloneNode() as HTMLCanvasElement, tr = this.tr;
             this.canvas.replaceWith(fresh);
@@ -905,7 +933,8 @@ export class Map {
     protected post(c: Command, transfer?: Transferable[]) {
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
-        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'live' && c.type !== 'animations') { this.flushRelease(); if (c.type !== 'stop') this.awaitingRest = false; this.tilesLoaded = false; (c as {seq?: number}).seq = ++this.seq; if (c.type !== 'jump') this.dataSeq = this.seq; }
+        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'live' && c.type !== 'animations') { this.flushRelease(); if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; this.jumpSeq = this.seq + 1; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
+        if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; if (c.type !== 'jump') this.nonJumpSeq = this.seq; }
         if (c.type === 'query' || c.type === 'queryRendered') this.tilePool?.wake(); // (#824)
         if (!this.ready) this.queue.push([c, transfer]); else if (this.batched) this.batched.push(c); else this.deliver(c, transfer);
     }
@@ -977,7 +1006,9 @@ export class Map {
             if (h?.at && h.x !== undefined && !this.tr.heightAt && !this.tr.globeness && performance.now() - h.t < 100) this.tr.setLocationAt(h.at[0], h.at[1], h.x, h.y!);
             // (A move that only follows a live point keeps the map loaded and idle, #1870.)
             this._followMoving = !!e.follow;
-            if (!e.follow) this.tilesLoaded = false;
+            // (As in MapLibre GL JS, a camera that needs no new tile keeps `loaded()` true: after only jumps and new data since the last `idle`, the report of the frame says so, #4431.)
+            if (!e.follow) { if (!this.onlyJumps || !e.tiles) this.tilesLoaded = false; else if ((e.seq ?? 0) >= this.dataSeq) this.tilesLoaded = true; }
+            this.jumpEnd();
             // After a drag is released with inertia, the last drag frame can report "not moving" before the inertia's
             // first frame arrives. Movement has not ended until the inertia has been seen to start and then stop.
             if (e.moving) this.awaitingInertia = false;
@@ -1049,7 +1080,7 @@ export class Map {
             if (e.seq > this.reported) this.reported = e.seq;
             // (A report from before the last command: the engine sends another after that command.)
             // (While a style of `setStyle` loads, the map is not idle: its `idle` comes after that style; #1167.)
-            if (e.seq !== this.seq && (this.isLoaded || e.seq < this.dataSeq) || this.restyled !== this.restyles || this.resolved?.waiting || this.styleLoading || this.holdIdle()) return;
+            if (e.seq !== this.seq && (this.isLoaded || e.seq < this.nonJumpSeq) || this.restyled !== this.restyles || this.resolved?.waiting || this.styleLoading || this.holdIdle()) return;
             // An engine in a worker sends `idle` in a task after the one that sent its frame to the page (see `frame` in
             // engine.ts; #555). The page does not wait for its own next frame: those frames can come 100 to 1,500 ms late
             // (WebGL in software on a loaded machine), and a timer of 100 ms then fired `idle` (#3901). The canvas of the page
@@ -1072,7 +1103,7 @@ export class Map {
                 go(); if (!done) { requestAnimationFrame(frame); setTimeout(timer, 100); }
                 return;
             }
-            this.tilesLoaded = true;
+            this.tilesLoaded = true; this.dataSeq = 0; this.jumpEnd();
             if (!this.isLoaded) {
                 this.isLoaded = true;
                 for (const el of this.container.querySelectorAll('[data-map-jr-ssr]')) el.remove();
@@ -1325,7 +1356,7 @@ export class Map {
      * As in MapLibre: `false` from a call of `setStyle`, a style edit, a source change or a camera move until the next
      * complete frame (the frame that fires `idle`).
      */
-    loaded() { return this.isLoaded && this.tilesLoaded && !this.styleLoading && this.restyled === this.restyles && !(this.videos && this.videos.playing()); }
+    loaded() { return this.isLoaded && this.tilesLoaded && !this.jumpDirty && !this.styleLoading && this.restyled === this.restyles && !(this.videos && this.videos.playing()); }
     /** A `setStyle` whose style has not come yet. */
     private styleLoading = false;
     /** Whether the camera moves now, by the user or by a camera method. */
@@ -1502,6 +1533,16 @@ export class Map {
         this.tr.worldCopies = copies ?? copies === undefined;
         return this.limits(true);
     }
+    /**
+     * Only in this library, after Mapbox GL JS: draws the text and the icons of every symbol layer this many times larger
+     * and places the labels again (the option `scaleFactor`).
+     * @param scale The factor; 1 is the size of the style. A value that is not a number above 0 counts as 1 and warns.
+     */
+    setScaleFactor(scale: number) {
+        this.options = {...this.options, scaleFactor: scale};
+        this.post({type: 'scale', scale: scaleOf(scale)});
+        return this;
+    }
     /** Returns whether copies of the world are drawn beside it. */
     getRenderWorldCopies() { return this.tr.worldCopies; }
     /**
@@ -1605,11 +1646,12 @@ export class Map {
     /** Loads the tiles of a source again, for example after the data behind its URL changed. */
     refreshTiles(sourceId: string) { this.unloaded(sourceId); this.post({type: 'refresh', source: sourceId}); return this; }
     /** The data of a source changed: the source is not loaded until the engine says so. */
-    private unloaded(id: string) { this.loadedSources.delete(id); this.tilesLoaded = false; }
+    /** `data`: new data of a GeoJSON source, which keeps what `onlyJumps` says until the data is sent (the camera reports wait for it). */
+    private unloaded(id: string, data?: boolean) { this.loadedSources.delete(id); this.tilesLoaded = false; if (data) this.dataSeq = Infinity; else this.onlyJumps = false; }
     /** Whether the style has loaded. (A move to this thread for a custom layer keeps the style: no `style.load` follows it; #1992.) */
     isStyleLoaded() { return this.ready || this.restarting && this.movingToMain; }
     /** Whether the tiles of the current view have loaded. */
-    areTilesLoaded() { return this.tilesLoaded; }
+    areTilesLoaded() { return this.tilesLoaded && !this.jumpDirty; }
     zoomIn() { return this.easeTo({zoom: this.tr.zoom + 1, duration: 300}); }
     zoomOut() { return this.easeTo({zoom: this.tr.zoom - 1, duration: 300}); }
     /** Draws the map again in the next frame. */
@@ -1724,7 +1766,7 @@ export class Map {
         ++this.restyles;
         this.reloadPending ||= reload;
         // (The engine does not have this change yet: its reports of what is loaded are old from now on. See `seq`.)
-        this.tilesLoaded = false; this.dataSeq = ++this.seq;
+        this.tilesLoaded = this.onlyJumps = false; this.nonJumpSeq = ++this.seq;
         // The style is compared and resolved once for all the changes of one task (#8).
         if (this.restyleQueued) return;
         this.restyleQueued = true;
@@ -2139,7 +2181,7 @@ export class Map {
         let src = this.rawStyle.sources[id];
         if (!this.ownSources.has(src)) this.ownSources.add(src = this.rawStyle.sources[id] = {...src});
         src.data = data;
-        this.unloaded(id);
+        this.unloaded(id, true);
         for (const type of ['sourcedataloading', 'dataloading']) this.fire(type, {dataType: 'source', sourceId: id, isSourceLoaded: false, source: src});
         // A request of an older call is no longer wanted: it is aborted.
         this.dataAborts.get(id)?.abort();

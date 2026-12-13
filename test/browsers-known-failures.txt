@@ -8,7 +8,6 @@ chromium|a pinch released while its center moves goes on moving in its directio 
 chromium|maplibre-compat: cooperativeGestures: two fingers that move in paralle | #3017
 chromium|maplibre-compat: fitBounds flies with a duration from speed, and eases | #3017
 chromium|maplibre-compat: the inertia of a fast and of a slow pan goes as far a | #3018
-firefox|3D terrain: a drag moves the map over ground whose elevation has not a | #3011
 firefox|a color and an opacity that read the zoom and the feature blend each a | #3009
 firefox|a lost WebGL context during an easeTo and a restart slower than the ea | #3012
 firefox|compat: at the idle after setData of another source, getCanvas().toBlo | #3009

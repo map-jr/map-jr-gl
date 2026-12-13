@@ -1283,6 +1283,38 @@ for (const renderer of renderers) {
             && space.stars?.bright > 20 && near(space.stars.middle, [0x40, 0x80, 0x60, 255]), JSON.stringify(space));
         }
 
+        // 3b1'. Space in Mercator (#4458): at pitch 75 `star-intensity` draws stars above the horizon of the sky, behind a
+        // transparent `sky-color`, and nothing below it; a translucent `sky-color` is drawn over space, premultiplied; and a
+        // view without the horizon draws no space. The view is 600 by 400; the top 60 px are sky, and 300 to 400 are ground.
+        const flatSpaceName = `[${renderer}] sky: in Mercator star-intensity draws stars above the horizon and none on the ground, and a translucent sky-color is drawn over space-color (#4458)`;
+        if (!drawsInWorker) skip(flatSpaceName, noWorkerRender);
+        else {
+        const flatSpace = await page.evaluate(async renderer => {
+            const out = {}, clear = 'rgba(0,0,0,0)';
+            for (const [name, sky, pitch] of [['none', {'sky-color': clear, 'horizon-color': clear}, 75], ['stars', {'sky-color': clear, 'horizon-color': clear, 'space-color': '#000000', 'star-intensity': 1}, 75],
+                ['translucent', {'sky-color': 'rgba(255,0,0,0.5)', 'horizon-color': 'rgba(255,0,0,0.5)', 'space-color': '#000000'}, 75], ['flat', {'sky-color': clear, 'space-color': '#000000', 'star-intensity': 1}, 0]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const style = {version: 8, sky, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#408060'}}]};
+                const host = t.lib.createMap(el, {style, initialView: {center: [-74.01, 40.71], zoom: 15, pitch}, maxPitch: 85, renderer, attribution: false});
+                try {
+                    await t.idle(host);
+                    const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                    c.drawImage(bmp, 0, 0);
+                    const k = bmp.width / 600, d = c.getImageData(0, 0, bmp.width, Math.round(60 * k)).data, g = c.getImageData(0, Math.round(300 * k), bmp.width, Math.round(100 * k)).data;
+                    let bright = 0, ground = 0;
+                    for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 300) bright++;
+                    for (let i = 0; i < g.length; i += 4) if (Math.abs(g[i] - 0x40) > 3 || Math.abs(g[i + 1] - 0x80) > 3 || Math.abs(g[i + 2] - 0x60) > 3) ground++;
+                    out[name] = {top: [...c.getImageData(2, 2, 1, 1).data], bright, ground};
+                } catch (e) { out[name] = String(e); }
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        const close = (px, want) => Array.isArray(px) && px.every((v, i) => Math.abs(v - want[i]) <= 3);
+        check(flatSpaceName, flatSpace.none?.top?.[3] === 0 && flatSpace.none.bright === 0 && flatSpace.stars?.bright > 20 && flatSpace.stars.ground === 0 && flatSpace.stars.top[3] === 255
+            && close(flatSpace.translucent?.top, [128, 0, 0, 255]) && close(flatSpace.flat?.top, [0x40, 0x80, 0x60, 255]) && flatSpace.flat.bright === 0, JSON.stringify(flatSpace));
+        }
+
         // 3b1·. The edge of the globe against space (#4305): the mesh of the globe and the sphere of the space pass end
         // within half a pixel of each other, and a pixel that neither covered stayed transparent, so that a white page
         // showed through as dots along the edge. The map is put on white, as a page shows it, and no pixel may be
@@ -3069,6 +3101,54 @@ for (const renderer of renderers) {
             trail.jump.length === 2 && trail.jump.every(j => j.n < 5000 && j.east && !j.west && j.middle), JSON.stringify(trail.jump));
         check(`[${renderer}] a live trail of more than 10,000 positions, with a line-gradient or with positions that are not whole gives a message, and draws line-color (#4361)`,
             ['E14361', 'E24361', 'E4361'].every(code => trailWarned.some(m => m.includes(`] ${code} `))) && trail.gradient[2] > 200 && trail.gradient[0] < 50, JSON.stringify({trailWarned, gradient: trail.gradient}));
+        // In a projection of addProjection with a tile grid (plate carrée in kilometers of degrees, as in the check of #4360)
+        // and in `identity`, the trail of a live point is drawn on a tiled line through the same positions and ends at the point
+        // (#4453). The registry of projections is per page, so the check has a page of its own.
+        {
+            const own = await browser.newPage();
+            await own.goto(`${origin}/bench`);
+            const trailCrs = await own.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.dev.js'), conv = 'const plate = {forward: ([lng, lat]) => [lng * 1000, lat * 1000], inverse: ([x, y]) => [x / 1000, y / 1000]};';
+                (0, eval)(conv + 'window.plate = plate;');
+                lib.addProjection({name: 'test:plate', definition: 'test:plate', projection: window.plate, tileMatrixSet: {origin: [-180000, 180000], extentAtZoom0: 360000}});
+                await lib.importScriptInWorkers(URL.createObjectURL(new Blob([conv + 'self.setProjectionHandler(() => plate);'], {type: 'text/javascript'})));
+                const path = [[0, 50], [10, 55], [20, 60], [30, 65]], wait = ms => new Promise(r => setTimeout(r, ms));
+                const pt = c => ({type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: c}});
+                // The count, the mean place and the box of the red pixels, in CSS pixels.
+                const red = async host => {
+                    const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                    cx.drawImage(i, 0, 0);
+                    const d = cx.getImageData(0, 0, i.width, i.height).data, k = i.width / 300;
+                    let n = 0, sx = 0, sy = 0, x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+                    for (let p = 0; p < d.length; p += 4) if (d[p] > 150 && d[p + 1] < 100) { n++; const x = p / 4 % i.width / k, y = Math.floor(p / 4 / i.width) / k; sx += x; sy += y; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+                    return {n, c: n ? [sx / n, sy / n] : null, box: [x0, y0, x1, y1]};
+                };
+                const out = {};
+                for (const proj of ['test:plate', 'identity']) {
+                    const r = out[proj] = {};
+                    for (const which of ['tiled', 'live']) {
+                        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                        const host = lib.createMap(el, {renderer, attribution: false, initialView: {center: [15, 57], zoom: 2},
+                            style: {version: 8, projection: {type: proj}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                            sources: {p: which === 'live' ? {type: 'geojson', live: {glide: 0, trail: {positions: 10}}} : {type: 'geojson'}},
+                            data: {p: which === 'live' ? pt(path[0]) : {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: path}}},
+                            layers: [{id: 'l', type: 'line', source: 'p', paint: {'line-color': '#f00', 'line-width': 4}}]});
+                        if (which === 'live') { for (let i = 0; i < 200 && !host.state.get().loaded; i++) await wait(50); for (const c of path.slice(1)) { await wait(300); host.patch({data: {p: pt(c)}}); } }
+                        // (Until the red pixels reach those of the tiled line, or for 5 s.)
+                        for (const end = performance.now() + 5000; performance.now() < end; await wait(100)) {
+                            r[which] = await red(host);
+                            if (which === 'tiled' ? r.tiled.n > 200 : r.live.n >= r.tiled.n * 0.9) break;
+                        }
+                        host.destroy(); el.remove();
+                    }
+                }
+                return out;
+            }, renderer);
+            await own.close();
+            check(`[${renderer}] in a projection of addProjection with a tile grid and in identity, a live trail is drawn on the line through its positions and ends at the point (#4453)`,
+                Object.values(trailCrs).every(({tiled, live}) => tiled?.c && live?.c && Math.hypot(tiled.c[0] - live.c[0], tiled.c[1] - live.c[1]) < 1.5
+                    && live.n > tiled.n * 0.9 && tiled.box.every((v, i) => Math.abs(v - live.box[i]) < 2)), JSON.stringify(trailCrs));
+        }
         // The code of the animations is the part `animate`, which loads on demand (#1870). A map without animations does not
         // request it, and the first description with them requests it once for the map; the live point is then drawn. With
         // reduced motion, a loop keeps its first value, and a feature without an id gets a message. (A new page: the page
@@ -6907,6 +6987,47 @@ else {
         check('fonts of the description: a font added in update() is fetched and the labels are drawn again with it; a font that does not load is an error with its name and the HTTP status (#1193)',
             asked.includes('/test-fonts/square.ttf') && after > before * 1.5 && failed, JSON.stringify({asked, before, after, errors}));
     } catch (e) { check('fonts of the description: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+// `scaleFactor` of the description (#4105): at 1.5 the text is 1.5 times as wide, the style does not load again, and the
+// labels are placed again at the new size: two labels one above the other that fit at 1 collide at 1.5, so one is hidden.
+{
+    const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    try {
+        const {squareFont} = await import('./fixtures/square-font.mjs');
+        await page.route(/\/test-fonts\//, route => route.fulfill({status: 200, contentType: 'font/ttf', body: squareFont()}));
+        await page.goto(`${origin}/style.json`);
+        await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+            // (At zoom 2 near the equator a degree is about 5.7 pixels: the anchors are about 30 pixels apart.)
+            const points = {type: 'FeatureCollection', features: [[0, 2.64], [0, -2.64]].map(c => ({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: c}}))};
+            window.spec = {style, attribution: false, initialView: {center: [0, 0], zoom: 2}, fonts: {'Test Square Regular': '/test-fonts/square.ttf'},
+                sources: {p: {type: 'geojson', data: points}},
+                layers: [{id: 'label', type: 'symbol', source: 'p', layout: {'text-field': 'HELLO', 'text-font': ['Test Square Regular'], 'text-size': 16}, paint: {'text-color': '#000'}}]};
+            window.host = lib.createMap(el, window.spec);
+            window.loads = 0;
+            window.host._map.on('styledataloading', () => window.loads++);
+            window.settle = () => new Promise(r => { const t = setTimeout(r, 15000); const un = window.host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(t); setTimeout(r, 300); un?.(); } }); if (window.host.state.get().idle) setTimeout(r, 300); });
+            await window.settle();
+        });
+        // The width of the dark pixels and the number of runs of rows with dark pixels (one for each label shown).
+        const look = async () => { const png = await page.screenshot(); return page.evaluate(async b64 => {
+            const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+            const c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d'); c.drawImage(img, 0, 0);
+            const d = c.getImageData(0, 0, img.width, img.height).data, rows = new Set(); let a = 1e9, b = -1;
+            for (let i = 0; i < d.length; i += 4) if (d[i] < 100) { const x = (i / 4) % img.width; a = Math.min(a, x); b = Math.max(b, x); rows.add(Math.floor(i / 4 / img.width)); }
+            let runs = 0; for (const y of rows) if (!rows.has(y - 1)) runs++;
+            return {width: b - a, labels: runs};
+        }, png.toString('base64')); };
+        const one = await look();
+        await page.evaluate(async () => { window.host.update({...window.spec, scaleFactor: 1.5}); await new Promise(r => setTimeout(r, 200)); await window.settle(); });
+        const big = await look(), loads = await page.evaluate(() => window.loads);
+        await page.evaluate(() => window.host.destroy());
+        check('scaleFactor 1.5 of the description draws the text 1.5 times as wide and places the labels again, without loading the style again (#4105)',
+            one.labels === 2 && one.width > 40 && Math.abs(big.width / one.width - 1.5) < 0.1 && big.labels === 1 && loads === 0, JSON.stringify({one, big, loads}));
+    } catch (e) { check('scaleFactor: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 // A changed font of the description wins after a restart of the engine (#1657). The old face of the name is in the first

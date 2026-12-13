@@ -167,7 +167,11 @@ async function worker(queue) {
                         const from = performance.now();
                         if (!(op[0] === 'wait' && op.length > 1)) clock.at = null;
                         if (op[0] === 'wait') {
-                            if (op.length <= 1) while (!map.loaded()) await Promise.race([map.once('render'), map.once('idle')]); // (`idle` can come after the last frame, for example at the end of a paint transition)
+                            if (op.length <= 1) {
+                                while (!map.loaded()) await Promise.race([map.once('render'), map.once('idle')]); // (`idle` can come after the last frame, for example at the end of a paint transition)
+                                // MapLibre's harness draws without a stop, and its map places labels in the frame that draws them, so its `loaded()` is true with the labels placed. This map places labels after the camera has stopped, and `loaded()` does not wait for that (as in MapLibre GL JS), so the wait goes on to the `idle` that follows the last change.
+                                if (!idle) await Promise.race([map.once('idle'), sleep(3000)]);
+                            }
                             else { await sleep(op[1]); clock.at = from + op[1]; map._render(); }
                         } else if (op[0] === 'idle') {
                             // MapLibre's harness waits for the next "idle" event, which its map fires when the harness stops
