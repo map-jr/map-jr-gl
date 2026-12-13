@@ -488,7 +488,7 @@ function checkValue(where: string, v: any, c: string, found: (where: string, why
 }
 /** The properties of `sky`, `light`, `transition` and `terrain` of the style specification, each with its code for `checkValue`. */
 const rootValues = {
-    sky: 'sky-color c "#88c6fc"|horizon-color c "#ffffff"|fog-color c "#ffffff"|fog-ground-blend n0,1 0.5|horizon-fog-blend n0,1 0.8|sky-horizon-blend n0,1 0.5|atmosphere-blend n0,1 0.8',
+    sky: 'sky-color c "#88c6fc"|horizon-color c "#ffffff"|fog-color c "#ffffff"|fog-ground-blend n0,1 0.5|horizon-fog-blend n0,1 0.8|sky-horizon-blend n0,1 0.5|atmosphere-blend n0,1 0.8|space-color c "rgba(0,0,0,0)"|star-intensity n0,1 0|milky-way-intensity n0,1 0',
     light: 'anchor emap,viewport "map"|position a3 [1.5,90,80]|color c "#ffffff"|intensity n0,1 0.5',
     transition: 'duration !n0, 300|delay !n0, 0',
     terrain: 'source !S "dem"|exaggeration n0, 1.5',
