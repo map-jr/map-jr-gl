@@ -5,7 +5,7 @@
 export async function checkCustomLayers(page, check, label = '[main]', {workerCan = true, skip} = {}) {
     // (`workerCan` is false in a browser whose worker cannot make a WebGL context: a map that asks for the worker renderer
     // draws on the main thread from the start, so no move to the main thread happens and #1993 has nothing to test; #3806.)
-    const r = await page.evaluate(run, workerCan);
+    const r = await page.evaluate(run, {workerCan, split: !!process.env.DIAG_3008_SPLIT}); // (diag/3008-runner-checks: DIAG_3008_SPLIT)
     // (The values of MercatorCoordinate are those of MapLibre GL JS 6.17 for the same calls.)
     const near = (a, b, d = 1e-9) => Math.abs(a - b) <= d * Math.max(1, Math.abs(b));
     check(`${label} maplibre-compat: a custom layer between two style layers draws in its place, with the matrix of MapLibre GL JS (flat, and with bearing and pitch)`,
@@ -43,11 +43,15 @@ export async function checkCustomLayers(page, check, label = '[main]', {workerCa
 }
 
 /** In the page. A white background, the custom layer with a red square, and a blue fill over the east part of the square. */
-async function run(workerCan) {
+async function run({workerCan, split}) {
     const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
     const wait = ms => new Promise(r => setTimeout(r, ms));
     const square = [[-20, -20], [20, -20], [20, 20], [-20, 20], [-20, -20]];
-    const style = {version: 8, sources: {g: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[5, -60], [60, -60], [60, 60], [5, 60], [5, -60]]]}}}},
+    // (Diagnosis of #3008: with `split`, the fill "top" is a grid of 5° squares and the custom layer draws its square as a
+    // grid of 8 x 8 cells: the same pixels, with no triangle that reaches far past the viewport.)
+    const grid = (x0, y0, x1, y1, step) => { const out = []; for (let x = x0; x < x1; x += step) for (let y = y0; y < y1; y += step) { const a = Math.min(x + step, x1), b = Math.min(y + step, y1); out.push([[[x, y], [a, y], [a, b], [x, b], [x, y]]]); } return out; };
+    const topGeom = split ? {type: 'MultiPolygon', coordinates: grid(5, -60, 60, 60, 5)} : {type: 'Polygon', coordinates: [[[5, -60], [60, -60], [60, 60], [5, 60], [5, -60]]]};
+    const style = {version: 8, sources: {g: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: topGeom}}},
         layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'top', type: 'fill', source: 'g', paint: {'fill-color': '#00f', 'fill-antialias': false}}]};
     const make = renderer => {
         const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:300px;height:200px'}));
@@ -81,7 +85,13 @@ async function run(workerCan) {
             gl.bindVertexArray(this.vao);
             this.buffer = gl.createBuffer();
             gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
-            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([a.x, a.y, b.x, a.y, a.x, b.y, b.x, b.y]), gl.STATIC_DRAW);
+            const N = split ? 8 : 1, v = [];
+            for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+                const x0 = a.x + (b.x - a.x) * i / N, x1 = a.x + (b.x - a.x) * (i + 1) / N, y0 = a.y + (b.y - a.y) * j / N, y1 = a.y + (b.y - a.y) * (j + 1) / N;
+                v.push(x0, y0, x1, y0, x0, y1, x0, y1, x1, y0, x1, y1);
+            }
+            this.count = v.length / 2; this.corners = [a, b];
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
             gl.enableVertexAttribArray(0);
             gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
             gl.bindAttribLocation(this.program, 0, 'a_pos');
@@ -93,7 +103,7 @@ async function run(workerCan) {
             gl.useProgram(this.program);
             gl.uniformMatrix4fv(gl.getUniformLocation(this.program, 'u_matrix'), false, args.defaultProjectionData.mainMatrix);
             gl.bindVertexArray(this.vao);
-            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            gl.drawArrays(gl.TRIANGLES, 0, this.count);
             // State that three.js and other libraries leave behind: the map must not draw with it.
             gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT_AND_BACK); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, 1, 1);
             gl.blendFunc(gl.ZERO, gl.ZERO); gl.colorMask(true, false, true, false); gl.depthMask(false); gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.NEVER, 1, 255);
@@ -134,6 +144,9 @@ async function run(workerCan) {
     const inner = [[-17, -17], [-17, 17], [3, 17], [3, -17]], outer = [[-23, -23], [-23, 23], [0, 23], [0, -23]];
     const tilted = await colours(m, [...inner, ...outer, [12, 0]]);
     out.tilted = {inside: tilted.slice(0, 4), outside: tilted.slice(4, 8), covered: tilted[8]};
+    // (Diagnosis of #3008: the clip coordinates x/w, y/w and w of the corners of the square in the tilted view, and the colors of 9 points of a 3 x 3 grid of the canvas.)
+    { const M = lastArgs.defaultProjectionData.mainMatrix, [a, b] = layer.corners; out.tilted.ndc = [[a.x, a.y], [b.x, a.y], [a.x, b.y], [b.x, b.y]].map(([x, y]) => { const v = [0, 1, 2, 3].map(i => M[i] * x + M[4 + i] * y + M[12 + i]); return [+(v[0] / v[3]).toFixed(3), +(v[1] / v[3]).toFixed(3), +v[3].toPrecision(4)]; });
+      out.tilted.grid = await colours(m, [[50, 33], [150, 33], [250, 33], [50, 100], [150, 100], [250, 100], [50, 166], [150, 166], [250, 166]].map(([x, y]) => ({x, y}))); out.tilted.split = split; }
     // At zoom 18 the matrix is still exact to a small part of a pixel (MapLibre GL JS gives 64-bit matrices for this).
     m.jumpTo({center: [-74.0060, 40.7128], zoom: 18, bearing: 20, pitch: 50});
     await colours(m, [[0, 0]]);

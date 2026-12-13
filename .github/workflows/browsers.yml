@@ -177,10 +177,11 @@ jobs:
           name="$(node -e "console.log(require('os').platform())")-${{ matrix.browser }}-${{ matrix.part }}"
           # The seconds of each suite go to the log of the job, on lines "TIMING" that the filter below passes on stderr (#4301).
           timed() { s=$SECONDS; eval "$1"; echo "TIMING $1: $((SECONDS - s)) s" >&2; }
-          # (Branch diag/3008-runner-checks: the four areas of the five checks of #3008, without the hook (K=0), with clip space
-          # shrunk 5 times (K=5), with the wrap of the workers only (K=1), and with K=5 again; every line goes to the log.)
+          # (Branch diag/3008-runner-checks: the four areas of the five checks of #3008, with the geometry of the checks as in
+          # main (SPLIT=0) and cut into small pieces that draw the same pixels (SPLIT=1), twice each; the first pass also
+          # counts the globe line three more times. Every line goes to the log.)
           areas="--area=lines-patterns,compat-camera,compat-warnings,globe"
-          suites=""; for k in 0 5 1 5; do suites="$suites echo 'DIAG mode K=$k'; timed 'DIAG_3008_K=$k $run node test/interact.mjs results/shots $areas';"; done
+          suites=""; for v in "DIAG_3008_SPLIT= DIAG_3008_GLOBE=1" "DIAG_3008_SPLIT=1" "DIAG_3008_SPLIT=" "DIAG_3008_SPLIT=1"; do suites="$suites echo 'DIAG mode $v'; timed '$v $run node test/interact.mjs results/shots $areas';"; done
           ((eval "$suites") 2>&1 | grep -E "^(PASS|FAIL|SKIP|TIMING|DIAG)" | awk '{ print substr($0, 1, 4000) }' | tee "results/$name-tests.txt" ) || true
           grep -E "^DIAG" "results/$name-tests.txt" > "results/$name-diag.txt" || true
           rm -rf results/shots

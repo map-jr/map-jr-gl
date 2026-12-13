@@ -117,14 +117,16 @@ export default async function linesPatterns({page, mode, decodes, canWorker}) {
     // partly covered pixels each, with and without a gap, as in MapLibre GL JS 6.17. Before the fix the line across the
     // view, which the pitch draws thinner, had 4 (and the line toward the camera 5 or 6).
     if (mode === 'main') {
-        const r = await page.evaluate(async () => {
+        // (Diagnosis of #3008: with DIAG_3008_SPLIT each line has 64 points per segment, in Mercator: the same pixels, with no triangle that reaches far past the viewport.)
+        const r = await page.evaluate(async split => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const cut = cs => { if (!split) return cs; const my = l => Math.log(Math.tan(Math.PI / 4 + l * Math.PI / 360)), ly = y => (2 * Math.atan(Math.exp(y)) - Math.PI / 2) * 180 / Math.PI, out = [cs[0]]; for (let i = 1; i < cs.length; i++) { const [x0, y0] = cs[i - 1], [x1, y1] = cs[i]; for (let k = 1; k <= 64; k++) out.push(k === 64 ? cs[i] : [x0 + (x1 - x0) * k / 64, ly(my(y0) + (my(y1) - my(y0)) * k / 64)]); } return out; };
             // The partly covered pixels from the edge of the canvas inward, up to the first fully dark pixel: down the
             // middle column from the bottom for the line across the view, and along the row of that line from the right
             // for the line toward the camera.
             const edges = async gap => {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:240px;height:240px'}));
-                const line = coordinates => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates}});
+                const line = coordinates => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: cut(coordinates)}});
                 const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 16, pitch: 60, style: {version: 8,
                     sources: {l: {type: 'geojson', data: {type: 'FeatureCollection', features: [line([[-0.01, -0.0012], [-0.0004, -0.0012]]), line([[0, -0.01], [0, 0.01]])]}}}, layers: [
                         {id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
@@ -139,8 +141,8 @@ export default async function linesPatterns({page, mode, decodes, canWorker}) {
                 m.remove(); el.remove();
                 return {across: across.n, toward: toward.n, y: across.y};
             };
-            return {line: await edges(0), gap: await edges(4)};
-        });
+            return {line: await edges(0), gap: await edges(4), split};
+        }, !!process.env.DIAG_3008_SPLIT);
         const same = e => e.across >= 6 && e.toward >= 6 && Math.abs(e.across - e.toward) <= 1;
         check('[main] compat: on a pitched map the soft edge of a line is as wide on the screen whichever way the line runs, as in MapLibre GL JS (#2064)',
             same(r.line) && same(r.gap), JSON.stringify(r));
@@ -187,9 +189,10 @@ export default async function linesPatterns({page, mode, decodes, canWorker}) {
     if (mode === 'main') {
         const pg = await browser.newPage({viewport: {width: 600, height: 400}, deviceScaleFactor: 2});
         await pg.goto(page.url());
-        const r = await pg.evaluate(async () => {
-            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = [];
-            const features = [0, 1, 2, 3, 4, 5].map(i => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-20 + i * 2, -8 + i * 4], [20 - i * 3, -8 + i * 4 + (i % 2) * 3]]}}));
+        const r = await pg.evaluate(async split => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = [split];
+            const cut = cs => { if (!split) return cs; const my = l => Math.log(Math.tan(Math.PI / 4 + l * Math.PI / 360)), ly = y => (2 * Math.atan(Math.exp(y)) - Math.PI / 2) * 180 / Math.PI, out = [cs[0]]; for (let i = 1; i < cs.length; i++) { const [x0, y0] = cs[i - 1], [x1, y1] = cs[i]; for (let k = 1; k <= 64; k++) out.push(k === 64 ? cs[i] : [x0 + (x1 - x0) * k / 64, ly(my(y0) + (my(y1) - my(y0)) * k / 64)]); } return out; };
+            const features = [0, 1, 2, 3, 4, 5].map(i => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: cut([[-20 + i * 2, -8 + i * 4], [20 - i * 3, -8 + i * 4 + (i % 2) * 3]])}}));
             for (const [pitch, bearing] of [[60, -40], [60, 200], [60, 250], [50, 300]]) {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:600px;height:400px'}));
                 const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 4, pitch, bearing, style: {version: 8,
@@ -211,10 +214,10 @@ export default async function linesPatterns({page, mode, decodes, canWorker}) {
                 m.remove(); el.remove();
             }
             return out;
-        });
+        }, !!process.env.DIAG_3008_SPLIT);
         await pg.close();
         check('[main] compat: on a pitched map a line across a tile edge has each pixel drawn once, with no hole and no pixel drawn twice (#2443)',
-            r.every(v => v.inside > 10000 && !v.holes && !v.twice), JSON.stringify(r));
+            r.slice(1).every(v => v.inside > 10000 && !v.holes && !v.twice), JSON.stringify(r));
     }
     // #2464: the same for a fill (with its antialiased edges) and a fill-pattern. Three polygons that do not overlap cross
     // the tile edges of zoom 4 at opacity 0.5, DPR 2. Before the fix the four views had holes and pixels drawn twice.

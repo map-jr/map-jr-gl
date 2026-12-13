@@ -270,6 +270,8 @@ export default async function globe({page, mode, workerCan}) {
         }, [lib, mode, proj, lat]).catch(e => String(e));
         const poleInk = {};
         for (const [proj, lat] of [['globe', 88], ['globe', -88], ['globe', 84], ['mercator', 88]]) for (const lib of ['ours', 'ml']) poleInk[`${lib} ${proj} ${lat}`] = await poleLine(lib, proj, lat);
+        // (Diagnosis of #3008: with DIAG_3008_GLOBE, three more counts of each library at 88 and -88, for the spread between runs.)
+        if (process.env.DIAG_3008_GLOBE) { const rep = {}; for (const lat of [88, -88]) for (const lib of ['ours', 'ml']) { const a = rep[`${lib} ${lat}`] = []; for (let i = 0; i < 3; i++) a.push(await poleLine(lib, 'globe', lat)); } console.log(`DIAG #3008 [${mode}] globe ink x3 ${JSON.stringify(rep)}`); }
         check(`[${mode}] the globe: a line north of 85.05° N or south of 85.05° S has the width of MapLibre GL JS within 2%, and Mercator clips it at the edge of the world (#2307)`,
             ['globe 88', 'globe -88', 'globe 84', 'mercator 88'].every(k => poleInk['ml ' + k] > 200 && Math.abs(poleInk['ours ' + k] - poleInk['ml ' + k]) <= poleInk['ml ' + k] * 0.02)
             && poleInk['ml globe 88'] > poleInk['ml mercator 88'] * 2, JSON.stringify(poleInk));

@@ -103,11 +103,13 @@ export default async function compatCamera({page, mode}) {
         // #1710: renderWorldCopies: false. The same jumps, a drag across the antimeridian and project() in MapLibre GL JS
         // (served at /ml/) and in the compat entry give the same centers, zooms and points; the tiles are of one world, the
         // ground past the antimeridian is not drawn, and the main API takes the field of the description.
-        const copies = await page.evaluate(async () => {
+        // (Diagnosis of #3008: with DIAG_3008_SPLIT the world polygon is a grid of 10° squares: the same pixels, with no triangle that reaches far past the viewport.)
+        const copies = await page.evaluate(async split => {
             const ml = await import('/ml/maplibre-gl.mjs');
             ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
             const compat = await import('/dist/map-jr-gl-maplibre-compat.js'), lib = await import('/dist/map-jr-gl.js');
-            const world = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]]]}};
+            const cells = []; for (let x = -180; x < 180; x += 10) for (let y = -85; y < 85; y += 10) { const b = Math.min(y + 10, 85); cells.push([[[x, y], [x + 10, y], [x + 10, b], [x, b], [x, y]]]); }
+            const world = {type: 'Feature', properties: {}, geometry: split ? {type: 'MultiPolygon', coordinates: cells} : {type: 'Polygon', coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]]]}};
             const style = {version: 8, sources: {w: {type: 'geojson', data: world}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'w', type: 'fill', source: 'w', paint: {'fill-color': '#f00', 'fill-antialias': false}}]};
             const box = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
             const loaded = m => new Promise(r => m.loaded?.() ? r(m) : m.once('load', () => r(m)));
@@ -160,8 +162,8 @@ export default async function compatCamera({page, mode}) {
             for (let i = 0; i < 40 && host.state.get().view.zoom !== 3; i++) await new Promise(r => setTimeout(r, 50));
             main.push(round(host.state.get().view.center[0]));
             host.destroy(); el.remove();
-            return {ml: mlr, compat: cr, drawn, main};
-        });
+            return {ml: mlr, compat: cr, drawn, main, split};
+        }, !!process.env.DIAG_3008_SPLIT);
         check('[main] maplibre-compat and createMap: renderWorldCopies: false keeps the view and markers in one world as MapLibre does (setRenderWorldCopies moves the view only at the next camera change), and draws and covers no other copy (#1710)',
             JSON.stringify(copies.compat) === JSON.stringify(copies.ml) && copies.drawn[0][0] && copies.drawn[0][1] !== '0' && JSON.stringify(copies.drawn[1]) === '[false,"0"]'
             && JSON.stringify(copies.main.slice(0, 2)) === JSON.stringify([copies.ml[0].slice(0, 2), copies.ml[0][2]]) && Math.abs(copies.main[2] - 190) % 360 < 1e-3, JSON.stringify(copies));
