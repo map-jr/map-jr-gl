@@ -180,7 +180,8 @@ export interface ScaleOptions {
 export interface GeolocateOptions {
     /**
      * The zoom level that the map moves to when it finds the position. A map that is zoomed in further keeps its zoom.
-     * @default 14
+     * Without `zoom`, the map fits the circle of the accuracy of the position, to a zoom of at most 15, as MapLibre GL
+     * JS does. There is no default value.
      */
     zoom?: number;
     /** The options that the control passes to `navigator.geolocation`. */
