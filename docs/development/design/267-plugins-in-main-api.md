@@ -48,7 +48,7 @@ the main API for the whole map.
 The compat entry exports a class for this purpose, and the application passes it in a new field of `MapSetup` (the
 fields that the map reads only when it is created). The name `maplibre` is a placeholder (see the questions below).
 
-```js
+```js nocheck
 import {createMap} from '@map-jr/map-jr-gl';
 import {MapLibreHost} from '@map-jr/map-jr-gl/maplibre-compat';
 import {MapboxOverlay} from '@deck.gl/mapbox';
@@ -66,7 +66,7 @@ map.maplibre.addControl(new MapboxOverlay({
 
 In Vue the field is a prop, as with every field of the description, and `@ready` gives the instance:
 
-```vue
+```vue nocheck
 <script setup>
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {MapLibreHost} from '@map-jr/map-jr-gl/maplibre-compat';
