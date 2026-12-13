@@ -21,13 +21,24 @@
 //             of the inputs of the color, encoded with NaN 255, +Inf 250, -Inf 5 and x = lo + (byte - 20) / 210 * (hi - lo):
 //             see DIAG_SHOW in src/engine/gl.ts for the groups and the ranges. show15 is the color of the fill with alpha 1
 //             (magenta when it has a NaN).
+//   tri       (1) every draw call of the frames, tagged or not, with its program, call, count and the pixel at
+//             [150,25] (GL rows from the bottom; the middle of the bottom-right quarter) before and after it: the line `seq`;
+//             (2) the positions that the GPU's vertex shader of the fill gives the vertices of each tile (transform feedback
+//             of gl_Position, with the uniforms of the draw), against the clip coordinates that JS computes from the
+//             tile matrix: the line `tf`; (3) at the report, triangles drawn with a program of its own (gl_Position = the
+//             attribute, opaque green, the canvas cleared to black first) in the default framebuffer and in a framebuffer
+//             object of the same size: the two triangles of each tile with the clip coordinates of JS (`js`, w as the
+//             engine has it, and `jsw1`, divided by w), with those of the transform feedback (`tf`) and clamped to
+//             [-1.5, 1.5] (`clamp`); and a rectangle from -0.2 to s in each quarter (signs of x and y), for s of 1.2 to 20, with
+//             w 1 and w 150 (`q`). Each result is 4 bits, one per quarter middle (top-left, top-right, bottom-left,
+//             bottom-right), 1 where the pixel is green: the line `tri`.
 //   (Every tagged fill draw records each active uniform of its program, `uni`. The shader variants also probe, as `probe` does. The first tagged fill draw logs the program source and the precisions: the line `shader`.)
 
 function hook(where, opts = {}) {
     if (self.__glDiag) return;
-    const V = opts.variant || 'state', probe = ['probe', 'reupload', 'noclip', 'const', 'clipshift', 'clipshow'].includes(V) || V.startsWith('show');
+    const V = opts.variant || 'state', probe = ['probe', 'tri', 'reupload', 'noclip', 'const', 'clipshift', 'clipshow'].includes(V) || V.startsWith('show');
     // (`tid` tells the threads apart: the render worker of a map that was destroyed can still answer the report.)
-    const G = self.__glDiag = {recs: [], where, variant: V, ev: [], draws: new Map(), untagged: {}, frame: 0, progs: [], tid: Math.random().toString(36).slice(2, 6)};
+    const G = self.__glDiag = {recs: [], where, variant: V, ev: [], draws: new Map(), untagged: {}, seq: [], vaos: [], tf: {}, tiles: {}, frame: 0, progs: [], tid: Math.random().toString(36).slice(2, 6)};
     const recOf = gl => G.recs.find(r => r.gl === gl);
     const W = self.WebGL2RenderingContext?.prototype, saved = [];
     const wrap = (obj, name, make) => { if (!obj?.[name]) return; const orig = obj[name]; saved.push([obj, name, orig]); obj[name] = make(orig); };
@@ -85,6 +96,7 @@ function hook(where, opts = {}) {
             prog: G.progs.indexOf(P(gl.CURRENT_PROGRAM)), vao: !!P(gl.VERTEX_ARRAY_BINDING),
         };
     };
+    wrap(W, 'createVertexArray', orig => function () { const v = orig.call(this); G.vaos.push(v); return v; });
     wrap(W, 'linkProgram', orig => function (p) { if (!G.progs.includes(p)) G.progs.push(p); return orig.call(this, p); });
     const bufSize = (gl, buf) => { const prev = gl.getParameter(gl.ARRAY_BUFFER_BINDING); gl.bindBuffer(gl.ARRAY_BUFFER, buf); const s = gl.getBufferParameter(gl.ARRAY_BUFFER, gl.BUFFER_SIZE); gl.bindBuffer(gl.ARRAY_BUFFER, prev); return s; };
     // (The whole content of the buffer bound at `target`, or of `buf` bound to ARRAY_BUFFER for the read; at most 4 MB.)
@@ -102,6 +114,80 @@ function hook(where, opts = {}) {
             stride: A(gl.VERTEX_ATTRIB_ARRAY_STRIDE), off: gl.getVertexAttribOffset(loc, gl.VERTEX_ATTRIB_ARRAY_POINTER), cur: Array.from(A(gl.CURRENT_VERTEX_ATTRIB), r3)};
     };
     const px = (gl, x, y) => { const a = new Uint8Array(4); gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, a); return a.join(','); };
+    // gl_Position of the vertices 0..nv-1 as the vertex shader of the current program computes them on the GPU: a program
+    // with the same vertex shader, linked for transform feedback, with the uniforms of the current program, drawn as points
+    // with RASTERIZER_DISCARD on the bound vertex array. The state that it changes is put back.
+    const feedback = (gl, nv) => {
+        const prog = gl.getParameter(gl.CURRENT_PROGRAM), vs = gl.getAttachedShaders(prog).find(s => gl.getShaderParameter(s, gl.SHADER_TYPE) === gl.VERTEX_SHADER);
+        const src = gl.getShaderSource(vs);
+        let tp = G.tfProg?.src === src ? G.tfProg.p : null;
+        if (!tp) {
+            tp = gl.createProgram();
+            const v = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(v, src); gl.compileShader(v);
+            const f = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(f, '#version 300 es\nprecision highp float; out vec4 o; void main() { o = vec4(1.0); }'); gl.compileShader(f);
+            gl.attachShader(tp, v); gl.attachShader(tp, f); gl.transformFeedbackVaryings(tp, ['gl_Position'], gl.INTERLEAVED_ATTRIBS); gl.linkProgram(tp);
+            if (!gl.getProgramParameter(tp, gl.LINK_STATUS)) return 'link: ' + gl.getProgramInfoLog(tp);
+            G.tfProg = {src, p: tp};
+        }
+        gl.useProgram(tp);
+        for (let i = 0, n = gl.getProgramParameter(tp, gl.ACTIVE_UNIFORMS); i < n; i++) {
+            const info = gl.getActiveUniform(tp, i), from = gl.getUniformLocation(prog, info.name), to = gl.getUniformLocation(tp, info.name);
+            if (!from || !to) continue;
+            const val = gl.getUniform(prog, from), T = info.type;
+            if (T === gl.FLOAT_MAT4) gl.uniformMatrix4fv(to, false, val); else if (T === gl.FLOAT_MAT3) gl.uniformMatrix3fv(to, false, val);
+            else if (T === gl.FLOAT_VEC4) gl.uniform4fv(to, val); else if (T === gl.FLOAT_VEC3) gl.uniform3fv(to, val); else if (T === gl.FLOAT_VEC2) gl.uniform2fv(to, val);
+            else if (T === gl.FLOAT) gl.uniform1f(to, val); else if (T === gl.INT || T === gl.BOOL || T === gl.SAMPLER_2D) gl.uniform1i(to, +val);
+        }
+        const out = gl.createBuffer(), prevTF = gl.getParameter(gl.TRANSFORM_FEEDBACK_BUFFER_BINDING);
+        gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, out); gl.bufferData(gl.TRANSFORM_FEEDBACK_BUFFER, nv * 16, gl.STREAM_READ);
+        gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, out);
+        gl.enable(gl.RASTERIZER_DISCARD); gl.beginTransformFeedback(gl.POINTS); RAW.drawArrays.call(gl, gl.POINTS, 0, nv); gl.endTransformFeedback(); gl.disable(gl.RASTERIZER_DISCARD);
+        gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
+        const f32 = new Float32Array(nv * 4); gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, out); gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, f32);
+        gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, prevTF); gl.deleteBuffer(out);
+        gl.useProgram(prog);
+        const err = gl.getError();
+        return Array.from({length: nv}, (_, i) => Array.from(f32.subarray(i * 4, i * 4 + 4), x => +x.toPrecision(6))).concat(err ? [['err', err]] : []);
+    };
+    // The test of (3) of the variant `tri`, at the report: triangles of a program of its own in the default framebuffer
+    // and in a framebuffer object, each on a canvas cleared to black, with a bit for each quarter middle that is green.
+    const triTest = gl => {
+        const P = n => gl.getParameter(n), keep = {prog: P(gl.CURRENT_PROGRAM), vao: P(gl.VERTEX_ARRAY_BINDING), ab: P(gl.ARRAY_BUFFER_BINDING), fb: P(gl.FRAMEBUFFER_BINDING), cc: P(gl.COLOR_CLEAR_VALUE), vp: P(gl.VIEWPORT), blend: gl.isEnabled(gl.BLEND), sc: gl.isEnabled(gl.SCISSOR_TEST)};
+        const p = gl.createProgram(), sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s); };
+        sh(gl.VERTEX_SHADER, '#version 300 es\nlayout(location=0) in vec4 a; void main() { gl_Position = a; }');
+        sh(gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float; out vec4 o; void main() { o = vec4(0.0, 1.0, 0.0, 1.0); }');
+        gl.linkProgram(p); gl.useProgram(p);
+        const vao = gl.createVertexArray(), buf = gl.createBuffer(); gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+        gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST); gl.clearColor(0, 0, 0, 1);
+        const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, mids = [[w >> 2, (3 * h) >> 2], [(3 * w) >> 2, (3 * h) >> 2], [w >> 2, h >> 2], [(3 * w) >> 2, h >> 2]];
+        const run = verts => {
+            gl.clear(gl.COLOR_BUFFER_BIT); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts.flat()), gl.STREAM_DRAW); RAW.drawArrays.call(gl, gl.TRIANGLES, 0, verts.length);
+            return mids.map(([x, y]) => { const a = new Uint8Array(4); gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, a); return a[1] > 128 && a[0] < 128 ? 1 : 0; }).join('');
+        };
+        const cases = [];
+        for (const [key, t] of Object.entries(G.tiles)) {
+            cases.push([`js ${key}`, t.tri], [`jsw1 ${key}`, t.tri.map(v => [v[0] / v[3], v[1] / v[3], v[2] / v[3], 1])]);
+            cases.push([`clamp ${key}`, t.tri.map(v => [Math.max(-1.5, Math.min(1.5, v[0] / v[3])), Math.max(-1.5, Math.min(1.5, v[1] / v[3])), v[2] / v[3], 1])]);
+            if (t.tf) cases.push([`tf ${key}`, t.tf]);
+        }
+        for (const [sx, sy] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) for (const s of [1.2, 2, 3, 5.15, 8, 20]) for (const cw of [1, 150]) {
+            const c = (x, y) => [x * sx * cw, y * sy * cw, 0.69 * cw, cw], a = -0.2;
+            cases.push([`q ${sx > 0 ? '+' : '-'}${sy > 0 ? '+' : '-'} ${s} w${cw}`, [c(a, a), c(s, a), c(s, s), c(a, a), c(s, s), c(a, s)]]);
+        }
+        const out = {};
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h);
+        out.fb = cases.map(([name, v]) => `${name}:${run(v)}`);
+        const fbo = gl.createFramebuffer(), rb = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, rb); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rb);
+        out.fbo = cases.map(([name, v]) => `${name}:${run(v)}`);
+        out.err = gl.getError();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, keep.fb); gl.deleteFramebuffer(fbo); gl.deleteRenderbuffer(rb);
+        gl.useProgram(keep.prog); gl.bindVertexArray(keep.vao); gl.bindBuffer(gl.ARRAY_BUFFER, keep.ab); gl.deleteVertexArray(vao); gl.deleteBuffer(buf); gl.deleteProgram(p);
+        gl.clearColor(...keep.cc); gl.viewport(...keep.vp); if (keep.blend) gl.enable(gl.BLEND); if (keep.sc) gl.enable(gl.SCISSOR_TEST);
+        return out;
+    };
     const before = (gl, mode, count, type, offset) => {
         const t = tag, d = {f: G.frame, k: t.k, mode, count, type, offset, state: stateOf(gl)};
         if (t.type === 'fill') try { d.uni = uniformsOf(gl); } catch (e) { d.uni = String(e); }
@@ -136,6 +222,14 @@ function hook(where, opts = {}) {
             area += ((q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1])) / 2;
         }
         d.pos = {err: P0.u8.err, vb: P0.size, nv, beyond: bad, wbad, tile: bx.map(v => +v.toFixed(1)), ndc: nb.map(v => +v.toFixed(4)), area: +area.toFixed(4), first: [0, 1, 2].filter(i => i < idx.length && idx[i] < nv).map(i => [get(idx[i], 0), get(idx[i], 1)])};
+        if (V === 'tri' && t.type === 'fill') {
+            // (The clip coordinates of the vertices of the two triangles as JS computes them; kept for the test at the report.)
+            const tri = Array.from(idx.subarray(0, 6), i => [0, 1, 2, 3].map(r => m[r] * get(i, 0) + m[4 + r] * get(i, 1) + m[12 + r]));
+            const key = t.id.join('/');
+            try { G.tf[key] = {f: G.frame, js: Array.from({length: nv}, (_, i) => [0, 1, 2, 3].map(r => +(m[r] * get(i, 0) + m[4 + r] * get(i, 1) + m[12 + r]).toPrecision(6))), gpu: feedback(gl, nv)}; } catch (e) { G.tf[key] = {error: String(e)}; }
+            const tfv = G.tf[key].gpu;
+            G.tiles[key] = {tri, tf: Array.isArray(tfv) ? Array.from(idx.subarray(0, 6), i => tfv[i]) : null};
+        }
         for (const [name, a] of [['c1', a1], ['c12', a12]]) {
             if (!a.on || !a.buf) continue;
             const C = readBuf(gl, gl.ARRAY_BUFFER, a.buf), cs = a.stride || a.size;
@@ -160,17 +254,28 @@ function hook(where, opts = {}) {
         d.px0 = d.at.map(([x, y]) => px(gl, x, y)).join(' ');
         return d;
     };
+    // (The draws of the page's own, unwrapped: the tests of the variant `tri` draw with them.)
+    const RAW = {drawArrays: W?.drawArrays};
     for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) wrap(W, name, orig => function (...a) {
         const r = recOf(this);
         if (r) r.draws++;
-        if (!r || !tag) { const p = r ? G.progs.indexOf(this.getParameter(this.CURRENT_PROGRAM)) : -2; G.untagged[p] = (G.untagged[p] || 0) + 1; return orig.apply(this, a); }
+        if (!r || !tag) {
+            const p = r ? G.progs.indexOf(this.getParameter(this.CURRENT_PROGRAM)) : -2; G.untagged[p] = (G.untagged[p] || 0) + 1;
+            if (!r || V !== 'tri') return orig.apply(this, a);
+            const s = {f: G.frame, p, call: name, n: /Elements/.test(name) ? a[name === 'drawRangeElements' ? 3 : 1] : a[2], vao: G.vaos.indexOf(this.getParameter(this.VERTEX_ARRAY_BINDING)), px0: px(this, 150, 25)};
+            const out = orig.apply(this, a);
+            s.px1 = px(this, 150, 25); G.seq.push(s); if (G.seq.length > 120) G.seq.shift();
+            return out;
+        }
         const gl = this, isEl = /Elements/.test(name), rng = name === 'drawRangeElements';
         const d = before(gl, a[0], isEl ? a[rng ? 3 : 1] : a[2], isEl ? a[rng ? 4 : 2] : null, isEl ? a[rng ? 5 : 3] : a[1]);
         d.call = name;
         const undo = [];
         for (const [v, cap] of [['nostencil', gl.STENCIL_TEST], ['nodepth', gl.DEPTH_TEST], ['noscissor', gl.SCISSOR_TEST]]) if (V === v && gl.isEnabled(cap)) { gl.disable(cap); undo.push(cap); }
         for (let k = 0; k < 8 && gl.getError(); k++) { /* (errors before the draw are not this draw's) */ }
+        const s = V === 'tri' ? {f: G.frame, p: d.state.prog, call: name, n: d.count, vao: G.vaos.indexOf(gl.getParameter(gl.VERTEX_ARRAY_BINDING)), tile: tag.id.join('/'), px0: px(gl, 150, 25)} : null;
         const out = orig.apply(this, a);
+        if (s) { s.px1 = px(gl, 150, 25); G.seq.push(s); if (G.seq.length > 120) G.seq.shift(); }
         d.err = gl.getError();
         if (d.at) d.px1 = d.at.map(([x, y]) => px(gl, x, y)).join(' ');
         for (const cap of undo) gl.enable(cap);
@@ -199,7 +304,8 @@ function hook(where, opts = {}) {
         const live = G.recs.filter(r => !r.gl.isContextLost()), gl = live[live.length - 1]?.gl, dbg = gl?.getExtension('WEBGL_debug_renderer_info');
         return {where: where + '.' + G.tid, variant: V, frames: G.frame, gpu: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : null,
             ctx: G.recs.map(r => ({draws: r.draws, frames: r.frames, errors: r.errors, lost: !!r.lost, stencilBits: r.lost ? null : r.gl.getParameter(r.gl.STENCIL_BITS), aa: r.lost ? null : r.gl.getContextAttributes()?.antialias})),
-            untagged: G.untagged, shader: G.shader, ev: G.ev.slice(-60), draws: [...G.draws.entries()].map(([key, v]) => ({key, ...v}))};
+            untagged: G.untagged, shader: G.shader, ev: G.ev.slice(-60), draws: [...G.draws.entries()].map(([key, v]) => ({key, ...v})),
+            ...V === 'tri' ? {seq: G.seq, tf: G.tf, tri: (() => { try { return gl && triTest(gl); } catch (e) { return {error: String(e)}; } })()} : {}};
     };
     if (where !== 'page' && self.BroadcastChannel) {
         const ch = new BroadcastChannel('gl-diag');
@@ -241,7 +347,7 @@ export async function install(page, opts = {}) {
 
 export async function uninstall(page) { await page.evaluate(() => self.__glDiag?.uninstall()).catch(() => {}); }
 
-export const VARIANTS = ['state', 'probe', 'nostencil', 'nodepth', 'noscissor', 'reupload', 'nocull', 'noclip', 'const', 'clipshift', 'clipshow', ...Array.from({length: 15}, (_, i) => 'show' + (i + 1))];
+export const VARIANTS = ['tri', 'state', 'probe', 'nostencil', 'nodepth', 'noscissor', 'reupload', 'nocull', 'noclip', 'const', 'clipshift', 'clipshow', ...Array.from({length: 15}, (_, i) => 'show' + (i + 1))];
 
 /** Prints the report of one map as lines `DIAG #3009 <label> …`, each under 4,000 characters. */
 export function print(label, r) {
@@ -261,5 +367,9 @@ export function print(label, r) {
         const skips = (rep.ev ?? []).filter(e => e.outsideView);
         if (skips.length) line(`${rep.where} skipped`, skips.slice(-20));
         for (const d of rep.draws ?? []) line(`${rep.where} draw`, d);
+        // (The variant `tri`: the draws of the last two frames, then the transform feedback of each tile, then the triangle tests.)
+        if (rep.seq) { const f0 = Math.max(...rep.seq.map(s => s.f)) - 1; for (let i = 0, S = rep.seq.filter(s => s.f >= f0); i < S.length; i += 20) line(`${rep.where} seq`, S.slice(i, i + 20)); }
+        for (const [key, v] of Object.entries(rep.tf ?? {})) line(`${rep.where} tf ${key}`, v);
+        if (rep.tri) for (const fb of ['fb', 'fbo']) line(`${rep.where} tri ${fb}`, rep.tri.error ?? rep.tri[fb]);
     }
 }
