@@ -36,7 +36,7 @@ BSD-3-Clause.
   except `reached` in `src/tiles/roof-shapes.ts`, which is a close translation of the test of 2 by 2 tiles in
   `roof_outlines.ts`. `THIRD-PARTY-LICENSES.md` has its license text.
 - The code point ranges where a line of text may break between ideographs (`IDEO_BREAK` in `src/labels/text.ts`) and
-  the code point ranges of cursive scripts (`CURSIVE` in `src/tiles/tile.ts`) are copied from
+  the code point ranges of cursive scripts (`CURSIVE` in `src/labels/symbol-src.ts`) are copied from
   `codePointAllowsIdeographicBreaking` and `codePointIsInCursiveScript` of `util/script_detection.ts` in MapLibre GL JS
   (BSD-3-Clause). `THIRD-PARTY-LICENSES.md` has its license text.
 - The colors `oklab()` and `oklch()`, the expressions `interpolate-oklab` and `interpolate-oklch`, and the `colorSpace`
@@ -122,6 +122,14 @@ BSD-3-Clause.
   (BSD-3-Clause; `mercator_transform.ts`, `mercator_camera_helper.ts` and `camera.ts`), including its earth radius and its search
   for the center along the view, and on a globe the camera math of its globe transform and globe camera helper
   (`calculateCameraOptionsFromTo`, and a zoom then a drag for `calculateAnchoredCameraOptions`). The code in `src/compat/compat-map.ts` is new.
+- `fromLngLat`, `intersects` and `adjustAntiMeridian` of `LngLatBounds` in the compat entry
+  (`src/compat/lnglat-extras.ts`) are close translations of the methods of the same names in `src/geo/lng_lat_bounds.ts`
+  of MapLibre GL JS 6.21 (BSD-3-Clause): the circumference of the Earth of `fromLngLat`, and the steps of `intersects`
+  (latitudes, a span of the whole world, then the bounds that cross the antimeridian). `THIRD-PARTY-LICENSES.md` has its
+  license text.
+- The far plane of the camera (`farZ` in `src/geo/engine-transform.ts`) is a close translation of `calculateNearFarZ` in
+  `src/camera/mercator_camera_math.ts` of MapLibre GL JS 6.21 (BSD-3-Clause), worked out for the lowest ground under the
+  center. `THIRD-PARTY-LICENSES.md` has its license text.
 - The texts and the CSS of the hint of `cooperativeGestures` in the compat entry follow MapLibre GL JS
   (BSD-3-Clause): `src/ui/handler/cooperative_gestures.ts` and `maplibre-gl.css`.
 - The option `locale` of the compat entry reads the keys of `src/ui/default_locale.ts` of MapLibre GL JS 6.17.0

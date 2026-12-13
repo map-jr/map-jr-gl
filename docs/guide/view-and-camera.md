@@ -1410,7 +1410,7 @@ showView(map.state.get().view);
 map.state.subscribe(state => state.view, showView);
 ```
 
-`state.moving` is `true` while the camera moves. In the compat entry, call `getCenter()`, `getZoom()`,
+`state.moving` is `true` while the camera moves. It is also `true` when `moveTo()` or `fitBounds()` returns with a `duration` or `fly`, before the map has drawn the first frame of the move, and `state.view` keeps the old view until then. In the compat entry, call `getCenter()`, `getZoom()`,
 `getBearing()`, `getPitch()` and `getBounds()`, as in MapLibre GL JS.
 
 ## See also

@@ -163,7 +163,10 @@ has a `Retry-After` header, the map waits at least that long before the next req
 origin reads the header only when the tile server lists it in `Access-Control-Expose-Headers`.
 
 A response with the status 404
-is not an error: the map treats the tile as empty and does not request it again.
+is not an error, and the map does not request the tile again. In `@map-jr/map-jr-gl`, a `vector` source is sparse by
+default, so the map draws the nearest ancestor tile in place of the missing tile (see
+[`sparse`](../reference/description.md#sparse)). A vector source with `sparse: false` and a vector source of
+`@map-jr/map-jr-gl/maplibre-compat` without `sparse: true` draw nothing there.
 
 A tile that fails is reported once to `onError` of `@map-jr/map-jr-gl` and to the `error` event of
 `@map-jr/map-jr-gl/maplibre-compat`, at its first failure. The retries report nothing. The map reports `loaded` and
@@ -290,7 +293,7 @@ Import the entry from the CDN with the version in the URL. The map finds the wor
 
 ```js
 const {createMap} = await import(
-  'https://unpkg.com/@map-jr/map-jr-gl@0.13.0/dist/map-jr-gl.js'
+  'https://unpkg.com/@map-jr/map-jr-gl@0.14.0/dist/map-jr-gl.js'
 );
 
 // The page has <div id="map" style="height: 400px"></div>.

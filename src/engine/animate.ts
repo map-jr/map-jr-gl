@@ -60,7 +60,7 @@ export function animate(this: any, c: Extract<Command, {type: 'animations' | 'li
         let positions = c.data == null ? 0 : Math.max(0, Math.floor(+c.trail!) || 0);
         if (positions > 10000) { warnOnce(`E14361 sources: "live.trail.positions" of the source "${c.source}" is ${c.trail}, and a trail keeps at most 10000 positions, so it keeps 10000. Write a number up to 10000, or put the older positions in a source without "live".`); positions = 10000; }
         trails.set(c.source, positions);
-        setLive.call(this, c.source, c.data == null ? null : points(c.source, c.data), c.glide, c.extrapolate);
+        setLive.call(this, c.source, c.data == null ? null : points(c.source, c.data), c.glide, c.extrapolate, c.at);
         track.call(this, c.source, positions);
         if (had !== !!positions) restyle.call(this);
     }
@@ -103,10 +103,12 @@ export function restyle(this: any) {
 }
 
 /** See the command `live`. */
-function setLive(this: any, source: string, points: LivePoint[] | null, duration: number, extrapolate?: number) {
+function setLive(this: any, source: string, points: LivePoint[] | null, duration: number, extrapolate?: number, stamp?: number) {
     duration = Math.max(0, +duration || 0);
     const ext = Math.max(0, +extrapolate! || 0);
-    const live: Map<string, Map<string | number, LiveState>> = this.live, had = live.has(source), now = this.clock();
+    const live: Map<string, Map<string | number, LiveState>> = this.live, had = live.has(source);
+    // The time that the page made the patch, when it is not in the future and less than 3 s old (clocks of two threads can disagree), else the time it arrives (#4473).
+    const late = performance.timeOrigin + performance.now() - stamp!, now = this.clock() - (late >= 0 && late <= 3000 && this.frozen == null ? late : 0);
     if (!points) live.delete(source);
     else {
         const before = live.get(source), next = new Map<string | number, LiveState>();

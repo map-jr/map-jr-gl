@@ -18,7 +18,7 @@ import {styleChoices, styleUrl, type Camera, type HomeClick, type HomeView, type
 import firstPaint from '~/assets/home-first-paint.html?raw';
 
 const props = defineProps<{mapProps: Record<string, unknown>; camera: Camera; scheme: 'light' | 'dark'; cooperative: boolean; popups: boolean}>();
-const emit = defineEmits<{state: [string]; renderer: [string]; view: [HomeView]; style: [StyleId]; click: [HomeClick]}>();
+const emit = defineEmits<{state: [string]; renderer: [string]; view: [HomeView]; style: [StyleId]; click: [HomeClick]; followend: []}>();
 
 const view = useHomeView();
 const state = ref<'loading' | 'idle' | 'error'>('loading');
@@ -161,6 +161,7 @@ defineExpose({instance: () => ready ? map.value : null});
       @update:view="onView"
       @click="onClick"
       @load="onLoad"
+      @followend="emit('followend')"
       @idle="onIdle"
       @error="state = 'error'"
     >
