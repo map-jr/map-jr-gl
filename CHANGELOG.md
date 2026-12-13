@@ -7,6 +7,21 @@ number, and its entry starts with a section "Breaking changes". See
 `#12` is a link to pull request 12. A change without a number comes from before 2026-11-11, when the repository had
 no pull requests.
 
+## Unreleased
+
+### Breaking changes
+
+- `@map-jr/map-jr-gl`: a `vector` source is sparse by default. Where the server answers a tile with HTTP 404, the map
+  draws the nearest ancestor tile in its place, where it drew nothing, so a page can see features at a coarser level
+  there. The map requests the ancestors one zoom level at a time until one answers, so a server that answers 404 for
+  empty tiles gets more tile requests. To keep the earlier behavior, set `sparse: false` on the source in the style, in
+  `sources` or in its TileJSON. A tile that answers 204 still draws nothing, and `@map-jr/map-jr-gl/maplibre-compat`
+  keeps `false` as the default, as MapLibre GL JS does ([#4317]).
+- Both entries: a key of a source with a `url` whose value is `undefined` in the style or in `sources` no longer hides
+  the value of the TileJSON, so the TileJSON gives it, as for a key that is missing ([#4317]).
+
+[#4317]: https://github.com/map-jr/map-jr-gl/pull/4317
+
 ## 0.13.0 (2026-12-08)
 
 This entry covers the changes after 0.12.0 (the tag `v0.12.0`).

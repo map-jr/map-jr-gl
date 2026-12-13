@@ -3,7 +3,7 @@
 // the writing modes in the order of the property. Text without such a character stays horizontal.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
@@ -24,6 +24,14 @@ test('vertical shaping: columns of one em for each upright glyph, punctuation in
     assert.deepEqual(mixed.columns![0].up, [true, true, true, false, true, true, true], 'only whitespace and Arabic lie on their side');
     assert.equal(shaper.vertical('a-b', 'f', 10, 0), null);
     assert.deepEqual(shaper.vertical('氣-b', 'f', 10, 0)!.lines[0].chars, ['氣', '-', 'b'], 'a hyphen next to a Latin letter keeps its form');
+});
+
+test('vertical shaping: the "|" of a style mark is not punctuation and keeps its place (#1738)', () => {
+    // The mark of a section of "format" is \uE002scale|font|color|align\uE003. Its middle "|" had the vertical form "―" in the mark
+    // "|||center" (neighbors that are punctuation too), which made the font of the section "―" and asked for the glyph files of
+    // a font stack of that name.
+    const v = new EstimateShaper().vertical('\uE002|||center\uE003ッ', 'f', 10, 0)!;
+    assert.deepEqual(v.lines[0].glyphs.map(g => g.font), [undefined]);
 });
 
 test('vertical shaping on the server: the runs of a paragraph that starts with a right-to-left letter go in the order of the map (#3465)', () => {

@@ -1,4 +1,5 @@
-import {type Mat, type Transform, type TileID, EXTENT, tileOrder} from '../geo/geo.ts';
+import {type Mat, type TileID, EXTENT, tileOrder} from '../geo/geo.ts';
+import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {mapTranslate, type CompiledLayer, type SpriteIcon} from '../style/style.ts';
 import {anchors as lineAnchors, justification, withRings, type LabelSrc} from '../tiles/tile.ts';
 import {BASELINE, EM, UPRIGHT, type Shaped, type ShapedLine, type Shaper} from './text.ts';
@@ -33,7 +34,7 @@ export interface PlacedIcon {
      * and not a copy, so that the icon follows its image when the texture is packed again before the next placement (#3676).
      * `gone`: the map no longer has this image (removeImage, or addImage of the same name), and the icon is not drawn (#3857).
      */
-    img: Pick<SpriteIcon, 'x' | 'y' | 'width' | 'height'> & {gone?: true};
+    img: Pick<SpriteIcon, 'x' | 'y' | 'width' | 'height' | 'stretchX' | 'stretchY'> & {gone?: true};
     /** For stretchable icons: (source pixel, screen pixel) pairs along each axis, measured from the icon's left/top edge. */
     gx?: number[]; gy?: number[];
     /** The `icon-opacity` of the feature (1 when it is the same for the layer: the page draws that one at the zoom of the map). */
@@ -382,14 +383,21 @@ export const groundBorder = (i: PlacedIcon) => i.gx || i.gy || i.color ? [0, 0] 
  * content keeps the length of those parts: `scale` (1 or more) is how much longer than `target` it is. MapLibre GL JS
  * does this with `minFontScaleX` and `minFontScaleY` of `getIconQuads`, which scale the box about the anchor (#1772).
  */
-function fitAxis(size: number, zones: [number, number][] | undefined, c0: number, c1: number, target: number, unit: number) {
+export function fitAxis(size: number, zones: [number, number][] | undefined, c0: number, c1: number, target: number, unit: number) {
     const z = zones?.length ? zones : [[0, size] as [number, number]];
     const stretchIn = (a: number, b: number) => z.reduce((sum, [s, e]) => sum + Math.max(0, Math.min(b, e) - Math.max(a, s)), 0);
     const sIn = stretchIn(c0, c1), fixed = (c1 - c0 - sIn) * unit, scale = sIn > 0 && target > 0 && fixed > target ? fixed / target : 1;
     const k = sIn > 0 ? Math.max(0, (target * scale / unit - (c1 - c0 - sIn)) / sIn) : 1;
-    const map = (p: number) => { const st = stretchIn(0, p); return (p - st + st * k) * unit; };
+    const map = (p: number, st = stretchIn(0, p)) => (p - st + st * k) * unit;
+    // (The cuts take the stretch before each of them in one pass over the starts and ends of the zones, in order: a sum
+    // over the zones for each cut took 50 s for 64,000 zones; #4069.)
+    const ends = z.flatMap(([s, e]) => e > Math.max(0, s) ? [[Math.max(0, s), 1], [e, -1]] : []).sort((a, b) => a[0] - b[0]);
     const cuts: number[] = [];
-    for (const p of [...new Set([0, ...z.flat(), size])].sort((a, b) => a - b)) cuts.push(p, map(p));
+    let st = 0, at = 0, open = 0, i = 0;
+    for (const p of [...new Set([0, ...z.flat(), size])].sort((a, b) => a - b)) {
+        for (; i < ends.length && ends[i][0] <= p; i++) { st += open * (ends[i][0] - at); at = ends[i][0]; open += ends[i][1]; }
+        cuts.push(p, map(p, st + open * Math.max(0, p - at)));
+    }
     return {len: map(size), off: map(c0), cuts, scale};
 }
 
@@ -720,8 +728,8 @@ class IconInput {
     ax = 0; ay = 0; move = NO_MOVE; depth = 0;
     /** See `liftOf`. */
     lift: number | undefined = undefined;
-    /** The size of the icon. */
-    isize = 0;
+    /** The size of the icon, and the `icon-size` of the style alone, which `icon-text-fit-padding` does not follow (see `iconAt`). */
+    isize = 0; sz = 1;
     /** The label has the anchors of `text-variable-anchor` (or `text-variable-anchor-offset`): see `iconAt`. */
     centered = false;
     /** `icon-padding` for a box on the ground (see `padBy`). */
@@ -797,7 +805,7 @@ function iconAt(S: IconInput, fit: string, tx: number, ty: number, w: number, h:
         // Stretch the icon around the text, e.g. a road shield around its number. Only the image's
         // stretch ranges grow; its content box ends up around the padded text. As in MapLibre, the
         // icon's own anchor is not used: an axis that is not fitted keeps its size, centered on the text.
-        const [pt, pr, pb, pl] = ic.fitPad.map(v => v * isize), unit = isize / meta.pixelRatio, c = meta.content;
+        const [pt, pr, pb, pl] = ic.fitPad.map(v => v * isize / S.sz), unit = isize / meta.pixelRatio, c = meta.content;
         const ox = ic.offset[0] * isize, oy = ic.offset[1] * isize;
         // The box the content must fill, relative to the label's point.
         let left = tx - ax - w / 2 - pl, top = ty - ay - h / 2 - pt, cw = w + pl + pr, ch = h + pt + pb;
@@ -1051,7 +1059,7 @@ export function* placing(
                 // A point label outside the grown view is skipped before it is shaped when its boxes cannot reach into it. This is
                 // known for a label on the screen without a translate, once it was shaped (see `LabelSrc.reach`).
                 const quick = outside && !moved && !flat && !(l.icon?.flat && (tr.pitch || tr.globeness));
-                if (quick && l.reach && l.reach[2] === shaper.generation && outOfReach(l, ox, oy, size, tpad, north, meta, persp)) continue;
+                if (quick && l.reach && l.reach[2] === (shaper.measures ?? shaper.generation) && outOfReach(l, ox, oy, size, tpad, north, meta, persp)) continue;
                 let shaped = l.text ? shaper.shape(l.text, l.font, line ? 1e3 : l.maxWidth, l.spacing, l.lineHeight, l.size0) : null;
                 // `text-writing-mode` with `vertical`: the text in columns too, as in MapLibre GL JS (see `Shaped.columns`). Text
                 // that lies on the ground of a tilted map stays horizontal.
@@ -1064,7 +1072,7 @@ export function* placing(
                 let vstart = Infinity;
                 const hasText = !!shaped && (w > 0 || (l.spacing < 0 && shaped.lines.some(ln => !!ln.text)));
                 if (!hasText && !meta) continue;
-                if (quick && shaped && outOfReach(l, ox, oy, size, tpad, north, meta, persp, shaper.generation, shaped, vshaped)) continue;
+                if (quick && shaped && outOfReach(l, ox, oy, size, tpad, north, meta, persp, shaper.measures ?? shaper.generation, shaped, vshaped)) continue;
                 // Direction of the line on screen, found by projecting a second point a little way along it.
                 let lineAngle = 0;
                 if (line) lineAngle = lineDir(tr, it.id, l, ax, ay, pt);
@@ -1172,10 +1180,10 @@ export function* placing(
                 }
                 const key = labelKey(L.id, l, it.id, false);
                 const ic = meta && l.icon, iflat = (!!tr.pitch || tr.globeness > 0) && !!ic && ic.flat && ic.fit === 'none';
-                const isize = ic ? (L.p.iconSize.dd ? ic.size + (ic.size1 - ic.size) * ti : L.p.iconSize.eval(tr.zoom)) * (L.fixedSize ? 1 : iflat ? flatSize(tr, depth) : persp) : 0;
+                const sz = ic ? (L.p.iconSize.dd ? ic.size + (ic.size1 - ic.size) * ti : L.p.iconSize.eval(tr.zoom)) : 0, isize = sz * (L.fixedSize ? 1 : iflat ? flatSize(tr, depth) : persp);
                 // Where the icon goes and its size: see `iconAt`, which reads the label from `S`.
                 const move = ic && iconMoves ? translateAt(tr, it.id, l, ax, ay, itt) : NO_MOVE;
-                if (ic) { S.it = it; S.l = l; S.meta = meta!; S.ax = ax; S.ay = ay; S.move = move; S.depth = depth; S.lift = lift; S.isize = isize; S.centered = anchors.length > 0; S.gpad = gpad; }
+                if (ic) { S.it = it; S.l = l; S.meta = meta!; S.ax = ax; S.ay = ay; S.move = move; S.depth = depth; S.lift = lift; S.isize = isize; S.sz = sz || 1; S.centered = anchors.length > 0; S.gpad = gpad; }
                 let textBox: Box | null = null, tx = ax, ty = ay, missed: Box | undefined;
                 let justify: number | undefined, anchor: string | undefined, chosen = -1;
                 if (twin) { textBox = twin.box; tx = twin.x; ty = twin.y; justify = twin.justify; if (twin.columns && vshaped) { shaped = vshaped; w = vw; h = vh; } }
@@ -1522,7 +1530,10 @@ function followLine(
     // MapLibre GL JS does with its vertical alignment: "bottom" puts the text above the line (#3155). The circles stay
     // on the line, as in MapLibre GL JS, where this shift is a part of the glyphs and not of the line offset.)
     const v = l.anchor.includes('bottom') ? -.5 : l.anchor.includes('top') ? .5 : 0;
-    const across = moved ? 0 : shift, drop = (BASELINE + v * l.lineHeight) * EM * size;
+    // (A line of rich text puts its baseline where the same line at a point has it (`lineMiddle`): a line with a larger
+    // "font-scale" is taller, and its baseline is lower, as in MapLibre GL JS (`shapeLines`, `align`; #4143).)
+    const lift = line.scale ? line.top! - h / s / 2 + l.lineHeight * EM * line.scale / 2 + BASELINE * EM * (line.scale - 1) : 0;
+    const across = moved ? 0 : shift, drop = ((BASELINE + v * l.lineHeight) * EM + lift) * size;
     // (The first `nc`, `ng`, `nm` and `ns` numbers of these lists: `mids` has the center of each glyph, and `at` its distance along the line.)
     const curve = F.curve, ground = F.ground, mids = F.mids, at = F.at;
     let nc = 0, ng = 0, nm = 0;

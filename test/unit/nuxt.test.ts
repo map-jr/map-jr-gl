@@ -177,11 +177,11 @@ test('<MapJrImage> adds its Nitro plugin, the route /_map-jr/** and a rasterizer
 test('the hash of <MapJrImage> does not depend on the order of keys or on fields that are null (#3395)', async () => {
     const {imageKey, imagePath} = await import('../../src/nuxt-image-key.ts');
     const entry = (description: Record<string, unknown>) => ({description, width: 800, height: 500, format: 'jpeg' as const, quality: 75, pixelRatios: [1, 2]});
-    const a = imageKey(entry({style: 's', initialView: {center: [1, 2], zoom: 3}}));
-    assert.match(a, /^[0-9a-f]{16}$/);
-    assert.equal(imageKey(entry({initialView: {zoom: 3, center: [1, 2]}, sources: null, style: 's'})), a);
-    assert.notEqual(imageKey(entry({style: 's', initialView: {center: [1, 2], zoom: 4}})), a);
-    assert.notEqual(imageKey({...entry({style: 's', initialView: {center: [1, 2], zoom: 3}}), width: 801}), a);
+    const a = await imageKey(entry({style: 's', initialView: {center: [1, 2], zoom: 3}}));
+    assert.match(a, /^[0-9a-f]{32}$/);
+    assert.equal(await imageKey(entry({initialView: {zoom: 3, center: [1, 2]}, sources: null, style: 's'})), a);
+    assert.notEqual(await imageKey(entry({style: 's', initialView: {center: [1, 2], zoom: 4}})), a);
+    assert.notEqual(await imageKey({...entry({style: 's', initialView: {center: [1, 2], zoom: 3}}), width: 801}), a);
     assert.equal(imagePath(a, 'jpeg', 1), `/_map-jr/${a}.jpg`);
     assert.equal(imagePath(a, 'png', 2), `/_map-jr/${a}-2x.png`);
 });
@@ -324,4 +324,13 @@ test('image.fonts: the faces that @nuxt/fonts resolves, and a file, go to the se
     assert.equal(seen.length, 2, seen.join('\n'));
     assert.match(seen[0], /^\[map-jr-gl\] E33396 .*gone\.ttf of "Gone"/);
     assert.match(seen[1], /^\[map-jr-gl\] E23396 .*"Missing Sans"/);
+});
+
+test('a nested sky or light that is null does not change the hash of <MapJrImage>, and that of the description does (#4157)', async () => {
+    const {imageKey} = await import('../../src/nuxt-image-key.ts');
+    const entry = (description: Record<string, unknown>) => ({description, width: 800, height: 500, format: 'jpeg' as const, quality: 75, pixelRatios: [1]});
+    const a = await imageKey(entry({style: {version: 8}, globalState: {}, data: {g: {properties: {}}}}));
+    assert.equal(await imageKey(entry({style: {version: 8, sky: null}, globalState: {light: null}, data: {g: {properties: {sky: null}}}})), a);
+    assert.notEqual(await imageKey(entry({style: {version: 8}, sky: null})), a);
+    assert.notEqual(await imageKey(entry({style: {version: 8}, light: null})), a);
 });

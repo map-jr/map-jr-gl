@@ -2,7 +2,8 @@
 // MapLibre GL JS), and the images that draw themselves with WebGL (`StyleImageWebGLData`). The compat map loads this
 // file with its first custom layer or such image, after it has moved to the main-thread renderer, because the code of
 // the user draws into the WebGL context of the map.
-import {mercX, mercY, EARTH_CIRCUMFERENCE as EARTH, type TileID, type Transform} from '../geo/geo.ts';
+import {mercX, mercY, EARTH_CIRCUMFERENCE as EARTH, type TileID} from '../geo/geo.ts';
+import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import type {GLRenderer, Scene} from '../engine/gl.ts';
 import type {Map} from './compat-map.ts';
 import type {CustomLayerInterface, CustomRenderMethodInput, ProjectionData, StyleImageInterface, StyleImageWebGLData} from './compat-types.ts';
@@ -201,10 +202,15 @@ export function customLayers(map: Map, connect: (draw: NonNullable<GLRenderer['c
         if (!gl) return;
         const now = new globalThis.Map<string, CustomLayerInterface>();
         if (!removed) for (const id of map.getLayersOrder()) { const layer = (map.getLayer(id) as {implementation?: CustomLayerInterface} | undefined)?.implementation; if (layer) now.set(id, layer); }
-        for (const [id, layer] of added) if (now.get(id) !== layer) try { layer.onRemove?.(map, gl); } catch (error) { report(error); }
+        let ran = false;
+        for (const [id, layer] of added) if (now.get(id) !== layer) try { ran = true; layer.onRemove?.(map, gl); } catch (error) { report(error); }
         const before = added;
         added = now;
-        for (const [id, layer] of now) if (before.get(id) !== layer) try { layer.onAdd?.(map, gl); } catch (error) { report(error); }
+        for (const [id, layer] of now) if (before.get(id) !== layer) try { ran = true; layer.onAdd?.(map, gl); } catch (error) { report(error); }
+        // The GL state that `onAdd` and `onRemove` leave (`new THREE.WebGLRenderer` enables culling and the depth test)
+        // must not reach the next frame: with 3D terrain it emptied the pictures of the ground tiles (#4151). MapLibre GL
+        // JS sets its base state at the start of each frame.
+        if (ran) base(gl, 1);
     };
     const draw = (id: string, s: Scene, tile?: TileID, size?: number, sphere?: () => void) => {
         const layer = added.get(id), drape = !!s.terrain && !!layer?.renderToTerrainTile;
@@ -247,7 +253,7 @@ export function customLayers(map: Map, connect: (draw: NonNullable<GLRenderer['c
     // `onAdd` again with the new context: what they made in the old one is gone.
     const start = (again?: unknown) => connect(draw).then(context => {
         gl = context;
-        if (again) for (const layer of added.values()) try { layer.onAdd?.(map, context); } catch (error) { report(error); }
+        if (again) { for (const layer of added.values()) try { layer.onAdd?.(map, context); } catch (error) { report(error); } base(context, 1); }
         sync();
     }, () => {});
     map.on('styledataloading', sync);

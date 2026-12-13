@@ -6,21 +6,6 @@
   },
   "sizes": [
     {
-      "file": "Page script of `@map-jr/map-jr-gl`",
-      "bytes": 58433,
-      "maplibreBytes": 313965
-    },
-    {
-      "file": "Page script of `@map-jr/map-jr-gl/maplibre-compat`",
-      "bytes": 68533,
-      "maplibreBytes": 313965
-    },
-    {
-      "file": "Worker file",
-      "bytes": 107092,
-      "maplibreBytes": 160400
-    },
-    {
       "file": "Page script and worker file of `@map-jr/map-jr-gl`",
       "bytes": 165525,
       "maplibreBytes": 474365
@@ -28,11 +13,6 @@
     {
       "file": "Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat`",
       "bytes": 175625,
-      "maplibreBytes": 474365
-    },
-    {
-      "file": "Target for the page script and the worker file (a third of MapLibre GL JS)",
-      "bytes": 158121,
       "maplibreBytes": 474365
     },
     {

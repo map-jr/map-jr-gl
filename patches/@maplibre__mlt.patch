@@ -101,10 +101,28 @@ index 4926dfa152a99238366d15126b407304e9a93bb7..0a138ec79ca0c6c2d3b3f3a9272abdd3
                  level2BufferOffsets[level2OffsetBufferCounter++] = ++previousOffset;
                  level1OffsetBufferCounter++;
 diff --git a/dist/decoding/integerDecodingUtils.js b/dist/decoding/integerDecodingUtils.js
-index fe69dde52f1bb32a7a103895d7231bb4271d57be..38c86292d068f51aaa945980c5b9bd6d2d2a2452 100644
+index fe69dde..3690776 100644
 --- a/dist/decoding/integerDecodingUtils.js
 +++ b/dist/decoding/integerDecodingUtils.js
-@@ -250,7 +250,7 @@ export function decodeZigZagDeltaInt32(data) {
+@@ -3,6 +3,8 @@ import { decodeBigEndianInt32sInto } from "./bigEndianDecode";
+ export { createFastPforWireDecodeWorkspace } from "./fastPforDecoder";
+ //based on https://github.com/mapbox/pbf/blob/main/index.js
+ export function decodeVarintInt32(buf, bufferOffset, numValues) {
++    /* A varint takes at least one byte, so a count of values above the bytes left is malformed (map-jr-gl). */
++    if (!(numValues <= buf.length - bufferOffset.get())) throw new Error("The tile declares more values than it has.");
+     const dst = new Uint32Array(numValues);
+     let dstOffset = 0;
+     let offset = bufferOffset.get();
+@@ -39,6 +41,8 @@ export function decodeVarintInt32(buf, bufferOffset, numValues) {
+     return dst;
+ }
+ export function decodeVarintInt64(src, offset, numValues) {
++    /* A varint takes at least one byte, so a count of values above the bytes left is malformed (map-jr-gl). */
++    if (!(numValues <= src.length - offset.get())) throw new Error("The tile declares more values than it has.");
+     const dst = new BigUint64Array(numValues);
+     for (let i = 0; i < dst.length; i++) {
+         dst[i] = decodeVarintInt64Value(src, offset);
+@@ -250,7 +254,7 @@ export function decodeZigZagDeltaInt32(data) {
              decodedValues[i + 3] = decodeZigZagInt32Value(data4) + decodedValues[i + 2];
          }
      }
@@ -113,7 +131,7 @@ index fe69dde52f1bb32a7a103895d7231bb4271d57be..38c86292d068f51aaa945980c5b9bd6d
          decodedValues[i] = decodeZigZagInt32Value(data[i]) + decodedValues[i - 1];
      }
      return decodedValues;
-@@ -272,7 +272,7 @@ export function decodeZigZagDeltaInt64(data) {
+@@ -272,7 +276,7 @@ export function decodeZigZagDeltaInt64(data) {
              decodedValues[i + 3] = decodeZigZagInt64Value(data4) + decodedValues[i + 2];
          }
      }
@@ -122,7 +140,7 @@ index fe69dde52f1bb32a7a103895d7231bb4271d57be..38c86292d068f51aaa945980c5b9bd6d
          decodedValues[i] = decodeZigZagInt64Value(data[i]) + decodedValues[i - 1];
      }
      return decodedValues;
-@@ -293,7 +293,7 @@ export function decodeZigZagDeltaFloat64(data) {
+@@ -293,7 +297,7 @@ export function decodeZigZagDeltaFloat64(data) {
              data[i + 3] = decodeZigZagFloat64Value(data4) + data[i + 2];
          }
      }
@@ -131,7 +149,7 @@ index fe69dde52f1bb32a7a103895d7231bb4271d57be..38c86292d068f51aaa945980c5b9bd6d
          data[i] = decodeZigZagFloat64Value(data[i]) + data[i - 1];
      }
  }
-@@ -361,7 +361,7 @@ export function fastInverseDelta(data) {
+@@ -361,7 +365,7 @@ export function fastInverseDelta(data) {
              a = data[i + 3] += a;
          }
      }
@@ -140,7 +158,7 @@ index fe69dde52f1bb32a7a103895d7231bb4271d57be..38c86292d068f51aaa945980c5b9bd6d
          data[i] += data[i - 1];
          ++i;
      }
-@@ -397,7 +397,7 @@ export function decodeComponentwiseDeltaVec2(data) {
+@@ -397,7 +401,7 @@ export function decodeComponentwiseDeltaVec2(data) {
              decodedData[i + 3] = decodeZigZagInt32Value(y2) + decodedData[i + 1];
          }
      }
@@ -149,7 +167,7 @@ index fe69dde52f1bb32a7a103895d7231bb4271d57be..38c86292d068f51aaa945980c5b9bd6d
          decodedData[i] = decodeZigZagInt32Value(data[i]) + decodedData[i - 2];
          decodedData[i + 1] = decodeZigZagInt32Value(data[i + 1]) + decodedData[i - 1];
      }
-@@ -429,7 +429,7 @@ export function decodeComponentwiseDeltaVec2Scaled(data, scale, min, max) {
+@@ -429,7 +433,7 @@ export function decodeComponentwiseDeltaVec2Scaled(data, scale, min, max) {
              decodedData[i + 3] = clamp(Math.round(previousVertexY * scale), min, max);
          }
      }
@@ -158,7 +176,7 @@ index fe69dde52f1bb32a7a103895d7231bb4271d57be..38c86292d068f51aaa945980c5b9bd6d
          previousVertexX += decodeZigZagInt32Value(data[i]);
          previousVertexY += decodeZigZagInt32Value(data[i + 1]);
          decodedData[i] = clamp(Math.round(previousVertexX * scale), min, max);
-@@ -446,7 +446,7 @@ export function decodeZigZagDeltaOfDeltaInt32(data) {
+@@ -446,7 +450,7 @@ export function decodeZigZagDeltaOfDeltaInt32(data) {
      decodedData[0] = 0;
      decodedData[1] = decodeZigZagInt32Value(data[0]);
      let deltaSum = decodedData[1];
@@ -195,3 +213,22 @@ index 2028209c38a1a508ea9fdb087c7c5a902aaf649f..22e3f140c13ea6fbd9ce90b333ed9862
      const vertices = new Array(isRing ? numVertices + 1 : numVertices);
      for (let i = 0; i < numVertices; i++) {
          const offset = vertexOffsets[vertexOffset + i];
+diff --git a/dist/metadata/tile/streamMetadataDecoder.js b/dist/metadata/tile/streamMetadataDecoder.js
+index 2b27d3f..7868abe 100644
+--- a/dist/metadata/tile/streamMetadataDecoder.js
++++ b/dist/metadata/tile/streamMetadataDecoder.js
+@@ -46,7 +46,14 @@ const LENGTH_TYPE_BY_ID = [
+     LengthType.SYMBOL,
+     LengthType.DICTIONARY,
+ ];
++/* A stream cannot be longer than the bytes left in the tile: a decoder that reads up to its end would otherwise run
++ * on past the end of the tile (map-jr-gl). */
+ export function decodeStreamMetadata(tile, offset) {
++    const streamMetadata = decodeStreamMetadataUnchecked(tile, offset);
++    if (!(streamMetadata.byteLength <= tile.length - offset.get())) throw new Error("The tile declares a stream longer than it has.");
++    return streamMetadata;
++}
++function decodeStreamMetadataUnchecked(tile, offset) {
+     const streamMetadata = decodeStreamMetadataInternal(tile, offset);
+     if (streamMetadata.logicalLevelTechnique1 === LogicalLevelTechnique.MORTON) {
+         return decodePartialMortonEncodedStreamMetadata(streamMetadata, tile, offset);

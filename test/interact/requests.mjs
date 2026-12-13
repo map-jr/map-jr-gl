@@ -2,6 +2,7 @@
 // MapLibre GL JS, aborted requests, a detached container. test/interact.mjs runs them in each renderer, on the page(
 // )of the demo (see docs/development.md).
 import {browser, origin, check} from './setup.mjs';
+import {readFileSync} from 'node:fs';
 
 export default async function requests({page, mode}) {
     // transformRequest and addProtocol: the functions are on the page, and the requests are made in workers.
@@ -164,6 +165,30 @@ export default async function requests({page, mode}) {
             r.asked.load === image && r.asked.add === image && r.asked['sheet.png'] === image && r.asked.pic === image && r.asked['sheet.json']?.startsWith('json')
             && r.seen.load === '3x2' && r.seen.add === '255,0,0' && r.seen.sheet === '0,255,0' && r.seen.pic === '0,0,255' && !r.errors.length, JSON.stringify(r));
     }
+    // #4068: an image source whose PNG header says 20000 x 20000 pixels fails alone with a message that names it, before it
+    // is decoded, and the map stays idle.
+    {
+        const r = await page.evaluate(async () => {
+            const m = window.map, mod = await import('/dist/map-jr-gl-maplibre-compat.js'), errors = [];
+            const head = new Uint8Array(33), v = new DataView(head.buffer);
+            head.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+            v.setUint32(16, 20000); v.setUint32(20, 20000);
+            mod.addProtocol('big4068', async () => ({data: head.buffer.slice(0)}));
+            const onError = e => errors.push(String(e.error?.message ?? e.error));
+            m.on('error', onError);
+            const b = m.getBounds();
+            try {
+                m.addSource('i4068', {type: 'image', url: 'big4068://pic', coordinates: [[b.getWest(), b.getNorth()], [b.getEast(), b.getNorth()], [b.getEast(), b.getSouth()], [b.getWest(), b.getSouth()]]});
+                m.addLayer({id: 'i4068', type: 'raster', source: 'i4068'});
+                for (let i = 0; i < 80 && !errors.length; i++) await new Promise(r => setTimeout(r, 100));
+                const idle = await new Promise(r => { m.once('idle', () => r(true)); m.triggerRepaint(); setTimeout(() => r(false), 10000); });
+                m.removeLayer('i4068'); m.removeSource('i4068');
+                return {errors, idle};
+            } finally { m.off('error', onError); mod.removeProtocol('big4068'); }
+        });
+        check(`[${mode}] an image source of 20000 x 20000 pixels fails alone with a message that names it, and the map goes idle (#4068)`,
+            r.errors.length === 1 && r.errors[0].includes('big4068://pic') && /20000 x 20000/.test(r.errors[0]) && r.idle, JSON.stringify(r));
+    }
     // #1675: a range of glyphs and a font file of font-faces reach a protocol with the type `arrayBuffer`, as in MapLibre GL JS.
     {
         // The font file is a valid font, because Firefox reports a font that it rejects as a page error (#2260).
@@ -296,7 +321,8 @@ export default async function requests({page, mode}) {
     }
     // #3907: a style that changes the `font-faces` of a family takes the old faces out and loads the new ones, and a style that
     // goes back loads the first ones again. The square font draws "HHHH" at text-size 20 about 88 pixels wide, a font of the
-    // device about 60: a query 38 pixels right of the point finds the label only in the square font. Both renderers.
+    // device about 60: a query 38 pixels right of the point finds the label only in the square font. Both renderers. (Firefox
+    // keeps drawing a deleted face in a worker under its family name: `without` was 1 on the worker renderer there; #4183.)
     if (mode === 'main') {
         const {squareFont} = await import('../fixtures/square-font.mjs');
         await page.route(/\/fonts3907\//, route => route.fulfill({status: 200, contentType: 'font/ttf', body: squareFont()}));
@@ -309,14 +335,21 @@ export default async function requests({page, mode}) {
                 const m = new mod.Map({container: document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'})),
                     style: style(square), center: [0, 0], zoom: 2, renderer, attributionControl: false, fadeDuration: 0});
                 const at = async () => { const c = m.project([0, 0]); return (await m.queryRenderedFeatures([c.x + 38, c.y], {layers: ['label']})).length; };
-                // (Waits for the wanted result: 1 for the square font, 0 for the font of the device.)
-                const settle = async want => { for (let i = 0; i < 30 && await at() !== want; i++) await new Promise(r => setTimeout(r, 100)); return await at(); };
+                // (Waits for `idle` and then for the same count in 5 reads in a row, 100 ms apart: 1 for the square font, 0 for the
+                // font of the device. After setStyle the label is placed again, and a read can give 0 for a moment even while the
+                // deleted face is still drawn; `idle` can come before that moment, so it alone is not enough; #4400.)
+                const settle = async () => {
+                    await new Promise(r => { m.once('idle', r); setTimeout(r, 5000); });
+                    let last = await at(), same = 1;
+                    for (let i = 0; i < 60 && same < 5; i++) { await new Promise(r => setTimeout(r, 100)); const n = await at(); same = n === last ? same + 1 : 1; last = n; }
+                    return last;
+                };
                 await new Promise(r => m.once('load', r));
-                const first = await settle(1);
+                const first = await settle();
                 m.setStyle(style({}));
-                const without = await settle(0), kept = renderer === 'main' ? [...document.fonts].filter(f => f.family.includes('F3907')).length : 0;
+                const without = await settle(), kept = renderer === 'main' ? [...document.fonts].filter(f => f.family.includes('F3907')).length : 0;
                 m.setStyle(style(square));
-                const back = await settle(1);
+                const back = await settle();
                 out[renderer] = {first, without, kept, back};
                 const el = m.getContainer(); m.remove(); el.remove();
             }
@@ -327,6 +360,38 @@ export default async function requests({page, mode}) {
         const ok = r => r.first === 1 && r.without === 0 && r.kept === 0 && r.back === 1;
         check('fonts: a style with other font-faces takes the old faces out, and a style that goes back loads them again, on both renderers (#3907)',
             ok(fonts3907.main) && ok(fonts3907.worker) && fonts3907.left === 0, JSON.stringify(fonts3907));
+    }
+    // #4139: in a style with glyphs, a face of font-faces whose unicode-range covers a Latin letter draws it, and the glyph file of
+    // that range is not requested, as in MapLibre GL JS. A face whose range does not cover it leaves it to the glyph file. The
+    // square font draws "HHHH" at text-size 20 about 88 pixels wide, the glyph file of Open Sans Semibold about 64 (see #3907).
+    if (mode === 'main') {
+        const {squareFont} = await import('../fixtures/square-font.mjs');
+        const pbf = readFileSync(new URL('../fixtures/glyphs/open-sans-semibold-0-255.pbf', import.meta.url)), asked = [];
+        await page.route(/\/fonts4139\//, route => route.fulfill({status: 200, contentType: 'font/ttf', body: squareFont()}));
+        await page.route(/\/glyphs4139\//, route => { asked.push(new URL(route.request().url()).pathname); route.fulfill({status: 200, contentType: 'application/x-protobuf', body: pbf}); });
+        const fonts4139 = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+            const style = range => ({version: 8, glyphs: '/glyphs4139/{fontstack}/{range}.pbf', 'font-faces': {'Open Sans Semibold': [{url: '/fonts4139/square.ttf', 'unicode-range': [range]}]},
+                sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                layers: [{id: 'label', type: 'symbol', source: 'p', layout: {'text-field': 'HHHH', 'text-size': 20, 'text-font': ['Open Sans Semibold']}}]});
+            for (const renderer of ['main', 'worker']) for (const range of ['U+0000-00FF', 'U+0400-04FF']) {
+                const m = new mod.Map({container: document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'})),
+                    style: style(range), center: [0, 0], zoom: 2, renderer, attributionControl: false, fadeDuration: 0});
+                const at = async () => { const c = m.project([0, 0]); return (await m.queryRenderedFeatures([c.x + 38, c.y], {layers: ['label']})).length; };
+                await new Promise(r => m.once('idle', r));
+                // (Waits for the wanted result: 1 for the square font, 0 for the glyph file.)
+                const want = range === 'U+0000-00FF' ? 1 : 0;
+                for (let i = 0; i < 30 && await at() !== want; i++) await new Promise(r => setTimeout(r, 100));
+                out[renderer + ' ' + range] = await at();
+                const el = m.getContainer(); m.remove(); el.remove();
+            }
+            return out;
+        });
+        await page.unroute(/\/fonts4139\//); await page.unroute(/\/glyphs4139\//);
+        // (Two maps of four have a face that does not cover "H": the file 0-255 is requested twice, once by each.)
+        check('fonts: in a style with glyphs, a face of font-faces that covers a Latin letter draws it instead of the glyph file, on both renderers (#4139)',
+            fonts4139['main U+0000-00FF'] === 1 && fonts4139['worker U+0000-00FF'] === 1 && fonts4139['main U+0400-04FF'] === 0 && fonts4139['worker U+0400-04FF'] === 0 && asked.length === 2,
+            JSON.stringify({...fonts4139, asked}));
     }
     // map.painter (#205): the development build warns once per map, and the value is undefined; the production build does not warn.
     const painter = await page.evaluate(async () => {

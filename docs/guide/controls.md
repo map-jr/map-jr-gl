@@ -288,7 +288,7 @@ These functions are available. Each one also accepts `position`.
 | `navigation()` | Buttons to zoom in and out, and a compass that turns the map to the north | `showZoom: true`, `showCompass: true`, `visualizePitch: false`, `visualizeRoll: true` |
 | `scale()` | A scale bar | `maxWidth: 100` (CSS pixels), `unit: 'metric'` (or `'imperial'`, `'nautical'`) |
 | `fullscreen()` | A button that shows the map on the full screen | |
-| `geolocate()` | A button that moves the map to the position of the user | `zoom: 14`, `positionOptions`, `trackUserLocation: false`, `showUserLocation: true` |
+| `geolocate()` | A button that moves the map to the position of the user | `zoom` (no default: the map fits the accuracy circle, to zoom 15 at most), `positionOptions`, `trackUserLocation: false`, `showUserLocation: true` |
 | `terrain({source})` | A button that turns 3D terrain on and off | `source` (required): the id of an elevation source of the style; `exaggeration` |
 | `globe()` | A button that switches the projection between the globe and Mercator | |
 | `colorScheme()` | A button that switches the map between light and dark: see [Light and dark maps](color-scheme.md#let-the-user-switch-the-scheme) | |

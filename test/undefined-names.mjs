@@ -13,8 +13,9 @@ const nuxtModule = readFileSync(path.resolve(import.meta.dirname, '../src/nuxt.t
 const nuxtList = pattern => [...(nuxtModule.match(pattern)?.[1] ?? '').matchAll(/'(\w+)'/g)].map(m => m[1]);
 export const nuxtComponents = new Set([...nuxtList(/for \(const name of \[([^\]]*)\]\) addComponent/), ...[...nuxtModule.matchAll(/addComponent\(\{name: '(\w+)'/g)].map(m => m[1])].flatMap(n => [n, 'Lazy' + n]));
 export const nuxtControls = new Set(nuxtList(/addImports\(\[([^\]]*)\]\.map\(name => \(\{name, as: name \+ 'Control'/).map(n => n + 'Control'));
-// What Nuxt imports into a page by itself: the API of Vue, and the composables and the controls of the module.
-const nuxtImports = new Set([...Object.keys(await import('vue')), ...nuxtList(/addImports\(\[([^\]]*)\]\.map\(name => \(\{name, from: vue/), ...nuxtControls]);
+// What Nuxt imports into a page by itself: the API of Vue, the composables of Nuxt that the examples use, and the
+// composables and the controls of the module.
+const nuxtImports = new Set([...Object.keys(await import('vue')), 'useAsyncData', ...nuxtList(/addImports\(\[([^\]]*)\]\.map\(name => \(\{name, from: vue/), ...nuxtControls]);
 
 // The names that a page has without a declaration, which are those of the browser. Node has most of them. The names
 // that only Node has are left out, and the names that only a browser has are listed.

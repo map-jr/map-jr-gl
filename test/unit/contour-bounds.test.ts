@@ -53,3 +53,13 @@ test('contours: an interval that is not greater than 0 draws no lines and warns'
     assert.deepEqual(await contourTile(config('terrarium', -10), 12, 100, 100, async () => right, 'steps'), {});
     assert.match(warned.join('\n'), /^\[map-jr-gl\] E2047 The contour source "steps" has the interval -10 in "thresholds".*greater than 0/);
 });
+
+test('contours: the elevation URL follows tileURL (tms, {quadkey}, {prefix}, a repeated {z}; #4259)', async () => {
+    const urls: string[] = [], load = async (u: string) => { urls.push(u); return dem('terrarium'); };
+    const cfg = (tiles: string, tms?: boolean) => ({...config('terrarium', 100), tiles: [tiles], tms, overzoom: 0});
+    await contourTile(cfg('https://a.example/{z}/{x}/{y}.png?t={z}', true), 3, 2, 1, load, 'hills');
+    assert.equal(urls[0], 'https://a.example/3/2/6.png?t=3');
+    urls.length = 0;
+    await contourTile(cfg('https://a.example/q/{quadkey}/{prefix}.png'), 3, 2, 1, load, 'hills');
+    assert.equal(urls[0], 'https://a.example/q/012/21.png');
+});

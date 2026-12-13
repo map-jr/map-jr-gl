@@ -96,6 +96,8 @@ export const LAST_CSS =
 `;
 
 
+/** The longest attribution, in characters, that the control shows (#4068). */
+const MAX_ATTRIBUTION = 10_000;
 /** Whether the page has had the warning that its policy refused the attribution (once a page: the warning changes no result). */
 let refusedOnce = false;
 /** Copies provider attribution HTML into an element, keeping only its text and http(s) links. */
@@ -139,11 +141,15 @@ export class AttributionControl implements Control {
         toggle.addEventListener('click', () => { toggle.setAttribute('aria-expanded', String(toggleClass(el, 'compact-show'))); this.update(); });
         el.append(toggle, inner);
         let interacted = false;
+        let shown: string | undefined;
         const collapse = () => { interacted = true; toggleClass(el, 'compact-show', false); toggle.setAttribute('aria-expanded', 'false'); };
         this.update = () => {
-            const html = [...new Set([...map.getAttributions(), ...[this.options.customAttribution ?? []].flat().map(a => a.trim()).filter(Boolean)])].join(' | ');
-            inner.replaceChildren();
-            sanitizeAttribution(html, inner);
+            const all = [...new Set([...map.getAttributions(), ...[this.options.customAttribution ?? []].flat().map(a => a.trim()).filter(Boolean)])];
+            // An attribution longer than MAX_ATTRIBUTION characters is left out (#4068): it comes from a style or a TileJSON file.
+            const long = all.find(a => a.length > MAX_ATTRIBUTION), html = all.filter(a => a.length <= MAX_ATTRIBUTION).join(' | ');
+            if (long && !this.warned) { this.warned = true; console.warn(`[map-jr-gl] E14068 An attribution of ${long.length} characters is left out, because it is longer than ${MAX_ATTRIBUTION}. Give the source a shorter "attribution".`); }
+            // (The update runs on each `idle` and `resize`: the same text is not parsed again.)
+            if (html !== shown) { shown = html; inner.replaceChildren(); sanitizeAttribution(html, inner); }
             el.style.display = html ? '' : 'none';
             const compact = this.options.compact ?? map.getContainer().clientWidth <= 640;
             // On small maps the credits start open, as MapLibre shows them, and fold away at the first drag.
@@ -166,6 +172,7 @@ export class AttributionControl implements Control {
         queueMicrotask(this.update);
         return el;
     }
+    private warned = false;
     private cleanup = () => {};
     onRemove() { this.cleanup(); this.el?.remove(); }
 }

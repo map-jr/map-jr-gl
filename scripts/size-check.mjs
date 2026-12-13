@@ -1,5 +1,5 @@
-// Prints how far the download of a map is from its target, a third of what MapLibre GL JS downloads. Fails when the
-// download is more than 40% of it, or when another built file is larger than its ceiling. Run after `pnpm build`.
+// Prints the bytes (gzip) of each built file. Fails when the download of a map is more than 40% of what MapLibre GL JS
+// downloads, or when another built file is larger than its ceiling. Run after `pnpm build`.
 // The size of the library is one of its main advantages.
 import {gzipSync} from 'node:zlib';
 import {readFileSync, readdirSync} from 'node:fs';
@@ -21,23 +21,33 @@ const shared = files => [...files].filter(f => compat.has(f)).length;
 const engine = engines.reduce((a, b) => shared(b) > shared(a) ? b : a);
 for (const f of compat) engine.delete(f); // the page has these already when it loads the engine
 
-// The target (the owner, 2026-11-17): what a page with a map downloads, the page script up front and the worker file
-// together, is at most a third of what MapLibre GL JS downloads (its page script, its worker and its CSS). Both
-// numbers are computed from the MapLibre GL JS that is installed, so no number here needs to be raised. Since
-// 2026-11-28 (#2595) the check fails only above 40%, so that the fixes of #2577 are not blocked, and one later pass
-// of savings (#2596) brings the download back under the target. Every pull request still says what it adds and keeps
-// that small (CLAUDE.md, "Size").
+// The limit of the download: what a page with a map downloads, the page script up front and the worker file together,
+// is at most 40% of what MapLibre GL JS downloads (its page script, its worker and its CSS), and the check fails above
+// it (#2595). The limit only catches an accident, such as a dependency in the bundle. Both numbers are computed from the
+// MapLibre GL JS that is installed. The owner dropped the target of a third of MapLibre GL JS on 2026-12-11 in #2255.
+// Every pull request still says what it adds and keeps that small (CLAUDE.md, "Size").
 // A fast time to idle comes before the size of the files that load up front, so do not move code that a usual map
 // needs to a file that loads on demand only to save bytes.
 const ml = 'node_modules/maplibre-gl/dist/';
 let maplibre;
 try { maplibre = ['maplibre-gl.mjs', 'maplibre-gl-shared.mjs', 'maplibre-gl-worker.mjs', 'maplibre-gl.css'].reduce((sum, f) => sum + gzipSync(readFileSync(ml + f)).length, 0) / 1024; }
 catch { console.error(`The size check needs the files of MapLibre GL JS in ${ml}. Run \`pnpm install\`.`); process.exit(1); }
-const worker = gz(['map-jr-gl-worker.js']), target = maplibre / 3, line = maplibre * 0.4;
-// The compat entry has its own target (the owner, 2026-12-04, #3166): the target of the main entry plus 9.5 KB, the
+// A chunk of the bundler has a hash of eight characters at the end of its name. The files that load with an entry file are
+// counted in the row of that entry, and the others are chunks that load on demand.
+const isChunk = f => /^map-jr-gl-(?!worker-).*-[\w-]{8}\.js$/.test(f);
+const distJs = readdirSync('dist').filter(f => f.endsWith('.js'));
+const loadedWithEntries = new Set();
+for (const f of distJs) if (!isChunk(f) || f.startsWith('map-jr-gl-engine-entry')) withStaticImports(f, loadedWithEntries);
+const KNOWN_CHUNKS = new Set(['animate', 'color-scheme-control', 'compat-style-images', 'cooperative-gestures', 'crs', 'crs-page', 'custom-layers', 'debug-draw', 'dem', 'engine-query', 'flat-of', 'geolocate-track', 'globe', 'hash', 'layers-more', 'mlt', 'pmtiles', 'pmtiles-info', 'projection-handler', 'reproject', 'roof-shapes', 'round-corners', 'space', 'style-images', 'styles-control', 'subdivide', 'vertical', 'video', 'vue-host', 'webp', 'within']);
+const chunkName = f => f.slice('map-jr-gl-'.length, -'-XXXXXXXX.js'.length);
+const hasOwnLine = f => /^map-jr-gl-(geojson|query|sync-query)-/.test(f);
+const onDemandChunks = distJs.filter(f => isChunk(f) && !loadedWithEntries.has(f) && !hasOwnLine(f));
+const unknownChunks = onDemandChunks.filter(f => !KNOWN_CHUNKS.has(chunkName(f)));
+const worker = gz(['map-jr-gl-worker.js']), line = maplibre * 0.4;
+// The limit of the compat download is the limit of the main entry plus 9.5 KB (the owner, 2026-12-10, #4130), the
 // compat-only page script as #3171 measured it (9,500 bytes gzip, rounded up to the next 0.5 KB). #3171 found no part
 // of it that can load on demand without breaking a synchronous API of MapLibre GL JS.
-const COMPAT_ALLOWANCE = 9.5, compatTarget = target + COMPAT_ALLOWANCE;
+const COMPAT_ALLOWANCE = 9.5, compatLine = line + COMPAT_ALLOWANCE;
 const row = (name, kb) => console.log(`info  ${name}: ${Math.round(kb * 1024)} bytes gzip, ${kb.toFixed(1)} KB`);
 row('page script, up front (' + [...page].length + ' files)', gz(page));
 row('page script of maplibre-compat, up front (' + [...compat].length + ' files)', gz(compat));
@@ -45,15 +55,18 @@ row('map-jr-gl-worker.js', worker);
 const sizes = [
     // What a page downloads before the map can draw, for each entry.
     ['download of a map: page script and worker', gz(page) + worker, line],
-    ['download of a map with maplibre-compat: page script and worker', gz(compat) + worker, line],
+    ['download of a map with maplibre-compat: page script and worker', gz(compat) + worker, compatLine],
     // The files below are not part of that download. Their ceilings are wide and only catch an accident (a dependency
     // in the bundle, a table that is not on demand).
     // Only when the engine runs on the main thread (no worker is possible).
     // (104 KB: the owner's decision of 2026-12-04, #1007. 106 KB: the owner's decision of 2026-12-07 in #3290.
     // 108 KB: the owner's decision of 2026-12-08 in #3814, for the roof shapes. 110 KB: the owner's decision of
     // 2026-12-09 in #3945, for the grid of `loadingGrid`. 112 KB: the owner's decision of 2026-12-10 in #3963, for the
-    // images of formatted text on line labels.)
-    ['engine on the main thread, on demand', gz(engine), 112],
+    // images of formatted text on line labels. 114 KB: 2026-12-11, #4287. 116 KB: the owner's decision of 2026-12-12 in #2255,
+    // for the animations of #4172, which were 50 bytes over 114 KB. 118 KB: the owner's decision of 2026-12-12 in #4424,
+    // for the methods of the camera that only the engine calls, which moved here from the page script: 1,659 bytes more
+    // for this file, and 1,265 bytes less for the page script of each entry.)
+    ['engine on the main thread, on demand', gz(engine), 118],
     // The control functions (`@map-jr/map-jr-gl/controls`). They load the control classes, and with them the map,
     // only when the map adds a control, so a page can import them before it makes the map (#160).
     ['controls.js, up front (' + [...withStaticImports('controls.js')].length + ' files)', gz(withStaticImports('controls.js')), 4],
@@ -70,9 +83,14 @@ const sizes = [
     ...readdirSync('dist').filter(f => /^map-jr-gl-worker-\w+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), f === 'map-jr-gl-worker-mlt.js' ? 20 : 12]),
     // The standalone files (everything in one file, for a page without a bundler or an import map), the module for Nuxt,
     // the adapter for Svelte and the on-demand chunks that are not parts of the worker. Their ceilings are about 15%
-    // above their size on 2026-12-03 (#693, the owner's decision), and they only catch an accident.
-    ['map-jr-gl-standalone.js', gz(['map-jr-gl-standalone.js']), 440],
-    ['map-jr-gl-maplibre-compat-standalone.js', gz(['map-jr-gl-maplibre-compat-standalone.js']), 425],
+    // above their size on 2026-12-03 (#693, the owner's decision), and they only catch an accident. The owner raised the
+    // ceiling of map-jr-gl-standalone.js to 450 KB for space around the globe (#4108, 2026-12-10), and the
+    // ceiling of map-jr-gl-maplibre-compat-standalone.js to 435 KB for the same part (#4108, 2026-12-11). The owner raised
+    // the ceiling of map-jr-gl-standalone.js by 10 KB to 460 KB (2026-12-11, #2255), when 51 bytes were left.
+    // Both standalone files have a ceiling of 600 KB since the owner's decision of 2026-12-11 in #2255 (15:05 UTC): the
+    // owner does not watch their size, so the ceiling only catches an accident, such as a part that is bundled twice.
+    ['map-jr-gl-standalone.js', gz(['map-jr-gl-standalone.js']), 600],
+    ['map-jr-gl-maplibre-compat-standalone.js', gz(['map-jr-gl-maplibre-compat-standalone.js']), 600],
     // The module for Nuxt and the files that it adds to an application (`nuxt-*.js`: the Nitro plugin of the cache, the
     // image route, `<MapJrImage>`). They run in Nuxt at build time or on the server, or load only on a page with an image.
     // Their ceilings are 8 KB each since the owner's decision of 2026-12-06 in #506, for the work that #506 lists.
@@ -81,6 +99,11 @@ const sizes = [
     ['svelte.js', gz(['svelte.js']), 1],
     ...readdirSync('dist').filter(f => /^map-jr-gl-(geojson|query)-[\w-]+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), 5]),
     ...readdirSync('dist').filter(f => /^map-jr-gl-sync-query-[\w-]+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), 1.5]),
+    // The other chunks of the page and of the engine on the main thread that load on demand (#4299). The ceiling is 12 KB
+    // for each, the same as for a part of the worker (the owner's decision of 2026-12-12 in #4299), and 20 KB for the
+    // decoder of MapLibre Tiles, as for its part of the worker. A chunk that is not in KNOWN_CHUNKS fails the check, so that
+    // a new chunk gets a line. A chunk that an entry file imports when it loads is part of that entry and is not listed.
+    ...onDemandChunks.map(f => [`${f}, on demand`, gz([f]), /^map-jr-gl-mlt-/.test(f) ? 20 : 12]),
     // The server renderer (`@map-jr/map-jr-gl/server`), with the files that it imports when it loads. It contains every
     // part that it uses, the decoder of MapLibre Tiles included (#1436). The ceiling is 100 KB since the owner's decision
     // of 2026-12-02 in #1047, which placed labels whose box reaches into the view from outside it.
@@ -93,20 +116,20 @@ const sizes = [
     // the glyph files (#3689) and textLength in the first view (#3688), which together need about 2 KB.
     // It is 144 KB since the owner's decision of 2026-12-10 in #4022, for the weight of local glyphs (#4026) and the labels
     // of one glyph along a line (#4029), which together went 147 bytes over 140 KB.
-    ['server.js (' + [...withStaticImports('server.js')].length + ' files)', gz(withStaticImports('server.js')), 144],
+    // It is 200 KB since the owner's decision of 2026-12-11 in #2255 (15:05 UTC): the size of the server file matters
+    // less than the size of the files that a page downloads, so the ceiling is well above the need and only catches an
+    // accident, such as a part that is bundled twice.
+    ['server.js (' + [...withStaticImports('server.js')].length + ' files)', gz(withStaticImports('server.js')), 200],
 ];
 let ok = true;
 for (const [name, kb, budget] of sizes) {
     if (kb > budget) ok = false;
     console.log(`${kb > budget ? 'OVER ' : 'ok   '} ${name}: ${Math.round(kb * 1024)} bytes gzip, ${kb.toFixed(1)} KB (limit ${budget.toFixed(1)} KB)`);
 }
-for (const [[name, kb], goal, what] of [[sizes[0], target, 'a third of MapLibre GL JS'], [sizes[1], compatTarget, `a third of MapLibre GL JS plus ${COMPAT_ALLOWANCE} KB for the compat-only page script`]]) {
-    const d = Math.round((kb - goal) * 1024);
-    console.log(`${d > 0 ? 'TARGET' : 'info '} ${name}: ${Math.abs(d)} bytes ${d > 0 ? 'over' : 'under'} the target of ${what} (${Math.round(goal * 1024)} bytes; ${goal === target ? '#2596' : '#3166'})`);
-}
 console.log(`info  MapLibre GL JS downloads ${maplibre.toFixed(1)} KB gzip (page script, worker and CSS). A map of this library downloads ${(maplibre / (gz(page) + worker)).toFixed(2)} times less, and ${(maplibre / (gz(compat) + worker)).toFixed(2)} times less with maplibre-compat.`);
 // The limits are for the production build. The development build (`dist/*.dev.js`) has no limit: it is the same code
 // with the loader of the checks for common mistakes, and that file of checks is downloaded after the map has started.
 const dev = withStaticImports('map-jr-gl.dev.js'), mistakes = readdirSync('dist').filter(f => /^map-jr-gl-mistakes-.*\.js$/.test(f));
 console.log(`info  page script of the development build, up front: ${gz(dev).toFixed(1)} KB gzip (${Math.round((gz(dev) - gz(page)) * 1024)} bytes more), and ${gz(mistakes).toFixed(1)} KB gzip of checks on demand`);
-if (!ok) { console.error('The built library is larger than a limit. Make it smaller. The limit of the download is 40% of MapLibre GL JS, and its target is a third; a change of a limit or of a ceiling needs the owner.'); process.exit(1); }
+for (const f of unknownChunks) { ok = false; console.error(`OVER  ${f}: a chunk that loads on demand and has no line in scripts/size-check.mjs. Add its name to KNOWN_CHUNKS (ceiling 12 KB).`); }
+if (!ok) { console.error('The built library is larger than a limit. Make it smaller. The limit of the download is 40% of MapLibre GL JS; a change of a limit or of a ceiling needs the owner.'); process.exit(1); }

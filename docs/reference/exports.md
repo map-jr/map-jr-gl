@@ -44,6 +44,8 @@ const map = createMap('map', {
 | [`addProjection`](#addprojection) | `(crs: `[`ProjectionCRS`](#projectioncrs)` \| `[`FlatProjection`](#flatprojection)`) => void` | Registers a coordinate reference system as a projection, as `addProjection` of MapLibre GL JS 6. |
 | [`removeProjection`](#removeprojection) | `(name: string) => void` | Removes a projection that `addProjection` registered, as `removeProjection` of MapLibre GL JS 6. |
 | [`importScriptInWorkers`](#importscriptinworkers) | `(url: string \| URL) => Promise<void>` | Runs a script in each tile worker of the page, as `importScriptInWorkers` of MapLibre GL JS 6, and in each tile worker and engine worker that starts later. |
+| [`querySource`](#querysource) | `(source: TileSourceInput, at: SourcePlace, options?: `[`StandaloneSourceOptions`](#querysource)`) => Promise<SourceFeatures>` | Returns the features of a vector source (MVT, MLT, PMTiles or TileJSON) at a place, read from its tiles, with no map. |
+| [`queryElevation`](#queryelevation) | `(source: TileSourceInput, at: Position, options?: `[`ElevationOptions`](#limits-and-failures-of-the-standalone-queries)`) => Promise<`[`Elevation`](#limits-and-failures-of-the-standalone-queries)`>` | Returns the heights of a `raster-dem` source in meters, read from its tiles, with no map. |
 <!-- ref:MainExports:end -->
 
 ## `points`
@@ -128,6 +130,233 @@ selection.subscribe(value => console.log(value.station));
 selection.set({station: 'Bowling Green'});
 ```
 
+## `querySource`
+
+<!-- ref:MainExports.querySource:start -->
+```ts
+querySource(
+  source: TileSourceInput,
+  at: SourcePlace,
+  options?: StandaloneSourceOptions,
+): Promise<SourceFeatures>
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `source` **required** | `TileSourceInput` | | A `vector` source as in a style: `url` (TileJSON or PMTiles) or `tiles`, and its other fields. |
+| `at` **required** | `SourcePlace` | | A tile `{z, x, y}`, a rectangle `[west, south, east, north]` in degrees, or a position `[lng, lat]`. |
+| `options` | [`StandaloneSourceOptions`](#querysource) | | `sourceLayers`, `filter`, `zoom`, `radius` (meters), `geometry`, and the request options. |
+
+**Returns:** `Promise<SourceFeatures>`. A promise of the features, one for each id (with `geometry: true`, one for each tile that has a piece of it), with `attribution` and `errors`.
+<!-- ref:MainExports.querySource:end -->
+
+`querySource` reads the tiles of a `vector` source and returns their features as GeoJSON features in longitude and
+latitude. It needs no map, canvas or style, and it runs in a page, a worker and Node.
+
+Its code loads at the first call,
+so a page that does not call it does not download it. On a page with a map, it uses the files of the map that the page
+has loaded already and the protocols of [`addProtocol`](#addprotocol). On a page with no map, the first call also
+downloads the file of the map that the queries share with it.
+
+- At a tile, it reads that tile. A tile above the source's `maxzoom` is read from its ancestor at `maxzoom`, and a tile
+  below `minzoom` rejects.
+- At a rectangle or a position, it reads the tiles of zoom `zoom` (default the source's `maxzoom`) that the rectangle,
+  or the circle of `radius` meters around the position, covers. A rectangle or a circle that crosses the antimeridian
+  reads the tiles on both sides of it.
+- A feature with an `id` is in the result once. With `geometry: true`, the result has one feature for each tile that
+  has a piece of it, and each piece is cut at the edge of its tile with the buffer of the tile. The pieces are not
+  joined, and each feature has the tile that it came from in `tile`. A feature without an `id` is given by the one tile
+  that its bounding box touches, as in [`querySource`](map.md#querysource) of a map.
+- The result has `attribution`, the attribution texts of the source, and `errors`, the failures of single tiles. The
+  `attribution` option of the source wins over the one of its TileJSON, as on a map. A
+  page or a server that shows the result shows this attribution.
+
+```js
+import {querySource} from '@map-jr/map-jr-gl';
+
+const parks = await querySource(
+  {url: 'https://tiles.openfreemap.org/planet'},
+  [13.37, 52.5, 13.42, 52.53],
+  {sourceLayers: ['park'], zoom: 14},
+);
+console.log(
+  parks.map(f => f.properties.name),
+  parks.attribution,
+);
+```
+
+<!-- ref:StandaloneSourceOptions:start -->
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `signal` | `AbortSignal` | | Aborts the call: the promise rejects with the reason of the signal, and the open requests stop. |
+| `transformRequest` | `RequestTransform` | | As `transformRequest` of the description. |
+| `fetch` | `typeof fetch` | `globalThis.fetch` | The function that makes the requests. |
+| `requestTimeout` | `number` | `10000` | The time in ms of one request, with its body. |
+| `timeout` | `number` | `30000` | The time in ms of the whole call. |
+| `allowHosts` | `string[]` | | The host names that the call may request (without a scheme or a port). |
+| `maxTiles` | `number` | 64 for `querySource`, 256 for `queryElevation` | The most tiles that one call loads. |
+| `sourceLayers` | `string[]` | | The layers of the vector tiles to read. |
+| `filter` | `FilterSpecification` | | A filter expression that each feature must pass. |
+| `zoom` | `number` | the source's `maxzoom` | The zoom of the tiles for a rectangle or a position, rounded down and clamped to the source. |
+| `radius` | `number` | `10` | At a position: the distance in meters within which a feature is found. |
+| `geometry` | `boolean` | `false` | Gives each feature its geometry, and one feature for each tile that has a piece of it. |
+<!-- ref:StandaloneSourceOptions:end -->
+
+<!-- ref:SourceFeature:start -->
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `type` **required** | `'Feature'` | | Always `'Feature'`. |
+| `id` | `number \| string` | | The id of the feature in the tile, or the property that `promoteId` of the source names. |
+| `geometry` **required** | `Exclude<GeoJSONGeometry, {type: 'GeometryCollection'}> \| null` | | In longitude and latitude, the piece of the feature in its tile; `null` without `geometry: true`. |
+| `properties` **required** | `Record<string, unknown>` | | The properties of the feature. |
+| `sourceLayer` **required** | `string` | | The layer of the vector tile. |
+| `tile` **required** | `{z: number; x: number; y: number}` | | The tile that the feature came from: the tile of the call, or the tile of the rectangle or the position that has the feature. |
+<!-- ref:SourceFeature:end -->
+
+## `queryElevation`
+
+<!-- ref:MainExports.queryElevation:start -->
+```ts
+queryElevation(
+  source: TileSourceInput,
+  at: Position,
+  options?: ElevationOptions,
+): Promise<Elevation>
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `source` **required** | `TileSourceInput` | | A `raster-dem` source as in a style: `url` (TileJSON or PMTiles) or `tiles`, `encoding`, and its other fields. |
+| `at` **required** | `Position` | | A position `[lng, lat]`, a list of positions, or a GeoJSON `LineString`. |
+| `options` | [`ElevationOptions`](#limits-and-failures-of-the-standalone-queries) | | `zoom`, `spacing` (meters, for a `LineString`), `decodeImage`, `maxSamples`, and the request options. |
+
+```ts
+queryElevation(
+  source: TileSourceInput,
+  at: readonly Position[],
+  options?: ElevationOptions,
+): Promise<Elevations>
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `source` **required** | `TileSourceInput` | | A `raster-dem` source as in a style: `url` (TileJSON or PMTiles) or `tiles`, `encoding`, and its other fields. |
+| `at` **required** | `readonly Position[]` | | A position `[lng, lat]`, a list of positions, or a GeoJSON `LineString`. |
+| `options` | [`ElevationOptions`](#limits-and-failures-of-the-standalone-queries) | | `zoom`, `spacing` (meters, for a `LineString`), `decodeImage`, `maxSamples`, and the request options. |
+
+```ts
+queryElevation(
+  source: TileSourceInput,
+  at: {type: 'LineString'; coordinates: readonly Position[]},
+  options?: ProfileOptions,
+): Promise<ElevationProfile>
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `source` **required** | `TileSourceInput` | | A `raster-dem` source as in a style: `url` (TileJSON or PMTiles) or `tiles`, `encoding`, and its other fields. |
+| `at` **required** | `{type: 'LineString'; coordinates: readonly Position[]}` | | A position `[lng, lat]`, a list of positions, or a GeoJSON `LineString`. |
+| `options` | `ProfileOptions` | | `zoom`, `spacing` (meters, for a `LineString`), `decodeImage`, `maxSamples`, and the request options. |
+
+**Returns:** `Promise<`[`Elevation`](#limits-and-failures-of-the-standalone-queries)`>`. For a position, a promise of `{height, attribution, errors}` (the height is `null` where the tile has no data); for a list, a list of heights with `attribution` and `errors`; for a `LineString`, an `ElevationProfile`.
+<!-- ref:MainExports.queryElevation:end -->
+
+`queryElevation` reads the tiles of a `raster-dem` source and returns heights in meters. Like `querySource`, it needs
+no map and runs in a page, a worker and Node. The height is not multiplied by the `exaggeration` of 3D terrain, and a
+position whose tile has no data (HTTP 404 or 204) gives `null`.
+
+- The tiles have the zoom `zoom`, or the source's `maxzoom`, rounded down and clamped to the zoom range of the source,
+  as [`queryElevation`](map.md#queryelevation) of a map reads them. Each height is sampled bilinearly in its tile.
+- For a `LineString`, the result is an `ElevationProfile` (its members are in the table below). Each vertex is a sample. With
+  `spacing`, the points between two vertices at each multiple of `spacing` meters from the start of the segment are
+  samples too. The points lie on a straight line in longitude and latitude, and a segment that crosses the
+  antimeridian takes the short way around the globe. `distances` is the length along the line from the start, and `ascent` and `descent` add the rises and
+  the falls between samples. Both depend on `spacing` and on the zoom: a smaller `spacing` finds more of the small
+  rises.
+- In a browser, the browser decodes the tile images. Where there is no browser that can decode them (Node, a worker
+  without `OffscreenCanvas`), a built-in decoder reads PNG and lossless WebP, and `decodeImage` decodes another format.
+- The result for a list of positions and for a `LineString` has `attribution` and `errors`, as the result of
+  `querySource` has. A page or a server that shows the result shows this attribution. The result for one position is
+  an object `{height, attribution, errors}` (its members are in the table below), and `height` is `null` where the
+  tile has no data or failed.
+
+```js
+import {queryElevation} from '@map-jr/map-jr-gl';
+
+const dem = {
+  url: 'https://tiles.mapterhorn.com/tilejson.json',
+  encoding: 'terrarium',
+};
+const route = {
+  type: 'LineString',
+  coordinates: [
+    [7.6, 46.0],
+    [7.75, 45.98],
+  ],
+};
+const profile = await queryElevation(dem, route, {spacing: 50, zoom: 12});
+console.log(`${Math.round(profile.ascent)} m up`, profile.attribution);
+```
+
+### Limits and failures of the standalone queries
+
+Both functions bound the work of one call, because a source can come from another party.
+
+| Limit | Default | When it is exceeded |
+|---|---|---|
+| `maxTiles` | 64 for `querySource`, 256 for `queryElevation` | The call rejects before any request, and the message gives the exact number of tiles and names the highest zoom that fits. |
+| `maxSamples` | 100,000 | `queryElevation` rejects before any request. |
+| `timeout` | 30,000 ms for the whole call | The call rejects. |
+| `requestTimeout` | 10,000 ms for one request | That tile fails. |
+| The bytes and the pixels of one tile | 32 MB, 4096 x 4096 pixels | That tile fails. |
+
+`0` sets no limit for `timeout` and `requestTimeout`. `maxTiles: 0` and `maxSamples: 0` lift the default limit, but a
+call still rejects before any request when it needs more than 10,000 tiles or has more than 1,000,000 samples, with a
+message that says so.
+
+A tile that fails does not reject
+the call: its features are missing, its heights are `null`, and its error is in `errors`. The call rejects when the
+source cannot be read (its TileJSON or the header of its PMTiles archive), when an argument is wrong, when a limit is
+exceeded, and when every tile fails. `signal` aborts the call, and the promise rejects with the reason of the signal.
+
+The requests follow the order of a map: `transformRequest` first (the resource type is `'Source'` for the TileJSON and
+`'Tile'` for a tile), then a protocol of `addProtocol` for the scheme of the URL, and then `fetch`. With `allowHosts`,
+a request to a host that is not in the list fails, and a redirect is checked before it is followed.
+
+A call keeps no tile after it ends, and it shares no tile with a map: the HTTP cache of the browser serves a tile that a map has
+loaded already.
+
+<!-- ref:ElevationOptions:start -->
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `signal` | `AbortSignal` | | Aborts the call: the promise rejects with the reason of the signal, and the open requests stop. |
+| `transformRequest` | `RequestTransform` | | As `transformRequest` of the description. |
+| `fetch` | `typeof fetch` | `globalThis.fetch` | The function that makes the requests. |
+| `requestTimeout` | `number` | `10000` | The time in ms of one request, with its body. |
+| `timeout` | `number` | `30000` | The time in ms of the whole call. |
+| `allowHosts` | `string[]` | | The host names that the call may request (without a scheme or a port). |
+| `maxTiles` | `number` | 64 for `querySource`, 256 for `queryElevation` | The most tiles that one call loads. |
+| `zoom` | `number` | the source's `maxzoom` | The zoom of the DEM tiles, rounded down and clamped to the source. |
+| `decodeImage` | `ImageDecoder` | | Decodes a tile image that is not PNG or lossless WebP where there is no browser to decode it (Node, a worker without `OffscreenCanvas`). |
+| `maxSamples` | `number` | `100000` | The most samples of one call. |
+<!-- ref:ElevationOptions:end -->
+
+<!-- ref:Elevation:start -->
+| Name | Type | Description |
+|---|---|---|
+| `height` | `number \| null` | The height in meters, or `null` where the tile has no data or failed. |
+<!-- ref:Elevation:end -->
+
+<!-- ref:ElevationProfile:start -->
+| Name | Type | Description |
+|---|---|---|
+| `positions` | `[number, number, number \| null][]` | `[lng, lat, elevation]` for each sample; the height is `null` where the tile has no data. |
+| `distances` | `number[]` | The distance in meters of each sample from the start, along the line, on a sphere of radius 6371008.8 m. |
+| `ascent` | `number` | The sum of the rises between samples, in meters. |
+| `descent` | `number` | The sum of the falls between samples, in meters (a positive number). |
+| `zoom` | `number` | The zoom of the tiles that the call read. |
+<!-- ref:ElevationProfile:end -->
+
 ## `addProtocol`
 
 <!-- ref:MainExports.addProtocol:start -->
@@ -165,7 +394,7 @@ type ProtocolFunction = (
 | A style, a TileJSON, GeoJSON, the JSON of a sprite | `'json'` | An object, a string or bytes. |
 
 The protocols are the same for every map of the page, and a map that exists already uses a protocol added later. The
-map reads `pmtiles://` URLs itself, and `addProtocol('pmtiles', fn)` has no effect.
+map reads PMTiles URLs (`….pmtiles` and `pmtiles://…`) itself, and `addProtocol('pmtiles', fn)` has no effect.
 
 ```js
 import {addProtocol, createMap} from '@map-jr/map-jr-gl';

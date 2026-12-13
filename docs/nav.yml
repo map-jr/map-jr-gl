@@ -31,6 +31,8 @@ sections:
       - query.md
       - pmtiles.md
       - terrain.md
+      - sky.md
+      - animation.md
       - stores.md
       - styles.md
       - polar-map.md

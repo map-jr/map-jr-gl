@@ -64,13 +64,17 @@ export default async function drawing({page, mode}) {
             for (let i = 0; i < d.length; i += 4) if (off(i)) n++;
             return n;
         };
-        const until = async ok => { let n; for (const end = performance.now() + 6000; performance.now() < end; await new Promise(r => setTimeout(r, 100))) if (ok(n = await lines())) return n; return n; };
+        const until = async ok => { let n; for (const end = performance.now() + 20000; performance.now() < end; await new Promise(r => setTimeout(r, 100))) if (ok(n = await lines())) return n; return n; };
         await make();
         // (Half a second after the background shows: the grid of the main entry shows in the same frame as the background.)
         if (await until(n => n >= 0) >= 0) await new Promise(r => setTimeout(r, 500));
         grid.default = await lines();
+        // (Each wait lasts up to 20 seconds: in Firefox the page sometimes stops for 10 seconds, its timers included, and a
+        // frame that the worker drew with the grid shows only after that; #4351. `ms` says how long the grid took.)
         await page.evaluate(() => window.grid3945.setLoadingGrid(true));
+        const asked = performance.now();
         grid.set = await until(n => n > 100) > 100;
+        grid.ms = Math.round(performance.now() - asked);
         await make(true);
         grid.option = await until(n => n > 100) > 100;
     } catch (e) { grid.error = String(e); }
@@ -78,7 +82,7 @@ export default async function drawing({page, mode}) {
     await Promise.all(held.map(route => route.fulfill({status: 200, body: ''}).catch(() => {})));
     await page.unroute(/\/t3945c\//);
     check(`[${mode}] the compat entry draws no grid where tiles have not arrived, unless setLoadingGrid(true) or the option loadingGrid turns it on (#3945)`,
-        JSON.stringify(grid) === JSON.stringify({default: 0, set: true, option: true}), JSON.stringify(grid));
+        JSON.stringify({...grid, ms: undefined}) === JSON.stringify({default: 0, set: true, option: true}), JSON.stringify(grid));
     // #2346: at the `idle` after `setData` of another source, `getCanvas().toBlob()` in the `idle` listener and
     // `map.toBlob()` give the map with its symbols (a red icon at the center), on Mercator and on the globe, with
     // `preserveDrawingBuffer` as a page that reads the canvas writes it.
@@ -174,6 +178,81 @@ export default async function drawing({page, mode}) {
     }, mode).catch(e => ({error: String(e)}));
     check(`[${mode}] compat: a pitched map at rest draws a raster image on whole pixels, as MapLibre GL JS does (#1953)`,
         pitchSnap.differ < 1, JSON.stringify(pitchSnap));
+
+    // #4078: while the map zooms and turns, an icon without text is drawn where it falls, as in MapLibre GL JS, and not
+    // on whole device pixels, where each icon jumps at its own moment and the icons wiggle against the map. At rest it
+    // is on whole device pixels again. The icon is a magenta square of 9 pixels in a white border on white, so its
+    // center is the centroid of its magenta (a pixel between magenta and white counts by its share of magenta), and on
+    // whole pixels that centroid is on the middle of a device pixel. Three layers are checked: icons that the GPU places
+    // (`icon-allow-overlap` and `icon-ignore-placement`), icons that are placed among the labels, and the same image in
+    // text (`format` with `image`), which sits a few pixels off its point, so that its offset is the mean of its offsets
+    // in the frames of the move. Without the fix nearly every frame is more than 0.25 px off (about 0.75 px at worst),
+    // and with it none was. A few frames may be over: the worker renderer on a loaded machine can show a frame of the
+    // transform before.
+    // (Each frame is measured against the camera of its `render`. In WebKit with the worker renderer, a read of the canvas
+    // in a handler of `render` got the frame before, and those icons were up to 4.3 px off; #4192. `behind` counts the
+    // frames that are nearer to the camera of the `render` before.)
+    const iconGlide = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+        for (const kind of ['gpu', 'placed', 'text']) {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:400px;height:300px'}));
+            const C = [-74.0065, 40.7085], feats = [];
+            for (let i = -2; i <= 2; i++) for (let j = -1; j <= 1; j++) feats.push({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [C[0] + i * 0.0011 + 0.00013 * j, C[1] + j * 0.0008 + 0.00007 * i]}});
+            const m = new mod.Map({container: el, renderer, attributionControl: false, center: C, zoom: 14.3, fadeDuration: 0, canvasContextAttributes: {preserveDrawingBuffer: true},
+                style: {version: 8, sources: {pts: {type: 'geojson', data: {type: 'FeatureCollection', features: feats}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+            await new Promise(r => { m.once('load', r); setTimeout(r, 15000); });
+            const r = devicePixelRatio, n = 11 * r, data = new Uint8Array(n * n * 4);
+            for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) data.set(x < r || y < r || x >= n - r || y >= n - r ? [255, 255, 255, 255] : [255, 0, 255, 255], (y * n + x) * 4);
+            m.addImage('sq', {width: n, height: n, data}, {pixelRatio: r});
+            m.addLayer({id: 'sq', type: 'symbol', source: 'pts', layout: kind === 'text' ? {'text-field': ['format', ['image', 'sq']], 'text-allow-overlap': true, 'text-ignore-placement': true}
+                : {'icon-image': 'sq', ...kind === 'gpu' ? {'icon-allow-overlap': true, 'icon-ignore-placement': true} : {}}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            const cv = m.getCanvas(), g = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(cv.width, cv.height) : Object.assign(document.createElement('canvas'), {width: cv.width, height: cv.height})).getContext('2d', {willReadFrequently: true}); // (WebKit on Windows has no OffscreenCanvas; #4180)
+            /** The centroid of the magenta of each icon in device pixels, and its distance in CSS pixels from where `project()` puts its point. */
+            const project = () => feats.map(f => m.project(f.geometry.coordinates));
+            /** For each icon, `{f, cx, cy}` and its offset in CSS pixels from its point in each list of points of `cams` (`d`, a list of `[dx, dy]`). */
+            const read = (cams = [project()]) => {
+                g.clearRect(0, 0, cv.width, cv.height); g.drawImage(cv, 0, 0);
+                return feats.map((f, n) => {
+                    const p = cams[0][n], px = p.x * r, py = p.y * r, R = Math.ceil(12 * r), x0 = Math.round(px) - R, y0 = Math.round(py) - R;
+                    if (x0 < 0 || y0 < 0 || x0 + 2 * R >= cv.width || y0 + 2 * R >= cv.height) return null;
+                    const d = g.getImageData(x0, y0, 2 * R + 1, 2 * R + 1).data;
+                    let sw = 0, sx = 0, sy = 0;
+                    for (let y = 0; y <= 2 * R; y++) for (let x = 0; x <= 2 * R; x++) {
+                        const k = (y * (2 * R + 1) + x) * 4, w = Math.max(0, (Math.min(d[k], d[k + 2]) - d[k + 1]) / 255);
+                        sw += w; sx += w * (x0 + x + 0.5); sy += w * (y0 + y + 0.5);
+                    }
+                    return sw < 5 ? null : {f, cx: sx / sw, cy: sy / sw, d: cams.map(c => [sx / sw / r - c[n].x, sy / sw / r - c[n].y])};
+                });
+            };
+            // (Only the frames in which the zoom or the bearing changed: the first frame of the move draws the map as at rest.)
+            const seen = [];
+            let before = m.getZoom() + ',' + m.getBearing(), last = project();
+            const on = () => {
+                const now = m.getZoom() + ',' + m.getBearing(), points = project();
+                if (now !== before) seen.push(read([points, last]).filter(Boolean));
+                before = now; last = points;
+            };
+            m.on('render', on);
+            m.easeTo({zoom: 15.2, bearing: 40, duration: 1000});
+            await new Promise(r => { m.once('moveend', r); setTimeout(r, 5000); });
+            m.off('render', on);
+            // (The mean offset of each image in text is taken for each of the two cameras.)
+            const mean = [0, 1].map(c => new Map(kind !== 'text' ? [] : feats.map(f => { const all = seen.flat().filter(i => i.f === f).map(i => i.d[c]); return [f, [all.reduce((a, d) => a + d[0], 0) / all.length, all.reduce((a, d) => a + d[1], 0) / all.length]]; })));
+            const off = (frame, c) => Math.max(0, ...frame.map(i => Math.hypot(i.d[c][0] - (mean[c].get(i.f)?.[0] ?? 0), i.d[c][1] - (mean[c].get(i.f)?.[1] ?? 0))));
+            const offs = seen.map(frame => off(frame, 0)), frames = offs.length, over = offs.filter(v => v > 0.25).length, worst = Math.max(0, ...offs);
+            const behind = seen.filter(frame => off(frame, 1) < off(frame, 0)).length;
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            await new Promise(r => { m.once('render', r); m.triggerRepaint(); setTimeout(r, 2000); });
+            const still = read().filter(Boolean), half = v => Math.abs(v - Math.floor(v) - 0.5);
+            out[kind] = {frames, behind, over, worst: +worst.toFixed(3), icons: still.length, restOff: +Math.max(...still.map(i => Math.max(half(i.cx), half(i.cy)))).toFixed(3)};
+            m.remove(); el.remove();
+        }
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    // (The place of an image in text at rest is not what this check is about: only the icons are checked at rest.)
+    check(`[${mode}] compat: icons and images in text follow their point within 0.25 px in the frames of a zoom with a turn, and icons are on whole device pixels at rest (#4078)`,
+        ['gpu', 'placed', 'text'].every(k => iconGlide[k]?.frames > 5 && iconGlide[k].over <= iconGlide[k].frames / 10 && iconGlide[k].icons >= 10 && (k === 'text' || iconGlide[k].restOff < 0.05)), JSON.stringify(iconGlide));
 
     // Paint transitions (#960), as in MapLibre GL JS: setPaintProperty and setStyle with `diff` move a colour over the
     // layer's `*-transition` (here 3 s), `idle` waits for the end, and setStyle with `diff: false` changes it at once.
@@ -345,6 +424,45 @@ export default async function drawing({page, mode}) {
     }, mode).catch(e => ({error: String(e)}));
     check(`[${mode}] text along a line on the ground at pitch 85 has the soft glyph edges of MapLibre GL JS (#2668)`,
         groundEdge[0]?.ink > 300 && groundEdge[85]?.ink > 100 && groundEdge[85].ratio > 2 && groundEdge[0].ratio < 1.7, JSON.stringify(groundEdge));
+    // The halo of a section of `format` with a font-scale is wider by that scale, as in MapLibre GL JS, whose `halo_edge`
+    // comes from the size of the label and not from the font-scale of the section (#4028). The halo left of each green
+    // "I" is the sum of its red, in pixels, on the row through the middle of the "I": 4.1 and 8.4 measured in Chromium and
+    // in WebKit. With the glyphs of Open Sans from a server, MapLibre GL JS and this library both give 2.9 and 5.9. A sum
+    // and not a count of pixels: the local glyphs of WebKit put the "I" a part of a pixel away from Chromium's, which
+    // made a count of 4 and 6 there (#4168).
+    // Before #4028, the "I" at scale 2 had 2 pixels of halo.
+    const sectionHalo = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json();
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+        const font = style.layers.find(l => l.layout?.['text-font'])?.layout['text-font'];
+        const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8, glyphs: style.glyphs,
+            sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}},
+                {id: 't', type: 'symbol', source: 'p', layout: {'text-field': ['format', 'I    ', {}, 'I', {'font-scale': 2}], 'text-font': font, 'text-size': 24, 'text-allow-overlap': true},
+                    paint: {'text-color': '#0f0', 'text-halo-color': '#f00', 'text-halo-width': 4}}]}});
+        await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+        // toBlob() and not the canvas: WebKit clears the canvas of the main renderer after it shows it (#4168).
+        const c = await createImageBitmap(await m.toBlob()), w = c.width, h = c.height, cv = Object.assign(document.createElement('canvas'), {width: w, height: h}).getContext('2d');
+        cv.drawImage(c, 0, 0);
+        const d = cv.getImageData(0, 0, w, h).data, at = (x, y, k) => d[(y * w + x) * 4 + k], cl = [];
+        for (let x = 0; x < w; x++) {
+            let n = 0, ys = 0;
+            for (let y = 0; y < h; y++) if (at(x, y, 1) > 128) { n++; ys += y; }
+            if (!n) continue;
+            const last = cl.at(-1);
+            if (last && x - last.x1 <= 2) { last.x1 = x; last.y.push(ys / n); } else cl.push({x0: x, x1: x, y: [ys / n]});
+        }
+        m.remove(); el.remove();
+        return cl.map(({x0, y}) => {
+            const row = Math.round(y.reduce((a, b) => a + b) / y.length);
+            let x = x0 - 1, n = 0;
+            while (x < w - 1 && at(x + 1, row, 1) <= at(x + 1, row, 0)) x++;
+            for (; x >= 0 && at(x, row, 0) > 8; x--) n += at(x, row, 0) / 255;
+            return +n.toFixed(2);
+        });
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] the halo of a format section with font-scale 2 is twice as wide as at scale 1, as in MapLibre GL JS (#4028)`,
+        sectionHalo.length === 2 && sectionHalo[0] > 0 && sectionHalo[1] >= sectionHalo[0] * 1.6, JSON.stringify(sectionHalo));
     // Text along a line on a pitched map that rotates stays along its line in each frame, as in MapLibre GL JS, which lays
     // it along the line in each frame (#3981). The bearing goes up by 3 degrees 20 times, and each picture is read two
     // frames later. The angle of the text (the main axis of its dark pixels) is that of the line on the screen within

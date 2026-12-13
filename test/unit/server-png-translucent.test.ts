@@ -74,12 +74,36 @@ test('pngTranslucent: a tile that is checked again answers from the cache withou
     await assert.rejects(pngTranslucent(Uint8Array.from(broken)), 'a broken stream that was not seen before is read and fails');
     assert.equal(await pngTranslucent(opaque), false);
     assert.equal(await pngTranslucent(alpha), true);
-    assert.equal(await pngTranslucent(Uint8Array.from(broken)), false, 'the same length and CRCs answer from the cache, without the stream');
-    assert.equal(await pngTranslucent(alpha), true);
+    await assert.rejects(pngTranslucent(Uint8Array.from(broken)), 'the same length and CRCs with another stream are read again (#4073)');
+    // (Without a DecompressionStream, an answer can only come from the cache.)
+    const Stream = globalThis.DecompressionStream;
+    globalThis.DecompressionStream = class { constructor() { throw new Error('inflated'); } } as unknown as typeof DecompressionStream;
+    try {
+        assert.equal(await pngTranslucent(Uint8Array.from(opaque)), false, 'a copy of the opaque tile answers from the cache');
+        assert.equal(await pngTranslucent(alpha), true);
+    } finally { globalThis.DecompressionStream = Stream; }
 });
 
 test('pngKey: the key has a fixed size for a file of many empty chunks, and it differs for files that differ', async () => {
     const many = Uint8Array.from(Buffer.concat([png(8, 8, () => [1, 2, 3, 255], () => 0).subarray(0, 33), ...Array.from({length: 20000}, (_, i) => chunk('teXt', Buffer.alloc(i % 2)))]));
-    assert.ok(pngKey(many).length < 40, pngKey(many));
-    assert.notEqual(pngKey(png(8, 8, () => [1, 2, 3, 255], () => 0)), pngKey(png(8, 8, () => [1, 2, 4, 255], () => 0)));
+    assert.ok((await pngKey(many)).length < 50, await pngKey(many));
+    assert.notEqual(await pngKey(png(8, 8, () => [1, 2, 3, 255], () => 0)), await pngKey(png(8, 8, () => [1, 2, 4, 255], () => 0)));
+});
+
+// The cache of the answer is keyed on the content of the file, not on its CRC fields, which nobody checks: a file of the same
+// length and CRC fields as an opaque tile, with a pixel of alpha, is translucent (#4073).
+test('pngTranslucent: a file with the CRC fields of an opaque tile and other pixels gets its own answer', async () => {
+    const stored = (raw: Buffer) => { const out = deflateSync(raw, {level: 0}); return out; };
+    const make = (alpha: number) => {
+        const raw = Buffer.from(Array.from({length: 8}, (_, y) => [0, ...Array.from({length: 8}, (_, x) => [x * 9 + y, 7, 7, x === 5 && y === 6 ? alpha : 255]).flat()]).flat());
+        const head = Buffer.alloc(13); head.writeUInt32BE(8, 0); head.writeUInt32BE(8, 4); head[8] = 8; head[9] = 6;
+        return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', stored(raw)), chunk('IEND', Buffer.alloc(0))]);
+    };
+    const opaque = make(255), crafted = make(1);
+    assert.equal(opaque.length, crafted.length);
+    // (The crafted file keeps the CRC field of the opaque file's IDAT: only the field is the same, not the data.)
+    const at = 8 + 25, n = crafted.readUInt32BE(at);
+    opaque.copy(crafted, at + 8 + n, at + 8 + n, at + 12 + n);
+    assert.equal(await pngTranslucent(Uint8Array.from(opaque)), false);
+    assert.equal(await pngTranslucent(Uint8Array.from(crafted)), true);
 });

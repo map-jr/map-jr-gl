@@ -223,13 +223,34 @@ export type SymbolLayerSpecification = LayerOf<'symbol', 'text' | 'icon', 'text'
  * The projection of a style: `{type: 'mercator'}`, `{type: 'globe'}`, `{type: 'vertical-perspective'}`, or an expression
  * of these names (see `projection` in docs/reference/description.md for what the globe draws).
  */
-export type ProjectionSpecification = {type?: PropertyValueSpecification<string>};
+export type ProjectionSpecification = {
+    type?: PropertyValueSpecification<string>;
+    /**
+     * For `albers` and `lambert-conformal-conic`: [longitude, latitude] of the origin, in degrees. The longitude is the
+     * central meridian, where north is up. Default: [-96, 37.5] in `albers` and [0, 30] in `lambert-conformal-conic`.
+     */
+    center?: [number, number];
+    /** For `albers` and `lambert-conformal-conic`: the two standard parallels, in degrees. Default: [29.5, 45.5] in `albers` and [30, 30] in `lambert-conformal-conic`. */
+    parallels?: [number, number];
+};
 export type SourceSpecification = {type: string; [key: string]: unknown};
 export type TerrainSpecification = {source: string; exaggeration?: number};
 export type LightSpecification = {anchor?: PropertyValueSpecification<'map' | 'viewport'>; position?: PropertyValueSpecification<[number, number, number]>; color?: PropertyValueSpecification<string>; intensity?: PropertyValueSpecification<number>};
+/**
+ * The sky of a style: the gradient above the horizon, the fog on 3D terrain and the atmosphere of the globe, as in the
+ * style specification, and `space-color`, `star-intensity` and `milky-way-intensity` for the space around the globe.
+ */
+export type SkySpecification = {
+    'sky-color'?: PropertyValueSpecification<string>; 'horizon-color'?: PropertyValueSpecification<string>; 'fog-color'?: PropertyValueSpecification<string>;
+    'fog-ground-blend'?: PropertyValueSpecification<number>; 'horizon-fog-blend'?: PropertyValueSpecification<number>; 'sky-horizon-blend'?: PropertyValueSpecification<number>;
+    'atmosphere-blend'?: PropertyValueSpecification<number>; 'space-color'?: PropertyValueSpecification<string>; 'star-intensity'?: PropertyValueSpecification<number>;
+    'milky-way-intensity'?: PropertyValueSpecification<number>;
+};
+/** The transition of a style: how long a changed paint value takes to move to its new value, and how long it waits first, in milliseconds. */
+export type TransitionSpecification = {duration?: number; delay?: number};
 export type StyleSpecification = {
     version: 8; name?: string; sources: Record<string, SourceSpecification>; layers: LayerSpecification[];
-    sprite?: string | {id: string; url: string}[]; glyphs?: string; terrain?: TerrainSpecification; light?: LightSpecification; projection?: ProjectionSpecification;
+    sprite?: string | {id: string; url: string}[]; glyphs?: string; terrain?: TerrainSpecification; light?: LightSpecification; sky?: SkySpecification; transition?: TransitionSpecification; projection?: ProjectionSpecification;
     center?: [number, number]; zoom?: number; bearing?: number; pitch?: number; metadata?: unknown; [key: string]: unknown;
 };
 export type StyleSetterOptions = {validate?: boolean};
@@ -239,7 +260,7 @@ export type StyleSetterOptions = {validate?: boolean};
  * `validate: false` skips the check of this style, and `validate: true` checks it; without `validate`, the option
  * `validateStyle` of `new Map()` applies. The production build checks no style.
  */
-export type StyleSwapOptions = {diff?: boolean; validate?: boolean; /** No effect: ideographs use the font list of the style. */ localIdeographFontFamily?: string | false; transformStyle?: (previous: any, next: any) => any};
+export type StyleSwapOptions = {diff?: boolean; validate?: boolean; /** No effect: ideographs use the font list of the style. */ localIdeographFontFamily?: string | false; /** Values of `global-state` expressions, set for this style. */ globalState?: Record<string, any>; transformStyle?: (previous: any, next: any) => any};
 export type StyleImageMetadata = {pixelRatio?: number; sdf?: boolean; stretchX?: [number, number][]; stretchY?: [number, number][]; content?: [number, number, number, number]; textFitWidth?: string; textFitHeight?: string};
 
 /**
@@ -390,8 +411,9 @@ export type MissingStyleImageResolver = (id: string) => void | Promise<void>;
 /** The function of `transformStyle`: it gets the style before (`undefined` for the first style) and the new style, and returns the style to use. */
 export type TransformStyleFunction = (previous: StyleSpecification | undefined, next: StyleSpecification) => StyleSpecification;
 /**
- * The options of a style in MapLibre GL JS. They have no effect in `map.setStyle`, which reads only `transformStyle`
- * of its options. Set the global state with `map.setGlobalStateProperty` or with `state` in the style.
+ * The options of a style in MapLibre GL JS. In `map.setStyle`, `globalState` sets the values of `global-state`
+ * expressions, and `localIdeographFontFamily` has no effect. `validate` works only in the development build. Set the
+ * global state also with `map.setGlobalStateProperty` or with `state` in the style.
  */
 export type StyleOptions = {validate?: boolean; localIdeographFontFamily?: string | false; globalState?: Record<string, any>};
 /**

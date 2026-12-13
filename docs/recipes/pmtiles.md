@@ -20,7 +20,7 @@ const boundaryFile =
 // the tiles that it needs with HTTP range requests.
 const boundaries = {
   sources: {
-    admin: {type: 'vector', url: 'pmtiles://' + boundaryFile},
+    admin: {type: 'vector', url: boundaryFile},
   },
   layers: [
     {
@@ -111,7 +111,7 @@ map.getContainer().after(readout);
 map.on('load', () => {
   // A PMTiles file on a usual file host. You do not need the pmtiles library or
   // `addProtocol`.
-  map.addSource('admin', {type: 'vector', url: 'pmtiles://' + boundaryFile});
+  map.addSource('admin', {type: 'vector', url: boundaryFile});
   map.addLayer({
     id: 'states',
     type: 'line',
@@ -176,7 +176,7 @@ const boundaryFile =
 // the tiles that it needs with HTTP range requests.
 const boundaries = {
   sources: {
-    admin: {type: 'vector', url: 'pmtiles://' + boundaryFile},
+    admin: {type: 'vector', url: boundaryFile},
   },
   layers: [
     {
@@ -255,7 +255,7 @@ const boundaryFile =
 // the tiles that it needs with HTTP range requests.
 const boundaries = {
   sources: {
-    admin: {type: 'vector', url: 'pmtiles://' + boundaryFile},
+    admin: {type: 'vector', url: boundaryFile},
   },
   layers: [
     {
@@ -361,7 +361,7 @@ export default function Boundaries() {
     // Additions to the style: a PMTiles file on a usual file host. The map
     // reads the tiles that it needs with HTTP range requests.
     sources: {
-      admin: {type: 'vector', url: 'pmtiles://' + boundaryFile},
+      admin: {type: 'vector', url: boundaryFile},
     },
     layers: [
       {
@@ -529,7 +529,7 @@ export default function Boundaries() {
   // that it needs with HTTP range
   // requests.
   map.sources = {
-    admin: {type: 'vector', url: 'pmtiles://' + boundaryFile},
+    admin: {type: 'vector', url: boundaryFile},
   };
   map.layers = [
     {
@@ -563,8 +563,8 @@ export default function Boundaries() {
 
 ## How it works
 
-- A PMTiles archive is one static file of tiles. A `url` that starts with `pmtiles://` followed by the URL of the file
-  loads the tiles from it, with HTTP range requests. The host must answer range requests, and it must allow them from
+- A PMTiles archive is one static file of tiles. A `url` that ends in `.pmtiles` (the query and the hash are ignored)
+  loads the tiles from the file, with HTTP range requests. The host must answer range requests, and it must allow them from
   other origins (CORS) when the file is on another host than the page.
 - The file is `https://styles.map-jr.org/data/natural-earth-5.1.2.pmtiles` (1.9 MB, zoom 0 to 6). It holds the
   countries and the states and provinces of [Natural Earth](https://www.naturalearthdata.com/) at the scale 1:50m,
@@ -578,7 +578,7 @@ export default function Boundaries() {
 - [`querySource`](../reference/map.md#querysource) reads the features of the source at the position of the click, also
   the ones that no layer draws, and the example lists their names.
 
-In the compat entry, the `pmtiles://` URL works with no `addProtocol` and no pmtiles library.
+In the compat entry, the `.pmtiles` URL works with no `addProtocol` and no pmtiles library. The older form `pmtiles://` followed by the URL still works, and it is what MapLibre GL JS with the `pmtiles` protocol needs.
 
 ## Variations
 

@@ -3,7 +3,7 @@
 // below the line where MapLibre's ground ends.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 
 test('depthRange() reaches as far as farZ() at a high pitch', () => {
     for (const [w, h] of [[800, 600], [512, 512], [400, 800]]) for (const pitch of [0, 60, 80, 85]) for (const elevation of [0, 2000]) {

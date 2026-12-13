@@ -364,6 +364,21 @@ export default async function images({page, mode}) {
         return {...out, calls, uncaught, seen, has: window.map.hasImage('bad')};
     });
     check(`[${mode}] addImage with pixels of the wrong length throws a clear error and calls nothing (#2233)`, size.message === '[map-jr-gl] E2233 https://map-jr.org/e/2233 method="addImage" image="bad" length=3 width=1 height=1 expected=4' && size.calls.add === 0 && size.calls.render === 0 && !size.uncaught.length && !size.has, JSON.stringify(size));
+    // #4068: a width and height of an image, which a style can give, cannot make a canvas of gigabytes: the image fails
+    // with E4068 before a canvas is made, and an image after it is added.
+    const huge = await page.evaluate(async () => {
+        const seen = [], onError = e => seen.push(String(e.error?.message));
+        window.map.on('error', onError);
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="red"/></svg>', out = {};
+        const t0 = performance.now();
+        try { await window.map.addImage('huge', svg, {width: 20000, height: 20000}); } catch (e) { out.message = String(e.message); }
+        out.ms = Math.round(performance.now() - t0);
+        await window.map.addImage('small', svg);
+        await new Promise(r => setTimeout(r, 300));
+        window.map.off('error', onError);
+        return {...out, seen, huge: window.map.hasImage('huge'), small: window.map.hasImage('small')};
+    });
+    check(`[${mode}] an image whose width and height need more than 8192 x 8192 pixels fails with E4068, and the next image is added (#4068)`, [huge.message, ...huge.seen].some(m => m?.includes('E4068')) && !huge.huge && huge.small, JSON.stringify(huge));
     // #2242: updateImage with pixels of the wrong length throws E2233 from the call, and one of another size fires an `error`
     // event and changes nothing, as MapLibre GL JS does. The page gets no uncaught error and no unhandled rejection.
     const upd = await page.evaluate(async () => {

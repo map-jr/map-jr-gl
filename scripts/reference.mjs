@@ -309,8 +309,12 @@ function table(name, links, page) {
         const label = code(member.name), linked = links.has(key) ? `[${label}](${links.get(key)})` : label;
         const marks = [input && !optional && !method && !readonly ? ' **required**' : '', readonly ? ' (read only)' : ''].join('');
         const fallback = defaultOf(member);
-        const {type, note} = shortType(typeText(member, optional, node, getter), page, self, node), description = withNote(describe(firstSentence(doc), page), note);
-        rows.push(line(input ? [linked + marks, type, fallback ? cell(/^`.*`$/.test(fallback) || /\s/.test(fallback.replace(/'[^']*'/g, '')) ? fallback : code(fallback)) : '', description] : [linked + marks, type, description]));
+        // (A method with overloads has one row for each form, so that the table shows every form, #4372.)
+        const forms = method ? member.declarations.map(d => d.resolve(project)).filter(n => n?.parameters) : [];
+        for (const form of forms.length > 1 ? forms.filter(n => !n.body) : [node]) {
+            const {type, note} = shortType(typeText(member, optional, form, getter), page, self, form), description = withNote(describe(firstSentence(doc), page), note);
+            rows.push(line(input ? [linked + marks, type, fallback ? cell(/^`.*`$/.test(fallback) || /\s/.test(fallback.replace(/'[^']*'/g, '')) ? fallback : code(fallback)) : '', description] : [linked + marks, type, description]));
+        }
     }
     return rows.join('\n');
 }

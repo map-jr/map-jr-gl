@@ -401,14 +401,31 @@ try {
         window.g = {gestures, map};
         await new Promise(r => { const i = setInterval(() => { if (map.value?.state.get().idle) { clearInterval(i); r(); } }, 100); });
     });
-    const gz = () => page.evaluate(() => window.g.map.value.state.get().view.zoom), gc = () => page.evaluate(() => window.g.map.value.state.get().view.center);
-    const gWheel = async () => { const z = await gz(); await page.mouse.move(450, 300); await page.mouse.wheel(0, -300); await page.waitForTimeout(900); return Math.abs(await gz() - z) > 0.05; };
-    const gDrag = async () => { const [x, y] = await gc(); await page.mouse.move(450, 300); await page.mouse.down(); await page.mouse.move(600, 400, {steps: 8}); await page.mouse.up(); await page.waitForTimeout(500); const [x2, y2] = await gc(); return Math.abs(x - x2) + Math.abs(y - y2) > 1e-5; };
-    const objectOff = {wheel: await gWheel(), drag: await gDrag()};
-    await page.evaluate(() => { window.g.gestures.value = {dragPan: false}; }); await page.waitForTimeout(300);
-    const dragOff = {wheel: await gWheel(), drag: await gDrag()};
-    await page.evaluate(() => { window.g.gestures.value = true; }); await page.waitForTimeout(300);
-    const allOn = {wheel: await gWheel(), drag: await gDrag()};
+    // (Each gesture starts from an idle map. In headed Firefox under load, the thread of the engine worker can stop
+    // for 2 s after a frame while the map is not idle, outside the code of the map, and a wheel in that time zooms when
+    // the thread runs again (#4239). So a gesture that must move the map is waited for until the view changes. A gesture
+    // that must not move it gets a fixed time, because a handler that is off sends nothing to the engine.)
+    const gIdle = () => page.waitForFunction(() => window.g.map.value.state.get().idle, null, {polling: 50, timeout: 20000}).catch(() => {});
+    // (How far the view is from `from`: the zoom for a wheel, the center for a drag.)
+    const gFar = ([key, from, limit]) => { const v = window.g.map.value.state.get().view; return (key === 'zoom' ? Math.abs(v.zoom - from.zoom) : Math.abs(v.center[0] - from.center[0]) + Math.abs(v.center[1] - from.center[1])) > limit; };
+    const gMoved = async (args, expect, rest) => {
+        if (!expect) { await page.waitForTimeout(rest); return page.evaluate(gFar, args); }
+        return page.waitForFunction(gFar, args, {polling: 50, timeout: 6000}).then(() => true, () => false);
+    };
+    const gView = () => page.evaluate(() => window.g.map.value.state.get().view);
+    const gWheel = async expect => { await gIdle(); const from = await gView(); await page.mouse.move(450, 300); await page.mouse.wheel(0, -300); return gMoved(['zoom', from, 0.05], expect, 900); };
+    const gDrag = async expect => { await gIdle(); const from = await gView(); await page.mouse.move(450, 300); await page.mouse.down(); await page.mouse.move(600, 400, {steps: 8}); await page.mouse.up(); return gMoved(['center', from, 1e-5], expect, 500); };
+    // (The prop has reached the map when its handlers say so.)
+    const gSet = (value, wheel, drag) => page.evaluate(async ([v, w, d]) => {
+        window.g.gestures.value = v;
+        const m = window.g.map.value._map;
+        for (let i = 0; i < 250 && (m.scrollZoom.isEnabled() !== w || m.dragPan.isEnabled() !== d); i++) await new Promise(r => setTimeout(r, 20));
+    }, [value, wheel, drag]);
+    const objectOff = {wheel: await gWheel(false), drag: await gDrag(true)};
+    await gSet({dragPan: false}, true, false);
+    const dragOff = {wheel: await gWheel(true), drag: await gDrag(false)};
+    await gSet(true, true, true);
+    const allOn = {wheel: await gWheel(true), drag: await gDrag(true)};
     await page.evaluate(() => document.querySelector('#gestures').remove());
     check('browser: the prop interactive takes an object of gestures: {scrollZoom: false} stops the wheel and keeps the drag, {dragPan: false} the reverse, and true turns both on (#2412)',
         !objectOff.wheel && objectOff.drag && dragOff.wheel && !dragOff.drag && allOn.wheel && allOn.drag, JSON.stringify({objectOff, dragOff, allOn}));

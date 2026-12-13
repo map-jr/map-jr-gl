@@ -2,8 +2,9 @@
   "label": "line breaks in mixed scripts",
   "decision": "wontfix",
   "issue": 1794,
-  "reason": "The owner decided on 2026-12-03 (#1794) to keep drawing Arabic with the browser's font. That font is about 12% wider than the glyph files that MapLibre GL JS uses, so a label that mixes Arabic with Latin, numbers or CJK can wrap into more lines or break at another place. In vertical text (`text-writing-mode`), \"マップボックス نشاط التدويل ボックス\" breaks after \"نشاط\" instead of after \"マップボックス\": its two Arabic words measure 128 units with the browser's font and about 110 with the glyph file (#3074).",
+  "reason": "The owner decided on 2026-12-03 (#1794) to keep drawing Arabic with the browser's font. That font is about 12% wider than the glyph files that MapLibre GL JS uses, so a label with Arabic, alone or mixed with Latin, numbers or CJK, can wrap into more lines or break at another place: the Arabic label of `text-arabic/letter-spacing` measures 373 units with the browser's font and 337 in MapLibre GL JS, so it wraps into 4 lines instead of 3 (#4144; the owner kept the browser's widths for line breaks on 2026-12-11). In vertical text (`text-writing-mode`), \"マップボックス نشاط التدويل ボックス\" breaks after \"نشاط\" instead of after \"マップボックス\": its two Arabic words measure 128 units with the browser's font and about 110 with the glyph file (#3074).",
   "tests": [
+    "text-arabic/letter-spacing",
     "text-arabic/line-break-mixed",
     "text-arabic/wrapped-mixed-and-numbers",
     "text-writing-mode/point_label/cjk-arabic-vertical-mode"

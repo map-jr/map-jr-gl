@@ -180,18 +180,21 @@ export interface ScaleOptions {
 export interface GeolocateOptions {
     /**
      * The zoom level that the map moves to when it finds the position. A map that is zoomed in further keeps its zoom.
-     * @default 14
+     * Without `zoom`, the map fits the circle of the accuracy of the position, to a zoom of at most 15, as MapLibre GL
+     * JS does. There is no default value.
      */
     zoom?: number;
     /** The options that the control passes to `navigator.geolocation`. */
     positionOptions?: PositionOptions;
     /**
-     * Whether the button turns tracking of the position on and off, instead of moving the map once.
+     * Whether the button turns tracking of the position on and off, instead of moving the map once. While tracking is
+     * locked on the position, the center of the camera follows it, and a drag ends the lock.
      * @default false
      */
     trackUserLocation?: boolean;
     /**
-     * Whether the map shows a dot at the position of the user while it tracks the position.
+     * Whether the map draws a dot at the position of the user and a circle of its accuracy while it tracks the position.
+     * Each new position glides from the last one in 1 second.
      * @default true
      */
     showUserLocation?: boolean;
