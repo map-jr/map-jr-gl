@@ -7,8 +7,8 @@
 // The functions below run as methods of the engine (src/engine/engine.ts): each is called with `fn.call(this, ...)` and reads
 // the members of the engine, as the functions of 3D terrain do (src/engine/terrain.ts). The build gives each `this.name` the
 // same short name in every file (scripts/private-names.mjs). They answer from tile data, independent of what is drawn.
-import {EXTENT, clamp} from '../geo/geo.ts';
-import {own as ownProperty, pickImage, textOf, type Feature} from '../style/expr.ts';
+import {EXTENT, clamp, latFromMerc, lngFromMerc} from '../geo/geo.ts';
+import {compileFilter, own as ownProperty, pickImage, textOf, type Feature} from '../style/expr.ts';
 import {overlaps} from '../tiles/tile.ts';
 import {isGeometrySource, screenTranslate, tileURL, type CompiledLayer, type SourceInfo} from '../style/style.ts';
 import {VARIANT} from '../style/markers.ts';
@@ -40,6 +40,29 @@ function askTile(this: any, src: SourceInfo, q: TileQuery) {
     return queryBackend.call(this, q.source, q.z, q.x, q.y).query(tileURL(src, at[0], at[1], at[2], this.dpr, this.tr.proj.c?.tileMatrixSet), at[0] < q.z ? {...q, cut: at} : q);
 }
 
+/**
+ * The points of a live source (animate.ts) that the sets of a query touch in a rectangle of the screen. They are in no tile,
+ * so they are tested here, where the map draws them now, with the properties that they have now. A set that names no layer
+ * (`querySource`) takes the point itself.
+ */
+function liveFound(this: any, source: string, box: number[], sets: {layer: string; also?: unknown; pitch?: [boolean, boolean]}[], geometry?: boolean): QueriedFeature[] {
+    const out: QueriedFeature[] = [], zoom = this.tr.zoom;
+    for (const s of sets) {
+        const L: CompiledLayer | undefined = this.layers.find((l: CompiledLayer) => l.id === s.layer), test = compileFilter(s.also);
+        if (s.layer && (!L || L.type !== 'circle' || L.visible === false)) continue;
+        const ctx = {zoom, f: null as Feature | null};
+        for (const {x, y, f} of this.anim.livePoints.call(this, source)) {
+            ctx.f = f;
+            if ((L?.filter && !L.filter(ctx)) || (test && !test(ctx))) continue;
+            // (The size is that of `drawLive`: the radius and the stroke at the zoom of the map, for this point.)
+            const r = L ? L.p.radius.eval(zoom, f) + L.p.strokeWidth.eval(zoom, f) : 0;
+            if (!circleTouches(this.tr, ...movedCenter(this.tr, s as any, x, y), box, r, s.pitch ?? [false, true])) continue;
+            out.push({source, sourceLayer: '', id: f.id, type: 'Point', layer: s.layer || undefined, properties: f.properties!, ...geometry ? {geometry: {type: 'Point', coordinates: [lngFromMerc(x), latFromMerc(y)]}} : {}} as QueriedFeature);
+        }
+    }
+    return out;
+}
+
 /** The features that the given style layers draw in a rectangle of the screen, from the tiles of the present zoom. */
 export async function queryRendered(this: any, c: Extract<Command, {type: 'queryRendered'}>): Promise<QueriedFeature[]> {
     c = {...c, sets: c.sets.map(s => {
@@ -55,9 +78,11 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
     const wants = new Map<string, Map<string, number[]>>();
     // (The circle layers of a tilted map, whose features are tested on the screen with `circleTouches`.)
     const pitched = pitchedCircles(this.tr, c.box, c.sets), circles = new Map([...pitched?.circles ?? []].map(s => [s.layer, s]));
+    const live: QueriedFeature[] = [];
     for (const [name, src] of Object.entries<SourceInfo>(this.style.sources)) {
         const mine = c.sets.filter(s => s.source === name && this.layers.find((l: CompiledLayer) => l.id === s.layer)?.visible !== false);
         if (!mine.length || !isGeometrySource(src)) continue;
+        if (this.live?.has(name)) { live.push(...liveFound.call(this, name, c.box, mine, c.geometry)); continue; }
         // A feature of a symbol layer is found where its icon is drawn. The tiles are asked with a rectangle that
         // has grown by the farthest reach of an icon of the layer, in the other direction (an icon that reaches 30
         // pixels up from its point is under a pointer that is 30 pixels above the point). Each feature that
@@ -125,7 +150,7 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
         if ((L || circle) && !c.geometry) delete f.geometry;
         const key = featureKey(f);
         return !key || (seen.has(key) ? false : (seen.add(key), true));
-    });
+    }).concat(live);
 }
 
 /** The tile of zoom `z` at a position, and the position in it (0 to 1). */
@@ -172,8 +197,9 @@ export async function queryFeatures(this: any, c: Extract<Command, {type: 'query
             sourceLayers: c.sourceLayers, filter: c.filter, geometry: c.geometry,
         });
     });
-    const found = (await Promise.all(jobs)).flat();
-    return this.tr.proj.c ? fromWorld(this.tr.proj, found) : found;
+    const found = (await Promise.all(jobs)).flat(), [px, py] = this.tr.project(c.lng, c.lat);
+    // (The points of a live source: see `liveFound`.)
+    return (this.tr.proj.c ? fromWorld(this.tr.proj, found) : found).concat(...[...this.live?.keys() ?? []].filter((n: string) => !c.sources || c.sources.includes(n)).map((n: string) => liveFound.call(this, n, [px - c.radius, py - c.radius, px + c.radius, py + c.radius], [{layer: '', also: c.filter}], c.geometry)));
 }
 
 /** The image with a name, or (for the name of a template) one of its variants: they all have one size. */
@@ -247,7 +273,7 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
     // (The icon of a label at a point with `text-pitch-alignment` `map` is found on the box that MapLibre GL JS projects from the ground
     // (`groundIconBox`), which differs by a few pixels from the box that placement keeps: #2336.)
     for (const t of own) if (t.icon && !t.line && t.m && groundIcon(L, f, z)) {
-        const img = imageNamed.call(this, textOf(L.p.icon.eval(z, f), where).trim().split(VARIANT)[0]);
+        const img = imageNamed.call(this, textOf(L.p.icon.eval(z, f), where, true).trim().split(VARIANT)[0]);
         // (An icon that `icon-text-fit` stretches around text is found on the box that placement made on the ground (#2505): its size is not the size of the image. #3036.)
         if (!img || L.p.iconFit.eval(z, f) !== 'none') { if (touches(t.box, box)) return true; continue; }
         const depth = tr.pitch || tr.globeness ? tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, t.m[0] * EXTENT, t.m[1] * EXTENT)[2] : 0;
@@ -258,9 +284,9 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
     const points = g?.type === 'Point' ? [g.coordinates as number[]] : g?.type === 'MultiPoint' ? g.coordinates as number[][] : null;
     // (A `{name}` token of the text is replaced as the tiles replace it, so that the text is the one that is drawn: a name that
     // every object has, such as `constructor`, is a property only when the feature has it. #4268.)
-    const field = textOf(L.p.field.eval(z, f), where), text = L.p.field.tokens ? field.replace(/\{([^}]+)\}/g, (_, k) => textOf(ownProperty(f.properties, k), where)) : field;
-    const name = pickImage(textOf(L.p.icon.eval(z, f), where), n => imageNamed.call(this, n.split(VARIANT)[0])).split(VARIANT)[0];
-    const image = imageNamed.call(this, (L.p.icon.tokens ? name.replace(/\{([^}]+)\}/g, (_, k) => textOf(ownProperty(f.properties, k), where)) : name).trim());
+    const field = textOf(L.p.field.eval(z, f), where), text = L.p.field.tokens ? field.replace(/\{([^}]+)\}/g, (_, k) => textOf(ownProperty(f.properties, k), where, true)) : field;
+    const name = pickImage(textOf(L.p.icon.eval(z, f), where, true), n => imageNamed.call(this, n.split(VARIANT)[0])).split(VARIANT)[0];
+    const image = imageNamed.call(this, (L.p.icon.tokens ? name.replace(/\{([^}]+)\}/g, (_, k) => textOf(ownProperty(f.properties, k), where, true)) : name).trim());
     // (A line or a polygon with an icon and no text is found only on its shown labels, as in MapLibre GL JS: its icon is always
     // placed among the labels (see `batchedIcon`). #2243, #3509.)
     if (!points) return !!g && !!text && labelInPolygon.call(this, g, box, shown, text.toLowerCase().replace(/\s/g, ''));
@@ -298,7 +324,7 @@ function groundIconBox(this: any, L: CompiledLayer, f: Feature, w: number, h: nu
     const ox = (offset[0] + (anchor.includes('left') ? 0.5 : anchor.includes('right') ? -0.5 : 0) * w) * size, oy = (offset[1] + (anchor.includes('top') ? 0.5 : anchor.includes('bottom') ? -0.5 : 0) * h) * size;
     const [l, t, r, b] = boxAround(ox * Math.cos(turn) - oy * Math.sin(turn), ox * Math.sin(turn) + oy * Math.cos(turn), w * size, h * size, turn, L.p.iconPadding.eval(z, f));
     // (A pixel on the ground is longer on the globe away from the center, as in `groundFrame` of placement.ts.)
-    const k = flatSize(tr, depth) / tr.worldSize * (1 + tr.globeness * (Math.cosh(Math.PI * (1 - 2 * my)) * Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * Math.PI / 180) - 1));
+    const k = flatSize(tr, depth) / tr.worldSize * (1 + tr.globeness * (Math.cosh(Math.PI * (1 - 2 * my)) * Math.cos(Math.min(Math.abs(tr.scaleLat()), 85.051129) * Math.PI / 180) - 1));
     // (In a flat projection the box keeps its shape on the plane, as the icon does: see `groundSteps`.)
     const a = turns ? 0 : tr.turn * Math.PI / 180, [ux, uy, vx, vy] = groundSteps(stretchAt(tr, mx, my), Math.cos(a), Math.sin(a)).map(v => v * k), out = [Infinity, Infinity, -Infinity, -Infinity];
     for (const u of [l, (l + r) / 2, r]) for (const v of [t, (t + b) / 2, b]) {

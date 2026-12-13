@@ -64,13 +64,17 @@ export default async function drawing({page, mode}) {
             for (let i = 0; i < d.length; i += 4) if (off(i)) n++;
             return n;
         };
-        const until = async ok => { let n; for (const end = performance.now() + 6000; performance.now() < end; await new Promise(r => setTimeout(r, 100))) if (ok(n = await lines())) return n; return n; };
+        const until = async ok => { let n; for (const end = performance.now() + 20000; performance.now() < end; await new Promise(r => setTimeout(r, 100))) if (ok(n = await lines())) return n; return n; };
         await make();
         // (Half a second after the background shows: the grid of the main entry shows in the same frame as the background.)
         if (await until(n => n >= 0) >= 0) await new Promise(r => setTimeout(r, 500));
         grid.default = await lines();
+        // (Each wait lasts up to 20 seconds: in Firefox the page sometimes stops for 10 seconds, its timers included, and a
+        // frame that the worker drew with the grid shows only after that; #4351. `ms` says how long the grid took.)
         await page.evaluate(() => window.grid3945.setLoadingGrid(true));
+        const asked = performance.now();
         grid.set = await until(n => n > 100) > 100;
+        grid.ms = Math.round(performance.now() - asked);
         await make(true);
         grid.option = await until(n => n > 100) > 100;
     } catch (e) { grid.error = String(e); }
@@ -78,7 +82,7 @@ export default async function drawing({page, mode}) {
     await Promise.all(held.map(route => route.fulfill({status: 200, body: ''}).catch(() => {})));
     await page.unroute(/\/t3945c\//);
     check(`[${mode}] the compat entry draws no grid where tiles have not arrived, unless setLoadingGrid(true) or the option loadingGrid turns it on (#3945)`,
-        JSON.stringify(grid) === JSON.stringify({default: 0, set: true, option: true}), JSON.stringify(grid));
+        JSON.stringify({...grid, ms: undefined}) === JSON.stringify({default: 0, set: true, option: true}), JSON.stringify(grid));
     // #2346: at the `idle` after `setData` of another source, `getCanvas().toBlob()` in the `idle` listener and
     // `map.toBlob()` give the map with its symbols (a red icon at the center), on Mercator and on the globe, with
     // `preserveDrawingBuffer` as a page that reads the canvas writes it.
@@ -185,11 +189,9 @@ export default async function drawing({page, mode}) {
     // in the frames of the move. Without the fix nearly every frame is more than 0.25 px off (about 0.75 px at worst),
     // and with it none was. A few frames may be over: the worker renderer on a loaded machine can show a frame of the
     // transform before.
-    // (In WebKit with the worker renderer, a read of the canvas in a handler of `render` gets the frame before: the
-    // canvas of the page takes the worker's frame at its next update of the rendering. Against the camera of the frame
-    // before, those icons were 0.08 to 0.18 px off, and against the camera of `render` up to 4.3 px; #4169. So each frame
-    // is measured against the camera of its `render` and against the camera of the `render` before, and the smaller
-    // offset counts. Icons on whole pixels are off against both.)
+    // (Each frame is measured against the camera of its `render`. In WebKit with the worker renderer, a read of the canvas
+    // in a handler of `render` got the frame before, and those icons were up to 4.3 px off; #4192. `behind` counts the
+    // frames that are nearer to the camera of the `render` before.)
     const iconGlide = await page.evaluate(async renderer => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
         for (const kind of ['gpu', 'placed', 'text']) {
@@ -205,7 +207,7 @@ export default async function drawing({page, mode}) {
             m.addLayer({id: 'sq', type: 'symbol', source: 'pts', layout: kind === 'text' ? {'text-field': ['format', ['image', 'sq']], 'text-allow-overlap': true, 'text-ignore-placement': true}
                 : {'icon-image': 'sq', ...kind === 'gpu' ? {'icon-allow-overlap': true, 'icon-ignore-placement': true} : {}}});
             await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
-            const cv = m.getCanvas(), g = new OffscreenCanvas(cv.width, cv.height).getContext('2d', {willReadFrequently: true});
+            const cv = m.getCanvas(), g = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(cv.width, cv.height) : Object.assign(document.createElement('canvas'), {width: cv.width, height: cv.height})).getContext('2d', {willReadFrequently: true}); // (WebKit on Windows has no OffscreenCanvas; #4180)
             /** The centroid of the magenta of each icon in device pixels, and its distance in CSS pixels from where `project()` puts its point. */
             const project = () => feats.map(f => m.project(f.geometry.coordinates));
             /** For each icon, `{f, cx, cy}` and its offset in CSS pixels from its point in each list of points of `cams` (`d`, a list of `[dx, dy]`). */
@@ -238,7 +240,7 @@ export default async function drawing({page, mode}) {
             // (The mean offset of each image in text is taken for each of the two cameras.)
             const mean = [0, 1].map(c => new Map(kind !== 'text' ? [] : feats.map(f => { const all = seen.flat().filter(i => i.f === f).map(i => i.d[c]); return [f, [all.reduce((a, d) => a + d[0], 0) / all.length, all.reduce((a, d) => a + d[1], 0) / all.length]]; })));
             const off = (frame, c) => Math.max(0, ...frame.map(i => Math.hypot(i.d[c][0] - (mean[c].get(i.f)?.[0] ?? 0), i.d[c][1] - (mean[c].get(i.f)?.[1] ?? 0))));
-            const offs = seen.map(frame => Math.min(off(frame, 0), off(frame, 1))), frames = offs.length, over = offs.filter(v => v > 0.25).length, worst = Math.max(0, ...offs);
+            const offs = seen.map(frame => off(frame, 0)), frames = offs.length, over = offs.filter(v => v > 0.25).length, worst = Math.max(0, ...offs);
             const behind = seen.filter(frame => off(frame, 1) < off(frame, 0)).length;
             await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
             await new Promise(r => { m.once('render', r); m.triggerRepaint(); setTimeout(r, 2000); });

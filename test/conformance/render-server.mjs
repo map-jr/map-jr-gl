@@ -131,7 +131,7 @@ async function worker(queue) {
         const view = {center: style.center ?? [0, 0], zoom: style.zoom ?? 0, bearing: style.bearing ?? 0, pitch: style.pitch ?? 0};
         try {
             const page = await pageFor(ratio);
-            const {svg} = await renderToSVG({style, ...view, ...meta.maxPitch !== undefined && {maxPitch: meta.maxPitch}, width, height, highDensity: ratio > 1, timeout: 8000});
+            const {svg} = await renderToSVG({style, ...view, ...meta.maxPitch !== undefined && {maxPitch: meta.maxPitch}, width, height, highDensity: ratio > 1, inlineImages: true, timeout: 8000});
             // The SVG in the page, as the first view shows it, after its images and its fonts have loaded.
             await page.evaluate(async ({svg, width, height}) => {
                 window.serverMap?.destroy();

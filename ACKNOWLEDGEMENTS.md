@@ -205,6 +205,7 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
   The code in this library is new.
 - [geojson-vt](https://github.com/mapbox/geojson-vt) (ISC, Mapbox): the method that simplifies the lines and polygons
   of a GeoJSON source for each zoom level (`tolerance`), and leaves out the lines and rings smaller than the tolerance.
+  The trails of live sources (`live.trail`, `importance` in `src/engine/animate.ts`) are simplified with the same method.
   The code in this library is new, except `segDist` in `src/tiles/geojson.ts`, the squared distance of a point to a segment,
   which is a close translation of `getSqSegDist` in `src/simplify.js` of geojson-vt 5.0.4 (the same steps in the same
   order, with other names); the notice is in `THIRD-PARTY-LICENSES.md`.
@@ -230,6 +231,9 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
   (`src/geo/reproject.ts`). A published formula is not protected by copyright, and the paper has no license that
   restricts its use. The code is new and copies no code of d3-geo, PROJ or another library. The inverse is a Newton
   iteration of this library.
+- Curtiss Murphy, "Believable Dead Reckoning for Networked Games", Game Engine Gems 2 (2011): the method of projective
+  velocity blending that the option `extrapolate` of a live source follows (`liveAt` in `src/engine/animate.ts`). A
+  published method is not protected by copyright. The code is new and copies no code of the article.
 
 ## Tools and data for development, tests and the examples
 

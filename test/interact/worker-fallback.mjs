@@ -2,6 +2,7 @@
 // lost. test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
 import {check, skip} from './setup.mjs';
 import {noWorkerRender} from '../launch.mjs';
+import {PNG} from 'pngjs';
 
 export default async function workerFallback({page, mode, workerCan}) {
     // CSS on `.maplibregl-map` sizes the container before the map measures it, as in MapLibre GL JS (#248).
@@ -80,9 +81,11 @@ export default async function workerFallback({page, mode, workerCan}) {
             ptr('pointerup', 200);
             await new Promise(r => setTimeout(r, 400));
             m.remove(); el.remove();
-            // Pixels that the centre moved east between two reports, from the last report before the drag.
+            // Pixels that the centre moved east between two reports, from the last report before the drag. A report that does
+            // not move the centre is left out: the stop of the `easeTo` can come in a frame of its own before the first move,
+            // and a report of 0 px then came first in some runs (#4402).
             const i0 = log.findIndex(s => s.t >= t0), perDegree = 512 * 8 / 360;
-            return {renderer: m.renderer, steps: log.slice(Math.max(0, i0 - 1), i0 + 6).map((s, i, a) => i ? Math.round((s.lng - a[i - 1].lng) * perDegree) : null).slice(1)};
+            return {renderer: m.renderer, steps: log.slice(Math.max(0, i0 - 1), i0 + 12).map((s, i, a) => i ? Math.round((s.lng - a[i - 1].lng) * perDegree) : null).slice(1).filter(d => d !== 0).slice(0, 6)};
         });
         // (Each move goes 10 px west, and the centre goes east. A jump back is a step west: the page's camera is 50 ms and
         // more than 57 px behind the engine's. The first step is 10 px or more: it is one move when the worker draws a
@@ -194,6 +197,43 @@ export default async function workerFallback({page, mode, workerCan}) {
         check('[worker] two maps that fall back and share a style object with a GeoJSON source that fails: each map fires one error (#777)',
             pair.every(p => p.renderer === 'main' && p.errors === 1), JSON.stringify(pair));
     }
+    // `setLoadingGrid(false)` before the fall back to the main thread (#4381): the engine on the main thread draws no grid, as
+    // the option `loadingGrid: true` alone would. The tiles of `v` never answer; the map is read from screenshots, once its
+    // corner has the color of the background (#f0e8d8), as in drawing.mjs (#3945).
+    if (mode === 'worker') {
+        const held = [];
+        await page.route(/\/t4381\//, route => { held.push(route); });
+        const seen = {};
+        try {
+            seen.renderer = await page.evaluate(async () => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const code = `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; } importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+                const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
+                window.fall4381El = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:160px;z-index:1000;background:#000'}));
+                const style = {version: 8, sources: {v: {type: 'vector', tiles: [location.origin + '/t4381/{z}/{x}/{y}.pbf']}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f0e8d8'}}, {id: 'f', type: 'fill', source: 'v', 'source-layer': 'water'}]};
+                window.fall4381 = new mod.Map({container: window.fall4381El, renderer: 'worker', createWorker: () => new Worker(url), attributionControl: false, center: [0, 0], zoom: 1, style, loadingGrid: true});
+                window.fall4381.setLoadingGrid(false);
+                return window.fall4381.renderer;
+            });
+            const lines = async () => {
+                const {data: d} = PNG.sync.read(await page.screenshot({clip: {x: 0, y: 0, width: 200, height: 160}})), off = i => Math.abs(d[i] - 0xf0) + Math.abs(d[i + 1] - 0xe8) + Math.abs(d[i + 2] - 0xd8) > 12;
+                if (off(0)) return -1;
+                let n = 0;
+                for (let i = 0; i < d.length; i += 4) if (off(i)) n++;
+                return n;
+            };
+            let n = -1;
+            for (const end = performance.now() + 15000; n < 0 && performance.now() < end; await new Promise(r => setTimeout(r, 100))) n = await lines();
+            // (Half a second after the background shows: the grid shows in the same frame as the background.)
+            if (n >= 0) { await new Promise(r => setTimeout(r, 500)); n = await lines(); }
+            seen.lines = n;
+            seen.renderer = await page.evaluate(() => window.fall4381.renderer);
+        } catch (e) { seen.error = String(e); }
+        await page.evaluate(() => { window.fall4381?.remove(); window.fall4381El?.remove(); window.fall4381 = window.fall4381El = undefined; });
+        await Promise.all(held.map(route => route.fulfill({status: 200, body: ''}).catch(() => {})));
+        await page.unroute(/\/t4381\//);
+        check('[worker] setLoadingGrid(false) before the fall back to the main thread: the engine there draws no grid (#4381)', seen.renderer === 'main' && seen.lines === 0, JSON.stringify(seen));
+    }
     // The same with the engine chunk delayed by 6 seconds, on a page of its own (the chunk is not in its module cache).
     // The watch of the worker must not count while the chunk loads: one warning, no `webglcontextlost`, one canvas.
     // (A browser that cannot render in a worker goes to the main thread before the worker of the test can fail.)
@@ -257,12 +297,15 @@ export default async function workerFallback({page, mode, workerCan}) {
     // - `hidden`: as `hang`, while the page is hidden for 8 seconds. That time does not count, because an engine draws
     //   nothing for a hidden page.
     // - `first`: the first worker draws its first frame and then stops, with no lost context at all (#119).
+    // - `late`: as `first`, but the worker stops 3 seconds after its first frame, when the first 5 seconds of the watch have not ended (#4393).
     if (mode === 'worker' && !workerCan) {
         for (const name of ['a worker that loses its WebGL context at once: the map goes to the main thread after one or two losses, warns once, and load and idle fire',
             'one loss, one restore, then a worker that cannot draw: the map goes to the main thread after 5 seconds, warns once, and load and idle fire',
             'one loss, one restore, then a worker that stops after its first frame: the map goes to the main thread after 5 seconds, warns once, and load and idle fire',
             'the same while the page is hidden for 8 seconds: the map stays with the worker for that time, and goes to the main thread 5 seconds later',
             'a worker that stops after its first frame at its first start, with no lost context: the map goes to the main thread after 5 seconds, warns once, and load and idle fire',
+            'a worker that stops 3 seconds after its first frame, on a map at rest: the map goes to the main thread, warns once, and load and idle fire (#4393)',
+            'a worker whose animation frames stop after 15 seconds stays the engine of its map for 35 seconds more (#4393)',
             'a second map after an engine worker that stopped: with the same createWorker, it draws on the main thread at once and starts no engine worker; with another, it draws in a worker (#4196)']) skip(`[worker] ${name}`, noWorkerRender);
     } else if (mode === 'worker') {
         // (One run of a case: the page script returns what it saw. `slowStart` says that the first worker did not draw in time.)
@@ -277,11 +320,13 @@ export default async function workerFallback({page, mode, workerCan}) {
                 const silent = wrap(`self.onerror = () => true; for (const call of ['clear', 'drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) gl[call] = () => { throw new Error('no drawing'); };`);
                 // (The worker stops 50 ms after the message of its first frame: a loop without end, until the map ends the worker.)
                 const hang = URL.createObjectURL(new Blob([`const post = self.postMessage; self.postMessage = function (m, ...rest) { post.call(this, m, ...rest); if (m && m.type === 'frame') setTimeout(() => { for (;;); }, 50); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`], {type: 'text/javascript'}));
+                // (`late`: the same, 3 seconds after the frame, when the watch of the first 5 seconds has not yet ended: #4393.)
+                const lateHang = URL.createObjectURL(new Blob([`const post = self.postMessage; self.postMessage = function (m, ...rest) { post.call(this, m, ...rest); if (m && m.type === 'frame' && !self.stopping) { self.stopping = true; setTimeout(() => { for (;;); }, 3000); } }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`], {type: 'text/javascript'}));
                 const seen = [], warnings = [], warn = console.warn, start = performance.now();
                 console.warn = (...a) => warnings.push(a.join(' '));
                 let lost = 0, secondLoss = 0;
                 const m = new mod.Map({container: el, style: '/style.json', center: [-74.0065, 40.7085], zoom: 14, attributionControl: false, renderer: 'worker',
-                    createWorker: () => new Worker(kind === 'first' ? hang : kind === 'now' ? now : !lost ? later : kind === 'quiet' ? silent : hang)});
+                    createWorker: () => new Worker(kind === 'late' ? lateHang : kind === 'first' ? hang : kind === 'now' ? now : !lost ? later : kind === 'quiet' ? silent : hang)});
                 for (const type of ['load', 'idle', 'error']) m.on(type, () => seen.push(type));
                 m.on('webglcontextlost', () => { if (++lost === 2) secondLoss = performance.now(); });
                 let firstLoss = 0, hide = false, whileHidden;
@@ -295,19 +340,19 @@ export default async function workerFallback({page, mode, workerCan}) {
                 // takes longer than 30 s for the hidden case, and `step` names what had not happened at the limit.
                 let toMain = 0, step = null;
                 for (const until = performance.now() + 60000; !(m.renderer === 'main' && m.areTilesLoaded()); ) {
-                    if (performance.now() > until) { step = !firstLoss && kind !== 'first' ? 'first loss' : kind !== 'now' && kind !== 'first' && !secondLoss ? 'second loss' : m.renderer !== 'main' ? 'main thread' : 'tiles loaded'; break; }
+                    if (performance.now() > until) { step = !firstLoss && kind !== 'first' && kind !== 'late' ? 'first loss' : kind !== 'now' && kind !== 'first' && kind !== 'late' && !secondLoss ? 'second loss' : m.renderer !== 'main' ? 'main thread' : 'tiles loaded'; break; }
                     await new Promise(r => setTimeout(r, 100)); if (!toMain && m.renderer === 'main') toMain = performance.now() - start;
                 }
                 console.warn = warn;
                 delete document.hidden; // (the property of the test: the one of the browser is on the prototype)
                 const out = {step, renderer: m.renderer, lost, whileHidden, seen: [...new Set(seen)], warnings: warnings.filter(w => /^\[map-jr-gl\] E798 \S+ why="(the WebGL context was lost|the worker did not draw or answer within 5 seconds)"/.test(w)).length,
                     why: (warnings.map(w => /^\[map-jr-gl\] E798 \S+ why="([^"]*)"/.exec(w)).find(Boolean) || [])[1],
-                    slowStart: kind !== 'now' && kind !== 'first' && lost === 1 && !secondLoss,
+                    slowStart: kind !== 'now' && kind !== 'first' && kind !== 'late' && lost === 1 && !secondLoss,
                     waited: secondLoss && firstLoss ? Math.round(secondLoss - firstLoss) : null, toMain: Math.round(toMain), loaded: m.areTilesLoaded(), layer: (await Promise.race([m.queryRenderedFeatures({layers: ['building']}), new Promise(r => setTimeout(() => r([]), 4000))])).length};
                 m.remove(); el.remove();
                 return out;
             }, kind);
-        for (const kind of ['now', 'quiet', 'hang', 'hidden', 'first']) {
+        for (const kind of ['now', 'quiet', 'hang', 'hidden', 'first', 'late']) {
             let fell;
             // The run needs a first worker that draws and then loses its context inside the watch of 5 seconds. A runner under
             // load (Firefox without a GPU, a suite beside it) can take longer than 5 seconds for the first frame: the watch then
@@ -323,6 +368,7 @@ export default async function workerFallback({page, mode, workerCan}) {
             const ok = fell.why === cause && fell.renderer === 'main' && fell.seen.includes('load') && fell.seen.includes('idle') && !fell.seen.includes('error') && fell.warnings === 1 && fell.loaded && fell.layer > 0;
             if (kind === 'now') check('[worker] a worker that loses its WebGL context at once: the map goes to the main thread after one or two losses, warns once, and load and idle fire', ok && fell.lost <= 2, JSON.stringify(fell));
             else if (kind === 'quiet' || kind === 'hang') check(`[worker] one loss, one restore, then a worker that ${kind === 'quiet' ? 'cannot draw' : 'stops after its first frame'}: the map goes to the main thread after 5 seconds, warns once, and load and idle fire`, ok && fell.lost === 2 && fell.waited >= 5000 && fell.waited < 9000, JSON.stringify(fell));
+            else if (kind === 'late') check('[worker] a worker that stops 3 seconds after its first frame, on a map at rest: the map goes to the main thread, warns once, and load and idle fire (#4393)', ok && fell.lost === 1 && fell.toMain >= 8000 && fell.toMain < 30000, JSON.stringify(fell));
             else if (kind === 'first') check('[worker] a worker that stops after its first frame at its first start, with no lost context: the map goes to the main thread after 5 seconds, warns once, and load and idle fire', ok && fell.lost === 1 && fell.toMain >= 5000 && fell.toMain < 10000, JSON.stringify(fell));
             else check('[worker] the same while the page is hidden for 8 seconds: the map stays with the worker for that time, and goes to the main thread 5 seconds later', ok && fell.lost === 2 && fell.whileHidden === 'worker' && fell.waited >= 13000, JSON.stringify(fell));
         }
@@ -337,20 +383,44 @@ export default async function workerFallback({page, mode, workerCan}) {
             const plainUrl = URL.createObjectURL(new Blob([`importScripts(${file});`], {type: 'text/javascript'}));
             let made = 0;
             const hanging = () => (made++, new Worker(hang)), plain = () => new Worker(plainUrl);
-            const one = async createWorker => {
+            // (`main`: the map of the hanging worker waits for an idle on the main thread. The map can go idle in the 50 ms between
+            // the first frame of the worker and its hang, and a map removed then never saw the hang: Firefox on Windows, #4353.)
+            const one = async (createWorker, main) => {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
                 const warnings = [], warn = console.warn, start = performance.now();
                 console.warn = (...a) => warnings.push(a.join(' '));
                 const m = new mod.Map({container: el, style: '/style.json', center: [-74.0065, 40.7085], zoom: 14, attributionControl: false, renderer: 'worker', createWorker});
-                const idle = await Promise.race([m.once('idle').then(() => true), new Promise(r => setTimeout(() => r(false), 60000))]);
+                const idle = await new Promise(r => {
+                    const limit = setTimeout(() => { m.off('idle', on); r(false); }, 60000);
+                    const on = () => { if (!main || m.renderer === 'main') { clearTimeout(limit); m.off('idle', on); r(true); } };
+                    m.on('idle', on);
+                });
                 console.warn = warn;
                 const out = {idle, renderer: m.renderer, ms: Math.round(performance.now() - start), why: (warnings.map(w => /^\[map-jr-gl\] E798 \S+ why="([^"]*)"/.exec(w)).find(Boolean) || [])[1]};
                 m.remove(); el.remove();
                 return out;
             };
-            const first = await one(hanging), before = made, second = await one(hanging), other = await one(plain);
+            const first = await one(hanging, true), before = made, second = await one(hanging), other = await one(plain);
             return {first, second, other, workersOfSecond: made - before};
         });
+        // A browser can stop the animation frames of a healthy worker (a page that is out of view, a phone). After the first
+        // 15 seconds of the watch, the engine answers a ping from its message handler, so the map stays with that worker (#4393).
+        const frames = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const file = JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js');
+            const url = URL.createObjectURL(new Blob([`const raf = self.requestAnimationFrame; self.requestAnimationFrame = cb => performance.now() > 15000 ? 0 : raf.call(self, cb); importScripts(${file});`], {type: 'text/javascript'}));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const warnings = [], warn = console.warn;
+            console.warn = (...a) => warnings.push(a.join(' '));
+            const m = new mod.Map({container: el, style: '/style.json', center: [-74.0065, 40.7085], zoom: 14, attributionControl: false, renderer: 'worker', createWorker: () => new Worker(url)});
+            const idle = await Promise.race([m.once('idle').then(() => true), new Promise(r => setTimeout(() => r(false), 60000))]);
+            await new Promise(r => setTimeout(r, 35000));
+            console.warn = warn;
+            const out = {idle, renderer: m.renderer, warnings: warnings.filter(w => /E798/.test(w)).length};
+            m.remove(); el.remove();
+            return out;
+        });
+        check('[worker] a worker whose animation frames stop after 15 seconds stays the engine of its map for 35 seconds more (#4393)', frames.idle && frames.renderer === 'worker' && frames.warnings === 0, JSON.stringify(frames));
         check('[worker] a second map after an engine worker that stopped: with the same createWorker, it draws on the main thread at once and starts no engine worker; with another, it draws in a worker (#4196)',
             again.first.renderer === 'main' && again.first.ms >= 5000 && again.second.idle && again.second.renderer === 'main' && /did not draw or answer within 5 seconds before/.test(again.second.why ?? '')
                 && again.workersOfSecond === 0 && again.other.idle && again.other.renderer === 'worker', JSON.stringify(again));

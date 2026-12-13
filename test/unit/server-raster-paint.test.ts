@@ -30,7 +30,7 @@ test('raster-saturation, -contrast, -hue-rotate and -brightness-* are one feColo
         const want = shader(rgb, 0.4, -0.3, 0.1, 0.8, 70);
         [0, 1, 2].forEach(r => assert.ok(Math.abs(v![r * 5] * rgb[0] + v![r * 5 + 1] * rgb[1] + v![r * 5 + 2] * rgb[2] + v![r * 5 + 4] - want[r]) < 1e-3));
     }
-    assert.match(svg, /<g filter="url\(#f0\)"><g transform="[^"]+" clip-path="[^"]+">/);
+    assert.match(svg, /<g filter="url\(#f0\)"><g style="isolation:isolate"><g transform="[^"]+" style="mix-blend-mode:plus-lighter">/);
 });
 
 test('the color matrix is on one group around the layer, with the view as its region (#3346)', async () => {

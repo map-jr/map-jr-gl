@@ -341,18 +341,24 @@ export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: 
                 if (set.at) feature.at = `${q.z}/${q.x}/${q.y}/${i}`;
                 if (q.geometry) {
                     if (!geometry) {
-                        const rings: number[][][] = [];
-                        let start = 0;
+                        const rings: number[][][] = [], polygons: number[][][][] = [];
+                        let start = 0, outer = 0;
                         for (const end of ends) {
                             const ring: number[][] = [];
                             for (let i = start; i < end; i++) ring.push(toLngLat(c[i * 2], c[i * 2 + 1]));
                             if (f.type === 3) ring.push(ring[0]);
                             rings.push(ring);
+                            // A polygon starts at each ring that turns as the first ring does; the other rings are its holes (MapLibre GL JS `classifyRings`; a ring of area 0 is left out).
+                            if (f.type === 3) {
+                                let a = 0;
+                                for (let i = start, j = end - 1; i < end; j = i++) a += (c[j * 2] - c[i * 2]) * (c[i * 2 + 1] + c[j * 2 + 1]);
+                                if (a) { if (!outer) outer = Math.sign(a); if (Math.sign(a) === outer) polygons.push([ring]); else polygons[polygons.length - 1].push(ring); }
+                            }
                             start = end;
                         }
                         geometry = f.type === 1 ? (rings.length === 1 ? {type: 'Point', coordinates: rings[0][0]} : {type: 'MultiPoint', coordinates: rings.map(r => r[0])})
                             : f.type === 2 ? (rings.length === 1 ? {type: 'LineString', coordinates: rings[0]} : {type: 'MultiLineString', coordinates: rings})
-                            : {type: 'Polygon', coordinates: rings}; // rings of several polygons are returned together; winding tells them apart
+                            : polygons.length === 1 ? {type: 'Polygon', coordinates: polygons[0]} : {type: 'MultiPolygon', coordinates: polygons};
                     }
                     feature.geometry = geometry;
                 }

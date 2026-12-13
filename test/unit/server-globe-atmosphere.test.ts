@@ -75,3 +75,13 @@ test('a visible symbol layer with no labels does not move the atmosphere: it goe
     const air = svg.search(/fill="url\(#[^"]*atmosphere/), mid = svg.indexOf('data-layer="mid"');
     assert.ok(mid > 0 && air > 0 && mid < air, `the atmosphere is at ${air} and the fill under the labels at ${mid}`);
 });
+
+test('a render reads its own global state when another render runs at the same time (#4376)', async () => {
+    // (sky/atmosphere-blend/global-state: the global state of the style sets the blend to 0, so the SVG has no atmosphere.
+    // Its sky was compiled after the requests, with the global state of the render that had started last.)
+    const style = {version: 8, projection: {type: 'globe'}, state: {blend: {default: 0}}, sky: {'atmosphere-blend': ['global-state', 'blend']}, sources: {},
+        layers: [{id: 'background', type: 'background', paint: {'background-color': 'white'}}]};
+    const other = {version: 8, sources: {}, layers: [{id: 'background', type: 'background', paint: {'background-color': 'red'}}]};
+    const [{svg}] = await Promise.all([renderToSVG({style, fetch, width: 256, height: 256, center: [0, 0], zoom: 1} as any), renderToSVG({style: other, fetch, width: 256, height: 256, center: [0, 0], zoom: 1} as any)]);
+    assert.doesNotMatch(svg, /atmosphere/);
+});

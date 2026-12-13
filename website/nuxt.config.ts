@@ -70,6 +70,9 @@ export default defineNuxtConfig({
     // Each file of dist/ is a chunk of its own with "map-jr-gl" in its name, so that the network panel of the browser shows
     // which files a page fetched for the map. The code of the site and of Vue stays in other chunks.
     vite: {
+        // The development server serves the files of dist/ (the library is `link:..`). The map loads its worker file by URL
+        // and not by an import, so Vite needs the folder in its list, or the map draws on the main thread.
+        server: {fs: {allow: [import.meta.dirname, resolve(import.meta.dirname, '../dist')]}},
         build: {
             rollupOptions: {
                 output: {

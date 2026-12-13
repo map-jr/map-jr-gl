@@ -1,7 +1,7 @@
 // A symbol that lies on the ground of a tilted map (`Placed.frame`) is drawn with that frame in the SVG (#1063).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {renderSVG} from '../../src/server/svg.ts';
 
 test('renderToSVG draws text and icons with their ground frame', () => {

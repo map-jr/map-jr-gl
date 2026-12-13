@@ -4,7 +4,8 @@
 // others of the renderer, which make the pictures of the ground tiles and draw the mesh. Each is called with
 // `fn.call(this, ...)` and reads the members of its class: the build gives each `this.name` the same short name in
 // every file (scripts/private-names.mjs).
-import {EXTENT, TILE_SIZE, Transform, clamp, demLevel, latFromMerc, lngFromMerc, touches, type TileID} from '../geo/geo.ts';
+import {EXTENT, TILE_SIZE, clamp, demLevel, latFromMerc, lngFromMerc, touches, type TileID} from '../geo/geo.ts';
+import {EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {SHADERS, VS_COMMON, opaque, skyValues, type GLTile, type Scene, type TerrainTile} from './gl.ts';
 import {renderItems, type RenderItem} from '../labels/placement.ts';
 import type {CompiledLayer} from '../style/style.ts';

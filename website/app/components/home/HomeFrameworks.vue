@@ -89,8 +89,8 @@ map.state.subscribe(
   zoom => console.log(zoom),
 );`},
 ];
+const items = forms.map(item => ({label: item.label, value: item.id, code: item.code}));
 const form = ref('vue');
-const formCode = computed(() => forms.find(item => item.id === form.value)!.code);
 </script>
 
 <template>
@@ -101,10 +101,14 @@ const formCode = computed(() => forms.find(item => item.id === form.value)!.code
       <UButton to="/guide/which-entry" variant="link" trailing-icon="i-lucide-arrow-right" class="mt-4 px-0">Which entry to use</UButton>
     </div>
     <div class="home-card">
-      <div class="flex overflow-x-auto border-b border-accented bg-(--site-sheet)" role="tablist" aria-label="Form of the code">
-        <button v-for="item in forms" :id="`home-form-${item.id}`" :key="item.id" type="button" role="tab" :aria-selected="form === item.id" aria-controls="home-form-code" class="home-tab shrink-0 px-3!" @click="form = item.id">{{ item.label }}</button>
-      </div>
-      <HomeCode id="home-form-code" :code="formCode" role="tabpanel" :aria-labelledby="`home-form-${form}`" tabindex="0" class="h-80 overflow-auto! bg-(--site-pre-bg) p-4" />
+      <UTabs
+        v-model="form" :items="items" variant="link" :unmount-on-hide="false" aria-label="Form of the code"
+        :ui="{root: 'gap-0', list: 'overflow-x-auto border-accented bg-(--site-sheet) p-0', indicator: 'h-0.5 -bottom-px', trigger: 'rounded-none px-3 py-2 text-[0.8125rem] hover:data-[state=inactive]:not-disabled:text-highlighted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary', content: 'focus-visible:outline-none'}"
+      >
+        <template #content="{item}">
+          <HomeCode :code="item.code" tabindex="0" class="h-80 overflow-auto! bg-(--site-pre-bg) p-4" />
+        </template>
+      </UTabs>
     </div>
   </div>
 </template>

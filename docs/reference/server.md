@@ -39,13 +39,14 @@ the kind of request and the URL.
 
 A limit of
 [Limits for requests](#limits-for-requests) rejects with its own code (`E20025`, `E3204`, `E30025`, `E40025`, `E60025`)
-for every kind of request, except an elevation tile of 3D terrain and the ancestor of a raster tile.
+for every kind of request, except an elevation tile of 3D terrain and the ancestor of a raster tile or of a vector tile.
 
 | Request | 404 | 204 | Another status that is not successful | Network failure | A limit |
 |---|---|---|---|---|---|
 | The style, a TileJSON file, the data of a GeoJSON source | Rejects. | Rejects. | Rejects. | Rejects. | Rejects. |
 | A PMTiles archive | Rejects. | Rejects. | Rejects. | Rejects. | Rejects. |
-| A vector tile | An empty tile. | An empty tile. | Rejects. | Rejects. | Rejects. |
+| A vector tile | An empty tile, or for a [`sparse`](description.md#sparse) source the part of an ancestor. | An empty tile. | Rejects. | Rejects. | Rejects. |
+| The ancestor of a missing vector tile of a `sparse` source | The next ancestor. | The tile stays empty, without a warning. | The tile stays empty, without a warning. | The tile stays empty, without a warning. | The tile stays empty, without a warning. |
 | A raster tile, with `inlineImages` | An empty tile, drawn as the part of an ancestor. | An empty tile, drawn as the part of an ancestor. | Rejects. | Rejects. | Rejects. |
 | The ancestor of a missing raster tile | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. |
 | An elevation tile of a `hillshade` or `color-relief` layer (see [Hillshade and color relief](#hillshade-and-color-relief)) | An empty tile, drawn as the part of an ancestor. | An empty tile, drawn as the part of an ancestor. | Rejects. | Rejects. | Rejects. |
@@ -58,6 +59,11 @@ for every kind of request, except an elevation tile of 3D terrain and the ancest
 A tile that a PMTiles archive does not have is an empty tile. A missing raster tile is drawn as the part of its
 nearest ancestor tile that loads, down to the `minzoom` of the source, and the requests for ancestors count against
 `maxTiles`.
+
+A vector tile of a `sparse` source (the default in `@map-jr/map-jr-gl`) that answers 404 is built from its
+nearest ancestor that the server has, cut to the tile and laid out at the zoom of the tile, as in the map. The render
+requests each ancestor once for all of its children, and these requests also count against `maxTiles`. With
+`sparse: false` the tile draws nothing.
 
 Without `inlineImages`, the render does not load raster tiles or the images of `image` sources, except the raster
 tiles of a PMTiles archive: the SVG links to them. A link that fails in the browser leaves a hole in the first view
@@ -596,7 +602,7 @@ everything when it takes over in the browser.
 |---|---|
 | `heatmap` layers | Nothing for that layer. |
 | `circle-blur` above 0 | The circles with hard edges. The render writes one warning (`E3192`) for each layer that has it. |
-| The projections `equal-earth`, `equirectangular` and those of `addProjection`, below the zoom where the map turns them into Mercator | The view in Mercator. The projection `identity` is drawn as the map draws it, and the globe as [The globe](#the-globe) says. |
+| The projections `equal-earth`, `equirectangular`, `albers`, `lambert-conformal-conic` and those of `addProjection`, below the zoom where the map turns them into Mercator | The view in Mercator. The projection `identity` is drawn as the map draws it, and the globe as [The globe](#the-globe) says. |
 | `raster` layers on `video` and `canvas` sources | Nothing for that layer. |
 | `raster` layers on an `image` source whose `coordinates` are not a parallelogram in Mercator | Nothing for that layer. The render draws an `image` source when its third corner is within a pixel of where the map of the first, second and fourth corners puts it, at the zoom of the view. |
 | `raster` layers on a PMTiles archive (`url: "….pmtiles"`), in `renderFirstView` and `renderElement` without `inlineImages` | Nothing for that layer, and the render reads only the header of the archive. `renderToSVG` and `renderToImage` embed the tiles. |

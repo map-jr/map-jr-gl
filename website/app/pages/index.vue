@@ -1,16 +1,17 @@
 <!--
-  The home page. The top is one live map with a panel of demos beside it (components/home/HomeMap.vue and HomeDemo.vue): a
-  choice of the panel changes the description of the map. The first paint of the map is the SVG of the server renderer.
+  The home page. The top is one live map with a panel of controls beside it (components/home/HomeMap.vue and HomeDemo.vue):
+  each control changes the description of the map. The first paint of the map is the SVG of the server renderer.
   Below the map are three figures against MapLibre GL JS, the move from MapLibre GL JS (components/home/HomeCompat.vue), the
   same map in the code of each framework, the features as cards, the styles (components/home/HomeStyles.vue), and how to
-  install it. These sections share one scale of text and spacing (the classes home-* in the style below). The figures of
+  install it. These sections share one scale of text (the utilities home-* of assets/css/main.css) and one spacing
+  (the constant `gap` below). The figures of
   the page come from docs/status.json (nuxt.config.ts).
 
   From the width `lg`, the panel is the left column and the map stays in the window while the column scrolls. On a
   narrower window the map comes between the title and the panel, and it stays at the top while the panel scrolls.
 -->
 <script setup lang="ts">
-import {demoProps, firstCamera, firstState, type Camera, type HomeClick, type HomeView, type StageView} from '~/utils/home-scenes';
+import {sceneProps, firstCamera, firstState, type Camera, type HomeClick, type HomeView, type StageView, type StyleId} from '~/utils/home-scenes';
 
 const {site} = useAppConfig();
 const {start} = await useDocs();
@@ -23,7 +24,7 @@ const ways = [
     {title: 'Play', description: 'An editor with a map that runs your code.', to: '/play', icon: 'i-lucide-play'},
 ];
 
-const mapProps = shallowRef<Record<string, unknown>>(demoProps('styles', firstState()));
+const mapProps = shallowRef<Record<string, unknown>>(sceneProps(firstState()));
 const camera = shallowRef<Camera>(firstCamera);
 // The color scheme of the map: the color mode of the site at first, and then the choice of the panel (HomeDemo.vue).
 // The panel sets it when the page runs in the browser, before the map is made.
@@ -38,33 +39,47 @@ const tuned = ref(false);
 const serverUsed = ref(false);
 watch(stageView, next => { if (next === 'server') serverUsed.value = true; });
 const view = shallowRef<HomeView>();
+// A style that the control of the styles on the map chose (components/home/HomeMap.vue), for the panel. A new object each
+// time, so that the same style chosen again still reaches the panel.
+const pickedStyle = shallowRef<{id: StyleId}>();
+// The map has cooperative gestures (the page scrolls over it) until the visitor uses a control of the panel: from then on
+// the visitor plays with the map, and the wheel and one finger move it.
+const engaged = ref(false);
+// What a click on the map does (the section Click of the panel): a popup of HomeMap.vue, or a marker that the panel adds.
+const clickMode = ref<'popup' | 'marker'>('popup');
 const click = shallowRef<HomeClick>();
 const map = useTemplateRef<{instance: () => any}>('map');
 const instance = () => map.value?.instance() ?? null;
+// The space between the sections below the map and around them.
+const gap = 'py-16 space-y-16 lg:py-24 lg:space-y-24';
 </script>
 
 <template>
   <div id="top">
-    <div class="home-stage border-b border-accented">
-      <div class="home-stage-hero">
+    <!--
+      The stage: the title, the map and the panel. From the width lg, the title and the panel are the left column and the
+      map fills the right column at the height of the window.
+    -->
+    <div class="grid grid-cols-1 border-b border-accented bg-default lg:min-h-[calc(100svh-var(--ui-header-height))] lg:grid-cols-[minmax(25rem,31rem)_minmax(0,1fr)] lg:grid-rows-[auto_1fr]">
+      <div class="px-4 pt-6 pb-5 lg:col-start-1 lg:row-start-1 lg:pt-9 lg:pr-8 lg:pb-2 lg:pl-9">
         <h1 class="font-display text-4xl tracking-tight text-highlighted sm:text-[2.75rem] sm:leading-[1.08]">A small, fast map library for the web</h1>
         <p class="mt-3 max-w-md text-lg text-pretty text-toned">Map Jr. GL reads MapLibre styles and draws them in a worker.</p>
         <div class="mt-5 flex flex-wrap items-center gap-3">
           <UButton :to="start" size="lg" trailing-icon="i-lucide-arrow-right">Read the guide</UButton>
           <UButton :to="site.repository" target="_blank" size="lg" color="neutral" variant="outline" icon="i-simple-icons-github">GitHub</UButton>
-          <span class="figure-text text-muted" data-home-version>v{{ site.version }}</span>
+          <UBadge color="neutral" variant="outline" class="figure-text text-muted" data-home-version>v{{ site.version }}</UBadge>
         </div>
       </div>
-      <div class="home-stage-map">
-        <HomeMap ref="map" :map-props="mapProps" :camera="camera" :scheme="scheme" @state="mapState = $event" @renderer="renderer = $event" @view="view = $event" @click="click = $event" />
+      <div class="sticky top-(--ui-header-height) z-5 h-[44svh] min-h-68 overflow-hidden border-y border-accented lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:h-[calc(100svh-var(--ui-header-height))] lg:border-y-0 lg:border-s">
+        <HomeMap ref="map" :map-props="mapProps" :cooperative="!engaged" :popups="clickMode === 'popup'" @click="click = $event" :camera="camera" :scheme="scheme" @state="mapState = $event" @renderer="renderer = $event" @view="view = $event" @style="pickedStyle = {id: $event}" />
         <HomeServerRender v-if="serverUsed" v-show="stageView === 'server'" :active="stageView === 'server'" :tuned="tuned" :map-props="mapProps" :view="view" :camera="camera" :scheme="scheme" />
       </div>
-      <div class="home-stage-panel">
-        <HomeDemo :map="instance" :view="view" :click="click" :renderer="renderer" :map-state="mapState" @update:map-props="mapProps = $event" @update:camera="camera = $event" @update:scheme="scheme = $event" @update:stage-view="stageView = $event" @update:tuned="tuned = $event" />
+      <div class="min-w-0 px-4 pt-5 pb-7 lg:col-start-1 lg:row-start-2 lg:pt-6 lg:pr-8 lg:pb-8 lg:pl-9">
+        <HomeDemo :map="instance" :view="view" :renderer="renderer" :map-state="mapState" :picked-style="pickedStyle" :click="click" @engaged="engaged = true" @update:click-mode="clickMode = $event" @update:map-props="mapProps = $event" @update:camera="camera = $event" @update:scheme="scheme = $event" @update:stage-view="stageView = $event" @update:tuned="tuned = $event" />
       </div>
     </div>
 
-    <UContainer class="home-gap">
+    <UContainer :class="gap">
       <section aria-labelledby="home-figures" data-home-section="figures">
         <h2 id="home-figures" class="home-title">Compared with MapLibre GL JS</h2>
         <HomeFigures class="mt-8" />
@@ -83,7 +98,7 @@ const instance = () => map.value?.instance() ?? null;
 
     <div class="relative overflow-hidden border-y border-accented bg-default">
       <div class="contours contours-rising" aria-hidden="true" />
-      <UContainer class="relative home-gap">
+      <UContainer class="relative" :class="gap">
         <section aria-labelledby="home-styles" data-home-section="styles">
           <h2 id="home-styles" class="home-title">Styles with dark mode, road shields and a first view</h2>
           <HomeStyles class="mt-8" />
@@ -91,54 +106,13 @@ const instance = () => map.value?.instance() ?? null;
       </UContainer>
     </div>
 
-    <UContainer class="home-gap">
+    <UContainer :class="gap">
       <section class="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-14" aria-label="Install" data-home-section="install">
         <div class="home-card p-6"><HomeInstall /></div>
         <UPageGrid class="sm:grid-cols-2 lg:grid-cols-2">
-          <UPageCard v-for="way in ways" :key="way.title" v-bind="way" variant="outline" :ui="{title: 'home-heading', description: 'home-text'}" />
+          <UPageCard v-for="way in ways" :key="way.title" v-bind="way" variant="outline" :ui="{title: 'home-heading text-lg text-wrap', description: 'home-text text-toned'}" />
         </UPageGrid>
       </section>
     </UContainer>
   </div>
 </template>
-
-<style>
-/*
- * The scale of the sections below the map (#3867). Each text of a section takes one of these classes, and the sizes step
- * by about 1.2 from the body text: 14, 15, 18, 30 to 36 px, and 44 px for a figure (HomeFigures.vue). The title of a
- * section is a step below the title of the page at each width. A line of a paragraph has at most about 75 characters: the
- * widths are in em, so that they hold for any font.
- *   home-title    the title of a section (h2)
- *   home-lead     the paragraph under the title of a section
- *   home-heading  the title of a card or of a point (h3)
- *   home-text     the text of a card or of a point
- *   home-note     a caption or a note
- * A container with the class home-gap puts the same space between its sections and around them.
- */
-.home-title { max-width: 40rem; font-size: 1.875rem; line-height: 1.15; color: var(--ui-text-highlighted); }
-@media (min-width: 40rem) { .home-title { font-size: 2.25rem; } }
-.home-lead { max-width: 32em; font-size: 1.125rem; line-height: 1.6; color: var(--ui-text-toned); text-wrap: pretty; }
-.home-heading { font-family: var(--font-display); font-weight: 600; font-size: 1.125rem; line-height: 1.3; color: var(--ui-text-highlighted); }
-.home-text { max-width: 36em; font-size: 0.9375rem; line-height: 1.6; color: var(--ui-text-toned); text-wrap: pretty; }
-.home-note { max-width: 38em; font-size: 0.875rem; line-height: 1.5; color: var(--ui-text-muted); }
-.home-gap { padding-block: 4rem; }
-.home-gap > * + * { margin-top: 4rem; }
-@media (min-width: 64rem) {
-  .home-gap { padding-block: 6rem; }
-  .home-gap > * + * { margin-top: 6rem; }
-}
-.home-card { display: flex; flex-direction: column; border: 1px solid var(--ui-border-accented); background: var(--ui-bg); box-shadow: 3px 3px 0 var(--ui-border); min-width: 0; }
-.home-card code { font-family: var(--font-mono); font-size: 0.875em; color: var(--site-code-fg); overflow-wrap: anywhere; }
-
-/* The stage: the title, the map and the panel. */
-.home-stage { display: grid; grid-template-columns: minmax(0, 1fr); background: var(--ui-bg); }
-.home-stage-hero { padding: 1.5rem 1rem 1.25rem; }
-.home-stage-map { position: sticky; top: var(--ui-header-height); z-index: 5; height: 44svh; min-height: 17rem; overflow: hidden; border-block: 1px solid var(--ui-border-accented); }
-.home-stage-panel { padding: 1.25rem 1rem 1.75rem; min-width: 0; }
-@media (min-width: 64rem) {
-  .home-stage { grid-template-columns: minmax(25rem, 31rem) minmax(0, 1fr); grid-template-rows: auto 1fr; min-height: calc(100svh - var(--ui-header-height)); }
-  .home-stage-hero { grid-area: 1 / 1; padding: 2.25rem 2rem 0.5rem 2.25rem; }
-  .home-stage-panel { grid-area: 2 / 1; padding: 1.5rem 2rem 2rem 2.25rem; }
-  .home-stage-map { grid-area: 1 / 2 / 3 / 3; height: calc(100svh - var(--ui-header-height)); border-block: 0; border-inline-start: 1px solid var(--ui-border-accented); }
-}
-</style>

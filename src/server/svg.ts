@@ -1,4 +1,5 @@
-import {type Transform, type TileID, EXTENT, apply, tileProjector} from '../geo/geo.ts';
+import {type TileID, EXTENT, apply} from '../geo/geo.ts';
+import {type EngineTransform as Transform, tileProjector} from '../geo/engine-transform.ts';
 import {screenTranslate, type CompiledLayer} from '../style/style.ts';
 import {type Batch, type Geom, type TileImage, type TileIR, LINE_CAPS, LINE_JOINS, batchedLayer, batchedIcon} from '../tiles/tile.ts';
 import type {Light, Sprite} from '../style/style.ts';
@@ -600,7 +601,7 @@ export function svgParts(s: SVGScene): SVGParts {
     // The keys of the raster tiles that can have alpha in a view without bearing and pitch (#3754): a source with a tile whose header
     // allows alpha, or with a tile that the SVG links, whose alpha the server cannot know. (In a turned or tilted view, edges that meet
     // and add up left light lines along the tiles in Chromium with or without a GPU, measured; there the tiles still overlap.)
-    const blends = new Set(tilt ? [] : [...s.items].filter(([k, l]) => !k.startsWith(HILLSHADE) && l.every(it => !it.matrix[1] && !it.matrix[2]) && l.some(it => 'href' in it.tile && (it.tile.alpha || !it.tile.href.startsWith('data:')))).map(([k]) => k));
+    const blends = new Set(tilt ? [] : [...s.items].filter(([k, l]) => !k.startsWith(HILLSHADE) && l.every(it => !it.matrix[1] && !it.matrix[2]) && l.some(it => 'href' in it.tile)).map(([k]) => k));
     // With 3D terrain, what the ground of the view covers (see `hider`).
     const hide = hider(tr);
     // (In a tilted view the clip is the part of the tile in front of the near plane, on the screen in path units. On the
@@ -799,10 +800,10 @@ export function svgParts(s: SVGScene): SVGParts {
             // its blur is in pixels of the screen.)
             const edge = (i.gx || i.gy) && !i.custom && !(still && !i.color && (s.sprite?.icons[i.name]?.pixelRatio || 1) === (s.density ?? 1)) ? i.k : 0;
             if (i.color) {
-                // (`edge` is a level of the field, and `g` is half the ramp of the edge, about one device pixel: one pixel of
+                // (`z` is the icon-size, against which the halo is measured, as in the map (#4382). `edge` is a level of the field, and `g` is half the ramp of the edge, about one device pixel: one pixel of
                 // the image is an eighth of the field, and the @2x sheet of `highDensity` is for two device pixels to a CSS
                 // pixel. A color with alpha is the cut field times the alpha.)
-                const ic = src.icon!, color = at(L?.p.iconColor, i.color), hc = at(L?.p.iconHalo, ic.halo), hw = at(L?.p.iconHaloWidth, ic.haloWidth), g = Math.max(0.0875 / i.k / (s.sprite?.icons[i.name]?.pixelRatio ?? 1), 0.01);
+                const ic = src.icon!, color = at(L?.p.iconColor, i.color), hc = at(L?.p.iconHalo, ic.halo), hw = at(L?.p.iconHaloWidth, ic.haloWidth), z = i.k * (s.sprite?.icons[i.name]?.pixelRatio ?? 1), g = Math.max(0.0875 / z, 0.01);
                 const pass = (c: number[], edge: number, g: number, src: string, out: string) => {
                     const k = 0.5 / g, a = c[3] < 1;
                     return `<feColorMatrix${src}${a ? '' : out} values="0 0 0 0 ${num(c[0])} 0 0 0 0 ${num(c[1])} 0 0 0 0 ${num(c[2])} 0 0 0 ${num(k)} ${num(0.5 - edge * k)}"/>` +
@@ -811,11 +812,12 @@ export function svgParts(s: SVGScene): SVGParts {
                 // The field goes through a blur of a quarter of a pixel of the image first. A filter of color matrices alone is cut by
                 // WebKit on the pixels of the image and then scaled, so that a magnified icon (`icon-size` 2) had an edge in steps of two
                 // device pixels; with the blur WebKit cuts on the device pixels, as Chromium does (#3252). Near the edge the field is
-                // a ramp, which the blur leaves as it is. (The halo of a fitted icon with the border reaches into the border, where
-                // the map cuts the field with a narrow ramp, as the width of its ramp comes from the field of the image alone: the ramp
-                // of that halo is half as wide.)
+                // a ramp, which the blur leaves as it is. (The halo of a fitted icon with the border reaches into the border. The ramp
+                // of that halo is half as wide, which is closer to the map, whose ramp has a fixed width in units of the field
+                // there (#4201): with the whole ramp, `icon-text-fit/sdf-dot-text-fit` differs from the map in 1.8% of its pixels
+                // against 1.5%.)
                 const look = `<feGaussianBlur stdDeviation="${num(edge ? 0.25 * i.k : 0.25)}" result="d"/>` + (hw > 0 && hc[3] > 0
-                    ? pass(hc, 0.75 - Math.min(0.7, hw / i.k / 8), (edge ? g / 2 : g) + Math.min(0.99, at(L?.p.iconHaloBlur, ic.haloBlur) * 1.19 / i.k / 8), '', ' result="h"') +
+                    ? pass(hc, 0.75 - Math.min(0.7, hw / z / 8), (edge ? g / 2 : g) + Math.min(0.99, at(L?.p.iconHaloBlur, ic.haloBlur) * 1.19 / z / 8), '', ' result="h"') +
                         pass(color, 0.75, g, ' in="d"', '') + '<feMerge><feMergeNode in="h"/><feMergeNode/></feMerge>'
                     : pass(color, 0.75, g, '', ''));
                 let id = filters.get(look);
@@ -1197,7 +1199,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     // fraction of a pixel is drawn part covered on both sides, which showed a light line along each edge (#3210).
                     // In a view without bearing, the part of the tile that the clip keeps goes onto whole pixels: the neighbors share
                     // each rounded edge, and a device with 2 or 3 pixels for each pixel of the view draws no partial edge either.
-                    if (!pad && !tilt && !it.matrix[1] && !it.matrix[2]) {
+                    if (!tilt && !it.matrix[1] && !it.matrix[2]) {
                         const [x0, y0, x1, y1] = it.clip.map(v => v / Q), k = [0, 1].map(d => {
                             const a = it.matrix[d * 3] * Q, b = it.matrix[4 + d], lo = a * (d ? y0 : x0) + b, hi = a * (d ? y1 : x1) + b, f = (Math.round(hi) - Math.round(lo)) / (hi - lo);
                             return [a * f, Math.round(lo) - a * f * (d ? y0 : x0)];
@@ -1471,13 +1473,15 @@ export function svgParts(s: SVGScene): SVGParts {
                     const look = (kt: number, kd: number) => {
                         const pat: number[] = [], wt = kt === 1 ? w : Math.max((w + 1) * kt - 1, w * kt / 4), gp0 = fill ? 0 : gapOf(f) * kt, sw = gp0 > 0 ? gp0 + 2 * wt : wt;
                         let da = '';
-                        if (dash) { for (const d of dash) { pat.push(d * Math.max(w, 0.5) * kd); da += (da ? ' ' : '') + num(pat[pat.length - 1]); } da = ` stroke-dasharray="${da}"`; }
-                        return [pat, da, wt, (c: string, a: number) => `stroke="${c}" stroke-width="${num(Math.max(sw - blur, sw / 4))}"${alpha('stroke-opacity', a)}${gp0 > 0 ? ` data-gap="${num(gp0)}"` : ''}`] as const;
+                        // (`sh`: line-dash-offset in pixels, as a stroke-dashoffset from 0 to the period. A value that grows moves the dashes toward the end of the line, #4362.)
+                        let sh = 0;
+                        if (dash) { for (const d of dash) { pat.push(d * Math.max(w, 0.5) * kd); da += (da ? ' ' : '') + num(pat[pat.length - 1]); } da = ` stroke-dasharray="${da}"`; const per = pat.reduce((t, v) => t + v, 0); sh = per > 0 ? ((-(p.dashOffset.dd ? 0 : p.dashOffset.eval(zoom)) * Math.max(w, 0.5) * kd) % per + per) % per : 0; }
+                        return [pat, da, wt, (c: string, a: number) => `stroke="${c}" stroke-width="${num(Math.max(sw - blur, sw / 4))}"${alpha('stroke-opacity', a)}${gp0 > 0 ? ` data-gap="${num(gp0)}"` : ''}`, sh] as const;
                     };
                     const single = fv && !dash, pieces = tr.pitch > 0 && !fill ? tiltPieces(tr, it.id, b, f, it.scale, dash ? dash.reduce((t, d) => t + d, 0) * Math.max(w, 0.5) / it.scale : 0, single) : null;
                     if (b.progress && L.ramp) {
                         // (One width for the whole line, the mean of its pieces.)
-                        const kt = pieces?.length ? r32(pieces.reduce((t, q) => t + q[3], 0) / pieces.reduce((t, q) => t + q[4], 0) / it.scale) : 1, [pat, da, , sk] = look(kt, kt);
+                        const kt = pieces?.length ? r32(pieces.reduce((t, q) => t + q[3], 0) / pieces.reduce((t, q) => t + q[4], 0) / it.scale) : 1, [pat, da, , sk, sh] = look(kt, kt);
                         wide = null;
                         // `line-gradient` (#3181): each ring is drawn in pieces of one color, at most 64 for the whole line and none
                         // shorter than 4 pixels, cut at the stops of a `step` gradient where they are far enough apart. The pieces
@@ -1513,10 +1517,10 @@ export function svgParts(s: SVGScene): SVGParts {
                                 if (steps) { const t = steps[idx(prog(e))]; e = t === undefined ? total : (t - from) / span * total; }
                                 if (!(total - e >= minLen)) e = total;
                                 const s = steps ? d : d && d - Math.min(lead, (d - c) / 2), t = prog((d + e) / 2), i = steps ? idx(t) - 1 : Math.round(t * 255), ra = ramp![i * 4 + 3];
-                                const cp = fc! > 'r' && (!d || e >= total) ? {half: fc! < 's' ? 0.01 : w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: '', x: (d ? 1 : 0) + (e < total ? 2 : 0), o: s * sc} : undefined;
+                                const cp = fc! > 'r' && (!d || e >= total) ? {half: fc! < 's' ? 0.01 : w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: '', x: (d ? 1 : 0) + (e < total ? 2 : 0), o: s * sc + sh} : undefined;
                                 const q = ringPath(part(s, steps && e < total ? e + 1 / sc : e), false, box, pu, 0, tol, cp, P), k0 = sk(hex([0, 1, 2].map(k => ramp![i * 4 + k] / ra)), ra / 255 * fo);
                                 const add = (key: string, d: string) => d && ra && gm.set(key, [gm.get(key)?.[0] ?? t, (gm.get(key)?.[1] ?? '') + d]);
-                                add(k0 + lj + (da ? da + ` stroke-dashoffset="${num(s * sc)}"` : ''), q);
+                                add(k0 + lj + (da ? da + ` stroke-dashoffset="${num(s * sc + sh)}"` : ''), q);
                                 add(k0 + (fc! < 's' ? ' stroke-linecap="round"' : ''), cp?.e ?? '');
                             }
                         });
@@ -1538,9 +1542,9 @@ export function svgParts(s: SVGScene): SVGParts {
                     const lc = (b.caps && !dash ? linecap(fc, dash) : '') + lj, grp = !!pieces && !single && pieces.length > 1 && a < 1 && !gapOf(f);
                     let fg = '';
                     for (const [kt, kd, geom] of pieces ?? [[1, 1, b.geom] as const]) {
-                        const [pat, da, wt, sk] = look(kt, kd);
-                        const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + set : ''}` : sk(col, grp ? 1 : a) + da + (grp ? '' : lc);
-                        const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
+                        const [pat, da, wt, sk, sh] = look(kt, kd);
+                        const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + set : ''}` : sk(col, grp ? 1 : a) + da + (sh ? ` stroke-dashoffset="${num(sh)}"` : '') + (grp ? '' : lc);
+                        const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: '', o: sh} : undefined;
                         // (A solid line without an offset is joined to the lines of its look below: `joins`.)
                         const d = turn <= 1 && !fill && !dash && !off && !grp && (!pieces || single) ? (gather(key, f), '')
                             : pieces && !single ? pathData({...b, geom}, 0, fill, box, pu, minSize, tol, cap, off, P) : pathData(b, f, fill, box, pu, minSize, tol, cap, off, P);

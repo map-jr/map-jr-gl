@@ -6,6 +6,10 @@
 # "Edit Cloudflare Workers" for the account) and CLOUDFLARE_ACCOUNT_ID, and the zone map-jr.org in that account.
 # Without the secrets, the deploy step writes a notice and the job passes.
 #
+# A pull request builds the site when it changes one of the paths below, or when it has the label `preview`: adding the
+# label builds the preview of a pull request that changes only src/, so that the owner can try the library of that
+# pull request in the playground on a phone. The job "changes" decides; a label other than `preview` builds nothing.
+#
 # A pull request from a branch of this repository also uploads a preview version of the site
 # (`wrangler versions upload --preview-alias pr-<number>`) and keeps one comment on the pull request with its URL. This
 # needs "Preview URLs" turned on for the worker map-jr-site (Workers & Pages, Settings, Domains & Routes), and the token
@@ -17,20 +21,58 @@
 # website/package.json, fetched from npm. Their actions are pinned by commit SHA.
 name: Docs site
 on:
+  # The paths of a pull request are in the job "changes" (the same list as for a push), because a filter of paths here
+  # would stop the run of a pull request that has the label `preview` before any job.
   pull_request:
-    # package.json is here because the header of the site shows the version of the library.
-    paths: ['website/**', 'docs/**', 'examples/**', 'demo/bench.*', 'scripts/site.mjs', 'package.json', '.github/workflows/site.yml']
+    types: [opened, synchronize, reopened, labeled]
   push:
+    # package.json is here because the header of the site shows the version of the library.
     branches: [main]
     paths: ['website/**', 'docs/**', 'examples/**', 'demo/bench.*', 'scripts/site.mjs', 'package.json', '.github/workflows/site.yml']
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: site-${{ github.ref }}
+  # A label other than `preview` gets a group of its own, so that adding it does not cancel a build of the site.
+  group: site-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'preview' && format('-{0}', github.event.label.name) || '' }}
   cancel-in-progress: true
 jobs:
+  changes:
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      site: ${{ steps.files.outputs.site }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          PREVIEW: ${{ contains(github.event.pull_request.labels.*.name, 'preview') }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then echo "site=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$ACTION" = labeled ] && [ "$LABEL" != preview ]; then
+            echo "site=false" >> "$GITHUB_OUTPUT"; echo "The label $LABEL builds nothing." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          if [ "$PREVIEW" = true ]; then
+            echo "site=true" >> "$GITHUB_OUTPUT"; echo "The pull request has the label preview." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename')
+          if grep -Eq '^(website/|docs/|examples/|demo/bench\.|scripts/site\.mjs$|package\.json$|\.github/workflows/site\.yml$)' <<< "$files"; then
+            echo "site=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "site=false" >> "$GITHUB_OUTPUT"
+            echo "No file of the site changed; add the label preview to build its preview." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
   site:
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 35
     permissions:

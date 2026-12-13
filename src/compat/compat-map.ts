@@ -591,6 +591,12 @@ export class Map extends CoreMap {
     /** Returns the step of the zoom that the option `zoomSnap` or `setZoomSnap` set, or 0 when the zoom does not snap. */
     getZoomSnap() { return this.zoomSnap; }
     private zoomSnap = 0;
+    /**
+     * @internal The longitude of the copy of the world that `project` draws at, which `getLngLat()` of a `Marker` and a
+     * `Popup` gives, as MapLibre's `smartWrap` does: the copy nearest the center, or -180..180 without copies of the world
+     * and on the globe (#4311).
+     */
+    shownLng(lng: number) { return this.tr.copies && !this.tr.globeness ? lng + 360 * Math.round((this.tr.lng - lng) / 360) : Math.abs(lng) > 180 ? new LngLat(lng, 0).wrap().lng : lng; }
     private snapped<T extends {zoom?: number}>(o: T, down?: boolean): T {
         const s = this.zoomSnap;
         return o.zoom === undefined || !(s > 0) ? o : {...o, zoom: (down ? Math.floor(o.zoom / s + 1e-10) : Math.round(o.zoom / s)) * s};
@@ -885,6 +891,8 @@ export class Map extends CoreMap {
     }
     /** As in MapLibre GL JS, a GeoJSON source without `buffer` keeps 128 pixels around each tile (the main entry keeps 16). */
     protected geojsonBuffer() { return 128; }
+    // (A vector source without `sparse` is not sparse, as in the style specification and MapLibre GL JS; #4316.)
+    protected sparse() { return false; }
     /** As in MapLibre GL JS, a raster layer without `raster-fade-duration` fades a tile in over 300 ms (the main entry shows it at once). */
     protected rasterFade() { return 300; }
     private keepExpired = false;

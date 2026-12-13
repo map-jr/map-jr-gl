@@ -177,6 +177,22 @@ renderElement(): attributes.<attribute> is dropped, because the element already 
 server render: "allowHosts" refuses <url>, because only an http: or https: URL of a listed host, or a data: URL, passes. Write an http: or https: URL of a host in "allowHosts", or a data: URL.
 ```
 
+## E4104
+
+`Warning` `Main API` `Development build only`
+
+```text
+<call>: "occludedOpacity" has an effect only on a marker, so a popup keeps its full opacity. Remove "occludedOpacity", or remove "popup: true".
+```
+
+## E14104
+
+`Warning` `Main API` `Development build only`
+
+```text
+<call>: "occludedOpacity" is <opacity>, which is not a number from 0 to 1. Write for example occludedOpacity: 0.2, or occludedOpacity: 1 to keep the marker fully shown.
+```
+
 ## E5
 
 `Warning` `Main API` `Development build only`
@@ -299,6 +315,22 @@ server render: the layer "<id>" has a line-blur that differs between features, a
 
 ```text
 <member> is not available in @map-jr/map-jr-gl/maplibre-compat. Remove the use, or see docs/reference/maplibre-differences.md for what replaces it.
+```
+
+## E4107
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E4107 https://map-jr.org/e/4107 projection=… center=… parallels=… defaultCenter=… defaultParallels=…
+```
+
+`Development build`
+
+```text
+The projection "<projection>" cannot take the center [<center>] and the parallels [<parallels>], so it uses the center [<defaultCenter>] and the parallels [<defaultParallels>]. Give "center" as [longitude, latitude] and "parallels" as two latitudes between -90 and 90 whose sum is not 0.
 ```
 
 ## E8
@@ -1515,6 +1547,350 @@ The workers sent 200 different warnings. Later ones are not shown.
 server render: the layer "<layerId>" is not drawn, because the server render does not draw <kind>. The map draws it in the browser. To leave it out of the server render without this warning, set overrides: {"<layerId>": {hidden: true}}.
 ```
 
+## E4435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E4435 https://map-jr.org/e/4435 fn=… type=… type=…
+```
+
+`Development build`
+
+```text
+<fn>(): the source has "type": <type>. Pass a source object of type "Tile", or leave "type" out.
+```
+
+```text
+<fn>(): the source has "type": <type>. Pass a source object of type "<kind>", or leave "type" out.
+```
+
+## E14435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E14435 https://map-jr.org/e/14435 at=…
+```
+
+`Development build`
+
+```text
+querySource(): the place <at> is not a tile {z, x, y}, a rectangle [west, south, east, north] with west <= east, or a position [lng, lat]. Pass one of these.
+```
+
+## E24435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E24435 https://map-jr.org/e/24435 fn=… what=… needed=… zoom=… maxTiles=… lowerZoom=… smaller=…
+```
+
+`Development build`
+
+```text
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than "maxTiles" (<maxTiles>). Pass a lower "zoom" (<fit> needs <fit>), a smaller rectangle or a larger "maxTiles".
+```
+
+```text
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than "maxTiles" (<maxTiles>). Pass a lower "zoom" (<fit> needs <fit>), fewer positions or a larger "maxTiles".
+```
+
+```text
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than "maxTiles" (<maxTiles>). Pass a smaller rectangle or a larger "maxTiles".
+```
+
+```text
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than "maxTiles" (<maxTiles>). Pass fewer positions or a larger "maxTiles".
+```
+
+## E34435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E34435 https://map-jr.org/e/34435 count=… maxSamples=… fewer=…
+```
+
+`Development build`
+
+```text
+queryElevation(): the call has <count> samples, more than "maxSamples" (<maxSamples>). Pass a larger "spacing", a shorter line or a larger "maxSamples".
+```
+
+```text
+queryElevation(): the call has <count> samples, more than "maxSamples" (<maxSamples>). Pass fewer positions or a larger "maxSamples".
+```
+
+## E44435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E44435 https://map-jr.org/e/44435
+```
+
+`Development build`
+
+```text
+queryElevation(): "at" is not a position [lng, lat], a list of positions or a GeoJSON LineString. Pass one of these.
+```
+
+## E54435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E54435 https://map-jr.org/e/54435 fn=… failed=… first=…
+```
+
+`Development build`
+
+```text
+<fn>(): every tile of the call failed (<failed>). The first failure: <first>
+```
+
+## E64435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E64435 https://map-jr.org/e/64435 fn=… total=…
+```
+
+`Development build`
+
+```text
+<fn>(): the call took longer than the "timeout" of <total> ms. Pass a larger "timeout", or 0 for no limit.
+```
+
+## E74435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E74435 https://map-jr.org/e/74435 fn=… refused=…
+```
+
+`Development build`
+
+```text
+<fn>(): "allowHosts" refuses <refused>. Add its host to "allowHosts", or write an http: or https: URL of a listed host.
+```
+
+## E84435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E84435 https://map-jr.org/e/84435 fn=… option=… amount=…
+```
+
+`Development build`
+
+```text
+<fn>(): "<option>" is <amount>. Pass a number that is 0 (no limit) or more.
+```
+
+## E104435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E104435 https://map-jr.org/e/104435 spacing=…
+```
+
+`Development build`
+
+```text
+queryElevation(): "spacing" is <spacing>. Pass a distance in meters above 0, or leave "spacing" out to sample the vertices only.
+```
+
+## E114435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E114435 https://map-jr.org/e/114435 tile=… minzoom=…
+```
+
+`Development build`
+
+```text
+querySource(): the tile <tile> is below the "minzoom" (<minzoom>) of the source. Pass a tile of zoom <minzoom> or more.
+```
+
+## E124435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E124435 https://map-jr.org/e/124435 shown=… reason=…
+```
+
+`Development build`
+
+```text
+queryElevation(): the tile <shown> could not be decoded (<reason>). The built-in decoder reads PNG and lossless WebP; pass "decodeImage" for another format.
+```
+
+## E134435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E134435 https://map-jr.org/e/134435 fn=… allowHosts=…
+```
+
+`Development build`
+
+```text
+<fn>(): "allowHosts" is <allowHosts>. Pass a list of host names without a scheme, a port or a path, for example ["tiles.example.com"].
+```
+
+## E144435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E144435 https://map-jr.org/e/144435 fn=… requested=…
+```
+
+`Development build`
+
+```text
+<fn>(): the request to <requested> was redirected more than 5 times.
+```
+
+## E154435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E154435 https://map-jr.org/e/154435 radius=…
+```
+
+`Development build`
+
+```text
+querySource(): "radius" is <radius>. Pass a number that is 0 (no limit) or more.
+```
+
+## E164435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E164435 https://map-jr.org/e/164435 fn=… type=…
+```
+
+`Development build`
+
+```text
+<fn>(): the source is not an object. Pass a source object of type "Tile", as in a style.
+```
+
+```text
+<fn>(): the source is not an object. Pass a source object of type "<kind>", as in a style.
+```
+
+## E174435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E174435 https://map-jr.org/e/174435 to=…
+```
+
+`Development build`
+
+```text
+the request to <to> was aborted.
+```
+
+## E194435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E194435 https://map-jr.org/e/194435 fn=… what=… needed=… zoom=… hardTiles=… lowerZoom=… smaller=…
+```
+
+`Development build`
+
+```text
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than the <HARD_TILES> that "maxTiles: 0" allows. Pass a lower "zoom" (<fit> needs <fit>), a smaller rectangle.
+```
+
+```text
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than the <HARD_TILES> that "maxTiles: 0" allows. Pass a lower "zoom" (<fit> needs <fit>), fewer positions.
+```
+
+```text
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than the <HARD_TILES> that "maxTiles: 0" allows. Pass a smaller rectangle.
+```
+
+```text
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than the <HARD_TILES> that "maxTiles: 0" allows. Pass fewer positions.
+```
+
+## E204435
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E204435 https://map-jr.org/e/204435 count=… fewer=…
+```
+
+`Development build`
+
+```text
+queryElevation(): the call has <count> samples, more than the 1000000 that "maxSamples: 0" allows. Pass a larger "spacing", a shorter line.
+```
+
+```text
+queryElevation(): the call has <count> samples, more than the 1000000 that "maxSamples: 0" allows. Pass fewer positions.
+```
+
 ## E1436
 
 `Error` `Both entries`
@@ -1893,6 +2269,32 @@ setMinPitch(<p>): the pitch must be between 0 and the largest pitch, <maxPitch>.
 
 ```text
 <member> has no effect: this library does not have that feature.
+```
+
+## E4345
+
+`Error` `Main API`
+
+The last argument is the listener. The call does not throw: the map fires an "error" event, and the call returns a function that does nothing.
+
+`Production build`
+
+```text
+[map-jr-gl] E4345 https://map-jr.org/e/4345
+```
+
+`Development build`
+
+```text
+<method>(): the last argument is not a function.
+```
+
+```text
+<method>(): the last argument is not the listener function, or the call has too many arguments. Write watchSource(sourceId, listener), watchSource(sourceId, options, listener) or watchSource(sourceId, at, options, listener).
+```
+
+```text
+<method>(): the last argument is not the listener function, or the call has too many arguments. Write watchFeatures(listener), watchFeatures(options, listener) or watchFeatures(at, options, listener).
 ```
 
 ## E10045
@@ -2471,6 +2873,14 @@ styles(): preview has "center" without "zoom", so the pictures show the view of 
 setTransformCameraUpdate: the function <bad>. The map ignores that result. Return only finite numbers for center, zoom, bearing, pitch and roll.
 ```
 
+## E4361
+
+`Warning` `Main API` `Development build only`
+
+```text
+sources: "live.trail.positions" of the source "<source id>" is <positions>, which is not a whole number of 0 or more. The map keeps the whole number of positions below it, and no line for a value below 1 or a value that is not a number. Write for example trail: {positions: 600}.
+```
+
 ## E11561
 
 Removed after 0.12.0.
@@ -2487,6 +2897,38 @@ Removed after 0.12.0.
 
 ```text
 setNow(): only now() and isTimeFrozen() follow the frozen time. The animations of the map do not freeze. See "What is different" in docs/reference/maplibre-differences.md.
+```
+
+## E14361
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E14361 https://map-jr.org/e/14361 source=… trail=…
+```
+
+`Development build`
+
+```text
+sources: "live.trail.positions" of the source "<source>" is <trail>, and a trail keeps at most 10000 positions, so it keeps 10000. Write a number up to 10000, or put the older positions in a source without "live".
+```
+
+## E24361
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E24361 https://map-jr.org/e/24361 id=… source=…
+```
+
+`Development build`
+
+```text
+layers: the layer "<id>" has "line-gradient", which a trail of the live source "<source>" does not draw, so the line has its "line-color". Use "line-color", or a source without "live" for a line with a gradient.
 ```
 
 ## E63
@@ -2551,6 +2993,14 @@ the request for the <resource> <url> failed: <reason>
 Popup.setHTML(): this page requires Trusted Types, and the HTML is a string. Pass a TrustedHTML from a policy of the page, or call setTrustedTypesPolicy() of @map-jr/map-jr-gl/maplibre-compat with that policy first.
 ```
 
+## E4363
+
+`Warning` `Main API` `Development build only`
+
+```text
+sources: "extrapolate" of the option "live" of the source "<source id>" is <extrapolate>, which is not a number of milliseconds above 0, so its points stop at each position. Write for example live: {glide: 1000, extrapolate: 3000}.
+```
+
 ## E10063
 
 `Error` `Both entries`
@@ -2581,6 +3031,18 @@ The source "<source name>" has no "tiles" and no "url". Give it one of them.
 
 ```text
 The Trusted Types policy of the page (setTrustedTypesPolicy) refused the attribution, so the map shows none. Let the createHTML of the policy accept the HTML of the attribution of the sources.
+```
+
+## E14363
+
+`Warning` `Main API` `Development build only`
+
+```text
+data: a feature of the live source "<source id>" has a number in "<property>" but not in "heading", so its point stops at each position. Give "speed" in meters per second and "heading" in degrees clockwise from north, or neither.
+```
+
+```text
+data: a feature of the live source "<source id>" has a number in "<property>" but not in "speed", so its point stops at each position. Give "speed" in meters per second and "heading" in degrees clockwise from north, or neither.
 ```
 
 ## E464
@@ -2939,6 +3401,22 @@ server render: "<option name>" is <size>. Pass the <option name> in CSS pixels a
 server render: "<option name>" is <size>. Pass the <option name> in CSS pixels as a number greater than 0, for example <option name>: 500.
 ```
 
+## E1870
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E1870 https://map-jr.org/e/1870 property=… id=…
+```
+
+`Development build`
+
+```text
+animations: "<property>" of the layer "<id>" is not a number or a color, and it is not animated. Animate a number or a color.
+```
+
 ## E4070
 
 `Warning` `Both entries`
@@ -2969,6 +3447,22 @@ The layer "<layer>" is left out: <reason>. Correct its paint, layout or filter v
 
 ```text
 addLayer: the layer "<id>" names the source "<source>", which the style does not have. Add the source first.
+```
+
+## E11870
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E11870 https://map-jr.org/e/11870 property=… id=…
+```
+
+`Development build`
+
+```text
+animations: "<property>" of the layer "<id>" has a value for each feature, and only a value for the whole layer is animated. Use a value without "get" and "feature-state".
 ```
 
 ## E14070
@@ -3003,6 +3497,22 @@ The source "<source name>" has no list of tile URLs in "tiles". Give "tiles" as 
 addSource: the style has a source with the id "<id>" already. Remove that source first, or use another id.
 ```
 
+## E21870
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E21870 https://map-jr.org/e/21870 source=… geometryType=…
+```
+
+`Development build`
+
+```text
+data: the source "<source>" has the option "live", which draws Point features only, and a <geometryType> is left out. Put lines and polygons in a source without "live".
+```
+
 ## E24070
 
 `Warning` `Both entries`
@@ -3019,6 +3529,22 @@ addSource: the style has a source with the id "<id>" already. Remove that source
 font-faces: the face of "<font name>" has a "url" that is not a URL or a "unicode-range" that is not a list, and it is left out. Correct that face.
 ```
 
+## E31870
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E31870 https://map-jr.org/e/31870 source=…
+```
+
+`Development build`
+
+```text
+data: a feature of the source "<source>" has no "id", and the option "live" needs one to move the point. Give each feature an "id" at the top level of the feature.
+```
+
 ## E34070
 
 `Warning` `Both entries`
@@ -3033,6 +3559,38 @@ font-faces: the face of "<font name>" has a "url" that is not a URL or a "unicod
 
 ```text
 The entry at index <index> of "sprite" has no "url", and it is left out. Give each entry an "id" and a "url".
+```
+
+## E41870
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E41870 https://map-jr.org/e/41870 source=…
+```
+
+`Development build`
+
+```text
+data: the source "<source>" has the option "live", which takes GeoJSON objects and not a URL. Load the GeoJSON with fetch() and pass the object.
+```
+
+## E51870
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E51870 https://map-jr.org/e/51870 id=… type=… source=…
+```
+
+`Development build`
+
+```text
+layers: the layer "<id>" is of the type "<type>", and the source "<source>" has the option "live", which only "circle" layers draw, and "line" layers when the source has "live.trail". Use a circle layer, give the source "trail", or use a source without "live" for this layer.
 ```
 
 ## E4071
@@ -3065,7 +3623,7 @@ new Map(): "<member>" is not an option of the map, so it has no effect. Did you 
 
 `Warning` `Both entries`
 
-A property of a GeoJSON feature is an object whose own "toString" and "valueOf" are not functions (for example {"toString": 1, "valueOf": 1}), and "text-field" or "icon-image" reads it with a token, an expression or "concat", "format", "upcase" or "downcase". Such a value cannot become text. It gives no text, and the other features of the source are drawn.
+A property of a GeoJSON feature is an object whose own "toString" and "valueOf" are not functions (for example {"toString": 1, "valueOf": 1}), and "text-field" or "icon-image" reads it with a token, or "icon-image" reads it with an expression. Such a value cannot become text. It gives no text, and the other features of the source are drawn.
 
 `Production build`
 
@@ -3215,6 +3773,24 @@ server render: the decoded images of the render would hold more than <PIXEL_BUDG
 controls: an item has no "key", so the map leaves it out. Build each item with a function such as navigation() or custom().
 ```
 
+## E4280
+
+`Warning` `Both entries`
+
+A GeoJSON geometry has null or text where a ring, a line or a position belongs, for example {"type": "Polygon", "coordinates": [null]}. The whole feature is left out and the other features of the source are drawn. MapLibre GL JS fails the whole source for null and draws the other features for text.
+
+`Production build`
+
+```text
+[map-jr-gl] E4280 https://map-jr.org/e/4280
+```
+
+`Development build`
+
+```text
+GeoJSON: a feature has a geometry with a part that is not an array (for example null or text where a ring, a line or a position belongs), so the whole feature is left out. Write each ring, line and position as an array.
+```
+
 ## E1582
 
 `Warning` `Server renderer`
@@ -3253,6 +3829,24 @@ number-format: Intl.NumberFormat does not accept the options <options> (<message
 
 ```text
 <where>: this is a <group> property. The map reads it here all the same, but MapLibre GL JS rejects the style. Move it to "<group>".
+```
+
+## E4283
+
+`Warning` `Both entries`
+
+A GeoJSON position has a coordinate that is not a finite number, for example [0, Infinity] or [NaN, 1]. The feature is left out and the other features of the source are drawn. MapLibre GL JS does not fail the source and has no warning.
+
+`Production build`
+
+```text
+[map-jr-gl] E4283 https://map-jr.org/e/4283
+```
+
+`Development build`
+
+```text
+GeoJSON: a feature has a position that is not an array of two finite numbers, so the whole feature is left out. Write each position as [longitude, latitude].
 ```
 
 ## E11683
@@ -3659,6 +4253,24 @@ A `<MapJrImage>` has no `alt`. The image is shown, and a screen reader has no te
 
 ```text
 <MapJrImage>: the image has no "alt". Write what the map shows, for example alt="Map of the old town of Bern", so that a screen reader can read it.
+```
+
+## E4295
+
+`Warning` `Both entries`
+
+"upcase" or "downcase" gets an object or an array, for example from ["get", "o"] where the property "o" is an object. Only a string has an upper or a lower case, and MapLibre GL JS also reports an error for it, so the expression gives no text.
+
+`Production build`
+
+```text
+[map-jr-gl] E4295 https://map-jr.org/e/4295 where=…
+```
+
+`Development build`
+
+```text
+<where>: the value is an object or an array, not a string, so it gives no text. Give it a string.
 ```
 
 ## E10495

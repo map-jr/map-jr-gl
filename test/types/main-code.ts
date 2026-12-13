@@ -49,6 +49,10 @@ map.queryFeatures({x: 10, y: 10}).then(found => { const g = found[0]?.geometry; 
 map.watchSource('rain', FIXED, {zoom: 10}, features => console.log(features.length, features[0]?.type));
 map.queryFeatures({layers: ['places']}).then(found => console.log(found[0]?.layer.id));
 map.watchFeatures(undefined, {layers: ['places']}, features => console.log(features[0]?.layer.id));
+map.watchFeatures(features => console.log(features.length));
+map.watchFeatures({layers: ['places']}, features => console.log(features[0]?.layer.id));
+map.watchSource('rain', features => console.log(features.length));
+map.watchSource('rain', {zoom: 10}, features => console.log(features[0]?.type));
 // Options in a variable: the features are those that the style layers draw.
 const asked: FeatureOptions = Math.random() < 0.5 ? {layers: ['places']} : {};
 map.queryFeatures(NYC, asked).then(found => console.log(found.length, found[0]?.properties, found[0]?.state));

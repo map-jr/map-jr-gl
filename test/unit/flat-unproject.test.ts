@@ -5,7 +5,8 @@
 // (From zoom 8 the map is Mercator and does not use the plane.)
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, globeStops} from '../../src/geo/geo.ts';
+import {globeStops} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {of} from '../../src/geo/reproject.ts';
 
 const W = 1000, H = 640;

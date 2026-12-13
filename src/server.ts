@@ -1,5 +1,6 @@
 import type {LngLatBoundsInput} from './geo/lnglat.ts';
-import {EXTENT, MAX_PITCH, TILE_SIZE, Transform, projectionOf, type TileID, demLevel, fitBox, flatName, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
+import {EXTENT, MAX_PITCH, TILE_SIZE, projectionOf, type TileID, demLevel, fitBox, flatName, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
+import {EngineTransform as Transform} from './geo/engine-transform.ts';
 import {SSR_KEY, applySSROverrides, type SSROverrides, compileLayer, loadSprite, promoteIds, geometrySeeds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style/style.ts';
 import {TileBuilder, type ElevationTile} from './tiles/tiles.ts';
 import {encodePNG, reliefTile, shadeTile, tileImage} from './server/hillshade.ts';
@@ -598,7 +599,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // The `sky` and the `light` of the options take the place of those of the style, and `null` removes them, as in the map (#4136).
     for (const k of ['sky', 'light'] as const) if (o[k] !== undefined) { full = {...full}; if (o[k]) full[k] = o[k]; else delete full[k]; }
     // A cache of its own: the data of a GeoJSON source is fetched again for each render, within the limits of that render (#3219).
-    const style = await resolveStyle(full, request('source'), base, undefined, undefined, undefined, new WeakMap());
+    const style = await resolveStyle(full, request('source'), base, undefined, undefined, undefined, undefined, new WeakMap());
     // A custom encoding with a factor that is not finite is read as `mapbox`, as in the map (E590 there), with one warning for each source.
     for (const [source, src] of Object.entries(style.sources)) {
         const bad = (e?: string | number[]) => typeof e == 'object' && !e.every(Number.isFinite);
@@ -625,7 +626,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const state: Record<string, unknown> = {...style.state};
     state['color-scheme'] = o.colorScheme === 'dark' ? 'dark' : 'light';
     for (const [k, v] of Object.entries(o.globalState ?? {})) if (v != null) state[k] = v;
-    compileFor({g: state, f: {}});
+    const states = {g: state, f: {}};
+    compileFor(states);
     const layers = style.layers.map(compileLayer).filter((l): l is CompiledLayer => !!l);
     const tr = new Transform();
     tr.width = o.width; tr.height = o.height;
@@ -660,8 +662,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     if (f.padding) { tr.padding = sides(f.padding) as Transform['padding']; tr.constrain(); }
     // The server render draws the flat projections in Mercator (#3208): it warns once per process, as E395 does.
     // (The name in the warning is one of these, never text of the style. Another name is a projection of `addProjection`, flat as `equal-earth` is.)
-    const known = ['equal-earth', 'equirectangular'].find(n => text.includes(`"${n}"`));
-    if (!warnedProjection && !tr.globe && globenessAt(typeof type == 'string' && !known && type !== 'mercator' && type !== 'identity' ? [4, 1, 8, 0] : globeStops(type), tr.zoom) > 0) {
+    const known = ['equal-earth', 'equirectangular', 'albers', 'lambert-conformal-conic'].find(n => text.includes(`"${n}"`));
+    if (!warnedProjection && !tr.globe && globenessAt(typeof type == 'string' && type !== 'mercator' && type !== 'identity' ? [4, 1, 8, 0] : globeStops(type), tr.zoom) > 0) {
         warnedProjection = true;
         const projectionName = known ? `the projection "${known}"` : 'a projection of addProjection';
         warn(`[map-jr-gl] E13208 server render: the server render draws ${projectionName} as a flat Mercator map, and the map draws it in the browser. This warning is written once. With the projection {type: "mercator"}, the render writes no warning.`);
@@ -742,8 +744,11 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // With `missing`, an image that the server does not have (404) or that is empty (204) gives '', as a vector tile of 404 or
     // 204 is an empty tile: a raster tile draws nothing, and an image source is left out with a warning (#3203).
     // (`seen` gets the bytes of the image.)
+    // (`empty`: the URLs that answered 204. An empty raster tile draws nothing and keeps its ancestor from showing, as in the map (#4336).)
+    const empty = new Set<string>();
     const dataURI = async (kind: string, url: string, missing?: boolean, seen?: (b: Uint8Array) => void) => {
         const res = await request(kind, missing)(url);
+        if (res.status === 204) empty.add(url);
         if (res.status === 404 || res.status === 204) return '';
         if (!res.ok) throw httpError(kind, show(url), res.status);
         const b = new Uint8Array(await res.arrayBuffer());
@@ -841,7 +846,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         // (`tiles` of the result are those that the live map requests, at the zoom of the render, whatever `tileZoomOffset` is.)
         // (Not the tiles of a PMTiles archive: a page cannot request a `pmtiles://` URL.)
         if (v) for (const id of dz ? cover(source, src.minzoom, src.maxzoom, src.tileSize) : ideal) if (!outside(src, id.z, id.x, id.y)) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX)) urls.push(url); }
+        const urlOf = new Map<string, string>();
         const rasters = new Map<string, Promise<TileImage | ElevationTile | string | 0 | false | null | undefined>>();
+        const ancestors = new Map<string, Promise<TileIR | null>>();
         let extra = 0;
         // (The bytes of the raster tiles whose header allows alpha, for the image of the view below.)
         const tileBytes = new Map<TileImage, Uint8Array>();
@@ -861,22 +868,46 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             // A raster tile of a PMTiles archive is read from the archive and always embedded, because a browser cannot load a
             // `pmtiles://` URL. A tile that the archive or the server does not have, or that is empty, gets no image.
             // The map draws the part of a loaded ancestor in its place (`renderItems`), so the render asks for the ancestors of
-            // a missing tile, up to `minzoom` and within `maxTiles`, each once for all of its children. An ancestor that fails leaves the hole (#3309).
+            // a missing tile, up to `minzoom` and at most 10 levels above, as in the map (#4340), within `maxTiles`, each once for all
+            // of its children. An ancestor that fails leaves the hole (#3309).
             if (pixels) {
-                for (let dz = 0; dz <= id.z - src.minzoom; dz++) {
+                for (let dz = 0; dz <= Math.min(10, id.z - src.minzoom); dz++) {
                     const key = `${id.z - dz}/${id.x >> dz}/${id.y >> dz}`;
                     let one = rasters.get(key);
                     if (!one) {
                         if (dz && ++extra + ideal.length > tr.maxTiles) throw tooMany(source);
-                        const get = rasterTile(tileURL(src, id.z - dz, id.x >> dz, id.y >> dz, o.highDensity ? 2 : 1));
+                        const tile = tileURL(src, id.z - dz, id.x >> dz, id.y >> dz, o.highDensity ? 2 : 1), get = rasterTile(tile);
                         rasters.set(key, one = dz ? get.catch(() => undefined) : get);
+                        urlOf.set(key, tile);
                     }
                     const got = await one;
                     if (got) { loaded.set(key, typeof got === 'string' ? {href: got} : got as TileImage); return; }
+                    if (empty.has(urlOf.get(key)!)) return;
                 }
                 return;
             }
-            loaded.set(id.key, await builder.loadIR({id: req++, source, url, at: [id.z, id.x, id.y], z: id.z, overscaled: (id.z >= maxzoom || dz < 0) && Math.floor(tr.zoom), maxZoom: v ? tr.maxZoom : undefined}));
+            const ask = (url: string, cut?: [number, number, number], again?: boolean) => builder.loadIR({id: req++, source, url, at: [id.z, id.x, id.y], cut, again, z: id.z, overscaled: (id.z >= maxzoom || dz < 0) && Math.floor(tr.zoom), maxZoom: v ? tr.maxZoom : undefined});
+            let ir = await ask(url);
+            // A vector tile of a `sparse` source that the server does not have (404, or none in a PMTiles archive) is built from
+            // its nearest ancestor that the server has, cut to the tile and laid out at the zoom of the tile, as the map does
+            // (`standIn` in engine.ts). Each ancestor is requested once for all of its children, within `maxTiles`. An ancestor
+            // that fails ends the search and leaves the tile empty (#4325).
+            if (ir.empty && src.sparse) for (let up = 1; up <= id.z - src.minzoom; up++) {
+                const cut: [number, number, number] = [id.z - up, id.x >> up, id.y >> up], key = cut.join('/');
+                let has = ancestors.get(key), first = false;
+                if (!has) {
+                    if (++extra + ideal.length > tr.maxTiles) throw tooMany(source);
+                    first = true;
+                    ancestors.set(key, has = ask(tileURL(src, ...cut, o.highDensity ? 2 : 1), cut).catch(() => null));
+                }
+                const got = await has;
+                if (got === null) break;
+                if (got.empty) continue;
+                // (The first child got its cut from the request of the ancestor. Another one is cut from the bytes that the builder keeps.)
+                ir = first ? got : await ask(tileURL(src, ...cut, o.highDensity ? 2 : 1), cut, true).catch(() => ir);
+                break;
+            }
+            loaded.set(id.key, ir);
         }));
         const list = renderItems(tr, ideal, k => loaded.get(k));
         // A raster tile reaches a pixel under its neighbors, and in a turned or tilted view, on 3D terrain and on the globe its
@@ -1132,6 +1163,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const cos = p.dash.dd || p.dash.eval(z) ? 2 : p.cap.eval(z) !== 'round' ? 1 - 1 / (2 * w * w) : p.join.dd || p.join.eval(z) !== 'round' ? 2 * (w / (w + 1)) ** 2 - 1 : -1;
         strictest.set(k, Math.max(strictest.get(k) ?? -1, cos));
     }
+    // (svgParts compiles the sky and the light, after the awaits of the requests, while another render that runs at the
+    // same time can have set its global state for the expressions: #4376.)
+    compileFor(states);
     const parts = svgParts({
         tr, layers, items, pictures, views, labels, sky: style.sky as Record<string, unknown> | undefined, light: style.light, sprite, density: o.highDensity ? 2 : 1, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label,
         rootAttrs, firstView, precision: step,

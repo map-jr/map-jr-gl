@@ -138,8 +138,8 @@ on in the new engine for the time that is left and fires one `moveend` at its en
 the restart, the camera goes to the target at once.
 
 A map that renders in a worker starts again on the main thread when the worker loses the context before its first
-frame or twice within 10 seconds, or renders no frame for 5 seconds after a start (it fires `webglcontextlost`
-first). With `renderer: 'worker'`, the map then warns.
+frame or twice within 10 seconds, renders no frame for 5 seconds after a start, or later stops answering the map for
+more than 10 seconds (it fires `webglcontextlost` first). With `renderer: 'worker'`, the map then warns.
 
 When the main thread also loses the context before its first
 frame, or renders no frame for 15 seconds, the map fires `error` and does not start again. Time in which the page is

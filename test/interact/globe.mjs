@@ -6,6 +6,28 @@ import {readFileSync} from 'node:fs';
 import {PNG} from 'pngjs';
 
 export default async function globe({page, mode, workerCan}) {
+    // #4104: in the main API, a marker of overlay() on the far side of the globe takes `occludedOpacity` (default 0.2, here
+    // 0.5 and then 0.3 after update()), and one on the near side keeps its full opacity.
+    {
+        const r = await page.evaluate(async renderer => {
+            const {createMap} = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:50'}));
+            const map = createMap(el, {renderer, attribution: false, projection: {type: 'globe'}, initialView: {center: [10, 30], zoom: 1.5},
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ddd'}}]}});
+            try {
+                // (The code of the globe loads on demand: wait until the far marker is covered, for up to 10 s.)
+                const [far, near, plain] = [0, 1, 2].map(() => Object.assign(document.createElement('div'), {style: 'width:20px;height:20px;background:red'}));
+                const o = map.overlay(far, {lngLat: [-140, 0], occludedOpacity: 0.5}); map.overlay(near, {lngLat: [10, 30], occludedOpacity: 0.5}); map.overlay(plain, {lngLat: [-140, 0]});
+                const opacity = e => getComputedStyle(e).opacity;
+                for (let t = 0; t < 100 && opacity(far) !== '0.5'; t++) await new Promise(r => setTimeout(r, 100));
+                const first = [opacity(far), opacity(near), opacity(plain)];
+                o.update({lngLat: [-140, 0], occludedOpacity: 0.3});
+                return [...first, opacity(far)];
+            } finally { map.destroy(); el.remove(); }
+        }, mode);
+        check(`[${mode}] the globe: a marker of overlay() on the far side takes occludedOpacity (default 0.2), and one on the near side is whole (#4104)`,
+            JSON.stringify(r) === '["0.5","1","0.2","0.3"]', JSON.stringify(r));
+    }
     // The globe (#463): a map with the projection globe draws a sphere (the corners of the canvas stay empty), places
     // a point where `project` says, turns under a drag as in MapLibre GL JS, and turns into Mercator at zoom 12.
     // A second map on the page with Mercator is not affected.

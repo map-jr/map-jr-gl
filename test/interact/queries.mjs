@@ -445,6 +445,39 @@ export default async function queries({page, mode}) {
             (status === 404 ? on[0] > 200 && on[1] < 50 && on[3] === 255 : on[3] === 0) && off[3] === 0, JSON.stringify({on, off}));
     }
 
+    // In the main entry a vector source is sparse unless the style or its TileJSON sets `sparse: false` (#4316): without `sparse`
+    // the tile of zoom 2 that answers 404 draws its ancestor 0/0/0 (red), and `sparse: false`, in the style or in the TileJSON
+    // of a `url`, draws nothing there. (The check of #2761 above shows that the compat entry draws nothing without `sparse`.)
+    {
+        const v = n => { const o = []; while (n > 127) { o.push(n & 127 | 128); n >>>= 7; } o.push(n); return o; };
+        const zz = n => (n << 1) ^ (n >> 31), len = a => [...v(a.length), ...a];
+        const feature = [0x18, 3, 0x22, ...len([9, ...v(zz(0)), ...v(zz(0)), 26, ...v(zz(4096)), ...v(zz(0)), ...v(zz(0)), ...v(zz(4096)), ...v(zz(-4096)), ...v(zz(0)), 15])];
+        const body = Buffer.from([0x1a, ...len([0x78, 2, 0x0a, 1, 0x61, 0x12, ...len(feature), 0x28, 0x80, 0x20])]);
+        const path = `/sparse4316-${mode}/`;
+        await page.route(u => u.pathname.startsWith(path), r => {
+            const url = r.request().url();
+            if (url.endsWith('/tiles.json')) return r.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({tilejson: '3.0.0', tiles: [url.replace('tiles.json', '{z}/{x}/{y}.pbf')], minzoom: 0, maxzoom: 2, sparse: false})});
+            return url.includes('/0/0/0.') ? r.fulfill({status: 200, contentType: 'application/x-protobuf', body}) : r.fulfill({status: 404});
+        });
+        const draw = source => page.evaluate(async ([path, source, renderer]) => {
+            const {createMap} = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
+            const tiles = {type: 'vector', tiles: [location.origin + path + '{z}/{x}/{y}.pbf'], minzoom: 0, maxzoom: 2};
+            const src = source === 'tilejson' ? {type: 'vector', url: location.origin + path + 'tiles.json'} : source === false ? {...tiles, sparse: false} : tiles;
+            const m = createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 2}, style: {version: 8, sources: {v: src},
+                layers: [{id: 'f', type: 'fill', source: 'v', 'source-layer': 'a', paint: {'fill-color': '#f00'}}]}});
+            await new Promise((r, j) => { let off; off = m.state.subscribe(s => { if (s.idle) { off?.(); r(); } }); setTimeout(() => j(new Error('no idle within 30 s before the check "main entry: a vector source is sparse by default"')), 30000); });
+            const bmp = await createImageBitmap(await m.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+            g.drawImage(bmp, 0, 0);
+            const out = Array.from(g.getImageData(Math.round(bmp.width * 0.4), Math.round(bmp.height * 0.4), 1, 1).data);
+            m.destroy(); el.remove();
+            return out;
+        }, [path, source, mode]);
+        const unset = await draw(undefined), off = await draw(false), tilejson = await draw('tilejson');
+        check(`[${mode}] main entry: a vector source without sparse draws the nearest tile above a tile that answers 404, and sparse: false in the style or the TileJSON draws nothing (#4316)`,
+            unset[0] > 200 && unset[1] < 50 && unset[3] === 255 && off[3] === 0 && tilejson[3] === 0, JSON.stringify({unset, off, tilejson}));
+    }
+
     // A sparse vector tile that expires and answers 404 on its reload draws the nearest tile above it, as a tile that answers
     // 404 at its first load does (#2849). Tile 0/0/0 has layer `a` (red); the tiles of zoom 2 answer once with layer `b` (blue)
     // and `max-age=1`, and then 404. The pixel is blue first and red after the reload. (MapLibre GL JS 6.20 requests the tiles

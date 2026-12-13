@@ -4,7 +4,7 @@
  */
 import type {Renderer} from './host.ts';
 import {LOSE_CONTEXT, RARE_LAYERS, hasSpace} from '../engine/gl-names.ts';
-import {flatName, globeStops} from '../geo/geo.ts';
+import {flatName, globeStops, typeOf} from '../geo/geo.ts';
 import {trustedScriptURL} from './trusted.ts';
 import {isPmtiles} from '../style/pmtiles-url.ts';
 
@@ -124,6 +124,7 @@ export function partUrls(o: LoadOptions): Record<string, string> | undefined {
         roofs: at('roofs', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-roofs.js?no-inline', import.meta.url)),
         vertical: at('vertical', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-vertical.js?no-inline', import.meta.url)),
         space: at('space', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-space.js?no-inline', import.meta.url)),
+        animate: at('animate', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-animate.js?no-inline', import.meta.url)),
     };
     if (!out.geojson && !warnedParts) {
         warnedParts = true;
@@ -154,7 +155,8 @@ export function prefetchParts(o: LoadOptions, style: {sources?: Record<string, {
     if (style?.terrain && engineWorker) names.push('dem');
     if (engineWorker && Array.isArray(style?.layers) && style.layers.some(l => RARE_LAYERS.test(l?.type))) names.push('layers');
     // (The tile workers cut the tiles of a globe with the part `subdivide`, also when the engine is on the page.)
-    if (globeStops(style?.projection?.type)) names.push('subdivide', ...engineWorker ? ['globe', ...flatName(style?.projection?.type) ? ['reproject'] : [], ...hasSpace(style?.sky) ? ['space'] : []] : []);
+    const type = typeOf(style?.projection);
+    if (globeStops(type)) names.push('subdivide', ...engineWorker ? ['globe', ...flatName(type) ? ['reproject'] : [], ...hasSpace(style?.sky) ? ['space'] : []] : []);
     for (const name of names) {
         const url = urls[name];
         if (!url || partCode.has(url)) continue;

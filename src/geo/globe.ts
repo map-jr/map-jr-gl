@@ -8,7 +8,7 @@
  * the horizon hides the far side, and between zoom 11 and 12 the position mixes with the Mercator position in clip
  * space. The code is new.
  */
-import {EXTENT, TILE_SIZE, Transform, clamp, keepSize as sizeZoom, latFromMerc, lngFromMerc, mercX, mercY, type TileID} from './geo.ts';
+import {EXTENT, TILE_SIZE, clamp, keepSize as sizeZoom, latFromMerc, lngFromMerc, mercX, mercY, type TileID, Transform} from './geo.ts';
 import {compileProp} from '../style/expr.ts';
 import {lightOnMap, skyValues, type Scene} from '../engine/gl.ts';
 
@@ -575,7 +575,7 @@ export function holdGlobe(this: any, wanted: Set<string>, frameNo: number) {
     const wait = this.globeWait!, tr = this.tr;
     if (!tr.globe) return false;
     this.renderer.linkGlobe(tr.globe);
-    const g = Object.assign(new Transform(), tr, {globeStops: wait.stops});
+    const g = Object.assign(new tr.constructor(), tr, {globeStops: wait.stops});
     let ready = true;
     for (const source in this.style.sources) {
         const src = this.style.sources[source];
