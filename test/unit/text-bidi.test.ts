@@ -18,6 +18,9 @@ function atlas() {
         return ctx;
     };
     a.ctx = fake(128); a.newContext = fake;
+    // (A run that the browser shapes is drawn when a label that shows it is placed: see `commit`, #4504.)
+    const shape = a.shape.bind(a);
+    a.shape = (...args: unknown[]) => { const s = shape(...args); a.commit(s); return s; };
     return {a, drawn};
 }
 const font = '600|Open Sans|Open Sans';
@@ -71,4 +74,22 @@ test('each section of a formatted line with Arabic is drawn at its own scale, in
     assert.deepEqual(r.chars, [...'BaghdadIraq', '\u200F' + ar + ' ']);
     assert.deepEqual(r.glyphs.map((g: any) => g.scale ?? 1), [...Array(11).fill(0.5), 1.5]);
     assert.deepEqual(drawn.filter(([t]) => t === ar + ' ').map(([, k]) => k), ['rtl'], 'the space after the Arabic run is on its left');
+});
+
+// A formatted label whose options are all empty for a feature has a style marker and no style: its lines copy their glyphs
+// all the same, so a run that the browser shapes is drawn before the copy, and the copy has its place in the atlas (#4504).
+test('a formatted Arabic label whose options are empty is drawn into the atlas, and its glyph has the place that the atlas gave it (#4504)', () => {
+    const a = new GlyphAtlas('sans-serif') as any, fills: string[] = [];
+    const fake = (height: number) => ({canvas: {width: 2048, height}, font: '', textBaseline: '', fillStyle: '', direction: 'inherit', textAlign: 'start', clearRect() {},
+        measureText: (t: string) => ({width: 10 * t.length, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 10 * t.length, actualBoundingBoxAscent: 20, actualBoundingBoxDescent: 4}),
+        fillText: (t: string) => fills.push(t.replace('\u200F', ''))});
+    a.ctx = fake(128); a.newContext = fake;
+    // (Two labels take places first, so that a glyph at the origin of the atlas cannot pass for a drawn one.)
+    a.commit(a.shape('شارع النيل', font, 20, 0)); a.glyph('x', font);
+    const s = a.shape('\uE002|||\uE003سلام عليكم', font, 20, 0);
+    assert.equal(a.commit(s), true);
+    const g = s.lines[0].glyphs[0], own = a.glyphs.get(`${font}|سلام عليكم`);
+    assert.deepEqual(fills.filter(t => t === 'سلام عليكم'), ['سلام عليكم']);
+    assert.deepEqual([g.x, g.y, g.w, g.h], [own.x, own.y, own.w, own.h]);
+    assert.ok(g.x > 1 || g.y > 1, `the glyph has its own place: ${g.x}, ${g.y}`);
 });

@@ -7010,6 +7010,47 @@ else {
     } catch (e) { check('a slow zoom over text that needs more than the glyph atlas: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// A dense view of labels in Arabic script (#4504): 3000 different names on points that overlap, of which a few dozen win
+// the collision test. A run that the browser shapes is one entry of the glyph atlas for each label line, so it takes
+// its place only when a label that shows it is placed. (Before, every run that a placement shaped took one: the text of
+// the view needed about four atlases, the map warned E3046, and each placement emptied the atlas several times and drew
+// every run again. At Cairo on the home page past zoom 14 a drag then showed no new picture for seconds.) The counts are
+// of the calls of `fillText` until the first `idle` and during a pan of 1 s.
+if (glyphAtlasSkip) skip('a dense view of labels in Arabic script (#4504)', glyphAtlasSkip);
+else {
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    const warnings = [];
+    page.on('console', m => { if (m.text().includes('E3046')) warnings.push(m.text()); });
+    try {
+        await page.goto(`${origin}/style.json`);
+        const r = await page.evaluate(async () => {
+            let drawn = 0;
+            for (const C of [globalThis.CanvasRenderingContext2D, globalThis.OffscreenCanvasRenderingContext2D]) {
+                if (!C) continue;
+                const fill = C.prototype.fillText;
+                C.prototype.fillText = function (...a) { drawn++; return fill.apply(this, a); };
+            }
+            const lib = await import('/dist/map-jr-gl.dev.js'), features = [];
+            // (Three words of four letters of U+0628 to U+064A each, from the digits of the number of the label.)
+            const word = n => Array.from({length: 4}, (_, k) => String.fromCharCode(0x0628 + Math.floor(n / 35 ** k) % 35)).join('');
+            for (let i = 0; i < 3000; i++) features.push({type: 'Feature', properties: {t: `${word(i)} ${word(i * 7 + 3)} ${word(i * 13 + 5)}`}, geometry: {type: 'Point', coordinates: [(i % 60 - 30) * 0.0005, (Math.floor(i / 60) - 25) * 0.0004]}});
+            const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type: 'symbol', source: 'p', layout: {'text-field': ['get', 't'], 'text-size': 14}}]};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
+            const host = lib.createMap(el, {style, renderer: 'main', initialView: {center: [0, 0], zoom: 14}, attribution: false});
+            const idle = () => Promise.race([new Promise(r => { if (host.state.get().idle) r(true); const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(true); } }); }), new Promise(r => setTimeout(() => r(false), 30000))]);
+            const first = await idle(), toIdle = drawn, shown = (await host.queryFeatures({layers: ['l']})).length;
+            host.moveTo({center: [0.004, 0.003], duration: 1000});
+            await new Promise(r => setTimeout(r, 1300));
+            const end = await idle(), pan = drawn - toIdle;
+            host.destroy(); el.remove();
+            return {first, end, shown, toIdle, pan};
+        });
+        check('a dense view of labels in Arabic script draws only the text of the labels that it shows into the glyph atlas, and does not empty it (#4504)',
+            r.first && r.end && r.shown > 10 && r.toIdle < 1000 && r.pan < 1000 && warnings.length === 0, JSON.stringify({...r, warnings: warnings.length}));
+    } catch (e) { check('a dense view of labels in Arabic script: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // Web fonts of the description (#494): `fonts` in the shape of `font-faces` follows update(). A font that is added draws
 // the labels again with it, and a font file that does not load is an error that names the font.
 {

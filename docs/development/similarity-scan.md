@@ -60,6 +60,34 @@ project and changes the table. The version of MapLibre GL JS is the one in `pack
 version that `test/conformance` and the docs compare with. When a project of `ACKNOWLEDGEMENTS.md` is not in the table,
 add it.
 
+## Result of 2026-12-13
+
+The scan ran for the release 0.14.0 on `main` at the commit `4f8cd3dc`, with 40,275 lines of TypeScript in `src/` and
+78,040 lines in the source of MapLibre GL JS 6.21.0 (test files and `.d.ts` files left out). The other projects were
+supercluster 9.1.0, kdbush 4.1.0, maplibre-contour 0.2.0, geojson-vt 5.0.4 and the draft maplibre/maplibre-gl-js#9213 at
+its head `d983107d` (9,117 lines). Each is still the latest version, so the table does not change.
+
+- **jscpd** (25 tokens) found 13 clones between `src/` and the other projects. Twelve are the clones of 2026-12-08 at
+  their new lines (declarations of types and options of the compat entry, `AJAXError`, the `createTileMesh` options,
+  the `gl.texParameteri` calls of `src/engine/gl.ts:960-965`, and the types of the draft). The new one has 62 tokens:
+  the constructor of `LngLat` (`src/geo/lnglat.ts:9-16`), whose checks follow the API of MapLibre GL JS with messages of
+  its own. The longest has 94 tokens (`compat-types.ts:380-397`, the `StyleImageInterface` type).
+- **`scripts/similarity-scan.mjs`** found 129 runs of at least 40 tokens. The longest run has 212 tokens. The runs of
+  2026-12-08 are at their new lines, and the decisions of that table hold. The new runs are these:
+
+| Tokens | Map Jr. GL | Other project | Decision |
+|---|---|---|---|
+| 212, 81 | `src/labels/text.ts:141` (`IDEO_BREAK`) | MapLibre `util/unicode_properties.g.ts:31` | Copied and acknowledged since the scan of 2026-12-08. |
+| 57 | `src/labels/text.ts:142` (`WORDLESS`) | MapLibre `util/unicode_properties.g.ts:8` | Unrelated: a list of whole Unicode blocks, which matches only in its form. |
+| 50 | `src/engine/engine.ts:228` | MapLibre `ui/map.ts:233-290` | Unrelated: the declaration of a type. |
+| 44 | `src/compat/lnglat-extras.ts:24-26` (`fromLngLat`) | MapLibre `geo/lng_lat_bounds.ts:385-389` | Close translation, with `intersects` and `adjustAntiMeridian` of the same file (#4289). Acknowledged by #4489. |
+| 41 | `src/geo/engine-transform.ts:61-62` (`farZ`) | MapLibre `camera/mercator_camera_math.ts:213-217` (`calculateNearFarZ`) | Close translation of the far plane, already in 0.13.0 at `src/geo/geo.ts:672`. Acknowledged by #4489. |
+| 45, 44, 41 | `src/tile-query.ts:7-22`, `src/engine/animate.ts:14-18`, `:29`, `:333` | MapLibre imports and type declarations | Unrelated: lists of imports and fields. |
+
+`CURSIVE` moved from `src/tiles/tile.ts` to `src/labels/symbol-src.ts` (#4460), and #4489 moves its path in
+`ACKNOWLEDGEMENTS.md` and `THIRD-PARTY-LICENSES.md`. The run no longer finds it, because the new file writes the
+characters of the ranges in place of `\u` escapes. No other block is a copy.
+
 ## Result of 2026-12-08
 
 The scan ran for the release 0.13.0 on `main` at the commit `5f303361` (the release branch does not change `src/`),

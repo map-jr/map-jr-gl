@@ -63,7 +63,9 @@ test('the canvas draws a glyph at twice EM, and the glyph has its measures at EM
     assert.deepEqual([g.w, g.h, g.res], [(1 + 12) * 2 + 16, (17 + 5) * 2 + 16, 2], 'a place in the atlas at twice EM');
     assert.deepEqual([g.left, g.advance], [-1, 13], 'the measures at EM');
     assert.ok(Math.abs(g.top - (17 - 0.88)) < 1e-9, `top ${g.top}: the ascent at EM, as low as a local glyph sits`);
+    // (A line of a script that the browser shapes is drawn when its label is placed, #4504.)
     const long = 'ရ'.repeat(100), line = atlas.glyph(long, '400|x');
+    atlas.commit({lines: [{glyphs: [line]}]});
     assert.equal(fonts[1], '400 24px "x", sans-serif', 'a line that is too wide at 48 px is drawn at 24 px');
     assert.deepEqual([line.w, line.res, line.advance], [12 * 100 + 1 + 8, 1, 13 * 100]);
     assert.deepEqual(atlas.drawn.map((d: number[]) => d[6]), [2, 1], 'the renderer gets the scale of each glyph');
@@ -137,9 +139,11 @@ test('a glyph that empties the full atlas is drawn on the emptied canvas, at a p
     assert.notDeepEqual(atlas.drawn[1].slice(0, 2), atlas.drawn[0].slice(0, 2), 'the next glyph has another place on the canvas');
 });
 
-// Complex text is one glyph for each line (#3044): when the glyph of a later line empties the full atlas, the glyph of
-// an earlier line points to a place of the emptied atlas. The text is shaped again, and the stale result is not cached.
-test('text shaped while the atlas is emptied gets glyphs of the emptied atlas, and so does its cached copy', () => {
+// Complex text is one glyph for each line (#3044), and it takes its place in the atlas when a label that shows it is
+// placed (`commit`, #4504). When the glyph of a later line empties the full atlas, the glyph of an earlier line points to a
+// place of the emptied atlas, and `resets` says so: the map places the labels again, and the text shaped again gets
+// glyphs of the emptied atlas.
+test('complex text takes its places in the atlas at its commit, and text shaped again after a commit that empties the atlas gets glyphs of the emptied atlas', () => {
     const font = '400|x', text = 'မြန်မာ နိုင်ငံ ရန်ကုန်';
     const fake = (height: number) => ({canvas: {width: 2048, height}, font: '', textBaseline: '', fillStyle: '', clearRect() {}, fillText() {},
         measureText(t: string) { return at(this, {width: 20 * t.length, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 46, actualBoundingBoxAscent: 54, actualBoundingBoxDescent: 6}); }});
@@ -148,15 +152,22 @@ test('text shaped while the atlas is emptied gets glyphs of the emptied atlas, a
         const atlas = new GlyphAtlas('sans-serif') as any;
         atlas.ctx = fake(128); atlas.newContext = fake; atlas.flush = () => atlas.drawnSent();
         for (let i = 0; i < fill; i++) atlas.glyph(String.fromCodePoint(0x4e00 + i), font);
-        const resets = atlas.resets;
-        for (const s of [atlas.shape(text, font, 6, 0), atlas.shape(text, font, 6, 0)]) {
-            assert.ok(s.lines.length > 1, `${s.lines.length} lines`);
-            // A glyph of the current atlas is the one that the atlas keeps for its text.
-            for (const l of s.lines) assert.equal(l.glyphs[0], atlas.glyphs.get(`${font}|${l.text}`), `"${l.text}" after ${fill} glyphs is in the atlas`);
+        const resets = atlas.resets, version = atlas.version;
+        let s = atlas.shape(text, font, 6, 0);
+        assert.ok(s.lines.length > 1, `${s.lines.length} lines`);
+        assert.equal(atlas.version, version, 'shaping alone takes no place in the atlas');
+        assert.equal(atlas.commit(s), true);
+        if (atlas.resets > resets) {
+            across++;
+            s = atlas.shape(text, font, 6, 0);
+            const again = atlas.resets;
+            assert.equal(atlas.commit(s), true);
+            assert.equal(atlas.resets, again, 'the text fits in the emptied atlas');
         }
-        if (atlas.resets > resets) across++;
+        // A glyph of the current atlas is the one that the atlas keeps for its text, and it has its place.
+        for (const l of s.lines) assert.ok(l.glyphs[0] === atlas.glyphs.get(`${font}|${l.text}`) && !atlas.pending.has(l.glyphs[0]), `"${l.text}" after ${fill} glyphs is in the atlas`);
     }
-    assert.ok(across > 0, 'the atlas is emptied while the text is shaped');
+    assert.ok(across > 0, 'the atlas is emptied while the text is committed');
 });
 
 // The first use of a font family can take half a second, so the fonts of the style are looked up before the first
