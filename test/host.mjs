@@ -2813,6 +2813,106 @@ for (const renderer of renderers) {
             check(`[${renderer}] in a projection of addProjection with a tile grid, a live point is drawn where a circle of a tile is (#4360)`,
                 !!liveCrs.tiled && !!liveCrs.live && Math.hypot(liveCrs.tiled[0] - liveCrs.live[0], liveCrs.tiled[1] - liveCrs.live[1]) < 1.5, JSON.stringify(liveCrs));
         }
+        // A symbol layer draws a live source (#4357): an icon whose `icon-rotate` turns the short way while the point glides,
+        // and text when `text-allow-overlap` and `text-ignore-placement` are true. The icon is a green bar from its anchor up,
+        // so the green pixels are above the anchor while the icon turns from 300° to 60° through 0°, and below it on the long
+        // way through 180°. Text that uses placement is left out with the message E4357, and the icon is still drawn.
+        const liveSymbols = await page.evaluate(async renderer => {
+            const t = window.t, warns = [], warn = console.warn;
+            console.warn = (...a) => { warns.push(a.join(' ')); warn(...a); };
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:100'}));
+            const arrow = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="8" y="0" width="8" height="12" fill="#00c000"/></svg>';
+            const pt = (lng, bearing) => ({type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {bearing, name: 'R7'}, geometry: {type: 'Point', coordinates: [lng, 0]}}]});
+            const text = {'text-field': ['get', 'name'], 'text-size': 20, 'text-offset': [0, 1.5], 'text-allow-overlap': true, 'text-ignore-placement': true};
+            const desc = (data, layout, bg = '#fff') => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': bg}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                images: {arrow}, sources: {v: {type: 'geojson', live: {glide: 4000}}}, data: {v: data},
+                layers: [{id: 'liveSymbols', type: 'symbol', source: 'v', layout: {'icon-image': 'arrow', 'icon-rotate': ['get', 'bearing'], 'icon-size': 2, ...layout}, paint: {'text-color': '#00f'}}]});
+            // The centroid of the green pixels in CSS pixels, and the count of the blue pixels of the text.
+            const pixels = async host => {
+                const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                c.drawImage(i, 0, 0);
+                const d = c.getImageData(0, 0, i.width, i.height).data, k = i.width / 300;
+                let n = 0, sx = 0, sy = 0, blue = 0;
+                for (let p = 0; p < d.length; p += 4) {
+                    if (d[p + 1] > 120 && d[p] < 100 && d[p + 2] < 100) { n++; sx += p / 4 % i.width; sy += Math.floor(p / 4 / i.width); }
+                    if (d[p + 2] > 150 && d[p] < 100 && d[p + 1] < 100) blue++;
+                }
+                return {green: n, x: n ? +(sx / n / k).toFixed(1) : null, y: n ? +(sy / n / k).toFixed(1) : null, blue};
+            };
+            // The first pixels that `ok` accepts, or the last ones after 8 s.
+            const until = async (host, ok) => { let px; for (const end = performance.now() + 8000; performance.now() < end; await new Promise(r => setTimeout(r, 50))) if (ok(px = await pixels(host))) break; return px; };
+            const host = t.lib.createMap(el, desc(pt(-8, 300), text));
+            // (At zoom 2, 8° is 45 px from the center, 150 and 100; the turned bar moves the centroid by up to 12 px.)
+            const still = await until(host, p => p.green > 50 && p.blue > 20);
+            host.update(desc(pt(8, 60), text));
+            const mid = await until(host, p => p.x > 140 && p.x < 160);
+            const end = await until(host, p => p.x > 185);
+            host.update(desc(pt(8, 0), {...text, 'text-allow-overlap': false}, '#fefefe'));
+            const placed = await until(host, p => p.blue === 0 && warns.some(w => w.includes('E4357')));
+            host.destroy(); el.remove();
+            console.warn = warn;
+            return {still, mid, end, placed, e4357: warns.some(w => w.includes('E4357'))};
+        }, renderer);
+        check(`[${renderer}] a symbol layer draws the icon and the text of a live point, both glide, icon-rotate turns the short way, and text that uses placement gets E4357 (#4357)`,
+            liveSymbols.still.green > 50 && liveSymbols.still.x < 120 && liveSymbols.still.blue > 20
+            && liveSymbols.mid.x > 140 && liveSymbols.mid.x < 160 && liveSymbols.mid.y < 100 && liveSymbols.mid.blue > 20
+            && liveSymbols.end.x > 185 && liveSymbols.end.blue > 20 && liveSymbols.placed.green > 50 && liveSymbols.placed.blue === 0 && liveSymbols.e4357, JSON.stringify(liveSymbols));
+        // The image of a live icon that the map does not have is asked for with `styleimagemissing`, as for an icon of a tile, and
+        // the icon is drawn when the image arrives (#4357). (The listener gives the image 300 ms later, after the first frames.)
+        const liveMissing = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:100'}));
+            const late = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="#00c000"/></svg>', asked = [];
+            const desc = images => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                images, sources: {v: {type: 'geojson', live: {}}}, data: {v: {type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]}},
+                layers: [{id: 'liveMissing', type: 'symbol', source: 'v', layout: {'icon-image': 'late-4357'}}]});
+            const host = t.lib.createMap(el, desc({}));
+            host.listen('styleimagemissing', e => { asked.push(e.id); if (e.id === 'late-4357') setTimeout(() => host.update(desc({'late-4357': late})), 300); });
+            const green = async () => {
+                const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                c.drawImage(i, 0, 0);
+                const d = c.getImageData(0, 0, i.width, i.height).data;
+                let n = 0;
+                for (let p = 0; p < d.length; p += 4) if (d[p + 1] > 120 && d[p] < 100 && d[p + 2] < 100) n++;
+                return n;
+            };
+            let n = 0;
+            for (const end = performance.now() + 8000; performance.now() < end && !(n = await green());) await new Promise(r => setTimeout(r, 100));
+            host.destroy(); el.remove();
+            return {asked, green: n};
+        }, renderer);
+        check(`[${renderer}] the missing image of a live icon is asked for with styleimagemissing, and the icon is drawn when it arrives (#4357)`,
+            liveMissing.asked.includes('late-4357') && liveMissing.green > 100, JSON.stringify(liveMissing));
+        // `icon-allow-overlap` or `icon-ignore-placement` set to false has no effect on a symbol layer of a live source, whose icons
+        // are drawn without collision: the development build warns once for each property (E14357), and not for a source without "live".
+        const liveCollision = await page.evaluate(async renderer => {
+            const t = window.t, warns = [], warn = console.warn;
+            console.warn = (...a) => { warns.push(a.join(' ')); warn(...a); };
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:100'}));
+            const desc = (layout, live = true) => ({style: {version: 8, sources: {}, layers: []}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false,
+                images: {a: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="#0c0"/></svg>'},
+                sources: {v: {type: 'geojson', ...live && {live: {}}}}, data: {v: {type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]}},
+                layers: [{id: 'liveCollision', type: 'symbol', source: 'v', layout: {'icon-image': 'a', ...layout}}]});
+            const settle = async host => { await new Promise(r => setTimeout(r, 300)); await t.idle(host); await new Promise(r => setTimeout(r, 300)); };
+            const e14357 = () => warns.filter(w => w.includes('E14357'));
+            const host = t.lib.createMap(el, desc({'icon-allow-overlap': true, 'icon-ignore-placement': true}));
+            await settle(host);
+            const none = e14357().length;
+            host.update(desc({'icon-allow-overlap': false, 'icon-ignore-placement': false}));
+            await settle(host);
+            host.update(desc({'icon-allow-overlap': false, 'icon-ignore-placement': false, 'icon-size': 2}));
+            await settle(host);
+            const live = e14357();
+            warns.length = 0;
+            host.update(desc({'icon-allow-overlap': false}, false));
+            await settle(host);
+            const tiled = e14357().length;
+            host.destroy(); el.remove();
+            console.warn = warn;
+            return {none, live, tiled};
+        }, renderer);
+        check(`[${renderer}] icon-allow-overlap and icon-ignore-placement set to false on a layer of a live source warn once each (E14357), and not without "live" (#4357)`,
+            liveCollision.none === 0 && liveCollision.live.length === 2 && liveCollision.live.some(w => w.includes('"icon-allow-overlap" has no effect')) && liveCollision.live.some(w => w.includes('"icon-ignore-placement" has no effect')) && liveCollision.tiled === 0,
+            JSON.stringify(liveCollision));
         // The trail of a live point (`live.trail`, #4361): a line layer on the live source draws the last positions of each point
         // as a line that ends at the point in every frame, with no gap behind it and nothing ahead of it, through a turn. Each
         // new position builds the last block of 256 positions and not the whole history (the builds that `_tileReport` sends),
@@ -8038,6 +8138,24 @@ for (const code of ['core', 'compat', 'svelte', 'element']) {
         check('examples, harness page: a form that does not run and an unknown example each give a message on the page and in window.exampleError (#1114)',
             /^\[map-jr-gl\] examples: the form "nuxt" does not run here\. Use one of: core, compat, svelte, element, vue, react\.$/.test(noForm[0]) && noForm[1] === noForm[0] && /^\[map-jr-gl\] examples: no example has the id "nothing"/.test(noId[0]) && noId[1] === noId[0], JSON.stringify({noForm: noForm[0], noId: noId[0]}));
     } catch (e) { check('examples, harness page (#1114): the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+// The slider of the example trim-route works in each framework form on the harness page (#4413). The harness moves the
+// controls of a form into `.actions`, and a React form listens for events at its root element, so a control that left
+// that element did nothing. Moving the slider must change the stop of the step of the line gradient.
+for (const form of ['react', 'vue', 'svelte', 'element']) {
+    const page = await browser.newPage({viewport: {width: 1200, height: 800}});
+    try {
+        await page.goto(`${origin}/site/examples/run.html?id=trim-route&form=${form}`);
+        await page.waitForFunction(() => window.exampleError || window.maps?.['trim-route']?.state.get().idle, null, {timeout: 40000});
+        const stop = () => page.evaluate(() => window.maps['trim-route'].description.layers[0].paint['line-gradient'][3]);
+        const before = await stop();
+        await page.locator('.actions input').fill('0.3');
+        await page.waitForFunction(() => window.maps['trim-route'].description.layers[0].paint['line-gradient'][3] === 0.3, null, {timeout: 5000}).catch(() => {});
+        await page.locator('.actions input').fill('0.6');
+        await page.waitForFunction(() => window.maps['trim-route'].description.layers[0].paint['line-gradient'][3] === 0.6, null, {timeout: 5000}).catch(() => {});
+        check(`examples, harness page: the slider of trim-route in the ${form} form changes the map (#4413)`, before === 1 && await stop() === 0.6, `stop ${before} then ${await stop()}`);
+    } catch (e) { check(`examples, harness page (#4413): the test run of the ${form} form was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 // The Svelte and <map-jr> forms of each example run on the harness page and reach idle, with their line of text in
