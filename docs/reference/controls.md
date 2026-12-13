@@ -133,8 +133,12 @@ Creates a button that moves the map to the position of the user.
 geolocate(options?: GeolocateOptions): ControlSpec
 ```
 
-When the browser returns a position, the map moves to it and zooms in to `zoom`. A map that is zoomed in further
-keeps its zoom. The map fires these events of [`MapEvents`](events.md#mapevents), which `map.listen` receives:
+When the browser returns a position, the map moves to it. With `zoom`, the map zooms in to that level, and a map that is
+zoomed in further keeps its zoom. Without `zoom`, which has no default value, the map fits the circle of the accuracy of
+the position (`coords.accuracy`) to a zoom of at most 15, so a position with an accuracy of 50 m gives zoom 15 and one
+of 2000 m gives a lower zoom, about 13.
+
+The map fires these events of [`MapEvents`](events.md#mapevents), which `map.listen` receives:
 
 | Event | Fields |
 |---|---|
@@ -152,7 +156,8 @@ the image of `toBlob` has it:
 - Each new position glides from the last one in 1 second.
 
 While tracking is locked, the center of the camera follows the dot, as [`follow`](description.md#follow-and-onfollowend)
-does, and the map stays idle. Zoom, bearing and pitch stay free.
+does, and the map stays idle. The first position moves the camera with `zoom` or the fit of the accuracy circle, and
+later positions move only the center, so the lock keeps the zoom of that first move. Zoom, bearing and pitch stay free.
 
 A drag, a camera move by `moveTo` and any other move of the center end the lock. The button then shows the state
 "background", and the dot glides to each new position while the camera stays. A click locks on the position again,
@@ -172,7 +177,7 @@ leaves the state "active" and shows "background".
 <!-- ref:GeolocateOptions:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `zoom` | `number` | `14` | The zoom level that the map moves to when it finds the position. |
+| `zoom` | `number` | | The zoom level that the map moves to when it finds the position. |
 | `positionOptions` | `PositionOptions` | | The options that the control passes to `navigator.geolocation`. |
 | `trackUserLocation` | `boolean` | `false` | Whether the button turns tracking of the position on and off, instead of moving the map once. |
 | `showUserLocation` | `boolean` | `true` | Whether the map draws a dot at the position of the user and a circle of its accuracy while it tracks the position. |
