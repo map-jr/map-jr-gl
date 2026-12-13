@@ -9,7 +9,7 @@ import {filterForm} from './server/filter-form.ts';
 import {covering, fit as globeFit, frame, hidden, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, placeLabels, renderItems, type RenderItem} from './labels/placement.ts';
-import {DEFAULT_FONT, EstimateShaper, loadColumns, readGlyphs, UPRIGHT} from './labels/text.ts';
+import {codeRanges, DEFAULT_FONT, EstimateShaper, loadColumns, readGlyphs, UPRIGHT} from './labels/text.ts';
 import {badSelector, dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
 import {type SVGParts, type SVGScene, HILLSHADE, svgParts, joinSVG, cleanCredits, scopeIds} from './server/svg.ts';
 import type {DemEncoding} from './tiles/elevation.ts';
@@ -1094,7 +1094,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const picked = new Map<string, string>();
     // (Images inside `format` text are sized by `find`, and the SVG draws them as it draws icons.)
     // (Vertical text is a part that loads on demand: the server waits for it when a layer can write vertically.)
-    const shaper = new NotingShaper(style.glyphs);
+    const shaper = new NotingShaper(style.glyphs, [...(style.fonts ?? []), ...fontFaces(o.fonts)]);
     // The map requests the file 0-255 of the font of each symbol layer of the view at its start (`GlyphAtlas.warm`), also when no text needs it (#3730).
     for (const l of layers) if (l.type === 'symbol' && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom && !l.p.font.dd && (l.p.field.dd || l.p.field.eval(tr.zoom) !== '')) shaper.note(l.p.font.eval(tr.zoom));
     if (style.layers.some(l => l.type === 'symbol' && JSON.stringify((l.layout as Record<string, unknown> | undefined)?.['text-writing-mode'] ?? '').includes('vertical'))) await loadColumns().catch((err: Error) => { shaper.noColumns = true; warn(err.message); });
@@ -1192,7 +1192,12 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
  */
 class NotingShaper extends EstimateShaper {
     files = new Map<string, [stack: string, range: number, advances: number[] | undefined, url: string | undefined]>();
-    constructor(private glyphs?: string) { super(); this.local = !glyphs; this.withGlyphs = !!glyphs; }
+    private faces: {name?: string; ranges: number[][]}[];
+    constructor(private glyphs?: string, faces: FontSource[] = []) { super(); this.local = !glyphs; this.withGlyphs = !!glyphs; this.faces = faces.map(f => ({name: f.name, ranges: codeRanges(f.unicodeRange)})); }
+    /** Whether a face of `font-faces` or `fonts` for a name of the stack covers the code points, so that the map draws them with the face and requests no glyph file (#4204). */
+    private face(stack: string, code: number, last = code) {
+        return stack.split(',').some(name => this.faces.some(f => f.name === name.trim() && f.ranges.some(([a, b]) => code >= a && last <= b)));
+    }
     /**
      * By font stack: the median middle of the ink of the kana and ideographs of its glyph files, in pixels at 24 px above the
      * baseline of the files (`top` minus half the height; #3674).
@@ -1214,7 +1219,7 @@ class NotingShaper extends EstimateShaper {
     }
     exact(ch: string, font: string) {
         const code = ch.codePointAt(0)!, stack = splitFontKey(font)[2], key = stack + '|' + (code >> 8);
-        if (!stack) return;
+        if (!stack || this.face(stack, code)) return;
         let f = this.files.get(key);
         if (!f) {
             const url = this.glyphs?.replace('{fontstack}', encodeURIComponent(stack)).replace('{range}', `${code >> 8 << 8}-${(code >> 8 << 8) + 255}`);
@@ -1225,6 +1230,7 @@ class NotingShaper extends EstimateShaper {
     /** Notes the file 0-255 of a font stack, which the map requests at its start (`GlyphAtlas.warm`). */
     note(names: unknown) {
         const stack = Array.isArray(names) ? names.join(',') : String(names);
+        if (this.face(stack, 0, 255)) return;
         if (!this.files.has(stack + '|0')) this.files.set(stack + '|0', [stack, 0, undefined, this.glyphs?.replace('{fontstack}', encodeURIComponent(stack)).replace('{range}', '0-255')]);
     }
 }
