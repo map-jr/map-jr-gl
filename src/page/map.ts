@@ -332,6 +332,21 @@ export class Map {
     private imageTurn(name: string) { const turn = (this.imageTurns.get(name) ?? 0) + 1; this.imageTurns.set(name, turn); return turn; }
     private imageResolver: ((id: string, later?: boolean) => void | Promise<void>) | null = null;
     private tilesLoaded = false;
+    /** Only jumps and new data of GeoJSON sources have been sent since the last `idle`: the camera reports then say whether tiles are missing (#4431). */
+    private onlyJumps = false;
+    /** From a jump to the next frame of the page, as in MapLibre GL JS, where `_update` marks the sources dirty until the next render (#4431). The timer ends it in a hidden page. */
+    private jumpDirty = false;
+    /** The `seq` of the jump that set `jumpDirty`, and whether the next frame of the page has come: the flag ends when both the frame and the engine's report of that jump are in, as MapLibre GL JS ends it at the render that draws the jump. */
+    private jumpSeq = 0;
+    private jumpFrame = false;
+    private jumpEnd(force?: boolean) {
+        if (!this.jumpDirty || !force && !this.jumpFrame) return;
+        this.jumpDirty = false;
+        // (The end fires `render` when the map is loaded now, as the render of MapLibre GL JS does: a page that waits for `loaded()` on `render` goes on.)
+        if (!this.removed && this.loaded()) this.fire('render');
+    }
+    /** The `seq` of the last new data in that case: the report of an older camera does not tell that its tiles have loaded. */
+    private dataSeq = 0;
     /** The number of the last command to the engine that can change what is loaded. */
     private seq = 0;
     /** The `seq` of the last jumpTo, which wrote `this.tr` in advance: an older camera report does not overwrite it (#548). */
@@ -689,7 +704,7 @@ export class Map {
             for (const w of this.workers.splice(0)) w.terminate();
             this.tilePool?.release();
             this.tilePool = undefined; // (a `remove` during the start below must not give the same workers back again)
-            this.ready = false; this.queue = []; this.tilesLoaded = false; this.seq = 0; this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = 0;
+            this.ready = false; this.queue = []; this.tilesLoaded = this.onlyJumps = false; this.seq = 0; this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = 0;
             this.loadedSources.clear(); // (the new engine has no tiles)
             const fresh = this.canvas.cloneNode() as HTMLCanvasElement, tr = this.tr;
             this.canvas.replaceWith(fresh);
@@ -916,7 +931,8 @@ export class Map {
     protected post(c: Command, transfer?: Transferable[]) {
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
-        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'live' && c.type !== 'animations') { this.flushRelease(); if (c.type !== 'stop') this.awaitingRest = false; this.tilesLoaded = false; (c as {seq?: number}).seq = ++this.seq; }
+        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'live' && c.type !== 'animations') { this.flushRelease(); if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; this.jumpSeq = this.seq + 1; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
+        if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; }
         if (c.type === 'query' || c.type === 'queryRendered') this.tilePool?.wake(); // (#824)
         if (!this.ready) this.queue.push([c, transfer]); else if (this.batched) this.batched.push(c); else this.deliver(c, transfer);
     }
@@ -988,7 +1004,9 @@ export class Map {
             if (h?.at && h.x !== undefined && !this.tr.heightAt && !this.tr.globeness && performance.now() - h.t < 100) this.tr.setLocationAt(h.at[0], h.at[1], h.x, h.y!);
             // (A move that only follows a live point keeps the map loaded and idle, #1870.)
             this._followMoving = !!e.follow;
-            if (!e.follow) this.tilesLoaded = false;
+            // (As in MapLibre GL JS, a camera that needs no new tile keeps `loaded()` true: after only jumps and new data since the last `idle`, the report of the frame says so, #4431.)
+            if (!e.follow) { if (!this.onlyJumps || !e.tiles) this.tilesLoaded = false; else if ((e.seq ?? 0) >= this.dataSeq) this.tilesLoaded = true; }
+            this.jumpEnd();
             // After a drag is released with inertia, the last drag frame can report "not moving" before the inertia's
             // first frame arrives. Movement has not ended until the inertia has been seen to start and then stop.
             if (e.moving) this.awaitingInertia = false;
@@ -1083,7 +1101,7 @@ export class Map {
                 go(); if (!done) { requestAnimationFrame(frame); setTimeout(timer, 100); }
                 return;
             }
-            this.tilesLoaded = true;
+            this.tilesLoaded = true; this.dataSeq = 0; this.jumpEnd();
             if (!this.isLoaded) {
                 this.isLoaded = true;
                 for (const el of this.container.querySelectorAll('[data-map-jr-ssr]')) el.remove();
@@ -1336,7 +1354,7 @@ export class Map {
      * As in MapLibre: `false` from a call of `setStyle`, a style edit, a source change or a camera move until the next
      * complete frame (the frame that fires `idle`).
      */
-    loaded() { return this.isLoaded && this.tilesLoaded && !this.styleLoading && this.restyled === this.restyles && !(this.videos && this.videos.playing()); }
+    loaded() { return this.isLoaded && this.tilesLoaded && !this.jumpDirty && !this.styleLoading && this.restyled === this.restyles && !(this.videos && this.videos.playing()); }
     /** A `setStyle` whose style has not come yet. */
     private styleLoading = false;
     /** Whether the camera moves now, by the user or by a camera method. */
@@ -1626,11 +1644,12 @@ export class Map {
     /** Loads the tiles of a source again, for example after the data behind its URL changed. */
     refreshTiles(sourceId: string) { this.unloaded(sourceId); this.post({type: 'refresh', source: sourceId}); return this; }
     /** The data of a source changed: the source is not loaded until the engine says so. */
-    private unloaded(id: string) { this.loadedSources.delete(id); this.tilesLoaded = false; }
+    /** `data`: new data of a GeoJSON source, which keeps what `onlyJumps` says until the data is sent (the camera reports wait for it). */
+    private unloaded(id: string, data?: boolean) { this.loadedSources.delete(id); this.tilesLoaded = false; if (data) this.dataSeq = Infinity; else this.onlyJumps = false; }
     /** Whether the style has loaded. (A move to this thread for a custom layer keeps the style: no `style.load` follows it; #1992.) */
     isStyleLoaded() { return this.ready || this.restarting && this.movingToMain; }
     /** Whether the tiles of the current view have loaded. */
-    areTilesLoaded() { return this.tilesLoaded; }
+    areTilesLoaded() { return this.tilesLoaded && !this.jumpDirty; }
     zoomIn() { return this.easeTo({zoom: this.tr.zoom + 1, duration: 300}); }
     zoomOut() { return this.easeTo({zoom: this.tr.zoom - 1, duration: 300}); }
     /** Draws the map again in the next frame. */
@@ -1745,7 +1764,7 @@ export class Map {
         ++this.restyles;
         this.reloadPending ||= reload;
         // (The engine does not have this change yet: its reports of what is loaded are old from now on. See `seq`.)
-        this.tilesLoaded = false; this.seq++;
+        this.tilesLoaded = this.onlyJumps = false; this.seq++;
         // The style is compared and resolved once for all the changes of one task (#8).
         if (this.restyleQueued) return;
         this.restyleQueued = true;
@@ -2160,7 +2179,7 @@ export class Map {
         let src = this.rawStyle.sources[id];
         if (!this.ownSources.has(src)) this.ownSources.add(src = this.rawStyle.sources[id] = {...src});
         src.data = data;
-        this.unloaded(id);
+        this.unloaded(id, true);
         for (const type of ['sourcedataloading', 'dataloading']) this.fire(type, {dataType: 'source', sourceId: id, isSourceLoaded: false, source: src});
         // A request of an older call is no longer wanted: it is aborted.
         this.dataAborts.get(id)?.abort();

@@ -118,11 +118,10 @@ setInterval(() => map.patch({data: {me: located(nextPosition())}}), 1000);
 // 500px"></div>. The map follows a location dot with a pulsing halo. Below the
 // map, it adds a button "Follow", which is shown after a drag ends the follow.
 // The compat entry has no `animations`, `live` sources or `follow`, so the page
-// draws the dot as a Marker, moves it in each frame and moves the camera when
-// the dot leaves the middle of the map, as with MapLibre GL JS. A GeoJSON
-// source that changes in each frame would load its tiles again each time, and
-// `map.loaded()` would never be true. For the same reason, the trail behind the
-// dot is a line that the page sets again once a second, not in each frame.
+// draws the dot as a Marker and moves it and the camera in each frame, as with
+// MapLibre GL JS. A GeoJSON source that changes in each frame would build its
+// tiles again each time, so the trail behind the dot is a line that the page
+// sets again once a second.
 import {Map, Marker} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -186,7 +185,11 @@ map.getContainer().after(followButton);
 let from = start,
   to = start,
   since = 0;
-let following = true;
+let following = true,
+  started = false;
+map.once('idle', () => {
+  started = true;
+});
 // The trail: the last 120 places where a glide started. Its line ends where the
 // last glide started, so the dot is ahead.
 const trail = [start];
@@ -221,17 +224,9 @@ const marker = new Marker({element}).setLngLat(start).addTo(map);
 const frame = () => {
   const lngLat = shown();
   marker.setLngLat(lngLat);
-  if (following) {
-    // The camera moves only when the dot is more than 80 pixels from the
-    // center. Each move of the camera makes the map wait for its tiles again,
-    // so a move in every frame would keep `map.loaded()` false.
-    const at = map.project(lngLat),
-      box = map.getContainer();
-    if (
-      Math.hypot(at.x - box.clientWidth / 2, at.y - box.clientHeight / 2) > 80
-    )
-      map.jumpTo({center: lngLat});
-  }
+  // The camera follows from the first `idle`: a move in each frame before that
+  // would keep the map from being idle.
+  if (following && started) map.jumpTo({center: lngLat});
   requestAnimationFrame(frame);
 };
 requestAnimationFrame(frame);
@@ -710,10 +705,10 @@ export default function Animation() {
 The compat example (`@map-jr/map-jr-gl/maplibre-compat`) draws the dot as a `Marker`, as an app for MapLibre GL JS does. The
 element of the marker has the dot and the halo, and a CSS animation pulses the halo (it stops under
 `prefers-reduced-motion`). The page calls `marker.setLngLat` in each frame with a position between the last two
-positions, and `jumpTo` for the camera until the event `dragstart`.
+positions, and `jumpTo` for the camera in each frame from the first `idle` until the event `dragstart`. A `jumpTo` that needs no new tile keeps `map.loaded()` true.
 
-The page does not call `setData` in each frame, because a GeoJSON source that changes in each frame loads its tiles
-again, and `map.loaded()` would never be true. It calls `setData` once a second for the trail, with the line of the last
+The page does not call `setData` in each frame, because a GeoJSON source that changes in each frame builds its tiles
+again each time. It calls `setData` once a second for the trail, with the line of the last
 places where a glide started.
 
 ## Limits
