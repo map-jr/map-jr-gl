@@ -13,7 +13,7 @@ This entry covers the changes after 0.13.0 (the tag `v0.13.0`).
 
 ### Breaking changes
 
-- `@map-jr/map-jr-gl`: a `vector` source is sparse by default. Where the server answers a tile with HTTP 404, the map
+- `@map-jr/map-jr-gl` and `@map-jr/map-jr-gl/server`: a `vector` source is sparse by default. Where the server answers a tile with HTTP 404, the map
   draws the nearest ancestor tile in its place, where it drew nothing, so a page can see features at a coarser level
   there. The map requests the ancestors one zoom level at a time until one answers, so a server that answers 404 for
   empty tiles gets more tile requests. To keep the earlier behavior, set `sparse: false` on the source in the style, in
