@@ -144,8 +144,8 @@ const partCode = new globalThis.Map<string, Promise<string | null>>();
  * Starts to fetch the parts that a style (as written) needs: see `partsFor` in engine.ts. 3D terrain needs the part
  * `dem` too, and a globe the part `globe`, in the engine worker (`engineWorker`; #1849, #2006). An engine on the page loads the chunk of that part instead.
  * A globe also needs the part `subdivide` in the tile workers (#2075), and a layer of the type heatmap, hillshade or
- * color-relief the part `layers` in the engine worker (#2215). A globe whose `sky` has `space-color`, `star-intensity` or
- * `milky-way-intensity` needs the part `space` there (#4108).
+ * color-relief the part `layers` in the engine worker (#2215). A map whose `sky` has `space-color`, `star-intensity` or
+ * `milky-way-intensity` needs the part `space` there, on the globe and in Mercator, and not in a flat projection (#4108, #4458).
  */
 export function prefetchParts(o: LoadOptions, style: {sources?: Record<string, {type?: string; url?: unknown; tiles?: unknown; encoding?: unknown}>; terrain?: unknown; projection?: {type?: unknown}; layers?: unknown; sky?: Record<string, unknown>}, engineWorker: boolean) {
     const urls = partUrls(o);
@@ -156,7 +156,8 @@ export function prefetchParts(o: LoadOptions, style: {sources?: Record<string, {
     if (engineWorker && Array.isArray(style?.layers) && style.layers.some(l => RARE_LAYERS.test(l?.type))) names.push('layers');
     // (The tile workers cut the tiles of a globe with the part `subdivide`, also when the engine is on the page.)
     const type = typeOf(style?.projection);
-    if (globeStops(type)) names.push('subdivide', ...engineWorker ? ['globe', ...flatName(type) ? ['reproject'] : [], ...hasSpace(style?.sky) ? ['space'] : []] : []);
+    if (globeStops(type)) names.push('subdivide', ...engineWorker ? ['globe', ...flatName(type) ? ['reproject'] : []] : []);
+    if (engineWorker && hasSpace(style?.sky) && !flatName(type)) names.push('space');
     for (const name of names) {
         const url = urls[name];
         if (!url || partCode.has(url)) continue;

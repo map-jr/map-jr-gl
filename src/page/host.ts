@@ -325,7 +325,7 @@ export interface MapDescription extends MapSetup {
     terrain?: TerrainSpecification | null;
     /**
      * The sky in place of the `sky` of the style: the gradient above the horizon, the fog on 3D terrain, the atmosphere of
-     * the globe and the space around it, for example `{'sky-color': '#88c6fc'}`. Without this field, the map uses the `sky`
+     * the globe and space with its stars, for example `{'sky-color': '#88c6fc'}`. Without this field, the map uses the `sky`
      * of the style. As with `terrain`, `null` is not the same as leaving the field out: `null` removes the `sky` of the style.
      */
     sky?: SkySpecification | null;

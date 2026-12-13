@@ -1283,6 +1283,38 @@ for (const renderer of renderers) {
             && space.stars?.bright > 20 && near(space.stars.middle, [0x40, 0x80, 0x60, 255]), JSON.stringify(space));
         }
 
+        // 3b1'. Space in Mercator (#4458): at pitch 75 `star-intensity` draws stars above the horizon of the sky, behind a
+        // transparent `sky-color`, and nothing below it; a translucent `sky-color` is drawn over space, premultiplied; and a
+        // view without the horizon draws no space. The view is 600 by 400; the top 60 px are sky, and 300 to 400 are ground.
+        const flatSpaceName = `[${renderer}] sky: in Mercator star-intensity draws stars above the horizon and none on the ground, and a translucent sky-color is drawn over space-color (#4458)`;
+        if (!drawsInWorker) skip(flatSpaceName, noWorkerRender);
+        else {
+        const flatSpace = await page.evaluate(async renderer => {
+            const out = {}, clear = 'rgba(0,0,0,0)';
+            for (const [name, sky, pitch] of [['none', {'sky-color': clear, 'horizon-color': clear}, 75], ['stars', {'sky-color': clear, 'horizon-color': clear, 'space-color': '#000000', 'star-intensity': 1}, 75],
+                ['translucent', {'sky-color': 'rgba(255,0,0,0.5)', 'horizon-color': 'rgba(255,0,0,0.5)', 'space-color': '#000000'}, 75], ['flat', {'sky-color': clear, 'space-color': '#000000', 'star-intensity': 1}, 0]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const style = {version: 8, sky, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#408060'}}]};
+                const host = t.lib.createMap(el, {style, initialView: {center: [-74.01, 40.71], zoom: 15, pitch}, maxPitch: 85, renderer, attribution: false});
+                try {
+                    await t.idle(host);
+                    const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                    c.drawImage(bmp, 0, 0);
+                    const k = bmp.width / 600, d = c.getImageData(0, 0, bmp.width, Math.round(60 * k)).data, g = c.getImageData(0, Math.round(300 * k), bmp.width, Math.round(100 * k)).data;
+                    let bright = 0, ground = 0;
+                    for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 300) bright++;
+                    for (let i = 0; i < g.length; i += 4) if (Math.abs(g[i] - 0x40) > 3 || Math.abs(g[i + 1] - 0x80) > 3 || Math.abs(g[i + 2] - 0x60) > 3) ground++;
+                    out[name] = {top: [...c.getImageData(2, 2, 1, 1).data], bright, ground};
+                } catch (e) { out[name] = String(e); }
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        const close = (px, want) => Array.isArray(px) && px.every((v, i) => Math.abs(v - want[i]) <= 3);
+        check(flatSpaceName, flatSpace.none?.top?.[3] === 0 && flatSpace.none.bright === 0 && flatSpace.stars?.bright > 20 && flatSpace.stars.ground === 0 && flatSpace.stars.top[3] === 255
+            && close(flatSpace.translucent?.top, [128, 0, 0, 255]) && close(flatSpace.flat?.top, [0x40, 0x80, 0x60, 255]) && flatSpace.flat.bright === 0, JSON.stringify(flatSpace));
+        }
+
         // 3b1·. The edge of the globe against space (#4305): the mesh of the globe and the sphere of the space pass end
         // within half a pixel of each other, and a pixel that neither covered stayed transparent, so that a white page
         // showed through as dots along the edge. The map is put on white, as a page shows it, and no pixel may be

@@ -812,7 +812,7 @@ export interface Scene {
     clock: number;
     /** The code of the layer types heatmap, hillshade and color-relief, which loads on demand (layers-more.ts). */
     layerCode?: typeof import('./layers-more.ts');
-    /** The code of space around the globe, which loads on demand (space.ts). */
+    /** The code of space around the globe and above the horizon of Mercator, which loads on demand (space.ts). */
     spaceCode?: typeof import('../geo/space.ts');
     /** 3D terrain: the ground tiles to draw, and a lookup of the heights under any tile (for buildings). */
     terrain?: {exaggeration: number; tiles: TerrainTile[]; dem(id: TileID): DemRef | null; /** The code of 3D terrain, which loads on demand (terrain.ts). */ code: typeof import('./terrain.ts'); /** No skirts (`terrainSkirtLength: "none"` of the compat entry). */ noSkirt?: boolean};
@@ -2230,13 +2230,16 @@ export class GLRenderer {
 
     private depthTex?: WebGLTexture; private depthFbo?: WebGLFramebuffer; private depthSize = '';
 
-    /** The sky of the style above the horizon, in Mercator and, on the globe, blended into the space around it. */
+    /** The sky of the style above the horizon, in Mercator and, on the globe, blended into the space around it, over that space (see space.ts). */
     private drawSky(s: Scene) {
         const tr = s.tr, g = s.globe;
         if (!s.sky) return;
         const v = skyValues(s.sky, tr.zoom, tr.pitch), gl = this.gl, k = this.canvas.height / tr.height;
-        // (Space and its stars are behind the sky: the sky is drawn over them.)
-        if (g) s.spaceCode?.drawSpace.call(this, s, v);
+        // (The horizon is `horizon()` above the map center along the up of the camera, which the roll turns: as in MapLibre GL JS.)
+        const r = tr.roll * Math.PI / 180, nx = -Math.sin(r), ny = Math.cos(r), hz = tr.horizon();
+        const line = [((tr.cx + hz * nx) * nx + (tr.height - tr.cy + hz * ny) * ny) * k, nx, ny];
+        // (Space and its stars are behind the sky: the sky is drawn over them. In Mercator they are above the line, #4458.)
+        s.spaceCode?.drawSpace.call(this, s, v, line);
         const u = this.use('sky', tr);
         if (g) {
             // atmosphere-blend fades as the camera rises, as in drawHalo (MapLibre's getAtmosphereAltitudeBlend).
@@ -2246,11 +2249,10 @@ export class GLRenderer {
             gl.uniform3fv(u.u_cam, g.cam);
             gl.uniform2f(u.u_halo, 0, k);
         } else gl.uniform3f(u.u_globeSky, 0, 0, 0);
-        // (The horizon is `horizon()` above the map center along the up of the camera, which the roll turns: as in MapLibre GL JS.)
-        const r = tr.roll * Math.PI / 180, nx = -Math.sin(r), ny = Math.cos(r), hz = tr.horizon();
-        gl.uniform4f(u.u_sky, ((tr.cx + hz * nx) * nx + (tr.height - tr.cy + hz * ny) * ny) * k, Math.max(v.skyBlend, 1e-6) * this.canvas.height / 2, nx, ny);
-        gl.uniform4fv(u.u_skyColor, v.sky);
-        gl.uniform4fv(u.u_horizonColor, v.horizon);
+        gl.uniform4f(u.u_sky, line[0], Math.max(v.skyBlend, 1e-6) * this.canvas.height / 2, nx, ny);
+        // (The colors of `skyValues` are not premultiplied; the canvas is, and a translucent sky shows space behind it.)
+        gl.uniform4f(u.u_skyColor, v.sky[0] * v.sky[3], v.sky[1] * v.sky[3], v.sky[2] * v.sky[3], v.sky[3]);
+        gl.uniform4f(u.u_horizonColor, v.horizon[0] * v.horizon[3], v.horizon[1] * v.horizon[3], v.horizon[2] * v.horizon[3], v.horizon[3]);
         gl.bindVertexArray(this.quad);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
