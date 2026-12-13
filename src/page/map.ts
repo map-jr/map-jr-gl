@@ -993,6 +993,7 @@ export class Map {
             const turned = e.bearing !== was.bearing && !late, tilted = e.pitch !== was.pitch && !late, rolled = e.roll !== was.roll && !late;
             this.seen = {zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll};
             if (e.seq !== undefined) this.reported = e.seq;
+            this.cameraAt = e.at;
             // (A report from before the last jumpTo would move the camera back for a frame: the needle of the compass and
             // getBearing() stepped back during a fast drag of the compass with the worker renderer, #548.)
             if ((e.seq ?? this.jumped) >= this.jumped) Object.assign(this.tr, {lng: e.lng, lat: e.lat, zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll, elevation: e.elevation, padding: e.padding});
@@ -1943,6 +1944,10 @@ export class Map {
     private motion?: MediaQueryList;
     /** The camera of the engine moves only because it follows a live point: the map stays idle (see `follow` of the event `camera`). */
     _followMoving = false;
+    /** The time of the frame of the last camera report, in ms since 1970 (`performance.timeOrigin` plus `performance.now()`; read by the tests, #4492).
+     * @internal
+     */
+    cameraAt = 0;
     // (The commands `live` and `animations` load nothing: they keep the map loaded and idle, see `post`.)
     private sendAnimations() {
         const still = !!this.motion?.matches;

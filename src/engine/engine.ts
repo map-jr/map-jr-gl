@@ -139,7 +139,9 @@ export type EngineEvent =
         /** During a drag: the ground that it grabbed, and the number of the command that grabbed it (#38). */
         grab?: [number, number, number];
         /** The number of the last command that the engine has applied (see `seq` in map.ts). */
-        seq?: number}
+        seq?: number;
+        /** The time of the frame at which the animations, and a camera that follows a live point, placed this camera: ms since 1970 (`performance.timeOrigin` plus the time of the engine), so that the page and a worker agree (#4492). */
+        at: number}
     | {type: 'idle'; seq: number}
     /** A drag, an ease or a jump to a center ended the follow of a live point (#1870). */
     | {type: 'followEnd'; source: string; id: string | number}
@@ -2826,7 +2828,7 @@ export class Engine {
         if (cameraChanged || animating !== this.moving || proposed) {
             this.lastCamera = camera;
             this.moving = animating;
-            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, follow: this.followOnly || undefined, tiles: complete && !this.spritePending && !this.atlas.loading, seq: this.seq,
+            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, follow: this.followOnly || undefined, tiles: complete && !this.spritePending && !this.atlas.loading, seq: this.seq, at: performance.timeOrigin + (frozen ?? now),
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
         const labelWork = fading || this.placeDirty || !!this.placeJob;

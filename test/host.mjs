@@ -2611,8 +2611,9 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a map that follows a live point with a loop stays idle while new positions come (#1870)`, followIdle.notIdle === 0 && followIdle.moved > 0.0005, JSON.stringify(followIdle));
         // With `extrapolate` (#4363), a point fed once a second with `speed` and `heading` moves on from each position: the
-        // camera of `follow`, which is the drawn point at each frame, is within 1 m of the true position of the point. (Without
-        // it, the point is one interval, 5 m, behind.) A wrong `extrapolate`, and a feature with `speed` but no `heading`, warn.
+        // camera of `follow`, which is the drawn point at each frame, is within 1 m of the true position of the point at the time
+        // of that frame. (Without it, the point is one interval, 5 m, behind.) A wrong `extrapolate`, and a feature with `speed`
+        // but no `heading`, warn.
         const extrapolated = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
             // A point that drives north at 5 m/s from 40° N. (M: meters per degree of latitude on the sphere of Web Mercator.)
@@ -2629,7 +2630,8 @@ for (const renderer of renderers) {
             T0 = performance.now();
             host.patch({data: {car: located()}});
             const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), errors = [];
-            const off = host.state.subscribe(s => s.view.center, c => { const now = performance.now(); if (now - T0 > 1000) errors.push(Math.hypot((c[1] - truth(now)) * M, (c[0] - LNG) * M * Math.cos(LAT * Math.PI / 180))); });
+            // (The error is measured at the time of the frame that the engine reports, not when the report reaches the page, #4492.)
+            const off = host.state.subscribe(s => s.view.center, c => { const at = host._map.cameraAt - performance.timeOrigin; if (at - T0 > 1000) errors.push(Math.hypot((c[1] - truth(at)) * M, (c[0] - LNG) * M * Math.cos(LAT * Math.PI / 180))); });
             await new Promise(r => setTimeout(r, 4500));
             // The dot is at the center of the canvas.
             const b = await host.toBlob(), i = await createImageBitmap(b), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
