@@ -703,6 +703,8 @@ setTimeout(
 |---|---|---|---|
 | `glide` | `number` | `0` | The time in milliseconds that a point takes to move from its last position to a new one of `data`. With `extrapolate`, it is the time of the blend to the new path. |
 | `extrapolate` | `number` | none | The longest time in milliseconds that a point moves on after its last position, from the properties `speed` and `heading` of its feature. Unset, a point stops at each position. See [Extrapolation](#extrapolation). |
+| `trail` | `{positions: number} \| null` | `null` | The line behind each point, which `line` layers of the source draw. See [The trail of a live point](#the-trail-of-a-live-point). |
+| `trail.positions` | `number` | (required) | The number of positions that the line of each point keeps, counted as they arrive in `data`, at most 10,000. |
 
 - A point is the same point when its feature has the same `id` at the top level of the feature. Its number
   properties move to their new values over the same time, so `circle-radius: ['get', 'size']` grows smoothly. A new
@@ -710,7 +712,8 @@ setTimeout(
 - A live source draws `Point` features only. A feature without an `id` gets the message
   [E31870](messages.md#e31870), and a feature that is not a point gets [E21870](messages.md#e21870); the map leaves
   both out.
-- Only `circle` layers draw a live source. A layer of another type gets the message [E51870](messages.md#e51870).
+- `circle` layers draw a live source, and `line` layers draw the trails of a source with `trail`. A layer of another
+  type, or a `line` layer of a source without `trail`, gets the message [E51870](messages.md#e51870).
 - The data of a live source is a GeoJSON object. A URL gets the message [E41870](messages.md#e41870).
 - Queries find live points where they are drawn now, with their current properties: `onClick`, `state.hover`, `hoverState` and `queryFeatures` report them as they report the features of a tiled circle layer. A point is tested with its `circle-radius` and `circle-stroke-width` at the zoom of the map.
 - With 3D terrain, a live point stands on the ground at its position, and the terrain in front of it hides it, as it
@@ -792,6 +795,91 @@ navigator.geolocation.watchPosition(
   position. It does not keep the map from `idle`, and it still runs when the user asks for reduced motion.
 - With [`follow`](#follow-and-onfollowend), the camera moves with the extrapolated point and stops when the point
   stops. `follow` does not turn the map with `heading`.
+
+### The trail of a live point
+
+With `trail`, a live source keeps the last positions of each point, and each `line` layer of the source draws them as a
+line that ends where the point is drawn in every frame. The line has no gap behind the point and no part ahead of it,
+also while the point glides and turns. The app sends only the current positions in `data`, as without `trail`.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+// A simulated GPS: a new position of the car each second.
+let step = 0;
+const nextPosition = () => [
+  -74.0063 + 0.00012 * step,
+  40.7041 + 0.00008 * step++,
+];
+const located = lngLat => ({
+  type: 'Feature',
+  id: 'car',
+  properties: {},
+  geometry: {type: 'Point', coordinates: lngLat},
+});
+const start = nextPosition();
+
+const map = createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: start, zoom: 16},
+  // Each point glides for 1 s and keeps its last 600 positions as a line.
+  sources: {
+    car: {type: 'geojson', live: {glide: 1000, trail: {positions: 600}}},
+  },
+  layers: [
+    {
+      id: 'car-trail',
+      type: 'line',
+      source: 'car',
+      layout: {'line-join': 'round', 'line-cap': 'round'},
+      paint: {'line-color': '#2f7fd1', 'line-width': 4},
+    },
+    {
+      id: 'car-dot',
+      type: 'circle',
+      source: 'car',
+      paint: {
+        'circle-radius': 7,
+        'circle-color': '#2f7fd1',
+        'circle-stroke-width': 2,
+        'circle-stroke-color': '#fff',
+      },
+    },
+  ],
+  data: {car: located(start)},
+});
+setInterval(() => map.patch({data: {car: located(nextPosition())}}), 1000);
+```
+
+- The vertices of the line are the places where the glides of the point started. A new position that is the same as
+  the last vertex adds no vertex. The last piece of the line goes from the last vertex to the point, at the place where
+  the point is drawn in the frame.
+- The trail of a point is a `LineString` with the `id` and the properties of the point, so a filter and a value such as
+  `['get', 'color']` work for each point. A point that leaves `data` loses its trail.
+- `positions` counts the positions as they arrive, before the simplification below, so the line covers the same time on
+  a straight road and on a winding one. A value above 10,000 keeps 10,000 and gets the message
+  [E14361](messages.md#e14361). The development build warns with [E4361](messages.md#e4361) when the value is not a
+  whole number of 0 or more. A new value of `positions` takes effect at once, with the positions that the map has.
+- The map simplifies the line for each zoom, as a GeoJSON source does. It computes once how far each vertex moves the
+  line, for each block of 256 positions that is finished, and at each zoom it draws the vertices that move the line by
+  more than 0.375 pixels of a tile 512 pixels wide. From zoom 18 it draws every vertex. The newest block and the last
+  piece are not simplified. On a walk of 1,200 positions with noise of about 2 m, zoom 12 draws about 15% of the
+  vertices of zoom 18.
+- A new position builds the newest block of the line again and not the whole line, so a long trail costs as much for
+  each position as a short one. The trails of up to 8 points share their tiles on the GPU, so the newest blocks of the
+  other points of the group are built with it, and a finished block joins a tile of up to 8 finished blocks, which is
+  built again.
+- A new style or new properties of a point build its whole trail again before the next frame. A new zoom
+  level builds the trails again over the next frames, with about 4 ms of building in each frame, and the map draws the
+  build of the previous zoom until then.
+- A segment longer than 4 tiles of the zoom is built only in and around the view, so a jump of the point across a
+  continent at zoom 22 builds a few vertices and not one for each tile of the way. At a steep pitch the far part of such
+  a segment can be missing. The line of a point has at most 131,072 vertices.
+- `line-gradient` is not drawn on a trail, because the place along the whole line changes as the line grows. The line
+  has its `line-color`, and the layer gets the message [E24361](messages.md#e24361).
+- The dashes of `line-dasharray` start again at each block of 256 positions.
+- Queries find the points of a live source and not its trail.
+- With 3D terrain, the map draws the points of a live source and not its trail.
 
 ## `follow` and `onFollowEnd`
 

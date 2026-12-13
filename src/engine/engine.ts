@@ -103,7 +103,7 @@ export type Command =
      * position, and its numbers go to their new values, over `glide` milliseconds. With `extrapolate`, a point with `speed`
      * and `heading` moves on from each position for up to that many milliseconds (#4363).
      */
-    | {type: 'live'; source: string; data: unknown; glide: number; extrapolate?: number}
+    | {type: 'live'; source: string; data: unknown; glide: number; extrapolate?: number; /** `live.trail.positions` (#4361). */ trail?: number}
     /** The center of the camera follows a live point (`follow` of the description, #1870) until a drag, an ease or a jump to a center (`source: null` ends it too). */
     | {type: 'follow'; source: string | null; id?: string | number}
     /** The map was removed: free the memory of the GPU. */
@@ -168,7 +168,7 @@ export type EngineEvent =
     | {type: 'imagemissing'; name: string; later?: boolean; turn?: number}
     | {type: 'error'; message: string; source?: string; /** The projection of `addProjection` whose GLSL does not compile: the page forgets it too. */ flat?: string; /** For a failed request: its HTTP status (0 when it got no response) and URL. */ status?: number; url?: string; /** A glyph file that failed: the compat entry warns instead of firing `error` (#2951). */ glyphs?: boolean}
     /** After `tileReport`: a step of a tile (`req`, `ans`, `up`, `miss`, `fail`, `drop`, `rebuild`), or, with `kind` `frame`, the tile slots of the view in a frame. `t`: the engine's clock, in ms. */
-    | {type: 'tile'; key: string | string[]; kind: string; t: number; error?: string}
+    | {type: 'tile'; key: string | string[]; kind: string; t: number; error?: string; /** The vertices of a build of a trail (#4361). */ n?: number}
     /** After `tileLoads`: the tile `key` (`source|z/x/y`) has loaded. */
     | {type: 'tileLoaded'; key: string};
 
@@ -2806,7 +2806,8 @@ export class Engine {
         let gridTiles: TileID[] = [];
         for (const ideal of ideals.values()) if (ideal.length > gridTiles.length) gridTiles = ideal;
         // (#1870): where each live point is now, and whether an animation asks for the next frame (see `liveFrame` in animate.ts).
-        const [live, playing] = this.anim?.liveFrame.call(this, clockAt, tr) ?? [];
+        // The trails of live points (#4361) replace the items of their source.
+        const [live, playing] = this.anim?.liveFrame.call(this, clockAt, tr, items) ?? [];
         const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.style.light, sky: globeScene && this.globeName !== 'globe' ? undefined : this.style.sky, moving: settling, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
             // terrain around a camera in the wrong place; #2589.)

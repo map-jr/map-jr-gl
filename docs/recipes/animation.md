@@ -1,7 +1,7 @@
 # Show a moving location dot that the map follows
 
 This example shows a location dot with a pulsing halo, which glides to each new position of a simulated GPS while the
-center of the map follows it. A drag ends the follow, and a button "Follow" starts it again.
+center of the map follows it. A line behind the dot shows its last two minutes. A drag ends the follow, and a button "Follow" starts it again.
 
 <!-- example:animation:start -->
 **Map Jr**
@@ -35,9 +35,20 @@ const located = lngLat => ({
 });
 
 // A point of a `live` source glides from its last position to a new one in
-// `glide` milliseconds.
-const sources = {me: {type: 'geojson', live: {glide: 1000}}};
+// `glide` milliseconds, and `trail` keeps its last 120 positions (two minutes
+// here) as a line, which ends at the point in every frame.
+const sources = {
+  me: {type: 'geojson', live: {glide: 1000, trail: {positions: 120}}},
+};
 const layers = [
+  // A line layer on the live source draws the trail.
+  {
+    id: 'me-trail',
+    type: 'line',
+    source: 'me',
+    layout: {'line-cap': 'round', 'line-join': 'round'},
+    paint: {'line-color': '#9cc3ec', 'line-width': 4},
+  },
   {
     id: 'me-halo',
     type: 'circle',
@@ -110,7 +121,8 @@ setInterval(() => map.patch({data: {me: located(nextPosition())}}), 1000);
 // draws the dot as a Marker, moves it in each frame and moves the camera when
 // the dot leaves the middle of the map, as with MapLibre GL JS. A GeoJSON
 // source that changes in each frame would load its tiles again each time, and
-// `map.loaded()` would never be true.
+// `map.loaded()` would never be true. For the same reason, the trail behind the
+// dot is a line that the page sets again once a second, not in each frame.
 import {Map, Marker} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -175,6 +187,9 @@ let from = start,
   to = start,
   since = 0;
 let following = true;
+// The trail: the last 120 places where a glide started. Its line ends where the
+// last glide started, so the dot is ahead.
+const trail = [start];
 const shown = () => {
   const t = Math.min(1, (performance.now() - since) / 1000);
   return [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t];
@@ -183,7 +198,24 @@ setInterval(() => {
   from = shown();
   to = nextPosition();
   since = performance.now();
+  trail.push(from);
+  if (trail.length > 120) trail.shift();
+  // One call of setData a second, not one in each frame.
+  map.getSource('me-trail')?.setData({type: 'LineString', coordinates: trail});
 }, 1000);
+map.on('load', () => {
+  map.addSource('me-trail', {
+    type: 'geojson',
+    data: {type: 'LineString', coordinates: [start, start]},
+  });
+  map.addLayer({
+    id: 'me-trail',
+    type: 'line',
+    source: 'me-trail',
+    layout: {'line-cap': 'round', 'line-join': 'round'},
+    paint: {'line-color': '#9cc3ec', 'line-width': 4},
+  });
+});
 const marker = new Marker({element}).setLngLat(start).addTo(map);
 
 const frame = () => {
@@ -245,9 +277,20 @@ const located = lngLat => ({
 });
 
 // A point of a `live` source glides from its last position to a new one in
-// `glide` milliseconds.
-const sources = {me: {type: 'geojson', live: {glide: 1000}}};
+// `glide` milliseconds, and `trail` keeps its last 120 positions (two minutes
+// here) as a line, which ends at the point in every frame.
+const sources = {
+  me: {type: 'geojson', live: {glide: 1000, trail: {positions: 120}}},
+};
 const layers = [
+  // A line layer on the live source draws the trail.
+  {
+    id: 'me-trail',
+    type: 'line',
+    source: 'me',
+    layout: {'line-cap': 'round', 'line-join': 'round'},
+    paint: {'line-color': '#9cc3ec', 'line-width': 4},
+  },
   {
     id: 'me-halo',
     type: 'circle',
@@ -340,9 +383,20 @@ const located = lngLat => ({
 });
 
 // A point of a `live` source glides from its last position to a new one in
-// `glide` milliseconds.
-const sources = {me: {type: 'geojson', live: {glide: 1000}}};
+// `glide` milliseconds, and `trail` keeps its last 120 positions (two minutes
+// here) as a line, which ends at the point in every frame.
+const sources = {
+  me: {type: 'geojson', live: {glide: 1000, trail: {positions: 120}}},
+};
 const layers = [
+  // A line layer on the live source draws the trail.
+  {
+    id: 'me-trail',
+    type: 'line',
+    source: 'me',
+    layout: {'line-cap': 'round', 'line-join': 'round'},
+    paint: {'line-color': '#9cc3ec', 'line-width': 4},
+  },
   {
     id: 'me-halo',
     type: 'circle',
@@ -430,9 +484,20 @@ export default function Animation() {
   });
 
   // A point of a `live` source glides from its last position to a new one in
-  // `glide` milliseconds.
-  const sources = {me: {type: 'geojson', live: {glide: 1000}}};
+  // `glide` milliseconds, and `trail` keeps its last 120 positions (two minutes
+  // here) as a line, which ends at the point in every frame.
+  const sources = {
+    me: {type: 'geojson', live: {glide: 1000, trail: {positions: 120}}},
+  };
   const layers = [
+    // A line layer on the live source draws the trail.
+    {
+      id: 'me-trail',
+      type: 'line',
+      source: 'me',
+      layout: {'line-cap': 'round', 'line-join': 'round'},
+      paint: {'line-color': '#9cc3ec', 'line-width': 4},
+    },
     {
       id: 'me-halo',
       type: 'circle',
@@ -542,9 +607,24 @@ export default function Animation() {
   // A point of a `live` source
   // glides from its last position
   // to a new one in `glide`
-  // milliseconds.
-  const sources = {me: {type: 'geojson', live: {glide: 1000}}};
+  // milliseconds, and `trail`
+  // keeps its last 120 positions
+  // (two minutes here) as a line,
+  // which ends at the point in
+  // every frame.
+  const sources = {
+    me: {type: 'geojson', live: {glide: 1000, trail: {positions: 120}}},
+  };
   const layers = [
+    // A line layer on the live
+    // source draws the trail.
+    {
+      id: 'me-trail',
+      type: 'line',
+      source: 'me',
+      layout: {'line-cap': 'round', 'line-join': 'round'},
+      paint: {'line-color': '#9cc3ec', 'line-width': 4},
+    },
     {
       id: 'me-halo',
       type: 'circle',
@@ -614,6 +694,10 @@ export default function Animation() {
 - The option [`live`](../reference/description.md#live) of the source `me` makes its point glide. Each new position in
   [`data`](../reference/description.md#data) has the same `id`, so the point moves from its last position to the new
   one in `glide` milliseconds. Here `glide` is 1000, the time between two positions of the GPS.
+- `trail: {positions: 120}` of the option `live` keeps the last 120 positions of the point, and the line layer
+  `me-trail` on the source `me` draws them. The line ends where the dot is drawn in each frame, so it has no gap behind
+  the dot and does not run ahead of it while the dot glides. See
+  [The trail of a live point](../reference/description.md#the-trail-of-a-live-point).
 - [`follow`](../reference/description.md#follow-and-onfollowend) keeps the center of the map on the point with the
   `id` `me` of the source `me`, in each frame. The user can still zoom, rotate and tilt the map.
 - A drag or a call of [`moveTo`](../reference/map.md#moveto) ends the follow and calls `onFollowEnd`. The map does not
@@ -628,13 +712,15 @@ element of the marker has the dot and the halo, and a CSS animation pulses the h
 `prefers-reduced-motion`). The page calls `marker.setLngLat` in each frame with a position between the last two
 positions, and `jumpTo` for the camera until the event `dragstart`.
 
-The page does not call `setData` in each frame, because a
-GeoJSON source that changes in each frame loads its tiles again, and `map.loaded()` would never be true.
+The page does not call `setData` in each frame, because a GeoJSON source that changes in each frame loads its tiles
+again, and `map.loaded()` would never be true. It calls `setData` once a second for the trail, with the line of the last
+places where a glide started.
 
 ## Limits
 
 - `animations`, `live` and `follow` exist only in `@map-jr/map-jr-gl`. The compat entry has none of them.
-- Only `circle` layers draw a `live` source.
+- Only `circle` layers draw a `live` source, and `line` layers draw its trails.
+- A trail keeps at most 10,000 positions, and it does not draw `line-gradient`. With 3D terrain, the map does not draw the trail.
 - `onClick`, hover and queries do not find the points of a `live` source.
 
 ## Variations
