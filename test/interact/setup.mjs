@@ -3,10 +3,13 @@
 import {launch, browserName} from '../launch.mjs';
 import {watchdog} from '../watchdog.mjs';
 import {guard} from '../suite-guard.mjs';
+import {patchBrowser} from '../guard-diag.mjs';
 
 /** The directory for the screenshots (the first argument that is not an option; Playwright creates it). */
 export const out = process.argv.slice(2).find(a => !a.startsWith('--')) || '.cache/shots';
 export const browser = await launch();
+// (Diagnosis of #3008, branch diag/3008-runner-checks only: DIAG_3008_K shrinks clip space; see test/guard-diag.mjs.)
+patchBrowser(browser);
 export const origin = `http://localhost:${process.env.PORT || 8080}`; // (the demo server; PORT lets two runs use two servers)
 /** What the areas share over the renderers: the count of failures and the frames of the main renderer in a blocked page. */
 export const shared = {failed: 0, mainFrames: 0};
