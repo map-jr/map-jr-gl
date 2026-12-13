@@ -151,17 +151,17 @@ scope.onmessage = e => {
         // that waits goes before `idle`, because `render` comes before `idle`. The engine also draws no frame while one has
         // no answer (`held`): the canvas showed the next picture while the page still fired `render` with the camera of
         // the one before, up to three frames ahead of `project()` (#4457). (A frame of a resize is drawn at once and waits here.)
-        // In WebKit (`m.late`) a `frame` after the first goes in a task after the one that drew it, and the messages after it
-        // wait behind it (`late`): the frame of the `OffscreenCanvas` goes to the page at the end of the task that drew it, and
-        // a `frame` posted in that task reached the page before the frame, so that a read of the canvas in a handler of
-        // `render` got the frame before (#4192). Chromium and Firefox put the frame on the canvas before the message. The first
-        // `frame` goes at once: the first read of the canvas in WebKit is blank anyway, and the page reads it as early as it
-        // can for the reads at `idle` (`firstRead` in map.ts, #965).
+        // A `frame` after the first goes in a task after the one that drew it, and the messages after it wait behind it
+        // (`late`): the frame of the `OffscreenCanvas` goes to the page at the end of the task that drew it, and a `frame`
+        // posted in that task could reach the page before the frame, so that a read of the canvas in a handler of `render`
+        // got the frame before. WebKit did so in each frame (#4192), and Chromium on a busy page in about one frame of
+        // forty (#4480). The first `frame` goes at once: the first read of the canvas in WebKit is blank anyway, and the
+        // page reads it as early as it can for the reads at `idle` (`firstRead` in map.ts, #965).
         let engine: Engine, frames = 0, late = 0, drawn = 0;
         const emit = (ev: {type: string}) => {
             if (ev.type == 'idle') seen();
             if (ev.type == 'frame' && frames++) frames = 2;
-            else if (late || ev.type == 'frame' && m.late && drawn++) { late++; setTimeout(() => { late--; scope.postMessage(ev); }); }
+            else if (late || ev.type == 'frame' && drawn++) { late++; setTimeout(() => { late--; scope.postMessage(ev); }); }
             else scope.postMessage(ev);
             // (The engine draws no frame until the page has answered this one, #4457.)
             if (ev.type == 'frame' && engine) engine.held = true;
