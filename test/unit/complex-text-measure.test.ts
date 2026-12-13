@@ -14,6 +14,9 @@ test('a wrapped label of Burmese adds only its drawn lines to the atlas, at the 
     atlas.ctx = fake(128); atlas.newContext = fake;
     const word = 'ရန်ကုန်', text = Array(6).fill(word).join(' ');
     const shaped = atlas.shape(text, '400|x', 10, 0);
+    // (Its lines take their places when a label that shows them is placed: see `commit`, #4504.)
+    assert.deepEqual(fills, [], 'nothing is drawn before the commit');
+    atlas.commit(shaped);
     const lines: string[] = shaped.lines.map((l: any) => l.text);
     assert.ok(lines.length > 1, `breaks into lines: ${JSON.stringify(lines)}`);
     assert.deepEqual([...fills].sort(), [...new Set(lines)].sort(), 'only the drawn lines are drawn');
