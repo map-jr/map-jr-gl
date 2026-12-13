@@ -795,7 +795,7 @@ navigator.geolocation.watchPosition(
   run past the last one by `speed` times `extrapolate`: 41.7 m at 50 km/h with `extrapolate: 3000`.
 - At a turn or a stop, the point runs on past the corner or the place of the stop until the next position brings it
   back over `glide`.
-- The map uses the time that a position reaches it. A feed whose positions are several seconds old draws the point
+- The map uses the time that the page receives a position: a position that is slow to reach the map thread (a busy tile worker, a loaded device) does not make the point lag. A feed whose positions are several seconds old draws the point
   behind by that time.
 - A feature without a number in both `speed` and `heading` does not move on, and it glides as it does without
   `extrapolate`. A feature with a `speed` other than 0 and no `heading`, or a `heading` and no `speed`, gets the
