@@ -105,10 +105,6 @@ export interface MapOptions extends CameraOptions, LoadOptions {
     nonce?: string;
 }
 
-/**
- * One kind of interaction with the map, as in MapLibre: `map.dragPan.disable()`, `map.scrollZoom.isEnabled()`.
- * A plugin that draws or edits on the map uses these to stop the map from moving.
- */
 /** `scaleFactor` (#4105): a number above 0, or 1 with a warning. */
 function scaleOf(scale: number | undefined) {
     if (scale === undefined || scale > 0 && scale < Infinity) return scale ?? 1;
@@ -116,6 +112,10 @@ function scaleOf(scale: number | undefined) {
     return 1;
 }
 
+/**
+ * One kind of interaction with the map, as in MapLibre: `map.dragPan.disable()`, `map.scrollZoom.isEnabled()`.
+ * A plugin that draws or edits on the map uses these to stop the map from moving.
+ */
 export class InteractionHandler {
     constructor(private on = true) {}
     /** @internal Called by `enable()`: a map made with `interactive: false` takes touch gestures from the page then. */
