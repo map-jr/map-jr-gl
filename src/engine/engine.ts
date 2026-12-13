@@ -896,7 +896,7 @@ export class Engine {
      */
     private layerCode?: typeof import('./layers-more.ts');
     private layerLoad?: Promise<void>;
-    /** The code of space around the globe (the part `space`, #4108), once a `sky` with space has asked for it. */
+    /** The code of space around the globe and above the horizon of Mercator (the part `space`, #4108, #4458), once a `sky` with space has asked for it. */
     private spaceCode?: typeof import('../geo/space.ts');
     private spaceLoad?: Promise<void>;
     /**
@@ -1067,9 +1067,9 @@ export class Engine {
             this.layerLoad = part('layers').then(m => { this.layerCode = m; this.styleVersion++; }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); })
                 .finally(() => { this.spritePending--; this.invalidate(); });
         }
-        // Space around the globe: its code loads with the first globe whose `sky` has space, and it is part of the first
-        // complete picture, as the sprite is (#4108). (A flat projection draws no sky.)
-        if (!this.spaceLoad && hasSpace(style.sky) && globeStops(style.projection?.type) && !flatName(style.projection?.type)) {
+        // Space around the globe and above the horizon of Mercator: its code loads with the first style whose `sky` has
+        // space, and it is part of the first complete picture, as the sprite is (#4108, #4458). (A flat projection draws no sky.)
+        if (!this.spaceLoad && hasSpace(style.sky) && !flatName(style.projection?.type)) {
             this.spritePending++;
             this.spaceLoad = part('space').then(m => { this.spaceCode = m; }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); })
                 .finally(() => { this.spritePending--; this.invalidate(); });

@@ -353,19 +353,20 @@ transparent. To fill it, set the CSS `background` of the container, the element 
   [MapLibre differences](../reference/maplibre-differences.md#the-atmosphere-of-the-globe-and-the-labels)). The map
   draws no fog on the globe.
 - With `space-color` or `star-intensity` in the `sky` of the style, the map fills the space around the globe and draws
-  stars there. See [Stars and the color of space](#stars-and-the-color-of-space).
+  stars there, and in Mercator above the horizon. See [Stars and the color of space](#stars-and-the-color-of-space).
 - A label whose anchor turns to the far side of the globe is hidden. A `Marker` of the MapLibre compat entry on the far
   side takes the opacity `opacityWhenCovered` (0.2 by default).
 - The [server renderer](server-rendering.md) draws the flat map.
 
 ## Stars and the color of space
 
-Three properties of the `sky` of the style fill the space around the globe. Both entries read them. `space-color` and
+Three properties of the `sky` of the style fill the space around the globe and, in Mercator, the sky above the
+horizon. Both entries read them. `space-color` and
 `star-intensity` follow the properties of the same names of the root property `fog` of the Mapbox style specification.
 
 | Property | Type | Default | What it does |
 |---|---|---|---|
-| `space-color` | color | `'rgba(0, 0, 0, 0)'` | The color of the space around the sphere. The default leaves the space transparent, so the CSS `background` of the container shows. |
+| `space-color` | color | `'rgba(0, 0, 0, 0)'` | The color of the space around the sphere, and in Mercator above the horizon. The default leaves the space transparent, so the CSS `background` of the container shows. |
 | `star-intensity` | number, 0 to 1 | `0` | The brightness of the stars. At `0` the map draws no stars. A lower value shows fewer stars, because the faint ones fade out first. |
 | `milky-way-intensity` | number, 0 to 1 | half of `star-intensity` | The brightness of the Milky Way. At `0` the map draws none, so a style with stars and no Milky Way sets `0`. Above `0` the map also draws more stars near the band when `star-intensity` is above `0`. |
 
@@ -424,12 +425,16 @@ map.on('style.load', () => {
 - In `@map-jr/map-jr-gl`, the field [`sky`](../reference/description.md#sky) of the description takes the place of
   the whole `sky` of the style, and a change of it does not load the style again. The example above keeps the other
   properties of the sky of the style, so it adds the three properties to the style instead.
-- The map draws space, the stars and the Milky Way only where the ray of a pixel misses the sphere. The sky and the
-  atmosphere are drawn over them, so they fade near the edge of the globe and are hidden when the camera is low in the
-  atmosphere.
+- On the globe, the map draws space, the stars and the Milky Way only where the ray of a pixel misses the sphere. The
+  sky and the atmosphere are drawn over them, so they fade near the edge of the globe and are hidden when the camera is
+  low in the atmosphere.
+- In Mercator, the map draws them above the horizon. The horizon shows only at a high pitch (in a view with no
+  padding, above about 68 degrees), so the map needs a `maxPitch` above the default of 60. The gradient from `sky-color` to `horizon-color` is drawn over them, so an opaque `sky-color` hides them.
+  A night sky sets a transparent `sky-color`, such as `'rgba(0, 0, 0, 0)'`, and the color of `horizon-color` near the
+  horizon. The recipe [Change the sky and the light](../recipes/sky.md) has such a night.
 - The 287 stars down to magnitude 3.5 are the real stars of the Yale Bright Star Catalog, with their brightness and
   their color. The fainter stars between them are a random pattern.
-- The code of space, the stars and the Milky Way is in a file of its own (`map-jr-gl-worker-space.js`), which a globe
+- The code of space, the stars and the Milky Way is in a file of its own (`map-jr-gl-worker-space.js`), which a map
   without these properties does not load. The map loads it with a style that has one of them, in parallel with the
   other files, and is idle once it is drawn.
 - The Milky Way and its parts are where they are in the real sky, with the sky turned so that right ascension 0 is
@@ -442,10 +447,11 @@ map.on('style.load', () => {
   - the red glow of the nebulae of Sagittarius, Carina and Cygnus;
   - the Magellanic Clouds and the Andromeda galaxy.
 - The stars and the Milky Way are fixed to the globe: they turn when the globe turns, and they keep their place and
-  their size when the map zooms. A faint star is 1 to 2 CSS pixels wide at any pixel ratio, and the brightest are up
+  their size when the map zooms. In Mercator they are where a globe with the same center and camera has them, so they
+  turn with the bearing and the pitch. A faint star is 1 to 2 CSS pixels wide at any pixel ratio, and the brightest are up
   to about 12. Nothing twinkles or moves, so a map at rest draws no frames for them.
-- While the map changes from the globe to Mercator, space, the stars and the Milky Way fade out with the globe. On the
-  flat map they are not drawn.
+- While the map changes from the globe to Mercator, space, the stars and the Milky Way fade out with the globe. In
+  Mercator the map draws them again above the horizon.
 - The three properties have no effect in the flat projections (`equal-earth`, `equirectangular`, `albers` and `lambert-conformal-conic`), in which the `sky` has
   no effect.
 - The [server renderer](server-rendering.md) draws none of them.
