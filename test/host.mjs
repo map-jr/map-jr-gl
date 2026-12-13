@@ -1926,7 +1926,7 @@ for (const renderer of renderers) {
                 if (again) { host.update(again); await idle(host); }
                 const m = host._map, v = host.state.get().view;
                 const out = {style: JSON.stringify(m.getStyle()), view: [v.center.map(n => n.toFixed(6)), v.zoom, v.bearing, v.pitch], limits: [m.getMinZoom(), m.getMaxZoom(), m.getMaxPitch(), m.getMaxBounds()],
-                    cursor: el.querySelector('canvas').style.cursor, controls: el.querySelectorAll('.maplibregl-ctrl').length, scheme: host.state.get().colorScheme, keys: Object.keys(host.description).sort()};
+                    cursor: el.querySelector('canvas').style.cursor, controls: el.querySelectorAll('.map-jr-ctrl').length, scheme: host.state.get().colorScheme, keys: Object.keys(host.description).sort()};
                 host.destroy(); el.remove();
                 return out;
             };
@@ -7949,13 +7949,13 @@ for (const visualizePitch of [undefined, true]) {
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:300px;z-index:99'}));
             const host = window.compassHost = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, initialView: {center: [0, 0], zoom: 2, pitch: 20}, controls: [navigation(visualizePitch ? {visualizePitch} : {})], attribution: false});
             await new Promise(r => host.state.subscribe(s => s.loaded, v => v && r()));
-            for (let i = 0; i < 50 && !el.querySelector('.maplibregl-ctrl-compass'); i++) await new Promise(r => setTimeout(r, 100));
+            for (let i = 0; i < 50 && !el.querySelector('.map-jr-ctrl-compass'); i++) await new Promise(r => setTimeout(r, 100));
         }, visualizePitch);
-        const box = await page.evaluate(() => { const r = document.querySelector('.maplibregl-ctrl-compass').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; });
+        const box = await page.evaluate(() => { const r = document.querySelector('.map-jr-ctrl-compass').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; });
         await page.mouse.move(box.x, box.y); await page.mouse.down();
         for (let i = 1; i <= 6; i++) await page.mouse.move(box.x + i * 8, box.y - i * 4);
         await page.mouse.up(); await page.waitForTimeout(300);
-        const view = () => page.evaluate(() => { const v = window.compassHost.state.get().view; return {bearing: v.bearing, pitch: v.pitch, needle: document.querySelector('.maplibregl-ctrl-compass svg g').style.transform}; });
+        const view = () => page.evaluate(() => { const v = window.compassHost.state.get().view; return {bearing: v.bearing, pitch: v.pitch, needle: document.querySelector('.map-jr-ctrl-compass svg g').style.transform}; });
         const dragged = await view();
         await page.mouse.click(box.x, box.y); await page.waitForTimeout(1200);
         const clicked = await view();
@@ -8045,9 +8045,9 @@ for (const renderer of renderers) {
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:600px;z-index:99'}));
             const host = window.fastHost = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer, controls: [navigation()], attribution: false});
             await new Promise(r => host.state.subscribe(s => s.loaded, v => v && r()));
-            for (let i = 0; i < 50 && !el.querySelector('.maplibregl-ctrl-compass'); i++) await new Promise(r => setTimeout(r, 100));
+            for (let i = 0; i < 50 && !el.querySelector('.map-jr-ctrl-compass'); i++) await new Promise(r => setTimeout(r, 100));
         }, renderer);
-        const box = await page.evaluate(() => { const r = document.querySelector('.maplibregl-ctrl-compass').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; });
+        const box = await page.evaluate(() => { const r = document.querySelector('.map-jr-ctrl-compass').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; });
         const cdp = cdpTouch && await page.context().newCDPSession(page), ends = {}, steps = {}, letters = {};
         if (!cdpTouch) skip(`[${renderer}] a fast drag from the compass with the touch`, noCDP);
         const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' ? [] : [{x, y}]});
@@ -8055,7 +8055,7 @@ for (const renderer of renderers) {
             await page.evaluate(() => window.fastHost.moveTo({bearing: 0, duration: 0}));
             await page.waitForTimeout(200);
             await page.evaluate(() => {
-                const f = window.seen = [], m = window.fastHost._map, needle = document.querySelector('.maplibregl-ctrl-compass svg g');
+                const f = window.seen = [], m = window.fastHost._map, needle = document.querySelector('.map-jr-ctrl-compass svg g');
                 window.drawn.length = 0; window.recording = true;
                 const tick = () => { f.push([m.getBearing(), -parseFloat(/rotate\((-?[\d.e-]+)deg\)\s*$/.exec(needle.style.transform)?.[1] ?? 'NaN')]); if (window.recording) requestAnimationFrame(tick); };
                 requestAnimationFrame(tick);
@@ -8073,7 +8073,7 @@ for (const renderer of renderers) {
             if (kind === 'touch') await touch('touchEnd'); else await page.mouse.up();
             await page.waitForTimeout(400);
             ends[`${kind} ${moves}`] = Math.round(await page.evaluate(() => window.fastHost._map.getBearing()) * 10) / 10;
-            letters[`${kind} ${moves}`] = await page.evaluate(() => document.querySelector('.maplibregl-ctrl-compass text')?.textContent);
+            letters[`${kind} ${moves}`] = await page.evaluate(() => document.querySelector('.map-jr-ctrl-compass text')?.textContent);
             // A step against the drag (a drag to the left turns the bearing up, modulo 360) in getBearing(), the needle or the
             // drawn camera.
             const r = await page.evaluate(() => { window.recording = false; return {seen: window.seen, drawn: window.drawn}; });

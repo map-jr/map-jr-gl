@@ -136,7 +136,7 @@ export const custom = (options: {key: string; position?: ControlPosition} & ({el
     const {key, position} = options;
     if (__DEV__ && (typeof key !== 'string' || !('element' in options || 'onAdd' in options))) throw new Error('[map-jr-gl] E216 custom(): write custom({key: "my-control", element}) or custom({key: "my-control", onAdd(map) { return element; }, onRemove() {}}).');
     return {key: 'custom:' + key, position, create: () => 'element' in options ? {
-        onAdd: () => { options.element.classList.add('map-jr-ctrl', 'maplibregl-ctrl'); return options.element; },
+        onAdd: () => { options.element.classList.add('map-jr-ctrl'); return options.element; },
         onRemove: () => options.element.remove(),
     } : options};
 };

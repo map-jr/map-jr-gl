@@ -35,6 +35,8 @@ const shown = (map?: CoreMap, at?: [number, number]): [number, number] | undefin
  * MapLibre GL JS. `locationOccludedOpacity` has no effect.
  */
 export class Popup extends CorePopup {
+    /** The elements also have the `maplibregl-*` class names (see `cls`). */
+    get _maplibreClasses() { return true; }
     /** The pointer position while the popup follows the pointer, `null` before the first mouse move, `undefined` otherwise. */
     private pointer?: [number, number] | null;
     /** The camera when the popup opened. A move closes it only when the camera differs (the engine reports a jumpTo later). */
@@ -115,6 +117,8 @@ export {Evented};
  * option `subpixelPositioning` of MapLibre GL JS.
  */
 export class Marker extends CoreMarker {
+    /** The elements also have the `maplibregl-*` class names (see `cls`). */
+    get _maplibreClasses() { return true; }
     // The pin of the compat entry has its tip 35 pixels from the top of its box, as in MapLibre GL JS.
     protected override makePin(options: MarkerOptions) { return pin(options, 35); }
     // The default pin has the anchor `center` and the offset [0, -14], as in MapLibre GL JS. The main entry keeps `bottom` and [0, 0].

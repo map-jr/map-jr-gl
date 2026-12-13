@@ -57,17 +57,17 @@ export function tracker(host: TrackHost, map: Map, b: HTMLButtonElement, positio
         // As in MapLibre GL JS 6.17: the diameter is twice the accuracy (meters) over the meters of one pixel, measured over 100 px at the position.
         const accuracy = last.coords.accuracy;
         if (showCircle && accuracy) {
-            circle ??= Object.assign(document.createElement('div'), {className: cls('user-location-accuracy-circle')});
+            circle ??= Object.assign(document.createElement('div'), {className: cls(map, 'user-location-accuracy-circle')});
             if (!circle.parentNode) container.appendChild(circle);
             const d = (2 * accuracy * 100 / map.unproject([x, y]).distanceTo(map.unproject([x + 100, y]))).toFixed(2) + 'px';
             Object.assign(circle.style, {width: d, height: d, transform: at});
         } else circle?.remove();
-        dot ??= Object.assign(document.createElement('div'), {className: cls('user-location-dot')});
+        dot ??= Object.assign(document.createElement('div'), {className: cls(map, 'user-location-dot')});
         if (!dot.parentNode) container.appendChild(dot);
         toggleClass(dot, 'user-location-dot-stale', state.endsWith('ERROR'));
         dot.style.transform = at;
     };
-    // The class names of the button are those of MapLibre GL JS (`maplibregl-ctrl-geolocate-active` and others).
+    // The class names of the button are those of MapLibre GL JS (`map-jr-ctrl-geolocate-active`, and `maplibregl-ctrl-geolocate-active` in the compat entry).
     const set = (s: WatchState) => {
         state = s;
         if (s !== 'ACTIVE_LOCK') unfollow();

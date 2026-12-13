@@ -1,5 +1,5 @@
 import type {Map} from '../page/map.ts';
-import {ui} from './controls.ts';
+import {cls, ui} from './controls.ts';
 
 /**
  * The option `cooperativeGestures` of the compat entry, as in MapLibre GL JS 6.17: the wheel zooms only with Ctrl
@@ -10,7 +10,7 @@ import {ui} from './controls.ts';
 export function cooperate(map: Map) {
     const mac = navigator.userAgent.includes('Mac');
     const hint = map.getContainer().appendChild(document.createElement('div')), style = hint.style;
-    hint.className = 'map-jr-cooperative-gesture-screen maplibregl-cooperative-gesture-screen';
+    hint.className = cls(map, 'cooperative-gesture-screen');
     // (The look of the stylesheet of MapLibre GL JS, which this library does not need.)
     style.cssText = 'position:absolute;inset:0;display:flex;justify-content:center;align-items:center;background:rgb(0 0 0/.4);color:#fff;padding:1rem;font-size:1.4em;line-height:1.2;text-align:center;opacity:0;pointer-events:none;transition:opacity 1s ease 1s;z-index:99999';
     // (Screen readers cannot use the gestures.)

@@ -157,6 +157,8 @@ export class Point {
     _round() { return this.set(Math.round(this.x), Math.round(this.y)); }
 }
 export class Map extends CoreMap {
+    /** The elements of this map also have the `maplibregl-*` class names (see `cls`). A getter, because the base class names its elements in its constructor. */
+    get _maplibreClasses() { return true; }
     /** As in MapLibre GL JS, a query answers with the old `visibility` and filter of a layer until `idle` (#2364). */
     protected keepsOldQuery = true;
     /** The answers that were asked with the old values are dropped, so the next call asks the engine again. */

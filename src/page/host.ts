@@ -1110,7 +1110,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         const canvas = map.getCanvas(), flags = gestureFlags(value);
         let on = false;
         for (const k of GESTURES) { const x = flags[k] !== false; on ||= x; map[k][x ? 'enable' : 'disable'](); }
-        for (const c of cls('interactive').split(' ')) canvas.classList.toggle(c, on);
+        for (const c of cls(map, 'interactive').split(' ')) canvas.classList.toggle(c, on);
         touchAction = on ? 'none' : '';
         if (!cooperating) canvas.style.touchAction = touchAction;
     };
