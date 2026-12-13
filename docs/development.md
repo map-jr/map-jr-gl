@@ -339,10 +339,15 @@ with all three after a change of the map frames or of the editor.
 
 The maps of the recipes and of `/play` run code that the reader can change:
 
-- `website/app/components/MapFrame.vue` runs the code in an iframe with the sandbox `allow-scripts`
-  (`website/app/utils/map-frame.ts`). The iframe has an opaque origin, so the code cannot reach the site. An import
-  map gives it the development build of the library of this commit, which `website/build/library.ts` copies to
-  `/lib/`. `website/public/_headers` gives those files the CORS header that the opaque origin needs.
+- `website/app/components/MapFrame.vue` runs the code in an iframe that loads the frame page of `website/sandbox/`
+  from another host, `https://sandbox.map-jr.org` (`website/app/utils/sandbox.ts`). The page of the site sends the
+  document of the frame (`website/app/utils/map-frame.ts`) to the frame page with `postMessage`, so the frame page is
+  the same for every version of the site, and the previews of pull requests use it too. The iframe has the sandbox
+  `allow-scripts allow-same-origin`, so the code runs at the origin of the frame host: it is not opaque, as
+  geolocation in WebKit needs (#4459), and the code cannot reach the page, the storage or the cookies of the site.
+  `pnpm dev` and `website/scripts/serve.mjs` serve the frame page at `http://127.0.0.1:<port of the site + 1>/`. An
+  import map gives the code the development build of the library of this commit, which `website/build/library.ts`
+  copies to `/lib/`. `website/public/_headers` gives those files the CORS header that the frame origin needs.
 - `website/app/components/content/LiveExample.vue` shows the map of the code of an example above the code.
   `website/build/markdown.ts` makes it from the marks `example:<id>:start` and `example:<id>:end` of a recipe.
   An example whose only form is a Nuxt page with `<MapJrImage>` (`static-image`) has `website/app/components/ImageExample.vue` (it renders `examples/static-image.nuxt.vue` itself) in the
@@ -419,7 +424,9 @@ delete that folder, or the pages keep the old result.
 The workflow builds the library and the site for each pull request that changes `website/`, `docs/`, `examples/`,
 the root `package.json` or the workflow, runs `pnpm check --no-map`, and keeps the output as the artifact `site`. On
 `main` it then runs `wrangler deploy` with `website/wrangler.jsonc`, which publishes the output as static assets of
-the Cloudflare Worker `map-jr-site` with the custom domain `map-jr.org`. The deploy needs the repository secrets
+the Cloudflare Worker `map-jr-site` with the custom domain `map-jr.org`. Before that it runs `wrangler deploy` with
+`website/sandbox/wrangler.jsonc`, which publishes the frame page of the map frames as the Worker `map-jr-sandbox`
+with the custom domain `sandbox.map-jr.org`. The deploy needs the repository secrets
 `CLOUDFLARE_API_TOKEN` (a token with the permission "Edit Cloudflare Workers") and `CLOUDFLARE_ACCOUNT_ID`, and the
 zone `map-jr.org` in that account. Without the secrets, the step writes a notice and the job passes.
 
