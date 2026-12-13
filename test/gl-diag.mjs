@@ -13,10 +13,15 @@
 //   noscissor disables SCISSOR_TEST before each tagged draw.
 //   reupload  reads each buffer of the tagged draw back and uploads it again (bufferData) before the draw (and probes).
 //   nocull    makes the engine draw each batch whole, without the ranges of the cells in the view (`inView`).
+//   noclip    the fill fragment shader without the discard by u_clip and u_screen (FS_CLIP_SCREEN).
+//   const     the fill fragment shader writes opaque magenta and does nothing else.
+//   clipshift the clip of FS_CLIP_SCREEN with p and u_clip relative to the corner of the tile (u_clip.xy): each tile compares against 0 to 4096.
+//   clipshow  no discard: red and green = where p falls in u_clip (0.25 low edge, 0.75 high edge), blue = 1 where the clip would discard.
+//   (The four shader variants also probe, as `probe` does. The first tagged fill draw logs the program source and the precisions: the line `shader`.)
 
 function hook(where, opts = {}) {
     if (self.__glDiag) return;
-    const V = opts.variant || 'state', probe = V === 'probe' || V === 'reupload';
+    const V = opts.variant || 'state', probe = ['probe', 'reupload', 'noclip', 'const', 'clipshift', 'clipshow'].includes(V);
     // (`tid` tells the threads apart: the render worker of a map that was destroyed can still answer the report.)
     const G = self.__glDiag = {recs: [], where, variant: V, ev: [], draws: new Map(), untagged: {}, frame: 0, progs: [], tid: Math.random().toString(36).slice(2, 6)};
     const recOf = gl => G.recs.find(r => r.gl === gl);
@@ -33,6 +38,23 @@ function hook(where, opts = {}) {
         tag = {...info, k: 0};
     };
     if (V === 'nocull') self.__diag3009nocull = true;
+    // (The engine of this branch takes another fragment shader for the fill: see DIAG_FS in src/engine/gl.ts.)
+    if (['noclip', 'const', 'clipshift', 'clipshow'].includes(V)) self.__diag3009fs = V;
+    // The source of the program of the first tagged fill draw (as the page gave it, after HEAD and the defines), its logs,
+    // and the precision of the shaders of the context.
+    const shaderOf = gl => {
+        const prog = gl.getParameter(gl.CURRENT_PROGRAM), sh = (prog && gl.getAttachedShaders(prog)) || [];
+        const pf = (st, t) => { const f = gl.getShaderPrecisionFormat(st, t); return f && [f.rangeMin, f.rangeMax, f.precision]; };
+        const out = {prec: {fsHighFloat: pf(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT), fsHighInt: pf(gl.FRAGMENT_SHADER, gl.HIGH_INT), fsMediumFloat: pf(gl.FRAGMENT_SHADER, gl.MEDIUM_FLOAT), vsHighFloat: pf(gl.VERTEX_SHADER, gl.HIGH_FLOAT)},
+            link: gl.getProgramParameter(prog, gl.LINK_STATUS), progLog: gl.getProgramInfoLog(prog)?.slice(0, 300)};
+        for (const s of sh) {
+            const fs = gl.getShaderParameter(s, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER, src = gl.getShaderSource(s) ?? '';
+            // (The fragment shader whole, up to 1,600 characters; the vertex shader from its last 1,000, where main is.)
+            out[fs ? 'fs' : 'vs'] = fs ? src.slice(0, 1600) : src.slice(-1000);
+            out[fs ? 'fsLog' : 'vsLog'] = gl.getShaderInfoLog(s)?.slice(0, 300);
+        }
+        return out;
+    };
     const r3 = v => typeof v === 'number' ? +v.toFixed(3) : v;
     // (The GL state that decides whether a fragment of the draw reaches the drawing buffer.)
     const stateOf = gl => {
@@ -67,6 +89,7 @@ function hook(where, opts = {}) {
     const px = (gl, x, y) => { const a = new Uint8Array(4); gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, a); return a.join(','); };
     const before = (gl, mode, count, type, offset) => {
         const t = tag, d = {f: G.frame, k: t.k, mode, count, type, offset, state: stateOf(gl)};
+        if (t.type === 'fill' && !G.shader) try { G.shader = shaderOf(gl); } catch (e) { G.shader = {error: String(e)}; }
         const eb = gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING);
         d.eb = eb ? gl.getBufferParameter(gl.ELEMENT_ARRAY_BUFFER, gl.BUFFER_SIZE) : null;
         const bpi = type === gl.UNSIGNED_INT ? 4 : type === gl.UNSIGNED_SHORT ? 2 : 1;
@@ -155,12 +178,12 @@ function hook(where, opts = {}) {
             }
         });
     });
-    G.uninstall = () => { for (const [obj, name, orig] of saved.reverse()) obj[name] = orig; delete self.__glDiag; delete self.__diag3009; delete self.__diag3009nocull; };
+    G.uninstall = () => { for (const [obj, name, orig] of saved.reverse()) obj[name] = orig; delete self.__glDiag; delete self.__diag3009; delete self.__diag3009nocull; delete self.__diag3009fs; };
     G.report = () => {
         const live = G.recs.filter(r => !r.gl.isContextLost()), gl = live[live.length - 1]?.gl, dbg = gl?.getExtension('WEBGL_debug_renderer_info');
         return {where: where + '.' + G.tid, variant: V, frames: G.frame, gpu: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : null,
             ctx: G.recs.map(r => ({draws: r.draws, frames: r.frames, errors: r.errors, lost: !!r.lost, stencilBits: r.lost ? null : r.gl.getParameter(r.gl.STENCIL_BITS), aa: r.lost ? null : r.gl.getContextAttributes()?.antialias})),
-            untagged: G.untagged, ev: G.ev.slice(-60), draws: [...G.draws.entries()].map(([key, v]) => ({key, ...v}))};
+            untagged: G.untagged, shader: G.shader, ev: G.ev.slice(-60), draws: [...G.draws.entries()].map(([key, v]) => ({key, ...v}))};
     };
     if (where !== 'page' && self.BroadcastChannel) {
         const ch = new BroadcastChannel('gl-diag');
@@ -202,7 +225,7 @@ export async function install(page, opts = {}) {
 
 export async function uninstall(page) { await page.evaluate(() => self.__glDiag?.uninstall()).catch(() => {}); }
 
-export const VARIANTS = ['state', 'probe', 'nostencil', 'nodepth', 'noscissor', 'reupload', 'nocull'];
+export const VARIANTS = ['state', 'probe', 'nostencil', 'nodepth', 'noscissor', 'reupload', 'nocull', 'noclip', 'const', 'clipshift', 'clipshow'];
 
 /** Prints the report of one map as lines `DIAG #3009 <label> …`, each under 4,000 characters. */
 export function print(label, r) {
@@ -217,6 +240,7 @@ export function print(label, r) {
         // (The tiles of each frame repeat: one line for the last list of tiles of each layer, and each batch left out.)
         const lastItems = {};
         for (const e of rep.ev ?? []) if (e.items) lastItems[e.layer] = e;
+        if (rep.shader) line(`${rep.where} shader`, rep.shader);
         line(`${rep.where} items`, Object.values(lastItems));
         const skips = (rep.ev ?? []).filter(e => e.outsideView);
         if (skips.length) line(`${rep.where} skipped`, skips.slice(-20));

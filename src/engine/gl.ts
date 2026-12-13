@@ -36,6 +36,27 @@ const FS_CLIP = `if (v_tile.x < u_clip.x || v_tile.y < u_clip.y || v_tile.x > u_
 export const FS_CLIP_SCREEN = `{ vec3 g = u_screen * vec3(gl_FragCoord.xy, 1.0); vec2 p = g.xy / g.z;
   if (u_screen[2] == vec3(0.0)) { ${FS_CLIP} } else if (p.x < u_clip.x || p.y < u_clip.y || p.x >= u_clip.z || p.y >= u_clip.w) discard; }`;
 
+// Diagnosis of #3009 (branch diag/3009-fill-tile only): fragment shaders of the fill for the variants of test/gl-diag.mjs.
+// noclip: no discard at all. const: opaque magenta and nothing else. clipshift: the clip of FS_CLIP_SCREEN with p and
+// u_clip taken relative to the corner of the tile (u_clip.xy), so that each tile compares against 0 to 4096. clipshow: no
+// discard; red and green are where p falls in u_clip (0.25 at the low edge, 0.75 at the high edge), blue is 1 where
+// FS_CLIP_SCREEN would discard, and the alpha is 1.
+const DIAG_FS: Record<string, string> = {
+    noclip: `uniform vec4 u_color; in vec4 v_color; in vec2 v_tile; out vec4 o;
+void main() { vec4 c = v_color * u_color; o = vec4(c.rgb * c.a, c.a); }`,
+    const: `uniform vec4 u_color; in vec4 v_color; in vec2 v_tile; out vec4 o;
+void main() { o = vec4(1.0, 0.0, 1.0, 1.0); }`,
+    clipshift: `uniform vec4 u_color; uniform vec4 u_clip; uniform mat3 u_screen; in vec4 v_color; in vec2 v_tile; out vec4 o;
+void main() { vec3 g = u_screen * vec3(gl_FragCoord.xy, 1.0); vec2 p = g.xy / g.z - u_clip.xy; vec2 e = u_clip.zw - u_clip.xy;
+  if (p.x < 0.0 || p.y < 0.0 || p.x >= e.x || p.y >= e.y) discard;
+  vec4 c = v_color * u_color; o = vec4(c.rgb * c.a, c.a); }`,
+    clipshow: `uniform vec4 u_color; uniform vec4 u_clip; uniform mat3 u_screen; in vec4 v_color; in vec2 v_tile; out vec4 o;
+void main() { vec3 g = u_screen * vec3(gl_FragCoord.xy, 1.0); vec2 p = g.xy / g.z;
+  vec2 f = clamp((p - u_clip.xy) / (u_clip.zw - u_clip.xy) * 0.5 + 0.25, 0.0, 1.0);
+  float out1 = p.x < u_clip.x || p.y < u_clip.y || p.x >= u_clip.z || p.y >= u_clip.w ? 1.0 : 0.0;
+  o = vec4(f, out1, 1.0); }`,
+};
+
 // Ground height from an elevation tile, for vertex shaders. `u_demRect` is the part of the elevation image under this
 // tile (offset x, y and scale, then the image size in pixels, without the border); `u_exag` of zero means "no heights
 // here (yet)", and the ground is then taken to be level at `u_level`. The texture has a border of 2 pixels from the
@@ -991,6 +1012,9 @@ export class GLRenderer {
 
     /** Starts the link of the program `name`, if this renderer does not have it. */
     private start(name: ProgramName) {
+        // (Diagnosis of #3009, branch diag/3009-fill-tile only: another fragment shader for the fill, by `self.__diag3009fs`.)
+        const dv = name === 'fill' ? (globalThis as unknown as {__diag3009fs?: string}).__diag3009fs : undefined;
+        if (dv && DIAG_FS[dv]) return this.programs[name] ??= this.link(SHADERS.fill![0], DIAG_FS[dv]);
         return this.programs[name] ??= this.link(...SHADERS[name]! as [string, string]);
     }
 
