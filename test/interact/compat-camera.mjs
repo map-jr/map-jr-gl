@@ -1319,5 +1319,27 @@ export default async function compatCamera({page, mode}) {
             return Math.round(end);
         }, mode);
         check(`[${mode}] maplibre-compat: at dragend the camera has the move of the frame of the release (#3010)`, last3010 === 160, String(last3010));
+        // #4477: a page that calls jumpTo in each frame from `new Map()` gets `load` and `idle`, as in MapLibre GL JS, which
+        // fires both while the camera jumps. The engine waited for the camera to settle, and the page never got them.
+        const jumping = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const run = async jump => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+                const t0 = performance.now();
+                const m = new mod.Map({container: el, renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4});
+                const at = {};
+                const seen = new Promise(r => { for (const type of ['load', 'idle']) m.once(type, () => { at[type] = Math.round(performance.now() - t0); if (at.load !== undefined && at.idle !== undefined) r(); }); });
+                let i = 0, on = true;
+                const step = () => { if (!on) return; if (jump) m.jumpTo({center: [10 + (++i) * 0.01, 45]}); requestAnimationFrame(step); };
+                step();
+                await Promise.race([seen, new Promise(r => setTimeout(r, 15000))]);
+                on = false; m.remove(); el.remove();
+                return at;
+            };
+            const still = await run(false), moving = await run(true);
+            return {still, moving};
+        }, mode);
+        check(`[${mode}] maplibre-compat: load and idle fire while the page calls jumpTo in each frame from the start (#4477)`,
+            jumping.moving.load !== undefined && jumping.moving.idle !== undefined && jumping.moving.load <= jumping.still.load + 2000 && jumping.moving.idle <= jumping.still.idle + 2000, JSON.stringify(jumping));
     }
 }
