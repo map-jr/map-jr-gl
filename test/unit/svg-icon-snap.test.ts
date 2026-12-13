@@ -2,7 +2,7 @@
 // distance-field icon is on whole pixels only where the map draws it from the buffers of the tile (#3327).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {renderSVG} from '../../src/server/svg.ts';
 import {compileLayer} from '../../src/style/style.ts';
 

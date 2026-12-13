@@ -1,6 +1,9 @@
 # Measures and checks the library in Chromium, Firefox and WebKit on Linux, macOS and Windows. When it is started by
 # hand, it can also run Safari itself (on macOS and, when asked, in the iOS Simulator).
 # The results go to the branch "bench-results" (one file for each system and browser, and a README with all of them).
+# The workflow "On demand" calls this workflow with `safari_only: true` when a pull request gets the label `run: safari`
+# (#4416): only the Safari job runs, on the commit of the pull request, and the branch bench-results is not written. A
+# called workflow sees the event of its caller, so such a run has the event `pull_request`, which no trigger here has.
 name: Browsers
 on:
   push:
@@ -30,16 +33,26 @@ on:
         type: choice
         options: [all, chromium, firefox, webkit]
         default: all
+  # Only safari_only: the other inputs are empty in a call, as they are for a push.
+  workflow_call:
+    inputs:
+      safari_only:
+        description: Run only the Safari job, and do not write the branch bench-results
+        type: boolean
+        default: false
+# Only the job "publish" writes (the branch bench-results); it runs no code of the commit (#4072).
 permissions:
-  contents: write
+  contents: read
 # A run takes longer than the time between pushes, so a run that has started is left to finish. A newer push waits.
 # GitHub keeps one waiting run for each group, and a newer one replaces it. A run with safari_only does not write the
 # branch bench-results, so it has a group of its own: a push neither cancels it nor is cancelled by it (#1929). Every
 # run that writes bench-results (a push, a start by hand without safari_only) stays in the group "browsers", so two of
 # them never write the branch at the same time. For a push, "inputs" is empty and the group is "browsers". A run with
 # only_os or only_browser (other than "all") runs only those behavior tests and writes nothing, so it has a group for its ref.
+# A call from "On demand" (event pull_request) has a group for the pull request, so that it neither waits for nor
+# replaces a start by hand with safari_only.
 concurrency:
-  group: ${{ inputs.safari_only && 'browsers-safari-only' || (inputs.only_os && inputs.only_os != 'all' || inputs.only_browser && inputs.only_browser != 'all') && format('browsers-only-{0}', github.ref) || 'browsers' }}
+  group: ${{ inputs.safari_only && github.event_name == 'pull_request' && format('browsers-safari-only-{0}', github.ref) || inputs.safari_only && 'browsers-safari-only' || (inputs.only_os && inputs.only_os != 'all' || inputs.only_browser && inputs.only_browser != 'all') && format('browsers-only-{0}', github.ref) || 'browsers' }}
   cancel-in-progress: false
 jobs:
   # The benchmark and the behavior tests are separate jobs, so that a slow benchmark cannot leave the tests without time
@@ -104,7 +117,8 @@ jobs:
         # limit of 45 minutes (#2991). Two parts run at the same time, each with its own limit.
         part: [interact, rest]
     runs-on: ${{ (matrix.os == 'ubuntu-latest' && vars.LINUX_RUNNER) || (matrix.os == 'macos-latest' && vars.MACOS_RUNNER) || (matrix.os == 'windows-latest' && vars.WINDOWS_RUNNER) || matrix.os }}
-    timeout-minutes: 45
+    # The macOS Firefox jobs ran 38 to 45 minutes and were cancelled at 45 (#4301): they get 60.
+    timeout-minutes: ${{ (matrix.os == 'macos-latest' && matrix.browser == 'firefox') && 60 || 45 }}
     defaults:
       run:
         shell: bash
@@ -125,6 +139,31 @@ jobs:
         shell: bash
         run: for i in 1 2 3; do pnpm exec playwright install --with-deps ${{ matrix.browser }} && exit 0; echo "::warning::the install failed (attempt $i of 3)"; sleep 30; done; exit 1
       - run: node build.mjs && node scripts/site.mjs
+      # The screen of the macOS runner is 1024 x 768. Firefox runs there with a window (HEADED=1), and its window showed
+      # 592 of the 700 px of the page of test/interact.mjs, so Playwright delivered some pointer events 108 px away from
+      # where they were sent (#4254). The display offers taller modes (up to 1600 x 1200 on 2026-12-11), and the
+      # tallest one gives each page of the suites room in the window. The check "a pointer move to the lowest row of a page"
+      # of test/interact/camera-events.mjs fails when a page does not fit.
+      # displayplacer (MIT) is the fixed release v1.4.0, the asset displayplacer-apple-v140 (arm64) of
+      # https://github.com/jakehilborn/displayplacer/releases/tag/v1.4.0. Its SHA-256 below was computed from that asset on
+      # 2026-12-11; a download or a checksum that fails leaves the screen as it is, with a warning.
+      - name: Raise the screen resolution (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          dp="$RUNNER_TEMP/displayplacer"
+          for i in 1 2 3; do curl -fsSL -o "$dp" https://github.com/jakehilborn/displayplacer/releases/download/v1.4.0/displayplacer-apple-v140 && break; echo "::warning::the download of displayplacer failed (attempt $i of 3)"; sleep 10; done
+          echo "0572c3d2918e47c7e0b9d7723907864e2ea2b53b9d3b02379769fffcf44f7ea0  $dp" | shasum -a 256 -c || { echo "::warning::displayplacer is missing or its SHA-256 differs; the screen stays at its size"; exit 0; }
+          chmod +x "$dp"
+          displayplacer() { "$dp" "$@"; }
+          list=$(displayplacer list) || { echo "::warning::displayplacer does not run; the screen stays at its size"; exit 0; }
+          id=$(awk '/^Persistent screen id:/ {print $4; exit}' <<< "$list")
+          # (The tallest mode of the list, by the height of "res:<width>x<height>".)
+          mode=$(awk '/^ *mode [0-9]+:/ && match($0, /res:[0-9]+x[0-9]+/) { split(substr($0, RSTART + 4, RLENGTH - 4), r, "x"); if (r[2] + 0 > best) { best = r[2] + 0; m = $2 } } END { sub(":", "", m); print m }' <<< "$list")
+          displayplacer "id:$id mode:$mode" || true
+          height=$(displayplacer list | awk '/^Resolution:/ { split($2, r, "x"); print r[2]; exit }')
+          echo "screen $id: mode $mode, height $height"
+          # (A page of 700 px needs about 810 px of screen: the menu bar and the toolbars of Firefox take about 110.)
+          if [ "${height:-0}" -lt 900 ]; then echo "::warning::the screen is ${height:-of unknown height} px high; Firefox can deliver pointer events away from where they were sent (#4254)"; fi
       - name: Behavior tests
         run: |
           PORT=8080 node demo/serve.mjs &
@@ -135,8 +174,12 @@ jobs:
           # The behaviour tests, in this browser. The failures are recorded here, and the step "Fail on a new failure" below
           # fails the job after the results are uploaded (#704).
           name="$(node -e "console.log(require('os').platform())")-${{ matrix.browser }}-${{ matrix.part }}"
-          if [ "${{ matrix.part }}" = interact ]; then suites="$run node test/interact.mjs results/shots"; else suites="$run node test/host.mjs; $run node test/vue.mjs; $run node test/element.mjs; $run node test/react.mjs"; fi
-          ((eval "$suites") 2>&1 | grep -E "^(PASS|FAIL)" | cut -c1-600 > "results/$name-tests.txt") || true
+          # The seconds of each suite go to the log of the job, on lines "TIMING" that the filter below passes on stderr (#4301).
+          timed() { s=$SECONDS; eval "$1"; echo "TIMING $1: $((SECONDS - s)) s" >&2; }
+          if [ "${{ matrix.part }}" = interact ]; then suites="timed '$run node test/interact.mjs results/shots'"; else suites="timed '$run node test/host.mjs'; timed '$run node test/vue.mjs'; timed '$run node test/element.mjs'; timed '$run node test/react.mjs'"; fi
+          # A PASS line is cut at 600 characters and a FAIL line at 4,000, so that the detail of a failing check stays whole (#4195).
+          ((eval "$suites") 2>&1 | grep -E "^(PASS|FAIL|TIMING)" | awk '{ print substr($0, 1, ($0 ~ /^FAIL/ ? 4000 : 600)) }' | tee "results/$name-tests.txt" | grep -E "^TIMING" ) || true
+          sed -i.bak '/^TIMING/d' "results/$name-tests.txt"; rm -f "results/$name-tests.txt.bak"
           rm -rf results/shots
       - uses: actions/upload-artifact@v7
         if: always()
@@ -151,7 +194,8 @@ jobs:
   # macOS; test/bench/webdriver.mjs speaks to it. The machine has a virtual GPU, so the frame rates say little; what
   # counts here is what Safari can do (OffscreenCanvas in a worker and its contexts), which renderer the map takes,
   # and that the benchmark runs to its end.
-  # The job runs only when the workflow is started by hand with "safari" or "safari_only": it tells little that changes
+  # The job runs only when the workflow is started by hand with "safari" or "safari_only", or for the label `run: safari`
+  # of a pull request (a call with safari_only): it tells little that changes
   # from one merge to the next, and it would make each run of the workflow longer.
   # Known on this machine (2026-11-12, Safari 27.2): the WebGL context of a worker is lost at once, so the scenarios of
   # the worker renderer fail here. On a Mac with a GPU the worker renderer works in the same Safari (the owner's check).
@@ -178,12 +222,23 @@ jobs:
           mkdir -p results
           sw_vers; safaridriver --version || true
       # (Without markers and terrain: the GPU of this machine is virtual, so more scenarios would say nothing more.)
+      # (A benchmark that fails writes results/<name>-failed.txt itself, with the scenario in which Safari stopped, #3926.)
       - name: Safari on macOS
-        run: BENCH_QUERY="nomarkers&noterrain" WD_NAME=darwin-safari node test/bench/webdriver.mjs results || echo "the benchmark did not finish" > results/darwin-safari-failed.txt
+        run: BENCH_QUERY="nomarkers&noterrain" WD_NAME=darwin-safari node test/bench/webdriver.mjs results || [ -s results/darwin-safari-failed.txt ] || echo "the benchmark did not finish" > results/darwin-safari-failed.txt
+      # Safari that stopped answering keeps its WebDriver session, and the next session then fails at once with "already
+      # paired" (#3926). Safari and safaridriver start again, so that the second benchmark runs in each case.
+      - name: Start Safari and safaridriver again
+        if: always()
+        run: |
+          pkill -x Safari || true
+          pkill -x safaridriver || true
+          sleep 2
+          safaridriver -p 4444 &
+          sleep 3
       # The same benchmark page as the docs site has it at https://map-jr.org/bench/ (site-dist/bench/), so that the
       # page that devices open is tested too.
       - name: Safari on macOS, the benchmark page of the docs site
-        run: BENCH_URL=http://localhost:8080/site/bench/ BENCH_QUERY="nomarkers&noterrain" WD_NAME=darwin-safari-site-page node test/bench/webdriver.mjs results || echo "the benchmark did not finish" > results/darwin-safari-site-page-failed.txt
+        run: BENCH_URL=http://localhost:8080/site/bench/ BENCH_QUERY="nomarkers&noterrain" WD_NAME=darwin-safari-site-page node test/bench/webdriver.mjs results || [ -s results/darwin-safari-site-page-failed.txt ] || echo "the benchmark did not finish" > results/darwin-safari-site-page-failed.txt
       # Safari of the iOS Simulator: the WebKit of that iOS version on the GPU of the host. It shows what iOS Safari can
       # do and which renderer the map takes. It does not show the speed or the memory limits of a phone.
       - name: Safari in the iOS Simulator
@@ -195,7 +250,7 @@ jobs:
           xcrun simctl boot "$udid" || true
           xcrun simctl bootstatus "$udid" || true
           WD_CAPS="{\"browserName\":\"safari\",\"platformName\":\"iOS\",\"safari:useSimulator\":true,\"safari:deviceUDID\":\"$udid\"}" BENCH_QUERY="nomarkers&noterrain" WD_NAME=ios-simulator-safari \
-            node test/bench/webdriver.mjs results || echo "the benchmark did not finish" > results/ios-simulator-safari-failed.txt
+            node test/bench/webdriver.mjs results || [ -s results/ios-simulator-safari-failed.txt ] || echo "the benchmark did not finish" > results/ios-simulator-safari-failed.txt
       - run: cat results/*.md >> "$GITHUB_STEP_SUMMARY" || true
         if: always()
       - uses: actions/upload-artifact@v7
@@ -222,8 +277,11 @@ jobs:
     needs: [bench, tests, safari]
     if: ${{ always() && !inputs.safari_only && !(inputs.only_os && inputs.only_os != 'all' || inputs.only_browser && inputs.only_browser != 'all') }}
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    permissions:
+      # The push to the branch bench-results.
+      contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: all
           merge-multiple: true

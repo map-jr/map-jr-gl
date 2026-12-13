@@ -127,19 +127,26 @@ http.createServer(async (req, res) => {
             // 304, as a tile server does (a check of test/interact.mjs reloads an unchanged tile this way, #2136).
             const etag = url.searchParams.has('etag') && `"${t.slice(1).join('-')}"`;
             if (etag && req.headers['if-none-match'] === etag) { res.writeHead(304, {'access-control-allow-origin': '*', 'cache-control': 'max-age=1', etag}); return res.end(); }
+            // ?delay=<ms> holds the answer for that long. The tile workers' requests meet it too, which `page.route` of
+            // Playwright does not catch (#4467). `/style.json?delay=<ms>` puts it on each tile URL of the style.
+            const delay = Math.min(+url.searchParams.get('delay') || 0, 60000);
+            if (delay > 0) await new Promise(r => setTimeout(r, delay));
             const buf = await tile(t[1], t[2], t[3]);
             if (etag && buf) return send(200, 'application/x-protobuf', buf, {'cache-control': 'max-age=1', etag, 'access-control-expose-headers': 'etag'});
             return buf ? send(200, 'application/x-protobuf', buf, {'cache-control': 'max-age=3600'}) : send(204, 'text/plain', '');
         }
         // ?local labels places in their local script instead of English, to exercise non-Latin text.
         // (The tile URLs name the host that the page came through, so that a phone sees the tiles through a tunnel too.)
-        if (url.pathname === '/style.json') return send(200, 'application/json', JSON.stringify(style).replaceAll(origin, req.headers.host ? `${req.headers['x-forwarded-proto'] ?? 'http'}://${req.headers.host}` : origin).replaceAll(url.searchParams.has('local') ? '["get","name:en"],' : '\u0000', ''));
+        if (url.pathname === '/style.json') return send(200, 'application/json', JSON.stringify(style).replaceAll('.pbf"', url.searchParams.has('delay') ? `.pbf?delay=${+url.searchParams.get('delay') || 0}"` : '.pbf"').replaceAll(origin, req.headers.host ? `${req.headers['x-forwarded-proto'] ?? 'http'}://${req.headers.host}` : origin).replaceAll(url.searchParams.has('local') ? '["get","name:en"],' : '\u0000', ''));
+        // The experiment of #1870 (animations in the renderer): a location dot with a simulated GPS.
+        if (url.pathname === '/animation') return send(200, 'text/html', await readFile(path.join(root, 'demo/animation.html')));
         if (url.pathname === '/bench') return send(200, 'text/html', await readFile(path.join(root, 'demo/bench.html')));
         // The look of the controls of the main API, to compare live (#541).
         if (url.pathname === '/controls-preview.html') return send(200, 'text/html', await readFile(path.join(root, 'demo/controls-preview.html')));
         // MapLibre GL JS itself, for the side-by-side benchmark page.
         if (url.pathname.startsWith('/ml/')) {
             const file = path.join(root, 'node_modules/maplibre-gl/dist', path.basename(url.pathname));
+            if (!existsSync(file)) return send(404, 'text/plain', 'Not found');
             return send(200, file.endsWith('.css') ? 'text/css' : 'text/javascript', await readFile(file));
         }
         // The static pages that `pnpm site` builds into site-dist/: the harness page of the examples at /site/examples/run.html,

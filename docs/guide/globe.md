@@ -77,7 +77,7 @@ export default function World() {
 }
 ```
 
-The map accepts six built-in projections, and the projections that the page registers:
+The map accepts eight built-in projections, and the projections that the page registers:
 
 | `type` | The map draws |
 |---|---|
@@ -85,6 +85,7 @@ The map accepts six built-in projections, and the projections that the page regi
 | `'globe'` | A globe, which turns into the flat map between zoom 11 and zoom 12, as in MapLibre GL JS. |
 | `'vertical-perspective'` | A globe at every zoom. |
 | `'equal-earth'`, `'equirectangular'` | The whole world as a flat map in that projection, which turns into Mercator between zoom 4 and 8: see [Equal Earth and equirectangular](../recipes/equal-earth.md). |
+| `'albers'`, `'lambert-conformal-conic'` | A conic projection for a map of one country, which turns into Mercator between zoom 4 and 8, with the fields `center` and `parallels`: see [`projection`](../reference/description.md#projection). |
 | `'identity'` | The flat map in the projection `identity` of MapLibre GL JS 6, for image-space maps: see [`projection`](../reference/description.md#projection). |
 | A name with a colon, such as `'EPSG:3413'` | The flat map in a coordinate reference system that the page registered with [`addProjection`](../reference/exports.md#addprojection). |
 | A name with a colon, such as `'ESRI:54009'`, of a projection without a tile grid | The whole world as a flat map in a projection that the page registered with [`addProjection`](../reference/exports.md#a-projection-of-the-world-without-a-tile-grid), drawn from Mercator tiles as `'equal-earth'` is. |
@@ -346,11 +347,117 @@ transparent. To fill it, set the CSS `background` of the container, the element 
   so the buildings of the styles of `https://styles.map-jr.org/1/` stand on the globe as they do on the flat map.
 - A custom layer (the type `custom` of `@map-jr/map-jr-gl/maplibre-compat`) receives the projection data of the
   globe in `render` (`shaderData`, `defaultProjectionData` and `getProjectionData`), as in MapLibre GL JS.
-- With a `sky` in the style, the map draws the sky and the atmosphere around the globe, as MapLibre GL JS does. The
-  property `atmosphere-blend` of `sky` sets the opacity of the atmosphere. The map draws no fog on the globe.
+- With a `sky` in the style, the map draws the sky and the atmosphere around the globe. The property
+  `atmosphere-blend` of `sky` sets the opacity of the atmosphere. The map draws the atmosphere under the labels and the
+  icons, so that the labels near the edge of the globe keep their color. MapLibre GL JS draws it over them (see
+  [MapLibre differences](../reference/maplibre-differences.md#the-atmosphere-of-the-globe-and-the-labels)). The map
+  draws no fog on the globe.
+- With `space-color` or `star-intensity` in the `sky` of the style, the map fills the space around the globe and draws
+  stars there, and in Mercator above the horizon. See [Stars and the color of space](#stars-and-the-color-of-space).
 - A label whose anchor turns to the far side of the globe is hidden. A `Marker` of the MapLibre compat entry on the far
   side takes the opacity `opacityWhenCovered` (0.2 by default).
 - The [server renderer](server-rendering.md) draws the flat map.
+
+## Stars and the color of space
+
+Three properties of the `sky` of the style fill the space around the globe and, in Mercator, the sky above the
+horizon. Both entries read them. `space-color` and
+`star-intensity` follow the properties of the same names of the root property `fog` of the Mapbox style specification.
+
+| Property | Type | Default | What it does |
+|---|---|---|---|
+| `space-color` | color | `'rgba(0, 0, 0, 0)'` | The color of the space around the sphere, and in Mercator above the horizon. The default leaves the space transparent, so the CSS `background` of the container shows. |
+| `star-intensity` | number, 0 to 1 | `0` | The brightness of the stars. At `0` the map draws no stars. A lower value shows fewer stars, because the faint ones fade out first. |
+| `milky-way-intensity` | number, 0 to 1 | half of `star-intensity` | The brightness of the Milky Way. At `0` the map draws none, so a style with stars and no Milky Way sets `0`. Above `0` the map also draws more stars near the band when `star-intensity` is above `0`. |
+
+**Map Jr**
+
+```js [Map Jr]
+import {createMap} from '@map-jr/map-jr-gl';
+
+// The page has <div id="map" style="height: 400px"></div>.
+const style = await (
+  await fetch('https://styles.map-jr.org/1/elevation-zero.json')
+).json();
+const map = createMap('map', {
+  style: {
+    ...style,
+    // The stars fade out between zoom 3 and 5, while the globe fills more of
+    // the view.
+    sky: {
+      ...style.sky,
+      'space-color': '#010b19',
+      'star-intensity': ['interpolate', ['linear'], ['zoom'], 3, 0.6, 5, 0],
+    },
+  },
+  initialView: {center: [10, 30], zoom: 1.5},
+  projection: {type: 'globe'},
+});
+```
+
+**MapLibre**
+
+```js [MapLibre]
+import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
+
+// The page has <div id="map" style="height: 400px"></div>.
+const map = new Map({
+  container: 'map',
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  center: [10, 30],
+  zoom: 1.5,
+});
+
+map.on('style.load', () => {
+  map.setProjection({type: 'globe'});
+  // The stars fade out between zoom 3 and 5, while the globe fills more of the
+  // view.
+  map.setSky({
+    ...map.getSky(),
+    'space-color': '#010b19',
+    'star-intensity': ['interpolate', ['linear'], ['zoom'], 3, 0.6, 5, 0],
+  });
+});
+```
+
+- The values can be zoom functions and expressions with global state. A change takes effect at once, with no
+  transition.
+- In `@map-jr/map-jr-gl`, the field [`sky`](../reference/description.md#sky) of the description takes the place of
+  the whole `sky` of the style, and a change of it does not load the style again. The example above keeps the other
+  properties of the sky of the style, so it adds the three properties to the style instead.
+- On the globe, the map draws space, the stars and the Milky Way only where the ray of a pixel misses the sphere. The
+  sky and the atmosphere are drawn over them, so they fade near the edge of the globe and are hidden when the camera is
+  low in the atmosphere.
+- In Mercator, the map draws them above the horizon. The horizon shows only at a high pitch (in a view with no
+  padding, above about 68 degrees), so the map needs a `maxPitch` above the default of 60. The gradient from `sky-color` to `horizon-color` is drawn over them, so an opaque `sky-color` hides them.
+  A night sky sets a transparent `sky-color`, such as `'rgba(0, 0, 0, 0)'`, and the color of `horizon-color` near the
+  horizon. The recipe [Change the sky and the light](../recipes/sky.md) has such a night.
+- The 287 stars down to magnitude 3.5 are the real stars of the Yale Bright Star Catalog, with their brightness and
+  their color. The fainter stars between them are a random pattern.
+- The code of space, the stars and the Milky Way is in a file of its own (`map-jr-gl-worker-space.js`), which a map
+  without these properties does not load. The map loads it with a style that has one of them, in parallel with the
+  other files, and is idle once it is drawn.
+- The Milky Way and its parts are where they are in the real sky, with the sky turned so that right ascension 0 is
+  over longitude 0, as at a sidereal time of 0 at Greenwich. It does not change with the time of day. The details
+  inside its parts are generated, so the image is not a photograph of the sky. The map draws these parts:
+  - the band, which is brightest and widest toward the galactic center;
+  - the bulge and the star clouds of Sagittarius and Scutum;
+  - the dust of the Great Rift from Cygnus to Centaurus, the dark clouds of Ophiuchus and the Coalsack, which also
+    hide most of the stars behind them;
+  - the red glow of the nebulae of Sagittarius, Carina and Cygnus;
+  - the Magellanic Clouds and the Andromeda galaxy.
+- The stars and the Milky Way are fixed to the globe: they turn when the globe turns, and they keep their place and
+  their size when the map zooms. In Mercator they are where a globe with the same center and camera has them, so they
+  turn with the bearing and the pitch. A faint star is 1 to 2 CSS pixels wide at any pixel ratio, and the brightest are up
+  to about 12. Nothing twinkles or moves, so a map at rest draws no frames for them.
+- While the map changes from the globe to Mercator, space, the stars and the Milky Way fade out with the globe. In
+  Mercator the map draws them again above the horizon.
+- The three properties have no effect in the flat projections (`equal-earth`, `equirectangular`, `albers` and `lambert-conformal-conic`), in which the `sky` has
+  no effect.
+- The [server renderer](server-rendering.md) draws none of them.
+
+The defaults differ from those of Mapbox GL JS, which draws a dark blue space at low zoom and faint stars below zoom 6
+when a style sets `fog`. Here a `sky` without the two properties draws as it did before, as in MapLibre GL JS.
 
 ## How the camera moves on the globe
 

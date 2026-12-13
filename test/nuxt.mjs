@@ -159,7 +159,7 @@ try {
 
     // <MapJrImage>: the page registers its options, and the route renders only a registered hash (#3395).
     const imagePage = await fetch(origin + '/image').then(r => r.text());
-    const key = /src="\/_map-jr\/([0-9a-f]{16})\.jpg"/.exec(imagePage)?.[1];
+    const key = /src="\/_map-jr\/([0-9a-f]{32})\.jpg"/.exec(imagePage)?.[1];
     check('MapJrImage: the page has an <img> with srcset 1x and 2x of the route',
         !!key && imagePage.includes(`srcset="/_map-jr/${key}.jpg 1x, /_map-jr/${key}-2x.jpg 2x"`) && imagePage.includes('alt="Lower Manhattan'), imagePage.match(/<figure[\s\S]*?<\/figure>/)?.[0] ?? imagePage.slice(0, 300));
     check('MapJrImage: the attribution of the source is HTML under the image, without its script',
@@ -173,7 +173,7 @@ try {
         const first = await fetch(`${origin}/_map-jr/${key}.jpg`).then(r => r.arrayBuffer()), second = await fetch(`${origin}/_map-jr/${key}.jpg`).then(r => r.arrayBuffer());
         check('MapJrImage: a second request gives the image of the storage', Buffer.from(first).equals(Buffer.from(second)));
     }
-    for (const url of ['/_map-jr/0123456789abcdef.jpg', `/_map-jr/${key}-3x.jpg`, `/_map-jr/${key}.png`, '/_map-jr/x.jpg']) {
+    for (const url of ['/_map-jr/0123456789abcdef0123456789abcdef.jpg', `/_map-jr/${key}-3x.jpg`, `/_map-jr/${key}.png`, '/_map-jr/x.jpg']) {
         const res = await fetch(origin + url);
         check(`MapJrImage: the route answers 404 for ${url.replace(key, '<hash>')}`, res.status === 404, String(res.status));
     }
@@ -185,7 +185,7 @@ try {
         // The fonts of mapJr.image.fonts (#3396): the image of the route has the label in Noto Sans Bold. This process renders the same
         // image with the package and the Takumi of the application, once without fonts, as the route does without the option, and once
         // with the files of public/fonts. (Takumi draws a family that is not registered in a registered font, so one server cannot show both.)
-        const page = await fetch(origin + '/image-fonts').then(r => r.text()), key = /src="\/_map-jr\/([0-9a-f]{16})\.png"/.exec(page)?.[1];
+        const page = await fetch(origin + '/image-fonts').then(r => r.text()), key = /src="\/_map-jr\/([0-9a-f]{32})\.png"/.exec(page)?.[1];
         const res = await fetch(`${origin}/_map-jr/${key}.png`), served = Buffer.from(await res.arrayBuffer());
         const {Renderer} = await import(path.join(app, 'node_modules/@takumi-rs/core/dist/export.mjs'));
         const {renderToImage} = await import(path.join(app, 'node_modules/@map-jr/map-jr-gl/dist/server.js'));
@@ -367,7 +367,7 @@ try {
         child.on('close', status => resolve({status, stdout: text, stderr: ''}));
     });
     if (out.status !== 0) throw new Error('nuxt generate failed:\n' + (out.stdout + out.stderr).slice(-2000));
-    const html = readFileSync(path.join(app, '.output/public/image/index.html'), 'utf8'), key = /src="\/_map-jr\/([0-9a-f]{16})\.jpg"/.exec(html)?.[1];
+    const html = readFileSync(path.join(app, '.output/public/image/index.html'), 'utf8'), key = /src="\/_map-jr\/([0-9a-f]{32})\.jpg"/.exec(html)?.[1];
     const files = key ? [`${key}.jpg`, `${key}-2x.jpg`].map(f => path.join(app, '.output/public/_map-jr', f)) : [];
     const jpeg = f => existsSync(f) && readFileSync(f)[0] === 0xff && readFileSync(f).length > 1000;
     check('nuxt generate: the image files of the page are written, and the page has the attribution', !!key && files.every(jpeg) && html.includes('Fixture tiles'), `${key} ${existsSync(path.join(app, '.output/public/_map-jr')) ? readdirSync(path.join(app, '.output/public/_map-jr')).join(' ') : 'no _map-jr'}`);

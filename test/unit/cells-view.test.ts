@@ -2,7 +2,8 @@
 // the view is never left out, at any pitch and bearing, and a box that is far outside the view is.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, EXTENT} from '../../src/geo/geo.ts';
+import {EXTENT} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {hidden, sidesOf} from '../../src/engine/gl.ts';
 
 function rng(seed: number) {

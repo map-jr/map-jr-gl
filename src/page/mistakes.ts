@@ -55,12 +55,17 @@ export const earlyMethod = (k: PropertyKey) => Object.hasOwn(methods, k);
 texts[1148] = call => `${call}: the description has both "view" and "initialView.bounds". "view" wins, so the map does not fit "initialView.bounds". Remove "view" to fit the bounds, or remove "bounds" from "initialView".`;
 texts[1144] = () => 'update(): this is the description object that the map already has, so a field that you changed in it has no effect. Write a new object for each change, for example map.update({...description, data: {...description.data, points}}), or call map.patch({...}).';
 texts[1190] = () => 'update(): "view" is a view that the map reported earlier, so the map does not move. The map ignores such a view so that a slow application does not pull it back while the user moves it. To return to a stored view, call moveTo(view).';
+texts[4363] = (sourceId, extrapolate) => `sources: "extrapolate" of the option "live" of the source "${sourceId}" is ${extrapolate}, which is not a number of milliseconds above 0, so its points stop at each position. Write for example live: {glide: 1000, extrapolate: 3000}.`;
+texts[14363] = (sourceId, property) => `data: a feature of the live source "${sourceId}" has a number in "${property}" but not in "${property === 'speed' ? 'heading' : 'speed'}", so its point stops at each position. Give "speed" in meters per second and "heading" in degrees clockwise from north, or neither.`;
 texts[3936] = (call, preload) => `${call}: "fly.preload" is ${preload}, which is not a number of milliseconds of 0 or more, true or false. Write for example fly: {preload: 1000}, or fly: {preload: true} for up to 2000 ms.`;
 texts[1147] = (target, option) => `${target}: "${option}" is not an option of a fit, so it has no effect. For the fit of "bounds", write "fit${option[0].toUpperCase() + option.slice(1)}". "${option}" of the description applies to the map for good.`;
+texts[4361] = (sourceId, positions) => `sources: "live.trail.positions" of the source "${sourceId}" is ${positions}, which is not a whole number of 0 or more. The map keeps the whole number of positions below it, and no line for a value below 1 or a value that is not a number. Write for example trail: {positions: 600}.`;
 texts[1189] = sourceId => `sources: the GeoJSON source "${sourceId}" has no "data", and "data" of the description has no key "${sourceId}", so the source has no features. Give the source its own "data", or write the features as "data: {${sourceId}: geojson}".`;
+texts[4345] = method => `${method}(): the last argument is not the listener function, or the call has too many arguments. Write ${method === 'watchSource' ? 'watchSource(sourceId, listener), watchSource(sourceId, options, listener) or watchSource(sourceId, at, options, listener)' : 'watchFeatures(listener), watchFeatures(options, listener) or watchFeatures(at, options, listener)'}.`;
 texts[30] = (layerId, sourceType) => `hoverState: a feature of the layer "${layerId}" has no id, so it gets no feature state "hover". ${sourceType === 'geojson' ? 'Give the features ids, or set "promoteId" of the source to a property that has one, or "generateId: true" for the source.' : 'Write a numeric id for each feature into the tiles when you build them, or set "promoteId" of the source to a property that has one.'}`;
 texts[2412] = (gesture, wrongValue) => `interactive: ${wrongValue ? `the value of "${gesture}" is not true or false, so the gesture stays on. Write true or false.` : `"${gesture}" is not a gesture, so it has no effect. Write one of dragPan, scrollZoom, dragRotate, doubleClickZoom, touchZoomRotate, touchPitch, keyboard or boxZoom.`}`;
 texts[3244] = (field, why) => `${field}: ${why}`;
+texts[14357] = (layer, property) => `${layer}: "${property}" has no effect, because the layer draws a source with the option "live", whose icons are drawn without collision. Remove "${property}" from the layer, or use a source without "live" for this layer if its icons must avoid other symbols.`;
 texts[1692] = layer => `${layer}: "symbol-avoid-edges" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.`;
 texts[1009] = (layer, why) => `${layer}: "text-writing-mode" has "vertical", and this library draws the text horizontal ${why}. See docs/reference/maplibre-differences.md.`;
 texts[645] = (layer, set) => `${layer}: "color-relief-color" ${set ? 'is not an "interpolate" expression' : 'is missing'}, so the layer draws nothing, as in MapLibre GL JS. Write ["interpolate", ["linear"], ["elevation"], elevation, color, ...].`;
@@ -90,6 +95,8 @@ texts[1195] = (control, custom) => custom
 /** The option of an overlay that `option` is with another case of its letters, such as `lngLat` for `lnglat`. */
 const overlayOption = (option: string) => overlayOptions.find(k => k.toLowerCase() === option.toLowerCase());
 texts[214] = call => `${call}: a marker takes "offset" as a pair, [x, y], so a number or an object with a pair for each anchor has no effect. Write a pair, or add "popup: true".`;
+texts[14104] = (call, opacity) => `${call}: "occludedOpacity" is ${opacity}, which is not a number from 0 to 1. Write for example occludedOpacity: 0.2, or occludedOpacity: 1 to keep the marker fully shown.`;
+texts[4104] = call => `${call}: "occludedOpacity" has an effect only on a marker, so a popup keeps its full opacity. Remove "occludedOpacity", or remove "popup: true".`;
 texts[1647] = (option, call) => `${call}: "${option}" is not an option of an overlay, so it has no effect. ${overlayOption(option) ? `Write "${overlayOption(option)}". ` : ''}The options are ${overlayOptions.join(', ')}.`;
 texts[13814] = layer => `${layer}: "fill-extrusion-roof-shape" has no effect on the globe, which cuts each tile to the sphere, so the roofs stay flat. The roof shapes show where the map draws Mercator, from zoom 12. Remove the property, or use the projection "mercator".`;
 texts[33814] = (layer, property) => `${layer}: "${property}" ${property === 'fill-extrusion-roof-direction' ? 'is below 0 or above 360, so the map draws the roof as if the direction were not set. Write a bearing from 0 to 360 degrees' : 'is below 0, so the map draws the roof at its default height. Write a height of 0 or more'}. MapLibre GL JS rejects the style.`;
@@ -155,9 +162,9 @@ export const warnOnce = (code: number, a = '') => { if (!pageWarned.has(code)) {
 const setupOnly = ['renderer', 'fontFamily', 'antialias', 'attribution', 'hash', 'nonce', 'initialView'] as const;
 /** The fields of `MapDescription` (and of `MapSetup`). `pnpm test:consistency` compares the list with src/page/host.ts. Other fields warn (#524). */
 const gestureNames = ['dragPan', 'scrollZoom', 'doubleClickZoom', 'dragRotate', 'touchZoomRotate', 'touchPitch', 'keyboard', 'boxZoom'];
-const descriptionFields = new Set(['renderer', 'fontFamily', 'interactive', 'antialias', 'attribution', 'hash', 'nonce', 'style', 'sources', 'layers', 'terrain', 'fonts', 'initialView', 'view', 'onViewChange', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'onClick', 'onError', 'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'darkModeSelector', 'onColorSchemeChange', 'padding', 'transformRequest', 'locale']);
+const descriptionFields = new Set(['renderer', 'fontFamily', 'interactive', 'antialias', 'attribution', 'hash', 'nonce', 'style', 'sources', 'layers', 'terrain', 'sky', 'light', 'transition', 'fonts', 'initialView', 'view', 'onViewChange', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'animations', 'follow', 'onFollowEnd', 'onClick', 'onError', 'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'loadingGrid', 'scaleFactor', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'darkModeSelector', 'onColorSchemeChange', 'padding', 'transformRequest', 'locale']);
 /** The options of the compat `new Map()`: those of MapLibre GL JS 6.17 (`MapOptions`) and those of this library. A name that is close to one of them warns (#2272); other names do not, because a wrapper passes its own props. */
-const mapOptions = 'hash interactive container bearingSnap zoomSnap attributionControl maplibreLogo logoPosition canvasContextAttributes refreshExpiredTiles maxBounds scrollZoom minZoom maxZoom minPitch maxPitch anisotropicFilterPitch boxZoom dragRotate dragPan keyboard doubleClickZoom touchZoomRotate touchPitch cooperativeGestures trackResize center elevation zoom bearing pitch roll renderWorldCopies maxTileCacheSize maxTileCacheZoomLevels transformRequest transformCameraUpdate transformConstrain locale fadeDuration crossSourceCollisions collectResourceTiming clickTolerance bounds fitBoundsOptions localIdeographFontFamily style pitchWithRotate rollEnabled rotateSpeed pitchSpeed reduceMotion pixelRatio validateStyle globalState transformStyle maxCanvasSize cancelPendingTileRequestsWhileZooming centerClampedToGround terrainSkirtLength zoomLevelsToOverscale aroundCenter projection glyphs renderer fontFamily fonts antialias nonce startPadding wake workerUrl createWorker tileWorkers strict'.split(' ');
+const mapOptions = 'hash interactive container bearingSnap zoomSnap attributionControl maplibreLogo logoPosition canvasContextAttributes refreshExpiredTiles maxBounds scrollZoom minZoom maxZoom minPitch maxPitch anisotropicFilterPitch boxZoom dragRotate dragPan keyboard doubleClickZoom touchZoomRotate touchPitch cooperativeGestures trackResize center elevation zoom bearing pitch roll renderWorldCopies maxTileCacheSize maxTileCacheZoomLevels transformRequest transformCameraUpdate transformConstrain locale fadeDuration crossSourceCollisions collectResourceTiming clickTolerance bounds fitBoundsOptions localIdeographFontFamily style pitchWithRotate rollEnabled rotateSpeed pitchSpeed reduceMotion pixelRatio validateStyle globalState transformStyle maxCanvasSize cancelPendingTileRequestsWhileZooming centerClampedToGround terrainSkirtLength zoomLevelsToOverscale aroundCenter projection glyphs renderer fontFamily fonts antialias loadingGrid scaleFactor nonce startPadding wake workerUrl createWorker tileWorkers strict'.split(' ');
 /** The warning for the option `name` of `new Map()` when it is not a known option but differs by few letters from one, or ''. Other names give no warning (react-map-gl and other wrappers pass their own props). */
 export const unknownMapOption = (name: string): string => {
     if (mapOptions.includes(name)) return '';
@@ -182,7 +189,7 @@ export const stylesOptionMistakes = (options: {entries?: object[]}): string[] =>
     return out;
 };
 /** The options of `overlay()` (`OverlayOptions`). `pnpm test:consistency` compares the list with src/page/host.ts. Other options warn (#1647). */
-const overlayOptions = ['lngLat', 'anchor', 'offset', 'popup', 'onClose', 'closeButton', 'closeOnClick', 'draggable', 'onDragStart', 'onDrag', 'onDragEnd'];
+const overlayOptions = ['lngLat', 'anchor', 'offset', 'popup', 'onClose', 'closeButton', 'closeOnClick', 'draggable', 'onDragStart', 'onDrag', 'onDragEnd', 'occludedOpacity'];
 /** A query at a point or a position, and not in a rectangle or on the whole map. */
 const place = (at: unknown) => !!at && !(Array.isArray(at) && typeof at[0] !== 'number');
 /** MapLibre GL JS's error for the expression `e` of a property when `e` uses ["zoom"] where MapLibre does not accept it,
@@ -248,6 +255,8 @@ export function validateStyle(style: {sources?: Record<string, any>; layers?: an
     const need = (where: string, o: any, k: string) => { if (o[k] === undefined) found(where, `missing required property "${k}"`); };
     const values: Record<string, string> = {};
     for (const [g, t] of [['paint', paintValues], ['layout', layoutValues], ['paint=', paintExpressions], ['layout=', layoutExpressions]]) for (const e of t.split('|')) { const [type, k, ...c] = e.split(' '); values[`${g} ${type} ${k}`] = c.join(' '); }
+    // (line-dash-offset of this library is a number, and an expression of it reads the zoom and no feature; #4362.)
+    values['paint line line-dash-offset'] = 'n,'; values['paint= line line-dash-offset'] = 'n zi';
     const types = layerTypes.split(' '), sourceTypes = ['vector', 'raster', 'raster-dem', 'geojson', 'video', 'image'];
     const sourceCodes: Record<string, string> = {};
     for (const e of sourceValues.split('|')) { const [type, k, c] = e.split(' '); sourceCodes[`${type} ${k}`] = c; }
@@ -297,7 +306,7 @@ export function validateStyle(style: {sources?: Record<string, any>; layers?: an
             else if (s === 'raster' && l.type !== 'raster') requires('vector');
             else if (s === 'vector' && l['source-layer'] === undefined) found(where, `layer "${l.id}" must specify a "source-layer"`);
             else if (s === 'raster-dem' && l.type !== 'hillshade' && l.type !== 'color-relief') found(where, `raster-dem source can only be used with layer type 'hillshade' or 'color-relief'.`);
-            else if (src && l.type === 'line' && l.paint?.['line-gradient'] && (s !== 'geojson' || !src.lineMetrics)) found(where, `layer "${l.id}" specifies a line-gradient, which requires a GeoJSON source with \`lineMetrics\` enabled.`);
+            else if (src && l.type === 'line' && l.paint?.['line-gradient'] && s !== 'geojson') found(where, `layer "${l.id}" specifies a line-gradient, which requires a GeoJSON source with \`lineMetrics\` enabled.`);
         }
         need(where, l, 'id');
         for (const k of ['minzoom', 'maxzoom']) if (l[k] !== undefined) checkValue(`${where}.${k}`, l[k], '!n0,24', found);
@@ -477,11 +486,18 @@ function checkValue(where: string, v: any, c: string, found: (where: string, why
     else if (kind === 'a' && arg && v.length !== +arg) found(where, `array length ${arg} expected, length ${v.length} found`);
     else each(kind === 'a' ? 'n,' : kind === 's' ? 'S' : 'e' + arg);
 }
+/** The properties of `sky`, `light`, `transition` and `terrain` of the style specification, each with its code for `checkValue`. */
+const rootValues = {
+    sky: 'sky-color c "#88c6fc"|horizon-color c "#ffffff"|fog-color c "#ffffff"|fog-ground-blend n0,1 0.5|horizon-fog-blend n0,1 0.8|sky-horizon-blend n0,1 0.5|atmosphere-blend n0,1 0.8|space-color c "rgba(0,0,0,0)"|star-intensity n0,1 0|milky-way-intensity n0,1 0',
+    light: 'anchor emap,viewport "map"|position a3 [1.5,90,80]|color c "#ffffff"|intensity n0,1 0.5',
+    transition: 'duration !n0, 300|delay !n0, 0',
+    terrain: 'source !S "dem"|exaggeration n0, 1.5',
+};
 const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
 /** The properties of the style specification that the map does not read (and so are not in `SPEC` of src/style/style.ts), by layer type. */
 const unread: Record<string, string> = {line: 'line-gradient', symbol: 'symbol-avoid-edges', heatmap: 'heatmap-color',
     'color-relief': 'color-relief-color'};
-/** The paint and layout properties of the style specification for the layer type `type`, or undefined for a type that the map does not know or that has none. */
+/** The paint and layout properties of the style specification for the layer type `type` (with line-dash-offset of this library, #4362), or undefined for a type that the map does not know or that has none. */
 export const layerProperties = (type: string) => Object.hasOwn(SPEC, type) && type !== 'custom'
     ? [...Object.values(SPEC[type]).map(p => p[0]).filter(n => n !== 'heatmap-no-such-property'), 'visibility', ...unread[type]?.split(' ') ?? []] : undefined;
 /** The edit distance of `a` and `b` (Levenshtein). */
@@ -523,7 +539,7 @@ export function unknownProperties(layers: unknown, found: (layer: {id: string; t
  * One check of a map. The kinds: 0, the container (`a` is the name that the user wrote), a second after the map is made; 1, the ids of the description and the
  * properties of the layers of the map, when the map is idle; 2, a description (`a`) after the description before it (`b`, none for the first); 3, a query for
  * features at `a` with the options `b`; 6, a query of `querySource` at `a` with the options and the `id` of the source in `b`; 4, the style `a` and the `sources` and `layers` of the description (`b`) to it (also their ids, images, zoom curves and properties), or with no `b`, the style of an update() that went to the map as edits (#1765); `a` can also be the style that the map has, without the layers of `b` (#1684, #1766); 9, a feature with no id under the pointer in the layer `a` of the source `b`
- * with `hoverState`; 1189, a GeoJSON source of `sources` with no `data` and no key in `data`; 7, `moveTo` with `fitPadding` or `fitMaxZoom` and no `bounds`; 1148 is the first description (kind 2) with `view` and `initialView.bounds`; 1144, `update` with the description object that the map has; 1190, `update` with a `view` that the map reported earlier and ignores; 1147, `padding` or `maxZoom` (the old names) in the options `b` of `a` (`initialView`, `moveTo()` or `fitBounds()`); 3936, `fly` (`b`) of `moveTo()` or `fitBounds()` (`a`) with a `preload` that is not a number of 0 or more or a boolean; 1647, the options `b` of an overlay in the call `a` (`overlay()`, `update()` or `patch()`). Kind 2 also warns 1195 for a control that `controls` has twice.
+ * with `hoverState`; 1189, a GeoJSON source of `sources` with no `data` and no key in `data`; 4361, a source whose `live.trail.positions` is not a whole number of 0 or more; 7, `moveTo` with `fitPadding` or `fitMaxZoom` and no `bounds`; 1148 is the first description (kind 2) with `view` and `initialView.bounds`; 1144, `update` with the description object that the map has; 1190, `update` with a `view` that the map reported earlier and ignores; 1147, `padding` or `maxZoom` (the old names) in the options `b` of `a` (`initialView`, `moveTo()` or `fitBounds()`); 3936, `fly` (`b`) of `moveTo()` or `fitBounds()` (`a`) with a `preload` that is not a number of 0 or more or a boolean; 1647, the options `b` of an overlay in the call `a` (`overlay()`, `update()` or `patch()`). Kind 2 also warns 1195 for a control that `controls` has twice.
  */
 export function check(c: Checked, kind: number, a?: any, b?: any) {
     const {map} = c;
@@ -581,6 +597,13 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         const spec = c.spec();
         known(1, spec.interactiveLayers);
         properties(map.getStyle()?.layers, map.getStyle()?.projection);
+        // (The icons of a live source are placed without collision, whatever the layer says: #4357.)
+        for (const l of map.getStyle()?.layers ?? []) {
+            const src = (l as {source?: unknown}).source, layout = (l as {layout?: Record<string, unknown>}).layout;
+            if (l.type === 'symbol' && typeof src === 'string' && layout && (spec.sources?.[src] as {live?: unknown} | undefined)?.live) for (const k of ['icon-allow-overlap', 'icon-ignore-placement', 'icon-overlap']) {
+                if (layout[k] === false || k === 'icon-overlap' && (layout[k] === 'never' || layout[k] === 'cooperative')) warn(14357, `the symbol layer "${l.id}"`, k);
+            }
+        }
         seedMistakes(map.getStyle(), warn);
         for (const l of map.getStyle()?.layers ?? []) { const src = (l as {source?: unknown}).source; if (typeof src === 'string' && !map.getSource(src) && !c.warned.has(`6 ${l.id} ${src}`)) warn(2, l.id, src); }
     } else if (kind === 2) {
@@ -589,8 +612,26 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         if (before && differ(next.images, before.images) && c.ready()) slots(map.getStyle()?.layers ?? [], [], next.images);
         if (!before && 'glyphs' in next) warn(20);
         if (!before && next.view && (next.initialView as {bounds?: unknown} | undefined)?.bounds) warn(1148, c.name);
-        for (const id in next.sources) { const x = next.sources[id] as {type?: string; data?: unknown} | null; if (x?.type === 'geojson' && x.data == null && !(next.data && id in next.data)) warn(1189, id); }
+        for (const id in next.sources) {
+            const x = next.sources[id] as {type?: string; data?: unknown; live?: {trail?: {positions?: unknown} | null} | null} | null, trail = x?.live?.trail, n = trail?.positions;
+            if (x?.type === 'geojson' && x.data == null && !(next.data && id in next.data)) warn(1189, id);
+            if (trail && trail !== (before?.sources?.[id] as typeof x)?.live?.trail && !(Number.isInteger(n) && (n as number) >= 0)) warn(4361, id, JSON.stringify(n));
+        }
         for (const k in next) if (k !== 'glyphs' && !descriptionFields.has(k)) k === 'extend' ? warn(10524) : warn(524, k);
+        // (The option `extrapolate` of a live source, and the features of its data that it cannot move on: #4363. A speed of 0 needs
+        // no heading, as GeolocationCoordinates gives none then.)
+        for (const id in next.sources) {
+            const e = (next.sources[id] as {live?: {extrapolate?: unknown} | null} | null)?.live?.extrapolate;
+            if (e == null) continue;
+            if (!(typeof e === 'number' && e > 0 && e < Infinity)) { warn(4363, id, String(JSON.stringify(e))); continue; }
+            const data = next.data?.[id] as {type?: string; features?: unknown[]} | undefined;
+            if (data === before?.data?.[id] || !data || typeof data !== 'object') continue;
+            for (const f of (data.type === 'FeatureCollection' && Array.isArray(data.features) ? data.features : [data]).slice(0, 1000) as {properties?: {speed?: unknown; heading?: unknown} | null}[]) {
+                const speed = f?.properties?.speed, heading = f?.properties?.heading, hasSpeed = Number.isFinite(speed), hasHeading = Number.isFinite(heading);
+                if (hasSpeed && speed !== 0 && !hasHeading) warn(14363, id, 'speed');
+                else if (hasHeading && !hasSpeed) warn(14363, id, 'heading');
+            }
+        }
         if (next.controls !== before?.controls) {
             const keys = new Set<string>();
             for (const {key} of (next.controls ?? []).filter(c => typeof c?.key === 'string')) { if (keys.has(key)) key.startsWith('custom:') ? warn(1195, key.slice(7), 'c') : warn(1195, key.slice(0, key.indexOf('{'))); keys.add(key); }
@@ -603,6 +644,20 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             if (!(typeof p === 'object' ? Object.values(p!).every(ok) && Object.keys(p!).every(k => ['top', 'right', 'bottom', 'left'].includes(k)) : ok(p))) warn(3244, 'padding', `${JSON.stringify(p)} is not a number of pixels at or above 0, or an object of such numbers with the keys top, right, bottom and left. Write for example 40, or {left: 300}.`);
         }
         if (next.renderWorldCopies != null && next.renderWorldCopies !== before?.renderWorldCopies && typeof next.renderWorldCopies !== 'boolean') warn(3244, 'renderWorldCopies', `${JSON.stringify(next.renderWorldCopies)} is not true or false, so the map counts it as ${next.renderWorldCopies ? 'true' : 'false'}. Write true or false.`);
+        if (next.loadingGrid != null && next.loadingGrid !== before?.loadingGrid && typeof next.loadingGrid !== 'boolean' && !(typeof next.loadingGrid == 'string' && parseColor(next.loadingGrid))) warn(3244, 'loadingGrid', `${JSON.stringify(next.loadingGrid)} is not true, false or a CSS color, so the map ${typeof next.loadingGrid == 'string' ? 'takes the color of the lines from the background of the style' : `counts it as ${next.loadingGrid ? 'true' : 'false'}`}. Write true, false or a color such as "#c8c4bc".`);
+        // (The root values of the style, as MapLibre GL JS checks them; an expression and a zoom function are not checked, as in `checkValue`. #4159.)
+        for (const f of ['sky', 'light', 'transition', 'terrain'] as const) {
+            const v = next[f] as unknown as Record<string, unknown> | null | undefined;
+            if (v == null || !differ(v, before?.[f])) continue;
+            const spec = rootValues[f].split('|').map(e => e.split(' '));
+            const names = spec.map(e => e[0]).join(', '), e0 = spec[0];
+            if (typeof v !== 'object' || Array.isArray(v)) { warn(3244, f, `${JSON.stringify(v)} is not an object. The map keeps it in its style as written. Write an object with ${names}, for example {"${e0[0]}": ${e0[2]}}, or null for none.`); continue; }
+            for (const k in v) {
+                const [, code, example] = spec.find(e => e[0] === k) ?? [];
+                if (!code) warn(3244, f, `"${k}" is not a property of "${f}". The map keeps it in its style as written and does not read it. Write one of ${names}.`);
+                else checkValue(k, v[k], code, (_, why) => warn(3244, f, `"${k}": ${why}. The map keeps the value in its style as written. Write for example {"${k}": ${example}}.`));
+            }
+        }
         if (next.fonts !== before?.fonts) { const shown = fontsMistake(next.fonts); if (shown) warn(2265, 'fonts', shown); }
         for (const name in next.globalState) if (next.globalState[name] !== before?.globalState?.[name] && !isJson(next.globalState[name])) warn(22, name);
         if (next.locale != null && next.locale !== before?.locale) {
@@ -639,8 +694,11 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
     else if (kind === 1647) {
         for (const k in b) if (!overlayOptions.includes(k) && !c.warned.has('1647 ' + k)) { c.warned.add('1647 ' + k); console.warn(mistake(1647, k, a)); }
         // (`overlay()` and `update()` have the complete options. A marker takes a pair only: another form of `offset` has no effect.)
-        const o = b as {popup?: boolean; offset?: unknown};
+        const o = b as {popup?: boolean; offset?: unknown; occludedOpacity?: number};
         if (a !== 'patch()' && !o.popup && o.offset !== undefined && !Array.isArray(o.offset) && !c.warned.has('214')) { c.warned.add('214'); console.warn(mistake(214, a)); }
+        if (a !== 'patch()' && o.popup && o.occludedOpacity !== undefined && !c.warned.has('4104')) { c.warned.add('4104'); console.warn(mistake(4104, a)); }
+        const v = o.occludedOpacity;
+        if (v !== undefined && !(typeof v === 'number' && v >= 0 && v <= 1)) warn(14104, a, JSON.stringify(v));
     }
     else if (kind === 1144) warn(1144);
     else if (kind === 1190) warn(1190);

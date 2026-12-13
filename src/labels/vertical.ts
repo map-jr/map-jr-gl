@@ -25,7 +25,9 @@ export function runs(text: string, rtl: boolean): string[] {
  */
 function verticalize(text: string): string {
     const cs = Array.from(text), sideways = (c?: string) => c !== undefined && !PUNCT.includes(c) && !UPRIGHT.test(c) && !NEUTRAL.test(c);
-    return cs.map((c, i) => { const k = PUNCT.indexOf(c); return k >= 0 && !sideways(cs[i - 1]) && !sideways(cs[i + 1]) ? PUNCT_V[k] : c; }).join('');
+    // (The "|" of a style mark, `\uE002scale|font|color|align\uE003`, stays: it is not text.)
+    let mark = false;
+    return cs.map((c, i) => { if (c === '\uE002') mark = true; else if (c === '\uE003') mark = false; const k = PUNCT.indexOf(c); return k >= 0 && !mark && !sideways(cs[i - 1]) && !sideways(cs[i + 1]) ? PUNCT_V[k] : c; }).join('');
 }
 
 

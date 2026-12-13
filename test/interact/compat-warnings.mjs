@@ -350,4 +350,35 @@ export default async function compatWarnings({page, mode, canWorker}) {
             && draped.south === '255,0,0' && draped.north === '255,255,255' && revised.calls.tile > draped.calls.tile && revised.south === '0,255,0' && revised.north === '255,255,255'
             && flat.render > 0 && flat.south === '0,0,255', JSON.stringify(r));
     }
+    // #4151: the GL state that onAdd of a custom layer leaves (new THREE.WebGLRenderer enables culling and the depth test)
+    // does not reach the draws of the map. With 3D terrain, the first pictures of the ground tiles were drawn with it,
+    // stayed empty and were kept, so the ground was missing. The custom layer is added before `load`, so that onAdd runs
+    // before the first pictures.
+    if (mode === 'main') {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+            const tile = color => { const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d'); g.fillStyle = color; g.fillRect(0, 0, 256, 256); return c.toDataURL('image/png'); };
+            const run = async withLayer => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:200px;height:200px'}));
+                const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 1, pitch: 30, canvasContextAttributes: {preserveDrawingBuffer: true},
+                    style: {version: 8, terrain: {source: 'dem'}, sources: {
+                        dem: {type: 'raster-dem', tiles: [tile('rgb(128,0,0)')], encoding: 'terrarium', tileSize: 256, maxzoom: 10}, // 0 m in the terrarium encoding
+                        red: {type: 'raster', tiles: [tile('#f00')], tileSize: 256}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'red', type: 'raster', source: 'red'}]}});
+                try {
+                    if (withLayer) m.addLayer({id: 'c', type: 'custom', renderingMode: '3d', render() {},
+                        onAdd(map, gl) { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.enable(gl.DEPTH_TEST); gl.clearColor(0, 0, 0, 1); }});
+                    await new Promise(r => m.once('load', r));
+                    await wait(300); await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); }); await wait(200);
+                    // (The canvas is read in a `render` listener, while it holds the frame.)
+                    const c = Object.assign(document.createElement('canvas'), {width: 200, height: 200}), g = c.getContext('2d');
+                    await new Promise(res => { m.once('render', () => { g.drawImage(m.getCanvas(), 0, 0, 200, 200); res(); }); m.triggerRepaint(); });
+                    return Array.from(g.getImageData(100, 100, 1, 1).data).join();
+                } finally { m.remove(); el.remove(); }
+            };
+            return {without: await run(false), with: await run(true)};
+        });
+        check('[main] maplibre-compat: with 3D terrain, the GL state that onAdd of a custom layer leaves does not empty the ground (#4151)',
+            r.without === '255,0,0,255' && r.with === '255,0,0,255', JSON.stringify(r));
+    }
 }

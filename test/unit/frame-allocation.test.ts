@@ -2,7 +2,8 @@
 // give a shared empty result, and they give the same answers as before.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, EXTENT, type TileID} from '../../src/geo/geo.ts';
+import {EXTENT, type TileID} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {cellRanges, clipIn, sidesOf} from '../../src/engine/gl.ts';
 import {CELL, CELL_HEAD} from '../../src/tiles/tile.ts';
 import {CollisionGrid} from '../../src/labels/placement.ts';

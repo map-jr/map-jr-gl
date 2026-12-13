@@ -63,7 +63,7 @@ to protect those qualities.
 - **Merge with squash** once CI is green — you may merge your own pull request, **except** when the change does one
   of these. Then leave it open and ask the owner:
   - removes or renames public API of either entry, or changes a default;
-  - changes the target or the limit of the size, or a ceiling, in `scripts/size-check.mjs` (see "Size");
+  - changes the limit of the download, or a ceiling, in `scripts/size-check.mjs` (see "Size");
   - adds a dependency to the built files, or takes code or a method from a project whose license is not on the list
     in "Code and methods from other projects";
   - changes this file or the release process (the workflow `Release` included);
@@ -110,8 +110,6 @@ worker, so it has only the rules. A worker reads `docs/agents/worker-brief.md`, 
 - **A worker opens the pull request and stops.** It reports in at most 12 lines in the format of the brief, and it
   files nothing and merges nothing. The coordinator watches CI, merges, sends a failure back to the same worker, and
   turns the faults that a report names into issues.
-- **The coordinator runs `pnpm status` once for a batch.** A worker does not run it, because every run rewrites the
-  same lines of the README.
 
 ## Definition of done
 
@@ -144,9 +142,7 @@ A change is done when all of these that apply are true. The pull request templat
 9. **Asynchronous steps.** After every `await` in the map, check that the map still exists and that a newer
    request has not replaced this one.
 10. **Size.** `pnpm test:size` passes, and the pull request says what the change adds. See "Size" below.
-11. **Numbers.** After a change that affects results or sizes, run `pnpm status` (it rewrites the status table in
-    the README) and commit the result.
-12. **License.** `ACKNOWLEDGEMENTS.md` and `THIRD-PARTY-LICENSES.md` are correct when a library is added to the
+11. **License.** `ACKNOWLEDGEMENTS.md` and `THIRD-PARTY-LICENSES.md` are correct when a library is added to the
     built files or a method follows another project. The license is MIT.
 
 ## Code and methods from other projects
@@ -215,8 +211,8 @@ fast time to idle (the map drawn and ready) comes before the size of the files t
 in every change, and do not spend an hour to save 50 bytes.
 
 - **Say what a change adds.** A pull request that changes `src/` gives the bytes (gzip) of each built file before and
-  after, from `pnpm test:size`, and how far each download then is from its target (the lines of the target that the
-  check prints). A change that adds more than about 0.3 KB to a page script, or 1 KB to the worker file, says why the
+  after, from `pnpm test:size`, and the line of each download that the check prints, which gives its size and its
+  limit. A change that adds more than about 0.3 KB to a page script, or 1 KB to the worker file, says why the
   bytes are worth it.
 - **Say what a change costs in speed.** A pull request that changes the start of a map or the work of each frame
   (the building of tiles, placement, a shader, the loop of frames) gives the time to idle and the script time of a
@@ -228,12 +224,11 @@ in every change, and do not spend an hour to save 50 bytes.
 - **Load on demand what only some maps need** (`import()`, as `src/page/hash.ts` and `src/tiles/pmtiles-info.ts` are). Code that
   only a developer needs goes into the development build (`src/page/mistakes.ts`). The build shortens the names of private
   class members and of the names in the shaders: declare members `private`, and name uniforms `u_...`.
-- **The target is a third of MapLibre GL JS.** For each entry, the page script that loads up front and the worker
-  file together aim to stay under a third of what MapLibre GL JS downloads (its page script, its worker and its CSS).
-  Since 2026-11-28 the target does not block a merge (#2595): `scripts/size-check.mjs` prints the distance from the
-  target, and it fails only above 40% of MapLibre GL JS, which catches an accident. The other built files have wide
-  ceilings that also only catch an accident. Keep each change as small as it can be, and do not rewrite working code
-  to save a few bytes.
+- **The limits only catch an accident.** For each entry, `scripts/size-check.mjs` fails when the page script that
+  loads up front and the worker file together are more than 40% of what MapLibre GL JS downloads (its page script, its
+  worker and its CSS). The compat entry has 9.5 KB more for its own page script. The other built files have wide
+  ceilings. There is no target below these limits (the owner, 2026-12-11, #2255). Keep each change as small as it can
+  be, and do not rewrite working code to save a few bytes.
 - **Savings are found in one later pass** (#2596), after the cluster issues of #2577 have merged and before the
   release 1.0, by one worker whose pull request has only that concern, and not in each pull request. Write a saving
   that you notice into the issue for that pass.

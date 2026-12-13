@@ -32,7 +32,8 @@ export function createStore<T extends object>(value: T): Store<T> {
             for (const k in part) if (!Object.is(part[k], value[k])) changed = true;
             if (!changed) return;
             value = {...value, ...part};
-            for (const fn of [...listeners]) fn(value);
+            // (A subscriber that throws does not stop the others: its error is reported after them, #4073.)
+            for (const fn of [...listeners]) try { fn(value); } catch (e) { queueMicrotask(() => { throw e; }); }
         },
         subscribe(a: (value: T) => unknown, b?: (part: unknown, value: T) => void) {
             let last = b ? a(value) : undefined;

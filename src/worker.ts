@@ -10,16 +10,19 @@ import {trustedScriptURL} from './page/trusted.ts';
 
 // What the parts that load on demand (parts.ts) take from this file. A part file is built with these modules left
 // out, and reads them from `MapJrWorker`, the global of this file (see build.mjs).
+export {EngineTransform} from './geo/engine-transform.ts';
 export {EXTENT, TILE_SIZE, Transform, clamp, demLevel, keepSize, latFromMerc, lngFromMerc, mercX, mercY, flats, projectionOf, projections, touches} from './geo/geo.ts';
 export {SHADERS, VS_COMMON, FS_CLIP_SCREEN, TERRAIN_GLSL, lightOnMap, opaque, skyValues} from './engine/gl.ts';
-export {boxAround, flatSize, groundSteps, liftOf, lineCircles, padBy, perspective, quadBox, renderItems, stretchAt} from './labels/placement.ts';
-export {compileExpr, compileFilter, compileProp, paintT, parseColor, pickImage, warnOnce} from './style/expr.ts';
-export {SPEC, LIGHT_PROPS, isGeometrySource, screenTranslate, tileURL} from './style/style.ts';
+export {CollisionGrid, FULL_CLIP, boxAround, flatSize, groundSteps, liftOf, lineCircles, padBy, perspective, placeLabels, quadBox, renderItems, stretchAt} from './labels/placement.ts';
+export {symbolSrc} from './labels/symbol-src.ts';
+export {compileExpr, compileFilter, compileProp, own, paintT, parseColor, pickImage, textOf, warnOnce} from './style/expr.ts';
+export {SPEC, LIGHT_PROPS, blend, ease, isGeometrySource, mapTranslate, screenTranslate, tileURL} from './style/style.ts';
 export {decodeElevation, sampleElevation} from './tiles/elevation.ts';
 export {decodePixels, imagePixels} from './tiles/exact-pixels.ts';
+export {checkImage, MAX_TILE_PIXELS} from './tiles/bounds.ts';
 export {fetchTile, newPMCache} from './tiles/tile-fetch.ts';
 export {withTimeout} from './tiles/requests.ts';
-export {earcut, eachPolygon, overlaps} from './tiles/tile.ts';
+export {buildTile, earcut, eachPolygon, overlaps, toGL} from './tiles/tile.ts';
 export {decodeVectorTile} from './tiles/mvt.ts';
 export {GEOJSON_LAYER} from './tiles/geojson.ts';
 export {VARIANT} from './style/markers.ts';
@@ -141,10 +144,31 @@ scope.onmessage = e => {
     else if (m.role === 'drop') { const p = tilePorts.get(m.id); tilePorts.delete(m.id); if (p) { p.onmessage = null; p.close(); } }
     else if (m.role === 'engine') {
         relayWarnings(msg => scope.postMessage({type: 'warn', msg}));
-        let engine: Engine;
+        // The page fires `render` for each `frame` and then answers with the message 0. While a `frame` has no answer, the
+        // next ones wait here as one (`frames` is 0 with none on the way, 1 with one on the way and 2 with one more here):
+        // a page whose `render` listeners take longer than a frame of the worker got a queue of frames that grew during a
+        // move, and its camera (`project()`, the markers) trailed the drawn picture by up to a second (#4063). A `frame`
+        // that waits goes before `idle`, because `render` comes before `idle`.
+        // In WebKit (`m.late`) a `frame` after the first goes in a task after the one that drew it, and the messages after it
+        // wait behind it (`late`): the frame of the `OffscreenCanvas` goes to the page at the end of the task that drew it, and
+        // a `frame` posted in that task reached the page before the frame, so that a read of the canvas in a handler of
+        // `render` got the frame before (#4192). Chromium and Firefox put the frame on the canvas before the message. The first
+        // `frame` goes at once: the first read of the canvas in WebKit is blank anyway, and the page reads it as early as it
+        // can for the reads at `idle` (`firstRead` in map.ts, #965).
+        let engine: Engine, frames = 0, late = 0, drawn = 0;
+        const emit = (ev: {type: string}) => {
+            if (ev.type == 'idle') seen();
+            if (ev.type == 'frame' && frames++) frames = 2;
+            else if (late || ev.type == 'frame' && m.late && drawn++) { late++; setTimeout(() => { late--; scope.postMessage(ev); }); }
+            else scope.postMessage(ev);
+        };
+        const seen = () => { if (frames > 1) { frames = 0; emit({type: 'frame'}); } };
         // (The code of a part that the page fetched still comes after the engine has started: #1849.)
-        scope.onmessage = ev => { if (ev.data.role === 'part') given(ev.data.name).done(ev.data.code); else after(ev.data.style, () => engine.command(ev.data)); };
-        after(m.options.style, () => { try { engine = new Engine(m.canvas, m.options, m.ports.map((p: MessagePort) => new PortBackend(p)), ev => scope.postMessage(ev)); } catch (err) { fatal(err as Error); } });
+        scope.onmessage = ev => {
+            if (ev.data === 0) { if (frames > 1) seen(); else frames = 0; }
+            else if (ev.data.role === 'part') given(ev.data.name).done(ev.data.code); else after(ev.data.style, () => engine.command(ev.data));
+        };
+        after(m.options.style, () => { try { engine = new Engine(m.canvas, m.options, m.ports.map((p: MessagePort) => new PortBackend(p)), emit); } catch (err) { fatal(err as Error); } });
     }
 };
 

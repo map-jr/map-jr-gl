@@ -44,7 +44,20 @@ export interface Glyph {
      * EM. It is CANVAS_SCALE for a glyph that the canvas draws, and absent (1) for a glyph of a glyph file.
      */
     res?: number;
+    /**
+     * MapLibre GL JS draws this glyph from a local font too (a style without glyphs, CJK, a cluster, Indic or Thai text), and
+     * `top` places it as MapLibre places such a glyph (see `LOCAL_DROP`).
+     */
+    local?: boolean;
 }
+/**
+ * How much lower (in units of a 24 px em) MapLibre GL JS draws a glyph from a local font than a glyph of a glyph file
+ * with the same ascent. It puts the baseline of a local glyph 27.5 units below the top of the glyph box (`topAdjustment`)
+ * and draws its bitmap half a unit lower than its metrics say (the padding of the atlas), where the baseline of a glyph
+ * file is 26.12 units below that top (#3960). MapLibre places each glyph that it draws from a local font this way, also in
+ * a style with glyphs (#4027). A glyph that stands in for a glyph file (Hebrew, Arabic) does not move.
+ */
+export const LOCAL_DROP = 27.5 - 0.5 - (17 + BASELINE * EM);
 /** Images that can appear inside text: their size in pixels, or undefined while one is not available yet. */
 export type ImageSizes = (name: string) => {width: number; height: number; pixelRatio: number} | undefined;
 // Inside the shaper each image in the text is one private-use character, so line breaking treats it as a single unit.
@@ -88,11 +101,21 @@ export function lineMiddle(shaped: Shaped, i: number): number {
 export interface Shaper {
     /** A number that changes when the shaper has new glyphs or images, so that text shaped before can come out different. */
     generation?: number;
+    /**
+     * A number that changes when text shaped before can come out with other sizes (new glyph files, fonts or parts), and
+     * not when only the places of its glyphs change (a full atlas that is emptied). `LabelSrc.reach` holds while it is the same.
+     */
+    measures?: number;
     shape(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number): Shaped;
     /** The text in vertical writing (see `Shaped.columns`), or null when it has no character that stands upright in a column. */
     vertical?(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number): Shaped | null }
 
 const COMPLEX = /[֐-ࣿऀ-႟ក-៿יִ-﷿ﹰ-﻿]/;
+// The scripts of COMPLEX that MapLibre GL JS draws from a local font also in a style with glyphs (Indic, Thai, Myanmar, Khmer;
+// `codePointIsInComplexShapingScript`). It draws Hebrew and Arabic from the glyph files.
+const LOCAL_SCRIPTS = /[\u0900-\u109F\u1780-\u17FF]/;
+// A point of Hebrew, which takes no advance in the estimate (#4322).
+const HEBREW_POINT = /^[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7]/;
 // The characters that take 1 em: ideographs, kana, Hangul, fullwidth forms and the vertical forms of CJK punctuation (U+FE10
 // to U+FE1F, U+FE30 to U+FE4F), which vertical text puts in place of the horizontal ones (#3463).
 const IDEOGRAPH = /[\uFE10-\uFE1F\uFE30-\uFE4F⺀-鿿가-힯豈-﫿＀-￯]/;
@@ -102,8 +125,13 @@ const segmenter = typeof Intl !== 'undefined' && (Intl as any).Segmenter ? new (
 // characters (ZWJ, ZWNJ, Prepend), the Thai and Lao SARA AM, halfwidth voiced marks, Hangul jamo, and every character
 // outside the BMP (emoji, modifiers, regional indicators). A string without one splits into code points.
 const JOINS = /[\r\p{M}\p{Cf}\p{Cs}\p{Cn}\u0D4E\u0E33\u0EB3\uFF9E\uFF9F\u1100-\u11FF\uA960-\uA97F\uD7B0-\uD7FF\u{10000}-\u{10FFFF}]/u;
+// The clusters of the segmenter, joined after a stacker (Myanmar, Khmer, ...) and before a spacing mark, as MapLibre GL JS
+// joins them (`canCombineGraphemes`, MIT): its letter spacing goes after each of these clusters (#4379).
 export function graphemes(s: string): string[] {
-    return segmenter && JOINS.test(s) ? Array.from(segmenter.segment(s), (x: any) => x.segment) : Array.from(s);
+    if (!segmenter || !JOINS.test(s)) return Array.from(s);
+    const out: string[] = [];
+    for (const {segment: g} of segmenter.segment(s)) if (out.length && (/[\u1039\u17D2\u1A60\u1BAB\u200D\uAAF6]$/.test(out[out.length - 1]) || /^\p{Mc}/u.test(g))) out[out.length - 1] += g; else out.push(g);
+    return out;
 }
 
 // Vertical writing (`text-writing-mode`), as in MapLibre GL JS. UPRIGHT has the characters that stand upright in a
@@ -163,13 +191,17 @@ function outsideIsolates(para: string): string {
  * paragraph. A run of level 1 is drawn from right to left (RLM, see `glyph`) in a right-to-left paragraph, or when it has
  * a character of another direction.
  */
-function styleRuns(text: string, rtl: boolean): string[] {
+function styleRuns(text: string, rtl: boolean, split = false): string[] {
     const runs: {mark: string; text: string}[] = [];
-    let mark = '';
+    let mark = '', right: boolean = false;
     for (const g of graphemes(text)) {
         if (g.length === 1 && g >= '' && g <= '') { mark = g; continue; }
         const last = runs[runs.length - 1];
-        if (last?.mark === mark) last.text += g; else runs.push({mark, text: g});
+        // (`split`: a run of right-to-left letters is a run of its own, so that the letters of another script next to it can be
+        // drawn from a local font; a space stays with the run before it.)
+        const was: boolean = right;
+        if (split && !/^\s/.test(g)) right = RTL.test(g);
+        if (last?.mark === mark && (!split || right === was)) last.text += g; else runs.push({mark, text: g});
         mark = '';
     }
     // (1: right-to-left, 0: left-to-right, -1: no letter.)
@@ -291,6 +323,7 @@ abstract class BaseShaper implements Shaper {
     /** The text in work is shaped a second time, because the atlas was emptied during the first (see `shape`). */
     private again = false;
     generation = 0;
+    measures = 0;
     /** `rtl`: the paragraph of the line is right-to-left, which decides the order of a line that mixes directions. */
     protected abstract line(text: string, font: string, spacing: number, rtl?: boolean): ShapedLine;
     /** The width of a piece of text for line breaking, with the letter spacing after its last glyph too. */
@@ -336,13 +369,17 @@ abstract class BaseShaper implements Shaper {
                     // MapLibre. Without it, text and images sit at the bottom.
                     const h = Math.max(EM * l.scale, ...(l.glyphs ?? []).map(g => g.image ? g.imageHeight! : 0));
                     l.top = height + h - EM * l.scale; height = l.top + LINE_HEIGHT * l.scale;
+                    // (A glyph of a section without styles is the atlas's own object, which every label shares: the line
+                    // gets a copy, so that its `dy` does not add up over the labels that use the glyph, #4143.)
+                    if (l.glyphs) l.glyphs = l.glyphs.map(g => ({...g}));
                     for (const g of l.glyphs ?? []) {
                         if (g.align != null || g.image) g.dy = (h - (g.image ? g.imageHeight! : EM * (g.scale ?? 1))) * ((g.align ?? 1) - (g.image ? 0.5 : 1)) - (g.image ? (h - EM * l.scale) / 2 : 0);
                         // MapLibre GL JS scales a glyph about the top of its glyph box, which is 27.5 units above the baseline of a
                         // local glyph and 26.12 above that of a glyph file, and places that box as if it were 24 units tall: a
                         // section of font-scale s sits lower by (top - 24) * (s - 1) units. It also puts the baseline of a line of
-                        // scale l 0.4 * 24 * l units below its top, where this library puts it BASELINE * 24 * l (#3042).
-                        if (!g.image) g.dy = (g.dy ?? 0) + ((g.file ? 17 + BASELINE * EM : 27.5) - EM) * ((g.scale ?? 1) - 1) + (0.4 - BASELINE) * EM * (l.scale - 1);
+                        // scale l 0.4 * 24 * l units below its top, where this library puts it BASELINE * 24 * l (#3042). A glyph
+                        // from a local font has the difference in its `top` (LOCAL_DROP), which scales with it (#3960, #4027).
+                        if (!g.image) g.dy = (g.dy ?? 0) + ((g.file || g.local ? 17 + BASELINE * EM : 27.5) - EM) * ((g.scale ?? 1) - 1) + (0.4 - BASELINE) * EM * (l.scale - 1);
                     }
                     tallest = Math.max(tallest, h - EM * l.scale + LINE_HEIGHT * l.scale);
                 }
@@ -386,7 +423,7 @@ abstract class BaseShaper implements Shaper {
     private loadColumns() {
         if (this.columnsWait) return;
         this.loading++;
-        this.columnsWait = loadColumns().catch((err: Error) => { this.noColumns = true; this.onPartError?.(err); }).finally(() => { this.loading--; this.generation++; this.onGlyphs?.(); });
+        this.columnsWait = loadColumns().catch((err: Error) => { this.noColumns = true; this.onPartError?.(err); }).finally(() => { this.loading--; this.generation++; this.measures++; this.onGlyphs?.(); });
     }
     /** The part of vertical text did not load for this shaper: vertical text is horizontal. */
     noColumns = false;
@@ -448,7 +485,8 @@ abstract class BaseShaper implements Shaper {
         const k = this.imageScale / img.pixelRatio;
         return {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: img.width * k, image: name, imageHeight: img.height * k};
     }
-    reset() { this.cache.clear(); this.generation++; }
+    /** Forgets the shaped text. With `sizes` false, only the places of the glyphs change, and their sizes stay (see `measures`). */
+    reset(sizes = true) { this.cache.clear(); this.generation++; if (sizes) this.measures++; }
 }
 
 /**
@@ -495,11 +533,18 @@ export class EstimateShaper extends BaseShaper {
     exact(_ch: string, _font: string): number | undefined { return undefined; }
     /** How far (at EM) the map draws a CJK character of a glyph file below the place of a CJK font of the browser (#3674, #3762). */
     drop(_ch: string, _font: string) { return 0; }
+    /** The style has no glyphs, so the map draws every glyph from a local font, lower by `LOCAL_DROP` (#3960). */
+    local = false;
+    /**
+     * The style has glyphs. The map draws a glyph from a local font there too when its glyph file does not have it, and each
+     * glyph of text that the canvas shapes except Hebrew and Arabic (`GlyphAtlas.glyph`; #4027), and `local` follows that.
+     */
+    withGlyphs = false;
     protected line(text: string, font: string, spacing: number, rtl?: boolean): ShapedLine {
         // The map draws a line that the browser must shape with the canvas, not with the glyph files (see `GlyphAtlas`).
         // Such a line asks for no glyph file, unless it is one character, which the map takes from its file (`fromFile`; #3695).
         const simple = !COMPLEX.test(text), files = simple || [...text.replace(STYLE_CHARS, '')].length < 2;
-        let w = 0, n = 0, exact = simple;
+        let w = 0, exact = simple;
         // Each glyph of Open Sans is about 1 px (at 24 px) wider in bold than in regular. Semibold keeps the widths of regular:
         // the glyph files of "Open Sans Semibold" that the render tests of MapLibre GL JS use have them, and the map draws
         // with those files (#3339). The family `system-ui` has a table of its own, which a heavier weight scales (#3687).
@@ -513,9 +558,8 @@ export class EstimateShaper extends BaseShaper {
             const ch = source[i];
             const style = this.styleOf(ch);
             if (style) { scale = style.scale; own = style; continue; }
-            n++;
             // An accented letter takes the advance of its base letter. A combining accent of Latin (U+0300 to U+036F), a vowel mark of Arabic
-            // (U+064B to U+065F, U+0670) and a bidi control (U+200B to U+200F, U+202A to U+202E, U+2066 to U+2069) take none; a mark of another
+            // (U+064B to U+065F, U+0670), a point of Hebrew and a bidi control (U+200B to U+200F, U+202A to U+202E, U+2066 to U+2069) take none; a mark of another
             // script, such as a vowel sign of Devanagari, keeps its width (font-faces/complex-scripts). An Arabic letter that joins only the
             // letter before it (alef, dal, reh, waw and their forms, teh marbuta) or none (hamza) takes 0.3 em, about its width in Noto Sans
             // Arabic (#3463). An Arabic letter that `ARABIC` has takes the width of its form, which its neighbors decide (#3475). Any other
@@ -524,18 +568,25 @@ export class EstimateShaper extends BaseShaper {
             exact &&= known;
             const drop = known && this.drop(ch, own?.font ?? font);
             if (drop) (drops ??= Array(chars.length).fill(0))[chars.length] = drop;
-            const a = scale * (image?.advance ?? (known ? file! : IDEOGRAPH.test(ch) ? EM : /^[\u0300-\u036f\u064b-\u065f\u0670\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(ch) ? 0 : c >= 0 && c < 95 ? (table.charCodeAt(c) - 60) * EM / 24 * k : EM * (arabicAdvance(source, i) ?? (/[\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2-\u06d5]/.test(ch) ? 0.3 : 0.54))));
+            const a = scale * (image?.advance ?? (known ? file! : IDEOGRAPH.test(ch) ? EM : /^[\u0300-\u036f\u064b-\u065f\u0670\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(ch) || HEBREW_POINT.test(ch) ? 0 : c >= 0 && c < 95 ? (table.charCodeAt(c) - 60) * EM / 24 * k : EM * (arabicAdvance(source, i) ?? (/[\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2-\u06d5]/.test(ch) ? 0.3 : 0.54))));
             const wide = a && !image && !known ? a + scale * bold : a;
             // A column of vertical text reads the scale of each glyph (`vertical`).
-            glyphs.push(image ?? {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: a, scale, color: own?.color, font: own?.font, file: known});
+            glyphs.push(image ?? {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: a, scale, color: own?.color, font: own?.font, file: known, local: this.local || this.withGlyphs && !image && (simple ? !known : !COMPLEX.test(ch) || LOCAL_SCRIPTS.test(ch)) || undefined});
             largest = Math.max(largest, scale); scale = 1; own = undefined;
             w += wide; chars.push(ch); advances.push(wide);
         }
-        return {text, width: w + spacing * Math.max(0, n - 1), chars, advances, glyphs: this.styles.length ? glyphs : undefined, scale: this.styles.length ? largest || 1 : undefined, rtl, exact, ...drops && {drops: chars.map((_, i) => drops![i] ?? 0)}};
+        // (The letter spacing goes after each grapheme, as the map draws it; #4322, #4379.)
+        return {text, width: w + spacing * Math.max(0, graphemes(text.replace(STYLE_CHARS, '')).length - 1), chars, advances, glyphs: this.styles.length || this.inline.length || this.withGlyphs && glyphs.some(g => g.local) ? glyphs : undefined, scale: this.styles.length ? largest || 1 : undefined, rtl, exact, ...drops && {drops: chars.map((_, i) => drops![i] ?? 0)}};
     }
 }
 
 type Canvas2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
+/**
+ * The ranges of code points of a CSS `unicode-range` ("U+0000-00FF, U+0131, U+02??"), or all code points without one. A part that
+ * is no range covers nothing; the browser does not load such a face.
+ */
+export const codeRanges = (range?: string): number[][] => range ? range.split(',').map(p => { const [a, b = a.replace(/\?/g, 'f')] = p.trim().slice(2).split('-'); return [parseInt(a.replace(/\?/g, '0'), 16), parseInt(b, 16)]; }) : [[0, 1e7]];
 
 /** Single-channel SDF atlas with shelf packing. Works on the main thread and in workers (OffscreenCanvas). */
 export class GlyphAtlas extends BaseShaper {
@@ -610,7 +661,13 @@ export class GlyphAtlas extends BaseShaper {
         // that line has styles (`styleRuns`). (A line of a right-to-left paragraph that has a character of another
         // direction starts with RLM, which the canvas draws from right to left; see `glyph`.)
         const whole = text.replace(STYLE_CHARS, ''), mixed = rtl && MIXED.test(whole);
-        const parts = !COMPLEX.test(text) ? graphemes(text) : this.upright ? columnsCode!.runs(text, this.rtl) : text !== whole ? styleRuns(text, rtl) : [mixed ? RLM + whole : whole];
+        // In a style with glyphs, Hebrew and Arabic keep their place and a glyph from a local font drops (`LOCAL_DROP`), so a line that
+        // has both is drawn in runs, each of one kind (#4027).
+        const localMix = !!this.glyphsURL && !this.upright && RTL.test(whole) && (IDEOGRAPH.test(whole) || LOCAL_SCRIPTS.test(whole));
+        // MapLibre GL JS puts the letter spacing after each grapheme and turns it off only for a label with a cursive script such as
+        // Arabic (`tile.ts`). With letter spacing, a line of complex text is one part for each grapheme, in the order of the screen,
+        // so Hebrew, Devanagari, Thai and Myanmar get it too (#4322, #4379).
+        const parts = !COMPLEX.test(text) ? graphemes(text) : spacing && !this.upright ? styleRuns(text, rtl, true).flatMap(p => { const g = graphemes(p.replace(RLM, '')); return RTL.test(p) ? g.reverse() : g; }) : this.upright ? columnsCode!.runs(text, this.rtl) : text !== whole || localMix ? styleRuns(text, rtl, localMix) : [mixed ? RLM + whole : whole];
         const {glyphs, chars} = this.styled(parts, (p, own) => this.imageGlyph(p) ?? this.glyph(p, own ?? font));
         let width = spacing * Math.max(0, glyphs.length - 1);
         for (const g of glyphs) width += g.advance;
@@ -654,7 +711,8 @@ export class GlyphAtlas extends BaseShaper {
     warm(fonts: unknown[]) {
         // With glyph files, the file of the first 256 characters of each font stack is requested now, before the tiles
         // arrive: nearly every label needs it, and otherwise its request would wait for the first placement (#371).
-        if (this.glyphsURL) { for (const names of fonts) this.file(Array.isArray(names) ? names.join(',') : String(names), 0); return; }
+        // (A font stack whose face of `font-faces` covers all of 0-255 needs no such file; #4139.)
+        if (this.glyphsURL) { for (const names of fonts) { const stack = Array.isArray(names) ? names.join(',') : String(names); this.face(stack, 0, 255) ?? this.file(stack, 0); } return; }
         const todo = [...new Set(fonts.map(names => this.css(fontKey(names), CANVAS_SCALE)))];
         const next = () => {
             const css = todo.shift();
@@ -668,12 +726,15 @@ export class GlyphAtlas extends BaseShaper {
     /** The number of times that web fonts were loaded (see `css`). */
     private fontsRev = 0;
 
-    /** Forgets every glyph, e.g. after a web font finishes loading and text must be redrawn with it. */
-    clear(fontsChanged = false) {
+    /**
+     * Forgets every glyph, e.g. after a web font finishes loading and text must be redrawn with it. With `full`, the atlas
+     * is emptied only because it is full: the text keeps its sizes (see `measures`).
+     */
+    clear(fontsChanged = false, full = false) {
         // A canvas context remembers which font it resolved for a given font string, so after new fonts load it
         // would keep drawing with the old fallback. A fresh context resolves them again.
         if (fontsChanged) { this.ctx = this.newContext(); this.warmed.clear(); this.fontsRev++; }
-        this.data.fill(0); this.glyphs.clear(); this.reset(); this.drawnSent();
+        this.data.fill(0); this.glyphs.clear(); this.reset(!full); this.drawnSent();
         this.penX = this.penY = 1; this.shelf = 0;
         this.version++; this.resets++; this.dirty = []; this.keep = false;
     }
@@ -685,6 +746,15 @@ export class GlyphAtlas extends BaseShaper {
      * files do not have (most ideographs, emoji) and text that the browser must shape are drawn with the canvas.
      */
     glyphsURL?: string;
+    /**
+     * The faces of `font-faces` and `fonts` (the engine's `fontsLoaded`), each with its `text-font` name, the code points that it
+     * covers (`codeRanges`), its `face` once it has loaded, and `dropped` when it failed to load.
+     */
+    faces = new Map<string, {name: string; ranges: number[][]; face?: unknown; dropped?: boolean}>();
+    /** Whether a face of a name of the stack covers a code point: true when it has loaded, 0 while it loads (see `faces`). */
+    private face(stack: string, code: number, last = code) {
+        for (const name of stack.split(',')) for (const f of this.faces.values()) if (!f.dropped && f.name === name.trim() && f.ranges.some(([a, b]) => code >= a && last <= b)) return !!f.face || 0;
+    }
     /** Gives the atlas another URL for the glyph files: the files of the URL before are forgotten. */
     setGlyphs(url?: string) { this.glyphsURL = url; this.ranges = new Map(); this.clear(); }
     fetchGlyphs?: (url: string) => Promise<Response>;
@@ -724,7 +794,7 @@ export class GlyphAtlas extends BaseShaper {
                 else if (!found || ranges !== this.ranges) return;
                 // (A file that arrives at a later request replaces the glyphs that the canvas drew for its characters.)
                 else { ranges.set(key, found); this.clear(); this.onReset?.(); }
-                this.generation++; this.onGlyphs?.();
+                this.generation++; this.measures++; this.onGlyphs?.();
             });
     }
     /** A glyph that does not fit in the full atlas (see `keep`): the text waits, and the glyph is not kept. */
@@ -758,7 +828,7 @@ export class GlyphAtlas extends BaseShaper {
         if (this.penY + h + 1 > this.height) {
             if (this.keep) return false;
             // Atlas full: start over. Shaped text holds glyph references, so drop those too.
-            this.clear();
+            this.clear(false, true);
             this.onReset?.();
         }
         g.x = this.penX; g.y = this.penY; g.w = w; g.h = h;
@@ -792,8 +862,11 @@ export class GlyphAtlas extends BaseShaper {
         let g = this.glyphs.get(key);
         if (g) return g;
         const stack = this.glyphsURL && splitFontKey(font)[2];
-        if (stack) {
-            const found = this.fromFile(text, stack);
+        // A face of `font-faces` that covers the character draws it before the glyph file, as in MapLibre GL JS; while the face
+        // loads, the text waits for it (#4139).
+        const face = stack && this.face(stack, text.codePointAt(0)!);
+        if (stack && !face) {
+            const found = face === 0 ? undefined : this.fromFile(text, stack);
             // (A glyph that waits for its file is not kept: the text is shaped again when the file is there.)
             if (found === undefined) { this.waiting = true; return {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: EM / 2}; }
             if (found) { this.glyphs.set(key, found); return found; }
@@ -813,7 +886,11 @@ export class GlyphAtlas extends BaseShaper {
             gw = Math.max(0, left + Math.ceil(m.actualBoundingBoxRight)); gh = Math.max(0, top + Math.ceil(m.actualBoundingBoxDescent));
             w = gw + 2 * SDF_BUFFER * r; h = gh + 2 * SDF_BUFFER * r;
         } while (w >= this.width && r > 1 && (r = 1));
-        g = {x: 0, y: 0, w, h, left: -left / r, top: top / r, advance: m.width / r, res: r};
+        // MapLibre GL JS draws a glyph from a local font lower (LOCAL_DROP): each glyph of a style without glyphs, and in a style
+        // with glyphs a grapheme that it does not take from a file (CJK, a cluster, a file that failed) and the scripts of
+        // LOCAL_SCRIPTS (#4027). A run of Hebrew or Arabic stands in for the glyphs of a file and does not move.
+        const local = !this.glyphsURL || !COMPLEX.test(text) || LOCAL_SCRIPTS.test(text);
+        g = {x: 0, y: 0, w, h, left: -left / r, top: local ? top / r - LOCAL_DROP : top / r, advance: m.width / r, res: r, local: local || undefined};
         if (gw && gh && w < this.width) {
             // (The place in the atlas comes first: when the atlas is full, it is emptied, and the canvas with it.)
             if (!this.pack(g, null, w, h)) return this.full();

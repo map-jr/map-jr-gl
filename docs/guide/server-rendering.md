@@ -32,7 +32,7 @@ The SVG links to raster tiles and to the sprite. Set [`inlineImages: true`](../r
 embed them as data instead, for an SVG that is opened as a file or shown with an `<img>` element.
 [`renderToImage`](#create-an-image) always embeds them and has no `inlineImages`.
 
-A browser cannot load a `pmtiles://` URL, so the SVG cannot link to the raster tiles of a PMTiles archive.
+A browser cannot request one tile of a PMTiles archive by URL, so the SVG cannot link to the raster tiles of an archive.
 `renderToSVG` and `renderToImage` always embed them. `renderFirstView` and `renderElement` leave a raster layer of an
 archive out with the warning `E2434`, and the map draws the layer when it takes over.
 

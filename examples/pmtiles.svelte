@@ -10,7 +10,7 @@
     // Additions to the style: a PMTiles file on a usual file host. The map reads the tiles that it needs with HTTP
     // range requests.
     sources: {
-      admin: {type: 'vector', url: 'pmtiles://' + boundaryFile},
+      admin: {type: 'vector', url: boundaryFile},
     },
     layers: [
       {id: 'states', type: 'line', source: 'admin', 'source-layer': 'states', minzoom: 3,

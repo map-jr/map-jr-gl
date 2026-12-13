@@ -1,6 +1,7 @@
 // The checks of pitch, the zoom control, a released drag, once, addLayer and fitBounds, Point, touch gestures.
 // test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
-import {out, check, settle, idle} from './setup.mjs';
+import {out, check, skip, settle, idle} from './setup.mjs';
+import {browserName} from '../launch.mjs';
 
 export default async function gestures({page, mode}) {
     // A colour that is the same for the whole layer is applied at draw time: no tiles are fetched or rebuilt.
@@ -155,4 +156,38 @@ export default async function gestures({page, mode}) {
     check(`[${mode}] touch: pinch zooms without rotating on a slight twist`, Math.abs(t.pinch.zoom - 15) < 0.05 && Math.abs(t.pinch.bearing) < 1e-6 && Math.abs(t.smallTwist.bearing) < 1e-6, JSON.stringify([t.pinch, t.smallTwist]));
     check(`[${mode}] touch: a deliberate twist rotates, two fingers moving up tilts`, Math.abs(t.turn.bearing) > 10 && t.tilt.pitch > 20 && Math.abs(t.tilt.bearing) < 0.01, JSON.stringify([t.turn, t.tilt]));
     check(`[${mode}] touch: double-tap zooms in, two-finger tap zooms out, tap-and-drag zooms`, Math.abs(t.doubleTap.zoom - 15) < 0.02 && Math.abs(t.twoFingerTap.zoom - 14) < 0.02 && t.tapDrag.zoom > 14.5, JSON.stringify([t.doubleTap.zoom, t.twoFingerTap.zoom, t.tapDrag.zoom]));
+    // #3837: a touch that ends with touchend and no pointerup or pointercancel (Safari on iOS) does not stay down: the next
+    // touch of one finger drags the map and does not pinch against the lost finger. The touch identifiers are the pointer ids
+    // as in WebKit, and then other numbers, as in Chromium.
+    const lostName = `[${mode}] touch: a finger that lifts with no pointerup does not stay down, and the next one-finger drag pans (#3837)`;
+    if (browserName !== 'chromium') skip(lostName, 'the page dispatches TouchEvent with Touch objects, which only Chromium constructs');
+    else {
+        const lost = await page.evaluate(async () => {
+            const c = window.map.getCanvas(), r = c.getBoundingClientRect(), out = [];
+            const fingers = (type, ids) => { const list = ids.map(([id, x, y]) => new Touch({identifier: id, target: c, clientX: x, clientY: y})); c.dispatchEvent(new TouchEvent(type, {touches: list, targetTouches: list, changedTouches: list, bubbles: true, cancelable: true})); };
+            const still = async () => { await new Promise(res => setTimeout(res, 50)); for (let i = 0; i < 300 && !(window.map.areTilesLoaded() && !window.map.isMoving()); i++) await new Promise(res => setTimeout(res, 50)); };
+            for (const shift of [0, -11]) {
+                window.map.jumpTo({center: [-74.0065, 40.7085], zoom: 14, bearing: 0, pitch: 0});
+                await still();
+                // A pinch whose second finger lifts with pointerup, and whose first lifts with touchend only.
+                window.touch('pointerdown', 11, 450, 350); fingers('touchstart', [[11 + shift, 450, 350]]);
+                window.touch('pointerdown', 12, 550, 350); fingers('touchstart', [[11 + shift, 450, 350], [12 + shift, 550, 350]]);
+                for (let d = 10; d <= 60; d += 10) { window.touch('pointermove', 11, 450 - d, 350); window.touch('pointermove', 12, 550 + d, 350); await new Promise(res => setTimeout(res, 16)); }
+                window.touch('pointerup', 12, 610, 350); fingers('touchend', [[11 + shift, 390, 350]]);
+                fingers('touchend', []);
+                await still();
+                // Then one finger drags 80 pixels down, and stops before it lifts.
+                const at = window.map.unproject([500 - r.left, 350 - r.top]), zoom = window.map.getZoom();
+                window.touch('pointerdown', 13, 500, 350); fingers('touchstart', [[13 + shift, 500, 350]]);
+                for (let y = 360; y <= 430; y += 10) { window.touch('pointermove', 13, 500, y); await new Promise(res => setTimeout(res, 16)); }
+                await new Promise(res => setTimeout(res, 250));
+                window.touch('pointerup', 13, 500, 430); fingers('touchend', []);
+                await still();
+                const p = window.map.project(at);
+                out.push({zoomed: +(window.map.getZoom() - zoom).toFixed(3), x: +(p.x + r.left).toFixed(1), y: +(p.y + r.top).toFixed(1)});
+            }
+            return out;
+        });
+        check(lostName, lost.every(o => Math.abs(o.zoomed) < 0.01 && Math.abs(o.x - 500) < 3 && Math.abs(o.y - 430) < 3), JSON.stringify(lost));
+    }
 }

@@ -591,6 +591,12 @@ export class Map extends CoreMap {
     /** Returns the step of the zoom that the option `zoomSnap` or `setZoomSnap` set, or 0 when the zoom does not snap. */
     getZoomSnap() { return this.zoomSnap; }
     private zoomSnap = 0;
+    /**
+     * @internal The longitude of the copy of the world that `project` draws at, which `getLngLat()` of a `Marker` and a
+     * `Popup` gives, as MapLibre's `smartWrap` does: the copy nearest the center, or -180..180 without copies of the world
+     * and on the globe (#4311).
+     */
+    shownLng(lng: number) { return this.tr.copies && !this.tr.globeness ? lng + 360 * Math.round((this.tr.lng - lng) / 360) : Math.abs(lng) > 180 ? new LngLat(lng, 0).wrap().lng : lng; }
     private snapped<T extends {zoom?: number}>(o: T, down?: boolean): T {
         const s = this.zoomSnap;
         return o.zoom === undefined || !(s > 0) ? o : {...o, zoom: (down ? Math.floor(o.zoom / s + 1e-10) : Math.round(o.zoom / s)) * s};
@@ -637,6 +643,9 @@ export class Map extends CoreMap {
         // (A transformConstrain function runs in the engine, so without a renderer the map draws on the main thread.)
         super({...options, ...context?.antialias !== undefined && {antialias: context.antialias}, ...o.transformConstrain && !o.renderer && {renderer: 'main'}});
         this.strict = !!o.strict;
+        // (#3991: `globalState` sets the values of `global-state` expressions, and `setStyle` sets them again, as in MapLibre GL JS.)
+        this.initialState = o.globalState;
+        this.applyState(o.globalState);
         this.mainThread = (o.transformConstrain && !o.renderer ? 'main' : o.renderer ?? loadDefaults.renderer) === 'main';
         // (The core constrained the camera of the options already: it is set again with the function.)
         if (o.transformConstrain) { this.setTransformConstrain(o.transformConstrain); this.jumpTo({center: o.center, zoom: o.zoom}); }
@@ -882,6 +891,8 @@ export class Map extends CoreMap {
     }
     /** As in MapLibre GL JS, a GeoJSON source without `buffer` keeps 128 pixels around each tile (the main entry keeps 16). */
     protected geojsonBuffer() { return 128; }
+    // (A vector source without `sparse` is not sparse, as in the style specification and MapLibre GL JS; #4316.)
+    protected sparse() { return false; }
     /** As in MapLibre GL JS, a raster layer without `raster-fade-duration` fades a tile in over 300 ms (the main entry shows it at once). */
     protected rasterFade() { return 300; }
     private keepExpired = false;
@@ -901,6 +912,7 @@ export class Map extends CoreMap {
      * With `diff`, a style equal to this one (apart from the camera) fires no event, as in MapLibre GL JS 6.17.
      */
     setStyle(style: unknown, options: StyleSwapOptions = {}) {
+        this.applyState(options.globalState ?? this.initialState);
         this.styleUrl = typeof style === 'string' ? style : null;
         // (Development build) As in MapLibre GL JS, `validate` of this call wins over the option `validateStyle` of `new Map()` (#1748).
         if (__DEV__) this.noValidate = options.validate === undefined ? this.noValidateMap : !options.validate;
@@ -921,6 +933,8 @@ export class Map extends CoreMap {
             return {...next, layers};
         }});
     }
+    private initialState?: Record<string, unknown>;
+    private applyState(state?: Record<string, unknown>) { for (const name in state) this.setGlobalStateProperty(name, state[name]); }
     /** Adds a source to the style, as in MapLibre GL JS. */
     addSource(id: string, source: object) {
         return this.rawStyle?.sources[id] ? this.refused(`E20070 addSource: the style has a source with the id "${id}" already. Remove that source first, or use another id.`) : super.addSource(id, source);

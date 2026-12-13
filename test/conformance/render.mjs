@@ -167,7 +167,11 @@ async function worker(queue) {
                         const from = performance.now();
                         if (!(op[0] === 'wait' && op.length > 1)) clock.at = null;
                         if (op[0] === 'wait') {
-                            if (op.length <= 1) while (!map.loaded()) await Promise.race([map.once('render'), map.once('idle')]); // (`idle` can come after the last frame, for example at the end of a paint transition)
+                            if (op.length <= 1) {
+                                while (!map.loaded()) await Promise.race([map.once('render'), map.once('idle')]); // (`idle` can come after the last frame, for example at the end of a paint transition)
+                                // MapLibre's harness draws without a stop, and its map places labels in the frame that draws them, so its `loaded()` is true with the labels placed. This map places labels after the camera has stopped, and `loaded()` does not wait for that (as in MapLibre GL JS), so the wait goes on to the `idle` that follows the last change.
+                                if (!idle) await Promise.race([map.once('idle'), sleep(3000)]);
+                            }
                             else { await sleep(op[1]); clock.at = from + op[1]; map._render(); }
                         } else if (op[0] === 'idle') {
                             // MapLibre's harness waits for the next "idle" event, which its map fires when the harness stops
@@ -186,7 +190,13 @@ async function worker(queue) {
                         } else {
                             idle = false;
                             if (op[0] === 'addImage') map.addImage(op[1], await image(`${origin}/${op[2]}`), op[3] || {});
-                            else if (op[0] === 'addCustomLayer') map.addLayer(new window.customLayerImplementations[op[1]](), op[2]);
+                            else if (op[0] === 'addCustomLayer') {
+                                // This library starts a custom layer after the map has moved to the main thread and loaded its code, so the frames
+                                // right after addLayer have not drawn it yet. The map holds `idle` until a frame has drawn the layer (#4009).
+                                const drawn = map.once('idle');
+                                map.addLayer(new window.customLayerImplementations[op[1]](), op[2]);
+                                await drawn;
+                            }
                             else if (op[0] === 'setStyle') {
                                 // A style by URL is fetched here, so that it gets the font-faces of the run as a style object does (#664).
                                 const next = typeof op[1] === 'string' ? await (await fetch(op[1].replace('local://', origin + '/'))).json() : op[1];

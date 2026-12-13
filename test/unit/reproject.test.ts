@@ -2,7 +2,8 @@
 // camera on the page, which must agree with the GLSL of the same file.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, flatName, flatY, flats, globeStops} from '../../src/geo/geo.ts';
+import {flatName, flatY, flats, globeStops} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {PROJECTIONS, of as builtIn} from '../../src/geo/reproject.ts';
 import {addProjection} from '../../src/page/projection-stubs.ts';
 import {MOLLWEIDE} from '../fixtures/mollweide.mjs';

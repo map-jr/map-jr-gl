@@ -17,7 +17,7 @@ async function render(file: string, props: Record<string, unknown>) {
 
 test('the image has src and srcset of the route for each pixel ratio, and its alt (#3395)', async () => {
     const {html} = await render('../../dist/nuxt-image.js', {mapStyle: 'https://example.com/style.json', initialView: {center: [7.44, 46.95], zoom: 13}, alt: 'Map of Bern', width: 400, height: 300});
-    const key = /src="\/_map-jr\/([0-9a-f]{16})\.jpg"/.exec(html)?.[1];
+    const key = /src="\/_map-jr\/([0-9a-f]{32})\.jpg"/.exec(html)?.[1];
     assert.ok(key, html);
     assert.ok(html.includes(`srcset="/_map-jr/${key}.jpg 1x, /_map-jr/${key}-2x.jpg 2x"`), html);
     assert.match(html, /alt="Map of Bern"/);
@@ -32,4 +32,13 @@ test('without "alt", the development build prints the error E3395, and the produ
     assert.ok(dev.errors.some(e => /^\[map-jr-gl\] E13395 /.test(e)), dev.errors.join('\n'));
     const production = await render('../../dist/nuxt-image.js', props);
     assert.deepEqual(production.errors.filter(e => e.includes('[map-jr-gl]')), []);
+});
+
+test('the props sky, light and projection change the key of the image (#4157)', async () => {
+    const base = {mapStyle: 'https://example.com/style.json', initialView: {center: [0, 0], zoom: 1}, alt: 'Map'};
+    const key = async (more: Record<string, unknown>) => /_map-jr\/([0-9a-f]{32})/.exec((await render('../../dist/nuxt-image.js', {...base, ...more})).html)?.[1];
+    const plain = await key({});
+    const keys = [await key({sky: {'sky-color': '#88c6fc'}}), await key({light: {anchor: 'map'}}), await key({projection: {type: 'globe'}}), await key({sky: null})];
+    for (const k of keys) { assert.ok(k); assert.notEqual(k, plain); }
+    assert.equal(new Set(keys).size, 4);
 });

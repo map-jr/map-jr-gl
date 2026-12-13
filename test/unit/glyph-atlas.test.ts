@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 
 (globalThis as any).OffscreenCanvas ??= class { getContext() { return {}; } };
-const {GlyphAtlas} = await import('../../src/labels/text.ts');
+const {GlyphAtlas, EstimateShaper} = await import('../../src/labels/text.ts');
 /** What the fake canvas measures at the size of its font: `m` has the numbers at 24 px (EM). */
 const at = (ctx: {font: string}, m: Record<string, number>) => {
     const k = parseFloat(/(\d+)px/.exec(ctx.font)![1]) / 24;
@@ -61,11 +61,61 @@ test('the canvas draws a glyph at twice EM, and the glyph has its measures at EM
     const g = atlas.glyph('a', '400|x');
     assert.deepEqual(fonts, ['400 48px "x", sans-serif'], 'drawn at 48 px');
     assert.deepEqual([g.w, g.h, g.res], [(1 + 12) * 2 + 16, (17 + 5) * 2 + 16, 2], 'a place in the atlas at twice EM');
-    assert.deepEqual([g.left, g.top, g.advance], [-1, 17, 13], 'the measures at EM');
+    assert.deepEqual([g.left, g.advance], [-1, 13], 'the measures at EM');
+    assert.ok(Math.abs(g.top - (17 - 0.88)) < 1e-9, `top ${g.top}: the ascent at EM, as low as a local glyph sits`);
     const long = 'ရ'.repeat(100), line = atlas.glyph(long, '400|x');
     assert.equal(fonts[1], '400 24px "x", sans-serif', 'a line that is too wide at 48 px is drawn at 24 px');
     assert.deepEqual([line.w, line.res, line.advance], [12 * 100 + 1 + 8, 1, 13 * 100]);
     assert.deepEqual(atlas.drawn.map((d: number[]) => d[6]), [2, 1], 'the renderer gets the scale of each glyph');
+});
+
+// MapLibre GL JS draws a glyph from a local font 0.88 units lower than a glyph of a glyph file with the same ascent: every
+// glyph of a style without glyphs (#3960), and in a style with glyphs each glyph that it draws locally, such as CJK or Thai
+// (#4027). It draws Hebrew from the glyph files, so a run of Hebrew that the canvas draws in its place stays.
+test('a glyph from a local font sits as low as MapLibre GL JS draws it, with and without glyphs in the style', () => {
+    const fake = () => ({canvas: {width: 2048, height: 128}, font: '', textBaseline: '', fillStyle: '', clearRect() {}, fillText() {},
+        measureText(this: {font: string}) { return at(this, {width: 20, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 20, actualBoundingBoxAscent: 17.2, actualBoundingBoxDescent: 4}); }});
+    const noGlyphs = new GlyphAtlas('sans-serif') as any, withGlyphs = new GlyphAtlas('sans-serif') as any;
+    for (const atlas of [noGlyphs, withGlyphs]) { atlas.ctx = fake(); atlas.newContext = fake; atlas.flush = () => atlas.drawnSent(); }
+    withGlyphs.glyphsURL = 'https://example.com/{fontstack}/{range}.pbf';
+    // (A font key without a stack asks for no glyph file, so the canvas draws the glyph in both atlases.)
+    for (const g of [noGlyphs.glyph('中', '400|x'), withGlyphs.glyph('中', '400|x'), withGlyphs.glyph('ไทย', '400|x'), noGlyphs.glyph('שלום', '400|x')]) {
+        assert.ok(Math.abs(g.top - (17.5 - 0.88)) < 1e-9, `top ${g.top}: the ascent rounded up at 48 px, 0.88 lower`);
+        assert.equal(g.local, true);
+    }
+    const standIn = withGlyphs.glyph('שלום', '400|x');
+    assert.equal(standIn.top, 17.5, 'the ascent, rounded up at 48 px');
+    assert.equal(standIn.local, undefined);
+});
+
+// A line that mixes Hebrew or Arabic with CJK is one glyph for the canvas, which would give both the same place. In a style with
+// glyphs the CJK drops and the Hebrew or Arabic stays, so the line is drawn in runs (#4027).
+test('in a style with glyphs, CJK next to Hebrew or Arabic sits low and the right-to-left letters stay', () => {
+    const fake = () => ({canvas: {width: 2048, height: 128}, font: '', textBaseline: '', fillStyle: '', clearRect() {}, fillText() {},
+        measureText(this: {font: string}, t: string) { return at(this, {width: 20 * t.length, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 20, actualBoundingBoxAscent: 17.2, actualBoundingBoxDescent: 4}); }});
+    for (const text of ['אבג阿衣乌', 'نشاط阿衣乌', '阿衣 نشاط 乌唉']) {
+        const atlas = new GlyphAtlas('sans-serif') as any;
+        atlas.ctx = fake(); atlas.newContext = fake; atlas.flush = () => atlas.drawnSent();
+        atlas.glyphsURL = 'https://example.com/{fontstack}/{range}.pbf';
+        const glyphs = atlas.shape(text, '400|x', 100, 0).lines[0].glyphs as any[], chars = atlas.shape(text, '400|x', 100, 0).lines[0].chars as string[];
+        assert.ok(glyphs.length > 1, `${text}: one glyph for each run`);
+        for (let i = 0; i < glyphs.length; i++) {
+            if (/^\s*$/.test(chars[i])) continue;
+            const cjk = /[\u4e00-\u9fff]/.test(chars[i]);
+            assert.equal(glyphs[i].local, cjk ? true : undefined, `${text}: "${chars[i]}"`);
+            assert.ok(Math.abs(glyphs[i].top - (cjk ? 17.5 - 0.88 : 17.5)) < 1e-9, `${text}: "${chars[i]}" top ${glyphs[i].top}`);
+        }
+    }
+});
+
+// The server render places a line as the map does, so its shaper marks the glyphs that the map draws from a local font in a
+// style with glyphs (#4027), also in a line without styles.
+test('the estimating shaper marks the local glyphs of a style with glyphs, and none of Hebrew', () => {
+    const shaper = new EstimateShaper() as any;
+    shaper.withGlyphs = true;
+    const cjk = shaper.shape('阿衣乌', '400|x', 100, 0).lines[0].glyphs, hebrew = shaper.shape('שלום', '400|x', 100, 0).lines[0].glyphs;
+    assert.ok(cjk?.every((g: any) => g.local), 'CJK is local');
+    assert.equal(hebrew, undefined, 'Hebrew is not');
 });
 
 // When the atlas is full, it is emptied, and the canvas with it: the glyph that fills it is drawn after that, at its
@@ -149,4 +199,15 @@ test('warm() requests the first glyph file of each font stack once, when the sty
     assert.equal(atlas.loading, 0, 'a file that fails counts as arrived');
     atlas.warm(['Noto Sans Regular']);
     assert.equal(urls.length, 2, 'a file is requested once');
+});
+
+// A face of `font-faces` that covers only some of 0-255 leaves the other characters to the glyph file, so warm() still requests
+// the file 0-255; a face that covers all of 0-255 makes it unnecessary (#4139).
+test('warm() skips the first glyph file only for a stack whose face covers all of 0-255 (#4139)', () => {
+    const atlas = new GlyphAtlas('sans-serif') as any, urls: string[] = [];
+    atlas.setGlyphs('https://example.com/{fontstack}/{range}.pbf');
+    atlas.fetchGlyphs = (url: string) => { urls.push(url); return Promise.resolve(new Response(null, {status: 404})); };
+    atlas.faces = new Map([['a', {name: 'Letters', ranges: [[0x61, 0x7a]]}], ['b', {name: 'Latin', ranges: [[0, 0xff]]}]]);
+    atlas.warm(['Letters', 'Latin']);
+    assert.deepEqual(urls, ['https://example.com/Letters/0-255.pbf']);
 });

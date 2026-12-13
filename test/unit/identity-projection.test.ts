@@ -2,7 +2,8 @@
 // spans -90..90 on both axes, its units count as meters, and the world does not repeat. Each map has its own projection.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {IDENTITY, MERCATOR, Transform, projectionOf} from '../../src/geo/geo.ts';
+import {IDENTITY, MERCATOR, projectionOf} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {prepareSource, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 import {resolveStyle} from '../../src/style/resolve.ts';
 import {queryGeoJSON} from '../../src/compat/sync-query.ts';

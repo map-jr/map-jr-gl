@@ -330,6 +330,10 @@ export class LogoControl implements Control {
  * `map-jr-user-location-accuracy-circle`). As in MapLibre GL JS, the circle is never shown when `showUserLocation` is
  * `false`. With `zoom`, the map zooms in to it. Without it, the map fits the accuracy circle with `fitBounds`
  * and `fitBoundsOptions` (default `{maxZoom: 15}`, replaced as a whole when given), as MapLibre GL JS does. With `zoomToUserAccuracy: false` (default `true`), the map keeps its zoom and moves to the position with `flyTo`, or with `easeTo` when `fitBoundsOptions.linear` is set, and the other `fitBoundsOptions` such as `duration` and `padding`. The code of tracking (geolocate-track.ts) loads on demand at the first click, so the first step of tracking happens once that file has loaded.
+ *
+ * In a map of the main API (`geolocate()` of `@map-jr/map-jr-gl/controls`), the dot and the accuracy circle are a point of
+ * a live source in the canvas that glides to each new position, and the camera follows that point while tracking is
+ * locked (#4364). The elements above are those of the compat entry.
  */
 export class GeolocateControl extends Evented implements Control {
     private el?: HTMLElement;
@@ -355,13 +359,14 @@ export class GeolocateControl extends Evented implements Control {
         const map = this.map, b = this.b, o = this.options;
         if (!map || !b || !('geolocation' in navigator)) return false;
         if (o.trackUserLocation) {
+            // (A map of the main API, whose container has the class `map-jr-glass` of host.ts, draws the position as a live point, #4364.)
             const host = {
                 fire: (type: string) => this.fire(type),
                 found: (p: GeolocationPosition) => this.found(map, p, false),
                 failed: (e: {code: number; message: string}) => this.failed(map, e),
                 follow: (p: GeolocationPosition) => this.follow(map, p),
             };
-            (this.t ??= import('./geolocate-track.ts').then(m => m.tracker(host, map, b, o.positionOptions, o.showUserLocation !== false, o.showAccuracyCircle !== false)))
+            (this.t ??= import('./geolocate-track.ts').then(m => m.tracker(host, map, b, o.positionOptions, o.showUserLocation !== false, o.showAccuracyCircle !== false, map.getContainer().classList.contains('map-jr-glass'))))
                 .then(t => { if (this.map === map) t.click(); }, e => console.error('[map-jr-gl] E10042 GeolocateControl: the code of trackUserLocation could not be loaded. Check that the files of the library are served.', e));
             return true;
         }

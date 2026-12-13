@@ -2,7 +2,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {renderToSVG, firstViewOptions} from '../../src/server.ts';
-import {Transform, mercX, mercY} from '../../src/geo/geo.ts';
+import {mercX, mercY} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 
 const fc = (geometry: object) => ({type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry}]});
 const corners = [[-0.004, -0.002], [0.004, -0.002], [0.004, 0.002], [-0.004, 0.002]];

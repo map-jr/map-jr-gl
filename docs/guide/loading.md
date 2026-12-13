@@ -106,12 +106,14 @@ when a map needs it, from the folder of the worker file.
 | `map-jr-gl-worker-vertical.js` | A label whose `text-writing-mode` has `"vertical"` and whose text has ideographs, kana or Hangul. When the part does not load, the map warns once and writes the text horizontally. |
 | `map-jr-gl-worker-mlt.js` | A vector source with `encoding: 'mlt'` (MapLibre Tiles) |
 | `map-jr-gl-worker-globe.js` | A style whose `projection` draws a globe. With `renderer: 'main'`, the page loads the globe as a chunk of the library instead. |
-| `map-jr-gl-worker-reproject.js` | A style whose `projection` is `'equal-earth'`, `'equirectangular'` or a projection of `addProjection` without a tile grid |
+| `map-jr-gl-worker-space.js` | A map whose `sky` has `space-color`, `star-intensity` or `milky-way-intensity`: space, the stars and the Milky Way. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |
+| `map-jr-gl-worker-reproject.js` | A style whose `projection` is `'equal-earth'`, `'equirectangular'`, `'albers'`, `'lambert-conformal-conic'` or a projection of `addProjection` without a tile grid |
 | `map-jr-gl-worker-crs.js` | A map whose `projection` is a name of `addProjection`, such as `'EPSG:3413'`, and a script that `importScriptInWorkers` runs in the workers |
 | `map-jr-gl-worker-subdivide.js` | A style whose `projection` draws a globe: the tile workers cut the tiles along the grid of the globe with it |
 | `map-jr-gl-worker-layers.js` | A style with a layer of the type `heatmap`, `hillshade` or `color-relief`. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |
 | `map-jr-gl-worker-query.js` | The queries of features. A map loads it after its first `idle`, or at a query before that. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |
 | `map-jr-gl-worker-debug.js` | The debug drawing of the compat entry, such as `showCollisionBoxes = true`. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |
+| `map-jr-gl-worker-animate.js` | A description with `animations`, `follow` or a source with the option `live`. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |
 | `map-jr-gl-worker-colors.js` | The table of the CSS color names, in a browser without `OffscreenCanvas` in workers (Safari before 16.4, WebKit on Windows). Other browsers do not load it. |
 
 Copy every `map-jr-gl-worker*.js` file of `node_modules/@map-jr/map-jr-gl/dist/` into one folder under its own name, so that a part
@@ -391,7 +393,9 @@ export default defineConfig({
 ```
 
 When an alias maps `maplibre-gl` to the compat entry and a wrapper or a plugin imports `maplibre-gl`, exclude both
-names. This applies to Vite 8 as well:
+names. Nuxt 4.7.1 with Vite 8.4.2 drew GeoJSON tiles built by the tile workers without either entry, with the
+alias and with a wrapper package as well. The entries are verified only for Vite 8; keep them when the same config must
+also run on Vite 5:
 
 ```js
 // vite.config.js
@@ -407,8 +411,8 @@ export default defineConfig({
 });
 ```
 
-The module for Nuxt excludes `@map-jr/map-jr-gl` itself. With the alias in a Nuxt app, add
-`vite: {optimizeDeps: {exclude: ['maplibre-gl']}}` to `nuxt.config`. A production build (`vite build`) needs neither
+The module for Nuxt excludes `@map-jr/map-jr-gl` itself. With the alias in a Nuxt app on Vite 5,
+add `vite: {optimizeDeps: {exclude: ['maplibre-gl']}}` to `nuxt.config`. A production build (`vite build`) needs neither
 setting.
 
 ## Next.js

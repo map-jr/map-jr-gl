@@ -33,7 +33,7 @@ const nuxtModule: any = defineNuxtModule({
         if (keys) console.warn(`[map-jr-gl] E1241 nuxt.config: the module @map-jr/map-jr-gl/nuxt has the options "cache", "preload" and "image.fonts", so it ignores ${keys}. Remove them, and set the props of <MapJr> instead.`);
         // (By package specifier, so that the generated `components.d.ts` and `imports.d.ts` take the types from `exports`.)
         const vue = '@map-jr/map-jr-gl/vue', controls = '@map-jr/map-jr-gl/controls';
-        // Vite in development must not pre-bundle the package, or the URL of the tile worker breaks (docs/guide/loading.md).
+        // Vite 5 in development must not pre-bundle the package, or the tile worker file is missing (docs/guide/loading.md). Vite 8 needs no entry; it stays for older versions.
         const deps = ((nuxt.options.vite ||= {}).optimizeDeps ||= {});
         deps.exclude = [...(deps.exclude || []), '@map-jr/map-jr-gl', vue, controls];
         for (const name of ['MapJr', 'MapOverlay', 'MapImage']) addComponent({name, export: name, filePath: vue});

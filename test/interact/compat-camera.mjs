@@ -953,6 +953,43 @@ export default async function compatCamera({page, mode}) {
         });
         check('[main] maplibre-compat: with zoomSnap, the mouse wheel ends at a multiple of it and a trackpad does not snap, as in MapLibre (#1040)',
             m1040.ml.length === m1040.compat.length && m1040.ml.every((v, i) => Math.abs(v - m1040.compat[i]) < 1e-6) && m1040.compat.slice(1, 4).every(z => Math.abs(z * 2 - Math.round(z * 2)) < 1e-9), JSON.stringify(m1040));
+        // #4274: a press of the mouse on the canvas during a wheel zoom leaves the zoom running to its target, with `dragPan` on and
+        // off and with both renderers, as in MapLibre GL JS (served at /ml/), whose press only calls `camera.stop()`.
+        // (Real input of the page: the wheel steps and the press come as the browser sends them. Each step waits until the zoom has
+        // moved and then stood still, so that each step is a batch of its own and every run has the same target: steps that come
+        // in one frame add up to a smaller zoom than steps in separate frames, and Chromium on macOS grouped three quick steps
+        // differently from run to run; #4401. A step is 50 notches of a mouse wheel (a multiple of 4.000244140625), so that Chromium
+        // and Firefox send it to the map at once and not after the wait of 40 ms for a step that could be a trackpad; WebKit rounds
+        // the delta and waits. The press comes as soon as `scrollZoom.isActive()` says that the map has the third step, before its
+        // zoom has gone far: a press that waited for the zoom to move came near the end of the zoom on a macOS runner.)
+        const run4274 = async (lib, renderer, dragPan, click) => {
+            await page.evaluate(async ([lib, renderer, dragPan]) => {
+                if (lib === 'ml') (await import('/ml/maplibre-gl.mjs')).setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'm4274', style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99999'}));
+                const m = window.m4274 = new mod.Map({container: el, renderer, dragPan, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 2, fadeDuration: 0, attributionControl: false});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                el.addEventListener('pointerdown', () => { window.atPress4274 = m.getZoom(); }, true);
+            }, [lib, renderer, dragPan]);
+            const step = async press => {
+                const before = await page.evaluate(() => { window.z4274 = undefined; return window.m4274.getZoom(); });
+                await page.mouse.wheel(0, -4.000244140625 * 50);
+                if (press) { await page.waitForFunction(() => window.m4274.scrollZoom.isActive(), null, {polling: 10}); await page.mouse.down(); await page.mouse.up(); } else await page.waitForFunction(before => window.m4274.getZoom() > before, before, {polling: 'raf'});
+                await page.waitForFunction(() => {
+                    const z = window.m4274.getZoom(), now = performance.now();
+                    if (z !== window.z4274) { window.z4274 = z; window.zAt4274 = now; }
+                    return now - window.zAt4274 > 300 && !window.m4274.scrollZoom.isActive();
+                }, null, {polling: 20});
+            };
+            await page.mouse.move(150, 100);
+            await step(false); await step(false); await step(click);
+            return page.evaluate(() => { const out = {end: window.m4274.getZoom(), atPress: window.atPress4274}; delete window.atPress4274; window.m4274.remove(); document.getElementById('m4274').remove(); return out; });
+        };
+        const m4274 = {ml: await run4274('ml', undefined, true, true)};
+        for (const renderer of ['main', 'worker']) for (const dragPan of [true, false]) m4274[renderer + dragPan] = [await run4274('ours', renderer, dragPan, true), await run4274('ours', renderer, dragPan, false)];
+        // (The press came before the zoom was near its end, `atPress` more than 0.05 below it, and the zoom ended where it ends without it.)
+        check('[main] maplibre-compat: a press of the mouse during a wheel zoom leaves the zoom running to its target, with both renderers and with dragPan on and off, as in MapLibre (#4274)',
+            ['main', 'worker'].every(r => [true, false].every(d => { const [press, none] = m4274[r + d]; return press.atPress < press.end - 0.05 && Math.abs(press.end - none.end) < 0.05; })) && m4274.ml.end > 2.3, JSON.stringify(m4274));
         // #1198: fitBounds and fitScreenCoordinates with `pitch` end at that pitch and fit the box as seen from above, and
         // without `pitch` keep the pitch of the map, as in MapLibre GL JS (served at /ml/).
         const m1198 = await page.evaluate(async () => {
@@ -1282,5 +1319,74 @@ export default async function compatCamera({page, mode}) {
             return Math.round(end);
         }, mode);
         check(`[${mode}] maplibre-compat: at dragend the camera has the move of the frame of the release (#3010)`, last3010 === 160, String(last3010));
+        // #4477: a page that calls jumpTo in each frame from `new Map()` gets `load` and `idle`, as in MapLibre GL JS, which
+        // fires both while the camera jumps. The engine waited for the camera to settle, and the page never got them.
+        const jumping = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const run = async jump => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+                const t0 = performance.now();
+                const m = new mod.Map({container: el, renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4});
+                const at = {};
+                const seen = new Promise(r => { for (const type of ['load', 'idle']) m.once(type, () => { at[type] = Math.round(performance.now() - t0); if (at.load !== undefined && at.idle !== undefined) r(); }); });
+                let i = 0, on = true;
+                const step = () => { if (!on) return; if (jump) m.jumpTo({center: [10 + (++i) * 0.01, 45]}); requestAnimationFrame(step); };
+                step();
+                await Promise.race([seen, new Promise(r => setTimeout(r, 15000))]);
+                on = false; m.remove(); el.remove();
+                return at;
+            };
+            const still = await run(false), moving = await run(true);
+            return {still, moving};
+        }, mode);
+        check(`[${mode}] maplibre-compat: load and idle fire while the page calls jumpTo in each frame from the start (#4477)`,
+            jumping.moving.load !== undefined && jumping.moving.idle !== undefined && jumping.moving.load <= jumping.still.load + 2000 && jumping.moving.idle <= jumping.still.idle + 2000, JSON.stringify(jumping));
+    }
+
+    // #4431: a jumpTo in each frame over loaded data keeps loaded() true, also with new data of a GeoJSON source once in a while, as in MapLibre GL JS, where a move needs no new tile.
+    for (const labels of [false, true]) {
+        const r = await page.evaluate(async ([renderer, labels]) => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), base = await (await fetch('/style.json')).json();
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, style: {version: 8, glyphs: base.glyphs, sources: {line: {type: 'geojson', data: {type: 'LineString', coordinates: [[9, 44], [11, 46]]}}}, layers: [{id: 'bg', type: 'background'}, {id: 'line', type: 'line', source: 'line'}, ...labels ? [{id: 'label', type: 'symbol', source: 'line', layout: {'text-field': 'Label', 'text-font': base.layers.find(l => l.layout?.['text-font']).layout['text-font'], 'symbol-placement': 'line'}}] : []]}});
+            await new Promise(r => m.once('load', r));
+            await new Promise(r => m.loaded() && !m.isMoving() ? r() : m.once('idle', r));
+            // (As in MapLibre GL JS, right after a jumpTo the map is not loaded until its next frame.)
+            m.jumpTo({zoom: 6});
+            const sync = m.loaded() || m.areTilesLoaded();
+            await new Promise(r => m.once('idle', r));
+            m.jumpTo({zoom: 4});
+            await new Promise(r => m.once('idle', r));
+            let n = 0, ok = 0;
+            for (const until = performance.now() + 3000; performance.now() < until; n++) {
+                await new Promise(r => requestAnimationFrame(r));
+                if (m.loaded()) ok++;
+                // (New data once a second, as the example `animation.compat.js` sets its trail.)
+                if (n % 60 === 59) m.getSource('line').setData({type: 'LineString', coordinates: [[9, 44], [11, 46 - n / 1e4]]});
+                m.jumpTo({center: [10 + (n % 2) * 1e-4, 45]});
+            }
+            m.remove(); el.remove();
+            return {n, ok, sync};
+        }, [mode, labels]);
+        check(`[${mode}] maplibre-compat: loaded() and areTilesLoaded() are false right after a jumpTo (#4431)`, r.sync === false, JSON.stringify(r));
+        check(`[${mode}] maplibre-compat: loaded() stays true while jumpTo moves the camera in each frame over loaded data${labels ? ' with labels' : ''}, with new data once a second (#4431)`, r.n > 5 && r.ok >= 0.8 * r.n, JSON.stringify(r));
+    }
+
+    // #4431: after a jumpTo the map fires `render` when the frame ends loaded() = false, so a page that waits for loaded() on `render` goes on (the render tests do).
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, style: {version: 8, sources: {line: {type: 'geojson', data: {type: 'LineString', coordinates: [[9, 44], [11, 46]]}}}, layers: [{id: 'bg', type: 'background'}, {id: 'line', type: 'line', source: 'line'}]}});
+            await new Promise(r => m.once('load', r));
+            await new Promise(r => m.loaded() && !m.isMoving() ? r() : m.once('idle', r));
+            m.jumpTo({center: [10.0001, 45]});
+            const sync = m.loaded();
+            const limit = new Promise(r => setTimeout(r, 3000, 'timeout'));
+            const got = await Promise.race([new Promise(r => { const on = () => { if (m.loaded()) { m.off('render', on); r(true); } }; m.on('render', on); }), limit]);
+            m.remove(); el.remove();
+            return {sync, got};
+        }, mode);
+        check(`[${mode}] maplibre-compat: loaded() is false after a jumpTo and true at a render event (#4431)`, r.sync === false && r.got === true, JSON.stringify(r));
     }
 }

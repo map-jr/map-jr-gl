@@ -54,13 +54,14 @@ The fields with an object, a list or a function as value have no attribute: set 
 | `color-scheme` | `colorScheme` | `light`, `dark` or `auto`. |
 | `dark-mode-selector` | `darkModeSelector` | A CSS selector that matches the element or an ancestor of it while the page is dark: `dark-mode-selector=".dark"`. |
 | `cursor` | `cursor` | A CSS cursor. |
-| `min-zoom`, `max-zoom`, `max-pitch`, `center-elevation` | `minZoom`, `maxZoom`, `maxPitch`, `centerElevation` | A number. |
+| `min-zoom`, `max-zoom`, `max-pitch`, `center-elevation`, `scale-factor` | `minZoom`, `maxZoom`, `maxPitch`, `centerElevation`, `scaleFactor` | A number. |
 | `padding` | `padding` | A number of CSS pixels for each side. |
 | `interactive-layers` | `interactiveLayers` | The ids of style layers with spaces between them. |
-| `projection` | `projection.type` | `mercator`, `globe`, `equal-earth`, `equirectangular`, `identity`, or a name of `addProjection` such as `EPSG:3413`. For a projection with more fields, set the property `projection`. |
+| `projection` | `projection.type` | `mercator`, `globe`, `equal-earth`, `equirectangular`, `identity`, or a name of `addProjection`. For `albers`, `lambert-conformal-conic` and other fields, set the property `projection`. |
 | `hover-state`, `cooperative-gestures`, `antialias` | `hoverState`, `cooperativeGestures`, `antialias` | A boolean attribute: present is `true`. |
 | `no-interactive` | `interactive` | A boolean attribute: present is `false`. To turn off single gestures, set the property `interactive` to an object such as `{scrollZoom: false}`. |
 | `no-render-world-copies` | `renderWorldCopies` | A boolean attribute: present is `false`. |
+| `no-loading-grid` | `loadingGrid` | A boolean attribute: present is `false`. For the color of the lines, set the property `loadingGrid` to a CSS color. |
 | `no-attribution` | `attribution` | A boolean attribute: present is `false`, which hides the attribution. |
 | `attribution-compact` | `attribution.compact` | A boolean attribute: present is `attribution: {compact: true}`. `no-attribution` wins over it, and the property `attribution` wins over both. |
 | `hash` | `hash` | Present with no value for `true`, or the name of the parameter of the URL: `hash="map"`. Each value is a name, so `hash="false"` uses the parameter `false`. |
@@ -94,8 +95,9 @@ An element without a style creates no map: `map` stays `null`, and `map-ready` i
 Each field of the description is a property of the element with the same name, except `style`, which is the
 property `mapStyle`. The table lists the members that the description does not have.
 
-- Objects, lists and functions are properties only: `initialView`, `view`, `sources`, `layers`, `terrain`, `data`,
-  `images`, `sprite`, `fonts`, `controls`, `globalState`, `locale`, `maxBounds` and `transformRequest`. `center` and
+- Objects, lists and functions are properties only: `initialView`, `view`, `sources`, `layers`, `terrain`, `sky`,
+  `light`, `transition`, `data`, `images`, `sprite`, `fonts`, `controls`, `globalState`, `locale`, `maxBounds`,
+  `animations`, `follow` and `transformRequest`. `center` and
   `zoom` are attributes only.
 - A property overrides the attribute of the same field. When the map is created, the fields of the property
   `initialView` override the attributes `center`, `zoom`, `bearing` and `pitch`.
@@ -163,6 +165,7 @@ Each event of the map is a `CustomEvent` that bubbles, named `map-` and the name
 | `map-hover` | `{point, lngLat, features}`, when the features under the pointer change. `features` are the top one first. The position is that of the pointer, or its last one over the map after it has left. |
 | `map-viewchange` | The view, `{center, zoom, bearing, pitch, bounds}`: once with the first view before `map-load`, and then at each change of the view. |
 | `map-colorschemechange` | The `colorScheme` that the control `colorScheme()` set. |
+| `map-followend` | `null`, when a drag or `moveTo` ends the follow of the property `follow`. Set `follow` to `null` here. |
 | `map-error` | Each error of the map, an `Error`. When the error belongs to a source, such as a tile or a GeoJSON URL that does not load, the `Error` has the property `sourceId` with the id of that source. |
 | `map-` and the name of each other event | The event object of [`listen`](map.md#listen): `map-moveend`, `map-sourcedata` and the others. `style.load` is `map-styleload`. |
 

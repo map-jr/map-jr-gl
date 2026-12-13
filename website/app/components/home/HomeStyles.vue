@@ -48,21 +48,17 @@ const points: {icon: string; title: string; to?: string; link?: string; text: st
       <p class="mt-3 home-note">Pictures of the server renderer, Los Angeles at zoom 11.6. Try each style on <a href="#top" class="underline">the map at the top of this page</a>.</p>
     </div>
 
-    <div>
-      <ul class="grid gap-6">
-        <li v-for="point in points" :key="point.title" class="flex gap-3">
-          <UIcon :name="point.icon" class="mt-0.5 size-5 shrink-0 text-primary" />
-          <div class="min-w-0">
-            <h3 class="home-heading">{{ point.title }}</h3>
-            <!-- eslint-disable-next-line vue/no-v-html -- the text of this file, not input -->
-            <p class="mt-1.5 home-text" v-html="point.text" />
-            <div v-if="point.to || point.more" class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
-              <NuxtLink v-if="point.to" :to="point.to" class="text-sm font-medium text-primary hover:underline">{{ point.link }} →</NuxtLink>
-              <NuxtLink v-if="point.more" :to="point.more.to" class="text-sm font-medium text-primary hover:underline" data-home-tune>{{ point.more.link }} →</NuxtLink>
-            </div>
+    <div class="grid content-start gap-6">
+      <UPageFeature v-for="point in points" :key="point.title" :icon="point.icon" :title="point.title" orientation="horizontal" :as="{title: 'h3'}" :ui="{title: 'home-heading text-lg text-wrap', description: 'mt-1.5 home-text text-toned'}">
+        <template #description>
+          <!-- eslint-disable-next-line vue/no-v-html -- the text of this file, not input -->
+          <p v-html="point.text" />
+          <div v-if="point.to || point.more" class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+            <ULink v-if="point.to" :to="point.to" class="text-sm font-medium text-primary hover:underline">{{ point.link }} →</ULink>
+            <ULink v-if="point.more" :to="point.more.to" class="text-sm font-medium text-primary hover:underline" data-home-tune>{{ point.more.link }} →</ULink>
           </div>
-        </li>
-      </ul>
+        </template>
+      </UPageFeature>
     </div>
   </div>
 </template>

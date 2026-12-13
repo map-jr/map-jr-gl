@@ -523,6 +523,24 @@ export default async function cameraEvents({page, mode}) {
             jump2140.ml && jump2140.compat && jump2140.ml.every((v, i) => Math.abs(v - jump2140.compat[i]) < 0.01), JSON.stringify(jump2140));
     }
 
+    // The browser delivers a pointer move to the point where it was sent, also in the lowest row of a page of the suite
+    // (1000 x 700). Headed Firefox on a screen of 1024 x 768 (the macOS runner, before .github/workflows/browsers.yml
+    // raised its resolution) showed 592 of the 700 px, and the first move of a page to its lowest row reached the page
+    // higher by the hidden part (#4254). The sizes of the window go into the detail.
+    {
+        const own = await browser.newPage({viewport: {width: 1000, height: 700}});
+        await own.setContent('<body style="margin:0">');
+        await own.evaluate(() => { window.seen = []; addEventListener('pointermove', e => window.seen.push(`${e.clientX},${e.clientY}`), true); });
+        const sent = ['500,699', '5,699', '500,5'];
+        for (const [i, at] of sent.entries()) {
+            await own.mouse.move(...at.split(',').map(Number));
+            await own.waitForFunction(n => window.seen.length >= n, i + 1, {timeout: 3000}).catch(() => {});
+        }
+        const seen = await own.evaluate(() => ({seen: window.seen, window: [outerWidth, outerHeight], inner: [innerWidth, innerHeight], screen: [screen.width, screen.height, screen.availHeight]}));
+        await own.close();
+        check(`[${mode}] a pointer move to the lowest row of a page of 1000 x 700 px reaches the page there (#4254)`, seen.seen.join(' ') === sent.join(' '), JSON.stringify({sent, ...seen}));
+    }
+
     // Drag pan: the point under the cursor should follow it.
     const before = await page.evaluate(() => { window.dragEvents = []; for (const t of ['dragstart', 'drag', 'dragend']) window.map.on(t, e => window.dragEvents.push(t + (e.originalEvent ? '' : '!'))); return window.map.getCenter(); });
     await page.mouse.move(500, 350); await page.mouse.down(); await page.mouse.move(400, 300, {steps: 8}); await page.mouse.up();

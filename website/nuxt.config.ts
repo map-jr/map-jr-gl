@@ -7,6 +7,7 @@ import {libraryFolder} from './build/library';
 import {navFile, readNav, routeOf, sourceDirOf} from './build/nav';
 import {writeStylePages} from './build/styles';
 import {variantHeadScript} from './build/variants';
+import {serveSandbox} from './scripts/serve.mjs';
 
 const nav = readNav();
 const library = JSON.parse(readFileSync(resolve(import.meta.dirname, '../package.json'), 'utf8'));
@@ -18,15 +19,14 @@ const sizeRow = (start: string) => {
     if (!row) throw new Error(`[map-jr-gl site] docs/status.json has no size row that starts with "${start}". Run \`pnpm status\`, or change website/nuxt.config.ts.`);
     return row as {bytes: number; maplibreBytes: number};
 };
-const worker = sizeRow('Worker file');
-const entrySizes = (name: string) => ({page: sizeRow(`Page script of \`${name}\``).bytes, worker: worker.bytes, total: sizeRow(`Page script and worker file of \`${name}\``).bytes});
+const entrySizes = (name: string) => ({total: sizeRow(`Page script and worker file of \`${name}\``).bytes});
 const range = (values: number[]) => [Math.min(...values), Math.max(...values)];
 const speedRows = status.speed.rows as {system: string; load: Record<string, number>}[];
 const home = {
     sizes: {
         main: entrySizes('@map-jr/map-jr-gl'),
         compat: entrySizes('@map-jr/map-jr-gl/maplibre-compat'),
-        maplibre: {page: sizeRow('Page script of `@map-jr/map-jr-gl`').maplibreBytes, worker: worker.maplibreBytes, total: sizeRow('Page script and worker file of `@map-jr/map-jr-gl`').maplibreBytes},
+        maplibre: {total: sizeRow('Page script and worker file of `@map-jr/map-jr-gl`').maplibreBytes},
     },
     checks: (status.compatibility as {area: string; passing: number; total: number}[]).map(({area, passing, total}) => ({area, passing, total})),
     speed: {
@@ -71,6 +71,9 @@ export default defineNuxtConfig({
     // Each file of dist/ is a chunk of its own with "map-jr-gl" in its name, so that the network panel of the browser shows
     // which files a page fetched for the map. The code of the site and of Vue stays in other chunks.
     vite: {
+        // The development server serves the files of dist/ (the library is `link:..`). The map loads its worker file by URL
+        // and not by an import, so Vite needs the folder in its list, or the map draws on the main thread.
+        server: {fs: {allow: [import.meta.dirname, resolve(import.meta.dirname, '../dist')]}},
         build: {
             rollupOptions: {
                 output: {
@@ -131,9 +134,9 @@ export default defineNuxtConfig({
         ],
     },
     icon: {clientBundle: {scan: true}},
-    // The library for the map frames of the recipes and of /play (app/utils/map-frame.ts). The frames have an opaque
-    // origin, so the files need CORS: public/_headers sets the header on the published site, and the rule below in
-    // `nuxt dev`.
+    // The library for the map frames of the recipes and of /play (app/utils/map-frame.ts). The frames run at the origin
+    // of the frame host (app/utils/sandbox.ts), so the files need CORS: public/_headers sets the header on the published
+    // site, and the rule below in `nuxt dev`.
     routeRules: {'/lib/**': {headers: {'access-control-allow-origin': '*'}}},
     nitro: {
         publicAssets: [{dir: libraryFolder(), baseURL: '/lib', maxAge: 0}],
@@ -155,6 +158,19 @@ export default defineNuxtConfig({
         },
     },
     hooks: {
+        // `pnpm dev` serves the frame page of the map frames on the port of the site + 1 (app/utils/sandbox.ts), as
+        // scripts/serve.mjs does, so that the code of a frame runs at another origin than the site.
+        // A restart of the development server in the same process keeps the server of the first start.
+        listen(server) {
+            const address = server.address();
+            if (!address || typeof address === 'string') return;
+            const port = address.port + 1;
+            const state = globalThis as {mapJrSandbox?: Promise<unknown>};
+            state.mapJrSandbox ??= serveSandbox(port).then(
+                () => console.log(`The frame page of the map frames: http://127.0.0.1:${port}/`),
+                (error: Error) => console.warn(`[map-jr-gl site] The frame page of the map frames needs the port ${port}, the port of the site + 1: ${error.message}. Start the site on another port.`),
+            );
+        },
         // The desktop and the phone form of the code (build/format.mjs), the blocks of the examples, and the order of the
         // sections of the page of the messages.
         async 'content:file:beforeParse'(ctx) {

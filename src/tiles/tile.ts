@@ -1,16 +1,17 @@
 import earcut from 'earcut';
-/** A letter of a cursive script (Arabic, Syriac, Mongolian, ...) turns `text-letter-spacing` off for the whole label, also for the Latin letters in it, as in MapLibre GL JS (#1791). Only the scripts of the basic plane are listed. */
-const CURSIVE = /[\u0600-\u0604\u0606-\u060B\u060D-\u061A\u061C-\u061E\u0620-\u063F\u0641-\u064A\u0656-\u066F\u0671-\u06DC\u06DE-\u070D\u070F-\u074A\u074D-\u077F\u07C0-\u07FA\u07FD-\u07FF\u0840-\u085B\u085E\u0860-\u086A\u0870-\u0891\u0897-\u08E1\u08E3-\u08FF\u1800\u1801\u1804\u1806-\u1819\u1820-\u1878\u1880-\u18AA\uA840-\uA877\uFB50-\uFD3D\uFD40-\uFDCF\uFDF0-\uFDFF\uFE70-\uFE74\uFE76-\uFEFC]/;
+import * as earcutModule from 'earcut';
+// The steps that the last call of the patched earcut left over (patches/earcut.patch); the types of earcut do not have it.
+const stepsLeft = (earcutModule as unknown as {stepsLeft: () => number}).stepsLeft;
 
-export {earcut};
+export {earcut, stepsLeft};
 import {EXTENT} from '../geo/geo.ts';
 import {places, type ValueIndex} from './value-index.ts';
 import {decodeVectorTile} from './mvt.ts';
 import {GEOJSON_LAYER} from './geojson.ts';
-import {fontKey, type CompiledLayer} from '../style/style.ts';
-import {IMAGE_CLOSE, IMAGE_IN_TEXT, IMAGE_OPEN, IMAGE_OR, geo, own, warnOnce, type Feature, type MapStates, type Prop, type RGBA} from '../style/expr.ts';
-import {VARIANT, variantName} from '../style/markers.ts';
+import type {CompiledLayer} from '../style/style.ts';
+import {geo, warnOnce, type Feature, type MapStates, type Prop, type RGBA} from '../style/expr.ts';
 import {labelShape} from '../labels/label-shape.ts';
+import {symbolSrc} from '../labels/symbol-src.ts';
 
 /**
  * Renderer-neutral tile geometry: flat rings in tile units plus per-feature paint values.
@@ -79,6 +80,8 @@ export interface Batch {
     /** Lines whose `line-cap` depends on the feature: the cap of each feature, as its index in `LINE_CAPS`. */
     caps?: Uint8Array;
     join?: string;
+    /** Lines whose `line-join` depends on the feature: the join of each feature, as its index in `LINE_JOINS`. */
+    joins?: Uint8Array;
     /** `line-miter-limit` and `line-round-limit`: the longest miter (in line widths) drawn as a miter or kept sharp instead of rounded. */
     miterLimit?: number;
     roundLimit?: number;
@@ -86,6 +89,11 @@ export interface Batch {
     sharp?: number;
     /** Lines of a tile that is shown deeper than its zoom: into how many tiles a side MapLibre GL JS cuts it (see `slices`). */
     slices?: number;
+    /**
+     * The parts of the lines of live points (`live.trail`, src/engine/animate.ts, #4361): for each feature, the distance of its
+     * dashes at its start (tile units), and 1 for its start and its end where it meets the next part and has no cap.
+     */
+    trail?: number[];
     /** Fill layers with an explicit outline color. */
     outline?: boolean;
     /** Fill layers whose outline color depends on the feature (`fill-outline-color`, or `fill-opacity` with an outline color): the outline color of each feature, with its opacity. */
@@ -138,7 +146,7 @@ export interface LabelSrc {
      * that high above the ground, or above sea level (see `liftOf` of placement.ts). */
     lift?: number; liftAbs?: boolean;
     /** Set by the placement of a point label whose anchor is outside the view: how far its text can reach from the anchor
-     * across and down, in ems of the text size, and the `generation` of the shaper that shaped it (see `placeLabels`). */
+     * across and down, in ems of the text size, and the `measures` of the shaper that shaped it (see `placeLabels`). */
     reach?: [number, number, number | undefined];
     /** Direction of the line at the anchor in tile space (radians), or null for point labels. */
     angle: number | null;
@@ -250,13 +258,6 @@ export const corners: {code?: typeof import('./round-corners.ts')} = {};
 /** The code of fill-extrusion-roof-shape, a part that the tile builder loads when a style uses it (see `setStyle` in tiles.ts). */
 export const roofs: {code?: typeof import('./roof-shapes.ts')} = {};
 
-/** `parts.map(each).join(sep)` without the array of `map`: the arrays of `map` are packed or holey to V8 by whether the
- * caller runs optimized, and `buildTile` left its optimized code at `join` when it met the other kind (#3361). */
-const mapJoin = (parts: string[], each: (part: string, i: number) => string, sep: string) => {
-    let out = '';
-    for (let i = 0; i < parts.length; i++) out += (i ? sep : '') + each(parts[i], i);
-    return out;
-};
 /**
  * Whether the map draws the icons of a symbol layer at zoom `zs` from the buffers of the tile (`IconBatch`), as far as
  * the layer decides: its icons have one anchor, offset, alignment and color, and no order. `batchedIcon` decides for each icon.
@@ -314,6 +315,9 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
     // (An `overscaled` below the zoom of the tile comes from the server with `tileZoomOffset` < 0: the style is evaluated at that zoom, the zoom of the render.)
     const under = overscaled !== false && overscaled < tz, z = under ? overscaled : tz;
     const zs = overscaled && overscaled > z ? overscaled : z, z1 = zs % 1 ? zs : zs + 1;
+    // The labels of a tile built for a zoom between two levels are found at the whole zoom below it (`zl`), as they are
+    // in a tile of the same source without a 3D buildings layer: only their size follows `zs` (#2985).
+    const zl = zs > z ? Math.floor(zs) : zs, zl1 = zs > z ? zl + 1 : z1;
     const out: TileIR = {layers: Object.create(null), labels: Object.create(null), z: zs};
     // The over-scaling of MapLibre GL JS: a tile shown deeper than its own zoom has its pixels that many times smaller.
     const ov = zs > tz ? 2 ** Math.max(0, Math.floor(zs) - tz) : 1;
@@ -342,7 +346,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         if (L.type === 'background' || !L.visible && !L.keep) continue;
         // A tile is drawn from its own zoom up to the next one. A tile of the source's deepest level is drawn further: it has
         // all the shapes, and the labels of the layers that show up to one level above the zoom of the map.
-        if (L.minzoom >= (overscaled === false || under ? z + 1 : L.type === 'symbol' ? overscaled + 2 : 99)) continue;
+        if (L.minzoom >= (overscaled === false || under ? z + 1 : L.type === 'symbol' ? zl + 2 : 99)) continue;
         // (The `maxzoom` of a layer is checked at the zoom of the tile, not at the over-zoomed zoom: the map hides the layer
         // by its own zoom, and a tile built at zoom 16 is shown at 15.5 until it is built again, #994.)
         if (L.maxzoom <= z) continue;
@@ -350,21 +354,24 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         const from = L.sourceLayer ?? GEOJSON_LAYER, vl = Object.hasOwn(vt, from) ? vt[from] : undefined;
         if (!vl) continue;
         const p = L.p;
+        ctx.zoom = L.type === 'symbol' ? zl : zs;
 
         if (L.type === 'symbol') {
-            const labels: LabelSrc[] = [], keys: number[] = [], sorted = p.sortKey.dd || p.sortKey.eval(zs) !== 0;
-            type Piece = {base: any; ring: number[]; type: number; along: boolean | 'center'; spacing: number; key: number; sizeMax: number};
+            const labels: LabelSrc[] = [], keys: number[] = [], sorted = p.sortKey.dd || p.sortKey.eval(zl) !== 0;
+            type Piece = {base: any; ring: number[]; type: number; along: boolean | 'center'; spacing: number; key: number; sizeMax: number; /** The larger `text-size` at `zl` and at `zl1` (see `window`). */ wide: number};
             const pieces: Piece[] = [], starts = new Map<string, Piece>(), ends = new Map<string, Piece>();
             // (The icons of `IconBatch`. The layer gives them one anchor, offset, alignment and color, and no order.)
             // (`symbol-height-offset` and `symbol-height-anchor` at a point: see `LabelSrc.lift`.)
-            const liftAbs = p.liftFrom.eval(zs) === 'absolute' || undefined, lifts = liftAbs || p.lift.dd || !!p.lift.eval(zs);
+            const liftAbs = p.liftFrom.eval(zl) === 'absolute' || undefined, lifts = liftAbs || p.lift.dd || !!p.lift.eval(zl);
             // (The icons of a layer whose filter reads the camera go through the placement, which evaluates it.)
-            const plain = direct && !L.camera && batchedLayer(p, zs);
+            const plain = direct && !L.camera && batchedLayer(p, zl);
             const iconNames = new Map<string, number>(), iconName: number[] = [], iconPos: number[] = [], iconRotate: number[] = [], iconSize: number[] = [], iconAlpha: number[] = [];
             let iconAvoid: boolean | undefined;
             const all = vl.features, some = L.only && all.length > 32 ? places(byValue, vl, L.only) : null;
             // (A layer whose layout or paint reads the seed makes the labels of each part of a feature: see `seedParts`.)
             const parted = seedKey && (L.group!.includes(seedKey) || Object.values(L.paint).some(v => v.includes(seedKey)));
+            // (The name of the layer in the warning E4272: see `textOf` of expr.ts.)
+            const where = `layer "${L.id}"`;
             for (let n = 0, count = some ? some.length : all.length; n < count; n++) {
                 const at = some ? some[n] : n, whole = all[at], state = whole.id === undefined ? undefined : states?.[L.source!]?.[`${L.sourceLayer ?? ''}|${whole.id}`];
                 ctx.f = whole;
@@ -376,52 +383,18 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     const f = parts ? parts[j] : whole;
                     f.state = state;
                     seedOf(f);
-                    // A `{name}` token stands for a property of the feature only in a constant and in a zoom function, as in
-                    // MapLibre GL JS. The result of a property function or of an expression keeps its braces.
-                    const tokens = (q: Prop, x: unknown) => { const v = String(x ?? ''); return (q.tokens ? v.replace(/\{([^}]+)\}/g, (_, k) => own(f.properties, k) ?? '') : v).trim(); };
-                    let text = tokens(p.field, p.field.eval(zs, f));
-                    // An image that is an SVG template: the name gets the value of each slot of the template, from `params` of
-                    // the `image` expression, or else from the property of the feature that has the name of the slot.
-                    // (`coalesce` gives several names: each one is made in this way.)
-                    const icon = String(p.icon.eval(zs, f) ?? ''), iconName = mapJoin(icon.split(IMAGE_OR), n => variantName(n.includes(VARIANT) ? n : tokens(p.icon, n), templates, f.properties), IMAGE_OR);
-                    // (The same for the images inside `format` text.)
-                    if (templates && text.includes(IMAGE_OPEN)) text = text.replace(IMAGE_IN_TEXT, (_, n) => IMAGE_OPEN + variantName(n, templates, f.properties) + IMAGE_CLOSE);
-                    if (!text && !iconName) continue;
-                    const tt = p.transform.eval(zs, f);
-                    if (tt === 'uppercase' || tt === 'lowercase') {
-                        // (Image names inside the text are left as they are.)
-                        const change = (t: string) => tt === 'uppercase' ? t.toUpperCase() : t.toLowerCase();
-                        text = mapJoin(text.split(/(\uE000[^\uE001]*\uE001)/), (part, i) => i % 2 ? part : change(part), '');
-                    }
-                    // An opacity or a size that is the same for the whole layer is found again when labels are placed, at the zoom
-                    // of the map: a tile is shown at zooms other than its own. Only a value for each feature is kept here.
-                    const color = p.color.eval(zs, f) as RGBA, op = p.opacity.dd ? p.opacity.eval(zs, f) : 1, haloColor = p.haloColor.eval(zs, f) as RGBA;
-                    const placement = p.placement.eval(zs, f), along = placement !== 'point';
-                    // `text-rotation-alignment` and `icon-rotation-alignment`: `auto` is `map` along a line and `viewport` at a point.
-                    // (The flag is named for the usual case at a point: the symbol stays upright when the map turns.)
-                    const turns = (alignment: unknown) => along ? alignment === 'viewport' : alignment !== 'map';
-                    // `text-pitch-alignment` and `icon-pitch-alignment`: `auto` is `map` when the rotation alignment is `map`, and
-                    // else `viewport`, as in MapLibre GL JS (`viewport-glyph` along a line too; #2914).
-                    const flat = (pitch: unknown, alignment: unknown) => pitch === 'map' || (pitch !== 'viewport' && alignment !== 'viewport-glyph' && !turns(alignment));
-                    const base = {
-                        text, at, ...lifts && !along ? {lift: +p.lift.eval(zs, f) || 0, liftAbs} : {}, size0: p.size.eval(zs, f), size1: p.size.eval(z1, f), op,
-                        color: [color[0], color[1], color[2], color[3] * op] as RGBA,
-                        halo: [haloColor[0], haloColor[1], haloColor[2], haloColor[3] * op] as RGBA, haloWidth: p.haloWidth.eval(zs, f), haloBlur: p.haloBlur.eval(zs, f), rotate: p.rotate.eval(zs, f) * Math.PI / 180, justify: justification(p.justify.eval(zs, f), p.anchor.eval(zs, f)), font: fontKey(p.font.eval(zs, f)),
-                        maxWidth: p.maxWidth.eval(zs, f), spacing: CURSIVE.test(text) ? 0 : p.spacing.eval(zs, f), offset: p.offset.eval(zs, f), anchor: p.anchor.eval(zs, f),
-                        padding: p.padding.eval(zs, f), overlap: overlaps(p.overlapMode.eval(zs, f), p.overlap.eval(zs, f)), lineHeight: p.lineHeight.eval(zs, f),
-                        upright: turns(p.textAlign.eval(zs, f)), flat: flat(p.textPitch.eval(zs, f), p.textAlign.eval(zs, f)), keepUpright: p.keepUpright.eval(zs, f) !== false, textOptional: !!p.textOptional.eval(zs, f), ignore: !!p.ignore.eval(zs, f),
-                        varAnchor: p.varAnchor.eval(zs, f), radial: p.radial.eval(zs, f), writing: along ? undefined : vertical(p.writing.eval(zs, f)), varOffset: p.varOffset.eval(zs, f), maxAngle: p.maxAngle.eval(zs, f), justifyAuto: p.justify.eval(zs, f) === 'auto',
-                        icon: iconName ? {
-                            name: iconName, size: p.iconSize.eval(zs, f), size1: p.iconSize.eval(z1, f), opacity: p.iconOpacity.dd ? p.iconOpacity.eval(zs, f) : 1, anchor: p.iconAnchor.eval(zs, f), color: p.iconColor.eval(zs, f), halo: p.iconHalo.eval(zs, f), haloWidth: p.iconHaloWidth.eval(zs, f), haloBlur: p.iconHaloBlur.eval(zs, f), offset: p.iconOffset.eval(zs, f), rotate: p.iconRotate.eval(zs, f),
-                            fit: p.iconFit.eval(zs, f), fitPad: p.iconFitPad.eval(zs, f), overlap: overlaps(p.iconOverlapMode.eval(zs, f), p.iconOverlap.eval(zs, f)), ignore: !!p.iconIgnore.eval(zs, f), padding: p.iconPadding.eval(zs, f),
-                            optional: !!p.iconOptional.eval(zs, f), upright: turns(p.iconAlign.eval(zs, f)), flat: flat(p.iconPitch.eval(zs, f), p.iconAlign.eval(zs, f)), keepUpright: p.iconKeepUpright.eval(zs, f) === true, area: f.type !== 1 || undefined,
-                        } : undefined,
+                    const placement = p.placement.eval(zl, f), along = placement !== 'point';
+                    const common = symbolSrc(p, f, zl, zs, z1, along, where, templates);
+                    if (!common) continue;
+                    const text = common.text;
+                    const base = Object.assign(common, {
+                        at, ...lifts && !along ? {lift: +p.lift.eval(zl, f) || 0, liftAbs} : {},
                         feat: L.camera ? cameraFeature(f, L.cameraGeometry ? geometry(f) : undefined) : undefined,
-                    };
+                    });
                     // symbol-spacing is in pixels; tiles are EXTENT units across TILE_SIZE pixels.
-                    const g = geometry(f), spacing = p.symbolSpacing.eval(zs, f) * EXTENT / 512 * 2 ** (tz - z), key = sorted ? +p.sortKey.eval(zs, f) || 0 : 0;
+                    const g = geometry(f), spacing = p.symbolSpacing.eval(zl, f) * EXTENT / 512 * 2 ** (tz - z), key = sorted ? +p.sortKey.eval(zl, f) || 0 : 0;
                     // (`text-size` at zoom 18, which MapLibre GL JS lays out the anchors along a line with: see `LabelSrc.sizeMax`.)
-                    const sizeMax = along ? p.size.eval(18, f) : 0;
+                    const sizeMax = along ? p.size.eval(18, f) : 0, wide = Math.max(p.size.eval(zl, f), p.size.eval(zl1, f));
                     let start = g.p0, outer = 0;
                     for (let r = g.r0; r < g.r1; r++) {
                         const end = g.ringEnds[r];
@@ -431,7 +404,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                         const ring = g.coords.slice(start * 2, end * 2);
                         // A ring of a polygon comes without its closing edge. As in MapLibre GL JS, a label along it follows the whole ring (#3091).
                         if (f.type === 3 && along && ring.length > 2 && (ring[0] !== ring[ring.length - 2] || ring[1] !== ring[ring.length - 1])) ring.push(ring[0], ring[1]);
-                        const piece: Piece = {base, ring, type: f.type, along: along && (placement === 'line' || 'center'), spacing, key, sizeMax};
+                        const piece: Piece = {base, ring, type: f.type, along: along && (placement === 'line' || 'center'), spacing, key, sizeMax, wide};
                         pieces.push(piece);
                         // A road often comes as several short lines, each too short for its name. As in MapLibre, lines with
                         // the same text that meet end to end are joined to one line before the labels are made.
@@ -458,12 +431,12 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     }
                 }
             }
-            for (const {base, ring, type, along, spacing, key, sizeMax} of pieces) {
+            for (const {base, ring, type, along, spacing, key, sizeMax, wide} of pieces) {
                 // (As in MapLibre GL JS, a point has no anchor along a line: `line` and `line-center` place nothing at it.)
                 if (!ring.length || along && type === 1) continue; // (an empty ring is joined to another line)
                 const text = base.text;
                 // Enough line either side of the anchor to lay the text along it at this tile's own zoom (8 tile units per pixel).
-                const window = along && text && !base.upright ? text.length * Math.max(base.size0, base.size1) * 0.7 * 8 * 0.6 + 200 : 0;
+                const window = along && text && !base.upright ? text.length * wide * 0.7 * 8 * 0.6 + 200 : 0;
                 // (The anchors along the line are found when the labels are placed: see `lineLabels`. So is the anchor of
                 // `line-center` text, which MapLibre GL JS drops where the label does not fit or bends more than
                 // `text-max-angle`; a `line-center` icon alone keeps the middle of the line, as there.)
@@ -585,7 +558,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const ddRoof = extrude && !!L.roofed && p.roof.dd, roofColors: number[] = [];
             let grows = false;
             const most = [0, 0, 0];
-            const progress: number[] | null = ramp ? [] : null, caps: number[] | null = line && p.cap.dd ? [] : null;
+            const progress: number[] | null = ramp ? [] : null, caps: number[] | null = line && p.cap.dd ? [] : null, joins: number[] | null = line && p.join.dd ? [] : null;
             const scalarProp = line ? p.width : heat ? p.weight : L.type === 'circle' ? p.radius : null;
             // fill-extrusion-rounded-corner-distance and fill-rounded-corner-distance, in units of the tile.
             const round = (extrude || L.type === 'fill') && corners.code && geo.tile ? corners.code.units(p.round.eval(zs), geo.tile) : 0;
@@ -624,6 +597,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 }
                 featEnd(line && f.type === 3 ? 1 : 0);
                 caps?.push(Math.max(0, LINE_CAPS.indexOf(p.cap.eval(zs, f))));
+                joins?.push(Math.max(0, LINE_JOINS.indexOf(p.join.eval(zs, f))));
                 if (ddColor) { featureColor(color, zs); if (color1) featureColor(color1, z1); }
                 if (ddRoof) { const c = p.roof.eval(zs, f); pushColor(roofColors, [c[0] * c[3], c[1] * c[3], c[2] * c[3], 1], 1); }
                 if (ddOpacity) opacity.push(Math.round((p.opacity.dd ? p.opacity.eval(zs, f) : 1) * 255));
@@ -667,6 +641,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (progress) batch.progress = Float32Array.from(progress);
             if (line && bcl.subarray(0, nf).includes(1)) batch.closed = bcl.slice(0, nf);
             if (caps) batch.caps = Uint8Array.from(caps);
+            if (joins) batch.joins = Uint8Array.from(joins);
             if (scalarProp?.dd) batch[line ? 'width' : 'radius'] = Float32Array.from(scalar);
             if (scalarProp?.dd && grows) batch[line ? 'width1' : 'radius1'] = Float32Array.from(scalar1);
             if (line && (scalarProp!.dd || p.gap.dd || p.offset.dd)) batch.most = most;
@@ -843,9 +818,6 @@ export function unpackLabels(packed: PackedLabels): Record<string, LabelSrc[]> {
 
 /** `text-overlap` / `icon-overlap` ('never', 'always', 'cooperative') take precedence over the older allow-overlap flags. */
 export const overlaps = (mode: string, allow: unknown) => mode ? mode !== 'never' : !!allow;
-
-/** `text-writing-mode` as the modes to try in turn (1 vertical, 0 horizontal), or undefined when it has no `vertical`. */
-const vertical = (modes: unknown) => Array.isArray(modes) && modes.includes('vertical') ? [...new Set(modes.map(m => +(m === 'vertical')))] : undefined;
 
 /** `text-justify` as a number; `auto` follows the side the text is anchored on. */
 export function justification(justify: string, anchor: string): number {
@@ -1223,6 +1195,8 @@ const COS_SHARP = Math.cos(75 / 2 * Math.PI / 180);
 
 /** The values of `line-cap`, in the order of `Batch.caps`. */
 export const LINE_CAPS = ['butt', 'round', 'square'];
+/** The values of `line-join`, in the order of `Batch.joins`. */
+export const LINE_JOINS = ['miter', 'bevel', 'round'];
 
 /**
  * A line of a tile that MapLibre GL JS cuts into k by k tiles of a deeper zoom, cut at the edges of those tiles (`xs`,
@@ -1292,10 +1266,12 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
     // of this function.) The buffer has room for four vertices a point, and grows for a line with many round joins.
     let packed = new ArrayBuffer(Math.max(64, coords.length * 2) * LINE_VERTEX), view = new DataView(packed);
     const half = (t: number) => Math.max(-32768, Math.min(32767, Math.round(t)));
-    const round = b.join === 'round';
     // As in MapLibre GL JS: a corner whose miter is longer than the limit (1 / cos of half the turn, in line widths)
-    // gets a bevel or a round join; a bevel join keeps sharp the corners whose miter is shorter than 1.05.
-    const limit = round ? b.roundLimit ?? 1.05 : b.join === 'bevel' ? 1.05 : b.miterLimit ?? 2, minCos = 1 / Math.max(1, limit);
+    // gets a bevel or a round join; a bevel join keeps sharp the corners whose miter is shorter than 1.05. A `line-join`
+    // of each feature (`joins`) sets them for each feature.
+    let round = false, minCos = 1;
+    const joinOf = (join?: string) => { round = join === 'round'; minCos = 1 / Math.max(1, round ? b.roundLimit ?? 1.05 : join === 'bevel' ? 1.05 : b.miterLimit ?? 2); };
+    joinOf(b.join);
     let count = 0, f = 0, ringLength = 1;
     const vert = (x: number, y: number, nx: number, ny: number, side: number, dist: number) => {
         if (b.progress) {
@@ -1471,12 +1447,13 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
                 if (!n || x !== xs[n - 1] || y !== ys[n - 1]) { xs[n] = x; ys[n++] = y; }
             }
             const cap = b.caps ? LINE_CAPS[b.caps[f]] : b.cap;
+            if (b.joins) joinOf(LINE_JOINS[b.joins[f]]);
             closed = !!b.closed?.[f];
             if (n < (closed ? 3 : 2)) continue;
             // A tile that is shown deeper than its zoom is cut into the tiles of a deeper zoom in MapLibre GL JS, and the
             // distance of a dash starts again in each of them (see `slices`).
             if (b.slices && !closed && !b.progress) for (const s of slices(xs, ys, n, b.slices)) walk(s.xs, s.ys, s.xs.length, s.d0, s.cutA ? 'butt' : cap, s.cutB ? 'butt' : cap);
-            else walk(xs, ys, n, 0, cap, cap);
+            else walk(xs, ys, n, b.trail?.[f * 3] ?? 0, b.trail?.[f * 3 + 1] ? 'butt' : cap, b.trail?.[f * 3 + 2] ? 'butt' : cap);
         }
     }
     if (!used) return null;

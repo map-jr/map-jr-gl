@@ -61,7 +61,7 @@ const IMAGES = Symbol('map-jr-images') as unknown as import('vue').InjectionKey<
  * The features at a place of the map, kept up to date (see `watchFeatures` of the map). For a component inside
  * `<MapJr>`. The place and the options can be refs or getters.
  */
-export function useMapFeatures(at: MaybeRefOrGetter<FeaturePlace | undefined>, options: MaybeRefOrGetter<FeatureOptions> = {}): ShallowRef<RenderedFeature[]> {
+export function useMapFeatures(at?: MaybeRefOrGetter<FeaturePlace | undefined>, options: MaybeRefOrGetter<FeatureOptions> = {}): ShallowRef<RenderedFeature[]> {
     return kept<RenderedFeature>([() => toValue(at), () => toValue(options)], (h, [place, o], give) => h.watchFeatures(plain(place), plain(o), give));
 }
 /**
@@ -137,6 +137,12 @@ export const MapOverlay = defineComponent({
          */
         draggable: Boolean,
         /**
+         * The opacity of a marker, from 0 to 1, while 3D terrain or the far side of the globe occludes its position. `1` keeps
+         * it fully shown. A popup keeps its full opacity.
+         * @default 0.2
+         */
+        occludedOpacity: Number,
+        /**
          * The color of the default pin, a CSS color. A `MapOverlay` with no content shows the default pin (`defaultPin` of the main API), and `color` has an effect only then.
          * @default `'#3fb1ce'`
          */
@@ -148,7 +154,7 @@ export const MapOverlay = defineComponent({
         const host = useMapInstance(), el = shallowRef<HTMLElement | null>(null), shown = shallowRef(false);
         let overlay: Overlay | null = null;
         const options = (): OverlayOptions => ({lngLat: [props.lngLat[0], props.lngLat[1]], anchor: props.anchor, offset: Array.isArray(props.offset) ? [props.offset[0], props.offset[1]] : props.offset, popup: props.popup, onClose: props.onClose, closeButton: props.closeButton, closeOnClick: props.closeOnClick,
-            draggable: props.draggable, onDragStart: p => emit('dragstart', p), onDrag: p => emit('drag', p), onDragEnd: p => emit('dragend', p)});
+            draggable: props.draggable, occludedOpacity: props.occludedOpacity, onDragStart: p => emit('dragstart', p), onDrag: p => emit('drag', p), onDragEnd: p => emit('dragend', p)});
         // The map starts after this component is there, so the element is put on the map when the two exist.
         watch([host, el, options], ([map, element, o]) => {
             if (!map || !element) return;
@@ -327,12 +333,22 @@ const MapJrComponent = defineComponent({
         layers: Array as PropType<MapDescription['layers']>,
         /** 3D terrain from a raster-dem source. It overrides the `terrain` of the style, and `null` turns 3D terrain off. */
         terrain: {type: Object as PropType<MapDescription['terrain']>, default: undefined},
+        /** The sky in place of the `sky` of the style, for example `{'sky-color': '#88c6fc'}`. `null` removes the `sky` of the style. */
+        sky: {type: Object as PropType<MapDescription['sky']>, default: undefined},
+        /** The light on `fill-extrusion` layers in place of the `light` of the style. `null` removes the `light` of the style. */
+        light: {type: Object as PropType<MapDescription['light']>, default: undefined},
+        /** The transition of changed paint values in place of the `transition` of the style, as `{duration, delay}` in milliseconds. `null` removes the `transition` of the style. */
+        transition: {type: Object as PropType<MapDescription['transition']>, default: undefined},
         /** Images for `icon-image` of style layers, by name: an SVG document as a string, the URL of an image, or `{image, width, height}`. */
         images: Object as PropType<MapDescription['images']>,
         /** Sprites to add to the sprite of the style, as `[{id: 'pins', url}]`. A layer names an image of such a sprite as `id:name`. */
         sprite: Array as PropType<MapDescription['sprite']>,
         /** GeoJSON data or the URL of GeoJSON, by the id of a GeoJSON source of the style or of `sources`. To change the data of a source, pass a new object. */
         data: Object as PropType<MapDescription['data']>,
+        /** Paint values of layers that go between two values, again and again, as `{layer, paint: {'circle-radius': [8, 24]}, duration}`. The code loads on demand at the first item. */
+        animations: Array as PropType<MapDescription['animations']>,
+        /** The live point that the center of the camera follows, as `{source, id}`: the source is a GeoJSON source with the option `live`. A drag or `moveTo` ends the follow and emits `followend`. */
+        follow: Object as PropType<MapDescription['follow']>,
         /** The ids of the style layers that respond to the pointer: their features are in the events `click` and `hover`. */
         interactiveLayers: Array as PropType<string[] | null>,
         /**
@@ -360,6 +376,16 @@ const MapJrComponent = defineComponent({
          * @default true
          */
         renderWorldCopies: {type: Boolean as PropType<boolean | null>, default: undefined},
+        /**
+         * Whether the map draws a faint grid where it has no tile to draw yet, so that a movement shows while the tiles load. A CSS color sets the color of the lines, and `false` turns the grid off.
+         * @default true
+         */
+        loadingGrid: {type: [Boolean, String] as PropType<boolean | string | null>, default: undefined},
+        /**
+         * How many times larger the map draws the text and the icons of every symbol layer. A change places the labels again and does not reload the style.
+         * @default 1
+         */
+        scaleFactor: {type: Number as PropType<number | null>, default: undefined},
         /** The height of the map center in meters above sea level, which keeps the camera above the ground at a pitch above 90 when it is high enough. Without it, the center is on the ground and follows it. */
         centerElevation: Number as PropType<number | null>,
         /** A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. */
@@ -390,7 +416,7 @@ const MapJrComponent = defineComponent({
         padding: [Number, Object] as PropType<MapDescription['padding']>,
         /** Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. */
         controls: Array as PropType<ControlSpec[] | null>,
-        /** The projection, `{type: 'globe'}`, `{type: 'mercator'}`, `{type: 'equal-earth'}`, `{type: 'equirectangular'}`, `{type: 'identity'}` or the name of a projection of `addProjection`. It overrides the `projection` of the style. */
+        /** The projection, as `{type: 'globe'}` or `{type: 'albers', center: [-96, 37.5], parallels: [29.5, 45.5]}`, or the name of a projection of `addProjection`. It overrides the `projection` of the style. */
         projection: Object as PropType<MapDescription['projection']>,
         /** Values for the `global-state` expressions of the style, by name, for example `{season: 'winter'}`. */
         globalState: Object as PropType<MapDescription['globalState']>,
@@ -443,6 +469,8 @@ const MapJrComponent = defineComponent({
         /** Emitted with the map when the style and the first tiles have loaded. */
         load: (_map: MapInstance) => true,
         idle: () => true,
+        /** Emitted when a drag or `moveTo` ends the follow of the prop `follow`. Set `follow` to `null` here. */
+        followend: () => true,
         /** Emitted on the server only, after the render of `ssr`, with the URLs of the tiles of the first view and its other files (`tiles` and `resources` of `renderFirstView`). */
         tiles: (_urls: string[], _resources: import('./server.ts').FirstViewResource[]) => true,
         error: (_error: Error, _info: MapErrorInfo) => true,
@@ -458,6 +486,7 @@ const MapJrComponent = defineComponent({
         const sources = computed(() => props.sources && plain(props.sources));
         const added = computed(() => props.layers && plain(props.layers));
         const terrain = computed(() => props.terrain && plain(props.terrain));
+        const sky = computed(() => props.sky && plain(props.sky)), light = computed(() => props.light && plain(props.light)), transition = computed(() => props.transition && plain(props.transition));
         // (The data of each source is the object behind Vue's object. The list itself can be made again in each render.)
         let lastData: MapDescription['data'];
         const data = computed(() => {
@@ -486,11 +515,11 @@ const MapJrComponent = defineComponent({
         const listensForError = !!getCurrentInstance()?.vnode.props?.onError;
         const spec = computed<MapDescription>(() => {
             const out: MapDescription = {
-                style: style.value, sources: sources.value, layers: added.value, terrain: terrain.value, view: view.value, initialView: props.initialView && toRaw(props.initialView), images: images.value, data: data.value, interactiveLayers: layers.value, hoverState: props.hoverState, controls: controls.value,
-                minZoom: props.minZoom, maxZoom: props.maxZoom, maxPitch: props.maxPitch, renderWorldCopies: props.renderWorldCopies, centerElevation: props.centerElevation, maxBounds: props.maxBounds && toRaw(props.maxBounds), cursor: props.cursor, transformRequest: props.transformRequest, cooperativeGestures: props.cooperativeGestures, colorScheme: props.colorScheme, darkModeSelector: props.darkModeSelector, locale: props.locale && toRaw(props.locale), padding: props.padding && typeof props.padding === 'object' ? toRaw(props.padding) : props.padding, projection: props.projection && toRaw(props.projection), globalState: props.globalState && toRaw(props.globalState),
+                style: style.value, sources: sources.value, layers: added.value, terrain: terrain.value, sky: sky.value, light: light.value, transition: transition.value, view: view.value, initialView: props.initialView && toRaw(props.initialView), images: images.value, data: data.value, interactiveLayers: layers.value, hoverState: props.hoverState, controls: controls.value, animations: props.animations && toRaw(props.animations), follow: props.follow && toRaw(props.follow),
+                minZoom: props.minZoom, maxZoom: props.maxZoom, maxPitch: props.maxPitch, renderWorldCopies: props.renderWorldCopies, loadingGrid: props.loadingGrid, scaleFactor: props.scaleFactor, centerElevation: props.centerElevation, maxBounds: props.maxBounds && toRaw(props.maxBounds), cursor: props.cursor, transformRequest: props.transformRequest, cooperativeGestures: props.cooperativeGestures, colorScheme: props.colorScheme, darkModeSelector: props.darkModeSelector, locale: props.locale && toRaw(props.locale), padding: props.padding && typeof props.padding === 'object' ? toRaw(props.padding) : props.padding, projection: props.projection && toRaw(props.projection), globalState: props.globalState && toRaw(props.globalState),
                 fonts: props.fonts && toRaw(props.fonts), sprite: props.sprite && toRaw(props.sprite), renderer: props.renderer, fontFamily: props.fontFamily, interactive: props.interactive, antialias: props.antialias,
                 attribution: (props.attribution as unknown) === true ? undefined : props.attribution && toRaw(props.attribution), hash: props.hash, nonce: props.nonce,
-                onViewChange: view => emit('update:view', view), onColorSchemeChange: scheme => emit('update:colorScheme', scheme), onClick: event => emit('click', event),
+                onViewChange: view => emit('update:view', view), onColorSchemeChange: scheme => emit('update:colorScheme', scheme), onClick: event => emit('click', event), onFollowEnd: () => emit('followend'),
                 // (Without a listener for `error`, the map writes each error to the console.)
                 onError: listensForError ? (error, info) => emit('error', error, info) : undefined,
             };
@@ -555,7 +584,7 @@ const MapJrComponent = defineComponent({
             const server = await import('@map-jr/map-jr-gl/server') as typeof import('./server.ts');
             // (The props are the fields of the description, with `mapStyle` for `style`.)
             const view = await server.renderFirstView(server.firstViewOptions(unwrapped({
-                style: props.mapStyle, initialView: props.initialView, view: props.view, images: props.images, sources: props.sources, layers: props.layers, terrain: props.terrain, sprite: props.sprite, data: props.data,
+                style: props.mapStyle, initialView: props.initialView, view: props.view, images: props.images, sources: props.sources, layers: props.layers, terrain: props.terrain, sky: props.sky, light: props.light, sprite: props.sprite, data: props.data,
                 fontFamily: props.fontFamily, fonts: props.fonts, attribution: props.attribution, colorScheme: props.colorScheme, darkModeSelector: props.darkModeSelector, globalState: props.globalState, controls: controls.value ?? [], locale: props.locale, nonce: props.nonce,
                 minZoom: props.minZoom, maxZoom: props.maxZoom, maxPitch: props.maxPitch, projection: props.projection,
                 padding: props.padding, renderWorldCopies: props.renderWorldCopies, maxBounds: props.maxBounds, centerElevation: props.centerElevation,

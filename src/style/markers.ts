@@ -5,7 +5,8 @@ import type {SpriteInput} from '../page/host.ts';
  * An image can be an SVG template: a plain SVG string with `{{name}}` slots, which each feature fills (see `templateSlots`).
  */
 export type Anchor = 'center' | 'top' | 'bottom' | 'left' | 'right' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
-export const escapeXML = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+/** Escapes `& < > " '` and drops the characters that XML 1.0 does not allow (C0 controls except tab, LF and CR; U+FFFE; U+FFFF; #4267). */
+export const escapeXML = (v: unknown) => String(v ?? '').replace(/[\0-\b\v\f\x0e-\x1f\ufffe\uffff]/g, '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
 export function fillTemplate(svg: string, props: Record<string, unknown> | undefined): string {
     return svg.replace(/\{\{\s*([\w-]+)\s*\}\}/g, (_, k) => escapeXML(props?.[k]));

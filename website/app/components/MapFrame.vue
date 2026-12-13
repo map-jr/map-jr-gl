@@ -2,6 +2,10 @@
   A map that runs code in a sandboxed iframe (utils/map-frame.ts), and the errors and console messages of that code as
   text below it. The recipes (content/LiveExample.vue) and /play use it.
 
+  The iframe loads the frame page of the frame host (utils/sandbox.ts). The frame page sends "ready", the component sends
+  it the document of the frame, and the document sends "loaded" when it has loaded. The component reads only the messages
+  of its own frame at the frame origin, and it sends its messages only to that origin.
+
   With the forms "main", "compat" and "element", a new `code` runs in a new document, and the frame takes the height of
   its document. With the form "description", the frame fills its parent, keeps its map, and sends each new `code` to
   the map, which changes to the new description. Code that makes its own map (it has no default export) runs once in
@@ -12,6 +16,7 @@
 -->
 <script setup lang="ts">
 import {frameDocument, type FrameForm, type FrameMessage, type FrameView} from '~/utils/map-frame';
+import {sandboxOrigin} from '~/utils/sandbox';
 
 const props = defineProps<{form: FrameForm; code: string; title: string; view?: FrameView}>();
 const emit = defineEmits<{view: [view: FrameView]}>();
@@ -20,7 +25,10 @@ const colorMode = useColorMode();
 const scheme = () => colorMode.value === 'dark' ? 'dark' : 'light';
 const root = useTemplateRef<HTMLElement>('root');
 const frame = useTemplateRef<HTMLIFrameElement>('frame');
-const srcdoc = ref('');
+// The document of the frame, which the frame page gets when it is ready, and the origin and address of the frame page.
+const html = ref('');
+let origin = '';
+const src = ref('');
 const height = ref(520);
 // The document of the frame has reported its height (`data-frame-sized`; the checks wait for it).
 const sized = ref(false);
@@ -37,13 +45,17 @@ function run() {
     sized.value = false;
     messages.value = [];
     state.value = 'loading';
-    srcdoc.value = frameDocument({form: props.form, code: described.value ? '' : props.code, library: new URL('/lib/', location.href).href, scheme: scheme(), view: props.view});
+    origin ||= sandboxOrigin(location);
+    src.value = origin + '/';
+    html.value = frameDocument({form: props.form, code: described.value ? '' : props.code, library: new URL('/lib/', location.href).href, scheme: scheme(), view: props.view});
 }
-const send = (data: Record<string, unknown>) => frame.value?.contentWindow?.postMessage(data, '*');
+const send = (data: Record<string, unknown>) => frame.value?.contentWindow?.postMessage(data, origin);
 
 function onMessage(event: MessageEvent) {
-    if (!frame.value || event.source !== frame.value.contentWindow || typeof event.data?.mapFrame !== 'string') return;
+    if (!frame.value || event.source !== frame.value.contentWindow || event.origin !== origin || typeof event.data?.mapFrame !== 'string') return;
     const data = event.data;
+    if (data.mapFrame === 'ready') send({mapFrame: 'document', html: html.value});
+    if (data.mapFrame === 'loaded') onLoad();
     if (data.mapFrame === 'size' && !described.value) {
         height.value = Math.max(100, Math.min(Number(data.height) || 0, 2000));
         sized.value = true;
@@ -59,14 +71,15 @@ function onMessage(event: MessageEvent) {
     }
 }
 
-// The document of the frame gets the color scheme and, in the form "description", the code once it has loaded.
+// The document of the frame gets the color scheme and, in the form "description", the code once it has loaded (the
+// message "loaded").
 function onLoad() {
     send({mapFrame: 'scheme', scheme: scheme()});
     if (described.value) send({mapFrame: 'description', code: props.code});
 }
 watch(() => colorMode.value, () => send({mapFrame: 'scheme', scheme: scheme()}));
 watch(() => props.code, code => {
-    if (!srcdoc.value) return;
+    if (!html.value) return;
     if (described.value && !own) send({mapFrame: 'description', code});
     else run();
 });
@@ -91,10 +104,9 @@ defineExpose({run});
 <template>
   <div ref="root" class="map-frame flex min-h-0 flex-col" :data-map-state="state" :data-frame-sized="described || sized ? '' : undefined">
     <iframe
-      v-if="srcdoc" ref="frame" :key="generation" :srcdoc="srcdoc" :title="title"
-      sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" allow="fullscreen; geolocation"
+      v-if="src" ref="frame" :key="generation" :src="src" :title="title"
+      sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" allow="fullscreen; geolocation"
       class="block w-full min-h-0 border-0" :class="described ? 'flex-1' : ''" :style="described ? undefined : {height: height + 'px'}"
-      @load="onLoad"
     />
     <div v-else class="w-full" :class="described ? 'flex-1' : ''" :style="described ? undefined : {height: height + 'px'}" />
     <ul v-if="messages.length" class="map-frame-messages m-0 list-none space-y-1 border-t border-muted p-3 font-mono text-sm" role="log" aria-label="Errors and messages of the code">
