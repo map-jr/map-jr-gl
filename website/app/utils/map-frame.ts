@@ -1,7 +1,8 @@
 // The document of a map frame (components/MapFrame.vue): an iframe that runs code which the reader can change. The
-// frame has the sandbox "allow-scripts", so the code runs in an opaque origin and cannot reach the page, its storage or
-// its cookies. An import map gives the code the entries of the library from /lib/ of the site, the development build
-// of this commit (nuxt.config.ts copies them there).
+// frame loads the frame page of another host (utils/sandbox.ts), and the page sends it this document, which the frame
+// page shows as a blob: URL at its own origin. That origin is not the origin of the site, so the code cannot reach the
+// page, its storage or its cookies (utils/sandbox.ts says how). An import map gives the code the entries of the library
+// from /lib/ of the site, the development build of this commit (nuxt.config.ts copies them there).
 //
 // The forms of the code:
 // - "main" and "compat": the module script of a page that has <div id="map" style="height: 500px"></div>, as the
