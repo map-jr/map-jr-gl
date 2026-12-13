@@ -7,7 +7,7 @@
 // The functions below run as methods of the engine (src/engine/engine.ts) or of the renderer (src/engine/gl.ts, `drawLive`):
 // each is called with `fn.call(this, ...)` and reads the members of the engine, as the functions of the queries do
 // (src/engine/engine-query.ts). The build gives each `this.name` the same short name in every file (scripts/private-names.mjs).
-import {EXTENT, latFromMerc, lngFromMerc, mercX, mercY} from '../geo/geo.ts';
+import {EXTENT, latFromMerc, lngFromMerc, mercX, mercY, type Proj} from '../geo/geo.ts';
 import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {compileProp, warnOnce, type Feature, type Prop} from '../style/expr.ts';
 import {SPEC, blend, ease, mapTranslate, type CompiledLayer, type LayerAnimation} from '../style/style.ts';
@@ -330,13 +330,13 @@ type Cut = {f: Feature; x: number; y: number; c: number[]; d: number; a: boolean
  * after `b`: two blocks meet in the middle of a straight segment, where the butt ends of both meet with no gap. A finished
  * block (`done`) has `BLOCK` positions and is simplified for the zoom of its build (`imp`, see `importance`).
  */
-interface Block { a: number; b: number; t: Trail; done?: boolean; imp?: Float64Array; sheet?: Sheet; /** The vertices of its last build. */ n?: number; /** The length of its line in Mercator units, where the tail continues the dashes. */ len?: number }
+interface Block { a: number; b: number; t: Trail; done?: boolean; imp?: Float64Array; /** The projection of `imp`. */ ip?: Proj; sheet?: Sheet; /** The vertices of its last build. */ n?: number; /** The length of its line in world units of the map's projection, where the tail continues the dashes. */ len?: number }
 /**
  * Blocks that are built together, into one tile of the GPU for the parts in the frame of each tile (see `upload`). `changed`:
  * a block changed, and the sheet is built again before the frame is drawn. `z`, `layers` and `box` name what the pieces were
  * built for (`box`: the `viewBox` that cut a segment of the sheet).
  */
-interface Sheet { blocks: Set<Block>; pieces: Piece[]; changed?: boolean; z?: number; layers?: CompiledLayer[]; box?: string }
+interface Sheet { blocks: Set<Block>; pieces: Piece[]; changed?: boolean; z?: number; layers?: CompiledLayer[]; box?: string; /** The projection of its last build. */ P?: Proj }
 /**
  * Up to `GROUP` points of a source: the sheet of their blocks that change with each position (`hot`: the growing blocks, and
  * the first ones while the trails drop positions) and the sheets of their other blocks, up to `SHEET` blocks each (`cold`).
@@ -449,7 +449,7 @@ function viewBox(tr: Transform, z: number): Box {
 }
 
 /**
- * Cuts a line (x, y pairs in Mercator units of the world) at the zoom `z` into parts for `upload`. A vertex of a line is an
+ * Cuts a line (x, y pairs in world units of the map's projection) at the zoom `z` into parts for `upload`. A vertex of a line is an
  * int16 in halves of a tile unit, so a part reaches two tiles each way from the corner of its tile: the line is cut in the
  * middle of a segment where it leaves that frame, and a segment longer than a tile gets vertices on its way. A segment longer
  * than `LONG` tiles is drawn only in `box` (in the copy of the world that is nearest to it), so that its vertices do not grow
@@ -522,31 +522,44 @@ function upload(this: any, source: string, z: number, cuts: Cut[], out: Piece[])
     return count;
 }
 
-/** The line of the block `B` of a trail, simplified for the zoom `z` when the block is finished (see "The trail of a live point" in docs/reference/description.md). */
-function blockLine(t: Trail, B: Block, z: number): number[] {
+/**
+ * A line of positions in Mercator (x, y pairs) in the world of the projection `P`, in which a projection of `addProjection`
+ * draws its tiles, as `drawLive` places the point (#4453). Straight segments in that world, as in the tiles of a GeoJSON source.
+ */
+function inWorld(line: number[], P: Proj): number[] {
+    if (P.name === 'mercator') return line;
+    const out: number[] = [];
+    for (let i = 0; i < line.length; i += 2) { const lng = lngFromMerc(line[i]), lat = latFromMerc(line[i + 1]); out.push(P.x(lng, lat), P.y(lng, lat)); }
+    return out;
+}
+
+/** The line of the block `B` of a trail in the world of the projection `P`, simplified for the zoom `z` when the block is finished (see "The trail of a live point" in docs/reference/description.md). */
+function blockLine(t: Trail, B: Block, z: number, P: Proj): number[] {
     const xy = t.xy, at = (q: number) => (q - t.s) * 2, line: number[] = [];
     const mid = (q: number) => line.push((xy[at(q)] + xy[at(q + 1)]) / 2, (xy[at(q) + 1] + xy[at(q + 1) + 1]) / 2);
     if (B.a > t.s) mid(B.a - 1);
     for (let q = B.a; q <= B.b; q++) line.push(xy[at(q)], xy[at(q) + 1]);
     mid(B.b);
-    if (!B.done || z >= 18) return line;
+    const w = inWorld(line, P);
+    if (!B.done || z >= 18) return w;
     // (A vertex that moves the line by less than 0.375 px of a tile 512 px wide at this zoom is left out, as in a GeoJSON source.)
-    const imp = B.imp ??= importance(line), tol = (0.375 / 512 / 2 ** z) ** 2;
-    return line.filter((_, i) => imp[i >> 1] > tol);
+    if (B.ip !== P) { B.imp = importance(w); B.ip = P; }
+    const imp = B.imp!, tol = (0.375 / 512 / 2 ** z) ** 2;
+    return w.filter((_, i) => imp[i >> 1] > tol);
 }
 
 /**
  * Builds the blocks of a sheet at the zoom `z`. With `_tileReport`, each build sends the number of its vertices (`trail`),
  * for the tests.
  */
-function build(this: any, source: string, sh: Sheet, z: number, box: Box) {
+function build(this: any, source: string, sh: Sheet, z: number, box: Box, P: Proj) {
     free.call(this, sh.pieces);
     const cuts: Cut[] = [];
     let clipped = false;
     for (const B of sh.blocks) {
         B.n = 0;
         if (B.a > B.b) continue;
-        const t = B.t, line = blockLine(t, B, z);
+        const t = B.t, line = blockLine(t, B, z, P);
         let used = 0;
         for (const o of t.blocks) used += o.n ?? 0;
         if (!B.done) { B.len = 0; for (let i = 2; i < line.length; i += 2) B.len += Math.hypot(line[i] - line[i - 2], line[i + 1] - line[i - 1]); }
@@ -556,7 +569,7 @@ function build(this: any, source: string, sh: Sheet, z: number, box: Box) {
     }
     sh.pieces = [];
     const built = upload.call(this, source, z, cuts, sh.pieces);
-    sh.changed = false; sh.z = z; sh.layers = this.layers; sh.box = clipped ? box.key : undefined;
+    sh.changed = false; sh.z = z; sh.P = P; sh.layers = this.layers; sh.box = clipped ? box.key : undefined;
     if (this.tap) this.emit({type: 'tile', key: source + '|trail', kind: 'trail', t: performance.now(), n: built});
 }
 
@@ -576,16 +589,16 @@ function place(pieces: Piece[], tr: Transform, out: RenderItem<GLTile>[]) {
  * the lines from the last block of each point to `at`, are built together in each frame that changes one of them.
  */
 function trailFrame(this: any, source: string, S: Trails, points: Map<string | number, LiveState>, at: LiveAt[], moving: boolean, tr: Transform, out: RenderItem<GLTile>[]): boolean {
-    const z = Math.max(0, Math.floor(tr.zoom)), box = viewBox(tr, z), until = performance.now() + 4;
+    const z = Math.max(0, Math.floor(tr.zoom)), box = viewBox(tr, z), until = performance.now() + 4, P = tr.proj;
     let later = false;
     for (const G of S.groups) for (let k = -1; k < G.cold.length; k++) {
         const sh = k < 0 ? G.hot : G.cold[k];
-        if (sh.changed || sh.layers !== this.layers || sh.box && sh.box !== box.key) build.call(this, source, sh, z, box);
-        else if (sh.z !== z) { if (performance.now() < until) build.call(this, source, sh, z, box); else later = true; }
+        if (sh.changed || sh.layers !== this.layers || sh.P !== P || sh.box && sh.box !== box.key) build.call(this, source, sh, z, box, P);
+        else if (sh.z !== z) { if (performance.now() < until) build.call(this, source, sh, z, box, P); else later = true; }
         place(sh.pieces, tr, out);
     }
     const T = S.tail, trails: Map<string | number, Trail> = this.trails.get(source);
-    if (moving || T.moved || T.v !== S.v || T.z !== z || T.layers !== this.layers || T.box && T.box !== box.key) {
+    if (moving || T.moved || T.v !== S.v || T.z !== z || T.P !== P || T.layers !== this.layers || T.box && T.box !== box.key) {
         free.call(this, T.pieces);
         const cuts: Cut[] = [];
         let k = 0, clipped = false;
@@ -594,11 +607,11 @@ function trailFrame(this: any, source: string, S: Trails, points: Map<string | n
             if (!count) continue;
             // (The tail continues the dashes of the last block, which is not simplified.)
             const g = t!.blocks[t!.blocks.length - 1], tail = count > 1 ? [(xy[l * 2 - 2] + xy[l * 2]) / 2, (xy[l * 2 - 1] + xy[l * 2 + 1]) / 2] : [];
-            clipped = cut(t!.f, [...tail, xy[l * 2], xy[l * 2 + 1], here.x, here.y], z, count < 2, true, g && !g.done && g.a <= g.b ? g.len! * 2 ** z * EXTENT : 0, cuts, box, MAX_TRAIL)[1] || clipped;
+            clipped = cut(t!.f, inWorld([...tail, xy[l * 2], xy[l * 2 + 1], here.x, here.y], P), z, count < 2, true, g && !g.done && g.a <= g.b ? g.len! * 2 ** z * EXTENT : 0, cuts, box, MAX_TRAIL)[1] || clipped;
         }
         T.pieces = [];
         const built = upload.call(this, source, z, cuts, T.pieces);
-        T.v = S.v; T.z = z; T.layers = this.layers; T.box = clipped ? box.key : undefined; T.moved = moving;
+        T.v = S.v; T.z = z; T.P = P; T.layers = this.layers; T.box = clipped ? box.key : undefined; T.moved = moving;
         if (this.tap) this.emit({type: 'tile', key: source + '|trail', kind: 'tail', t: performance.now(), n: built});
     }
     place(T.pieces, tr, out);
