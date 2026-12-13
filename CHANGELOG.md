@@ -60,8 +60,10 @@ This entry covers the changes after 0.13.0 (the tag `v0.13.0`).
   the option `live` of a GeoJSON source glides its points from one position to the next (with `extrapolate` from speed
   and heading, and a `trail` drawn by a line layer), and `follow` keeps the camera on a live point. Circle and symbol
   layers draw live points, on 3D terrain and in every projection, and queries, `onClick` and `state.hover` find them
-  ([#4172], [#4443], [#4449], [#4450], [#4452], [#4460], [#4442], [#4483], [#4481]). See
-  [Animate a map](docs/recipes/animation.md).
+  ([#4172], [#4443], [#4449], [#4450], [#4452], [#4460], [#4442], [#4483], [#4481]). The page stamps each patch of a
+  live source, and the engine extrapolates from that time, so a patch that is slow to reach the worker no longer
+  makes the point lag ([#4490]). See [Animate a map](docs/recipes/animation.md), which also shows moving dashes and an
+  arrow on a live symbol layer ([#4471]).
 - `@map-jr/map-jr-gl`: `querySource` and `queryElevation` are exports that read the tiles of a vector or `raster-dem`
   source with no map, in a page, a worker or Node. `queryElevation` gives the profile of a line ([#4440]). See
   [Show the elevation profile of a route](docs/recipes/route-profile.md).
@@ -96,7 +98,8 @@ This entry covers the changes after 0.13.0 (the tag `v0.13.0`).
   [#4306], [#3889], [#4346]). A label follows its line while a pitched map turns ([#3988]). `text-radial-offset: 0`
   replaces `text-offset` for `text-variable-anchor` ([#3978]). Local glyphs and faces of `font-faces` are placed and
   chosen as in MapLibre GL JS ([#4026], [#4137], [#4203]).
-- Both entries, icons: SDF and stretched icons have the halo and the edge of MapLibre GL JS ([#4405], [#4403]),
+- Both entries, icons: a distance-field icon of a layer with `icon-overlap` is drawn where it falls, not on a whole
+  pixel, as in MapLibre GL JS, and `renderToSVG` does the same ([#4494]). SDF and stretched icons have the halo and the edge of MapLibre GL JS ([#4405], [#4403]),
   `icon-text-fit-padding` is not scaled by `icon-size` ([#4374]), a fitted icon is not snapped on the axis that it
   stretches ([#4008], [#4176]), and `addImage` keeps a raster image at its own size ([#3966]).
 - Both entries, globe and 3D terrain: zooms near the edge of the globe and past 85.05° keep their place ([#4129],
@@ -111,6 +114,10 @@ This entry covers the changes after 0.13.0 (the tag `v0.13.0`).
 - Both entries, worker renderer: the camera of the page follows the drawn frame on a slow page ([#4248]), a canvas
   read in a `render` listener in WebKit gets that frame ([#4396]), and a page whose engine worker hung starts later
   maps on the main thread ([#4214]). Web fonts of one map no longer draw the labels of another map ([#3906]).
+- `@map-jr/map-jr-gl`: `moving` of the state is `true` from the call of `moveTo()` with `fly` and no
+  duration ([#4487]).
+- Both entries, debug collision: the circles of line labels that `keep-upright` turned lie where MapLibre GL JS puts
+  them, up to 2.3 pixels along the line from where they were ([#4484]).
 - `@map-jr/map-jr-gl/maplibre-compat`: a controlled map with `setTransformCameraUpdate` follows its state through a
   drag, a wheel zoom and a pinch ([#3891], [#3914], [#4115]), a drag that starts on a marker moves the map ([#4314]),
   `load` fires while a page calls `jumpTo` in each frame ([#4482]), and a custom layer in a flat projection gets the
@@ -234,9 +241,14 @@ This entry covers the changes after 0.13.0 (the tag `v0.13.0`).
 [#4455]: https://github.com/map-jr/map-jr-gl/pull/4455
 [#4460]: https://github.com/map-jr/map-jr-gl/pull/4460
 [#4470]: https://github.com/map-jr/map-jr-gl/pull/4470
+[#4471]: https://github.com/map-jr/map-jr-gl/pull/4471
 [#4481]: https://github.com/map-jr/map-jr-gl/pull/4481
 [#4482]: https://github.com/map-jr/map-jr-gl/pull/4482
 [#4483]: https://github.com/map-jr/map-jr-gl/pull/4483
+[#4484]: https://github.com/map-jr/map-jr-gl/pull/4484
+[#4487]: https://github.com/map-jr/map-jr-gl/pull/4487
+[#4490]: https://github.com/map-jr/map-jr-gl/pull/4490
+[#4494]: https://github.com/map-jr/map-jr-gl/pull/4494
 
 ## 0.13.0 (2026-12-08)
 
