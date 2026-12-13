@@ -2,7 +2,8 @@
 // with a pulsing halo. Below the map, it adds a button "Follow", which is shown after a drag ends the follow.
 // The compat entry has no `animations`, `live` sources or `follow`, so the page draws the dot as a Marker, moves it in
 // each frame and moves the camera when the dot leaves the middle of the map, as with MapLibre GL JS. A GeoJSON source
-// that changes in each frame would load its tiles again each time, and `map.loaded()` would never be true.
+// that changes in each frame would load its tiles again each time, and `map.loaded()` would never be true. For the same
+// reason, the trail behind the dot is a line that the page sets again once a second, not in each frame.
 import {Map, Marker} from '@map-jr/map-jr-gl/maplibre-compat';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
@@ -48,6 +49,8 @@ map.getContainer().after(followButton);
 // The dot glides from its last position (`from`) to the new one (`to`) in one second, from the time `since`.
 let from = start, to = start, since = 0;
 let following = true;
+// The trail: the last 120 places where a glide started. Its line ends where the last glide started, so the dot is ahead.
+const trail = [start];
 const shown = () => {
   const t = Math.min(1, (performance.now() - since) / 1000);
   return [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t];
@@ -56,7 +59,16 @@ setInterval(() => {
   from = shown();
   to = nextPosition();
   since = performance.now();
+  trail.push(from);
+  if (trail.length > 120) trail.shift();
+  // One call of setData a second, not one in each frame.
+  map.getSource('me-trail')?.setData({type: 'LineString', coordinates: trail});
 }, 1000);
+map.on('load', () => {
+  map.addSource('me-trail', {type: 'geojson', data: {type: 'LineString', coordinates: [start, start]}});
+  map.addLayer({id: 'me-trail', type: 'line', source: 'me-trail', layout: {'line-cap': 'round', 'line-join': 'round'},
+    paint: {'line-color': '#9cc3ec', 'line-width': 4}});
+});
 const marker = new Marker({element}).setLngLat(start).addTo(map);
 
 const frame = () => {
