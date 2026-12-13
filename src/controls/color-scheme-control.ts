@@ -22,7 +22,7 @@ export class ColorSchemeControl implements Control {
     private followed = false;
     constructor(private instance?: () => MapInstance) {}
     onAdd(map: Map) {
-        const el = this.el = group(), instance = this.instance?.();
+        const el = this.el = group(map), instance = this.instance?.();
         const b = button(el, 'color-scheme', '', '', () => {
             if (!instance) return;
             if (instance.description.colorScheme === 'auto') this.followed = true;

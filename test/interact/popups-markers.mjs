@@ -600,8 +600,8 @@ export default async function popupsMarkers({page, mode}) {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:300px;z-index:9'}));
                 const host = lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 2, bearing: 20, roll: 30}, controls: [navigation(options)], attribution: false});
                 await new Promise(r => host.state.subscribe(s => s.loaded, v => v && r()));
-                for (let i = 0; i < 50 && !el.querySelector('.maplibregl-ctrl-compass svg g'); i++) await new Promise(r => setTimeout(r, 100));
-                out[name] = el.querySelector('.maplibregl-ctrl-compass svg g')?.style.transform;
+                for (let i = 0; i < 50 && !el.querySelector('.map-jr-ctrl-compass svg g'); i++) await new Promise(r => setTimeout(r, 100));
+                out[name] = el.querySelector('.map-jr-ctrl-compass svg g')?.style.transform;
                 host.destroy(); el.remove();
             }
             return out;

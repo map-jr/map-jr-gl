@@ -26,6 +26,33 @@ export default async function controls({page, mode}) {
         });
         check('[main] maplibre-compat: the container, the canvas, the controls, their buttons, markers and popups have their maplibregl-* class names, and remove() takes the name from the container',
             names.missing.length === 0 && names.canvasInMap && !names.left, JSON.stringify(names));
+        // #722: the names of MapLibre GL JS are per map. A map of the main API and a compat map on the same page: only the
+        // elements of the compat map have them, also those made after the start (a popup, the geolocate dot, a state class).
+        const two = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), compat = await import('/dist/map-jr-gl-maplibre-compat.js'), c = await import('/dist/controls.js');
+            const box = left => document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:${left}px;top:0;width:300px;height:200px;z-index:1000`}));
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]};
+            const elA = box(0), elB = box(310);
+            const host = lib.createMap(elA, {renderer: 'main', style, initialView: {center: [0, 0], zoom: 2}, cooperativeGestures: true, attribution: {customAttribution: 'Credits', compact: true},
+                controls: [c.navigation(), c.scale(), c.fullscreen(), c.geolocate(), c.globe(), c.custom({key: 'own', element: Object.assign(document.createElement('div'), {textContent: 'own'})})]});
+            const m = new compat.Map({container: elB, renderer: 'main', style, center: [0, 0], zoom: 2, cooperativeGestures: true, attributionControl: {customAttribution: 'Credits', compact: true}});
+            for (const control of [new compat.NavigationControl(), new compat.ScaleControl(), new compat.FullscreenControl(), new compat.GeolocateControl(), new compat.GlobeControl()]) m.addControl(control);
+            new compat.Marker().setLngLat([0, 0]).setPopup(new compat.Popup().setText('A popup')).addTo(m).togglePopup();
+            host.overlay(Object.assign(document.createElement('div'), {textContent: 'A marker'}), {lngLat: [0, 0]});
+            host.overlay(Object.assign(document.createElement('div'), {textContent: 'A popup'}), {lngLat: [10, 0], popup: true, onClose() {}});
+            await new Promise(r => m.once('load', r));
+            for (let i = 0; i < 50 && !(elA.querySelector('.map-jr-ctrl-compass') && elA.querySelector('.map-jr-popup')); i++) await new Promise(r => setTimeout(r, 100));
+            // Elements and classes that come later: the expanded credits, and the class of the globe button.
+            for (const el of [elA, elB]) { el.querySelector('.map-jr-ctrl-attrib-button')?.click(); el.querySelector('.map-jr-ctrl-globe')?.click(); }
+            await new Promise(r => setTimeout(r, 300));
+            const names = el => [el, ...el.querySelectorAll('*')].flatMap(e => [...e.classList].filter(n => n.startsWith('maplibregl-')));
+            const out = {main: [...new Set(names(elA))], compat: names(elB).length, mainJr: elA.querySelectorAll('.map-jr-ctrl-globe-enabled,.map-jr-ctrl-attrib,.map-jr-popup,.map-jr-marker,.map-jr-ctrl-compass').length,
+                compatPairs: ['ctrl-globe-enabled', 'ctrl-attrib', 'popup', 'marker', 'ctrl-compass', 'ctrl-top-right', 'map', 'cooperative-gesture-screen', 'ctrl-scale'].filter(n => !elB.querySelector(`.maplibregl-${n}.map-jr-${n}`) && !elB.matches(`.maplibregl-${n}`))};
+            host.destroy(); m.remove(); elA.remove(); elB.remove();
+            return out;
+        });
+        check('[main] a map of the main API has no maplibregl-* class name, and a compat map on the same page has them next to the map-jr-* names (#722)',
+            two.main.length === 0 && two.mainJr === 5 && two.compat > 20 && two.compatPairs.length === 0, JSON.stringify(two));
     }
     // Each button has a span maplibregl-ctrl-icon, and a page that sets a background-image on it sees that image in place of the library's icon (#758).
     if (mode === 'main') {

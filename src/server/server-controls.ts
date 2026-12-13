@@ -115,8 +115,8 @@ export function controlsMarkup(o: FirstViewControls): string {
 export function controlsParts(o: FirstViewControls): {css: string; markup: string} {
     const auto = o.colorScheme === 'auto', scope = auto && o.darkModeSelector ? darkScope(o.darkModeSelector) : undefined;
     const ui = (key: string, text: string) => esc(typeof o.locale?.[key] === 'string' ? o.locale[key] : text);
-    const group = (inner: string) => `<div class="${cls('ctrl', 'ctrl-group')}">${inner}</div>`;
-    const button = (kind: string, label: string, body: string, attrs = '', klass = cls('ctrl-' + kind)) => `<button class="${klass}" type="button" title="${label}" aria-label="${label}"${attrs}><span class="${cls('ctrl-icon')}">${body}</span></button>`;
+    const group = (inner: string) => `<div class="${cls(null, 'ctrl', 'ctrl-group')}">${inner}</div>`;
+    const button = (kind: string, label: string, body: string, attrs = '', klass = cls(null, 'ctrl-' + kind)) => `<button class="${klass}" type="button" title="${label}" aria-label="${label}"${attrs}><span class="${cls(null, 'ctrl-icon')}">${body}</span></button>`;
     const rules: string[] = [], rule = (r: string) => { if (!rules.includes(r)) rules.push(r); };
     const corners: Record<string, string[]> = {};
     const maxZoom = o.maxZoom ?? 22, minZoom = o.minZoom ?? -2;
@@ -140,7 +140,7 @@ export function controlsParts(o: FirstViewControls): {css: string; markup: strin
                 rule(`.map-jr-ssr-r${key}{transform:${turn}}`);
                 html += group(button('compass', ui('NavigationControl.ResetBearing', 'Reset bearing to north'), compass(view, key)));
             }
-            html = `<div class="${cls('ctrl')} map-jr-ssr-nav">${html}</div>`;
+            html = `<div class="${cls(null, 'ctrl')} map-jr-ssr-nav">${html}</div>`;
         } else if (m[1] === 'scale') {
             // The bar, as ScaleControl computes it: the largest 1, 2, 3 or 5 times a power of ten that fits in `maxWidth`.
             const mpp = EARTH_CIRCUMFERENCE * Math.cos(o.lat * Math.PI / 180) / (512 * 2 ** o.zoom), system = options.unit ?? 'metric';
@@ -149,7 +149,7 @@ export function controlsParts(o: FirstViewControls): {css: string; markup: strin
             const pow = 10 ** Math.floor(Math.log10(max)), lead = max / pow, nice = (lead >= 5 ? 5 : lead >= 3 ? 3 : lead >= 2 ? 2 : 1) * pow, width = nice * per / mpp + 'px';
             if (Number.isFinite(nice * per / mpp)) {
                 rule(`.map-jr-ssr-s${name(width)}{width:${width};--map-jr-scale:${width}}`);
-                html = `<div class="${cls('ctrl', 'ctrl-scale')} map-jr-ssr-s${name(width)}">${nice >= 1 ? nice : +nice.toPrecision(1)}\u00a0${ui('ScaleControl.' + unit, UNITS[unit])}</div>`;
+                html = `<div class="${cls(null, 'ctrl', 'ctrl-scale')} map-jr-ssr-s${name(width)}">${nice >= 1 ? nice : +nice.toPrecision(1)}\u00a0${ui('ScaleControl.' + unit, UNITS[unit])}</div>`;
             }
         } else if (m[1] === 'fullscreen') {
             html = group(button('fullscreen', ui('FullscreenControl.Enter', 'Enter fullscreen'), ICONS.fullscreen, ' aria-pressed="false"'));
@@ -157,7 +157,7 @@ export function controlsParts(o: FirstViewControls): {css: string; markup: strin
             html = group(button('terrain', ui(o.terrain ? 'TerrainControl.Disable' : 'TerrainControl.Enable', o.terrain ? 'Disable terrain' : 'Enable terrain'), ICONS.terrain));
         } else if (m[1] === 'globe') {
             const on = o.projection?.type === 'globe';
-            html = group(button('globe', ui(on ? 'GlobeControl.Disable' : 'GlobeControl.Enable', on ? 'Disable globe' : 'Enable globe'), ICONS.globe, ` aria-pressed="${on}"`, cls(on ? 'ctrl-globe-enabled' : 'ctrl-globe')));
+            html = group(button('globe', ui(on ? 'GlobeControl.Disable' : 'GlobeControl.Enable', on ? 'Disable globe' : 'Enable globe'), ICONS.globe, ` aria-pressed="${on}"`, cls(null, on ? 'ctrl-globe-enabled' : 'ctrl-globe')));
         } else if (m[1] === 'geolocate') {
             html = group(button('geolocate', ui('GeolocateControl.FindMyLocation', 'Find my location'), ICONS.geolocate, options.trackUserLocation ? ' aria-pressed="false"' : ''));
         } else if (m[1] === 'colorScheme') {
@@ -176,7 +176,7 @@ export function controlsParts(o: FirstViewControls): {css: string; markup: strin
     const credits = o.credits ? [...new Set([...o.credits, ...[o.attribution?.customAttribution ?? []].flat().map(a => a.trim()).filter(Boolean)])].map(cleanCredits).filter(Boolean).join(' | ') : '';
     if (credits) {
         const forced = o.attribution?.compact, inner = credits.replace(/<a href="([^"]*)">/g, '<a href="$1" target="_blank" rel="noopener noreferrer">');
-        const form = (compact: boolean, mark = '') => `<div class="${cls('ctrl', 'ctrl-attrib')}${compact ? ' ' + cls('compact', 'compact-show') : ''}${mark}"><button class="${cls('ctrl-attrib-button')}" type="button" title="${ui('AttributionControl.ToggleAttribution', 'Map data credits')}" aria-label="${ui('AttributionControl.ToggleAttribution', 'Toggle map data credits')}"${compact ? ' aria-expanded="true"' : ''}>i</button><div class="${cls('ctrl-attrib-inner')}">${inner}</div></div>`;
+        const form = (compact: boolean, mark = '') => `<div class="${cls(null, 'ctrl', 'ctrl-attrib')}${compact ? ' ' + cls(null, 'compact', 'compact-show') : ''}${mark}"><button class="${cls(null, 'ctrl-attrib-button')}" type="button" title="${ui('AttributionControl.ToggleAttribution', 'Map data credits')}" aria-label="${ui('AttributionControl.ToggleAttribution', 'Toggle map data credits')}"${compact ? ' aria-expanded="true"' : ''}>i</button><div class="${cls(null, 'ctrl-attrib-inner')}">${inner}</div></div>`;
         (corners['bottom-right'] ??= []).unshift(forced !== undefined ? form(forced) : form(false, ' map-jr-ssr-w') + form(true, ' map-jr-ssr-n'));
         // (The map limits the width of the credits to that of the element less 30 pixels; a browser without `cqw` takes the width of the window.
         // It folds them when `clientWidth`, the width rounded to a whole pixel, is 640 or less, so the query ends at 640.5. Both forms have the
@@ -192,6 +192,6 @@ export function controlsParts(o: FirstViewControls): {css: string; markup: strin
     // (With a selector the layer has no class `map-jr-auto`, which the rules of the media query of another first view on the page select.)
     const key = textKey(`${o.colorScheme}${scope?.at ?? ''}`);
     const scheme = o.colorScheme === 'dark' ? ' map-jr-dark' : auto && !scope ? ' map-jr-auto' : '';
-    const layer = CORNERS.filter(c => corners[c]).map(c => `<div class="${cls('ctrl-' + c)}">${corners[c].join('')}</div>`).join('');
+    const layer = CORNERS.filter(c => corners[c]).map(c => `<div class="${cls(null, 'ctrl-' + c)}">${corners[c].join('')}</div>`).join('');
     return {css: `${sheets(auto, key, scope?.at)}\n${own.join('\n')}`, markup: `<div data-map-jr-ssr=""${scope?.attr ?? ''} class="map-jr-map map-jr-glass${scheme} map-jr-k${key} map-jr-ssr-layer">${layer}</div>`};
 }

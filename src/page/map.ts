@@ -393,7 +393,7 @@ export class Map {
         (this as any).__v_skip = true; // (Vue does not make the map reactive: its proxies cannot be posted, #242)
         // As in MapLibre GL JS, a class gives the container `position: relative` and `overflow: hidden` (a frame from before
         // a shrink must not spill out). A style rule applies also to a container that is attached to the page later (#201).
-        const mapClass = cls('map').split(' ');
+        const mapClass = cls(this, 'map').split(' ');
         c.classList.add(...mapClass);
         this.canvas = document.createElement('canvas');
         this.canvas.className = 'map-jr-canvas';
@@ -441,7 +441,7 @@ export class Map {
         const still = options.interactive === false;
         if (still) this.canvas.style.touchAction = '';
         // As in MapLibre's CSS, an interactive map shows `grab`, and `grabbing` while the button is down; setCursor() overrides it.
-        else this.canvas.classList.add(...cls('interactive').split(' '));
+        else this.canvas.classList.add(...cls(this, 'interactive').split(' '));
         for (const k of ['dragPan', 'scrollZoom', 'doubleClickZoom', 'dragRotate', 'touchZoomRotate', 'touchPitch', 'keyboard', 'boxZoom'] as const) {
             if (options[k] === false || still) this[k].disable();
             if (still) this[k].wake = () => { this.canvas.style.touchAction = 'none'; };
@@ -455,7 +455,7 @@ export class Map {
         this.styles();
         for (const pos of ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const) {
             const corner = this.corners[pos] = document.createElement('div');
-            corner.className = cls('ctrl-' + pos);
+            corner.className = cls(this, 'ctrl-' + pos);
             c.appendChild(corner);
             this.cleanup.push(() => corner.remove());
         }
@@ -2900,7 +2900,7 @@ export class Map {
             if (inert) return;
             // Shift and drag: a box to zoom to.
             if (e.shiftKey && e.button === 0 && e.pointerType === 'mouse' && this.boxZoom.isEnabled()) {
-                box = {x: p.x, y: p.y, el: this.container.appendChild(Object.assign(document.createElement('div'), {className: cls('boxzoom')}))};
+                box = {x: p.x, y: p.y, el: this.container.appendChild(Object.assign(document.createElement('div'), {className: cls(this, 'boxzoom')}))};
                 box.el.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;border:2px dotted #202020;background:rgba(255,255,255,.3);pointer-events:none;z-index:2';
                 this.boxZoom.active = true;
                 this.fire('boxzoomstart', {originalEvent: e});

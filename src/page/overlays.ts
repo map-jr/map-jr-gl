@@ -1,7 +1,7 @@
 import {toLngLat, type LngLatLike} from '../geo/geo.ts';
 import {LngLat, lngLat} from '../geo/lnglat.ts';
 import type {Map, PointLike} from './map.ts';
-import {cls, ui} from '../controls/controls.ts';
+import {cls, maplibreNames, ui} from '../controls/controls.ts';
 import {Evented} from './evented.ts';
 import {setPageHTML, trustedHTML} from './trusted.ts';
 import type {Anchor} from '../style/markers.ts';
@@ -145,17 +145,17 @@ export class Popup extends Overlay {
     constructor(readonly options: PopupOptions = {}) {
         super();
         this.anchor = options.anchor ?? 'bottom';
-        this.el.className = `${cls('popup')} ${options.className ?? ''}`.trim();
+        this.el.className = `${cls(this, 'popup')} ${options.className ?? ''}`.trim();
         // (Markers and popups are above the map and below the controls, which have z-index 2, as in MapLibre GL JS.)
         this.el.style.cssText = 'z-index:1;pointer-events:none';
         const box = this.box;
-        box.className = cls('popup-content');
+        box.className = cls(this, 'popup-content');
         box.style.cssText = `pointer-events:auto;position:relative;background:var(--map-popup-background,var(--map-jr-popup-bg,#fff));color:var(--map-popup-color,var(--map-jr-popup-fg,#222));border-radius:var(--map-jr-popup-radius,8px);padding:10px 12px;font:13px/1.4 system-ui,sans-serif;box-shadow:var(--map-jr-popup-ring,0 0 #0000),0 2px 12px rgba(0,0,0,.22);max-width:${options.maxWidth ?? '240px'};margin:8px`;
         box.appendChild(this.content);
-        this.tip.className = cls('popup-tip');
+        this.tip.className = cls(this, 'popup-tip');
         box.appendChild(this.tip);
         if (options.closeButton !== false) {
-            const b = Object.assign(document.createElement('button'), {type: 'button', textContent: '\u00d7', className: cls('popup-close-button')});
+            const b = Object.assign(document.createElement('button'), {type: 'button', textContent: '\u00d7', className: cls(this, 'popup-close-button')});
             b.setAttribute('aria-label', 'Close popup');
             b.style.cssText = 'position:absolute;top:3px;right:3px;width:22px;height:22px;border:0;border-radius:4px;background:none;font:18px/22px system-ui,sans-serif;text-align:center;cursor:pointer;color:inherit;opacity:.7;padding:0;margin:0';
             // The text keeps clear of the button.
@@ -369,11 +369,11 @@ export class Marker extends Overlay {
             this.el.setAttribute('aria-label', 'Map marker');
             this.ownPin = true;
         }
-        this.el.classList.add('map-jr-marker', 'maplibregl-marker', ...(options.className?.split(' ').filter(Boolean) ?? []));
+        this.el.classList.add(...cls(this, 'marker').split(' '), ...(options.className?.split(' ').filter(Boolean) ?? []));
         this.el.style.zIndex = '1';
         this.setOpacity(options.opacity, options.opacityWhenCovered);
         // A marker whose position is on the far side of the globe, or behind 3D terrain, takes `opacityWhenCovered` and the
-        // class `map-jr-marker-occluded` (`maplibregl-marker-covered`), as in MapLibre GL JS. (`occludedOpacity` of the
+        // class `map-jr-marker-occluded` (and `maplibregl-marker-covered` in the compat entry), as in MapLibre GL JS. (`occludedOpacity` of the
         // main API sets `opacityWhenCovered`.) Otherwise the opacity stays as it is. A marker whose position is more than 100 px
         // outside the view is not tested, because the test of 3D terrain costs 40 height samples.
         // It keeps its opacity until it comes back.
@@ -387,7 +387,7 @@ export class Marker extends Overlay {
             this.isCovered = covered;
             this.el.style.opacity = covered ? this.opacityCovered : this.opacityShown;
             this.el.classList.toggle('map-jr-marker-occluded', covered);
-            this.el.classList.toggle('maplibregl-marker-covered', covered);
+            if (maplibreNames(this)) this.el.classList.toggle('maplibregl-marker-covered', covered);
         };
         // As in MapLibre GL JS, a click on a marker is also a `click` of the map, so that a popup with `closeOnClick` closes
         // (#198). The marker's own `click` comes before it. The map listens on its canvas only, so the marker fires the
