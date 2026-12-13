@@ -1547,7 +1547,11 @@ function followLine(
     let bend = 0, t0 = 0, tn = 0;
     for (let i = 0; i < ad.length; i++) {
         const a = ad[i] * size, mid = pen + a / 2;
-        while (seg < n - 1 && cum[seg] < mid) seg++;
+        // (A glyph at a point of the line takes the direction of the piece that ends there, as in MapLibre GL JS
+        // (`placeGlyphAlongLine`), and a piece of no length has none. The only glyph of a line, as a line of Arabic that the
+        // browser shapes, is at the anchor, where the rounded anchor bends the line: an error of 1e-14 px chose the piece
+        // after it in some frames, and the text turned back and forth by the bend while the map rotated, #4511.)
+        while (seg < n - 1 && (cum[seg] < mid - 1e-6 || cum[seg] === cum[seg - 1])) seg++;
         const len = cum[seg] - cum[seg - 1] || 1, t = mid - cum[seg - 1];
         let upright: number[] | undefined;
         const sl = Math.hypot(xs[seg] - xs[seg - 1], ys[seg] - ys[seg - 1]) || 1;
