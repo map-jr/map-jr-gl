@@ -1284,13 +1284,27 @@ try {
             await page.locator('[aria-label="Color scheme of the map"] [data-choice="light"]').click();
             // After a use of the panel, the wheel zooms the map (the map leaves cooperative gestures).
             check('home page: after a use of the panel the map has no cooperative gestures', await page.evaluate(() => document.querySelector('[data-home-map]').__homeMap.description.cooperativeGestures !== true));
-            // The panel has nine sections, and each trigger is inside the panel.
+            // The panel has ten sections, and each trigger is inside the panel.
             const sections = await page.locator('[data-home-demo]').evaluate(panel => {
                 const box = panel.getBoundingClientRect();
                 const triggers = [...panel.querySelectorAll('[data-slot="trigger"]')].map(trigger => trigger.getBoundingClientRect());
                 return {count: triggers.length, inside: triggers.every(trigger => trigger.left >= box.left - 0.5 && trigger.right <= box.right + 0.5)};
             });
-            check('home page: the panel has nine sections inside it', sections.count === 9 && sections.inside, JSON.stringify(sections));
+            check('home page: the panel has ten sections inside it', sections.count === 10 && sections.inside, JSON.stringify(sections));
+            // Vehicle: the switch sets a live source with a trail, the animations and a follow, and the switch "Follow" the follow.
+            await section('Vehicle');
+            await page.locator('[data-home-vehicle]').click();
+            const vehicle = await page.waitForFunction(() => {
+                const description = document.querySelector('[data-home-map]').__homeMap.description;
+                return description.sources?.vehicle?.live?.trail && description.animations?.length === 2 && description.data?.vehicle?.id === 'bus';
+            }, null, {timeout: 10000}).then(() => true, () => false);
+            check('home page: the switch of the section Vehicle sets a live source with a trail, two animations and a vehicle', vehicle);
+            await page.locator('[data-home-follow]').click();
+            const followed = await page.waitForFunction(() => document.querySelector('[data-home-map]').__homeMap.description.follow?.id === 'bus', null, {timeout: 10000}).then(() => true, () => false);
+            check('home page: the switch "Follow" sets the follow of the vehicle, and the code shows it', followed && (await page.locator('[data-home-code]').textContent()).includes("follow: {source: 'vehicle', id: 'bus'}"));
+            await page.locator('[data-home-vehicle]').click();
+            const gone = await page.waitForFunction(() => { const description = document.querySelector('[data-home-map]').__homeMap.description; return !description.animations?.length && !description.follow; }, null, {timeout: 10000}).then(() => true, () => false);
+            check('home page: the switch of the section Vehicle off takes the vehicle and its follow away', gone);
             // Markers: "+1,000" adds the symbol layer of the markers, which fills in over a few frames.
             await section('Markers');
             await page.locator('[data-home-add="1000"]').click();

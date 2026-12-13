@@ -48,6 +48,8 @@ const engaged = ref(false);
 // What a click on the map does (the section Click of the panel): a popup of HomeMap.vue, or a marker that the panel adds.
 const clickMode = ref<'popup' | 'marker'>('popup');
 const click = shallowRef<HomeClick>();
+// The map ended its follow of the vehicle (a drag or a move of the camera), for the panel. A new object each time.
+const followEnded = shallowRef<object>();
 const map = useTemplateRef<{instance: () => any}>('map');
 const instance = () => map.value?.instance() ?? null;
 // The space between the sections below the map and around them.
@@ -71,11 +73,11 @@ const gap = 'py-16 space-y-16 lg:py-24 lg:space-y-24';
         </div>
       </div>
       <div class="sticky top-(--ui-header-height) z-5 h-[44svh] min-h-68 overflow-hidden border-y border-accented lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:h-[calc(100svh-var(--ui-header-height))] lg:border-y-0 lg:border-s">
-        <HomeMap ref="map" :map-props="mapProps" :cooperative="!engaged" :popups="clickMode === 'popup'" @click="click = $event" :camera="camera" :scheme="scheme" @state="mapState = $event" @renderer="renderer = $event" @view="view = $event" @style="pickedStyle = {id: $event}" />
+        <HomeMap ref="map" :map-props="mapProps" :cooperative="!engaged" :popups="clickMode === 'popup'" @click="click = $event" @followend="followEnded = {}" :camera="camera" :scheme="scheme" @state="mapState = $event" @renderer="renderer = $event" @view="view = $event" @style="pickedStyle = {id: $event}" />
         <HomeServerRender v-if="serverUsed" v-show="stageView === 'server'" :active="stageView === 'server'" :tuned="tuned" :map-props="mapProps" :view="view" :camera="camera" :scheme="scheme" />
       </div>
       <div class="min-w-0 px-4 pt-5 pb-7 lg:col-start-1 lg:row-start-2 lg:pt-6 lg:pr-8 lg:pb-8 lg:pl-9">
-        <HomeDemo :map="instance" :view="view" :renderer="renderer" :map-state="mapState" :picked-style="pickedStyle" :click="click" @engaged="engaged = true" @update:click-mode="clickMode = $event" @update:map-props="mapProps = $event" @update:camera="camera = $event" @update:scheme="scheme = $event" @update:stage-view="stageView = $event" @update:tuned="tuned = $event" />
+        <HomeDemo :map="instance" :view="view" :renderer="renderer" :map-state="mapState" :picked-style="pickedStyle" :click="click" :follow-ended="followEnded" @engaged="engaged = true" @update:click-mode="clickMode = $event" @update:map-props="mapProps = $event" @update:camera="camera = $event" @update:scheme="scheme = $event" @update:stage-view="stageView = $event" @update:tuned="tuned = $event" />
       </div>
     </div>
 

@@ -1,7 +1,8 @@
 # Show a moving location dot that the map follows
 
 This example shows a location dot with a pulsing halo, which glides to each new position of a simulated GPS while the
-center of the map follows it. A line behind the dot shows its last two minutes. A drag ends the follow, and a button "Follow" starts it again.
+center of the map follows it. A line behind the dot shows its last two minutes, and a dashed line shows the road, with
+dashes that move along it. A drag ends the follow, and a button "Follow" starts it again.
 
 <!-- example:animation:start -->
 **Map Jr**
@@ -34,6 +35,13 @@ const located = lngLat => ({
   geometry: {type: 'Point', coordinates: lngLat},
 });
 
+// The road of the car, with dashes that move toward its end.
+const route = {
+  type: 'Feature',
+  properties: {},
+  geometry: {type: 'LineString', coordinates: [FROM, TO]},
+};
+
 // A point of a `live` source glides from its last position to a new one in
 // `glide` milliseconds, and `trail` keeps its last 120 positions (two minutes
 // here) as a line, which ends at the point in every frame.
@@ -41,6 +49,13 @@ const sources = {
   me: {type: 'geojson', live: {glide: 1000, trail: {positions: 120}}},
 };
 const layers = [
+  // The dashed line of the road, under the trail.
+  {
+    id: 'route',
+    type: 'line',
+    source: 'route',
+    paint: {'line-color': '#1d6fdc', 'line-width': 4, 'line-dasharray': [3, 4]},
+  },
   // A line layer on the live source draws the trail.
   {
     id: 'me-trail',
@@ -68,7 +83,8 @@ const layers = [
   },
 ];
 // The halo grows from 8 to 24 pixels and fades out in 1.5 seconds, and starts
-// again.
+// again. The dashes of the road move by one period (3 + 4 line widths) each
+// second, so the loop has no jump.
 const animations = [
   {
     layer: 'me-halo',
@@ -76,6 +92,7 @@ const animations = [
     duration: 1500,
     easing: 'ease-out',
   },
+  {layer: 'route', paint: {'line-dash-offset': [0, 7]}, duration: 1000},
 ];
 const FOLLOW = {source: 'me', id: 'me'};
 
@@ -94,7 +111,7 @@ const map = createMap(container, {
   sources,
   layers,
   animations,
-  data: {me: located(start)},
+  data: {me: located(start), route},
   follow: FOLLOW,
   // A drag or `moveTo` ends the follow. The map does not follow the dot again
   // while `follow` stays the same, so the page removes it here.
@@ -108,7 +125,10 @@ followButton.onclick = () => {
   map.patch({follow: FOLLOW});
   followButton.hidden = true;
 };
-setInterval(() => map.patch({data: {me: located(nextPosition())}}), 1000);
+setInterval(
+  () => map.patch({data: {me: located(nextPosition()), route}}),
+  1000,
+);
 ```
 
 **MapLibre**
@@ -276,6 +296,13 @@ const located = lngLat => ({
   geometry: {type: 'Point', coordinates: lngLat},
 });
 
+// The road of the car, with dashes that move toward its end.
+const route = {
+  type: 'Feature',
+  properties: {},
+  geometry: {type: 'LineString', coordinates: [FROM, TO]},
+};
+
 // A point of a `live` source glides from its last position to a new one in
 // `glide` milliseconds, and `trail` keeps its last 120 positions (two minutes
 // here) as a line, which ends at the point in every frame.
@@ -283,6 +310,13 @@ const sources = {
   me: {type: 'geojson', live: {glide: 1000, trail: {positions: 120}}},
 };
 const layers = [
+  // The dashed line of the road, under the trail.
+  {
+    id: 'route',
+    type: 'line',
+    source: 'route',
+    paint: {'line-color': '#1d6fdc', 'line-width': 4, 'line-dasharray': [3, 4]},
+  },
   // A line layer on the live source draws the trail.
   {
     id: 'me-trail',
@@ -310,7 +344,8 @@ const layers = [
   },
 ];
 // The halo grows from 8 to 24 pixels and fades out in 1.5 seconds, and starts
-// again.
+// again. The dashes of the road move by one period (3 + 4 line widths) each
+// second, so the loop has no jump.
 const animations = [
   {
     layer: 'me-halo',
@@ -318,6 +353,7 @@ const animations = [
     duration: 1500,
     easing: 'ease-out',
   },
+  {layer: 'route', paint: {'line-dash-offset': [0, 7]}, duration: 1000},
 ];
 const FOLLOW = {source: 'me', id: 'me'};
 
@@ -344,7 +380,7 @@ onUnmounted(() => clearInterval(timer));
     :sources="sources"
     :layers="layers"
     :animations="animations"
-    :data="{me: here}"
+    :data="{me: here, route}"
     :follow="following ? FOLLOW : null"
     :attribution="{compact: true}"
     @followend="following = false"
@@ -382,6 +418,13 @@ const located = lngLat => ({
   geometry: {type: 'Point', coordinates: lngLat},
 });
 
+// The road of the car, with dashes that move toward its end.
+const route = {
+  type: 'Feature',
+  properties: {},
+  geometry: {type: 'LineString', coordinates: [FROM, TO]},
+};
+
 // A point of a `live` source glides from its last position to a new one in
 // `glide` milliseconds, and `trail` keeps its last 120 positions (two minutes
 // here) as a line, which ends at the point in every frame.
@@ -389,6 +432,13 @@ const sources = {
   me: {type: 'geojson', live: {glide: 1000, trail: {positions: 120}}},
 };
 const layers = [
+  // The dashed line of the road, under the trail.
+  {
+    id: 'route',
+    type: 'line',
+    source: 'route',
+    paint: {'line-color': '#1d6fdc', 'line-width': 4, 'line-dasharray': [3, 4]},
+  },
   // A line layer on the live source draws the trail.
   {
     id: 'me-trail',
@@ -416,7 +466,8 @@ const layers = [
   },
 ];
 // The halo grows from 8 to 24 pixels and fades out in 1.5 seconds, and starts
-// again.
+// again. The dashes of the road move by one period (3 + 4 line widths) each
+// second, so the loop has no jump.
 const animations = [
   {
     layer: 'me-halo',
@@ -424,6 +475,7 @@ const animations = [
     duration: 1500,
     easing: 'ease-out',
   },
+  {layer: 'route', paint: {'line-dash-offset': [0, 7]}, duration: 1000},
 ];
 const FOLLOW = {source: 'me', id: 'me'};
 const start = nextPosition();
@@ -446,7 +498,7 @@ export default function Animation() {
         sources={sources}
         layers={layers}
         animations={animations}
-        data={{me: here}}
+        data={{me: here, route}}
         follow={following ? FOLLOW : null}
         attribution={{compact: true}}
         onFollowEnd={() => setFollowing(false)}
@@ -483,6 +535,13 @@ export default function Animation() {
     geometry: {type: 'Point', coordinates: lngLat},
   });
 
+  // The road of the car, with dashes that move toward its end.
+  const route = {
+    type: 'Feature',
+    properties: {},
+    geometry: {type: 'LineString', coordinates: [FROM, TO]},
+  };
+
   // A point of a `live` source glides from its last position to a new one in
   // `glide` milliseconds, and `trail` keeps its last 120 positions (two minutes
   // here) as a line, which ends at the point in every frame.
@@ -490,6 +549,17 @@ export default function Animation() {
     me: {type: 'geojson', live: {glide: 1000, trail: {positions: 120}}},
   };
   const layers = [
+    // The dashed line of the road, under the trail.
+    {
+      id: 'route',
+      type: 'line',
+      source: 'route',
+      paint: {
+        'line-color': '#1d6fdc',
+        'line-width': 4,
+        'line-dasharray': [3, 4],
+      },
+    },
     // A line layer on the live source draws the trail.
     {
       id: 'me-trail',
@@ -517,7 +587,8 @@ export default function Animation() {
     },
   ];
   // The halo grows from 8 to 24 pixels and fades out in 1.5 seconds, and starts
-  // again.
+  // again. The dashes of the road move by one period (3 + 4 line widths) each
+  // second, so the loop has no jump.
   const animations = [
     {
       layer: 'me-halo',
@@ -525,6 +596,7 @@ export default function Animation() {
       duration: 1500,
       easing: 'ease-out',
     },
+    {layer: 'route', paint: {'line-dash-offset': [0, 7]}, duration: 1000},
   ];
   const FOLLOW = {source: 'me', id: 'me'};
 
@@ -543,7 +615,7 @@ export default function Animation() {
     sources,
     layers,
     animations,
-    data: {me: here},
+    data: {me: here, route},
     follow: following ? FOLLOW : null,
     // A drag or `moveTo` ends the follow. The map does not follow the dot again
     // while `follow` stays the same, so the page sets it to null here.
@@ -604,6 +676,15 @@ export default function Animation() {
     geometry: {type: 'Point', coordinates: lngLat},
   });
 
+  // The road of the car, with
+  // dashes that move toward its
+  // end.
+  const route = {
+    type: 'Feature',
+    properties: {},
+    geometry: {type: 'LineString', coordinates: [FROM, TO]},
+  };
+
   // A point of a `live` source
   // glides from its last position
   // to a new one in `glide`
@@ -616,6 +697,18 @@ export default function Animation() {
     me: {type: 'geojson', live: {glide: 1000, trail: {positions: 120}}},
   };
   const layers = [
+    // The dashed line of the
+    // road, under the trail.
+    {
+      id: 'route',
+      type: 'line',
+      source: 'route',
+      paint: {
+        'line-color': '#1d6fdc',
+        'line-width': 4,
+        'line-dasharray': [3, 4],
+      },
+    },
     // A line layer on the live
     // source draws the trail.
     {
@@ -646,6 +739,10 @@ export default function Animation() {
   // The halo grows from 8 to 24
   // pixels and fades out in 1.5
   // seconds, and starts again.
+  // The dashes of the road move
+  // by one period (3 + 4 line
+  // widths) each second, so the
+  // loop has no jump.
   const animations = [
     {
       layer: 'me-halo',
@@ -653,6 +750,7 @@ export default function Animation() {
       duration: 1500,
       easing: 'ease-out',
     },
+    {layer: 'route', paint: {'line-dash-offset': [0, 7]}, duration: 1000},
   ];
   const FOLLOW = {source: 'me', id: 'me'};
 
@@ -662,7 +760,7 @@ export default function Animation() {
   map.sources = sources;
   map.layers = layers;
   map.animations = animations;
-  map.data = {me: located(nextPosition())};
+  map.data = {me: located(nextPosition()), route};
   map.follow = FOLLOW;
 
   // A drag or `moveTo` ends the
@@ -680,7 +778,7 @@ export default function Animation() {
     map.follow = FOLLOW;
     followButton.hidden = true;
   };
-  setInterval(() => (map.data = {me: located(nextPosition())}), 1000);
+  setInterval(() => (map.data = {me: located(nextPosition()), route}), 1000);
 </script>
 ```
 <!-- example:animation:end -->
@@ -698,6 +796,11 @@ export default function Animation() {
   `me-trail` on the source `me` draws them. The line ends where the dot is drawn in each frame, so it has no gap behind
   the dot and does not run ahead of it while the dot glides. See
   [The trail of a live point](../reference/description.md#the-trail-of-a-live-point).
+- The layer `route` draws the road as a dashed line, and the second item of `animations` moves its dashes. The paint
+  property `line-dash-offset` is in line widths, so an animation from `0` to the sum of `line-dasharray` (3 + 4 = 7)
+  moves the dashes by one period in each pass, and the loop has no jump. A value that grows moves the dashes toward the
+  end of the line, and `[7, 0]` moves them toward its start. Both entries draw `line-dash-offset`, and MapLibre GL JS
+  rejects it; see [MapLibre differences](../reference/maplibre-differences.md#the-paint-property-line-dash-offset).
 - [`follow`](../reference/description.md#follow-and-onfollowend) keeps the center of the map on the point with the
   `id` `me` of the source `me`, in each frame. The user can still zoom, rotate and tilt the map.
 - A drag or a call of [`moveTo`](../reference/map.md#moveto) ends the follow and calls `onFollowEnd`. The map does not
@@ -722,7 +825,9 @@ places where a glide started.
 - Only `circle` and `symbol` layers draw a `live` source, and `line` layers draw its trails. A symbol layer draws its
   icons without collision, and its text only when `text-allow-overlap` and `text-ignore-placement` are both `true`.
 - A trail keeps at most 10,000 positions, and it does not draw `line-gradient`. With 3D terrain, the map does not draw the trail.
-- `onClick`, hover and queries do not find the points of a `live` source.
+- [`onClick`](../reference/description.md#onclick), `state.hover` and [`queryFeatures`](../reference/map.md#queryfeatures)
+  find the points of a `live` source where a `circle` layer draws them now, with their current properties. They do not
+  find a trail.
 
 ## Variations
 
@@ -781,40 +886,33 @@ const located = lngLat => {
 When the car turns back at the end of its road, the dot runs on past the end for one second and then blends back over
 one second.
 
-### Move dashes along a line
+### Draw the car as an arrow
 
-The paint property `line-dash-offset` moves the dashes of a line, in line widths. An animation
-from `0` to the sum of the `line-dasharray` (here 3 + 4 = 7) moves the dashes by one period in each pass, so the loop has
-no jump. Add a dashed line layer to `layers` and an item to `animations`:
+A `symbol` layer draws a live point as an icon, and `icon-rotate` turns the icon with the `heading` of the feature. The
+icon of a live point is drawn without collision, so it never hides. This variation needs the `heading` of the previous
+variation. Replace the layer `me-dot` with a symbol layer, and add `images`:
 
 ```js
-const route = {
-  type: 'Feature',
-  properties: {},
-  geometry: {type: 'LineString', coordinates: [FROM, TO]},
+// The arrow points up (north) and turns by the heading of the car.
+const images = {
+  car: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#2f7fd1" stroke="#fff" stroke-width="1.5" stroke-linejoin="round" d="M12 2.5 19 20 12 16 5 20z"/></svg>',
 };
-const layers = [
-  // … the layers of the example, and:
-  {
-    id: 'route',
-    type: 'line',
-    source: 'route',
-    paint: {
-      'line-color': '#1d6fdc',
-      'line-width': 4,
-      'line-dasharray': [3, 4],
-    },
+const arrow = {
+  id: 'me-dot',
+  type: 'symbol',
+  source: 'me',
+  layout: {
+    'icon-image': 'car',
+    'icon-size': 1.2,
+    'icon-rotate': ['get', 'heading'],
+    'icon-rotation-alignment': 'map',
   },
-];
-const animations = [
-  // The dashes move toward the end of the route, one period each second.
-  {layer: 'route', paint: {'line-dash-offset': [0, 7]}, duration: 1000},
-];
+};
 ```
 
-Write `data: {me: located(start), route}` in `createMap`. A value of `line-dash-offset` that grows moves the dashes toward the end of the
-line, and `[7, 0]` moves them toward its start. Both entries draw `line-dash-offset`, and MapLibre GL JS rejects it; see
-[MapLibre differences](../reference/maplibre-differences.md#the-paint-property-line-dash-offset).
+Write `images` in `createMap`. While the point glides, `icon-rotate` turns the short way between two headings. The text
+of a symbol layer of a live source is drawn only when the layer sets `text-allow-overlap` and `text-ignore-placement`
+to `true`.
 
 ### Start with the map still
 
@@ -826,3 +924,5 @@ after a click on "Follow".
 - [`animations`](../reference/description.md#animations), [`live`](../reference/description.md#live) and
   [`follow`](../reference/description.md#follow-and-onfollowend) for every option and limit.
 - [`patch`](../reference/map.md#patch) for a change of some fields of the description.
+- [`geolocate()`](../reference/controls.md#geolocate) of `@map-jr/map-jr-gl/controls` draws the location dot of the user as
+  a live point, which glides to each new position and which the camera follows while tracking is locked.

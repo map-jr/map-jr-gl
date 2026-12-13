@@ -28,7 +28,7 @@ type MapLike = {
     queryElevation: (at: [number, number]) => Promise<number | null>;
     toBlob: (type?: string) => Promise<Blob>;
 };
-const props = defineProps<{map: () => MapLike | null; view?: HomeView; click?: HomeClick; renderer: string; mapState: string; pickedStyle?: {id: StyleId}}>();
+const props = defineProps<{map: () => MapLike | null; view?: HomeView; click?: HomeClick; renderer: string; mapState: string; pickedStyle?: {id: StyleId}; followEnded?: object}>();
 const emit = defineEmits<{'update:mapProps': [Record<string, unknown>]; 'update:camera': [Camera]; 'update:scheme': ['light' | 'dark']; 'update:stageView': [StageView]; 'update:tuned': [boolean]; 'update:clickMode': ['popup' | 'marker']; engaged: []}>();
 
 // The view of the stage: the live map, or the SVG of the server renderer for the same scene (components/home/HomeServerRender.vue).
@@ -46,6 +46,8 @@ watch(() => state.click, mode => emit('update:clickMode', mode));
 watch(() => props.click, click => { if (click && state.click === 'marker' && markerCount(state) < markerLimit) state.clicks = [...state.clicks, click.lngLat]; });
 // The control of the styles on the map sets the style of the panel too.
 watch(() => props.pickedStyle, picked => { if (picked) state.style = picked.id; });
+// The map ended its follow of the vehicle (a drag or a move of the camera), so the switch goes off.
+watch(() => props.followEnded, () => { state.follow = false; });
 const reads = (key: string) => (style.value.state as readonly string[]).includes(key);
 
 // The color scheme of the map. The server does not know the color mode of the visitor, so the page shows "light" until
@@ -179,6 +181,21 @@ function clearMarkers() {
 }
 onBeforeUnmount(() => cancelAnimationFrame(addFrame));
 
+// The vehicle: a new position of its route each second, while it is on and the live map shows. The server render is a
+// still picture, so the clock stops there. A first position arrives with the switch, and the map glides to the next one.
+let rideTimer: ReturnType<typeof setInterval> | undefined;
+watch(() => state.vehicle && !server.value, on => {
+    clearInterval(rideTimer);
+    if (on) rideTimer = setInterval(() => { state.vehicleStep++; }, 1000);
+}, {immediate: true});
+onBeforeUnmount(() => clearInterval(rideTimer));
+// Turning the vehicle on flies to its route. Turning it off ends the follow too.
+function setVehicle(on: boolean) {
+    state.vehicle = on;
+    if (on) goTo('Route');
+    else state.follow = false;
+}
+
 // The view: sliders set one value, and a place is a flight (`flyTo`).
 const sliders = [
     {field: 'zoom', label: 'Zoom', min: 0, max: 18, step: 0.1, unit: ''},
@@ -236,6 +253,7 @@ const sections = computed<AccordionItem[]>(() => [
     {value: 'sky', slot: 'sky', icon: 'i-lucide-sparkles', label: 'Stars', summary: onOff(state.stars)},
     {value: 'terrain', slot: 'terrain', icon: 'i-lucide-mountain', label: '3D terrain', summary: onOff(style.value.terrain && state.terrain)},
     {value: 'buildings', slot: 'buildings', icon: 'i-lucide-building-2', label: 'Buildings', summary: style.value.buildings ? onOff(state.buildings) : 'Not in this style'},
+    {value: 'vehicle', slot: 'vehicle', icon: 'i-lucide-bus', label: 'Vehicle', summary: state.vehicle ? (state.follow ? 'Following' : 'On') : 'Off'},
     {value: 'markers', slot: 'markers', icon: 'i-lucide-map-pin', label: 'Markers', summary: markerCount(state) ? markerCount(state).toLocaleString('en') : 'None'},
     {value: 'click', slot: 'click', icon: 'i-lucide-mouse-pointer-click', label: 'Click', summary: state.click === 'popup' ? 'Popup' : 'Adds a marker'},
     {value: 'server', slot: 'server', icon: 'i-lucide-server', label: 'Server render', summary: server.value ? (tuned.value ? 'Showing, first view' : 'Showing') : 'Off'},
@@ -405,6 +423,18 @@ const note = 'text-xs text-pretty text-muted';
             <UButton class="rounded-full" size="xs" color="neutral" variant="outline" icon="i-lucide-navigation" @click="state.buildings = true; goTo('Midtown')">Go to Midtown Manhattan</UButton>
           </template>
           <p v-else :class="note">This style has no buildings. Elevation Zero, Elevation and Elevation Radar have them.</p>
+        </template>
+
+        <template #vehicle-body>
+          <div :class="row">
+            <span :class="rowLabel">Vehicle</span>
+            <USwitch :model-value="state.vehicle" size="sm" :disabled="server" aria-label="A vehicle on a route" data-home-vehicle @update:model-value="setVehicle" />
+          </div>
+          <div :class="row">
+            <span :class="rowLabel">Follow</span>
+            <USwitch v-model="state.follow" size="sm" :disabled="!state.vehicle || server" aria-label="Follow the vehicle with the camera" data-home-follow />
+          </div>
+          <p :class="note">The vehicle is a live point: a new position arrives each second and the map glides to it, moving on at its speed and heading (<code>extrapolate</code>). A line of the last minute (<code>trail</code>) follows it, its halo pulses, and the dashes of the route move (<code>line-dash-offset</code>). With <code>follow</code> the camera keeps the vehicle at the center until you drag the map. Click the vehicle to see what the map finds there.</p>
         </template>
 
         <template #markers-body>

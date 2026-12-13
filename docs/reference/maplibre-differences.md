@@ -102,7 +102,7 @@ archive still load. MapLibre GL JS with the `pmtiles` plugin has no such limit.
     warning in the development build. A change of the value transitions as other paint values do and builds no tile.
   - An item of [`animations`](description.md#animations) moves it in a loop: `paint: {'line-dash-offset': [0, 7]}` on a
     layer with `'line-dasharray': [3, 4]` moves the dashes by one period in each pass, with no jump at the end of the pass.
-    See [Move dashes along a line](../recipes/animation.md#move-dashes-along-a-line).
+    See [Show a moving location dot that the map follows](../recipes/animation.md), where the route has moving dashes.
   - In SVG and in the canvas 2D API, a positive dash offset moves the dashes toward the start of the path, which is the
     other direction.
   - A style that has it works in MapLibre GL JS only after the property is removed, so a style written for the compat
