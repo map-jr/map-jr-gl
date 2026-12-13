@@ -1322,11 +1322,11 @@ export default async function compatCamera({page, mode}) {
     }
 
     // #4431: a jumpTo in each frame over loaded data keeps loaded() true, also with new data of a GeoJSON source once in a while, as in MapLibre GL JS, where a move needs no new tile.
-    {
-        const r = await page.evaluate(async renderer => {
-            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+    for (const labels of [false, true]) {
+        const r = await page.evaluate(async ([renderer, labels]) => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), base = await (await fetch('/style.json')).json();
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
-            const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, style: {version: 8, sources: {line: {type: 'geojson', data: {type: 'LineString', coordinates: [[9, 44], [11, 46]]}}}, layers: [{id: 'bg', type: 'background'}, {id: 'line', type: 'line', source: 'line'}]}});
+            const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, style: {version: 8, glyphs: base.glyphs, sources: {line: {type: 'geojson', data: {type: 'LineString', coordinates: [[9, 44], [11, 46]]}}}, layers: [{id: 'bg', type: 'background'}, {id: 'line', type: 'line', source: 'line'}, ...labels ? [{id: 'label', type: 'symbol', source: 'line', layout: {'text-field': 'Label', 'text-font': base.layers.find(l => l.layout?.['text-font']).layout['text-font'], 'symbol-placement': 'line'}}] : []]}});
             await new Promise(r => m.once('load', r));
             await new Promise(r => m.loaded() && !m.isMoving() ? r() : m.once('idle', r));
             // (As in MapLibre GL JS, right after a jumpTo the map is not loaded until its next frame.)
@@ -1345,9 +1345,9 @@ export default async function compatCamera({page, mode}) {
             }
             m.remove(); el.remove();
             return {n, ok, sync};
-        }, mode);
+        }, [mode, labels]);
         check(`[${mode}] maplibre-compat: loaded() and areTilesLoaded() are false right after a jumpTo (#4431)`, r.sync === false, JSON.stringify(r));
-        check(`[${mode}] maplibre-compat: loaded() stays true while jumpTo moves the camera in each frame over loaded data, with new data once a second (#4431)`, r.n > 5 && r.ok >= 0.8 * r.n, JSON.stringify(r));
+        check(`[${mode}] maplibre-compat: loaded() stays true while jumpTo moves the camera in each frame over loaded data${labels ? ' with labels' : ''}, with new data once a second (#4431)`, r.n > 5 && r.ok >= 0.8 * r.n, JSON.stringify(r));
     }
 
     // #4431: after a jumpTo the map fires `render` when the frame ends loaded() = false, so a page that waits for loaded() on `render` goes on (the render tests do).
