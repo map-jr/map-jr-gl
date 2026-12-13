@@ -1,6 +1,6 @@
 // The part `animate` of the library (src/engine/parts.ts, #1870), which loads on demand: the paint loops
 // (`animations` of the description), the live points (the option `live` of a GeoJSON source) and the camera that follows
-// a live point (`follow`).
+// a live point (`follow`), and the line behind each live point (`live.trail`, #4361).
 // The engine loads it at the first command `animations`, `live` or `follow` (engine.ts), so that a map without
 // animations does not download this code.
 //
@@ -11,8 +11,11 @@ import {EXTENT, latFromMerc, lngFromMerc, mercX, mercY} from '../geo/geo.ts';
 import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {compileProp, warnOnce, type Feature, type Prop} from '../style/expr.ts';
 import {SPEC, blend, ease, mapTranslate, type CompiledLayer, type LayerAnimation} from '../style/style.ts';
+import {buildTile, toGL} from '../tiles/tile.ts';
+import {GEOJSON_LAYER} from '../tiles/geojson.ts';
 import type {Command} from './engine.ts';
-import type {Scene} from './gl.ts';
+import type {GLTile, Scene} from './gl.ts';
+import type {RenderItem} from '../labels/placement.ts';
 
 type Item = LayerAnimation & {still?: boolean};
 
@@ -47,7 +50,17 @@ export function animate(this: any, c: Extract<Command, {type: 'animations' | 'li
     this.anims ??= [];
     this.live ??= new Map();
     if (c.type === 'animations') { this.anims = c.list; this.animHidden = !!c.hidden; restyle.call(this); }
-    else if (c.type === 'live') setLive.call(this, c.source, c.data == null ? null : points(c.source, c.data), c.glide, c.extrapolate);
+    else if (c.type === 'live') {
+        // (The number of positions of the trail is known before `setLive`, which checks the layers of a source that becomes live.
+        // At most 10,000: the owner's decision of 2026-12-12 in #4361.)
+        const trails: Map<string, number> = this.trailN ??= new Map(), had = !!trails.get(c.source);
+        let positions = c.data == null ? 0 : Math.max(0, Math.floor(+c.trail!) || 0);
+        if (positions > 10000) { warnOnce(`E14361 sources: "live.trail.positions" of the source "${c.source}" is ${c.trail}, and a trail keeps at most 10000 positions, so it keeps 10000. Write a number up to 10000, or put the older positions in a source without "live".`); positions = 10000; }
+        trails.set(c.source, positions);
+        setLive.call(this, c.source, c.data == null ? null : points(c.source, c.data), c.glide, c.extrapolate);
+        track.call(this, c.source, positions);
+        if (had !== !!positions) restyle.call(this);
+    }
     else this.followed = c.source == null ? null : [c.source, c.id!];
     this.repaint();
 }
@@ -72,7 +85,12 @@ function points(source: string, data: any): LivePoint[] {
 export function restyle(this: any) {
     const now = this.clock(), starts = new Map<string, number>();
     for (const l of this.layers as CompiledLayer[]) for (const k in l.p) { const base = (l.p[k] as any).base; if (base) l.p[k] = base; }
-    for (const l of this.layers as CompiledLayer[]) if (l.type !== 'circle' && this.live.has(l.source!)) warnOnce(`E51870 layers: the layer "${l.id}" is of the type "${l.type}", and the source "${l.source}" has the option "live", which only "circle" layers draw. Use a circle layer, or a source without "live" for this layer.`);
+    for (const l of this.layers as CompiledLayer[]) {
+        if (!this.live.has(l.source!) || l.type === 'circle') continue;
+        if (l.type !== 'line' || !this.trailN?.get(l.source)) warnOnce(`E51870 layers: the layer "${l.id}" is of the type "${l.type}", and the source "${l.source}" has the option "live", which only "circle" layers draw, and "line" layers when the source has "live.trail". Use a circle layer, give the source "trail", or use a source without "live" for this layer.`);
+        // (A gradient needs the place along the whole line in each vertex, which changes as the line grows: the trail draws "line-color".)
+        else if (l.ramp) { warnOnce(`E24361 layers: the layer "${l.id}" has "line-gradient", which a trail of the live source "${l.source}" does not draw, so the line has its "line-color". Use "line-color", or a source without "live" for a line with a gradient.`); l.ramp = l.steps = undefined; }
+    }
     for (const a of this.anims as Item[]) {
         const key = JSON.stringify(a), start = this.animStarts?.get(key) ?? now, l = (this.layers as CompiledLayer[]).find(x => x.id === a.layer);
         starts.set(key, start);
@@ -125,15 +143,25 @@ export function followLive(this: any, now: number, tr: Transform): number {
 
 /**
  * Where each live point is at `clockAt`, by source, and whether the map draws the next frame: a point that moves, and a
- * paint value that repeats in a layer that is drawn at this zoom, ask for it. Neither one keeps the map from `idle`.
+ * paint value that repeats in a layer that is drawn at this zoom, ask for it, and so does a trail that is still built for a new
+ * zoom (see `trailFrame`). None of them keeps the map from `idle`. The render items of the trails replace those of their source in `items`.
  */
-export function liveFrame(this: any, clockAt: number, tr: Transform): [Map<string, LiveAt[]> | undefined, boolean] {
+export function liveFrame(this: any, clockAt: number, tr: Transform, items?: Map<string, RenderItem<GLTile>[]>): [Map<string, LiveAt[]> | undefined, boolean] {
     // (Scrolled out of view, the map draws no frame for a loop; a glide still draws, so that a follow keeps the view of the page up to date.)
     let live: Map<string, LiveAt[]> | undefined, playing = !this.animHidden && (this.anims as Item[]).some(a => !a.still && (this.layers as CompiledLayer[]).some(l => l.id === a.layer && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom));
     for (const [source, points] of this.live as Map<string, Map<string | number, LiveState>>) {
-        const list: LiveAt[] = [];
-        for (const p of points.values()) { list.push(liveAt(p, clockAt)); if (clockAt < p.until) playing = true; }
+        const list: LiveAt[] = [], trails: Trails | undefined = this.tails?.get(source);
+        let moving = false;
+        for (const p of points.values()) {
+            list.push(liveAt(p, clockAt));
+            if (clockAt < p.until) moving = playing = true;
+        }
         (live ??= new Map()).set(source, list);
+        if (trails && items) {
+            const lines: RenderItem<GLTile>[] = [];
+            if (trailFrame.call(this, source, trails, points, list, moving, tr, lines)) playing = true;
+            items.set(source, lines);
+        }
     }
     return [live, playing];
 }
@@ -214,4 +242,304 @@ export function drawLive(this: any, L: CompiledLayer, points: LiveAt[], s: Scene
         this.placeTile(u, id, tr.tileMatrix4(id));
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
+}
+
+/** The positions of a block of a trail: a block is built once when it is finished, and the last one again for each position. */
+const BLOCK = 256;
+/**
+ * The points of a source whose trails share their tiles of the GPU (a `Group`), and the finished blocks of a sheet of a
+ * group. A tile is one draw for each layer: 300 points with a tile each took twice the time of a frame without trails.
+ */
+const GROUP = 8, SHEET = 8;
+/** A segment that is longer than this, in tiles of the zoom of the build, is drawn only in the part of the view of `viewBox`. */
+const LONG = 4;
+/** The vertices of the line of one point, and of its tail, at most (see `cut`). */
+const MAX_TRAIL = 1 << 17;
+/** A tile of the GPU of a part of a trail, in the frame of the tile (x, y) of the zoom `z` of its build (see `cut`). */
+type Piece = {z: number; x: number; y: number; tile: GLTile};
+/**
+ * A part of the line of a point before it is built: its points `c` in units of the tile (x, y) of the zoom of the build,
+ * the distance of its dashes at its start (`d`, tile units), and whether its start (`a`) and its end (`b`) have the cap of
+ * the layer. An end without the cap meets the next part (see `Batch.trail` of tile.ts).
+ */
+type Cut = {f: Feature; x: number; y: number; c: number[]; d: number; a: boolean; b: boolean};
+/**
+ * A block of a trail `t`: the positions from the sequence number `a` to `b`. Its line starts at `a` (with the cap of the layer,
+ * at the oldest position of the trail) or at the middle of the segment before `a`, and it ends at the middle of the segment
+ * after `b`: two blocks meet in the middle of a straight segment, where the butt ends of both meet with no gap. A finished
+ * block (`done`) has `BLOCK` positions and is simplified for the zoom of its build (`imp`, see `importance`).
+ */
+interface Block { a: number; b: number; t: Trail; done?: boolean; imp?: Float64Array; sheet?: Sheet; /** The vertices of its last build. */ n?: number; /** The length of its line in Mercator units, where the tail continues the dashes. */ len?: number }
+/**
+ * Blocks that are built together, into one tile of the GPU for the parts in the frame of each tile (see `upload`). `changed`:
+ * a block changed, and the sheet is built again before the frame is drawn. `z`, `layers` and `box` name what the pieces were
+ * built for (`box`: the `viewBox` that cut a segment of the sheet).
+ */
+interface Sheet { blocks: Set<Block>; pieces: Piece[]; changed?: boolean; z?: number; layers?: CompiledLayer[]; box?: string }
+/**
+ * Up to `GROUP` points of a source: the sheet of their blocks that change with each position (`hot`: the growing blocks, and
+ * the first ones while the trails drop positions) and the sheets of their other blocks, up to `SHEET` blocks each (`cold`).
+ */
+interface Group { hot: Sheet; cold: Sheet[]; size: number }
+/** The trails of a live source: their groups, and the sheet of the tails, which is built again when `v` (a change of the trails) or the frame changes them. */
+interface Trails { groups: Group[]; v: number; tail: Sheet & {v?: number; moved?: boolean} }
+/**
+ * The line of one live point (`live.trail`, #4361). `xy` has its last positions in Mercator units of the world, unwrapped
+ * as the point moves (see `setLive`), and `s` is the sequence number of the first. The last position is where the glide
+ * of the point starts; the tail goes from the middle of the segment before it, through it, to where the point is drawn in
+ * the frame, so the line ends at the point in every frame. `f` is its feature, made from the properties `props` of the
+ * point, and `g` its group.
+ */
+interface Trail { xy: number[]; s: number; blocks: Block[]; f: Feature; g: Group; props?: string }
+
+/** Frees the tiles of the GPU of a list of pieces. */
+function free(this: any, pieces?: Piece[]) { for (const p of pieces ?? []) this.renderer.destroyTile(p.tile); }
+const sheet = (): Sheet => ({blocks: new Set(), pieces: []});
+/** Moves a block to the sheet `to`, or out of its sheet. */
+function put(B: Block, to?: Sheet) {
+    if (B.sheet === to) return;
+    if (B.sheet) { B.sheet.blocks.delete(B); B.sheet.changed = true; }
+    if (to) { to.blocks.add(B); to.changed = true; }
+    B.sheet = to;
+}
+
+/** Adds the start of the glide of each point of a live source to its trail, which keeps the last `n` positions. A point that left the data loses its trail. */
+function track(this: any, source: string, n: number) {
+    const all: Map<string, Map<string | number, Trail>> = this.trails ??= new Map(), before = all.get(source), now = new Map<string | number, Trail>();
+    const sets: Map<string, Trails> = this.tails ??= new Map();
+    let S = sets.get(source);
+    for (const p of n ? (this.live as Map<string, Map<string | number, LiveState>>).get(source)?.values() ?? [] : []) {
+        if (!S) sets.set(source, S = {groups: [], v: 0, tail: sheet()});
+        let t = before?.get(p.id);
+        if (!t) {
+            let G = S.groups.find(G => G.size < GROUP);
+            if (!G) S.groups.push(G = {hot: sheet(), cold: [], size: 0});
+            G.size++;
+            t = {xy: [], s: 0, blocks: [], f: {} as Feature, g: G};
+        }
+        const xy = t.xy, props = JSON.stringify(p.p1);
+        before?.delete(p.id);
+        now.set(p.id, t);
+        if (props !== t.props) { t.props = props; t.f = {type: 2, id: p.id, properties: p.p1} as Feature; for (const B of t.blocks) if (B.sheet) B.sheet.changed = true; }
+        if (xy[xy.length - 2] !== p.x0 || xy[xy.length - 1] !== p.y0) xy.push(p.x0, p.y0);
+        const over = xy.length / 2 - n;
+        if (over > 0) { xy.splice(0, over * 2); t.s += over; }
+        const first = t.s, last = t.s + xy.length / 2 - 1;
+        // (The blocks of the positions that the trail dropped go, and the first block starts at the first position.)
+        while (t.blocks.length && t.blocks[0].b < first) put(t.blocks.shift()!);
+        const B0 = t.blocks[0];
+        if (B0 && B0.a < first) { B0.a = first; B0.imp = undefined; if (B0.sheet) B0.sheet.changed = true; }
+        // (The last block grows up to the position before the last, which belongs to the tail, and is finished at `BLOCK` positions.)
+        let g = t.blocks[t.blocks.length - 1];
+        if (!g || g.done) t.blocks.push(g = {a: g ? g.b + 1 : first, b: first - 1, t});
+        if (g.b !== last - 1) { g.b = last - 1; if (g.sheet) g.sheet.changed = true; }
+        if (g.b - g.a + 1 >= BLOCK) g.done = true;
+        // (Each block goes to the sheet of its kind. A finished block stays in its cold sheet, and a new one goes to the last cold
+        // sheet of the group that has room.)
+        const G = t.g;
+        for (const B of t.blocks) {
+            if (!B.done || B === t.blocks[0] && t.s > 0) put(B, G.hot);
+            else if (!B.sheet || B.sheet === G.hot) { let c = G.cold[G.cold.length - 1]; if (!c || c.blocks.size >= SHEET) G.cold.push(c = sheet()); put(B, c); }
+        }
+    }
+    for (const t of before?.values() ?? []) { for (const B of t.blocks) put(B); t.g.size--; }
+    if (!S) return;
+    S.v++;
+    // (A sheet and a group that have no blocks and no points are freed.)
+    S.groups = S.groups.filter(G => {
+        G.cold = G.cold.filter(c => c.blocks.size || free.call(this, c.pieces));
+        return G.size || free.call(this, G.hot.pieces);
+    });
+    if (now.size) all.set(source, now);
+    else { all.delete(source); free.call(this, S.tail.pieces); sets.delete(source); }
+}
+
+/**
+ * For each vertex of a line (x, y pairs), the squared distance at which Douglas-Peucker removes it, as `importance` of
+ * src/tiles/geojson.ts computes it for a GeoJSON source (that file is the part `geojson`, which a map with only live sources
+ * does not load). The ends are kept at every zoom.
+ */
+function importance(r: number[]): Float64Array {
+    const n = r.length / 2, out = new Float64Array(n), stack = [0, n - 1];
+    out[0] = out[n - 1] = Infinity;
+    while (stack.length) {
+        const j = stack.pop()!, i = stack.pop()!, ax = r[i * 2], ay = r[i * 2 + 1], dx = r[j * 2] - ax, dy = r[j * 2 + 1] - ay, dd = dx * dx + dy * dy;
+        let max = -1, at = 0;
+        for (let k = i + 1; k < j; k++) {
+            const px = r[k * 2] - ax, py = r[k * 2 + 1] - ay, u = dd ? Math.max(0, Math.min(1, (px * dx + py * dy) / dd)) : 0, d = (px - dx * u) ** 2 + (py - dy * u) ** 2;
+            if (d > max) { max = d; at = k; }
+        }
+        if (at) { out[at] = max; stack.push(i, at, at, j); }
+    }
+    return out;
+}
+
+/**
+ * The part of the world where a long segment of a trail is drawn: the tiles of the zoom `z` from (x0, y0) to (x1, y1), and
+ * its name. It covers the view and a margin of the size of the view, and it is on a grid of that size, so that it changes
+ * only after the view has moved by that much. (Up to 64 tiles each way: at a steep pitch the far part of a long segment can
+ * be left out.)
+ */
+type Box = {x0: number; y0: number; x1: number; y1: number; key: string};
+function viewBox(tr: Transform, z: number): Box {
+    const n = 2 ** z, reach = Math.hypot(tr.width, tr.height) / 2 / (tr.worldSize / n) / Math.max(0.1, Math.cos(tr.pitch * Math.PI / 180)) + 1;
+    const r = Math.min(64, 2 ** Math.ceil(Math.log2(reach))), i = Math.floor(tr.mx * n / r), j = Math.floor(tr.my * n / r);
+    return {x0: (i - 1) * r, y0: (j - 1) * r, x1: (i + 2) * r, y1: (j + 2) * r, key: `${z} ${r} ${i} ${j}`};
+}
+
+/**
+ * Cuts a line (x, y pairs in Mercator units of the world) at the zoom `z` into parts for `upload`. A vertex of a line is an
+ * int16 in halves of a tile unit, so a part reaches two tiles each way from the corner of its tile: the line is cut in the
+ * middle of a segment where it leaves that frame, and a segment longer than a tile gets vertices on its way. A segment longer
+ * than `LONG` tiles is drawn only in `box` (in the copy of the world that is nearest to it), so that its vertices do not grow
+ * with the zoom, and the line has at most `max` vertices. `capA` and `capB` give the cap of the layer to the start and the end
+ * of the line, and `d0` is the distance of its dashes at the start. Returns the number of vertices and whether `box` cut a segment.
+ */
+function cut(f: Feature, line: number[], z: number, capA: boolean, capB: boolean, d0: number, out: Cut[], box: Box, max: number): [number, boolean] {
+    const n = 2 ** z;
+    let part: Cut | undefined, d = d0, px = 0, py = 0, lx = 0, ly = 0, count = 0, clipped = false, cap = capA;
+    const add = (x: number, y: number) => {
+        if (part) {
+            if (Math.abs(x - part.x) > 1.4 || Math.abs(y - part.y) > 1.4) {
+                // (The middle of the segment is in this part, because a segment is at most a tile long.)
+                const mx = (px + x) / 2, my = (py + y) / 2;
+                d += Math.hypot(mx - px, my - py) * EXTENT;
+                part.c.push(mx - part.x, my - part.y);
+                out.push(part = {f, x: Math.floor(mx), y: Math.floor(my), c: [], d, a: false, b: false});
+                part.c.push(mx - part.x, my - part.y);
+                px = mx; py = my;
+            }
+            d += Math.hypot(x - px, y - py) * EXTENT;
+        } else out.push(part = {f, x: Math.floor(x), y: Math.floor(y), c: [], d, a: cap, b: false});
+        part.c.push(x - part.x, y - part.y); px = x; py = y; count++;
+    };
+    // (The line goes on out of `box` with no vertices, and the part after it starts with a butt end.)
+    const skip = (x: number, y: number) => { d += Math.hypot(x - px, y - py) * EXTENT; px = x; py = y; part = undefined; cap = false; };
+    for (let i = 0; i < line.length && count < max; i += 2) {
+        const x = line[i] * n, y = line[i + 1] * n, len = Math.hypot(x - lx, y - ly);
+        if (!i) { add(x, y); lx = x; ly = y; continue; }
+        let t0 = 0, t1 = 1;
+        if (len > LONG) {
+            // (Liang-Barsky.)
+            const s = n * Math.round(((lx + x) / 2 - (box.x0 + box.x1) / 2) / n), dx = x - lx, dy = y - ly;
+            const edges = [-dx, lx - box.x0 - s, dx, box.x1 + s - lx, -dy, ly - box.y0, dy, box.y1 - ly];
+            for (let k = 0; k < 8; k += 2) {
+                const e = edges[k], q = edges[k + 1];
+                if (!e) { if (q < 0) t1 = -1; }
+                else if (e < 0) t0 = Math.max(t0, q / e); else t1 = Math.min(t1, q / e);
+            }
+            if (t0 > 0 || t1 < 1) clipped = true;
+        }
+        if (t1 > t0) {
+            const sx = lx + (x - lx) * t0, sy = ly + (y - ly) * t0, ex = lx + (x - lx) * t1, ey = ly + (y - ly) * t1, steps = Math.ceil(len * (t1 - t0)) || 1;
+            if (!part || t0 > 0) { skip(sx, sy); add(sx, sy); }
+            for (let k = 1; k <= steps && count < max; k++) add(sx + (ex - sx) * k / steps, sy + (ey - sy) * k / steps);
+        }
+        if (t1 < 1) skip(x, y);
+        lx = x; ly = y;
+    }
+    if (part) part.b = capB;
+    return [count, clipped];
+}
+
+/**
+ * Builds the parts of `cut` for the line layers of the source, one tile for the parts in the frame of each tile, and adds
+ * the tiles to `out`. Returns the number of vertices built.
+ */
+function upload(this: any, source: string, z: number, cuts: Cut[], out: Piece[]): number {
+    const layers = (this.layers as CompiledLayer[]).filter(l => l.source === source && l.type === 'line'), frames = new Map<string, Cut[]>();
+    let count = 0;
+    for (const c of cuts) { const k = c.x + ' ' + c.y, list = frames.get(k); if (list) list.push(c); else frames.set(k, [c]); count += c.c.length / 2; }
+    for (const list of frames.values()) {
+        const ir = buildTile({[GEOJSON_LAYER]: {features: list.map(c => ({...c.f as any, geometry(extent: number, xy: number[], ends: number[]) { for (const v of c.c) xy.push(v * extent); ends.push(xy.length / 2); return 1; }}))}}, z, layers, false);
+        // (The ends of each feature that the batch of a layer has, in the order of the features that its filter keeps. A batch
+        // of another image of `line-pattern` has some of them, so its parts meet with butt ends and start their dashes at 0.)
+        for (const id in ir.layers) ir.layers[id].trail = list.flatMap(c => [0, 1, 0]);
+        for (const L of layers) { const b = ir.layers[L.id]; if (b) b.trail = list.filter(c => !L.filter || L.filter({zoom: z, f: c.f})).flatMap(c => [c.d, +!c.a, +!c.b]); }
+        out.push({z, x: list[0].x, y: list[0].y, tile: this.renderer.createTile(toGL(ir).tile)});
+    }
+    return count;
+}
+
+/** The line of the block `B` of a trail, simplified for the zoom `z` when the block is finished (see "The trail of a live point" in docs/reference/description.md). */
+function blockLine(t: Trail, B: Block, z: number): number[] {
+    const xy = t.xy, at = (q: number) => (q - t.s) * 2, line: number[] = [];
+    const mid = (q: number) => line.push((xy[at(q)] + xy[at(q + 1)]) / 2, (xy[at(q) + 1] + xy[at(q + 1) + 1]) / 2);
+    if (B.a > t.s) mid(B.a - 1);
+    for (let q = B.a; q <= B.b; q++) line.push(xy[at(q)], xy[at(q) + 1]);
+    mid(B.b);
+    if (!B.done || z >= 18) return line;
+    // (A vertex that moves the line by less than 0.375 px of a tile 512 px wide at this zoom is left out, as in a GeoJSON source.)
+    const imp = B.imp ??= importance(line), tol = (0.375 / 512 / 2 ** z) ** 2;
+    return line.filter((_, i) => imp[i >> 1] > tol);
+}
+
+/**
+ * Builds the blocks of a sheet at the zoom `z`. With `_tileReport`, each build sends the number of its vertices (`trail`),
+ * for the tests.
+ */
+function build(this: any, source: string, sh: Sheet, z: number, box: Box) {
+    free.call(this, sh.pieces);
+    const cuts: Cut[] = [];
+    let clipped = false;
+    for (const B of sh.blocks) {
+        B.n = 0;
+        if (B.a > B.b) continue;
+        const t = B.t, line = blockLine(t, B, z);
+        let used = 0;
+        for (const o of t.blocks) used += o.n ?? 0;
+        if (!B.done) { B.len = 0; for (let i = 2; i < line.length; i += 2) B.len += Math.hypot(line[i] - line[i - 2], line[i + 1] - line[i - 1]); }
+        const [count, cutByBox] = cut(t.f, line, z, B.a === t.s, false, 0, cuts, box, MAX_TRAIL - used);
+        B.n = count;
+        clipped ||= cutByBox;
+    }
+    sh.pieces = [];
+    const built = upload.call(this, source, z, cuts, sh.pieces);
+    sh.changed = false; sh.z = z; sh.layers = this.layers; sh.box = clipped ? box.key : undefined;
+    if (this.tap) this.emit({type: 'tile', key: source + '|trail', kind: 'trail', t: performance.now(), n: built});
+}
+
+/** The render items of the pieces of a trail in a frame: the copy of the world that is nearest to the center of the map, as for the points. */
+function place(pieces: Piece[], tr: Transform, out: RenderItem<GLTile>[]) {
+    for (const p of pieces) {
+        const n = 2 ** p.z, id = {z: p.z, x: p.x, y: p.y, w: Math.round(tr.mx - (p.x + 0.5) / n), key: ''};
+        out.push({id, matrix: tr.tileMatrix(id), matrix4: tr.tileMatrix4(id), scale: tr.worldSize / n / EXTENT, clip: [-1e9, -1e9, 1e9, 1e9], tile: p.tile});
+    }
+}
+
+/**
+ * The render items of the trails of a live source in a frame (`points`, where they are drawn: `at`; `moving`: one of them
+ * glides). A sheet whose blocks or style changed is built at the zoom of the frame before the frame is drawn. A sheet of
+ * another zoom is drawn as it is, and is built at the zoom of the frame while the builds of the frame take less than 4 ms,
+ * so that a new zoom level does not build a long history in one frame: then it returns true, for the next frame. The tails,
+ * the lines from the last block of each point to `at`, are built together in each frame that changes one of them.
+ */
+function trailFrame(this: any, source: string, S: Trails, points: Map<string | number, LiveState>, at: LiveAt[], moving: boolean, tr: Transform, out: RenderItem<GLTile>[]): boolean {
+    const z = Math.max(0, Math.floor(tr.zoom)), box = viewBox(tr, z), until = performance.now() + 4;
+    let later = false;
+    for (const G of S.groups) for (let k = -1; k < G.cold.length; k++) {
+        const sh = k < 0 ? G.hot : G.cold[k];
+        if (sh.changed || sh.layers !== this.layers || sh.box && sh.box !== box.key) build.call(this, source, sh, z, box);
+        else if (sh.z !== z) { if (performance.now() < until) build.call(this, source, sh, z, box); else later = true; }
+        place(sh.pieces, tr, out);
+    }
+    const T = S.tail, trails: Map<string | number, Trail> = this.trails.get(source);
+    if (moving || T.moved || T.v !== S.v || T.z !== z || T.layers !== this.layers || T.box && T.box !== box.key) {
+        free.call(this, T.pieces);
+        const cuts: Cut[] = [];
+        let k = 0, clipped = false;
+        for (const p of points.values()) {
+            const t = trails.get(p.id), here = at[k++], xy = t?.xy ?? [], count = xy.length / 2, l = count - 1;
+            if (!count) continue;
+            // (The tail continues the dashes of the last block, which is not simplified.)
+            const g = t!.blocks[t!.blocks.length - 1], tail = count > 1 ? [(xy[l * 2 - 2] + xy[l * 2]) / 2, (xy[l * 2 - 1] + xy[l * 2 + 1]) / 2] : [];
+            clipped = cut(t!.f, [...tail, xy[l * 2], xy[l * 2 + 1], here.x, here.y], z, count < 2, true, g && !g.done && g.a <= g.b ? g.len! * 2 ** z * EXTENT : 0, cuts, box, MAX_TRAIL)[1] || clipped;
+        }
+        T.pieces = [];
+        const built = upload.call(this, source, z, cuts, T.pieces);
+        T.v = S.v; T.z = z; T.layers = this.layers; T.box = clipped ? box.key : undefined; T.moved = moving;
+        if (this.tap) this.emit({type: 'tile', key: source + '|trail', kind: 'tail', t: performance.now(), n: built});
+    }
+    place(T.pieces, tr, out);
+    return later;
 }

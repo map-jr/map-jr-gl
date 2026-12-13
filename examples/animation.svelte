@@ -14,9 +14,13 @@
   // The position as a GeoJSON point. The map knows it as the same point because it keeps its `id`.
   const located = lngLat => ({type: 'Feature', id: 'me', properties: {}, geometry: {type: 'Point', coordinates: lngLat}});
 
-  // A point of a `live` source glides from its last position to a new one in `glide` milliseconds.
-  const sources = {me: {type: 'geojson', live: {glide: 1000}}};
+  // A point of a `live` source glides from its last position to a new one in `glide` milliseconds, and `trail`
+  // keeps its last 120 positions (two minutes here) as a line, which ends at the point in every frame.
+  const sources = {me: {type: 'geojson', live: {glide: 1000, trail: {positions: 120}}}};
   const layers = [
+    // A line layer on the live source draws the trail.
+    {id: 'me-trail', type: 'line', source: 'me', layout: {'line-cap': 'round', 'line-join': 'round'},
+      paint: {'line-color': '#9cc3ec', 'line-width': 4}},
     {id: 'me-halo', type: 'circle', source: 'me', paint: {'circle-color': '#2f7fd1'}},
     {id: 'me-dot', type: 'circle', source: 'me',
       paint: {'circle-radius': 7, 'circle-color': '#2f7fd1', 'circle-stroke-width': 2, 'circle-stroke-color': '#fff'}},
