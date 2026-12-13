@@ -106,6 +106,7 @@ most 400 entries. `test/bench/webdriver.mjs` prints it for a renderer that did n
 | `/bench` | A speed comparison with MapLibre GL JS that runs in your browser. The docs site has the same page at [`/bench/`](https://map-jr.org/bench/), so a phone can open it with no server. `?auto` starts it. |
 | `/ssr` | A page with a server-rendered map that the live map replaces |
 | `/static` | The server-rendered map only |
+| `/tiles/{z}/{x}/{y}.pbf?delay=2000` | A tile that the server answers after 2000 ms (at most 60000). `/style.json?delay=2000` adds the delay to every tile URL of the style, so `/?style=/style.json?delay=2000` is a map whose tiles arrive late. A check uses this to see tiles still loading: `page.route` and `context.route` of Playwright do not catch the requests of the tile workers, and the delay of the server does. |
 
 ## Tests against MapLibre GL JS
 
