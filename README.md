@@ -229,7 +229,7 @@ Frames per second while a map with 10,000 markers moves. A ratio above 1 means t
 These computers are virtual machines, and those for Linux and Windows have no GPU: use the tables to compare the
 two libraries, not as the speed of a real device. On macOS WebKit, where the virtual machine
 has a GPU, the two libraries draw 55 frames each second, and this library loads in 615 ms against 1620 ms. On an Apple M4, measured by
-the owner with the benchmark page (the figures date from 2026-12-12), the two libraries drew 60 frames each second, this library loaded
+the owner with the benchmark page, the two libraries drew 60 frames each second, this library loaded
 in 490 ms against 781 ms, and it used no page script for a frame.
 
 To measure on your device, open [the benchmark page](https://map-jr.org/bench/) of the docs site, or run `pnpm demo` and open `http://localhost:8080/bench`. `pnpm status` writes the tables.
