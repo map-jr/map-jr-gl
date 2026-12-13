@@ -321,6 +321,8 @@ export class Map {
     private tilesLoaded = false;
     /** Only jumps and new data of GeoJSON sources have been sent since the last `idle`: the camera reports then say whether tiles are missing (#4431). */
     private onlyJumps = false;
+    /** From a jump to the next frame of the page, as in MapLibre GL JS, where `_update` marks the sources dirty until the next render (#4431). The timer ends it in a hidden page. */
+    private jumpDirty = false;
     /** The `seq` of the last new data in that case: the report of an older camera does not tell that its tiles have loaded. */
     private dataSeq = 0;
     /** The number of the last command to the engine that can change what is loaded. */
@@ -907,7 +909,8 @@ export class Map {
     protected post(c: Command, transfer?: Transferable[]) {
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
-        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'live' && c.type !== 'animations') { this.flushRelease(); if (c.type !== 'stop') this.awaitingRest = false; if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; }
+        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'live' && c.type !== 'animations') { this.flushRelease(); if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; const end = () => { this.jumpDirty = false; }; requestAnimationFrame(end); setTimeout(end, 250); }
+        if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; }
         if (c.type === 'query' || c.type === 'queryRendered') this.tilePool?.wake(); // (#824)
         if (!this.ready) this.queue.push([c, transfer]); else if (this.batched) this.batched.push(c); else this.deliver(c, transfer);
     }
@@ -1328,7 +1331,7 @@ export class Map {
      * As in MapLibre: `false` from a call of `setStyle`, a style edit, a source change or a camera move until the next
      * complete frame (the frame that fires `idle`).
      */
-    loaded() { return this.isLoaded && this.tilesLoaded && !this.styleLoading && this.restyled === this.restyles && !(this.videos && this.videos.playing()); }
+    loaded() { return this.isLoaded && this.tilesLoaded && !this.jumpDirty && !this.styleLoading && this.restyled === this.restyles && !(this.videos && this.videos.playing()); }
     /** A `setStyle` whose style has not come yet. */
     private styleLoading = false;
     /** Whether the camera moves now, by the user or by a camera method. */
@@ -1613,7 +1616,7 @@ export class Map {
     /** Whether the style has loaded. (A move to this thread for a custom layer keeps the style: no `style.load` follows it; #1992.) */
     isStyleLoaded() { return this.ready || this.restarting && this.movingToMain; }
     /** Whether the tiles of the current view have loaded. */
-    areTilesLoaded() { return this.tilesLoaded; }
+    areTilesLoaded() { return this.tilesLoaded && !this.jumpDirty; }
     zoomIn() { return this.easeTo({zoom: this.tr.zoom + 1, duration: 300}); }
     zoomOut() { return this.easeTo({zoom: this.tr.zoom - 1, duration: 300}); }
     /** Draws the map again in the next frame. */

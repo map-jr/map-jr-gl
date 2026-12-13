@@ -1329,6 +1329,12 @@ export default async function compatCamera({page, mode}) {
             const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, style: {version: 8, sources: {line: {type: 'geojson', data: {type: 'LineString', coordinates: [[9, 44], [11, 46]]}}}, layers: [{id: 'bg', type: 'background'}, {id: 'line', type: 'line', source: 'line'}]}});
             await new Promise(r => m.once('load', r));
             await new Promise(r => m.loaded() && !m.isMoving() ? r() : m.once('idle', r));
+            // (As in MapLibre GL JS, right after a jumpTo the map is not loaded until its next frame.)
+            m.jumpTo({zoom: 6});
+            const sync = m.loaded() || m.areTilesLoaded();
+            await new Promise(r => m.once('idle', r));
+            m.jumpTo({zoom: 4});
+            await new Promise(r => m.once('idle', r));
             let n = 0, ok = 0;
             for (const until = performance.now() + 3000; performance.now() < until; n++) {
                 await new Promise(r => requestAnimationFrame(r));
@@ -1338,8 +1344,9 @@ export default async function compatCamera({page, mode}) {
                 m.jumpTo({center: [10 + (n % 2) * 1e-4, 45]});
             }
             m.remove(); el.remove();
-            return {n, ok};
+            return {n, ok, sync};
         }, mode);
+        check(`[${mode}] maplibre-compat: loaded() and areTilesLoaded() are false right after a jumpTo (#4431)`, r.sync === false, JSON.stringify(r));
         check(`[${mode}] maplibre-compat: loaded() stays true while jumpTo moves the camera in each frame over loaded data, with new data once a second (#4431)`, r.n > 5 && r.ok >= 0.8 * r.n, JSON.stringify(r));
     }
 }
