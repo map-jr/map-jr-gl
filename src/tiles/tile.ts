@@ -189,7 +189,7 @@ export interface LabelSrc {
     writing?: number[];
     /** `text-variable-anchor-offset`: anchors to try in turn, each with its own offset in ems. */
     varOffset: (string | [number, number])[] | null;
-    /** Text along a line: the largest turn between two characters, in degrees (`text-max-angle`). */
+    /** Text along a line: the most that the line may turn within 3/5 em under the text, in degrees (`text-max-angle`). */
     maxAngle: number;
     /** `text-justify: auto`: lines align towards whichever anchor the label ends up with. */
     justifyAuto: boolean;
