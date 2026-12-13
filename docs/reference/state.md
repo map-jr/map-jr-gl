@@ -55,7 +55,7 @@ before. React reads such a store with `useSyncExternalStore`, Vue with a `shallo
 |---|---|---|
 | `loaded` | `boolean` | Whether the style and the tiles of the view have loaded for the first time. |
 | `idle` | `boolean` | Whether the camera is still and nothing loads. |
-| `moving` | `boolean` | Whether the camera moves. It is `true` when `moveTo()` or `fitBounds()` returns with a duration or `fly`, before the map has drawn the first frame of the move, and `view` keeps the old view until then. |
+| `moving` | `boolean` | Whether the camera moves. |
 | `view` | [`View`](#view) | The current view. |
 | `hover` | [`RenderedFeature`](types.md#renderedfeature)`[]` | The features of `interactiveLayers` under the pointer, the top one first. |
 | `pointer` | [`PointerPosition`](#pointerposition)` \| null` | Where the pointer is over the map, or `null` when it is not over the map. |
