@@ -727,7 +727,7 @@ setTimeout(
 - While a point glides, `icon-rotate` and `text-rotate` turn the short way between their two values, so a
   heading of 350 that becomes 10 turns by 20 degrees.
 - The data of a live source is a GeoJSON object. A URL gets the message [E41870](messages.md#e41870).
-- Queries find live points where they are drawn now, with their current properties: `onClick`, `state.hover`, `hoverState` and `queryFeatures` report them as they report the features of a tiled circle layer. A point is tested with its `circle-radius` and `circle-stroke-width` at the zoom of the map.
+- Queries find live points where they are drawn now, with their current properties: `onClick`, `state.hover`, `hoverState` and `queryFeatures` report them as they report the features of a tiled layer. A `circle` layer tests a point with its `circle-radius` and `circle-stroke-width` at the zoom of the map. A `symbol` layer tests it with the boxes of its icon and its text as the last frame placed them, so a query finds the point where its icon is drawn.
 - With 3D terrain, a live point stands on the ground at its position, and the terrain in front of it hides it, as it
   hides a circle of other data.
 - A move of a live point does not keep the map from `idle`.

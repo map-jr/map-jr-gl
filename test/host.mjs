@@ -2889,6 +2889,39 @@ for (const renderer of renderers) {
             liveSymbols.still.green > 50 && liveSymbols.still.x < 120 && liveSymbols.still.blue > 20
             && liveSymbols.mid.x > 140 && liveSymbols.mid.x < 160 && liveSymbols.mid.y < 100 && liveSymbols.mid.blue > 20
             && liveSymbols.end.x > 185 && liveSymbols.end.blue > 20 && liveSymbols.placed.green > 50 && liveSymbols.placed.blue === 0 && liveSymbols.e4357, JSON.stringify(liveSymbols));
+        // A live point that a symbol layer draws is found on the box of its icon (and its text) where it is drawn now, with its
+        // current properties: by `queryFeatures` and by `onClick` (#4472). The icon is 24 px with `icon-size` 2: 48 px around the point.
+        const liveSymbolQuery = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), clicks = [];
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:100'}));
+            const arrow = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="8" y="0" width="8" height="12" fill="#00c000"/></svg>';
+            const pt = (lng, name) => ({type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {name}, geometry: {type: 'Point', coordinates: [lng, 0]}}]});
+            const onClick = e => clicks.push(e.features.map(f => f.layer.id + ':' + f.properties.name));
+            const desc = data => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                images: {arrow}, sources: {v: {type: 'geojson', live: {glide: 0}}}, data: {v: data}, interactiveLayers: ['liveArrow'], onClick,
+                layers: [{id: 'liveArrow', type: 'symbol', source: 'v', layout: {'icon-image': 'arrow', 'icon-size': 2}}]});
+            const host = t.lib.createMap(el, desc(pt(0, 'one')));
+            await t.idle(host);
+            await wait(300);
+            const names = async (...q) => (await host.queryFeatures(...q)).map(f => f.layer.id + ':' + f.properties.name);
+            const out = {};
+            out.hit = await names({x: 150, y: 100});
+            out.edge = await names({x: 150 + 20, y: 100 - 20});
+            out.miss = await names({x: 150 + 40, y: 100});
+            out.byLayer = await names({layers: ['liveArrow']});
+            out.geometry = (await host.queryFeatures({x: 150, y: 100}, {geometry: true}))[0]?.geometry?.type;
+            host.update(desc(pt(8, 'two')));
+            await wait(400);
+            out.movedOld = await names({x: 150, y: 100});
+            out.moved = await names({x: 150 + 45, y: 100});
+            window.symbolHost = host; window.symbolEl = el; window.symbolClicks = clicks;
+            return out;
+        }, renderer);
+        await page.mouse.click(150 + 45, 100);
+        liveSymbolQuery.clicked = await page.evaluate(async () => { await new Promise(r => setTimeout(r, 300)); const c = window.symbolClicks; window.symbolHost.destroy(); window.symbolEl.remove(); return c; });
+        check(`[${renderer}] queryFeatures and onClick find a live point where a symbol layer draws its icon now, with its current properties (#4472)`,
+            JSON.stringify(liveSymbolQuery.hit) === '["liveArrow:one"]' && JSON.stringify(liveSymbolQuery.edge) === '["liveArrow:one"]' && liveSymbolQuery.miss.length === 0 && JSON.stringify(liveSymbolQuery.byLayer) === '["liveArrow:one"]'
+            && liveSymbolQuery.geometry === 'Point' && liveSymbolQuery.movedOld.length === 0 && JSON.stringify(liveSymbolQuery.moved) === '["liveArrow:two"]' && JSON.stringify(liveSymbolQuery.clicked) === '[["liveArrow:two"]]', JSON.stringify(liveSymbolQuery));
         // The image of a live icon that the map does not have is asked for with `styleimagemissing`, as for an icon of a tile, and
         // the icon is drawn when the image arrives (#4357). (The listener gives the image 300 ms later, after the first frames.)
         const liveMissing = await page.evaluate(async renderer => {
