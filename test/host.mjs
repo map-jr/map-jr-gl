@@ -2807,6 +2807,43 @@ for (const renderer of renderers) {
         check(`[${renderer}] with 3D terrain a live point stands on the ground, as a circle of a tile does (#4359)`,
             ['flat', 'step'].every(k => liveGround[k].red !== null && liveGround[k].green !== null && Math.abs(liveGround[k].red - liveGround[k].green) < 2 * liveGround[k].height / 400)
             && liveGround.ridge.red === null && liveGround.ridge.green === null, JSON.stringify(liveGround));
+        // With 3D terrain the trail of a live point lies on the ground, as a line of a tile does (#4451): on terrain of 1792 m,
+        // a green trail north to the blue point has about the pixels and the last row of a red tiled line beside it, and it
+        // ends under the point.
+        const trailGround = await page.evaluate(async renderer => {
+            const t = window.t;
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+            const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+            g.fillStyle = 'rgb(135,0,0)'; g.fillRect(0, 0, 256, 256); // 1792 m in the terrarium encoding
+            const pt = lat => ({type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0.002, lat]}});
+            const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 14, pitch: 60},
+                style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 10}}, terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                sources: {tiled: {type: 'geojson'}, live: {type: 'geojson', live: {glide: 0, trail: {positions: 20}}}},
+                data: {tiled: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-0.002, -0.004], [-0.002, 0.002]]}}, live: pt(-0.004)},
+                layers: [{id: 'tiled', type: 'line', source: 'tiled', paint: {'line-width': 4, 'line-color': '#f00'}}, {id: 'trail', type: 'line', source: 'live', paint: {'line-width': 4, 'line-color': '#0f0'}},
+                    {id: 'dot', type: 'circle', source: 'live', paint: {'circle-radius': 5, 'circle-color': '#00f'}}]});
+            await t.idle(host).catch(() => {});
+            for (let k = 1; k <= 6; k++) { host.patch({data: {live: pt(-0.004 + k * 0.001)}}); await new Promise(r => setTimeout(r, 100)); }
+            await t.idle(host).catch(() => {});
+            // The count and the first and last rows of the red, green and blue pixels, once the trail is drawn (or after 5 s).
+            let rows;
+            for (const end = performance.now() + 5000; performance.now() < end; await new Promise(r => setTimeout(r, 100))) {
+                const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                cx.drawImage(i, 0, 0);
+                const d = cx.getImageData(0, 0, i.width, i.height).data, sum = {r: [0, 1e9, -1], g: [0, 1e9, -1], b: [0, 1e9, -1]};
+                for (let p = 0; p < d.length; p += 4) {
+                    const k = d[p] > 200 && d[p + 1] < 80 && d[p + 2] < 80 ? 'r' : d[p + 1] > 200 && d[p] < 80 && d[p + 2] < 80 ? 'g' : d[p + 2] > 200 && d[p] < 80 && d[p + 1] < 80 ? 'b' : '';
+                    if (k) { const y = Math.floor(p / 4 / i.width) * 400 / i.height; sum[k][0]++; sum[k][1] = Math.min(sum[k][1], y); sum[k][2] = Math.max(sum[k][2], y); }
+                }
+                rows = {red: sum.r, green: sum.g, blue: sum.b, k: i.height / 400};
+                if (sum.g[0] && sum.r[0] && sum.b[0]) break;
+            }
+            host.destroy(); el.remove();
+            return rows;
+        }, renderer);
+        check(`[${renderer}] with 3D terrain the trail of a live point is drawn on the ground up to the point, as a line of a tile is (#4451)`,
+            trailGround.green[0] > trailGround.red[0] * 0.8 && Math.abs(trailGround.green[2] - trailGround.red[2]) <= 2 && trailGround.green[1] >= trailGround.blue[1] && trailGround.green[1] <= trailGround.blue[2] + 2,
+            JSON.stringify(trailGround));
         // In a projection of addProjection with a tile grid (a CRS, here plate carrée in kilometers of degrees), a live point
         // is drawn where a circle of a tile at the same position is (#4360). The registry of projections is per page, so the
         // check has a page of its own; a map in a CRS renders on the main thread.
