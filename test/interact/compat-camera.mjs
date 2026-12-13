@@ -1349,4 +1349,22 @@ export default async function compatCamera({page, mode}) {
         check(`[${mode}] maplibre-compat: loaded() and areTilesLoaded() are false right after a jumpTo (#4431)`, r.sync === false, JSON.stringify(r));
         check(`[${mode}] maplibre-compat: loaded() stays true while jumpTo moves the camera in each frame over loaded data, with new data once a second (#4431)`, r.n > 5 && r.ok >= 0.8 * r.n, JSON.stringify(r));
     }
+
+    // #4431: after a jumpTo the map fires `render` when the frame ends loaded() = false, so a page that waits for loaded() on `render` goes on (the render tests do).
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, style: {version: 8, sources: {line: {type: 'geojson', data: {type: 'LineString', coordinates: [[9, 44], [11, 46]]}}}, layers: [{id: 'bg', type: 'background'}, {id: 'line', type: 'line', source: 'line'}]}});
+            await new Promise(r => m.once('load', r));
+            await new Promise(r => m.loaded() && !m.isMoving() ? r() : m.once('idle', r));
+            m.jumpTo({center: [10.0001, 45]});
+            const sync = m.loaded();
+            const limit = new Promise(r => setTimeout(r, 3000, 'timeout'));
+            const got = await Promise.race([new Promise(r => { const on = () => { if (m.loaded()) { m.off('render', on); r(true); } }; m.on('render', on); }), limit]);
+            m.remove(); el.remove();
+            return {sync, got};
+        }, mode);
+        check(`[${mode}] maplibre-compat: loaded() is false after a jumpTo and true at a render event (#4431)`, r.sync === false && r.got === true, JSON.stringify(r));
+    }
 }

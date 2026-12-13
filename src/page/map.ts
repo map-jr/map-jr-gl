@@ -323,6 +323,15 @@ export class Map {
     private onlyJumps = false;
     /** From a jump to the next frame of the page, as in MapLibre GL JS, where `_update` marks the sources dirty until the next render (#4431). The timer ends it in a hidden page. */
     private jumpDirty = false;
+    /** The `seq` of the jump that set `jumpDirty`, and whether the next frame of the page has come: the flag ends when both the frame and the engine's report of that jump are in, as MapLibre GL JS ends it at the render that draws the jump. */
+    private jumpSeq = 0;
+    private jumpFrame = false;
+    private jumpEnd(force?: boolean) {
+        if (!this.jumpDirty || !force && !this.jumpFrame) return;
+        this.jumpDirty = false;
+        // (The end fires `render` when the map is loaded now, as the render of MapLibre GL JS does: a page that waits for `loaded()` on `render` goes on.)
+        if (!this.removed && this.loaded()) this.fire('render');
+    }
     /** The `seq` of the last new data in that case: the report of an older camera does not tell that its tiles have loaded. */
     private dataSeq = 0;
     /** The number of the last command to the engine that can change what is loaded. */
@@ -909,7 +918,7 @@ export class Map {
     protected post(c: Command, transfer?: Transferable[]) {
         // (A command that changes or reads the images goes after the updates of this task. A repaint does not wait.)
         if (c.type === 'style' || c.type === 'templates' || c.type === 'removeImage' || c.type === 'snapshot' || c.type === 'image' && !c.update) this.sendUpdates();
-        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'live' && c.type !== 'animations') { this.flushRelease(); if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; const end = () => { this.jumpDirty = false; }; requestAnimationFrame(end); setTimeout(end, 250); }
+        if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'frames' && c.type !== 'beforeFrames' && c.type !== 'snapshot' && c.type !== 'tileReport' && c.type !== 'tileLoads' && c.type !== 'live' && c.type !== 'animations') { this.flushRelease(); if (c.type !== 'stop') this.awaitingRest = false; if (c.type === 'jump' && !this.jumpDirty) { this.jumpDirty = true; this.jumpFrame = false; this.jumpSeq = this.seq + 1; requestAnimationFrame(() => { this.jumpFrame = true; this.jumpEnd(); }); setTimeout(() => this.jumpEnd(true), 250); }
         if ((c.type === 'jump' || c.type === 'geojson') && (this.tilesLoaded || this.onlyJumps)) { this.onlyJumps = true; if (c.type === 'geojson') { this.tilesLoaded = false; this.dataSeq = this.seq + 1; } } else this.tilesLoaded = this.onlyJumps = false; (c as {seq?: number}).seq = ++this.seq; }
         if (c.type === 'query' || c.type === 'queryRendered') this.tilePool?.wake(); // (#824)
         if (!this.ready) this.queue.push([c, transfer]); else if (this.batched) this.batched.push(c); else this.deliver(c, transfer);
@@ -984,6 +993,7 @@ export class Map {
             this._followMoving = !!e.follow;
             // (As in MapLibre GL JS, a camera that needs no new tile keeps `loaded()` true: after only jumps and new data since the last `idle`, the report of the frame says so, #4431.)
             if (!e.follow) { if (!this.onlyJumps || !e.tiles) this.tilesLoaded = false; else if ((e.seq ?? 0) >= this.dataSeq) this.tilesLoaded = true; }
+            this.jumpEnd();
             // After a drag is released with inertia, the last drag frame can report "not moving" before the inertia's
             // first frame arrives. Movement has not ended until the inertia has been seen to start and then stop.
             if (e.moving) this.awaitingInertia = false;
@@ -1078,7 +1088,7 @@ export class Map {
                 go(); if (!done) { requestAnimationFrame(frame); setTimeout(timer, 100); }
                 return;
             }
-            this.tilesLoaded = true; this.dataSeq = 0;
+            this.tilesLoaded = true; this.dataSeq = 0; this.jumpEnd();
             if (!this.isLoaded) {
                 this.isLoaded = true;
                 for (const el of this.container.querySelectorAll('[data-map-jr-ssr]')) el.remove();
