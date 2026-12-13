@@ -30,7 +30,7 @@ function hook(K, where) {
         };
         P.viewport = function (x, y, w, h) {
             let m = dims.get(this);
-            if (!m) dims.set(this, m = Array.from(this.getParameter(this.MAX_VIEWPORT_DIMS)));
+            if (!m) { const d = this.getParameter(this.MAX_VIEWPORT_DIMS); if (!d) return vp.call(this, x, y, w, h); dims.set(this, m = Array.from(d)); }
             st.max = m; st.vp++;
             const W = w * K, H = h * K;
             if (W > m[0] || H > m[1]) st.clamped++;
