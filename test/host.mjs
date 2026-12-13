@@ -3069,6 +3069,54 @@ for (const renderer of renderers) {
             trail.jump.length === 2 && trail.jump.every(j => j.n < 5000 && j.east && !j.west && j.middle), JSON.stringify(trail.jump));
         check(`[${renderer}] a live trail of more than 10,000 positions, with a line-gradient or with positions that are not whole gives a message, and draws line-color (#4361)`,
             ['E14361', 'E24361', 'E4361'].every(code => trailWarned.some(m => m.includes(`] ${code} `))) && trail.gradient[2] > 200 && trail.gradient[0] < 50, JSON.stringify({trailWarned, gradient: trail.gradient}));
+        // In a projection of addProjection with a tile grid (plate carrée in kilometers of degrees, as in the check of #4360)
+        // and in `identity`, the trail of a live point is drawn on a tiled line through the same positions and ends at the point
+        // (#4453). The registry of projections is per page, so the check has a page of its own.
+        {
+            const own = await browser.newPage();
+            await own.goto(`${origin}/bench`);
+            const trailCrs = await own.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.dev.js'), conv = 'const plate = {forward: ([lng, lat]) => [lng * 1000, lat * 1000], inverse: ([x, y]) => [x / 1000, y / 1000]};';
+                (0, eval)(conv + 'window.plate = plate;');
+                lib.addProjection({name: 'test:plate', definition: 'test:plate', projection: window.plate, tileMatrixSet: {origin: [-180000, 180000], extentAtZoom0: 360000}});
+                await lib.importScriptInWorkers(URL.createObjectURL(new Blob([conv + 'self.setProjectionHandler(() => plate);'], {type: 'text/javascript'})));
+                const path = [[0, 50], [10, 55], [20, 60], [30, 65]], wait = ms => new Promise(r => setTimeout(r, ms));
+                const pt = c => ({type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: c}});
+                // The count, the mean place and the box of the red pixels, in CSS pixels.
+                const red = async host => {
+                    const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                    cx.drawImage(i, 0, 0);
+                    const d = cx.getImageData(0, 0, i.width, i.height).data, k = i.width / 300;
+                    let n = 0, sx = 0, sy = 0, x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+                    for (let p = 0; p < d.length; p += 4) if (d[p] > 150 && d[p + 1] < 100) { n++; const x = p / 4 % i.width / k, y = Math.floor(p / 4 / i.width) / k; sx += x; sy += y; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+                    return {n, c: n ? [sx / n, sy / n] : null, box: [x0, y0, x1, y1]};
+                };
+                const out = {};
+                for (const proj of ['test:plate', 'identity']) {
+                    const r = out[proj] = {};
+                    for (const which of ['tiled', 'live']) {
+                        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                        const host = lib.createMap(el, {renderer, attribution: false, initialView: {center: [15, 57], zoom: 2},
+                            style: {version: 8, projection: {type: proj}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                            sources: {p: which === 'live' ? {type: 'geojson', live: {glide: 0, trail: {positions: 10}}} : {type: 'geojson'}},
+                            data: {p: which === 'live' ? pt(path[0]) : {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: path}}},
+                            layers: [{id: 'l', type: 'line', source: 'p', paint: {'line-color': '#f00', 'line-width': 4}}]});
+                        if (which === 'live') { for (let i = 0; i < 200 && !host.state.get().loaded; i++) await wait(50); for (const c of path.slice(1)) { await wait(300); host.patch({data: {p: pt(c)}}); } }
+                        // (Until the red pixels reach those of the tiled line, or for 5 s.)
+                        for (const end = performance.now() + 5000; performance.now() < end; await wait(100)) {
+                            r[which] = await red(host);
+                            if (which === 'tiled' ? r.tiled.n > 200 : r.live.n >= r.tiled.n * 0.9) break;
+                        }
+                        host.destroy(); el.remove();
+                    }
+                }
+                return out;
+            }, renderer);
+            await own.close();
+            check(`[${renderer}] in a projection of addProjection with a tile grid and in identity, a live trail is drawn on the line through its positions and ends at the point (#4453)`,
+                Object.values(trailCrs).every(({tiled, live}) => tiled?.c && live?.c && Math.hypot(tiled.c[0] - live.c[0], tiled.c[1] - live.c[1]) < 1.5
+                    && live.n > tiled.n * 0.9 && tiled.box.every((v, i) => Math.abs(v - live.box[i]) < 2)), JSON.stringify(trailCrs));
+        }
         // The code of the animations is the part `animate`, which loads on demand (#1870). A map without animations does not
         // request it, and the first description with them requests it once for the map; the live point is then drawn. With
         // reduced motion, a loop keeps its first value, and a feature without an id gets a message. (A new page: the page
