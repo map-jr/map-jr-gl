@@ -7961,6 +7961,24 @@ for (const code of ['core', 'compat', 'svelte', 'element']) {
     } catch (e) { check('examples, harness page (#1114): the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// The slider of the example trim-route works in each framework form on the harness page (#4413). The harness moves the
+// controls of a form into `.actions`, and a React form listens for events at its root element, so a control that left
+// that element did nothing. Moving the slider must change the stop of the step of the line gradient.
+for (const form of ['react', 'vue', 'svelte', 'element']) {
+    const page = await browser.newPage({viewport: {width: 1200, height: 800}});
+    try {
+        await page.goto(`${origin}/site/examples/run.html?id=trim-route&form=${form}`);
+        await page.waitForFunction(() => window.exampleError || window.maps?.['trim-route']?.state.get().idle, null, {timeout: 40000});
+        const stop = () => page.evaluate(() => window.maps['trim-route'].description.layers[0].paint['line-gradient'][3]);
+        const before = await stop();
+        await page.locator('.actions input').fill('0.3');
+        await page.waitForFunction(() => window.maps['trim-route'].description.layers[0].paint['line-gradient'][3] === 0.3, null, {timeout: 5000}).catch(() => {});
+        await page.locator('.actions input').fill('0.6');
+        await page.waitForFunction(() => window.maps['trim-route'].description.layers[0].paint['line-gradient'][3] === 0.6, null, {timeout: 5000}).catch(() => {});
+        check(`examples, harness page: the slider of trim-route in the ${form} form changes the map (#4413)`, before === 1 && await stop() === 0.6, `stop ${before} then ${await stop()}`);
+    } catch (e) { check(`examples, harness page (#4413): the test run of the ${form} form was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // The Svelte and <map-jr> forms of each example run on the harness page and reach idle, with their line of text in
 // .readout and their buttons in .actions (#1115).
 for (const form of ['svelte', 'element']) {
