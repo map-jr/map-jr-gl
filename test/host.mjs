@@ -2642,6 +2642,32 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a live point fed at 1 Hz with speed, heading and extrapolate is within 1 m of its true position at each frame, follow keeps it at the center, and a wrong extrapolate or a speed without heading warns (#4363)`,
             extrapolated.frames > 30 && extrapolated.most < 1 && extrapolated.centre[1] > 150 && extrapolated.centre[0] < 100 && extrapolated.wrong && extrapolated.half && !extrapolated.car, JSON.stringify(extrapolated));
+        // The same point when the messages with the positions are held for 500 ms on their way to the worker: the page stamps
+        // each patch with the time it made it, and the engine moves the point on from that time, so a late patch does not make
+        // the point lag (#4473). (The main renderer has no worker, so it only shows that the same point stays within 1 m.)
+        const lateLive = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const LNG = 10, LAT = 40, SPEED = 5, M = 40075016.686 / 360, W = window.Worker;
+            // (Each worker that the map starts holds the messages of live data for 500 ms. A subclass, because the library calls `postMessage` of the worker that `new Worker` gives it.)
+            window.Worker = class extends W { constructor(...a) { super(...a); const post = this.postMessage; this.postMessage = (m, ...r) => m?.type === 'live' ? void setTimeout(() => post.call(this, m, ...r), 500) : post.call(this, m, ...r); } };
+            let T0 = 0;
+            const truth = now => LAT + SPEED * (now - T0) / 1000 / M;
+            const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 0}, geometry: {type: 'Point', coordinates: [LNG, truth(performance.now())]}});
+            try {
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [LNG, LAT], zoom: 18},
+                    sources: {car: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}}, layers: [{id: 'car', type: 'circle', source: 'car', paint: {'circle-radius': 8}}],
+                    data: {car: {type: 'FeatureCollection', features: []}}, follow: {source: 'car', id: 'car'}});
+                await t.idle(host);
+                T0 = performance.now();
+                host.patch({data: {car: located()}});
+                const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), errors = [];
+                const off = host.state.subscribe(s => s.view.center, c => { const now = performance.now(); if (now - T0 > 2000) errors.push(Math.hypot((c[1] - truth(now)) * M, (c[0] - LNG) * M * Math.cos(LAT * Math.PI / 180))); });
+                await new Promise(r => setTimeout(r, 5000));
+                clearInterval(timer); off(); host.destroy(); el.remove();
+                return {frames: errors.length, most: +Math.max(...errors).toFixed(2)};
+            } finally { window.Worker = W; }
+        }, renderer);
+        check(`[${renderer}] a live point whose positions reach the engine 500 ms late is within 1 m of its true position (#4473)`, lateLive.frames > 30 && lateLive.most < 1, JSON.stringify(lateLive));
         // The geolocate control of the main entry draws its dot and its accuracy circle as a live point (#4364), with the
         // position of the browser's geolocation emulation: a click locks on the position at zoom 15, a new position glides
         // in 1 s while the camera follows the dot, a drag ends the lock and the follow, and a click turns tracking off.
@@ -9946,6 +9972,6 @@ for (const renderer of renderers) {
     finally { await page.close(); }
 }
 // (Chromium on 2026-11-19 printed 158 results with RENDERER=main and 94 with RENDERER=worker.)
-tally((renderers.includes('main') ? 148 : 0) + (renderers.includes('worker') ? 87 : 0));
+tally((renderers.includes('main') ? 149 : 0) + (renderers.includes('worker') ? 88 : 0));
 await browser.close();
 process.exit(failed ? 1 : 0);

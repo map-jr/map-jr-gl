@@ -132,12 +132,18 @@ export interface SceneState {
     click: 'popup' | 'marker';
     /** The markers that the visitor added with a click, as positions. */
     clicks: [number, number][];
+    /** A vehicle that drives along a route (a live point with a trail), and the position of the route that it has reached. */
+    vehicle: boolean;
+    vehicleStep: number;
+    /** Whether the center of the camera follows the vehicle. */
+    follow: boolean;
 }
 export const firstState = (): SceneState => ({
     style: 'elevation-zero', language: '', unit: 'ft', relief: true, contours: true, imagery: 'day', overlay: 'radar',
     projection: 'mercator', terrain: false, exaggeration: 1, stars: false, starIntensity: 0.6, milkyWay: 0.3,
     buildings: false, seedColors: true, rounded: true, roof: 'flat',
     markers: [], shape: 'pin', markerSize: 1, click: 'popup', clicks: [],
+    vehicle: false, vehicleStep: 0, follow: false,
 });
 
 // The first view of the page: San Francisco, where the atlas styles have the detail of the United States (to zoom 10).
@@ -152,6 +158,8 @@ export const homePlaces = {
     Matterhorn: {center: [7.6586, 45.9763], zoom: 12.4, pitch: 60, bearing: 25},
     Tokyo: {center: [139.7671, 35.6812], zoom: 14.5, pitch: 55, bearing: -20},
     'Rio de Janeiro': {center: [-43.1729, -22.9519], zoom: 13.2, pitch: 60, bearing: 150},
+    // The loop of the vehicle (`route`), over Lower Manhattan.
+    Route: {center: [-74.0035, 40.7066], zoom: 14.8},
     // The Nile through Cairo: names in Arabic script with the language "Local".
     Cairo: {center: [31.2243, 30.0459], zoom: 12.2, pitch: 40, bearing: -15},
 } satisfies Record<string, Camera>;
@@ -247,6 +255,43 @@ const buildingLayer = (state: SceneState) => ({
     },
 });
 
+
+// The vehicle: a live point that drives around a closed route, one position each second, with a trail behind it and
+// dashes that move along the route. `speed` (meters per second) and `heading` (degrees clockwise from north) of each
+// position let the map move the point on between two positions (`extrapolate`).
+const routeSteps = 120;
+const routeCenter: [number, number] = [-74.0035, 40.7066];
+const routePoints = Array.from({length: routeSteps}, (_, index): [number, number] => {
+    const angle = index / routeSteps * 2 * Math.PI;
+    return [+(routeCenter[0] + 0.0055 * Math.sin(angle)).toFixed(6), +(routeCenter[1] + 0.0035 * Math.cos(angle)).toFixed(6)];
+});
+const route = {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [...routePoints, routePoints[0]]}};
+const metersPerDegree = 111320;
+/** The feature of the vehicle at a step of the route. */
+export function vehicleAt(step: number) {
+    const at = routePoints[step % routeSteps]!, back = routePoints[(step + routeSteps - 1) % routeSteps]!;
+    const east = (at[0] - back[0]) * metersPerDegree * Math.cos(at[1] * Math.PI / 180), north = (at[1] - back[1]) * metersPerDegree;
+    return {
+        type: 'Feature', id: 'bus',
+        properties: {speed: +Math.hypot(east, north).toFixed(1), heading: Math.round((Math.atan2(east, north) * 180 / Math.PI + 360) % 360)},
+        geometry: {type: 'Point', coordinates: at},
+    };
+}
+// These are the same objects at each step, so that a new position changes only the data.
+const vehicleSources = {vehicle: {type: 'geojson', live: {glide: 1000, extrapolate: 3000, trail: {positions: 60}}}};
+const vehicleLayers = [
+    {id: 'route', type: 'line', source: 'route', paint: {'line-color': '#1d6fdc', 'line-width': 3, 'line-dasharray': [3, 4]}},
+    {id: 'vehicle-trail', type: 'line', source: 'vehicle', layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-color': '#9cc3ec', 'line-width': 4}},
+    {id: 'vehicle-halo', type: 'circle', source: 'vehicle', paint: {'circle-color': '#2f7fd1'}},
+    {id: 'vehicle-dot', type: 'circle', source: 'vehicle', paint: {'circle-radius': 7, 'circle-color': '#2f7fd1', 'circle-stroke-width': 2, 'circle-stroke-color': '#fff'}},
+];
+const vehicleAnimations = [
+    {layer: 'vehicle-halo', paint: {'circle-radius': [8, 24], 'circle-opacity': [0.6, 0]}, duration: 1500, easing: 'ease-out'},
+    // The dashes move toward the end of the route by one period (3 + 4) each second.
+    {layer: 'route', paint: {'line-dash-offset': [0, 7]}, duration: 1000},
+];
+const vehicleFollow = {source: 'vehicle', id: 'bus'};
+
 /** The global state that the map gets: the properties that the style reads and that differ from their default. */
 export function sceneGlobalState(state: SceneState): Record<string, unknown> {
     const values: Record<StateKey, unknown> = {language: state.language, 'elevation-unit': state.unit, relief: state.relief, contours: state.contours, imagery: state.imagery, overlay: state.overlay};
@@ -292,6 +337,14 @@ export function sceneProps(state: SceneState, styleSky?: Record<string, unknown>
             ...(shape.id === 'heading' ? {'icon-rotation-alignment': 'map'} : {}),
         }});
     }
+    if (state.vehicle) {
+        props.sources = vehicleSources;
+        data.vehicle = vehicleAt(state.vehicleStep);
+        data.route = route;
+        layers.push(...vehicleLayers);
+        props.animations = vehicleAnimations;
+        if (state.follow) props.follow = vehicleFollow;
+    }
     if (Object.keys(images).length) props.images = images;
     if (Object.keys(data).length) props.data = data;
     if (layers.length) props.layers = layers;
@@ -328,8 +381,11 @@ export function sceneCode(state: SceneState, scheme: 'light' | 'dark', view: Cam
     if (count) {
         const shape = shapeChoices.find(choice => choice.id === state.shape)!;
         add(`images: {marker: '${shape.svg.length > 90 ? shape.svg.slice(0, 60) + '…' : shape.svg}'},  // slots ${shape.slots}`);
-        add(`data: {places},  // ${count.toLocaleString('en')} points`);
     }
+    if (state.vehicle) add("sources: {vehicle: {type: 'geojson', live: {glide: 1000, extrapolate: 3000, trail: {positions: 60}}}},");
+    if (count && state.vehicle) add(`data: {places, vehicle, route},  // ${count.toLocaleString('en')} points of places`);
+    else if (count) add(`data: {places},  // ${count.toLocaleString('en')} points`);
+    else if (state.vehicle) add('data: {vehicle, route},  // a new vehicle each second');
     const layers: string[] = [];
     if (state.buildings && style.buildings) {
         const parts = [`'fill-extrusion-color': ${state.seedColors ? "['match', ['%', ['get', '$seed'], 5], …]" : `'${buildingColors[4]}'`}`];
@@ -338,10 +394,19 @@ export function sceneCode(state: SceneState, scheme: 'light' | 'dark', view: Cam
         layers.push(`{id: 'my-buildings', type: 'fill-extrusion', source: 'openmaptiles', …},  // ${parts.join(', ')}`);
     }
     if (count) layers.push("{id: 'places', type: 'symbol', source: 'places', layout: {'icon-image': ['image', 'marker', …]}},");
+    if (state.vehicle) {
+        layers.push("{id: 'route', type: 'line', source: 'route', paint: {'line-dasharray': [3, 4], …}},");
+        layers.push("{id: 'vehicle-trail', type: 'line', source: 'vehicle', …},  // the last 60 positions");
+        layers.push("{id: 'vehicle-halo', …}, {id: 'vehicle-dot', type: 'circle', source: 'vehicle', …},");
+    }
     if (layers.length) {
         add('layers: [');
         for (const layer of layers) add('  ' + layer);
         add('],');
+    }
+    if (state.vehicle) {
+        add("animations: [{layer: 'vehicle-halo', …}, {layer: 'route', paint: {'line-dash-offset': [0, 7]}, duration: 1000}],");
+        if (state.follow) add("follow: {source: 'vehicle', id: 'bus'},  // a drag ends it (onFollowEnd)");
     }
     if (state.click === 'popup') {
         add('onClick: async ({point, lngLat}) => {');

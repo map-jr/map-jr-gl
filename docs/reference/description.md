@@ -630,7 +630,7 @@ createMap('map', {
   the message [E11870](messages.md#e11870). In a layer of a [`live`](#live) source, a value can read the properties
   of the point.
 - The paint property `line-dash-offset` of this library moves the dashes of a line, and an item that animates it
-  makes the dashes move along the line. See [Move dashes along a line](../recipes/animation.md#move-dashes-along-a-line).
+  makes the dashes move along the line. See [Show a moving location dot that the map follows](../recipes/animation.md), where the route has moving dashes.
 - While an item is in `animations`, its values replace the paint values of the layer. When the item is removed, the
   layer returns to its own paint value.
 - When the user asks for reduced motion (`prefers-reduced-motion: reduce`), the layer keeps the first of the two
@@ -795,7 +795,7 @@ navigator.geolocation.watchPosition(
   run past the last one by `speed` times `extrapolate`: 41.7 m at 50 km/h with `extrapolate: 3000`.
 - At a turn or a stop, the point runs on past the corner or the place of the stop until the next position brings it
   back over `glide`.
-- The map uses the time that a position reaches it. A feed whose positions are several seconds old draws the point
+- The map uses the time that the page receives a position: a position that is slow to reach the map thread (a busy tile worker, a loaded device) does not make the point lag. A feed whose positions are several seconds old draws the point
   behind by that time.
 - A feature without a number in both `speed` and `heading` does not move on, and it glides as it does without
   `extrapolate`. A feature with a `speed` other than 0 and no `heading`, or a `heading` and no `speed`, gets the

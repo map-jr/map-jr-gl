@@ -1620,9 +1620,31 @@ function followLine(
     // across the line the path is the moved line (`px`, `py`), as MapLibre GL JS applies its line offset to the path, so
     // that the circles lie at the text (#3977). On the ground the line is not moved, and the centers of the glyphs, moved
     // across the line, are the path.) A single glyph has a path of one point, twice.
+    // The path runs between the centers of the first and the last glyph as MapLibre GL JS lays them out before it turns
+    // the text to read left to right (`placeCollisionCircles` asks `placeFirstAndLastGlyph` with `flip` false), measured
+    // along the line in the direction of the tile: the advances of the horizontal text from the anchor, `text-anchor` and
+    // the `text-offset` along the line. Text that runs the other way thus has its circles moved along the line by half of
+    // the difference between the advances of its first and its last glyph (#4142). Where that path does not fit the line,
+    // MapLibre GL JS does not place the text.
     const P = F.path;
     let np = 0;
-    if (most > 1 && (moved || !shift)) {
+    if (most === ad.length && (moved || !shift)) {
+        const la = line.advances, nl = la.length, a0 = la[0] * size, aN = la[nl - 1] * size;
+        let wg = spacing * (nl - 1);
+        for (let i = 0; i < nl; i++) wg += la[i] * size;
+        const base = cum[anchorIndex] + l.offset[0] * em;
+        const d0 = flip ? base - wg * (1 - at0) + aN / 2 : base - wg * at0 + a0 / 2, d1 = flip ? base + wg * at0 - a0 / 2 : base + wg * (1 - at0) - aN / 2;
+        if (d0 < -1e-3 || d1 > cum[n - 1] + 1e-3) return null;
+        // (On the ground an end is projected from its point in the tile, as the center of a glyph is.)
+        const end = (d: number) => {
+            if (!k) { P[np++] = xAt(px, cum, n, d); P[np++] = xAt(py, cum, n, d); return; }
+            const u = xAt(us, cum, n, d), v = xAt(vs, cum, n, d), p = tr.projectTile(it.id, u, v, heightAt(tr, it, u, v), F.pt);
+            P[np++] = p[0]; P[np++] = p[1];
+        };
+        end(d0);
+        for (let i = 1; i < n - 1; i++) if (cum[i] > d0 && cum[i] < d1) { P[np++] = px[i]; P[np++] = py[i]; }
+        end(d1);
+    } else if (most > 1 && (moved || !shift)) {
         const a0 = at[from], a1 = at[from + most - 1];
         P[np++] = mids[from * 2]; P[np++] = mids[from * 2 + 1];
         for (let i = 1; i < n - 1; i++) if (cum[i] > a0 && cum[i] < a1) { P[np++] = px[i]; P[np++] = py[i]; }

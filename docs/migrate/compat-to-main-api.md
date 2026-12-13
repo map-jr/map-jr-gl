@@ -228,6 +228,17 @@ draw the same map.
 | `map.addControl(new NavigationControl())` | `controls: [navigation()]` | The functions are in `@map-jr/map-jr-gl/controls`. |
 | `locale`, `cooperativeGestures`, `transformRequest`, `hash`, `interactive`, `renderer`, `attributionControl` | `locale`, `cooperativeGestures`, `transformRequest`, `hash`, `interactive`, `renderer`, `attribution` | `hash`, `renderer` and `attribution` are read only when the map is created. |
 
+## Defaults that differ
+
+These behaviors differ between the two entries without an option that you wrote, so check them when a map looks different
+after the move.
+
+| Behavior | `@map-jr/map-jr-gl/maplibre-compat` | `@map-jr/map-jr-gl` |
+|---|---|---|
+| A `vector` source where the server answers a tile with 404 | Draws nothing there, unless the source has `sparse: true`. | Draws the nearest ancestor tile there, unless the source has `sparse: false`. See [`sparse`](../reference/description.md#sparse). |
+| The faint grid where no tile has arrived | Off, unless `loadingGrid` of `new Map` or `setLoadingGrid` turns it on. | On, unless `loadingGrid: false`. See [`loadingGrid`](../reference/description.md#loadinggrid). |
+| The default pin of a marker | Anchor `center` and offset `[0, -14]`, as in MapLibre GL JS. | Anchor `bottom` and offset `[0, 0]`, so the tip is on the position. |
+
 ## What the main API does not have
 
 The main API has no method for a camera that moves step by step (`panBy`, `zoomIn`, `rotateTo`), no custom layers
