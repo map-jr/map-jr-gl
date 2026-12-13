@@ -1320,4 +1320,26 @@ export default async function compatCamera({page, mode}) {
         }, mode);
         check(`[${mode}] maplibre-compat: at dragend the camera has the move of the frame of the release (#3010)`, last3010 === 160, String(last3010));
     }
+
+    // #4431: a jumpTo in each frame over loaded data keeps loaded() true, also with new data of a GeoJSON source once in a while, as in MapLibre GL JS, where a move needs no new tile.
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, style: {version: 8, sources: {line: {type: 'geojson', data: {type: 'LineString', coordinates: [[9, 44], [11, 46]]}}}, layers: [{id: 'bg', type: 'background'}, {id: 'line', type: 'line', source: 'line'}]}});
+            await new Promise(r => m.once('load', r));
+            await new Promise(r => m.loaded() && !m.isMoving() ? r() : m.once('idle', r));
+            let n = 0, ok = 0;
+            for (const until = performance.now() + 3000; performance.now() < until; n++) {
+                await new Promise(r => requestAnimationFrame(r));
+                if (m.loaded()) ok++;
+                // (New data once a second, as the example `animation.compat.js` sets its trail.)
+                if (n % 60 === 59) m.getSource('line').setData({type: 'LineString', coordinates: [[9, 44], [11, 46 - n / 1e4]]});
+                m.jumpTo({center: [10 + (n % 2) * 1e-4, 45]});
+            }
+            m.remove(); el.remove();
+            return {n, ok};
+        }, mode);
+        check(`[${mode}] maplibre-compat: loaded() stays true while jumpTo moves the camera in each frame over loaded data, with new data once a second (#4431)`, r.n > 5 && r.ok >= 0.8 * r.n, JSON.stringify(r));
+    }
 }
