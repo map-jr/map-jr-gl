@@ -580,7 +580,8 @@ void main() {
   vec2 ext = abs(a_d.xy) * s, centre = (c.xy / c.w * vec2(0.5, -0.5) + 0.5) * u_view + turn * (u_offset + u_anchor * abs(a_d.xy) * 2.0) * s + u_translate;
   // An upright icon is put on whole device pixels: between pixels, the texture filter smears fine detail. While the map
   // moves, an icon that does not read single texels is drawn where it falls, as in MapLibre GL JS (see \`iconQuads\`; #4078).
-  if (a == 0.0 && (u_moving < 0.5 || u_nearest > 0.5 && a_d.z > -0.5)) { vec2 corner = centre - ext; centre += floor(corner * u_dpr + 0.5) / u_dpr - corner; }
+  // A distance field has no such detail, and it is drawn where it falls too, as in \`iconQuads\` (#4148).
+  if (a == 0.0 && a_d.z < 0.5 && (u_moving < 0.5 || u_nearest > 0.5 && a_d.z > -0.5)) { vec2 corner = centre - ext; centre += floor(corner * u_dpr + 0.5) / u_dpr - corner; }
   vec2 p = centre + turn * a_d.xy * s;
   v_uv = a_v.zw / u_tex; v_alpha = clamp(a_alpha * u_opacity, 0.0, 1.0); v_sdf = a_d.z;
   bool inside = a_v.x >= u_clip.x && a_v.y >= u_clip.y && a_v.x < u_clip.z && a_v.y < u_clip.w;

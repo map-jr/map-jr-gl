@@ -1662,7 +1662,7 @@ export class Map {
     /** @internal Whether an animation that `easeTo` sent runs now, also before the engine reports its first frame. */
     protected easing() { return this.animating(); }
     /** @internal Whether an animation that `easeTo` sent has not ended in time (the host shows `moving` from the call, before the engine reports). */
-    animating() { const e = this.eased; return !!e && performance.now() < e.at + (e.c as {duration: number}).duration; }
+    animating() { const e = this.eased; return !!e && ((e.c as {fly?: number[]}).fly?.[5] === 1 || performance.now() < e.at + (e.c as {duration: number}).duration); }
     /** @internal The compat entry fires `resize` in `resize()`, so the report of the engine fires nothing. */
     protected fireResize = false;
     /** Reads the size of the container again and resizes the map to it. Call it after a change of the size that the map does not see. */
@@ -1962,7 +1962,7 @@ export class Map {
     /** The GeoJSON of a source with the option `live` (#1870), or `null` when the source has tiles again. `trail`: the positions of `live.trail` (#4361). */
     _live(source: string, data: unknown, glide = 0, extrapolate?: number, trail?: number) {
         if (data == null) delete this.livePoints[source]; else this.livePoints[source] = {data, glide, extrapolate, trail};
-        this.post({type: 'live', source, data, glide, extrapolate, trail});
+        this.post({type: 'live', source, data, glide, extrapolate, trail, at: performance.timeOrigin + performance.now()});
     }
     /** The live point that the camera follows (`follow`, #1870), or `null`. */
     _follow(f: {source: string; id: string | number} | null, only?: {source: string; id: string | number}) {

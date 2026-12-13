@@ -1,7 +1,7 @@
 import {type TileID, EXTENT, apply} from '../geo/geo.ts';
 import {type EngineTransform as Transform, tileProjector} from '../geo/engine-transform.ts';
 import {screenTranslate, type CompiledLayer} from '../style/style.ts';
-import {type Batch, type Geom, type TileImage, type TileIR, LINE_CAPS, LINE_JOINS, batchedLayer, batchedIcon} from '../tiles/tile.ts';
+import {type Batch, type Geom, type TileImage, type TileIR, LINE_CAPS, LINE_JOINS} from '../tiles/tile.ts';
 import type {Light, Sprite} from '../style/style.ts';
 import type {Sky} from '../style/resolve.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
@@ -824,13 +824,12 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (!id) { filters.set(look, id = 'f' + filters.size); defs.push(`<filter id="${id}" color-interpolation-filters="sRGB">${look}</filter>`); }
                 fx += ` filter="url(#${id})"`;
             }
-            // (An upright icon has its corner on a whole device pixel where the map puts it there, #3224: an image always (`up`
-            // in gl.ts), and a distance field only when the map draws it from the buffers of the tile, whose shader `icon` snaps
-            // it (`a == 0.0`); a distance field among the placed labels is drawn where it falls, #3327. A device pixel is half a
-            // pixel of the SVG at the density 2 of `highDensity`, #3771. An axis that `icon-text-fit` stretches is not snapped,
-            // as in the map, #3958.)
+            // (An upright image has its corner on a whole device pixel, as the map puts it there (`up` in gl.ts and the shader
+            // `icon`), #3224. A distance field is drawn where it falls, as in the map and MapLibre GL JS, #3327 and #4148. A
+            // device pixel is half a pixel of the SVG at the density 2 of `highDensity`, #3771. An axis that `icon-text-fit`
+            // stretches is not snapped, as in the map, #3958.)
             const d = s.density ?? 1, snap = (v: number) => Math.round(v * d) / d;
-            const up = i.angle === 0 && (!i.color || !!L && batchedLayer(L.p, zoom) && batchedIcon(src.icon!, src.text, src.angle !== null || !!src.line)), x = up && !i.gx ? snap(i.x - i.w / 2) + i.w / 2 : i.x, y = up && !i.gy ? snap(i.y - i.h / 2) + i.h / 2 : i.y;
+            const up = i.angle === 0 && !i.color, x = up && !i.gx ? snap(i.x - i.w / 2) + i.w / 2 : i.x, y = up && !i.gy ? snap(i.y - i.h / 2) + i.h / 2 : i.y;
             // (The map reads single texels only for an image at its own pixel ratio; the SVG is for the density of its sheet,
             // which is `density`, 2 for the @2x sheet of `highDensity`. Every upright icon of the sheet is cut at whole device pixels.)
             const r = [i.img.x, i.img.y, i.img.width, i.img.height] as [number, number, number, number], si = s.sprite?.icons[i.name], pr = si?.pixelRatio || 1;
