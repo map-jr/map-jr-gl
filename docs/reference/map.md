@@ -259,6 +259,11 @@ The result has only features that a style layer draws, and it is empty where no 
 that several tiles hold appears once when it has an id or comes from a GeoJSON source, with the part of its geometry
 in one of the tiles. A feature of a vector source without an id appears once for each tile that holds it.
 
+The query follows MapLibre GL JS for these layers. A `circle` layer finds a feature only where a vertex of its geometry
+is under the circle, so a line or a polygon is not found between its vertices. A `fill` layer never finds a `Point`
+feature. A polygon of a vector tile that has several outer rings is returned as a `MultiPolygon`, and a polygon with one
+outer ring as a `Polygon`.
+
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
 
