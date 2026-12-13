@@ -2630,8 +2630,10 @@ for (const renderer of renderers) {
             T0 = performance.now();
             host.patch({data: {car: located()}});
             const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), errors = [];
-            // (The error is measured at the time of the frame that the engine reports, not when the report reaches the page, #4492.)
-            const off = host.state.subscribe(s => s.view.center, c => { const at = host._map.cameraAt - performance.timeOrigin; if (at - T0 > 1000) errors.push(Math.hypot((c[1] - truth(at)) * M, (c[0] - LNG) * M * Math.cos(LAT * Math.PI / 180))); });
+            // (The error is measured at the time of the frame that the engine reports, not when the report reaches the page. That time
+            // is by the clock of the system, which the page and a worker share: `Date.now()` minus `performance.now()` turns it into the
+            // time of the page, #4492.)
+            const off = host.state.subscribe(s => s.view.center, c => { const at = host._map.cameraAt - Date.now() + performance.now(); if (at - T0 > 1000) errors.push(Math.hypot((c[1] - truth(at)) * M, (c[0] - LNG) * M * Math.cos(LAT * Math.PI / 180))); });
             await new Promise(r => setTimeout(r, 4500));
             // The dot is at the center of the canvas.
             const b = await host.toBlob(), i = await createImageBitmap(b), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
@@ -2644,6 +2646,33 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a live point fed at 1 Hz with speed, heading and extrapolate is within 1 m of its true position at each frame, follow keeps it at the center, and a wrong extrapolate or a speed without heading warns (#4363)`,
             extrapolated.frames > 30 && extrapolated.most < 1 && extrapolated.centre[1] > 150 && extrapolated.centre[0] < 100 && extrapolated.wrong && extrapolated.half && !extrapolated.car, JSON.stringify(extrapolated));
+        // The time of the frame in the camera report is the same on the page and in a worker when the clocks of the two threads
+        // disagree. A step of the system clock between the load of the page and the start of the worker does that, because
+        // each thread fixes its `performance.timeOrigin` when it starts: on loaded CI runners the clock of the page was 0.8 s
+        // ahead, which the check above read as an error of 4 m (#4492). Here the page's `timeOrigin` is put 800 ms ahead.
+        const skewed = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const LNG = 10, LAT = 40, SPEED = 5, M = 40075016.686 / 360, origin = performance.timeOrigin;
+            Object.defineProperty(performance, 'timeOrigin', {configurable: true, get: () => origin + 800});
+            let T0 = 0;
+            const truth = now => LAT + SPEED * (now - T0) / 1000 / M;
+            const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 0}, geometry: {type: 'Point', coordinates: [LNG, truth(performance.now())]}});
+            try {
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [LNG, LAT], zoom: 18},
+                    sources: {car: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}}, layers: [{id: 'car', type: 'circle', source: 'car', paint: {'circle-radius': 8}}],
+                    data: {car: {type: 'FeatureCollection', features: []}}, follow: {source: 'car', id: 'car'}});
+                await t.idle(host);
+                T0 = performance.now();
+                host.patch({data: {car: located()}});
+                const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), errors = [];
+                const off = host.state.subscribe(s => s.view.center, c => { const at = host._map.cameraAt - Date.now() + performance.now(); if (at - T0 > 1000) errors.push(Math.abs(c[1] - truth(at)) * M); });
+                await new Promise(r => setTimeout(r, 3500));
+                clearInterval(timer); off(); host.destroy();
+                return {frames: errors.length, most: +Math.max(...errors).toFixed(2)};
+            } catch (e) { return {error: String(e)}; } finally { delete performance.timeOrigin; el.remove(); }
+        }, renderer);
+        check(`[${renderer}] the camera report gives the time of its frame by the clock that the page and a worker share, so a follow of a live point is within 1 m when their performance.timeOrigin disagree by 0.8 s (#4492)`,
+            skewed.frames > 20 && skewed.most < 1, JSON.stringify(skewed));
         // The same point when the messages with the positions are held for 500 ms on their way to the worker: the page stamps
         // each patch with the time it made it, and the engine moves the point on from that time, so a late patch does not make
         // the point lag (#4473). (The main renderer has no worker, so it only shows that the same point stays within 1 m.)
