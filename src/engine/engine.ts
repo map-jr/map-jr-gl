@@ -2816,8 +2816,8 @@ export class Engine {
         let gridTiles: TileID[] = [];
         for (const ideal of ideals.values()) if (ideal.length > gridTiles.length) gridTiles = ideal;
         // (#1870): where each live point is now, and whether an animation asks for the next frame (see `liveFrame` in animate.ts).
-        // The trails of live points (#4361) replace the items of their source.
-        const [live, playing] = this.anim?.liveFrame.call(this, clockAt, tr, items) ?? [];
+        // The trails of live points (#4361) replace the items of their source, and with 3D terrain in the pictures of the ground (#4451).
+        const [live, playing] = this.anim?.liveFrame.call(this, clockAt, tr, items, ground) ?? [];
         // (The icons and the text of the symbol layers of live sources join the labels: see `liveLabels`, #4357.)
         if (live) this.anim!.liveLabels.call(this, tr, live, labels);
         const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.style.light, sky: globeScene && this.globeName !== 'globe' ? undefined : this.style.sky, moving: settling, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode,
