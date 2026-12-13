@@ -125,6 +125,9 @@ function setLive(this: any, source: string, points: LivePoint[] | null, duration
     if (had !== live.has(source)) restyle.call(this);
 }
 
+/** A live symbol of the last frame for the queries: its layer, its point and where its icon and its text are on the screen (`Placed.iconBox`, `Placed.boxes`). */
+export type LiveShown = {layer: string; f: Feature; x: number; y: number; boxes: number[][]};
+
 /** The live points of a source where they are drawn now, for the queries of engine-query.ts. */
 export function livePoints(this: any, source: string): LiveAt[] {
     const at = this.drawnAt || this.clock();
@@ -267,7 +270,10 @@ function turned(q: Prop, zoom: number, a: LiveAt): number {
  */
 export function liveLabels(this: any, tr: Transform, live: Map<string, LiveAt[]>, labels: Placed[]) {
     const layers = (this.layers as CompiledLayer[]).filter(L => L.type === 'symbol' && live.has(L.source!));
+    this.liveShown = undefined;
     if (!layers.length) return;
+    // (Each label has its point in `of`, by the number in `at`, so that the queries of engine-query.ts find the point of a box: #4472.)
+    const of: {L: CompiledLayer; a: LiveAt}[] = [];
     const zoom = tr.zoom, z = Math.max(0, Math.floor(zoom)), n = 2 ** z, ctx = {zoom, f: null as Feature | null};
     const items = new Map<string, RenderItem<{labels: Record<string, LabelSrc[]>; z: number}>>();
     for (const L of layers) for (const a of live.get(L.source!)!) {
@@ -289,10 +295,11 @@ export function liveLabels(this: any, tr: Transform, live: Map<string, LiveAt[]>
             const id = {z, x: tx, y: ty, w, key};
             items.set(key + '/' + w, it = {id, matrix: tr.tileMatrix(id), matrix4: tr.tileMatrix4(id), scale: tr.tileScale(z), clip: FULL_CLIP, tile: {labels: {}, z}});
         }
-        (it.tile.labels[L.id] ??= []).push({...l, x: (x - tx) * EXTENT, y: (y - ty) * EXTENT, at: 0, angle: null, len: 0});
+        (it.tile.labels[L.id] ??= []).push({...l, x: (x - tx) * EXTENT, y: (y - ty) * EXTENT, at: of.push({L, a}) - 1, angle: null, len: 0});
     }
     const placed = placeLabels(tr, [...items.values()], layers, this.atlas, new CollisionGrid(), this.icon);
     if (!placed.length) return;
+    this.liveShown = placed.map(p => ({layer: p.layer, f: of[p.src.at].a.f, x: of[p.src.at].a.x, y: of[p.src.at].a.y, boxes: [...p.boxes ?? [], ...p.iconBox ? [p.iconBox] : []]}));
     labels.push(...placed);
     const index = new Map((this.layers as CompiledLayer[]).map((L, i) => [L.id, i]));
     labels.sort((a, b) => (index.get(a.layer) ?? -1) - (index.get(b.layer) ?? -1));

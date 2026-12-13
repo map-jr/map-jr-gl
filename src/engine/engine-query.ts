@@ -15,6 +15,7 @@ import {VARIANT} from '../style/markers.ts';
 import {boxAround, flatSize, groundSteps, liftOf, padBy, stretchAt} from '../labels/placement.ts';
 import {circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveReach, movedCenter, pitchedCircles, setReach, shiftBox, tileShift, tilesUnderBox, type FoundFeature, type QueriedFeature, type TileQuery} from '../tiles/query.ts';
 import type {Command} from './engine.ts';
+import type {LiveShown} from './animate.ts';
 import {sampleElevation} from '../tiles/elevation.ts';
 import {imagePixels} from '../tiles/exact-pixels.ts';
 import {fetchTile} from '../tiles/tile-fetch.ts';
@@ -49,8 +50,17 @@ function liveFound(this: any, source: string, box: number[], sets: {layer: strin
     const out: QueriedFeature[] = [], zoom = this.tr.zoom;
     for (const s of sets) {
         const L: CompiledLayer | undefined = this.layers.find((l: CompiledLayer) => l.id === s.layer), test = compileFilter(s.also);
-        if (s.layer && (!L || L.type !== 'circle' || L.visible === false)) continue;
+        if (s.layer && (!L || L.type !== 'circle' && L.type !== 'symbol' || L.visible === false)) continue;
         const ctx = {zoom, f: null as Feature | null};
+        if (L?.type === 'symbol') {
+            // (A live symbol is found on the boxes of its icon and its text of the last frame, where it is drawn: see `liveLabels`.)
+            for (const {layer, f, x, y, boxes} of this.liveShown as LiveShown[] ?? []) {
+                ctx.f = f;
+                if (layer !== L.id || test && !test(ctx) || !boxes.some(b => touches(b, box))) continue;
+                out.push({source, sourceLayer: '', id: f.id, type: 'Point', layer: s.layer, properties: f.properties!, ...geometry ? {geometry: {type: 'Point', coordinates: [lngFromMerc(x), latFromMerc(y)]}} : {}} as QueriedFeature);
+            }
+            continue;
+        }
         for (const {x, y, f} of this.anim.livePoints.call(this, source)) {
             ctx.f = f;
             if ((L?.filter && !L.filter(ctx)) || (test && !test(ctx))) continue;

@@ -717,7 +717,7 @@ places where a glide started.
 - Only `circle` and `symbol` layers draw a `live` source, and `line` layers draw its trails. A symbol layer draws its
   icons without collision, and its text only when `text-allow-overlap` and `text-ignore-placement` are both `true`.
 - A trail keeps at most 10,000 positions, and it does not draw `line-gradient`. With 3D terrain, the map does not draw the trail.
-- `onClick`, hover and queries do not find the points of a `live` source.
+- `onClick`, hover and queries find the points of a `live` source where a layer draws them now, with their current properties. A circle layer is tested with `circle-radius` and `circle-stroke-width`, and a symbol layer with the boxes of its icon and its text of the last frame.
 
 ## Variations
 
