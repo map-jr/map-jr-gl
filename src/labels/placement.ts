@@ -1053,7 +1053,8 @@ export function* placing(
                 // text on the ground, `gpad` is `icon-padding` for a box on the ground, and `ipad` for a box on the screen.
                 const gk = flatSize(tr, depth), tpad = l.padding * (flat ? gk : persp), gpad = l.icon && padBy(l.icon.padding, gk), ipad = l.icon && padBy(l.icon.padding, persp);
                 // (Text that lies on the ground has its size on the ground: see `flatSize`.)
-                let size = (L.p.size.dd ? l.size0 + (l.size1 - l.size0) * t : L.p.size.eval(tr.zoom)) * (flat ? flatSize(tr, depth) : persp), s = size / EM;
+                // (`scaleFactor` of the description scales the text and the icon of every layer: `tr.symbolScale`, #4105.)
+                let size = (L.p.size.dd ? l.size0 + (l.size1 - l.size0) * t : L.p.size.eval(tr.zoom)) * (flat ? flatSize(tr, depth) : persp) * tr.symbolScale, s = size / EM;
                 const alpha = L.p.opacity.dd ? 1 : L.p.opacity.eval(tr.zoom);
                 const meta = l.icon ? icons?.(l.icon.name) : undefined;
                 // A point label outside the grown view is skipped before it is shaped when its boxes cannot reach into it. This is
@@ -1180,7 +1181,7 @@ export function* placing(
                 }
                 const key = labelKey(L.id, l, it.id, false);
                 const ic = meta && l.icon, iflat = (!!tr.pitch || tr.globeness > 0) && !!ic && ic.flat && ic.fit === 'none';
-                const sz = ic ? (L.p.iconSize.dd ? ic.size + (ic.size1 - ic.size) * ti : L.p.iconSize.eval(tr.zoom)) : 0, isize = sz * (L.fixedSize ? 1 : iflat ? flatSize(tr, depth) : persp);
+                const sz = ic ? (L.p.iconSize.dd ? ic.size + (ic.size1 - ic.size) * ti : L.p.iconSize.eval(tr.zoom)) : 0, isize = sz * (L.fixedSize ? 1 : iflat ? flatSize(tr, depth) : persp) * tr.symbolScale;
                 // Where the icon goes and its size: see `iconAt`, which reads the label from `S`.
                 const move = ic && iconMoves ? translateAt(tr, it.id, l, ax, ay, itt) : NO_MOVE;
                 if (ic) { S.it = it; S.l = l; S.meta = meta!; S.ax = ax; S.ay = ay; S.move = move; S.depth = depth; S.lift = lift; S.isize = isize; S.sz = sz || 1; S.centered = anchors.length > 0; S.gpad = gpad; }
@@ -1607,7 +1608,7 @@ function followLine(
             if (k) { ground[ng++] = hidden ? 0 : Math.hypot(hx, hy); ground[ng++] = gx; ground[ng++] = gy; }
         } else { curve[nc++] = cx + bx * across + (hx * drop - gx * a / 2) * fit - ax; curve[nc++] = cy + by * across + (hy * drop - gy * a / 2) * fit - ay; curve[nc++] = upright ? Math.atan2(gy, gx) : angle; }
         if (k && !(col && F.vu[i])) { ground[ng++] = hidden ? 0 : Math.hypot(gx, gy); ground[ng++] = hx; ground[ng++] = hy; }
-        mids[nm++] = cx; mids[nm++] = cy; at[i] = mid;
+        mids[nm++] = cx + bx * across; mids[nm++] = cy + by * across; at[i] = mid;
         pen += a + spacing;
     }
     // (Here `text-padding` stays in pixels of the screen, as MapLibre GL JS adds it to the radius of the circles.)
@@ -1616,13 +1617,37 @@ function followLine(
     if (!circles) return {curve, ground: k ? ground : undefined, boxes: [], nc, ng};
     // As in MapLibre GL JS, the circles follow the line itself between the first and the last glyph, through its points,
     // and not the chords between the centers of the glyphs, which cut the corners of a bend (#3091). (With `text-offset`
-    // across the line the centers of the glyphs stay the path.) A single glyph has a path of one point, twice.
+    // across the line the path is the moved line (`px`, `py`), as MapLibre GL JS applies its line offset to the path, so
+    // that the circles lie at the text (#3977). On the ground the line is not moved, and the centers of the glyphs, moved
+    // across the line, are the path.) A single glyph has a path of one point, twice.
+    // The path runs between the centers of the first and the last glyph as MapLibre GL JS lays them out before it turns
+    // the text to read left to right (`placeCollisionCircles` asks `placeFirstAndLastGlyph` with `flip` false), measured
+    // along the line in the direction of the tile: the advances of the horizontal text from the anchor, `text-anchor` and
+    // the `text-offset` along the line. Text that runs the other way thus has its circles moved along the line by half of
+    // the difference between the advances of its first and its last glyph (#4142). Where that path does not fit the line,
+    // MapLibre GL JS does not place the text.
     const P = F.path;
     let np = 0;
-    if (most > 1 && !shift) {
+    if (most === ad.length && (moved || !shift)) {
+        const la = line.advances, nl = la.length, a0 = la[0] * size, aN = la[nl - 1] * size;
+        let wg = spacing * (nl - 1);
+        for (let i = 0; i < nl; i++) wg += la[i] * size;
+        const base = cum[anchorIndex] + l.offset[0] * em;
+        const d0 = flip ? base - wg * (1 - at0) + aN / 2 : base - wg * at0 + a0 / 2, d1 = flip ? base + wg * at0 - a0 / 2 : base + wg * (1 - at0) - aN / 2;
+        if (d0 < -1e-3 || d1 > cum[n - 1] + 1e-3) return null;
+        // (On the ground an end is projected from its point in the tile, as the center of a glyph is.)
+        const end = (d: number) => {
+            if (!k) { P[np++] = xAt(px, cum, n, d); P[np++] = xAt(py, cum, n, d); return; }
+            const u = xAt(us, cum, n, d), v = xAt(vs, cum, n, d), p = tr.projectTile(it.id, u, v, heightAt(tr, it, u, v), F.pt);
+            P[np++] = p[0]; P[np++] = p[1];
+        };
+        end(d0);
+        for (let i = 1; i < n - 1; i++) if (cum[i] > d0 && cum[i] < d1) { P[np++] = px[i]; P[np++] = py[i]; }
+        end(d1);
+    } else if (most > 1 && (moved || !shift)) {
         const a0 = at[from], a1 = at[from + most - 1];
         P[np++] = mids[from * 2]; P[np++] = mids[from * 2 + 1];
-        for (let i = 1; i < n - 1; i++) if (cum[i] > a0 && cum[i] < a1) { P[np++] = xs[i]; P[np++] = ys[i]; }
+        for (let i = 1; i < n - 1; i++) if (cum[i] > a0 && cum[i] < a1) { P[np++] = px[i]; P[np++] = py[i]; }
         P[np++] = mids[(from + most) * 2 - 2]; P[np++] = mids[(from + most) * 2 - 1];
     } else {
         for (let i = from * 2; i < (from + most) * 2; i++) P[np++] = mids[i];

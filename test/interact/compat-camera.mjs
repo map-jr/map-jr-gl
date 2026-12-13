@@ -1319,5 +1319,74 @@ export default async function compatCamera({page, mode}) {
             return Math.round(end);
         }, mode);
         check(`[${mode}] maplibre-compat: at dragend the camera has the move of the frame of the release (#3010)`, last3010 === 160, String(last3010));
+        // #4477: a page that calls jumpTo in each frame from `new Map()` gets `load` and `idle`, as in MapLibre GL JS, which
+        // fires both while the camera jumps. The engine waited for the camera to settle, and the page never got them.
+        const jumping = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const run = async jump => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+                const t0 = performance.now();
+                const m = new mod.Map({container: el, renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4});
+                const at = {};
+                const seen = new Promise(r => { for (const type of ['load', 'idle']) m.once(type, () => { at[type] = Math.round(performance.now() - t0); if (at.load !== undefined && at.idle !== undefined) r(); }); });
+                let i = 0, on = true;
+                const step = () => { if (!on) return; if (jump) m.jumpTo({center: [10 + (++i) * 0.01, 45]}); requestAnimationFrame(step); };
+                step();
+                await Promise.race([seen, new Promise(r => setTimeout(r, 15000))]);
+                on = false; m.remove(); el.remove();
+                return at;
+            };
+            const still = await run(false), moving = await run(true);
+            return {still, moving};
+        }, mode);
+        check(`[${mode}] maplibre-compat: load and idle fire while the page calls jumpTo in each frame from the start (#4477)`,
+            jumping.moving.load !== undefined && jumping.moving.idle !== undefined && jumping.moving.load <= jumping.still.load + 2000 && jumping.moving.idle <= jumping.still.idle + 2000, JSON.stringify(jumping));
+    }
+
+    // #4431: a jumpTo in each frame over loaded data keeps loaded() true, also with new data of a GeoJSON source once in a while, as in MapLibre GL JS, where a move needs no new tile.
+    for (const labels of [false, true]) {
+        const r = await page.evaluate(async ([renderer, labels]) => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), base = await (await fetch('/style.json')).json();
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, style: {version: 8, glyphs: base.glyphs, sources: {line: {type: 'geojson', data: {type: 'LineString', coordinates: [[9, 44], [11, 46]]}}}, layers: [{id: 'bg', type: 'background'}, {id: 'line', type: 'line', source: 'line'}, ...labels ? [{id: 'label', type: 'symbol', source: 'line', layout: {'text-field': 'Label', 'text-font': base.layers.find(l => l.layout?.['text-font']).layout['text-font'], 'symbol-placement': 'line'}}] : []]}});
+            await new Promise(r => m.once('load', r));
+            await new Promise(r => m.loaded() && !m.isMoving() ? r() : m.once('idle', r));
+            // (As in MapLibre GL JS, right after a jumpTo the map is not loaded until its next frame.)
+            m.jumpTo({zoom: 6});
+            const sync = m.loaded() || m.areTilesLoaded();
+            await new Promise(r => m.once('idle', r));
+            m.jumpTo({zoom: 4});
+            await new Promise(r => m.once('idle', r));
+            let n = 0, ok = 0;
+            for (const until = performance.now() + 3000; performance.now() < until; n++) {
+                await new Promise(r => requestAnimationFrame(r));
+                if (m.loaded()) ok++;
+                // (New data once a second, as the example `animation.compat.js` sets its trail.)
+                if (n % 60 === 59) m.getSource('line').setData({type: 'LineString', coordinates: [[9, 44], [11, 46 - n / 1e4]]});
+                m.jumpTo({center: [10 + (n % 2) * 1e-4, 45]});
+            }
+            m.remove(); el.remove();
+            return {n, ok, sync};
+        }, [mode, labels]);
+        check(`[${mode}] maplibre-compat: loaded() and areTilesLoaded() are false right after a jumpTo (#4431)`, r.sync === false, JSON.stringify(r));
+        check(`[${mode}] maplibre-compat: loaded() stays true while jumpTo moves the camera in each frame over loaded data${labels ? ' with labels' : ''}, with new data once a second (#4431)`, r.n > 5 && r.ok >= 0.8 * r.n, JSON.stringify(r));
+    }
+
+    // #4431: after a jumpTo the map fires `render` when the frame ends loaded() = false, so a page that waits for loaded() on `render` goes on (the render tests do).
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, style: {version: 8, sources: {line: {type: 'geojson', data: {type: 'LineString', coordinates: [[9, 44], [11, 46]]}}}, layers: [{id: 'bg', type: 'background'}, {id: 'line', type: 'line', source: 'line'}]}});
+            await new Promise(r => m.once('load', r));
+            await new Promise(r => m.loaded() && !m.isMoving() ? r() : m.once('idle', r));
+            m.jumpTo({center: [10.0001, 45]});
+            const sync = m.loaded();
+            const limit = new Promise(r => setTimeout(r, 3000, 'timeout'));
+            const got = await Promise.race([new Promise(r => { const on = () => { if (m.loaded()) { m.off('render', on); r(true); } }; m.on('render', on); }), limit]);
+            m.remove(); el.remove();
+            return {sync, got};
+        }, mode);
+        check(`[${mode}] maplibre-compat: loaded() is false after a jumpTo and true at a render event (#4431)`, r.sync === false && r.got === true, JSON.stringify(r));
     }
 }

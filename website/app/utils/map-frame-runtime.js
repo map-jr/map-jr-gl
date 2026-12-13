@@ -1,6 +1,6 @@
-// The script that runs first in the document of a map frame (components/MapFrame.vue, utils/map-frame.ts). The frame
-// is an iframe with the sandbox "allow-scripts", so its origin is opaque and this script reaches the page only through
-// messages. It reports the errors of the code, the errors and warnings that the code or the library writes to the
+// The script that runs first in the document of a map frame (components/MapFrame.vue, utils/map-frame.ts). The
+// document has the origin of the frame host (utils/sandbox.ts), so this script reaches the page only through messages.
+// It tells the page when the document has loaded, and it reports the errors of the code, the errors and warnings that the code or the library writes to the
 // console, and the height of the document. In the form "description", it makes the map from the default export of the
 // code that the page sends, and it changes the map when the code changes. Code that makes its own map instead is run
 // as it is, and the page runs the next code in a new frame.
@@ -18,8 +18,8 @@ function mapFrame(config) {
     const report = (level, message, line, source) => post('message', {level, text: message, line, source});
 
     // The line of the code: the document has `config.offset` lines of the frame before the first line of the code. In
-    // the form "description" the code is a module of its own, so its lines count from 1.
-    const lineOf = (file, line) => !line ? undefined : file?.startsWith('blob:') ? line : line > config.offset ? line - config.offset : undefined;
+    // the form "description" the code is a module of its own (another blob: URL than the document), so its lines count from 1.
+    const lineOf = (file, line) => !line ? undefined : file?.startsWith('blob:') && file !== location.href ? line : line > config.offset ? line - config.offset : undefined;
     addEventListener('error', event => {
         if (event instanceof ErrorEvent) report('error', event.error ? text(event.error) : event.message, lineOf(event.filename, event.lineno), 'code');
         else if (event.target && event.target !== window) report('error', `${event.target.src || event.target.href || 'A file'} did not load.`, undefined, 'code');
@@ -33,6 +33,7 @@ function mapFrame(config) {
         };
     }
 
+    addEventListener('load', () => post('loaded', {}));
     new ResizeObserver(() => post('size', {height: Math.ceil(document.documentElement.getBoundingClientRect().height)})).observe(document.documentElement);
 
     addEventListener('message', event => {

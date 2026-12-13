@@ -28,7 +28,7 @@ function watchRequests(page) {
 }
 async function waitIdle(page, requests, fn, arg) {
     const start = Date.now();
-    const ok = await page.waitForFunction(fn, arg, {timeout: idleTimeout}).then(() => true, () => false);
+    const ok = await page.waitForFunction(fn, arg, {timeout: idleTimeout, polling: 100}).then(() => true, () => false);
     if (ok) return {ok, detail: `idle after ${Date.now() - start} ms`};
     const state = await page.evaluate(async () => {
         const m = window.map ?? document.querySelector('map-jr')?.map;

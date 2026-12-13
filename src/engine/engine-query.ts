@@ -15,6 +15,7 @@ import {VARIANT} from '../style/markers.ts';
 import {boxAround, flatSize, groundSteps, liftOf, padBy, stretchAt} from '../labels/placement.ts';
 import {circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveReach, movedCenter, pitchedCircles, setReach, shiftBox, tileShift, tilesUnderBox, type FoundFeature, type QueriedFeature, type TileQuery} from '../tiles/query.ts';
 import type {Command} from './engine.ts';
+import type {LiveShown} from './animate.ts';
 import {sampleElevation} from '../tiles/elevation.ts';
 import {imagePixels} from '../tiles/exact-pixels.ts';
 import {fetchTile} from '../tiles/tile-fetch.ts';
@@ -49,8 +50,17 @@ function liveFound(this: any, source: string, box: number[], sets: {layer: strin
     const out: QueriedFeature[] = [], zoom = this.tr.zoom;
     for (const s of sets) {
         const L: CompiledLayer | undefined = this.layers.find((l: CompiledLayer) => l.id === s.layer), test = compileFilter(s.also);
-        if (s.layer && (!L || L.type !== 'circle' || L.visible === false)) continue;
+        if (s.layer && (!L || L.type !== 'circle' && L.type !== 'symbol' || L.visible === false)) continue;
         const ctx = {zoom, f: null as Feature | null};
+        if (L?.type === 'symbol') {
+            // (A live symbol is found on the boxes of its icon and its text of the last frame, where it is drawn: see `liveLabels`.)
+            for (const {layer, f, x, y, boxes} of this.liveShown as LiveShown[] ?? []) {
+                ctx.f = f;
+                if (layer !== L.id || test && !test(ctx) || !boxes.some(b => touches(b, box))) continue;
+                out.push({source, sourceLayer: '', id: f.id, type: 'Point', layer: s.layer, properties: f.properties!, ...geometry ? {geometry: {type: 'Point', coordinates: [lngFromMerc(x), latFromMerc(y)]}} : {}} as QueriedFeature);
+            }
+            continue;
+        }
         for (const {x, y, f} of this.anim.livePoints.call(this, source)) {
             ctx.f = f;
             if ((L?.filter && !L.filter(ctx)) || (test && !test(ctx))) continue;
@@ -305,7 +315,7 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
         }
         // (The box has the perspective ratio also for a layer with `icon-offset`, whose icon is drawn without it, as the
         // collision box of MapLibre GL JS has: see `CompiledLayer.fixedSize` (#2168).)
-        const k = depth > 0 ? Math.min(4, 0.5 + 0.5 * tr.cameraDistance / depth) : 1, size = L.p.iconSize.eval(z, f) * k;
+        const k = depth > 0 ? Math.min(4, 0.5 + 0.5 * tr.cameraDistance / depth) : 1, size = L.p.iconSize.eval(z, f) * k * tr.symbolScale;
         // (An icon is found on its collision box, with `icon-padding` times the ratio, as in MapLibre GL JS.)
         const [x0, y0, x1, y1] = this.iconBox(L, image.width / image.pixelRatio, image.height / image.pixelRatio, size, turn, padBy(L.p.iconPadding.eval(z, f), k), f, this.iconMove(L, tr.proj.x(lng, lat), tr.proj.y(lng, lat), x, y));
         return touches([x + x0, y + y0, x + x1, y + y1], box);
@@ -320,7 +330,7 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
  * upright on the screen otherwise. Its size on the ground is as in `flatSize`. Left, top, right and bottom in pixels.
  */
 function groundIconBox(this: any, L: CompiledLayer, f: Feature, w: number, h: number, turn: number, mx: number, my: number, depth: number, turns: boolean): number[] {
-    const tr = this.tr, z = tr.zoom, size = L.p.iconSize.eval(z, f), anchor = L.p.iconAnchor.eval(z, f) as string, offset = L.p.iconOffset.eval(z, f) as number[];
+    const tr = this.tr, z = tr.zoom, size = L.p.iconSize.eval(z, f) * tr.symbolScale, anchor = L.p.iconAnchor.eval(z, f) as string, offset = L.p.iconOffset.eval(z, f) as number[];
     const ox = (offset[0] + (anchor.includes('left') ? 0.5 : anchor.includes('right') ? -0.5 : 0) * w) * size, oy = (offset[1] + (anchor.includes('top') ? 0.5 : anchor.includes('bottom') ? -0.5 : 0) * h) * size;
     const [l, t, r, b] = boxAround(ox * Math.cos(turn) - oy * Math.sin(turn), ox * Math.sin(turn) + oy * Math.cos(turn), w * size, h * size, turn, L.p.iconPadding.eval(z, f));
     // (A pixel on the ground is longer on the globe away from the center, as in `groundFrame` of placement.ts.)
@@ -364,7 +374,7 @@ function labelInPolygon(this: any, g: NonNullable<QueriedFeature['geometry']>, b
  */
 export function iconReach(this: any, L: CompiledLayer): [number, number, number, number] | null {
     // (The answer is kept while the tiles, the images and the view are the same: a question comes with each move of the pointer.)
-    const tr = this.tr, z = tr.zoom, at = `${this.tilesVersion}|${this.tiles.size}|${this.styleVersion}|${this.iconsRev}|${z}|${tr.bearing}|${tr.pitch}|${tr.roll}`, kept = this.reaches.get(L.id);
+    const tr = this.tr, z = tr.zoom, at = `${this.tilesVersion}|${this.tiles.size}|${this.styleVersion}|${this.iconsRev}|${z}|${tr.bearing}|${tr.pitch}|${tr.roll}|${tr.symbolScale}`, kept = this.reaches.get(L.id);
     if (kept?.at === at) return kept.reach;
     const names = new Set<string>(), each = L.p.iconAnchor.dd || L.p.iconOffset.dd || L.p.iconRotate.dd || L.p.iconAlign.dd;
     // (`icon-padding` is taken as its largest side on every side.)
@@ -375,6 +385,7 @@ export function iconReach(this: any, L: CompiledLayer): [number, number, number,
         if (b) { for (const name of b.names) names.add(name); if (b.size) for (const s of b.size) if (s > size) size = s; }
         for (const l of t.gl.labels[L.id] ?? []) if (l.icon) { names.add(l.icon.name); if (L.p.iconSize.dd) size = Math.max(size, l.icon.size, l.icon.size1); if (L.p.iconPadding.dd) pad = Math.max(pad, ...l.icon.padding); }
     }
+    size *= tr.symbolScale;
     let w = 0, h = 0, reach: [number, number, number, number] | null = null;
     for (const name of names) { const m = imageNamed.call(this, name); if (m) { w = Math.max(w, m.width / m.pixelRatio); h = Math.max(h, m.height / m.pixelRatio); } }
     if (w) {

@@ -30,6 +30,8 @@ export interface EngineOptions extends CameraOptions {
     minZoom?: number; maxZoom?: number; maxPitch?: number; worldCopies?: boolean; antialias?: boolean;
     /** `loadingGrid` of the description (#3945): `true`, `false` or a CSS color. */
     grid?: boolean | string;
+    /** `scaleFactor` of the description (#4105). */
+    scale?: number;
     /** The page's rules for requests at the start, so that the first tiles follow them too (#355). */
     requests?: RequestRules;
     /** Answers that the page requested before the engine started, by URL (only for an engine on the page's thread). */
@@ -66,6 +68,8 @@ export type Command =
     | {type: 'debug'; on: Record<string, boolean>}
     /** `loadingGrid` of the description (#3945): `true`, `false` or a CSS color. */
     | {type: 'grid'; grid?: boolean | string}
+    /** `scaleFactor` of the description (#4105): text and icons this many times larger. */
+    | {type: 'scale'; scale: number}
     /** The time of `setNow` of the compat entry (ms since 1970: `performance.timeOrigin` plus the time of the page), or `null` when the time runs again: the animations of the map follow it (#3141). */
     | {type: 'now'; at: number | null}
     | {type: 'style'; style: ResolvedStyle; reload: boolean; /** A number for each source that changes when the page changes what its tiles are built from. */ versions?: Record<string, number>;
@@ -131,7 +135,7 @@ export type Command =
     /** A function that changes the camera before each frame (`setTransformCameraUpdate` of the compat entry; main thread only). */
     | {type: 'cameraUpdate'; fn: ((tr: Transform) => void) | null};
 export type EngineEvent =
-    | {type: 'camera'; lng: number; lat: number; zoom: number; bearing: number; pitch: number; roll: number; /** Ground height at the center with 3D terrain, else 0. */ elevation: number; exaggeration: number; /** The level of the elevation tiles that the camera heights read (see `demZoom`). */ dem: number; groundRange?: [number, number]; padding: [number, number, number, number]; moving: boolean; /** The camera moves only because it follows a live point (#1870): the page keeps `idle`. */ follow?: boolean;
+    | {type: 'camera'; lng: number; lat: number; zoom: number; bearing: number; pitch: number; roll: number; /** Ground height at the center with 3D terrain, else 0. */ elevation: number; exaggeration: number; /** The level of the elevation tiles that the camera heights read (see `demZoom`). */ dem: number; groundRange?: [number, number]; padding: [number, number, number, number]; moving: boolean; /** The camera moves only because it follows a live point (#1870): the page keeps `idle`. */ follow?: boolean; /** Every tile of the view has loaded and the sprite and the glyphs are ready: a page that has only jumped since `idle` keeps `loaded()` true (#4431). */ tiles?: boolean;
         /** During a drag: the ground that it grabbed, and the number of the command that grabbed it (#38). */
         grab?: [number, number, number];
         /** The number of the last command that the engine has applied (see `seq` in map.ts). */
@@ -576,7 +580,7 @@ export class Engine {
         this.tr.height = o.height;
         this.dpr = o.dpr;
         this.renderer.resize(o.width, o.height, o.dpr);
-        Object.assign(this.tr, {minZoom: o.minZoom ?? -2, maxZoom: o.maxZoom ?? 22, maxPitch: o.maxPitch ?? 60, worldCopies: o.worldCopies ?? true});
+        Object.assign(this.tr, {minZoom: o.minZoom ?? -2, maxZoom: o.maxZoom ?? 22, maxPitch: o.maxPitch ?? 60, worldCopies: o.worldCopies ?? true, symbolScale: o.scale ?? 1});
         // (The projection decides how the camera is kept on the map: a globe is not kept inside the height of the world.)
         this.tr.globeStops = globeStops(o.style.projection?.type);
         this.tr.flat = flatName(o.style.projection?.type);
@@ -892,7 +896,7 @@ export class Engine {
      */
     private layerCode?: typeof import('./layers-more.ts');
     private layerLoad?: Promise<void>;
-    /** The code of space around the globe (the part `space`, #4108), once a `sky` with space has asked for it. */
+    /** The code of space around the globe and above the horizon of Mercator (the part `space`, #4108, #4458), once a `sky` with space has asked for it. */
     private spaceCode?: typeof import('../geo/space.ts');
     private spaceLoad?: Promise<void>;
     /**
@@ -1063,9 +1067,9 @@ export class Engine {
             this.layerLoad = part('layers').then(m => { this.layerCode = m; this.styleVersion++; }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); })
                 .finally(() => { this.spritePending--; this.invalidate(); });
         }
-        // Space around the globe: its code loads with the first globe whose `sky` has space, and it is part of the first
-        // complete picture, as the sprite is (#4108). (A flat projection draws no sky.)
-        if (!this.spaceLoad && hasSpace(style.sky) && globeStops(style.projection?.type) && !flatName(style.projection?.type)) {
+        // Space around the globe and above the horizon of Mercator: its code loads with the first style whose `sky` has
+        // space, and it is part of the first complete picture, as the sprite is (#4108, #4458). (A flat projection draws no sky.)
+        if (!this.spaceLoad && hasSpace(style.sky) && !flatName(style.projection?.type)) {
             this.spritePending++;
             this.spaceLoad = part('space').then(m => { this.spaceCode = m; }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); })
                 .finally(() => { this.spritePending--; this.invalidate(); });
@@ -1441,6 +1445,8 @@ export class Engine {
                 }, (err: Error) => this.emit({type: 'error', message: String(err.message)}));
                 break;
             case 'grid': this.renderer.loadGrid = gridColor(c.grid); this.invalidate(); break;
+            // (A new `scaleFactor` places the labels again, as new glyphs do; the tiles stay as they are.)
+            case 'scale': tr.symbolScale = c.scale; this.placeJob = null; this.placeDirty = true; this.glyphsArrived(); break;
             case 'lod': for (const id of c.sources) if (c.lod.length) this.lod[id] = c.lod; else delete this.lod[id]; this.viewCovers.clear(); this.invalidate(); break;
             case 'refresh':
                 for (const [key, t] of this.tiles) if (!c.source || key.startsWith(c.source + '|')) this.dropTile(key, t);
@@ -2818,12 +2824,13 @@ export class Engine {
         if (cameraChanged || animating !== this.moving || proposed) {
             this.lastCamera = camera;
             this.moving = animating;
-            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, follow: this.followOnly || undefined, seq: this.seq,
+            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, follow: this.followOnly || undefined, tiles: complete && !this.spritePending && !this.atlas.loading, seq: this.seq,
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
         const labelWork = fading || this.placeDirty || !!this.placeJob;
         const busy = animating && !this.followOnly || labelWork && !this.followOnly || clockAt < this.transitionEnd || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || this.meshBehind || !!terrain && (this.demLoading || !this.terrainCode && !!this.terrainPart) || centreWaits;
-        const idle = complete && !busy && !settling && !this.spritePending && !this.contourWait && !this.atlas.loading;
+        // (The first `idle` does not wait for the camera to settle: MapLibre GL JS fires `load` and `idle` while the page moves the camera in each frame, #4477.)
+        const idle = complete && !busy && (!settling || !this.wentIdle) && !this.spritePending && !this.contourWait && !this.atlas.loading;
         // (The frame for the map at rest comes when the 200 ms are over, not 200 ms after this frame.)
         if (settling && !busy) setTimeout(() => this.repaint(), 200 - (began - this.cameraMovedAt));
         if (this.contourWait) { this.contourWait = false; setTimeout(() => this.repaint(), CONTOUR_WAIT + 20); }
@@ -2957,7 +2964,7 @@ export class Engine {
                     if (!m || x < it.clip[0] || y < it.clip[1] || x >= it.clip[2] || y >= it.clip[3]) continue;
                     const [ax, ay, depth] = tr.projectTile(it.id, x, y);
                     if (ax < -100 || ay < -100 || ax > tr.width + 100 || ay > tr.height + 100) continue;
-                    const k = perspective(tr, depth), size = (b.size ? b.size[i * 2] + (b.size[i * 2 + 1] - b.size[i * 2]) * t : fixed) * k;
+                    const k = perspective(tr, depth), size = (b.size ? b.size[i * 2] + (b.size[i * 2 + 1] - b.size[i * 2]) * t : fixed) * k * tr.symbolScale;
                     // (`icon-padding` is added before the box is turned, as for a placed icon (#1734). The box and its padding have
                     // the perspective ratio (#2592), also where the drawn icon has none (`L.fixedSize`), as in placement and in
                     // MapLibre GL JS (#2168).)

@@ -238,7 +238,8 @@ export type TerrainSpecification = {source: string; exaggeration?: number};
 export type LightSpecification = {anchor?: PropertyValueSpecification<'map' | 'viewport'>; position?: PropertyValueSpecification<[number, number, number]>; color?: PropertyValueSpecification<string>; intensity?: PropertyValueSpecification<number>};
 /**
  * The sky of a style: the gradient above the horizon, the fog on 3D terrain and the atmosphere of the globe, as in the
- * style specification, and `space-color`, `star-intensity` and `milky-way-intensity` for the space around the globe.
+ * style specification, and `space-color`, `star-intensity` and `milky-way-intensity` for space and the stars around the
+ * globe and above the horizon of Mercator.
  */
 export type SkySpecification = {
     'sky-color'?: PropertyValueSpecification<string>; 'horizon-color'?: PropertyValueSpecification<string>; 'fog-color'?: PropertyValueSpecification<string>;
