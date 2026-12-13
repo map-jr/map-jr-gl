@@ -1700,7 +1700,20 @@ export class Engine {
         this.scheduled = true;
         // (A resize draws its frame at once. When nothing has asked for a frame since that frame started, the frame
         // that was asked for before it would draw the same picture a second time.)
-        raf(t => { this.scheduled = false; this.idleSend?.(); if (this.wants !== this.served) this.frame(t); });
+        raf(t => { this.scheduled = false; this.idleSend?.(); if (this.wants !== this.served) { if (this.held) this.owed = true; else this.frame(t); } });
+    }
+    /**
+     * True while the page has not answered the last `frame` (see `emit` in worker.ts): a frame drawn then would reach the
+     * canvas before the page has fired `render` with the camera of the frame before, and the picture ran up to three frames
+     * ahead of `project()` on a busy page (#4457). The frame waits, and `release` asks for it again when the answer comes.
+     * (In the next animation frame: in Chromium a frame drawn in the task of the answer reached the canvas after its `frame`
+     * report, and the page read the picture before.)
+     */
+    held = false;
+    private owed = false;
+    release() {
+        this.held = false;
+        if (this.owed) { const skip = this.skipPreFrame; this.owed = false; this.repaint(); this.skipPreFrame = skip; }
     }
     /** The `idle` of the last frame, waiting for the task after the frame (see `frame`). */
     private idleSend?: () => void;

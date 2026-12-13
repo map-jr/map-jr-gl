@@ -410,7 +410,7 @@ One difference stays: `extend()` replaces the corners of the bounds with new `Ln
 ### `render` events with the worker renderer
 
 - **MapLibre GL JS:** `render` fires once for each frame. A `render` listener that takes longer than a frame slows the drawing of the map to the pace of the listener.
-- **This library:** With the worker renderer, the worker goes on drawing while the `render` listeners of the last frame run, and the page then fires one `render` for the frames that the worker drew in that time. A listener that takes longer than a frame gets fewer `render` events than the map draws frames. In each `render`, the camera of the page (`project()`, `getZoom()`, the markers) is that of the last frame that the worker reported. With the main renderer, `render` fires once for each frame, as in MapLibre GL JS.
+- **This library:** With both renderers, `render` fires once for each frame, and in each `render` the camera of the page (`project()`, `getZoom()`, the markers) is that of the last frame that the map drew. With the worker renderer, the worker draws no frame while the `render` listeners of the last frame run, so a listener that takes longer than a frame slows the drawing of the map to its pace, as in MapLibre GL JS. A resize of the map is the exception: its frame is drawn at once, so it can reach the canvas while the listeners of the frame before run, and its own `render` comes after them. A map without a `render` listener draws at the pace of the worker, also while the page is busy.
 
 ### Data events of tiles
 
