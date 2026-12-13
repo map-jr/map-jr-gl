@@ -224,7 +224,7 @@ A heatmap is drawn over an opaque fill or background layer above it, as in MapLi
 ### `loaded()` while the camera jumps
 
 - **MapLibre GL JS:** `loaded()` is `false` from a camera change until the next render, and `true` after that render when no tile is missing.
-- **This library:** After a `jumpTo`, `loaded()` and `areTilesLoaded()` are `false` until the next frame of the page, and then the latest report of the engine decides, as with `setData` of a GeoJSON source. With the worker renderer that report can be a frame or two behind, so for that time `loaded()` can be `true` although the jump needs new tiles. A map that has not been idle once does not fire `load` while the page calls `jumpTo` in each frame, because `idle` waits for 200 ms without a camera change.
+- **This library:** After a `jumpTo`, `loaded()` and `areTilesLoaded()` are `false` until the next frame of the page, and then the latest report of the engine decides, as with `setData` of a GeoJSON source. With the worker renderer that report can be a frame or two behind, so for that time `loaded()` can be `true` although the jump needs new tiles. A map that has not been idle once does not fire `load` while the page calls `jumpTo` in each frame, because `idle` waits for 200 ms without a camera change. After a camera change, `loaded()` can also be `true` before the labels are placed: this library places labels after the camera stops, and MapLibre GL JS places them in the frame that it draws. A page that needs the labels in an image waits for `idle`.
 
 ### A new style with other layer ids
 
