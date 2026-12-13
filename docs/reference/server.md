@@ -256,6 +256,7 @@ glyph file. The fonts come from `font-faces` of the style and from `fonts` of th
 For a style with `glyphs`, each render requests the glyph files of the text of the view with `fetch`, within the
 [limits for requests](#limits-for-requests) of the render. A character that a face of `font-faces` or `fonts` covers (by its
 `unicode-range`) needs no glyph file: the render estimates its width, requests no file for it and lists none in `resources`.
+
 The map skips the file when the face loads and requests it when the face fails to load. The render loads no font, so it
 treats every such face as covering. The glyph files have these limits:
 
