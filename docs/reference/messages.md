@@ -2749,6 +2749,30 @@ patch(): the description has no "style". Do not set "style" to undefined.
 server render: "<option name>" is <given>, which is not a finite number. Pass <example>.
 ```
 
+## E4357
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E4357 https://map-jr.org/e/4357 id=… source=…
+```
+
+`Development build`
+
+```text
+layers: the symbol layer "<id>" draws the source "<source>", which has the option "live", and its text is left out, because a live point draws text without collision only. Set "text-allow-overlap" and "text-ignore-placement" of the layer to true, or use a source without "live" for this layer.
+```
+
+## E14357
+
+`Warning` `Main API` `Development build only`
+
+```text
+<layer>: "<property>" has no effect, because the layer draws a source with the option "live", whose icons are drawn without collision. Remove "<property>" from the layer, or use a source without "live" for this layer if its icons must avoid other symbols.
+```
+
 ## E1258
 
 `Warning` `Main API` `Development build only`
@@ -3582,7 +3606,7 @@ data: the source "<source>" has the option "live", which takes GeoJSON objects a
 `Development build`
 
 ```text
-layers: the layer "<id>" is of the type "<type>", and the source "<source>" has the option "live", which only "circle" layers draw, and "line" layers when the source has "live.trail". Use a circle layer, give the source "trail", or use a source without "live" for this layer.
+layers: the layer "<id>" is of the type "<type>", and the source "<source>" has the option "live", which only "circle" and "symbol" layers draw, and "line" layers when the source has "live.trail". Use a circle or symbol layer, give the source "trail", or use a source without "live" for this layer.
 ```
 
 ## E4071
