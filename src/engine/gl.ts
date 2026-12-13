@@ -1557,7 +1557,7 @@ export class GLRenderer {
         // globe and on 3D terrain a vertex is not where the matrix alone puts it, so the whole batch is drawn.
         const cull = !this.globe && !s.terrain, gx = 1 + 8 / target[0], gy = 1 + 8 / target[1];
         const inView = (b: GLBuffers, m: ArrayLike<number>, reach = 0, top?: number): readonly number[] | null => {
-            if (!b.cells || !cull) return null;
+            if (!b.cells || !cull || (globalThis as unknown as {__diag3009nocull?: boolean}).__diag3009nocull) return null;
             sidesOf(m, gx, gy, this.sides);
             return cellRanges(b.cells, this.sides, reach, top);
         };
@@ -1820,9 +1820,13 @@ export class GLRenderer {
             // (The batches of each tile as `parts` finds them, without a list for each tile: the key of the second batch
             // is made once for the layer. This runs for each layer of each tile in each frame, #3380.)
             const key1 = patternKey(L.id, 1);
+            // (Diagnosis of #3009, branch diag/3009-fill-tile only: the tiles of each fill and line layer, and each batch drawn or left out.)
+            const D3009 = L.type === 'fill' || L.type === 'line' ? (globalThis as unknown as {__diag3009?: (x: unknown) => void}).__diag3009 : undefined;
+            if (D3009) D3009({layer: L.id, pass, items: items.map(it => [it.id.z, it.id.x, it.id.y, it.id.w, it.tile.z ?? null, it.clip && Array.from(it.clip)])});
             draw: for (let n = 0; n < (patterned ? 0 : items.length); n++) for (let k = 0, it = items[n], b; (b = nthBatch(it, L.id, key1, k)); k++) {
                 // (The height of the cells of a batch whose heights the layer gives.)
                 const m = moveTile(it, tx, ty), sh = shiftBy(it, tx, ty), ranges = inView(b, m, b.type === 'line' ? reachOf(L, b) / it.scale : 0, b.lift ? Math.max(hb[0], hb[1]) : undefined);
+                if (ranges && !ranges.length && D3009) D3009({layer: L.id, outsideView: 1, id: [it.id.z, it.id.x, it.id.y, it.id.w], count: b.count, cells: b.cells ? b.cells.length : null});
                 if (ranges && !ranges.length) { const of = (outside ??= new Map()).get(it); if (of) of.add(b); else outside.set(it, new Set([b])); continue; }
                 const u = use(b.type !== 'line' ? b.type : L.steps ? 'lineStep' : L.p.pattern.dd || L.p.pattern.eval(zoom) ? 'linePattern' : 'line');
                 if (extrude || b.type === 'circle' && s.terrain) this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
@@ -1953,7 +1957,10 @@ export class GLRenderer {
                     drawRanges(b, ranges);
                     gl.colorMask(true, true, true, true);
                     pending.push(later(u, it, m, sh, img, b, ct, ranges, hb));
-                } else drawRanges(b, ranges);
+                } else {
+                    if (D3009) D3009({layer: L.id, type: b.type, id: [it.id.z, it.id.x, it.id.y, it.id.w], left: ranges ? ranges.length / 2 : 1, ranges: ranges && Array.from(ranges).slice(0, 12), count: b.count, indexType: b.indexType, color: !!b.color, m: Array.from(m, v => +v.toPrecision(7)), clip: Array.from(this.clip, v => +v.toFixed(2)), itClip: Array.from(it.clip), screen: screen && Array.from(screen as ArrayLike<number>, v => +v.toPrecision(7)), ct: Array.from(ct as ArrayLike<number>, v => +v.toFixed(4)), first: items[0] === it});
+                    drawRanges(b, ranges);
+                }
             }
             if (L.type === 'fill' && L.p.antialias.eval(zoom) !== false) {
                 // Edge pass: the style's outline color if it has one, otherwise the fill's own color as antialiasing. As in

@@ -6,6 +6,7 @@ import {readdirSync, existsSync} from 'node:fs';
 import {PNG} from 'pngjs';
 import pixelmatch from 'pixelmatch';
 import {halvesPNG, sdfSheetPNG, solidPNG} from './png.mjs';
+import * as glDiag from './gl-diag.mjs';
 
 const browser = await launch();
 const origin = `http://localhost:${process.env.PORT || 8080}`; // (the demo server; PORT lets two runs use two servers)
@@ -1478,6 +1479,8 @@ for (const renderer of renderers) {
             Object.entries(want).every(([z, c]) => blend[z]?.every((v, i) => Math.abs(v - c[i]) <= 2)), JSON.stringify(blend));
         // #2791: a color and an opacity that both read the zoom and the feature blend each along its own curve. At zoom
         // 5.5 the color (exponential, base 4) is at 1/3 and the opacity (linear, 1 to 0.2) at 0.5, so on white the pixel is [204, 102, 153].
+        // (Diagnosis of #3009, branch diag/3009-fill-tile: the check runs with the hook of test/gl-diag.mjs in the variant `state`.)
+        await glDiag.install(page, {variant: 'state'});
         const both = await page.evaluate(async renderer => {
             const t = window.t, out = {};
             const props = {a: '#f00', b: '#00f', o5: 1, o6: 0.2};
@@ -1497,12 +1500,41 @@ for (const renderer of renderers) {
                 const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
                 g.drawImage(bmp, 0, 0);
                 out[type] = [...g.getImageData(bmp.width / 2, bmp.height / 2, 1, 1).data.slice(0, 3)];
+                const w = bmp.width, h = bmp.height, at = (x, y) => [...g.getImageData(x, y, 1, 1).data.slice(0, 3)].join(',');
+                const image = [at(w >> 1, h >> 1), at(w >> 2, h >> 2), at((3 * w) >> 2, h >> 2), at(w >> 2, (3 * h) >> 2), at((3 * w) >> 2, (3 * h) >> 2)].join(' ');
+                if (window.__glDiagReport) (window.__diag3009check ??= {})[type] = {image, corners: [w, h], gl: await window.__glDiagReport()};
                 host.destroy(); el.remove();
             }
             return out;
         }, renderer).catch(e => ({error: String(e)}));
+        for (const [type, d] of Object.entries(await page.evaluate(() => { const d = window.__diag3009check ?? {}; delete window.__diag3009check; return d; }))) glDiag.print(`[${renderer}] check ${type}`, d);
+        await glDiag.uninstall(page);
         check(`[${renderer}] a color and an opacity that read the zoom and the feature blend each along its own curve (#2791)`,
             ['line', 'fill', 'circle'].every(k => both[k]?.every((v, i) => Math.abs(v - [204, 102, 153][i]) <= 2)), JSON.stringify(both));
+        // (Diagnosis of #3009: the fill of the check alone, once for each variant of test/gl-diag.mjs. The image is toBlob at the
+        // center and the middles of the quarters, top-left first: on the runner the last one, bottom-right, was 255,255,255.)
+        for (const variant of glDiag.VARIANTS) {
+            await glDiag.install(page, {variant});
+            const r = await page.evaluate(async renderer => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:100px'}));
+                const col = ['interpolate', ['exponential', 4], ['zoom'], 5, ['to-color', ['get', 'a']], 6, ['to-color', ['get', 'b']]], op = ['interpolate', ['linear'], ['zoom'], 5, ['get', 'o5'], 6, ['get', 'o6']];
+                const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {a: '#f00', b: '#00f', o5: 1, o6: 0.2}, geometry: {type: 'Polygon', coordinates: [[[-8, -4], [8, -4], [8, 4], [-8, 4], [-8, -4]]]}}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type: 'fill', source: 'p', paint: {'fill-color': col, 'fill-opacity': op}}]};
+                const host = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 5.5}, renderer, attribution: false});
+                await t.idle(host);
+                const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                const w = bmp.width, h = bmp.height, at = (x, y) => [...g.getImageData(x, y, 1, 1).data.slice(0, 3)].join(',');
+                const image = [at(w >> 1, h >> 1), at(w >> 2, h >> 2), at((3 * w) >> 2, h >> 2), at(w >> 2, (3 * h) >> 2), at((3 * w) >> 2, (3 * h) >> 2)].join(' ');
+                const gl = await window.__glDiagReport();
+                host.destroy(); el.remove();
+                return {image, corners: [w, h], gl};
+            }, renderer).catch(e => ({error: String(e)}));
+            await glDiag.uninstall(page);
+            glDiag.print(`[${renderer}] fill ${variant}`, r);
+        }
+        // (DIAG_3009_ONLY=1, for the run of the Browsers workflow on this branch: the rest of the suite does not run.)
+        if (process.env.DIAG_3009_ONLY) { await page.close(); continue; }
         // #2917: a fill-outline-color that reads the zoom and the feature blends toward the next zoom too. The left edge of a
         // polygon lies on the center; its darkest pixel in the middle row is [255, 128, 128] at zoom 5, [191, 128, 191] at 5.5
         // and [129, 128, 254] at 5.99 in MapLibre GL JS 6.20 (the outline of 1 pixel covers half of it).
@@ -5680,6 +5712,7 @@ for (const renderer of renderers) {
     } catch (e) { check(`[${renderer}] the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+if (process.env.DIAG_3009_ONLY) { await browser.close(); process.exit(failed ? 1 : 0); }
 // (The checks below run with RENDERER=main, including the loop over both renderers near the end.)
 if (only === 'worker') { await browser.close(); process.exit(failed ? 1 : 0); }
 // With the main renderer, the sprite is requested as soon as the style is known, not once the engine file has loaded
