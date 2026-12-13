@@ -94,7 +94,8 @@ test('querySource reads the features of one vector tile, with their geometry in 
     const west = 4823 / 2 ** 14 * 360 - 180, east = 4824 / 2 ** 14 * 360 - 180;
     for (const f of fs.slice(0, 50)) {
         assert.equal(f.type, 'Feature'); assert.equal(f.sourceLayer, 'building'); assert.deepEqual(f.tile, {z: 14, x: 4823, y: 6160});
-        const c = (f.geometry as {coordinates: number[][][]}).coordinates[0][0];
+        const g = f.geometry as {type: string; coordinates: any};
+        const c: number[] = g.type === 'MultiPolygon' ? g.coordinates[0][0][0] : g.coordinates[0][0];
         assert.ok(c[0] > west - 0.01 && c[0] < east + 0.01, `${c}`);
     }
     assert.deepEqual(fs.attribution, []);
