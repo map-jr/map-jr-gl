@@ -195,6 +195,45 @@ export default async function labelQueries({page, mode}) {
             check(`[main] text along four curvy lines on the ground at pitch 60 is placed where MapLibre GL JS places it, with renderer ${renderer} (#2942)`,
                 Array.isArray(curvyMl) && Array.isArray(ours) && curvyMl.every(n => n > 300) && ours.every((n, i) => Math.abs(n - curvyMl[i]) <= 0.12 * curvyMl[i]), JSON.stringify({ml: curvyMl, ours}));
         }
+        // Text along four sine lines of a flat map at pitch 0 (amplitudes of 0.5 to 2 degrees, the default `text-max-angle`) is
+        // placed where MapLibre GL JS places it (#1017). Two faults dropped labels of the most curved line: the points of the line
+        // were rounded to whole tile units before the turns under the text were added up, and the turns between the glyphs were
+        // tested again at each placement, which MapLibre GL JS does not do (it was 1 or 2 labels of the 4 of MapLibre GL JS). The
+        // labels of a line are counted by the points along the line, 2 for each tenth of a degree, where a query finds its text.
+        const sine = (lib, renderer) => page.evaluate(async ([lib, renderer]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:800px;height:600px'}));
+            const feats = [];
+            for (const [i, amp] of [0.5, 1, 1.5, 2].entries()) {
+                const c = [];
+                for (let k = 0; k <= 600; k++) { const x = -30 + k * 0.1; c.push([x, 12 - i * 8 + amp * Math.sin((x + 7.8) * 2 * Math.PI / 10.5)]); }
+                feats.push({type: 'Feature', properties: {i}, geometry: {type: 'LineString', coordinates: c}});
+            }
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 3.3, fadeDuration: 0, attributionControl: false, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
+                sources: {l: {type: 'geojson', data: {type: 'FeatureCollection', features: feats}}},
+                layers: [{id: 't', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line', 'symbol-spacing': 150, 'text-field': 'Main Street Avenue', 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], 'text-size': 16, 'text-pitch-alignment': 'map'}}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            await new Promise(r => setTimeout(r, 500));
+            const found = [];
+            for (const f of feats) {
+                let n = 0;
+                const pts = f.geometry.coordinates;
+                for (let k = 0; k < pts.length - 1; k++) for (let s = 0; s < 2; s++) {
+                    const a = m.project(pts[k]), b = m.project(pts[k + 1]), x = a.x + (b.x - a.x) * s / 2, y = a.y + (b.y - a.y) * s / 2;
+                    if (x >= 0 && y >= 0 && x <= 800 && y <= 600 && (await m.queryRenderedFeatures([x, y], {layers: ['t']})).length) n++;
+                }
+                found.push(n);
+            }
+            m.remove(); el.remove();
+            return found;
+        }, [lib, renderer]).catch(e => String(e));
+        const sineMl = await sine('ml', 'main');
+        for (const renderer of ['main', 'worker']) {
+            const ours = await sine('ours', renderer);
+            check(`[main] text along four sine lines of a flat map is placed where MapLibre GL JS places it, with renderer ${renderer} (#1017)`,
+                Array.isArray(sineMl) && Array.isArray(ours) && sineMl.every(n => n > 400) && ours.every((n, i) => Math.abs(n - sineMl[i]) <= 0.05 * sineMl[i]), JSON.stringify({ml: sineMl, ours}));
+        }
         // A query of text along a line finds it on the circles of its collision boxes, as MapLibre GL JS does, and not on the
         // corners of the squares around them: on a grid of points over a map of 1000 x 700 pixels at zoom 4, the points where
         // each library finds the label differ by a few at most, for a line in one tile and for a line that crosses the border

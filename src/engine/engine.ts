@@ -139,7 +139,9 @@ export type EngineEvent =
         /** During a drag: the ground that it grabbed, and the number of the command that grabbed it (#38). */
         grab?: [number, number, number];
         /** The number of the last command that the engine has applied (see `seq` in map.ts). */
-        seq?: number}
+        seq?: number;
+        /** The time of the frame at which the animations, and a camera that follows a live point, placed this camera: ms since 1970 (`performance.timeOrigin` plus the time of the engine), so that the page and a worker agree (#4492). */
+        at: number}
     | {type: 'idle'; seq: number}
     /** A drag, an ease or a jump to a center ended the follow of a live point (#1870). */
     | {type: 'followEnd'; source: string; id: string | number}
@@ -1708,7 +1710,20 @@ export class Engine {
         this.scheduled = true;
         // (A resize draws its frame at once. When nothing has asked for a frame since that frame started, the frame
         // that was asked for before it would draw the same picture a second time.)
-        raf(t => { this.scheduled = false; this.idleSend?.(); if (this.wants !== this.served) this.frame(t); });
+        raf(t => { this.scheduled = false; this.idleSend?.(); if (this.wants !== this.served) { if (this.held) this.owed = true; else this.frame(t); } });
+    }
+    /**
+     * True while the page has not answered the last `frame` (see `emit` in worker.ts): a frame drawn then would reach the
+     * canvas before the page has fired `render` with the camera of the frame before, and the picture ran up to three frames
+     * ahead of `project()` on a busy page (#4457). The frame waits, and `release` asks for it again when the answer comes.
+     * (In the next animation frame: in Chromium a frame drawn in the task of the answer reached the canvas after its `frame`
+     * report, and the page read the picture before.)
+     */
+    held = false;
+    private owed = false;
+    release() {
+        this.held = false;
+        if (this.owed) { const skip = this.skipPreFrame; this.owed = false; this.repaint(); this.skipPreFrame = skip; }
     }
     /** The `idle` of the last frame, waiting for the task after the frame (see `frame`). */
     private idleSend?: () => void;
@@ -2814,8 +2829,8 @@ export class Engine {
         let gridTiles: TileID[] = [];
         for (const ideal of ideals.values()) if (ideal.length > gridTiles.length) gridTiles = ideal;
         // (#1870): where each live point is now, and whether an animation asks for the next frame (see `liveFrame` in animate.ts).
-        // The trails of live points (#4361) replace the items of their source.
-        const [live, playing] = this.anim?.liveFrame.call(this, clockAt, tr, items) ?? [];
+        // The trails of live points (#4361) replace the items of their source, and with 3D terrain in the pictures of the ground (#4451).
+        const [live, playing] = this.anim?.liveFrame.call(this, clockAt, tr, items, ground) ?? [];
         // (The icons and the text of the symbol layers of live sources join the labels: see `liveLabels`, #4357.)
         if (live) this.anim!.liveLabels.call(this, tr, live, labels);
         const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.style.light, sky: globeScene && this.globeName !== 'globe' ? undefined : this.style.sky, moving: settling, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode,
@@ -2826,7 +2841,7 @@ export class Engine {
         if (cameraChanged || animating !== this.moving || proposed) {
             this.lastCamera = camera;
             this.moving = animating;
-            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, follow: this.followOnly || undefined, tiles: complete && !this.spritePending && !this.atlas.loading, seq: this.seq,
+            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, follow: this.followOnly || undefined, tiles: complete && !this.spritePending && !this.atlas.loading, seq: this.seq, at: performance.timeOrigin + (frozen ?? now),
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
         const labelWork = fading || this.placeDirty || !!this.placeJob;

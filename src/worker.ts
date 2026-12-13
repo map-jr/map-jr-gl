@@ -148,7 +148,9 @@ scope.onmessage = e => {
         // next ones wait here as one (`frames` is 0 with none on the way, 1 with one on the way and 2 with one more here):
         // a page whose `render` listeners take longer than a frame of the worker got a queue of frames that grew during a
         // move, and its camera (`project()`, the markers) trailed the drawn picture by up to a second (#4063). A `frame`
-        // that waits goes before `idle`, because `render` comes before `idle`.
+        // that waits goes before `idle`, because `render` comes before `idle`. The engine also draws no frame while one has
+        // no answer (`held`): the canvas showed the next picture while the page still fired `render` with the camera of
+        // the one before, up to three frames ahead of `project()` (#4457). (A frame of a resize is drawn at once and waits here.)
         // In WebKit (`m.late`) a `frame` after the first goes in a task after the one that drew it, and the messages after it
         // wait behind it (`late`): the frame of the `OffscreenCanvas` goes to the page at the end of the task that drew it, and
         // a `frame` posted in that task reached the page before the frame, so that a read of the canvas in a handler of
@@ -161,11 +163,13 @@ scope.onmessage = e => {
             if (ev.type == 'frame' && frames++) frames = 2;
             else if (late || ev.type == 'frame' && m.late && drawn++) { late++; setTimeout(() => { late--; scope.postMessage(ev); }); }
             else scope.postMessage(ev);
+            // (The engine draws no frame until the page has answered this one, #4457.)
+            if (ev.type == 'frame' && engine) engine.held = true;
         };
         const seen = () => { if (frames > 1) { frames = 0; emit({type: 'frame'}); } };
         // (The code of a part that the page fetched still comes after the engine has started: #1849.)
         scope.onmessage = ev => {
-            if (ev.data === 0) { if (frames > 1) seen(); else frames = 0; }
+            if (ev.data === 0) { if (frames > 1) seen(); else { frames = 0; engine?.release(); } }
             else if (ev.data.role === 'part') given(ev.data.name).done(ev.data.code); else after(ev.data.style, () => engine.command(ev.data));
         };
         after(m.options.style, () => { try { engine = new Engine(m.canvas, m.options, m.ports.map((p: MessagePort) => new PortBackend(p)), emit); } catch (err) { fatal(err as Error); } });
