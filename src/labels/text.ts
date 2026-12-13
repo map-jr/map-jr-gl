@@ -334,6 +334,8 @@ abstract class BaseShaper implements Shaper {
     protected waiting = false;
     /** Rich text: the styles in the text being shaped, by style character. */
     protected styles: TextStyle[] = [];
+    /** The text in work has styles or images, so its lines copy their glyphs (see `GlyphAtlas.pending`). */
+    protected copies = false;
 
     shape(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm = 1.2, sizePx = 16): Shaped {
         text = capText(text);
@@ -344,7 +346,7 @@ abstract class BaseShaper implements Shaper {
             if (this.cache.size > 5000) this.cache.clear();
             const input = text, resets = this.generation;
             const spacing = spacingEm * EM;
-            this.inline = []; this.missingImage = this.waiting = false; this.styles = [];
+            this.inline = []; this.missingImage = this.waiting = false; this.styles = []; this.copies = hasStyles || hasImages;
             // An image is drawn at its own size whatever the text size, so its width in text units depends on that size.
             this.imageScale = EM / sizePx;
             if (hasImages) text = text.replace(/\uE000([^\uE001]*)\uE001/g, (_, name) => this.images ? String.fromCharCode(IMAGE_CHAR + this.inline.push(name) - 1) : '');
@@ -352,6 +354,7 @@ abstract class BaseShaper implements Shaper {
             // (For line breaking, each glyph counts with its letter spacing, also the last one, as in MapLibre.)
             const rtl: boolean[] = [];
             const lines = wrap(text, maxWidthEm * EM, t => this.measure(t, font, spacing), rtl).map((t, i) => this.line(t, font, spacing, rtl[i]));
+            this.copies = false;
             let height = lines.length * LINE_HEIGHT;
             if (hasStyles || hasImages) {
                 // A line is as tall as its largest text, as in MapLibre. An image taller than that text adds its excess
@@ -861,7 +864,7 @@ export class GlyphAtlas extends BaseShaper {
         const key = font + '|' + text;
         let g = this.glyphs.get(key);
         // (Rich text copies its glyphs, so a run that waits is drawn before the copy: see `pending`.)
-        if (g) return this.pending.has(g) && (this.styles.length || this.inline.length) && !this.draw(g) ? this.full() : g;
+        if (g) return this.pending.has(g) && this.copies && !this.draw(g) ? this.full() : g;
         const stack = this.glyphsURL && splitFontKey(font)[2];
         // A face of `font-faces` that covers the character draws it before the glyph file, as in MapLibre GL JS; while the face
         // loads, the text waits for it (#4139).
@@ -890,7 +893,7 @@ export class GlyphAtlas extends BaseShaper {
         g = {x: 0, y: 0, w, h, left: -left, top: local ? top - LOCAL_DROP : top, advance: m.width, local: local || undefined};
         if (gw && gh && w < this.width) {
             this.pending.set(g, [css, direction, text, left, top]);
-            if (!(COMPLEX.test(text) && !this.styles.length && !this.inline.length) && !this.draw(g)) { this.pending.delete(g); return this.full(); }
+            if (!(COMPLEX.test(text) && !this.copies) && !this.draw(g)) { this.pending.delete(g); return this.full(); }
         } else { g.w = g.h = 0; }
         this.glyphs.set(key, g);
         return g;
