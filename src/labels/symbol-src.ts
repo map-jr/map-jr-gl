@@ -43,9 +43,9 @@ export function symbolSrc(p: CompiledLayer['p'], f: Feature, zl: number, zs: num
     if (!text && !iconName) return null;
     const tt = p.transform.eval(zl, f);
     if (tt === 'uppercase' || tt === 'lowercase') {
-        // (Image names inside the text are left as they are.)
+        // (Image names inside the text and the style marks of `format` sections are left as they are: #4253.)
         const change = (t: string) => tt === 'uppercase' ? t.toUpperCase() : t.toLowerCase();
-        text = mapJoin(text.split(/([^]*)/), (part, i) => i % 2 ? part : change(part), '');
+        text = mapJoin(text.split(/(\uE000[^\uE001]*\uE001|\uE002[^\uE003]*\uE003)/), (part, i) => i % 2 ? part : change(part), '');
     }
     // An opacity or a size that is the same for the whole layer is found again when labels are placed, at the zoom
     // of the map: a tile is shown at zooms other than its own. Only a value for each feature is kept here.
