@@ -17,11 +17,15 @@
 //   const     the fill fragment shader writes opaque magenta and does nothing else.
 //   clipshift the clip of FS_CLIP_SCREEN with p and u_clip relative to the corner of the tile (u_clip.xy): each tile compares against 0 to 4096.
 //   clipshow  no discard: red and green = where p falls in u_clip (0.25 low edge, 0.75 high edge), blue = 1 where the clip would discard.
-//   (The four shader variants also probe, as `probe` does. The first tagged fill draw logs the program source and the precisions: the line `shader`.)
+//   show1..show15 the fill with a_color and a_color1 as varyings of their own and a fragment shader that shows one group
+//             of the inputs of the color, encoded with NaN 255, +Inf 250, -Inf 5 and x = lo + (byte - 20) / 210 * (hi - lo):
+//             see DIAG_SHOW in src/engine/gl.ts for the groups and the ranges. show15 is the color of the fill with alpha 1
+//             (magenta when it has a NaN).
+//   (Every tagged fill draw records each active uniform of its program, `uni`. The shader variants also probe, as `probe` does. The first tagged fill draw logs the program source and the precisions: the line `shader`.)
 
 function hook(where, opts = {}) {
     if (self.__glDiag) return;
-    const V = opts.variant || 'state', probe = ['probe', 'reupload', 'noclip', 'const', 'clipshift', 'clipshow'].includes(V);
+    const V = opts.variant || 'state', probe = ['probe', 'reupload', 'noclip', 'const', 'clipshift', 'clipshow'].includes(V) || V.startsWith('show');
     // (`tid` tells the threads apart: the render worker of a map that was destroyed can still answer the report.)
     const G = self.__glDiag = {recs: [], where, variant: V, ev: [], draws: new Map(), untagged: {}, frame: 0, progs: [], tid: Math.random().toString(36).slice(2, 6)};
     const recOf = gl => G.recs.find(r => r.gl === gl);
@@ -40,6 +44,17 @@ function hook(where, opts = {}) {
     if (V === 'nocull') self.__diag3009nocull = true;
     // (The engine of this branch takes another fragment shader for the fill: see DIAG_FS in src/engine/gl.ts.)
     if (['noclip', 'const', 'clipshift', 'clipshow'].includes(V)) self.__diag3009fs = V;
+    if (/^show\d+$/.test(V)) self.__diag3009fs = 'show:' + V.slice(4);
+    // (Every active uniform of the program in use as the GPU has it, by its name in the build: the line `shader` has the
+    // declarations, from which the source name of each follows.)
+    const uniformsOf = gl => {
+        const prog = gl.getParameter(gl.CURRENT_PROGRAM), out = {};
+        for (let i = 0, n = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS); i < n; i++) {
+            const info = gl.getActiveUniform(prog, i), v = gl.getUniform(prog, gl.getUniformLocation(prog, info.name));
+            out[info.name] = v != null && typeof v === 'object' ? Array.from(v, x => typeof x === 'number' ? +x.toPrecision(7) : x) : v;
+        }
+        return out;
+    };
     // The source of the program of the first tagged fill draw (as the page gave it, after HEAD and the defines), its logs,
     // and the precision of the shaders of the context.
     const shaderOf = gl => {
@@ -89,6 +104,7 @@ function hook(where, opts = {}) {
     const px = (gl, x, y) => { const a = new Uint8Array(4); gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, a); return a.join(','); };
     const before = (gl, mode, count, type, offset) => {
         const t = tag, d = {f: G.frame, k: t.k, mode, count, type, offset, state: stateOf(gl)};
+        if (t.type === 'fill') try { d.uni = uniformsOf(gl); } catch (e) { d.uni = String(e); }
         if (t.type === 'fill' && !G.shader) try { G.shader = shaderOf(gl); } catch (e) { G.shader = {error: String(e)}; }
         const eb = gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING);
         d.eb = eb ? gl.getBufferParameter(gl.ELEMENT_ARRAY_BUFFER, gl.BUFFER_SIZE) : null;
@@ -225,7 +241,7 @@ export async function install(page, opts = {}) {
 
 export async function uninstall(page) { await page.evaluate(() => self.__glDiag?.uninstall()).catch(() => {}); }
 
-export const VARIANTS = ['state', 'probe', 'nostencil', 'nodepth', 'noscissor', 'reupload', 'nocull', 'noclip', 'const', 'clipshift', 'clipshow'];
+export const VARIANTS = ['state', 'probe', 'nostencil', 'nodepth', 'noscissor', 'reupload', 'nocull', 'noclip', 'const', 'clipshift', 'clipshow', ...Array.from({length: 15}, (_, i) => 'show' + (i + 1))];
 
 /** Prints the report of one map as lines `DIAG #3009 <label> …`, each under 4,000 characters. */
 export function print(label, r) {

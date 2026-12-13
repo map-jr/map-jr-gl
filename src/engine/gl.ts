@@ -57,6 +57,36 @@ void main() { vec3 g = u_screen * vec3(gl_FragCoord.xy, 1.0); vec2 p = g.xy / g.
   o = vec4(f, out1, 1.0); }`,
 };
 
+// Diagnosis of #3009: the fill with the colors of the feature as varyings of their own (v_a is a_color, v_b is a_color1),
+// and a fragment shader that shows the inputs of the color one group at a time. `QS` (a define that the engine puts before
+// the shader: its name has two letters, so the build does not rename it) chooses the group. Each channel of `ec` encodes a
+// number x in [lo, hi]: NaN is 255, |x| > 1e30 is 250 when positive and 5 when negative, and a finite x is
+// 20 + 210 * clamp((x - lo) / (hi - lo), 0, 1), so x = lo + (byte - 20) / 210 * (hi - lo). The alpha is 1.
+const DIAG_VS = `${VS_COMMON}
+layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; layout(location=12) in vec4 a_color1; uniform vec2 u_ct; out vec4 v_color; out vec2 v_tile; out vec4 v_a; out vec4 v_b;
+void main() { v_tile = unpole(a_pos); v_a = a_color; v_b = a_color1; v_color = mix(a_color, a_color1, u_ct.xxxy); gl_Position = toClip(a_pos); }`;
+const DIAG_SHOW = `uniform vec4 u_color; uniform vec4 u_clip; uniform mat3 u_screen; uniform vec2 u_ct; in vec4 v_color; in vec2 v_tile; in vec4 v_a; in vec4 v_b; out vec4 o;
+float ec1(float x, float lo, float hi) { if (x != x) return 1.0; if (abs(x) > 1e30) return x > 0.0 ? 250.0 / 255.0 : 5.0 / 255.0; return (20.0 + 210.0 * clamp((x - lo) / (hi - lo), 0.0, 1.0)) / 255.0; }
+vec4 ec(vec3 x, vec3 lo, vec3 hi) { return vec4(ec1(x.x, lo.x, hi.x), ec1(x.y, lo.y, hi.y), ec1(x.z, lo.z, hi.z), 1.0); }
+void main() {
+  vec3 fc = vec3(gl_FragCoord.xy, 1.0), g = u_screen * fc; vec2 p = g.xy / g.z; vec4 c = v_color * u_color;
+  if (QS == 1) o = ec(vec3(gl_FragCoord.xy, gl_FragCoord.z), vec3(0.0), vec3(256.0, 256.0, 1.0));
+  else if (QS == 2) o = ec(g, vec3(-8192.0, -8192.0, 0.0), vec3(16384.0, 16384.0, 0.02));
+  else if (QS == 3) o = ec(vec3(p, 1.0 / g.z), vec3(-4096.0, -4096.0, 0.0), vec3(12288.0, 12288.0, 300.0));
+  else if (QS == 4) o = ec(vec3(u_screen[0][0], u_screen[1][1], u_screen[2][2]), vec3(-0.1, -0.1, 0.0), vec3(0.1, 0.1, 0.02));
+  else if (QS == 5) o = ec(vec3(u_screen[2][0], u_screen[2][1], u_screen[0][1] + u_screen[1][0] + u_screen[0][2] + u_screen[1][2]), vec3(0.0, 0.0, -0.1), vec3(64.0, 64.0, 0.1));
+  else if (QS == 6) o = ec(u_clip.xyz, vec3(-8192.0), vec3(8192.0));
+  else if (QS == 7) o = ec(vec3(u_clip.w, v_tile), vec3(-8192.0), vec3(8192.0));
+  else if (QS == 8) o = ec(v_color.rgb, vec3(0.0), vec3(1.0));
+  else if (QS == 9) o = ec(vec3(v_color.a, u_color.a, u_color.r), vec3(0.0), vec3(1.0));
+  else if (QS == 10) o = ec(v_a.rgb, vec3(0.0), vec3(1.0));
+  else if (QS == 11) o = ec(vec3(v_a.a, v_b.a, v_b.b), vec3(0.0), vec3(1.0));
+  else if (QS == 12) o = ec(vec3(u_ct, mix(v_a.a, v_b.a, u_ct.y)), vec3(0.0), vec3(1.0));
+  else if (QS == 13) o = ec(c.rgb, vec3(0.0), vec3(1.0));
+  else if (QS == 14) o = ec(vec3(c.a, c.r * c.a, c.b * c.a), vec3(0.0), vec3(1.0));
+  else { vec3 r = c.rgb * c.a; o = r != r ? vec4(1.0, 0.0, 1.0, 1.0) : vec4(r, 1.0); }
+}`;
+
 // Ground height from an elevation tile, for vertex shaders. `u_demRect` is the part of the elevation image under this
 // tile (offset x, y and scale, then the image size in pixels, without the border); `u_exag` of zero means "no heights
 // here (yet)", and the ground is then taken to be level at `u_level`. The texture has a border of 2 pixels from the
@@ -1014,6 +1044,7 @@ export class GLRenderer {
     private start(name: ProgramName) {
         // (Diagnosis of #3009, branch diag/3009-fill-tile only: another fragment shader for the fill, by `self.__diag3009fs`.)
         const dv = name === 'fill' ? (globalThis as unknown as {__diag3009fs?: string}).__diag3009fs : undefined;
+        if (dv?.startsWith('show:')) return this.programs[name] ??= this.link(DIAG_VS, `#define QS ${+dv.slice(5)}\n` + DIAG_SHOW);
         if (dv && DIAG_FS[dv]) return this.programs[name] ??= this.link(SHADERS.fill![0], DIAG_FS[dv]);
         return this.programs[name] ??= this.link(...SHADERS[name]! as [string, string]);
     }
