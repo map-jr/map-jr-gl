@@ -7,6 +7,15 @@ number, and its entry starts with a section "Breaking changes". See
 `#12` is a link to pull request 12. A change without a number comes from before 2026-11-11, when the repository had
 no pull requests.
 
+## Unreleased
+
+### Breaking changes
+
+- `@map-jr/map-jr-gl`: the elements of a map no longer have the `maplibregl-*` class names, only the `map-jr-*` names.
+  CSS, plugins and tests that select `.maplibregl-*` in a map of the main API (for example `.maplibregl-ctrl-group`)
+  stop matching, and no message says so. Select the `map-jr-*` name instead. A page that also loads the CSS of
+  MapLibre GL JS no longer changes the look of the map. `@map-jr/map-jr-gl/maplibre-compat` keeps both names ([#4510]).
+
 ## 0.14.0 (2026-12-13)
 
 This entry covers the changes after 0.13.0 (the tag `v0.13.0`).
@@ -249,6 +258,7 @@ This entry covers the changes after 0.13.0 (the tag `v0.13.0`).
 [#4487]: https://github.com/map-jr/map-jr-gl/pull/4487
 [#4490]: https://github.com/map-jr/map-jr-gl/pull/4490
 [#4494]: https://github.com/map-jr/map-jr-gl/pull/4494
+[#4510]: https://github.com/map-jr/map-jr-gl/pull/4510
 
 ## 0.13.0 (2026-12-08)
 

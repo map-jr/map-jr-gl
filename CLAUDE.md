@@ -201,8 +201,9 @@ before you write or change a page of the docs or a TSDoc comment on a public typ
   protect existing users: remove or rename the old form in the same change, with no deprecation warning and no period
   in which both forms work. A breaking change still needs the owner (see above), and the pull request lists what
   breaks.
-- Class names: the library uses `map-jr-*` internally. Elements also carry `maplibregl-*` names for compatibility
-  only; do not style or query by those.
+- Class names: the library uses `map-jr-*`. Only the elements of a map of the compat entry also carry the
+  `maplibregl-*` names (`cls`/`toggleClass` with the map as owner); a map of the main API has none. Do not style or
+  query by the `maplibregl-*` names.
 
 ## Size
 
