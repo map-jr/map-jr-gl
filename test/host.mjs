@@ -2684,6 +2684,88 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a live point fed at 1 Hz with speed, heading and extrapolate is within 1 m of its true position at each frame, follow keeps it at the center, and a wrong extrapolate or a speed without heading warns (#4363)`,
             extrapolated.frames > 30 && extrapolated.most < 1 && extrapolated.centre[1] > 150 && extrapolated.centre[0] < 100 && extrapolated.wrong && extrapolated.half && !extrapolated.car, JSON.stringify(extrapolated));
+        // `follow` with the options of `moveTo` (#4586): a follow with `duration` that starts about 200 km from a point that
+        // drives east at 250 m/s eases to it with no jump: no step of the reported center is longer than a quarter of the way,
+        // and the camera holds the point (within 50 m of its true place) from the end of the duration, at the zoom that the
+        // follow gives. The follow goes on after the move, so `onFollowEnd` is not called. A follow with `fly` of a point at rest
+        // flies to it with no jump, also when the engine is in a worker and draws a frame between two commands.
+        const followMove = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const LNG = 10, LAT = 40, SPEED = 250, DURATION = 2000, K = 360 / 40075016.686, M = 1 / K, cos = Math.cos(LAT * Math.PI / 180);
+            let T0 = performance.now(), ended = 0;
+            const truth = now => LNG + SPEED * (now - T0) / 1000 * K / cos;
+            const located = () => ({type: 'Feature', id: 'jet', properties: {speed: SPEED, heading: 90}, geometry: {type: 'Point', coordinates: [truth(performance.now()), LAT]}});
+            const desc = {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [LNG - 2.4, LAT], zoom: 7},
+                sources: {jet: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}}, data: {jet: located()},
+                layers: [{id: 'jet', type: 'circle', source: 'jet', paint: {'circle-radius': 8, 'circle-color': '#0c0'}}], onFollowEnd: () => ended++};
+            const host = t.lib.createMap(el, desc);
+            await t.idle(host);
+            const timer = setInterval(() => host.patch({data: {jet: located()}}), 1000), seen = [];
+            // (The time of each report is the time of its frame, by the clock that the page and a worker share; #4492.)
+            const off = host.state.subscribe(s => s.view, v => seen.push({at: host._map.cameraAt - Date.now() + performance.now(), c: v.center, zoom: v.zoom}));
+            // (The first step is from the view before the follow.)
+            const T1 = performance.now();
+            seen.push({at: T1, c: host.state.get().view.center, zoom: 7});
+            host.patch({follow: {source: 'jet', id: 'jet', duration: DURATION, zoom: 8}});
+            await new Promise(r => setTimeout(r, DURATION + 1500));
+            clearInterval(timer); off();
+            host.destroy();
+            // A follow with `fly` of a point at rest, on a new map that has not followed before, flies to it with no jump.
+            const spot = {...located(), properties: {}}, other = t.lib.createMap(el, {...desc, data: {jet: spot}});
+            await t.idle(other);
+            await new Promise(r => setTimeout(r, 1000));
+            const still = other.state.get().view.center, rest = [], fly = other.state.subscribe(s => s.view.center, c => rest.push(c));
+            other.patch({follow: {source: 'jet', id: 'jet', fly: true}});
+            await new Promise(r => setTimeout(r, 4000));
+            fly();
+            other.destroy(); el.remove();
+            const km = (a, b) => Math.hypot((a[0] - b[0]) * cos, a[1] - b[1]) * M / 1000;
+            const flown = {way: +km(still, spot.geometry.coordinates).toFixed(1), longest: +Math.max(...rest.map((c, i) => km(c, i ? rest[i - 1] : still))).toFixed(1), end: rest.length && +(km(rest.at(-1), spot.geometry.coordinates) * 1000).toFixed(1)};
+            const moving = seen.filter(s => s.at >= T1 && s.at < T1 + DURATION - 50), after = seen.filter(s => s.at > T1 + DURATION + 100);
+            const steps = moving.slice(1).map((s, i) => km(s.c, moving[i].c));
+            return {start: +km([LNG - 2.4, LAT], [truth(T1), LAT]).toFixed(1), frames: moving.length, longest: +Math.max(...steps).toFixed(1),
+                held: after.length, most: +Math.max(...after.map(s => km(s.c, [truth(s.at), LAT]) * 1000)).toFixed(1), zoom: after.at(-1)?.zoom, ended, flown};
+        }, renderer);
+        check(`[${renderer}] follow with duration and zoom eases from 200 km to a moving point with no jump and then holds it at that zoom (#4586)`,
+            followMove.start > 190 && followMove.frames >= 5 && followMove.longest < followMove.start / 4 && followMove.held >= 5 && followMove.most < 50 && Math.abs(followMove.zoom - 8) < 1e-6 && followMove.ended === 0
+            && followMove.flown.way > 190 && followMove.flown.longest < followMove.flown.way / 4 && followMove.flown.end < 50, JSON.stringify(followMove));
+        // A follow with `duration` of a point that has no data yet starts a move with no place to aim at. When the point comes
+        // into the data during the move, the camera does not jump by the part of the way that the move has made, and it holds
+        // the point at the end (#4586).
+        const followLate = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const empty = {type: 'FeatureCollection', features: []}, cos = Math.cos(40 * Math.PI / 180), km = (a, b) => Math.hypot((a[0] - b[0]) * cos, a[1] - b[1]) * 111.19;
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [7.6, 40], zoom: 7},
+                sources: {late: {type: 'geojson', live: {glide: 0}}}, data: {late: empty}, layers: [{id: 'late', type: 'circle', source: 'late'}]});
+            await t.idle(host);
+            const seen = [host.state.get().view.center], off = host.state.subscribe(s => s.view.center, c => seen.push(c));
+            host.patch({follow: {source: 'late', id: 'late', duration: 2000, zoom: 8}});
+            await new Promise(r => setTimeout(r, 800));
+            host.patch({data: {late: {type: 'FeatureCollection', features: [{type: 'Feature', id: 'late', properties: {}, geometry: {type: 'Point', coordinates: [10, 40]}}]}}});
+            await new Promise(r => setTimeout(r, 2700));
+            off();
+            const end = host.state.get().view.center;
+            host.destroy(); el.remove();
+            return {longest: +Math.max(...seen.slice(1).map((c, i) => km(c, seen[i]))).toFixed(1), end: +(km(end, [10, 40]) * 1000).toFixed(1), frames: seen.length};
+        }, renderer);
+        check(`[${renderer}] a follow of a point that comes into the data during the move reaches it with no jump (#4586)`,
+            followLate.frames > 20 && followLate.longest < 20 && followLate.end < 50, JSON.stringify(followLate));
+        // `padding` is not an option of `follow`: the development build warns that the padding of the description applies (E21147), and
+        // not with the text of a fit that names `fitPadding` (#4586).
+        const followPadding = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px'})), said = [], warn = console.warn;
+            console.warn = (...a) => { said.push(String(a[0])); };
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [0, 0], zoom: 3},
+                sources: {p: {type: 'geojson', live: {glide: 0}}}, data: {p: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [1, 1]}}}, layers: [{id: 'p', type: 'circle', source: 'p'}]});
+            await t.idle(host);
+            host.patch({follow: {source: 'p', id: 1, duration: 200, padding: 20}});
+            await new Promise(r => setTimeout(r, 500));
+            console.warn = warn;
+            host.destroy(); el.remove();
+            return said.filter(m => m.includes('"padding"'));
+        }, renderer);
+        check(`[${renderer}] follow with padding warns that padding is not an option of follow and does not name fitPadding (#4586)`,
+            followPadding.length === 1 && followPadding[0].includes('E21147') && followPadding[0].includes('not an option of follow') && !followPadding[0].includes('fitPadding'), JSON.stringify(followPadding));
         // While the camera follows a live point, a scaled icon moves with the map by fractions of a pixel, as in an ease. Before,
         // the frames of a follow were drawn as at rest: the icon stood at whole pixels, so it stepped against the map in every
         // frame (#4565). The check reads the x of the icon in images of the follow: at whole pixels, its fraction is the same in

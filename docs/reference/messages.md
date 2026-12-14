@@ -2491,6 +2491,14 @@ The contour source "<source>" has the interval <interval> in "thresholds", so it
 The contour source "<source>" has a tile whose lines cross the cells of its grid more than <MAX_CROSSINGS> times, so that tile has no lines. Check the "encoding" of the raster-dem source ("mapbox" or "terrarium") and the intervals of "thresholds".
 ```
 
+## E21147
+
+`Warning` `Main API` `Development build only`
+
+```text
+follow: "<option>" is not an option of follow, so it has no effect. "<option>" of the description applies to the map for good, so set it there.
+```
+
 ## E648
 
 Removed after 0.12.0.

@@ -64,7 +64,12 @@ export function animate(this: any, c: Extract<Command, {type: 'animations' | 'li
         track.call(this, c.source, positions);
         if (had !== !!positions) restyle.call(this);
     }
-    else this.followed = c.source == null ? null : [c.source, c.id!];
+    else {
+        this.followed = c.source == null ? null : [c.source, c.id!];
+        // (An ease toward another point, or toward a point whose follow has ended, goes on to where it aims now; #4586.)
+        const chase = this.ease?.chase;
+        if (chase && (chase[0] !== c.source || chase[1] !== c.id)) this.ease.chase = undefined;
+    }
     this.repaint();
 }
 
@@ -134,6 +139,19 @@ export type LiveShown = {layer: string; f: Feature; x: number; y: number; boxes:
 export function livePoints(this: any, source: string): LiveAt[] {
     const at = this.drawnAt || this.clock();
     return [...this.live.get(source)?.values() ?? []].map(p => liveAt(p, at));
+}
+
+/**
+ * Aims the ease of `follow` with the options of `moveTo` (#4586) at the place where its live point is drawn at the time
+ * `now`: the end of the ease (`to`, and `way` on the globe) moves with the point. A source without the point leaves it, and the function returns whether it found the point.
+ */
+export function chase(this: any, e: {to: number[]; way?: number[]; chase?: [string, string | number]}, now: number, tr: Transform): boolean {
+    const point: LiveState | undefined = this.live.get(e.chase![0])?.get(e.chase![1]);
+    if (!point) return false;
+    const at = liveAt(point, now), lng = lngFromMerc(at.x), lat = latFromMerc(at.y);
+    e.to[0] = tr.proj.x(lng, lat); e.to[1] = tr.proj.y(lng, lat);
+    if (e.way) { e.way[2] = ((lng - e.way[0]) % 360 + 540) % 360 - 180; e.way[3] = lat - e.way[1]; }
+    return true;
 }
 
 /**

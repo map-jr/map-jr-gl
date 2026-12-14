@@ -347,7 +347,7 @@ const MapJrComponent = defineComponent({
         data: Object as PropType<MapDescription['data']>,
         /** Paint values of layers that go between two values, again and again, as `{layer, paint: {'circle-radius': [8, 24]}, duration}`. The code loads on demand at the first item. */
         animations: Array as PropType<MapDescription['animations']>,
-        /** The live point that the center of the camera follows, as `{source, id}`: the source is a GeoJSON source with the option `live`. A drag or `moveTo` ends the follow and emits `followend`. */
+        /** The live point that the center of the camera follows, as `{source, id}`: the source is a GeoJSON source with the option `live`. The options of `moveTo` other than `center` and `bounds` move the camera to the point first. A drag or `moveTo` ends the follow and emits `followend`. */
         follow: Object as PropType<MapDescription['follow']>,
         /** The ids of the style layers that respond to the pointer: their features are in the events `click` and `hover`. */
         interactiveLayers: Array as PropType<string[] | null>,
