@@ -1,6 +1,7 @@
 // On a tilted map the collision box of text at a point is sized as MapLibre GL JS sizes it (#4486): at an anchor of
 // `text-variable-anchor` text on the ground has a box without `flatSize`, and a box of text with `text-translate` has the
 // perspective of the translated anchor. Its glyphs take that perspective too, at the placement and between placements.
+// The text at a variable anchor is drawn at its shift times the perspective ratio of the screen (#4149).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
@@ -71,4 +72,18 @@ test('moveLabel: between placements the glyphs of text with text-translate keep 
     assert.ok(Math.abs(k - perspective(b.tr, q[2]) / perspective(a.tr, a.p.depth)) > 0.005, 'the perspective changes at the translated anchor otherwise than at the anchor');
     assert.ok(Math.abs(d.size / a.p.size - k) < 0.001, `the glyphs grow by ${k}, the perspective at the translated anchor; they grow by ${d.size / a.p.size}`);
     assert.ok(Math.abs(d.size / b.p.size - 1) < 0.001, `the moved label has the size ${b.p.size} of a placement; it has ${d.size}`);
+});
+
+test('placement: on a tilted map ground text at a variable anchor is drawn at its shift times the perspective ratio (#4149)', () => {
+    // MapLibre GL JS draws the shift of a variable anchor at the text size times the perspective ratio of the screen
+    // (`updateVariableAnchorsForBucket`), and the shift of a fixed `text-anchor` with the glyphs, at `flatSize`.
+    // (Without `text-padding`, which only the shift of a variable anchor has.)
+    const ground = {'text-pitch-alignment': 'map', 'text-rotation-alignment': 'map', 'text-padding': 0};
+    const fixed = place({...ground, 'text-anchor': 'left'}), variable = place({...ground, 'text-variable-anchor': ['left']});
+    const k = perspective(fixed.tr, fixed.p.depth) / flatSize(fixed.tr, fixed.p.depth);
+    assert.ok(k < 0.9, `the label is far from the camera (ratio ${k})`);
+    const shift = (p: {x: number, y: number, ax: number, ay: number}) => Math.hypot(p.x - p.ax, p.y - p.ay);
+    assert.ok(shift(fixed.p) > 10, `the text at the fixed anchor is away from its anchor (${shift(fixed.p)} px)`);
+    const ratio = shift(variable.p) / shift(fixed.p);
+    assert.ok(Math.abs(ratio - k) < 0.01, `the shift at the variable anchor is ${k} times the shift at the fixed anchor; it is ${ratio} times`);
 });

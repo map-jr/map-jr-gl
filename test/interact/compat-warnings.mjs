@@ -350,6 +350,39 @@ export default async function compatWarnings({page, mode, canWorker}) {
             && draped.south === '255,0,0' && draped.north === '255,255,255' && revised.calls.tile > draped.calls.tile && revised.south === '0,255,0' && revised.north === '255,255,255'
             && flat.render > 0 && flat.south === '0,0,255', JSON.stringify(r));
     }
+    // #4564: the size of the picture of a ground tile follows MapLibre GL JS. With elevation tiles of 512 pixels it covers
+    // the ground with tiles of 1024 pixels and draws each at 2048 (`rttSize`): in a tilted view, the ground away from the
+    // center has tiles of the same level as here, so their pictures here are 2048 pixels and the others 1024. Without a
+    // tilt, and with elevation tiles of 256 pixels, all are 1024.
+    if (mode === 'main') {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+            const sizes = async (tileSize, pitch) => {
+                const dem = Object.assign(document.createElement('canvas'), {width: tileSize, height: tileSize}), d = dem.getContext('2d');
+                d.fillStyle = 'rgb(128,0,0)'; d.fillRect(0, 0, tileSize, tileSize); // 0 m in the terrarium encoding
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:400px;height:300px'}));
+                const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [10, 45], zoom: 9.5, pitch, maxPitch: 85,
+                    style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [dem.toDataURL('image/png')], encoding: 'terrarium', tileSize, maxzoom: 14}},
+                        terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+                let got = new Map();
+                const layer = {id: 'c', type: 'custom', terrainTileRevision: 0, render() {}, renderToTerrainTile(gl, {tileID, width}) { got.set(`${tileID.canonical.z}/${tileID.canonical.x}/${tileID.canonical.y}`, width); }};
+                const idle = () => new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                try {
+                    await new Promise(r => m.once('load', r));
+                    m.addLayer(layer);
+                    await wait(300); m.triggerRepaint(); await idle();
+                    // (Drawn again for the current tiles only: the pictures made while the map loaded can be of other tiles.)
+                    got = new Map(); layer.terrainTileRevision = 1; m.triggerRepaint(); await wait(300); await idle();
+                    const all = [...got.values()];
+                    return {big: all.filter(w => w === 2048).length, normal: all.filter(w => w === 1024).length, other: all.filter(w => w !== 2048 && w !== 1024)};
+                } finally { m.remove(); el.remove(); }
+            };
+            return {tilted: await sizes(512, 70), flat: await sizes(512, 0), small: await sizes(256, 70)};
+        });
+        check('[main] maplibre-compat: with 3D terrain of 512-pixel elevation tiles, the pictures of a tilted view are 2048 pixels away from the center and 1024 elsewhere, and 1024 without a tilt or with 256-pixel elevation tiles (#4564)',
+            r.tilted.big > 0 && r.tilted.normal > 0 && !r.tilted.other.length && r.flat.big === 0 && r.flat.normal > 0 && !r.flat.other.length
+            && r.small.big === 0 && r.small.normal > 0 && !r.small.other.length, JSON.stringify(r));
+    }
     // #4151: the GL state that onAdd of a custom layer leaves (new THREE.WebGLRenderer enables culling and the depth test)
     // does not reach the draws of the map. With 3D terrain, the first pictures of the ground tiles were drawn with it,
     // stayed empty and were kept, so the ground was missing. The custom layer is added before `load`, so that onAdd runs

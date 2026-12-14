@@ -1196,8 +1196,13 @@ export function* placing(
                         const a = frame[0], b = frame[1], c = frame[2], d = frame[3];
                         textAngle = Math.atan2(b, a);
                         flatFrames = [];
+                        // At an anchor of `text-variable-anchor` or `text-variable-anchor-offset`, MapLibre GL JS draws the shift
+                        // from the anchor at the text size times the perspective ratio of the screen (`ratio`), while the glyphs
+                        // have `flatSize` (`updateVariableAnchorsForBucket`): a far text sits nearer its anchor than its size
+                        // gives (#4149). `dk` takes the shift there; the box keeps its own shift (see `bk` below).
+                        const dk = anchors.length ? ratio / tgk : 1;
                         for (let i = 0; i < nc * 2; i += 2) {
-                            const g = frameAt(frame, cand[i], cand[i + 1]);
+                            const g = frameAt(frame, cand[i] * dk, cand[i + 1] * dk);
                             gcand[i] = cand[i]; gcand[i + 1] = cand[i + 1];
                             flatFrames.push(g[0]); cand[i] = g[1]; cand[i + 1] = g[2];
                         }

@@ -1384,6 +1384,28 @@ for (const renderer of renderers) {
         check(`[${renderer}] projection identity: a view larger than the world square keeps zoom 0, and the background is drawn on the square only (#2796)`,
             JSON.stringify(square) === JSON.stringify({zoom: 0, outside: false, inside: true}), JSON.stringify(square));
 
+        // 3b1b. On a pitched map the background covers the world and not the area beyond its top and bottom edges, which
+        // stays transparent as in MapLibre GL JS (#4554). At zoom 1, pitch 60 and bearing 90 (the view of the render test
+        // debug/collision-pitched-wrapped), the top corners of a 500 by 500 px view are beyond the poles. With
+        // renderWorldCopies: false, at zoom 3, pitch 60 and bearing 90 about longitude 170, the middle of the top edge is past
+        // the antimeridian. The alpha is read at that point (3 px below the top edge) and in the middle, at the device ratio.
+        const poles = await page.evaluate(async renderer => {
+            const out = [];
+            for (const [extra, view, x] of [[{}, {center: [0, 0], zoom: 1}, 3], [{renderWorldCopies: false}, {center: [170, 0], zoom: 3}, 250]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:500px;height:500px'}));
+                const host = window.t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {...view, pitch: 60, bearing: 90}, renderer, attribution: false, ...extra});
+                await window.t.idle(host);
+                const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                const k = bmp.width / 500, alpha = (x, y) => g.getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data[3];
+                out.push({beyond: alpha(x, 3), middle: alpha(250, 250)});
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] pitched map: the area beyond the top edge of the world, and past the antimeridian without copies of the world, is transparent, as in MapLibre GL JS (#4554)`,
+            JSON.stringify(poles) === JSON.stringify([{beyond: 0, middle: 255}, {beyond: 0, middle: 255}]), JSON.stringify(poles));
+
         // 3b2. `globalState` of the description (#486): a value replaces the default in `state` of the style, a change in
         // update() changes the paint without a new request of the style, a name left out gives the default back, and a
         // new style gets the values.
@@ -2662,6 +2684,45 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a live point fed at 1 Hz with speed, heading and extrapolate is within 1 m of its true position at each frame, follow keeps it at the center, and a wrong extrapolate or a speed without heading warns (#4363)`,
             extrapolated.frames > 30 && extrapolated.most < 1 && extrapolated.centre[1] > 150 && extrapolated.centre[0] < 100 && extrapolated.wrong && extrapolated.half && !extrapolated.car, JSON.stringify(extrapolated));
+        // While the camera follows a live point, a scaled icon moves with the map by fractions of a pixel, as in an ease. Before,
+        // the frames of a follow were drawn as at rest: the icon stood at whole pixels, so it stepped against the map in every
+        // frame (#4565). The check reads the x of the icon in images of the follow: at whole pixels, its fraction is the same in
+        // each. When the point has stopped, a frame at rest puts the icon at whole pixels again, as before the follow.
+        const followGlide = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const LNG = 10, LAT = 40, SPEED = 2, K = 360 / 40075016.686 / Math.cos(LAT * Math.PI / 180);
+            let T0 = 0;
+            const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 90}, geometry: {type: 'Point', coordinates: [LNG + SPEED * (performance.now() - T0) / 1000 * K, LAT]}});
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [LNG, LAT], zoom: 19},
+                sources: {car: {type: 'geojson', live: {glide: 1000, extrapolate: 1000}}}, images: {red: '<svg viewBox="0 0 12 12"><rect width="12" height="12" fill="#f00"/></svg>'},
+                data: {car: {type: 'Feature', id: 'car', properties: {}, geometry: {type: 'Point', coordinates: [LNG, LAT]}}, pin: {type: 'Point', coordinates: [LNG - 0.00005, LAT + 0.00005]}},
+                layers: [{id: 'pin', type: 'symbol', source: 'pin', layout: {'icon-image': 'red', 'icon-size': 1.3, 'icon-allow-overlap': true}}],
+                follow: {source: 'car', id: 'car'}});
+            await t.idle(host);
+            // (The x of the red icon in an image of the map: the mean of the x of its pixels, weighted by how red each is.)
+            const iconX = async () => {
+                const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                c.drawImage(i, 0, 0);
+                const d = c.getImageData(0, 0, i.width, i.height).data;
+                let sx = 0, sw = 0;
+                for (let k = 0; k < d.length; k += 4) { const w = (255 - d[k + 1]) / 255; sx += (k / 4 % i.width) * w; sw += w; }
+                return sx / sw;
+            };
+            const fraction = x => (x - Math.floor(x)).toFixed(2), still = fraction(await iconX());
+            T0 = performance.now();
+            host.patch({data: {car: located()}});
+            const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), xs = [];
+            await new Promise(r => setTimeout(r, 1200));
+            for (let n = 0; n < 12; n++) { xs.push(await iconX()); await new Promise(r => setTimeout(r, 80)); }
+            clearInterval(timer);
+            // (The point stops one second after its last position, when `extrapolate` ends.)
+            await new Promise(r => setTimeout(r, 2500));
+            const rest = fraction(await iconX());
+            host.destroy(); el.remove();
+            return {moved: +(xs[0] - xs.at(-1)).toFixed(2), fractions: new Set(xs.map(fraction)).size, xs: xs.map(x => +x.toFixed(2)), still, rest};
+        }, renderer);
+        check(`[${renderer}] a scaled icon moves by fractions of a pixel while the camera follows a live point, and stands at whole pixels when the point stops (#4565)`,
+            followGlide.moved > 3 && followGlide.fractions >= 4 && followGlide.rest === followGlide.still, JSON.stringify(followGlide));
         // The time of the frame in the camera report is the same on the page and in a worker when the clocks of the two threads
         // disagree. A step of the system clock between the load of the page and the start of the worker does that, because
         // each thread fixes its `performance.timeOrigin` when it starts: on loaded CI runners the clock of the page was 0.8 s
@@ -8601,8 +8662,8 @@ for (const method of ['easeTo', 'flyTo']) {
 // top is set by `minZoom`. The view stays above zoom 12 in the first 500 ms, so its own tiles and their overview are of
 // zoom 9 and more there. (1) With `minZoom` 7 the flight zooms out by 6 levels: tiles of zoom 7 and less are requested
 // at its start, at most 20. (2) With `minZoom` 9.5 it zooms out by 3.5 levels: nothing of zoom 8 and less is requested.
-// (3) `fly.preload` holds the camera until the coarse tiles (held back here) have arrived, (4) at most that long, and
-// (5) a newer `moveTo` ends the wait. (6) `preload: true` waits up to 2000 ms.
+// (3) `preload` of `moveTo` holds a flight until the coarse tiles (held back here) have arrived, (4) at most that long, and
+// (5) a newer `moveTo` ends the wait. (6) `preload: true` waits up to 1000 ms (#4114).
 const flightPage = async (late = 0) => {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     const asked = [], released = [];
@@ -8645,7 +8706,7 @@ for (const how of ['waits', 'bounded', 'replaced', 'true']) {
     try {
         const p = await flightPage(how === 'waits' ? 1000 : 4000); page = p.page;
         const before = p.asked.length, t0 = Date.now();
-        await page.evaluate(([east, lat, preload]) => window.host.moveTo({center: [east, lat], zoom: 13, duration: 3000, fly: {minZoom: 7, preload}}), [east, from[1], how === 'bounded' ? 400 : how === 'true' ? true : 10000]);
+        await page.evaluate(([east, lat, preload]) => window.host.moveTo({center: [east, lat], zoom: 13, duration: 3000, fly: {minZoom: 7}, preload}), [east, from[1], how === 'bounded' ? 400 : how === 'true' ? true : 10000]);
         if (how === 'replaced') {
             await page.waitForTimeout(300);
             await page.evaluate(lng => window.host.moveTo({center: [lng, 40.7], zoom: 12}), from[0]);
@@ -8657,12 +8718,124 @@ for (const how of ['waits', 'bounded', 'replaced', 'true']) {
         // (`last`: the last of the tiles requested before the camera moved, which are those of the path.)
         const first = Math.min(...p.released.map(r => r[1])), last = Math.max(...p.released.filter(r => !moved || r[0] < moved).map(r => r[1]));
         const r = {coarse: coarse(), released: p.released.length, moved: moved && moved - t0, first: first - t0, last: last - t0, view: [+view.center[0].toFixed(4), view.zoom]};
-        if (how === 'waits') check('flight path: fly.preload of moveTo holds the camera until the coarse tiles of the path have arrived (#3936)', r.coarse > 0 && moved >= last, JSON.stringify(r));
-        if (how === 'bounded') check('flight path: fly.preload of moveTo holds the camera at most that long (#3936)', r.coarse > 0 && moved > 0 && (!p.released.length || moved < first), JSON.stringify(r));
-        if (how === 'true') check('flight path: fly.preload true of moveTo holds the camera for 2000 ms when the coarse tiles of the path do not arrive (#3936)', r.coarse > 0 && r.moved >= 1900 && (!p.released.length || moved < first), JSON.stringify(r));
-        if (how === 'replaced') check('flight path: a newer moveTo ends the wait of fly.preload, and the flight does not start (#3936)', r.coarse > 0 && !moved && r.view[0] === +from[0].toFixed(4) && r.view[1] === 12, JSON.stringify(r));
+        if (how === 'waits') check('flight path: preload of moveTo holds the camera until the coarse tiles of the path have arrived (#3936)', r.coarse > 0 && r.released > 0 && moved >= last, JSON.stringify(r));
+        if (how === 'bounded') check('flight path: preload of moveTo holds the camera at most that long (#3936)', r.coarse > 0 && r.moved >= 300 && (!p.released.length || moved < first), JSON.stringify(r));
+        if (how === 'true') check('flight path: preload true of moveTo holds the camera for 1000 ms when the coarse tiles of the path do not arrive (#4114)', r.coarse > 0 && r.moved >= 900 && (!p.released.length || moved < first), JSON.stringify(r));
+        if (how === 'replaced') check('flight path: a newer moveTo ends the wait of preload, and the flight does not start (#3936)', r.coarse > 0 && !moved && r.view[0] === +from[0].toFixed(4) && r.view[1] === 12, JSON.stringify(r));
     } catch (e) { check(`flight path, ${how}: the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page?.close();
+}
+// `preload` of the main API (#4114), in both renderers: the method `preload` and the option `preload` of a move. Each tile
+// answers `p.late` ms late, and `Infinity` holds it until `p.open()`. (1) After `preload` of a view has resolved `true`, a
+// jump there requests no tile before `idle`. (2) A newer `preload` resolves the older one `false`. (3) A movement by `moveTo`
+// resolves a `preload` whose tiles are on their way `false`. (4) A jump and (5) an ease with `preload` start when the tiles of
+// their end view have arrived, and a jump requests no tile after it. (6) `preload: true` waits 1000 ms for tiles that do not
+// arrive. A move with `preload` during (7) an ease or (8) a drag starts at once. (9) `preload` requests the tiles of `raster`
+// and `raster-dem` sources too.
+const preloadPage = async (renderer, raster = false) => {
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    const p = {page, late: 600, asked: [], released: [], gates: [], open() { for (const g of p.gates.splice(0)) g(); }};
+    await page.goto(`${origin}/bench`);
+    const hold = async () => { await new Promise(r => { if (p.late === Infinity) p.gates.push(r); else setTimeout(r, p.late); }); p.released.push(Date.now()); };
+    await page.route(/\/tiles\/\d+\/\d+\/\d+\.pbf/, async route => { p.asked.push(['pbf', Date.now()]); await hold(); route.continue().catch(() => {}); });
+    await page.route(/\/t4114\/[rd]\//, async route => { p.asked.push([new URL(route.request().url()).pathname.split('/')[2], Date.now()]); await hold(); route.fulfill({contentType: 'image/png', body: solidPNG(256, [128, 0, 0])}).catch(() => {}); });
+    await page.evaluate(async ([from, renderer, raster]) => {
+        const lib = await import('/dist/map-jr-gl.js'), style = await (await fetch('/style.json')).json();
+        if (raster) {
+            Object.assign(style.sources, {r: {type: 'raster', tiles: [location.origin + '/t4114/r/{z}/{x}/{y}.png'], tileSize: 256}, d: {type: 'raster-dem', tiles: [location.origin + '/t4114/d/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 12}});
+            style.layers.push({id: 'r', type: 'raster', source: 'r', paint: {'raster-opacity': 0.3}}, {id: 'h', type: 'hillshade', source: 'd'});
+        }
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+        window.host = lib.createMap(el, {style, initialView: {center: from, zoom: 13}, renderer, attribution: false});
+        window.idle = () => new Promise(r => { const s = window.host.state; if (s.get().idle) r(); else { const off = s.subscribe(x => x.idle, idle => idle && (off(), r())); } });
+        await window.idle();
+        // (Idle at the view `t`: the state has the view of the jump and `idle` after it.)
+        window.there = t => new Promise(r => { const ok = x => Math.abs(x.view.center[0] - t.center[0]) < 1e-6 && x.idle, s = window.host.state; if (ok(s.get())) r(); else { const off = s.subscribe(ok, v => v && (off(), r())); } });
+        // (`moved`: the time, as Date.now() of the test, at which the center first leaves where it was at `watch`; `arrived`, at which it reaches `lng`.)
+        window.watch = lng => { const s = window.host.state, at = s.get().view.center[0]; window.moved = window.arrived = 0; window.off?.(); window.off = s.subscribe(x => x.view.center[0], c => { if (!window.moved && Math.abs(c - at) > 1e-6) window.moved = Date.now(); if (!window.arrived && Math.abs(c - lng) < 1e-6) window.arrived = Date.now(); }); };
+    }, [from, renderer, raster]);
+    return p;
+};
+const poll4114 = async (page, what, ms = 15000) => { for (const end = Date.now() + ms; Date.now() < end && !(await page.evaluate(what)); ) await page.waitForTimeout(25); return page.evaluate(what); };
+for (const renderer of ['main', 'worker']) {
+    let p;
+    try {
+        p = await preloadPage(renderer); const {page, asked} = p;
+        const target = {center: [from[0] + 1, from[1]], zoom: 13};
+        const got = await page.evaluate(t => window.host.preload(t, {timeout: 20000}), target);
+        const before = asked.length;
+        await page.evaluate(async t => { window.host.moveTo(t); await window.there(t); }, target);
+        check(`preload (${renderer}): after preload resolves, a jump to its view requests no tile (#4114)`, got === true && before > 0 && asked.length === before, JSON.stringify({got, preloaded: before, after: asked.length - before}));
+        const [older, newer] = await page.evaluate(([a, b]) => Promise.all([window.host.preload(a), window.host.preload(b)]), [{center: [from[0] + 2, from[1]], zoom: 13}, {center: [from[0] + 3, from[1]], zoom: 13}]);
+        check(`preload (${renderer}): a newer preload resolves the older one false (#4114)`, older === false && newer === true, JSON.stringify({older, newer}));
+        const moved = await page.evaluate(([a, b]) => { const p = window.host.preload(a); window.host.moveTo(b); return p; }, [{center: [from[0] + 4, from[1]], zoom: 13}, {center: from, zoom: 12}]);
+        check(`preload (${renderer}): a moveTo before the tiles arrive resolves preload false (#4114)`, moved === false, JSON.stringify({moved}));
+        await page.evaluate(t => window.there(t), {center: from});
+        // (4, 5) The camera moves after the last tile requested before it moved has arrived; a jump requests nothing after it.
+        for (const [lng, duration] of [[from[0] + 5, 0], [from[0] + 6, 300]]) {
+            const t = {center: [lng, from[1]], zoom: 13, duration, preload: 10000};
+            await page.evaluate(t => window.watch(t.center[0]), t);
+            const t0 = Date.now(), n0 = asked.length, r0 = p.released.length;
+            await page.evaluate(t => window.host.moveTo(t), t);
+            const at = await poll4114(page, () => window.moved);
+            await page.evaluate(t => window.there(t), t);
+            const ahead = asked.slice(n0).filter(a => !at || a[1] < at).length, released = p.released.slice(r0, r0 + ahead), after = asked.slice(n0).filter(a => at && a[1] >= at).length;
+            const r = {moved: at && at - t0, ahead, lastArrived: Math.max(0, ...released) - t0, after};
+            check(`preload (${renderer}): ${duration ? 'an ease' : 'a jump'} with preload starts when the tiles of its end view have arrived${duration ? '' : ', and requests no tile after it'} (#4114)`, at > 0 && ahead > 0 && at >= Math.max(...released) && (duration || !after), JSON.stringify(r));
+        }
+        // (6) preload: true waits 1000 ms for tiles that do not arrive.
+        p.late = Infinity;
+        {
+            const t = {center: [from[0] + 7, from[1]], zoom: 13, preload: true}, r0 = p.released.length;
+            await page.evaluate(t => window.watch(t.center[0]), t);
+            const t0 = Date.now();
+            await page.evaluate(t => window.host.moveTo(t), t);
+            const at = await poll4114(page, () => window.arrived);
+            const r = {arrived: at && at - t0, released: p.released.length - r0};
+            check(`preload (${renderer}): preload true of moveTo waits 1000 ms when the tiles do not arrive (#4114)`, at - t0 >= 900 && !r.released, JSON.stringify(r));
+        }
+        // (6b) A value that is not true, false or a number does not wait, as its warning says.
+        {
+            const t = {center: [from[0] + 11, from[1]], zoom: 13, preload: '10000'}, r0 = p.released.length;
+            await page.evaluate(t => window.watch(t.center[0]), t);
+            const t0 = Date.now();
+            await page.evaluate(t => window.host.moveTo(t), t);
+            const at = await poll4114(page, () => window.arrived, 5000);
+            check(`preload (${renderer}): a string value of preload does not wait (#4114)`, at > 0 && at - t0 < 800 && !(p.released.length - r0), JSON.stringify({arrived: at && at - t0}));
+        }
+        // (7, 8) A move that ends a running ease, or that comes during a drag, does not wait.
+        for (const during of ['ease', 'drag']) {
+            const t = {center: [from[0] + (during === 'ease' ? 9 : 10), from[1]], zoom: 13, preload: 10000}, r0 = p.released.length;
+            if (during === 'ease') await page.evaluate(lng => window.host.moveTo({center: [lng, 40.7], zoom: 13, duration: 4000}), from[0] + 8);
+            else { await page.mouse.move(600, 300); await page.mouse.down(); for (let i = 1; i <= 8; i++) { await page.mouse.move(600 - i * 20, 300); await page.waitForTimeout(30); } }
+            await page.waitForTimeout(300);
+            await page.evaluate(t => window.watch(t.center[0]), t);
+            const t0 = Date.now();
+            await page.evaluate(t => window.host.moveTo(t), t);
+            const at = await poll4114(page, () => window.arrived, 5000);
+            if (during === 'drag') await page.mouse.up();
+            const r = {arrived: at && at - t0, released: p.released.length - r0};
+            check(`preload (${renderer}): a moveTo with preload during ${during === 'ease' ? 'an ease' : 'a drag'} starts at once (#4114)`, at > 0 && !r.released, JSON.stringify(r));
+        }
+    } catch (e) { check(`preload (${renderer}): the test run was completed`, false, String(e.message).split('\n')[0]); }
+    p?.open();
+    await p?.page.close();
+}
+// (9) Raster and elevation tiles. (An elevation tile is decoded with OffscreenCanvas in a worker; the check counts requests only.)
+for (const renderer of ['main', 'worker']) {
+    let p;
+    try {
+        p = await preloadPage(renderer, true); p.late = 300; const {page, asked} = p;
+        const target = {center: [from[0] + 1, from[1]], zoom: 13};
+        await page.evaluate(t => window.host.preload(t, {timeout: 5000}), target);
+        const kinds = k => asked.filter(a => a[0] === k).length, before = {r: kinds('r'), d: kinds('d')};
+        await page.evaluate(t => window.host.moveTo(t), target);
+        await page.waitForTimeout(1500);
+        const after = {r: kinds('r') - before.r, d: kinds('d') - before.d};
+        check(`preload (${renderer}): preload requests the tiles of raster and raster-dem sources, and a jump to its view requests none of them (#4114)`, before.r > 0 && before.d > 0 && !after.r && !after.d, JSON.stringify({before, after}));
+    } catch (e) { check(`preload, raster (${renderer}): the test run was completed`, false, String(e.message).split('\n')[0]); }
+    p?.open();
+    await p?.page.close();
 }
 // A flight requests only the tiles that the view still draws when they arrive (#3937). Each tile answers 600 ms late, and
 // `moveTo` with `fly` goes 1 degree east at zoom 13 in 3 s. Before the fix, the flight requested the tiles of each view

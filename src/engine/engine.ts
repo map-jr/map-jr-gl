@@ -49,7 +49,7 @@ export interface FeatureQuery { radius: number; zoom?: number; sources?: string[
 export type Command =
     | {type: 'resize'; width: number; height: number; dpr: number}
     | ({type: 'jump'; /** The vertical field of view in radians. */ fov?: number; /** The jump is a step of a gesture, which keeps the pitch and the zoom that it edits over 3D terrain. */ gesture?: boolean} & CameraOptions)
-    | ({type: 'ease'; duration: number; around?: [number, number]; easing?: number[]; fly?: number[]; /** The zoom to add to the zoom that the engine has when it starts the ease (the inertia of a pinch, #2812). It replaces `zoom`. */ zoomBy?: number} & CameraOptions)
+    | ({type: 'ease'; duration: number; around?: [number, number]; easing?: number[]; fly?: number[]; /** `preload` of the move, in milliseconds: the camera waits at the start for the tiles of the end view and the coarse tiles of the path of a flight, at most this long (#4114). */ wait?: number; /** The zoom to add to the zoom that the engine has when it starts the ease (the inertia of a pinch, #2812). It replaces `zoom`. */ zoomBy?: number} & CameraOptions)
     /** Moves the map by a screen distance. With `x`, `y` (where the pointer now is) the ground first grabbed stays under the pointer, tilt, terrain and all. */
     | {type: 'pan'; dx: number; dy: number; x?: number; y?: number}
     | {type: 'zoom'; delta: number; x: number; y: number}
@@ -57,6 +57,8 @@ export type Command =
     | {type: 'rotate'; delta: number; pitch?: number; roll?: number; x?: number; y?: number}
     | {type: 'fling'; dx: number; dy: number; ms: number; bearing?: number}
     | {type: 'stop'}
+    /** Requests the tiles of a view and keeps them (`preload` of the main API; #4114). The answer is `true` when they have all arrived, `false` when a newer `preload` or a movement replaced it first. */
+    | ({type: 'preload'; id: number} & CameraOptions)
     /** Commands that the page sent in one task, run in one task here, so that no frame comes between them (#3942). */
     | {type: 'many'; list: Command[]}
     | {type: 'limits'; minZoom: number; maxZoom: number; maxPitch: number; minPitch?: number; maxBounds?: [number, number, number, number] | null; worldCopies?: boolean; keep?: boolean; /** See `Transform.aniso`. */ aniso: number}
@@ -241,6 +243,8 @@ const MAX_TILES = 160;
 const STATE_LOG = 256;
 /** How long the zoom must be still before new contour tiles are made, in milliseconds. */
 const CONTOUR_WAIT = 250;
+/** At most this many tiles, over all sources, are requested by one `preload` (#4114): a view of 1920 x 1080 pixels at pitch 60 needs about 40 of one source. */
+const PRELOAD_TILES = 64;
 /** At most this many tiles of each source are requested early for one movement (#361). */
 const PREFETCH_TILES = 6;
 /** How often labels are re-decided while the map moves, and how long they take to fade. Between decisions they stay pinned to the map. */
@@ -284,7 +288,7 @@ export const fadeStep = (opacity: number, target: number, dt: number, fade: numb
 /** Camera feel, matching MapLibre's defaults so the map responds the way people expect. */
 /**
  * The curve of flyTo (van Wijk and Nuij, as `flyTo` of MapLibre GL JS 6.17) from `tr` to `to`. `o` is [curve, speed,
- * screenSpeed, minZoom, maxDuration, 1 when the duration follows from the distance, and the wait of `route`]. Returns [r0, rho, S, the factor of
+ * screenSpeed, minZoom, maxDuration, 1 when the duration follows from the distance]. Returns [r0, rho, S, the factor of
  * u, the sign of an exponential zoom when the center does not move (else 0), the duration in milliseconds]; S is 0 when
  * the camera eases instead (nothing to fly, or longer than maxDuration, which is then a jump).
  */
@@ -329,10 +333,11 @@ function globeWay([lng0, lat0, dLng, dLat]: number[], t: number): [number, numbe
     return [((lng0 + dLng * part) % 360 + 540) % 360 - 180, lat];
 }
 /**
- * An animation of the camera. `route` has the coarse tiles of the path of a flight (see `route`), and the camera waits
- * at its start until `hold` (a time of the clock) while one of them loads.
+ * An animation of the camera. `route` has the coarse tiles of the path of a flight (see `route`), and `ahead` the tiles of
+ * the end view (see `cover`). With `preload` of the move, the camera waits at its start until `hold` (a time of the clock)
+ * while one of them loads (#4114).
  */
-type Ease = {from: number[]; to: number[]; start: number; duration: number; around?: [number, number]; anchor?: [number, number]; easing?: number[]; fly?: number[]; globe?: boolean; way?: number[]; route?: [string, TileID, string, number][]; hold?: number};
+type Ease = {from: number[]; to: number[]; start: number; duration: number; around?: [number, number]; anchor?: [number, number]; easing?: number[]; fly?: number[]; globe?: boolean; way?: number[]; route?: [string, TileID, string, number][]; ahead?: string[]; hold?: number};
 /** The progress of the animation `e` at the part `t` of its time (0 to 1), after its easing. */
 const eased = (e: Ease, t: number, q = e.easing, j = t * 64 | 0) => q ? q[j] + ((q[j + 1] ?? q[j]) - q[j]) * (t * 64 - j) : defaultEasing(t);
 /** Puts `tr` where the animation `e` is at the progress `k` (0 to 1, after the easing). */
@@ -428,6 +433,8 @@ export class Engine {
     private inResize = false;
     /** The map has been idle once: the overview tiles wait for that (#326). */
     private wentIdle = false;
+    /** Whether an `idle` has gone to the page. A first `idle` that a command of the page canceled in its task (`send` below) is owed to it (#4543). */
+    private idleSent = false;
     /** When the previous frame began (performance.now()). */
     private lastFrameAt = 0;
     /** The time of `setNow` of the compat entry: the animations and transitions take it in place of `performance.now()` (#3141). It is on the scale of `performance.now()` of the engine: the engine turns the `Date.now()` time of the command into it (#4523). */
@@ -440,6 +447,8 @@ export class Engine {
     private target: Transform | null = null;
     /** Tiles requested for a target that are on their way: they finish when a newer movement replaces it (#361). */
     private early = new Set<string>();
+    /** The tiles of the last `preload` (#4114), kept in the cache until a movement of the camera by a call or a newer `preload`; `id` is the query that waits for them. */
+    private preloaded: {id: number; keys: string[]; done?: boolean} | null = null;
     /** The average time from the request of a tile to its arrival, in milliseconds (see `request`). */
     private lag = 500;
     /** When the engine started. A map that never becomes idle (a long animation, a style that keeps repainting) requests
@@ -490,6 +499,14 @@ export class Engine {
     private fetchAs = (kind: string) => fetchWith(() => this.rules, this.ask, kind);
     /** When the camera last changed. A short time after that still counts as movement, so that a pause in a gesture does not start costly work. */
     private cameraMovedAt = -1e9;
+    /**
+     * When the camera of a follow of a live point last moved (#4565). A follow does not set `cameraMovedAt`, which keeps the
+     * map from `idle`. Its frames are still drawn as for a map that moves, because images and labels at whole pixels step
+     * against the map in each frame.
+     */
+    private followMovedAt = -1e9;
+    /** The timer of the frame at rest after a follow has stopped moving the camera. */
+    private followRest?: ReturnType<typeof setTimeout>;
     /** How many sprite and font downloads are in progress. */
     private spritePending = 0;
     /** The code of the animations (#1870), which loads at the first of their commands (animate.ts, which keeps its state on the engine). */
@@ -682,6 +699,8 @@ export class Engine {
         };
         // (The atlas is emptied because it is full, or for another view: the text keeps its sizes, and the labels outside
         // the view whose text cannot reach into it are still skipped before they are shaped; see `LabelSrc.reach`.)
+        // (Each placement here draws its glyphs only when it is kept: the atlas drops those of a placement that empties it.)
+        atlas.defer();
         atlas.clear(false, true); atlas.onReset!();
         let placed = job.again(shaper);
         if (full < 0) return placed;
@@ -1343,6 +1362,7 @@ export class Engine {
                 this.emit({type: 'resized', width: c.width, height: c.height, dpr: c.dpr, buffer: [this.renderer.gl.drawingBufferWidth, this.renderer.gl.drawingBufferHeight]});
                 return;
             case 'jump': // (A change of the field of view alone keeps a running animation, as in MapLibre GL JS; #1858.)
+                if (!c.gesture && (c.center || c.zoom !== undefined || c.bearing !== undefined || c.pitch !== undefined)) this.unpreload();
                 if (Object.keys(c).some(k => k !== 'type' && k !== 'seq' && k !== 'fov')) this.stop();
                 if (c.center) this.unfollow();
                 if (c.padding) tr.padding = c.padding; if (c.fov) tr.fov = c.fov; tr.set(c.center, c.zoom, c.bearing, c.pitch, c.roll); if (c.center || c.zoom !== undefined) this.centreGiven = true;
@@ -1355,7 +1375,11 @@ export class Engine {
                 else if (c.elevation != null && !((this.style?.terrain?.exaggeration ?? 0) > 0) && !tr.globeness) { tr.elevation = c.elevation; aboveSeaLevel(tr); }
                 break;
             case 'ease': {
+                // (A move that ends a running move or gesture does not wait for its tiles: it starts at once, #4114.)
+                // (The page drops `wait` during a drag, which only it knows; here an animation, inertia or a zoom by the wheel runs.)
+                const w = this.wheel, busy = this.ease || this.fling || w && w.doneAt === undefined;
                 this.stop(); this.unfollow();
+                this.unpreload();
                 const to = new Transform();
                 // (The target is constrained as a jump is: it needs the size, the padding and the bounds of the map.)
                 Object.assign(to, tr, {padding: c.padding ?? tr.padding});
@@ -1374,7 +1398,8 @@ export class Engine {
                 // (With `around`, the end differs from `to` in its center: the point under `around` stays there.)
                 if (c.around && this.ease.anchor) to.setLocationAt(this.ease.anchor[0], this.ease.anchor[1], c.around[0], c.around[1]);
                 this.aim(to);
-                if (this.ease.fly) this.route(this.ease, c.fly![6]);
+                if (this.ease.fly) this.route(this.ease);
+                if (c.wait! > 0 && !busy) { this.ease.ahead = this.cover(to); this.ease.hold = this.clock() + c.wait!; }
                 this.centreGiven = !c.around;
                 break;
             }
@@ -1437,6 +1462,14 @@ export class Engine {
                 break;
             }
             case 'stop': this.stop(); break;
+            case 'preload': {
+                this.unpreload();
+                const to = Object.assign(new Transform(), tr, {padding: c.padding ?? tr.padding});
+                to.set(c.center, c.zoom, c.bearing, c.pitch, c.roll);
+                this.preloaded = {id: c.id, keys: this.cover(to)};
+                this.repaint();
+                break;
+            }
             case 'many': for (const x of c.list) this.command(x); return;
             case 'limits': Object.assign(tr, {minZoom: c.minZoom, maxZoom: c.maxZoom, maxPitch: c.maxPitch, minPitch: c.minPitch ?? 0, maxBounds: c.maxBounds ?? null, worldCopies: c.worldCopies ?? true, aniso: c.aniso});
                 // (`keep`: setRenderWorldCopies does not move the view, as in MapLibre GL JS; the next camera change does.)
@@ -1602,10 +1635,9 @@ export class Engine {
      * for most frames of a long flight (#3936). The camera is put at 95 points of the way, the tiles of each are taken 3
      * zoom levels coarser, and the 20 tiles that the most points need are requested, without those that the map has.
      * A flight that zooms out by less than 5 zoom levels from its start requests nothing: there the cost was larger than
-     * the gain. `wait` (`fly.preload` of `moveTo`, in milliseconds) holds the camera at the start until those tiles have
-     * arrived, at most that long.
+     * the gain.
      */
-    private route(e: Ease, wait = 0) {
+    private route(e: Ease) {
         const at: Transform[] = [], counts = new Map<string, [string, TileID, string, number]>();
         for (let i = 1; i < 96; i++) { const p = Object.assign(new Transform(), this.tr); pose(p, e, defaultEasing(i / 96)); at.push(p); }
         if (this.tr.zoom - Math.min(...at.map(p => p.zoom)) < 5) return;
@@ -1619,8 +1651,32 @@ export class Engine {
         }
         // (They are requested now, before the tiles of the target, and they finish when a newer movement starts; see `early`.)
         for (const [source, id, key] of e.route = [...counts.values()].sort((a, b) => b[3] - a[3] || a[1].z - b[1].z).slice(0, 20)) { this.request(source, id, key); const t = this.tiles.get(key); if (t) { t.used = -1; this.early.add(key); } }
-        if (wait > 0) e.hold = this.clock() + +wait;
     }
+    /**
+     * Requests the tiles of the view `to` that the map does not have, and returns the keys of the tiles of that view (`preload`
+     * of the main API and of a move; #4114). At most `PRELOAD_TILES` tiles over all sources, raster and vector alike.
+     */
+    private cover(to: Transform) {
+        const keys: string[] = [];
+        // (The tiles of each source that a layer draws at the zoom of the view, the nearest to its center first, as a frame
+        // would request them; image and video sources have no tiles.)
+        for (const source in this.style?.sources) {
+            const src = this.style.sources[source], ground = this.style.terrain?.source === source;
+            if (src.coordinates || !ground && !this.layers.some(l => l.source === source && l.visible && to.zoom >= l.minzoom && to.zoom < l.maxzoom)) continue;
+            const ideal = to.tileCover(src.minzoom, src.maxzoom, ground ? src.tileSize * 2 : src.tileSize, !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source]);
+            // (And the coarse overview 3 levels up that a frame of that view keeps; see `frame`.)
+            const dz = Math.min(3, ideal.length ? ideal[0].z - src.minzoom : 0);
+            for (const id of [...ideal, ...dz > 0 ? ideal.map(i => { const z = Math.max(src.minzoom, i.z - dz), x = i.x >> i.z - z, y = i.y >> i.z - z; return {z, x, y, w: i.w, key: `${z}/${x}/${y}`}; }) : []]) {
+                const key = source + '|' + id.key;
+                if (keys.length >= PRELOAD_TILES || keys.includes(key)) continue;
+                keys.push(key);
+                if (!this.tiles.has(key)) this.request(source, id, key);
+            }
+        }
+        return keys;
+    }
+    /** Ends the hold of the tiles of the last `preload`: its answer is `false` when they had not all arrived. */
+    private unpreload() { const p = this.preloaded; if (p && !p.done) this.emit({type: 'result', id: p.id, value: false}); this.preloaded = null; }
     /** Ends the follow of a live point, and tells the page (`onFollowEnd`, #1870). */
     private unfollow() { const f = this.followed as [string, string | number] | null | undefined; if (f) { this.followed = null; this.emit({type: 'followEnd', source: f[0], id: f[1]}); } }
     private stop() { this.ease = null; this.wheel = null; this.fling = null; this.grab = null; this.target = null; }
@@ -1737,8 +1793,9 @@ export class Engine {
             // (The time of a frame can be before the start of an ease that came in the same frame: `t` is not below 0, or
             // the table of a custom easing gives NaN.)
             const e = this.ease;
-            // (With `fly.preload` of `moveTo`, the flight starts when the coarse tiles of its path have arrived, or at `hold`.)
-            if (e.hold! > now && e.route!.some(([, , key]) => { const t = this.tiles.get(key); return t?.state === 'loading' && !t.built; })) e.start = now;
+            // (With `preload` of the move, the camera starts when the tiles of the end view and the coarse tiles of the path of a
+            // flight have arrived, or at `hold`.)
+            if (e.hold! > now && [...e.ahead!, ...(e.route ?? []).map(r => r[2])].some(key => { const t = this.tiles.get(key); return t?.state === 'loading' && !t.built; })) e.start = now;
             const t = Math.max(0, Math.min(1, (now - e.start) / e.duration));
             pose(tr, e, eased(e, t));
             if (t >= 1) this.ease = null, this.target = null;
@@ -2449,7 +2506,15 @@ export class Engine {
         // that were not requested yet are not requested, and those on their way finish and stay in the cache.
         const aim = this.target;
         // (The coarse tiles of the path of a flight are kept while it runs; see `route`.)
-        for (const [, , key] of this.ease?.route ?? []) { const t = this.tiles.get(key); if (t) { wanted.add(key); if (t.state !== 'loading') t.used = frameNo; } }
+        // (And the tiles of the end view of a move with `preload`; #4114.)
+        for (const key of [...this.ease?.route?.map(r => r[2]) ?? [], ...this.ease?.ahead ?? []]) { const t = this.tiles.get(key); if (t) { wanted.add(key); if (t.state !== 'loading') t.used = frameNo; } }
+        // (The tiles of `preload` are kept and stay on their way; its answer comes when none of them is loading.)
+        const kept = this.preloaded;
+        if (kept) {
+            let waiting = false;
+            for (const key of kept.keys) { const t = this.tiles.get(key); if (t) { wanted.add(key); if (t.state === 'loading') waiting = true; else t.used = frameNo; } }
+            if (!waiting && !kept.done) { kept.done = true; this.emit({type: 'result', id: kept.id, value: true}); }
+        }
         const prefetch = (source: string, ground: boolean) => {
             if (!aim) return;
             const src = this.style.sources[source];
@@ -2658,7 +2723,7 @@ export class Engine {
         // (Nor is a new height of the ground under the camera, which comes with the elevation data of 3D terrain and not
         // from a movement: the camera string without it is `flat`.)
         const flat = camera.replace(/,[^,]*,[^,]*$/, '');
-        if (cameraChanged) { this.placeDirty = true; if (this.lastCamera && flat !== this.lastView && !this.followOnly) this.cameraMovedAt = began; }
+        if (cameraChanged) { this.placeDirty = true; if (this.lastCamera && flat !== this.lastView) { if (this.followOnly) this.followMovedAt = began; else this.cameraMovedAt = began; } }
         this.lastView = flat;
 
         // Decide which labels show only every so often; in between they ride along with the map and fade.
@@ -2704,16 +2769,21 @@ export class Engine {
             const start = performance.now();
             job.until = sliced ? start + PLACE_SLICE : Infinity;
             this.atlas.hold = sliced;
-            let step;
-            try { step = job.run.next(); } finally { this.atlas.hold = false; }
-            let placed = step.done ? step.value : undefined;
-            // The glyph atlas filled up and was emptied part-way through: earlier labels now point at stale glyphs. Place
-            // again, to the end; the fresh atlas only has to hold this view's text.
-            if (this.atlas.resets !== job.glyphGen) placed = this.placeAgain(job);
-            // (When the camera has stopped at another view while the atlas keeps the glyphs of an earlier one, the atlas is
-            // filled again for this view. A placement in slices that ends there before the camera counts as stopped is
-            // placed again after the stop, or the labels whose glyphs did not fit would wait until the next movement; #3919.)
-            else if (placed && this.atlas.keep && job.camera !== this.fittedCamera) { if (!sliced) placed = this.placeAgain(job); else this.placeDirty = true; }
+            // (A placement to the end draws its glyphs when it is kept: one that `placeAgain` drops does not draw them.)
+            if (!sliced) this.atlas.defer();
+            let placed;
+            try {
+                let step;
+                try { step = job.run.next(); } finally { this.atlas.hold = false; }
+                placed = step.done ? step.value : undefined;
+                // The glyph atlas filled up and was emptied part-way through: earlier labels now point at stale glyphs. Place
+                // again, to the end; the fresh atlas only has to hold this view's text.
+                if (this.atlas.resets !== job.glyphGen) placed = this.placeAgain(job);
+                // (When the camera has stopped at another view while the atlas keeps the glyphs of an earlier one, the atlas is
+                // filled again for this view. A placement in slices that ends there before the camera counts as stopped is
+                // placed again after the stop, or the labels whose glyphs did not fit would wait until the next movement; #3919.)
+                else if (placed && this.atlas.keep && job.camera !== this.fittedCamera) { if (!sliced) placed = this.placeAgain(job); else this.placeDirty = true; }
+            } finally { this.atlas.drawDeferred(); }
             job.cost += performance.now() - start;
             if (placed) {
                 this.placeJob = null;
@@ -2826,7 +2896,7 @@ export class Engine {
         const hold = unplaced && !cameraAnimating && now - this.unplacedSince < 3000 || began < this.styleHold;
         // For a moment after the camera stops, a frame is drawn as for a map that moves. One more frame comes after it:
         // the frame for the map at rest (sharp images). The map is not idle before that frame.
-        const settling = began - this.cameraMovedAt < 200;
+        const settling = began - this.cameraMovedAt < 200, followed = began - this.followMovedAt < 200;
         let globeScene;
         if (globeness) {
             // (The shader of the globe takes the longitude from the center: its x as a float, with sin and cos of exactly that x.)
@@ -2841,7 +2911,7 @@ export class Engine {
         const [live, playing] = this.anim?.liveFrame.call(this, clockAt, tr, items, ground) ?? [];
         // (The icons and the text of the symbol layers of live sources join the labels: see `liveLabels`, #4357.)
         if (live) this.anim!.liveLabels.call(this, tr, live, labels);
-        const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.style.light, sky: globeScene && this.globeName !== 'globe' ? undefined : this.style.sky, moving: settling, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode,
+        const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.style.light, sky: globeScene && this.globeName !== 'globe' ? undefined : this.style.sky, moving: settling, glide: settling || followed, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
             // terrain around a camera in the wrong place; #2589.)
             terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!, noSkirt: this.noSkirt} : undefined});
@@ -2854,10 +2924,12 @@ export class Engine {
         }
         const labelWork = fading || this.placeDirty || !!this.placeJob;
         const busy = animating && !this.followOnly || labelWork && !this.followOnly || clockAt < this.transitionEnd || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || this.meshBehind || !!terrain && (this.demLoading || !this.terrainCode && !!this.terrainPart) || centreWaits;
-        // (The first `idle` does not wait for the camera to settle: MapLibre GL JS fires `load` and `idle` while the page moves the camera in each frame, #4477.)
-        const idle = complete && !busy && (!settling || !this.wentIdle) && !this.spritePending && !this.contourWait && !this.atlas.loading;
+        // (The first `idle` that reaches the page does not wait for the camera to settle: MapLibre GL JS fires `load` and `idle` while the page moves the camera in each frame, #4477. In a worker a jump of the page can come before the task of `send` and cancel it: the next frame sends it, #4543.)
+        const idle = complete && !busy && (!settling || !this.idleSent) && !this.spritePending && !this.contourWait && !this.atlas.loading;
         // (The frame for the map at rest comes when the 200 ms are over, not 200 ms after this frame.)
         if (settling && !busy) setTimeout(() => this.repaint(), 200 - (began - this.cameraMovedAt));
+        // (Also after a follow: its frames keep the map idle, so the timer is not one for each frame.)
+        if (followed && !settling && !this.followRest) this.followRest = setTimeout(() => { this.followRest = undefined; this.repaint(); }, 200 - (began - this.followMovedAt));
         if (this.contourWait) { this.contourWait = false; setTimeout(() => this.repaint(), CONTOUR_WAIT + 20); }
         // (A context can be lost with no event. Nothing was drawn then, and the page must not take this for a frame.)
         // The page always gets a `frame` event for the first frame that an engine has drawn to its end: a new engine that
@@ -2893,10 +2965,10 @@ export class Engine {
                 })];
                 this.atlas.warmScripts(this.scriptFonts[1], () => this.wasIdle && !this.lost);
             });
-            if (typeof document !== 'undefined' && !this.inResize) this.emit({type: 'idle', seq: this.seq});
+            if (typeof document !== 'undefined' && !this.inResize) { this.idleSent = true; this.emit({type: 'idle', seq: this.seq}); }
             else {
                 const seq = this.seq;
-                const send = this.idleSend = () => { if (this.idleSend === send) { this.idleSend = undefined; if (this.wasIdle && seq === this.seq) this.emit({type: 'idle', seq}); } };
+                const send = this.idleSend = () => { if (this.idleSend === send) { this.idleSend = undefined; if (this.wasIdle && seq === this.seq) { this.idleSent = true; this.emit({type: 'idle', seq}); } } };
                 setTimeout(send);
             }
         }

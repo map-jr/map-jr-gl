@@ -56,7 +56,7 @@ function move(camera: Camera) {
     how.value = reduced ? 'cut' : 'fly';
     // A flight of 5 s: with `fly: {maxDuration}`, a long flight would jump. With `preload: true` the camera waits up to 2 s
     // at the start for the coarse tiles of the path, so that the frames of the flight have tiles to draw.
-    map.value.moveTo(reduced ? target : {...target, fly: {preload: true}, duration: 5000});
+    map.value.moveTo(reduced ? target : {...target, fly: true, preload: true, duration: 5000});
 }
 watch(() => props.camera, move);
 

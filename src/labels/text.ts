@@ -649,6 +649,13 @@ export class GlyphAtlas extends BaseShaper {
      * M4 when turning at Cairo, and more than 250 ms with the CPU slowed six times.)
      */
     hold = false;
+    /**
+     * Set by `defer` while a placement runs whose result the map can drop: the glyphs drawn with the canvas get their
+     * places in the atlas and wait here, and `drawDeferred` draws them. An atlas that is emptied drops them. (A view whose
+     * text does not fit drew its glyphs up to four times, in the placement and in each of `placeAgain`, and kept only the
+     * last: in software WebGL the distance fields of the glyphs that were dropped held the next frame for seconds, #4539.)
+     */
+    private deferred?: [Glyph, [string, CanvasDirection, string, number, number]][];
     private glyphs = new Map<string, Glyph>();
     /** The pixel ratio of the screen (`devicePixelRatio`), which the map sets. */
     dpr = 1;
@@ -820,6 +827,7 @@ export class GlyphAtlas extends BaseShaper {
         // A canvas context remembers which font it resolved for a given font string, so after new fonts load it
         // would keep drawing with the old fallback. A fresh context resolves them again.
         if (fontsChanged) { this.ctx = this.newContext(); this.warmed.clear(); this.lookups = []; this.fontsRev++; }
+        if (this.deferred) this.deferred = [];
         this.data.fill(0); this.glyphs.clear(); this.pending.clear(); this.reset(!full); this.drawnSent();
         this.penX = this.penY = 1; this.shelf = 0;
         this.version++; this.resets++; this.dirty = []; this.keep = false;
@@ -993,19 +1001,32 @@ export class GlyphAtlas extends BaseShaper {
         this.glyphs.set(key, g);
         return g;
     }
+    /** Defers the drawing of glyphs until `drawDeferred` (see `deferred`). */
+    defer() { this.deferred = []; }
+    /** Draws the glyphs that `defer` held back, and ends the deferral. */
+    drawDeferred() {
+        const d = this.deferred;
+        this.deferred = undefined;
+        if (d) for (const [g, how] of d) this.paint(g, how);
+    }
     /** Gives a glyph of `pending` its place in the atlas and draws it on the canvas; false when the full atlas keeps its glyphs. */
     private draw(g: Glyph): boolean {
-        const [css, direction, text, left, top] = this.pending.get(g)!, r = g.res ?? 1, B = SDF_BUFFER * r;
         // (The place in the atlas comes first: when the atlas is full, it is emptied, and the canvas with it.)
+        const how = this.pending.get(g)!;
         if (!this.pack(g, null, g.w, g.h)) return false;
         this.pending.delete(g);
+        if (this.deferred) this.deferred.push([g, how]); else this.paint(g, how);
+        return true;
+    }
+    /** Draws a glyph that has its place in the atlas on the canvas, with what `pending` had for it. */
+    private paint(g: Glyph, [css, direction, text, left, top]: [string, CanvasDirection, string, number, number]) {
+        const r = g.res ?? 1, B = SDF_BUFFER * r;
         const [x, y] = this.place(g.w, g.h), c = this.ctx;
         c.font = css; c.direction = direction; c.textAlign = 'left';
         c.textBaseline = 'alphabetic';
         c.fillStyle = '#000';
         c.fillText(text, x + B + left, y + B + top);
         this.drawn.push([x, y, g.x, g.y, g.w, g.h, r]);
-        return true;
     }
     /** See `Shaper.commit`. When a glyph empties the full atlas, the glyphs of the text before it are stale, as in `shape`. */
     commit(shaped: Shaped): boolean {
