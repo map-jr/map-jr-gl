@@ -223,13 +223,23 @@ export type SymbolLayerSpecification = LayerOf<'symbol', 'text' | 'icon', 'text'
  * The projection of a style: `{type: 'mercator'}`, `{type: 'globe'}`, `{type: 'vertical-perspective'}`, or an expression
  * of these names (see `projection` in docs/reference/description.md for what the globe draws).
  */
-export type ProjectionSpecification = {type?: PropertyValueSpecification<string>};
+export type ProjectionSpecification = {
+    type?: PropertyValueSpecification<string>;
+    /**
+     * For `albers` and `lambert-conformal-conic`: [longitude, latitude] of the origin, in degrees. The longitude is the
+     * central meridian, where north is up. Default: [-96, 37.5] in `albers` and [0, 30] in `lambert-conformal-conic`.
+     */
+    center?: [number, number];
+    /** For `albers` and `lambert-conformal-conic`: the two standard parallels, in degrees. Default: [29.5, 45.5] in `albers` and [30, 30] in `lambert-conformal-conic`. */
+    parallels?: [number, number];
+};
 export type SourceSpecification = {type: string; [key: string]: unknown};
 export type TerrainSpecification = {source: string; exaggeration?: number};
 export type LightSpecification = {anchor?: PropertyValueSpecification<'map' | 'viewport'>; position?: PropertyValueSpecification<[number, number, number]>; color?: PropertyValueSpecification<string>; intensity?: PropertyValueSpecification<number>};
 /**
  * The sky of a style: the gradient above the horizon, the fog on 3D terrain and the atmosphere of the globe, as in the
- * style specification, and `space-color`, `star-intensity` and `milky-way-intensity` for the space around the globe.
+ * style specification, and `space-color`, `star-intensity` and `milky-way-intensity` for space and the stars around the
+ * globe and above the horizon of Mercator.
  */
 export type SkySpecification = {
     'sky-color'?: PropertyValueSpecification<string>; 'horizon-color'?: PropertyValueSpecification<string>; 'fog-color'?: PropertyValueSpecification<string>;

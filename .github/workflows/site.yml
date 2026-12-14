@@ -1,10 +1,15 @@
-# Builds the docs site (website/) and publishes it to Cloudflare at https://map-jr.org/.
+# Builds the docs site (website/) and publishes it to Cloudflare at https://map-jr.org/. A push to main also publishes
+# the frame page of the map frames (website/sandbox/) at https://sandbox.map-jr.org/, the Worker map-jr-sandbox.
 #
 # A pull request builds and checks the site and keeps the output as an artifact. A push to main also deploys it.
 # The site also has the benchmark page at /bench/.
 # One-time setup by the owner: the repository secrets CLOUDFLARE_API_TOKEN (a token with the permission
 # "Edit Cloudflare Workers" for the account) and CLOUDFLARE_ACCOUNT_ID, and the zone map-jr.org in that account.
 # Without the secrets, the deploy step writes a notice and the job passes.
+#
+# A pull request builds the site when it changes one of the paths below, or when it has the label `preview`: adding the
+# label builds the preview of a pull request that changes only src/, so that the owner can try the library of that
+# pull request in the playground on a phone. The job "changes" decides; a label other than `preview` builds nothing.
 #
 # A pull request from a branch of this repository also uploads a preview version of the site
 # (`wrangler versions upload --preview-alias pr-<number>`) and keeps one comment on the pull request with its URL. This
@@ -13,24 +18,64 @@
 #
 # The job "site" builds and checks the site with a read-only token and no secrets (#4072). The jobs "deploy" and
 # "preview" hold the secrets of Cloudflare (and "preview" the token that writes the comment). They run no code of the
-# commit: they take the site and wrangler.jsonc from the artifact site-deploy and run wrangler at the version of
-# website/package.json, fetched from npm. Their actions are pinned by commit SHA.
+# commit: they take the site, the frame page and the two files wrangler.jsonc from the artifact site-deploy and run
+# wrangler at the version of website/package.json, fetched from npm. Their actions are pinned by commit SHA.
+# A preview does not upload the frame page: its map frames use https://sandbox.map-jr.org/ of main, which gets the
+# document of each frame from the page (website/app/utils/sandbox.ts).
 name: Docs site
 on:
+  # The paths of a pull request are in the job "changes" (the same list as for a push), because a filter of paths here
+  # would stop the run of a pull request that has the label `preview` before any job.
   pull_request:
-    # package.json is here because the header of the site shows the version of the library.
-    paths: ['website/**', 'docs/**', 'examples/**', 'demo/bench.*', 'scripts/site.mjs', 'package.json', '.github/workflows/site.yml']
+    types: [opened, synchronize, reopened, labeled]
   push:
+    # package.json is here because the header of the site shows the version of the library.
     branches: [main]
     paths: ['website/**', 'docs/**', 'examples/**', 'demo/bench.*', 'scripts/site.mjs', 'package.json', '.github/workflows/site.yml']
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: site-${{ github.ref }}
+  # A label other than `preview` gets a group of its own, so that adding it does not cancel a build of the site.
+  group: site-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'preview' && format('-{0}', github.event.label.name) || '' }}
   cancel-in-progress: true
 jobs:
+  changes:
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      site: ${{ steps.files.outputs.site }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          PREVIEW: ${{ contains(github.event.pull_request.labels.*.name, 'preview') }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then echo "site=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$ACTION" = labeled ] && [ "$LABEL" != preview ]; then
+            echo "site=false" >> "$GITHUB_OUTPUT"; echo "The label $LABEL builds nothing." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          if [ "$PREVIEW" = true ]; then
+            echo "site=true" >> "$GITHUB_OUTPUT"; echo "The pull request has the label preview." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename')
+          if grep -Eq '^(website/|docs/|examples/|demo/bench\.|scripts/site\.mjs$|package\.json$|\.github/workflows/site\.yml$)' <<< "$files"; then
+            echo "site=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "site=false" >> "$GITHUB_OUTPUT"
+            echo "No file of the site changed; add the label preview to build its preview." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
   site:
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 35
     permissions:
@@ -144,19 +189,24 @@ jobs:
           cp -r site-dist/bench website/.output/public/bench
           sed -i 's|<head>|<head><base href="/bench/">|' website/.output/public/bench/index.html
           grep -q '<base href="/bench/">' website/.output/public/bench/index.html
-      # What the jobs "deploy" and "preview" need: the site with the benchmark page, and the configuration of wrangler.
-      # wrangler.jsonc must not name a script or a build command, which wrangler would run in those jobs.
+      # What the jobs "deploy" and "preview" need: the site with the benchmark page, the frame page, and the configuration
+      # of wrangler for each. A wrangler.jsonc must not name a script or a build command, which wrangler would run in
+      # those jobs.
       - name: Collect the files of the deploy
         id: deploy-files
         run: |
           node -e "const c = require('./website/node_modules/wrangler/package.json'); console.log('wrangler=' + c.version)" >> "$GITHUB_OUTPUT"
-          if grep -Eq '"(main|build)"[[:space:]]*:' website/wrangler.jsonc; then
-            echo '::error::website/wrangler.jsonc has "main" or "build": the jobs deploy and preview do not run code of the commit.'
-            exit 1
-          fi
-          mkdir -p "$RUNNER_TEMP/deploy/.output"
+          for config in website/wrangler.jsonc website/sandbox/wrangler.jsonc; do
+            if grep -Eq '"(main|build)"[[:space:]]*:' "$config"; then
+              echo "::error::$config has \"main\" or \"build\": the jobs deploy and preview do not run code of the commit."
+              exit 1
+            fi
+          done
+          mkdir -p "$RUNNER_TEMP/deploy/.output" "$RUNNER_TEMP/deploy/sandbox"
           cp website/wrangler.jsonc "$RUNNER_TEMP/deploy/"
           cp -r website/.output/public "$RUNNER_TEMP/deploy/.output/public"
+          cp website/sandbox/wrangler.jsonc "$RUNNER_TEMP/deploy/sandbox/"
+          cp -r website/sandbox/public "$RUNNER_TEMP/deploy/sandbox/public"
       - uses: actions/upload-artifact@v7
         with:
           name: site-deploy
@@ -182,6 +232,7 @@ jobs:
         with:
           name: site-deploy
           path: deploy
+      # The frame page goes first, so that the site is not published with map frames whose host is missing.
       - name: Deploy to Cloudflare
         working-directory: deploy
         run: |
@@ -190,6 +241,7 @@ jobs:
             exit 0
           fi
           if ! [[ "$WRANGLER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::the job site gave no version of wrangler ($WRANGLER)"; exit 1; fi
+          npx --yes "wrangler@$WRANGLER" deploy --config sandbox/wrangler.jsonc
           npx --yes "wrangler@$WRANGLER" deploy
 
   preview:

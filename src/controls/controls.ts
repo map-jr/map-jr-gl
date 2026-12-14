@@ -15,19 +15,29 @@ export interface Control {
 export type ControlPosition = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
 /**
- * Class names. The library styles and finds its elements by `map-jr-*` names. Each element also gets the matching
- * `maplibregl-*` name, so stylesheets and plugins written for MapLibre GL JS continue to work.
- */
-/**
  * The text of a UI string. A map of the compat entry has `_getUIString` (the `locale` option, with the keys of
  * MapLibre GL JS); a map of the core uses the English text `text`.
  */
 export const ui = (map: unknown, key: string, text: string): string => (map as {_getUIString?(key: string): string | undefined})._getUIString?.(key) ?? text;
-export const cls = (...names: string[]) => names.map(n => `map-jr-${n} maplibregl-${n}`).join(' ');
-/** Adds or removes a class under both names (see `cls`). */
-export function toggleClass(el: Element, name: string, on?: boolean): boolean {
-    const now = el.classList.toggle('map-jr-' + name, on);
-    el.classList.toggle('maplibregl-' + name, now);
+/**
+ * Class names. The library styles and finds its elements by `map-jr-*` names. The elements of a map of the compat entry
+ * also get the matching `maplibregl-*` name, so that stylesheets and plugins written for MapLibre GL JS continue to work;
+ * a map of the main API has only the `map-jr-*` names (#722). The choice is per map, because a page can have both.
+ * `owner` is a map, a popup or a marker (the classes of the compat entry have `_maplibreClasses`), or an element of the
+ * map, which takes the names of its map when it has a `maplibregl-*` name itself.
+ */
+export const maplibreNames = (owner: unknown): boolean => {
+    const el = owner as Element | undefined;
+    return el?.classList ? (el.getAttribute('class') ?? '').includes('maplibregl-') : !!(owner as {_maplibreClasses?: boolean} | undefined)?._maplibreClasses;
+};
+export const cls = (owner: unknown, ...names: string[]) => names.map(n => `map-jr-${n}` + (maplibreNames(owner) ? ` maplibregl-${n}` : '')).join(' ');
+/**
+ * Adds or removes a class, under both names when `owner` has both (see `cls`). The default `owner` is the element, which
+ * is right only when the element keeps a `maplibregl-*` name that this call does not remove: else pass the map.
+ */
+export function toggleClass(el: Element, name: string, on?: boolean, owner: unknown = el): boolean {
+    const both = maplibreNames(owner), now = el.classList.toggle('map-jr-' + name, on);
+    if (both) el.classList.toggle('maplibregl-' + name, now);
     return now;
 }
 /** Gives elements that only have MapLibre's class names (a control from a plugin) this library's names too, so its styles apply. */
@@ -134,9 +144,9 @@ export class AttributionControl implements Control {
 
     onAdd(map: Map) {
         const el = this.el = document.createElement('div'), inner = document.createElement('div');
-        el.className = cls('ctrl', 'ctrl-attrib');
-        inner.className = cls('ctrl-attrib-inner');
-        const toggle = Object.assign(document.createElement('button'), {type: 'button', className: cls('ctrl-attrib-button'), textContent: 'i', title: ui(map, 'AttributionControl.ToggleAttribution', 'Map data credits')});
+        el.className = cls(map, 'ctrl', 'ctrl-attrib');
+        inner.className = cls(map, 'ctrl-attrib-inner');
+        const toggle = Object.assign(document.createElement('button'), {type: 'button', className: cls(map, 'ctrl-attrib-button'), textContent: 'i', title: ui(map, 'AttributionControl.ToggleAttribution', 'Map data credits')});
         toggle.setAttribute('aria-label', ui(map, 'AttributionControl.ToggleAttribution', 'Toggle map data credits'));
         toggle.addEventListener('click', () => { toggle.setAttribute('aria-expanded', String(toggleClass(el, 'compact-show'))); this.update(); });
         el.append(toggle, inner);

@@ -463,18 +463,27 @@ export default async function compatProjection({page, mode, workerCan}) {
             m.on('move', () => { const p = proposed; setTimeout(() => { state = p; }, 0); });
             window.__follow = {m, el, state: () => state};
         });
+        // (Each step of the drag waits for two frames. WebKit took all of the steps and the release in one frame, so that the
+        // last `move` and the `moveend` fired in one task and the state, set a task later, came after the `moveend`: the map
+        // stayed at 0, and MapLibre GL JS 6.21 does the same with this page. react-map-gl calls jumpTo then; this page does not; #3918.)
         await page.mouse.move(150, 100); await page.mouse.down();
-        await page.mouse.move(100, 100, {steps: 4}); await page.mouse.move(50, 100, {steps: 4});
+        for (let x = 137.5; x >= 50; x -= 12.5) {
+            await page.mouse.move(x, 100);
+            await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        }
+        // (The state before the release: without the move of each step it stayed at 0 until the release, and caught up only
+        // with the inertia, so that the map still ended at the state; #4209.)
+        const during = await page.evaluate(() => window.__follow.state().lng);
         await page.mouse.up();
         await page.waitForTimeout(1500);
-        const out = await page.evaluate(() => {
+        const out = await page.evaluate(during => {
             const {m, el, state} = window.__follow, c = m.getCenter(), s = state();
-            const r = {map: c.lng, state: s.lng};
+            const r = {during, map: c.lng, state: s.lng};
             m.remove(); el.remove(); delete window.__follow;
             return r;
-        });
+        }, during);
         check('[main] maplibre-compat: a controlled map whose state follows the camera of each move ends the drag at its state (#3605)',
-            out.state > 1 && Math.abs(out.map - out.state) < 1e-6, JSON.stringify(out));
+            out.during > 1 && out.state > 1 && Math.abs(out.map - out.state) < 1e-6, JSON.stringify(out));
         // A wheel zoom and an ease end at the state too: their last frame drew the old state, and the state that the
         // listener of their last `move` set arrived after that frame (#3892). (The last `move` and the `moveend` of an ease
         // fire in one task, so this state changes in the listener; a state set a task later arrives after the `moveend`.)

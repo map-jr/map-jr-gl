@@ -131,6 +131,39 @@ const GEOM = ['Unknown', 'Point', 'LineString', 'Polygon'];
  */
 export const own = (o: any, k: any) => o != null && Object.hasOwn(o, k) ? o[k] : undefined;
 /**
+ * The value `v` of the text or the image of a feature as text, as `String` gives it (`null` and `undefined` are no text).
+ * A value that cannot become text is no text, with a warning, so that one feature does not fail its source (#4272).
+ * `where` names the layer, or the expression (`concat`, `format`, `upcase`, `downcase`) that makes text of the value.
+ * An object or an array that an expression gives becomes its JSON, as `valueToString` of MapLibre GL JS makes it, and the
+ * value of a `{name}` token (`token`) becomes text by `String`, as MapLibre GL JS makes it (#4288).
+ */
+export function textOf(v: unknown, where: string, token?: boolean): string {
+    if (typeof v === 'string') return v;
+    try { return !token && typeof v === 'object' && v !== null && !COLORS.has(v) ? JSON.stringify(v) : String(v ?? ''); }
+    catch {
+        // E4272: A property of a GeoJSON feature is an object whose own "toString" and "valueOf" are not functions (for
+        // example {"toString": 1, "valueOf": 1}), and "text-field" or "icon-image" reads it with a token, or "icon-image"
+        // reads it with an expression. Such a value cannot become text. It gives no text, and the other features of the source
+        // are drawn.
+        warnOnce(`E4272 ${where}: a feature has a value that cannot become text, so it gives no text there. Give the property a string or a number.`);
+        return '';
+    }
+}
+/**
+ * The argument of `upcase` or `downcase` as text. An object or an array is not a string, so the expression gives no text, as
+ * the type check of MapLibre GL JS fails for it (#4295). Other values become text as `textOf` makes it.
+ */
+function stringOf(v: unknown, where: string): string {
+    if (typeof v === 'object' && v !== null && !COLORS.has(v)) {
+        // E4295: "upcase" or "downcase" gets an object or an array, for example from ["get", "o"] where the property "o" is an
+        // object. Only a string has an upper or a lower case, and MapLibre GL JS also reports an error for it, so the
+        // expression gives no text.
+        warnOnce(`E4295 ${where}: the value is an object or an array, not a string, so it gives no text. Give it a string.`);
+        return '';
+    }
+    return textOf(v, where, true);
+}
+/**
  * A name that every object has: a read of a property of this name takes `Object.hasOwn`. A read of any other name stays
  * one lookup, because it runs for each feature (`Object.hasOwn` in each read made the expressions 25 to 35 % slower).
  */
@@ -581,9 +614,9 @@ function compileArray(e: any[], flags: Flags): Fn {
         }
         // The browser draws every script without a plugin, so every text is supported.
         case 'is-supported-script': return () => true;
-        case 'concat': { const a = args(); return c => a.map(f => f(c) ?? '').join(''); }
-        case 'upcase': { const a = arg(1); return c => String(a(c) ?? '').toUpperCase(); }
-        case 'downcase': { const a = arg(1); return c => String(a(c) ?? '').toLowerCase(); }
+        case 'concat': { const a = args(); return c => a.map(f => textOf(f(c), '"concat"')).join(''); }
+        case 'upcase': { const a = arg(1); return c => stringOf(a(c), '"upcase"').toUpperCase(); }
+        case 'downcase': { const a = arg(1); return c => stringOf(a(c), '"downcase"').toLowerCase(); }
         case 'length': { const a = arg(1); return c => { const v = a(c); return typeof v === 'string' ? [...v].length : v?.length ?? 0; }; }
         case 'in': {
             // MapLibre GL JS raises an evaluation error for a needle that is not a primitive or a haystack that is not text or an array: the result is false here.
@@ -647,14 +680,14 @@ function compileArray(e: any[], flags: Flags): Fn {
                     if (!styled) { parts.push(text); continue; }
                     const scale = compileExpr(o['font-scale'] ?? null, flags), font = compileExpr(o['text-font'] ?? null, flags), tint = compileExpr(o['text-color'] ?? null, flags), align = compileExpr(o['vertical-align'] ?? null, flags);
                     parts.push(c => {
-                        const t = text(c);
-                        if (t == null || t === '') return '';
+                        const t = textOf(text(c), '"format"');
+                        if (t === '') return '';
                         const f = font(c), col = colorize(tint(c)), a = align(c);
                         return `${STYLE_OPEN}${scale(c) ?? ''}|${f == null ? '' : String(f).replace(/\|/g, '')}|${Array.isArray(col) ? col.join(',') : ''}${a ? '|' + a : ''}${STYLE_CLOSE}${t}${STYLE_OPEN}${STYLE_CLOSE}`;
                     });
                 }
             }
-            return c => parts.map(f => f(c) ?? '').join('');
+            return c => parts.map(f => textOf(f(c), '"format"')).join('');
         }
         case 'image': {
             // `params`: values for the slots of an SVG template, each one an expression. They go into the name, and

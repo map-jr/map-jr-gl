@@ -36,7 +36,7 @@ BSD-3-Clause.
   except `reached` in `src/tiles/roof-shapes.ts`, which is a close translation of the test of 2 by 2 tiles in
   `roof_outlines.ts`. `THIRD-PARTY-LICENSES.md` has its license text.
 - The code point ranges where a line of text may break between ideographs (`IDEO_BREAK` in `src/labels/text.ts`) and
-  the code point ranges of cursive scripts (`CURSIVE` in `src/tiles/tile.ts`) are copied from
+  the code point ranges of cursive scripts (`CURSIVE` in `src/labels/symbol-src.ts`) are copied from
   `codePointAllowsIdeographicBreaking` and `codePointIsInCursiveScript` of `util/script_detection.ts` in MapLibre GL JS
   (BSD-3-Clause). `THIRD-PARTY-LICENSES.md` has its license text.
 - The colors `oklab()` and `oklch()`, the expressions `interpolate-oklab` and `interpolate-oklch`, and the `colorSpace`
@@ -122,6 +122,14 @@ BSD-3-Clause.
   (BSD-3-Clause; `mercator_transform.ts`, `mercator_camera_helper.ts` and `camera.ts`), including its earth radius and its search
   for the center along the view, and on a globe the camera math of its globe transform and globe camera helper
   (`calculateCameraOptionsFromTo`, and a zoom then a drag for `calculateAnchoredCameraOptions`). The code in `src/compat/compat-map.ts` is new.
+- `fromLngLat`, `intersects` and `adjustAntiMeridian` of `LngLatBounds` in the compat entry
+  (`src/compat/lnglat-extras.ts`) are close translations of the methods of the same names in `src/geo/lng_lat_bounds.ts`
+  of MapLibre GL JS 6.21 (BSD-3-Clause): the circumference of the Earth of `fromLngLat`, and the steps of `intersects`
+  (latitudes, a span of the whole world, then the bounds that cross the antimeridian). `THIRD-PARTY-LICENSES.md` has its
+  license text.
+- The far plane of the camera (`farZ` in `src/geo/engine-transform.ts`) is a close translation of `calculateNearFarZ` in
+  `src/camera/mercator_camera_math.ts` of MapLibre GL JS 6.21 (BSD-3-Clause), worked out for the lowest ground under the
+  center. `THIRD-PARTY-LICENSES.md` has its license text.
 - The texts and the CSS of the hint of `cooperativeGestures` in the compat entry follow MapLibre GL JS
   (BSD-3-Clause): `src/ui/handler/cooperative_gestures.ts` and `maplibre-gl.css`.
 - The option `locale` of the compat entry reads the keys of `src/ui/default_locale.ts` of MapLibre GL JS 6.17.0
@@ -205,6 +213,7 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
   The code in this library is new.
 - [geojson-vt](https://github.com/mapbox/geojson-vt) (ISC, Mapbox): the method that simplifies the lines and polygons
   of a GeoJSON source for each zoom level (`tolerance`), and leaves out the lines and rings smaller than the tolerance.
+  The trails of live sources (`live.trail`, `importance` in `src/engine/animate.ts`) are simplified with the same method.
   The code in this library is new, except `segDist` in `src/tiles/geojson.ts`, the squared distance of a point to a segment,
   which is a close translation of `getSqSegDist` in `src/simplify.js` of geojson-vt 5.0.4 (the same steps in the same
   order, with other names); the notice is in `THIRD-PARTY-LICENSES.md`.
@@ -230,6 +239,9 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
   (`src/geo/reproject.ts`). A published formula is not protected by copyright, and the paper has no license that
   restricts its use. The code is new and copies no code of d3-geo, PROJ or another library. The inverse is a Newton
   iteration of this library.
+- Curtiss Murphy, "Believable Dead Reckoning for Networked Games", Game Engine Gems 2 (2011): the method of projective
+  velocity blending that the option `extrapolate` of a live source follows (`liveAt` in `src/engine/animate.ts`). A
+  published method is not protected by copyright. The code is new and copies no code of the article.
 
 ## Tools and data for development, tests and the examples
 

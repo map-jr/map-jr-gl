@@ -14,6 +14,15 @@ export class Pbf {
         } while (byte & 0x80 && ++n < 10);
         return v;
     }
+    /** A signed `int64` (the field `int_value`): a negative value takes 10 bytes, and the unsigned reading gives about 1.8e19. */
+    int64(): number {
+        const start = this.pos, v = this.varint();
+        if (v < 2 ** 63) return v;
+        // (A double cannot hold 2^64 - 5, so the bytes are read again as a 64-bit integer.)
+        let u = 0n;
+        for (let i = start, shift = 0n; i < this.pos; i++, shift += 7n) u |= BigInt(this.buf[i] & 0x7f) << shift;
+        return Number(BigInt.asIntN(64, u));
+    }
     svarint(): number {
         const n = this.varint();
         return n % 2 === 1 ? -(n + 1) / 2 : n / 2;
@@ -139,7 +148,8 @@ function readValue(p: Pbf): any {
     const dv = new DataView(p.buf.buffer, p.buf.byteOffset);
     while (p.pos < p.end) {
         const tag = p.varint(), field = tag >> 3;
-        if (field === 1) { const s = p.sub(); v = utf8.decode(s.buf.subarray(s.pos, s.end)); } else if (field === 2) { v = dv.getFloat32(p.pos, true); p.pos += 4; } else if (field === 3) { v = dv.getFloat64(p.pos, true); p.pos += 8; } else if (field === 4 || field === 5) v = p.varint();
+        if (field === 1) { const s = p.sub(); v = utf8.decode(s.buf.subarray(s.pos, s.end)); } else if (field === 2) { v = dv.getFloat32(p.pos, true); p.pos += 4; } else if (field === 3) { v = dv.getFloat64(p.pos, true); p.pos += 8; } else if (field === 4) v = p.int64();
+        else if (field === 5) v = p.varint();
         else if (field === 6) v = p.svarint();
         else if (field === 7) v = !!p.varint();
         else p.skip(tag & 7);

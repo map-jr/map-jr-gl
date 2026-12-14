@@ -15,7 +15,7 @@ import {appendResponseHeader, createError, getRequestHeader, setResponseHeader, 
 interface Saved extends ImageEntry { credits?: string[] }
 const STORAGE = 'map-jr-image';
 // (The fields of `firstViewOptions` that `renderToImage` does not read.)
-const NOT_IMAGE = ['attribution', 'controls', 'locale', 'nonce', 'minZoom', 'maxZoom', 'projection', 'attributionOptions', 'darkModeSelector'];
+const NOT_IMAGE = ['attribution', 'controls', 'locale', 'nonce', 'minZoom', 'maxZoom', 'attributionOptions', 'darkModeSelector'];
 
 // One image render at a time in a process, because each render that runs beside another adds about 60 MB (the section
 // "Memory" of docs/guide/server-rendering.md). The queue holds no state of a map.
@@ -85,7 +85,7 @@ async function credits(key: string, entry: Saved): Promise<string[]> {
         // (Through the queue of the images, and another request may have found them while this one waited.)
         return await oneAtATime(async () => {
             const saved = await useStorage(STORAGE).getItem(key) as Saved | null;
-            if (saved?.credits && stable({...saved, credits: undefined}) === stable({...entry, credits: undefined})) return entry.credits = saved.credits;
+            if (saved?.credits && stable({...saved, credits: undefined}, 'entry') === stable({...entry, credits: undefined}, 'entry')) return entry.credits = saved.credits;
             const {server, options} = await imageOptions(entry);
             entry.credits = pageCredits(entry, (await server.renderToSVG(options)).attribution);
             await useStorage(STORAGE).setItem(key, entry);
@@ -107,8 +107,8 @@ async function credits(key: string, entry: Saved): Promise<string[]> {
 async function register(event: any, entry: ImageEntry): Promise<{key: string; credits: string[]}> {
     const storage = useStorage(STORAGE), key = await imageKey(entry);
     let saved = await storage.getItem(key) as Saved | null;
-    const json = stable({...entry, credits: undefined});
-    if (!saved || stable({...saved, credits: undefined}) !== json) {
+    const json = stable({...entry, credits: undefined}, 'entry');
+    if (!saved || stable({...saved, credits: undefined}, 'entry') !== json) {
         if (!added.has(key) && (added.size >= MAX_NEW || json.length > MAX_JSON || entry.pixelRatios.length > MAX_RATIOS)) {
             // E4071: The registry of `<MapJrImage>` in this server process is full (1000 new images), or the options of an image are
             // larger than 100 000 characters of JSON or have more than 4 pixel ratios. The image is not registered: the route answers 404

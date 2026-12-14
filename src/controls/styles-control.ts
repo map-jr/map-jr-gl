@@ -4,7 +4,7 @@
 import type {Map} from '../page/map.ts';
 import type {MapDescription, MapInstance, ViewInput} from '../page/host.ts';
 import {createMap} from '../page/host.ts';
-import {ui, type Control} from './controls.ts';
+import {cls, ui, type Control} from './controls.ts';
 import {button, group, svg} from './controls-more.ts';
 import type {StylesOptions, StyleEntry} from '../control-specs.ts';
 import type {StyleSpecification} from '../compat/compat-types.ts';
@@ -166,8 +166,8 @@ export class StylesControl implements Control {
     onAdd(map: Map) {
         const el = this.el = document.createElement('div'), instance = this.instance?.();
         if (__DEV__) import('../page/mistakes.ts').then(m => { for (const text of m.stylesOptionMistakes(this.options)) console.warn(text); }, () => {});
-        el.className = 'map-jr-ctrl maplibregl-ctrl map-jr-styles';
-        const g = el.appendChild(group());
+        el.className = cls(map, 'ctrl') + ' map-jr-styles';
+        const g = el.appendChild(group(map));
         const label = ui(map, 'StylesControl.Open', 'Choose a style');
         const t = this.trigger = button(g, 'styles', label, svg('<path d="M9 2 2 5.800 9 9.600l7-3.800zM2 9.200 9 13l7-3.800M2 12.600 9 16.400l7-3.800"/>'), () => this.toggle());
         t.setAttribute('aria-expanded', 'false');

@@ -4,6 +4,7 @@ import {EXTENT} from '../geo/geo.ts';
 import {warnOnce} from '../style/expr.ts';
 import {decodeElevation, type DemEncoding} from './elevation.ts';
 import type {TileLayers} from './tile.ts';
+import {tileURL, type SourceInfo} from '../style/style.ts';
 
 /**
  * Contour lines computed from elevation tiles, in the tile workers. A `contour` source names a `raster-dem` source
@@ -12,7 +13,7 @@ import type {TileLayers} from './tile.ts';
  */
 export interface ContourConfig {
     /** Tile URL template, encoding, size and deepest zoom of the elevation source the contours are derived from. */
-    tiles: string[]; encoding: DemEncoding; demMaxzoom: number; demMinzoom: number;
+    tiles: string[]; /** The rows are counted from the south (`scheme: 'tms'`). */ tms?: boolean; encoding: DemEncoding; demMaxzoom: number; demMinzoom: number;
     /** Intervals by zoom: `{9: [200, 1000], 12: [50, 200]}` draws 200 (minor) and 1000 (major) from zoom 9, and so on. */
     thresholds: Record<string, number[]>;
     /** Elevation is multiplied by this first; 3.28084 turns meters into feet. */
@@ -144,11 +145,12 @@ export async function contourTile(cfg: ContourConfig, z: number, x: number, y: n
     if (!(interval > 0)) { warnOnce(`E2047 The contour source "${source}" has the interval ${interval} in "thresholds", so it draws no lines at the zooms of that interval. Give intervals greater than 0.`); return {}; }
     const dz = Math.max(cfg.demMinzoom, Math.min(cfg.demMaxzoom, z - cfg.overzoom)), k = z - dz;
     if (k < 0) return {};
+    const src = {tiles: cfg.tiles, tms: cfg.tms} as SourceInfo;
     const url = (tx: number, ty: number) => {
         const n = 2 ** dz;
         if (ty < 0 || ty >= n) return null;
         const wx = ((tx % n) + n) % n;
-        return cfg.tiles[(wx + ty) % cfg.tiles.length].replace('{z}', String(dz)).replace('{x}', String(wx)).replace('{y}', String(ty));
+        return tileURL(src, dz, wx, ty);
     };
     const tx = Math.floor(x / 2 ** k), ty = Math.floor(y / 2 ** k), centre = await loadDEM(url(tx, ty)!);
     if (!centre) return {};

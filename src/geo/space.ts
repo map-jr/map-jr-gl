@@ -1,6 +1,7 @@
-// Space around the globe (#4108): the `space-color`, the Milky Way and the stars of the `sky` of a style. This is the
-// part `space` (src/engine/parts.ts), which the engine loads when the `sky` of the style has one of these properties,
-// so that a globe without them does not download this code; the renderer gets it in the scene (`spaceCode`).
+// Space around the globe (#4108) and above the horizon of Mercator (#4458): the `space-color`, the Milky Way and the
+// stars of the `sky` of a style. This is the part `space` (src/engine/parts.ts), which the engine loads when the `sky`
+// of the style has one of these properties, so that a map without them does not download this code; the renderer gets
+// it in the scene (`spaceCode`).
 import {STARS as STAR_DATA} from './bright-stars.ts';
 import {SHADERS, type Scene, type skyValues} from '../engine/gl.ts';
 
@@ -20,9 +21,14 @@ import {SHADERS, type Scene, type skyValues} from '../engine/gl.ts';
 // of the plane, the Great Rift from Cygnus to Centaurus, north of the bulge in Ophiuchus and in the Coalsack, and it
 // hides most of the stars behind it. The light saturates as 1 - e^-x. The details are made up, so it
 // is not a picture of the sky. u_halo is the change to the globe and the device pixels per pixel; u_stars has the
-// intensity of the stars and of the Milky Way.
+// intensity of the stars and of the Milky Way. u_inner is the square of the radius of the sphere inside which nothing is
+// drawn: a little less than 1, so that space reaches under the edge of the globe (see drawSpace). In Mercator nothing is
+// drawn on or below the line of the horizon of the sky: u_line has its distance in device pixels along its normal
+// (u_line.yz), as u_sky of the sky has them. The hash needs integers
+// of 32 bits: WebKit on Linux keeps the default mediump int of a fragment shader at 16 bits, and it drew every faint star
+// in the same place and no Milky Way (#4181).
 export const SPACE: [string, string] = [`layout(location=0) in vec2 a_pos; void main() { gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
-uniform mat3 u_rays; uniform vec3 u_cam; uniform vec4 u_space; uniform vec2 u_stars; uniform vec2 u_halo; uniform vec2 u_view; out vec4 o;
+precision highp int; uniform mat3 u_rays; uniform vec3 u_cam; uniform vec4 u_space; uniform vec2 u_stars; uniform vec2 u_halo; uniform vec2 u_view; uniform float u_inner; uniform vec3 u_line; out vec4 o;
 const vec3 G = vec3(-0.87344, -0.48384, -0.05488), Y = vec3(-0.44483, 0.74698, 0.49411), N = vec3(-0.19808, 0.45598, -0.86767);
 uint mix32(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; return x ^ (x >> 16); }
 float hash(vec3 i) { uvec3 u = uvec3(ivec3(i) + 4096); return float(mix32(u.x + 8192u * (u.y + 8192u * u.z)) >> 8) / 16777216.0; }
@@ -40,7 +46,7 @@ float tilted(float l, float b, vec4 e, float a) { vec2 d = vec2((mod(l - e.x + 3
 void main() {
   vec3 q = u_rays * vec3(gl_FragCoord.x / u_halo.y, u_view.y - gl_FragCoord.y / u_halo.y, 1.0), r = normalize(q), m = abs(r);
   float c = dot(r, -u_cam), band = 0.0, dim = 1.0;
-  if (c > 0.0 && dot(u_cam, u_cam) - c * c < 1.0) discard;
+  if (c > 0.0 && dot(u_cam, u_cam) - c * c < u_inner || dot(gl_FragCoord.xy, u_line.yz) <= u_line.x) discard;
   o = u_space;
   if (u_stars.y > 0.0) {
     // (b and l: the galactic latitude and longitude in radians; h: the half height of the disk.)
@@ -94,7 +100,7 @@ void main() {
 // full light at star-intensity 1, and each magnitude below that has 2.5 times less. A brighter star is also wider (with
 // the square root of its light), and a star above magnitude 2 has a faint glow. The color comes from B-V, from blue
 // (-0.4) through white to orange (1.6). u_halo is the change to the globe and the device pixels per pixel, and u_stars
-// the intensity of the stars and the largest point size of the GPU.
+// the intensity of the stars and the largest point size of the GPU. u_line is that of SPACE.
 export const STARS: [string, string] = [`
 layout(location=0) in vec4 a_star; uniform mat3 u_inv; uniform vec3 u_cam; uniform vec2 u_view; uniform vec2 u_halo; uniform vec2 u_stars; out vec4 v_color; out vec3 v_w;
 void main() {
@@ -108,8 +114,8 @@ void main() {
   // (A star behind the camera or behind the globe is put outside the view.)
   gl_Position = s.z <= 0.0 || c > 0.0 && dot(u_cam, u_cam) - c * c < 1.0 || t < 0.004 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(2.0 * s.x / s.z / u_view.x - 1.0, 2.0 * (u_view.y - s.y / s.z) / u_view.y - 1.0, 0.0, 1.0);
 }`, `
-in vec4 v_color; in vec3 v_w; out vec4 o;
-void main() { float d = length(gl_PointCoord - 0.5) * v_w.z / v_w.x; o = v_color * min(exp(-d * d) + 0.15 * v_w.y * exp(-d), 1.0); }`];
+uniform vec3 u_line; in vec4 v_color; in vec3 v_w; out vec4 o;
+void main() { if (dot(gl_FragCoord.xy, u_line.yz) <= u_line.x) discard; float d = length(gl_PointCoord - 0.5) * v_w.z / v_w.x; o = v_color * min(exp(-d * d) + 0.15 * v_w.y * exp(-d), 1.0); }`];
 
 /** The inverse of the 3 by 3 matrix m (column-major), for u_inv of STARS. */
 function invert3(m: number[]): number[] {
@@ -141,30 +147,57 @@ function starArray(gl: WebGL2RenderingContext, data: string) {
 export const registerShaders = () => { SHADERS.space = SPACE; SHADERS.stars = STARS; };
 
 /**
- * The space around the globe (`SPACE`) before the sky: only when the `sky` has a `space-color` that is not transparent,
- * a `star-intensity` or a `milky-way-intensity` above 0, in proportion to the change to the globe.
+ * The rays of the screen in Mercator, as `rays` of globe.ts gives them on the globe: those of a globe with the same
+ * camera, so that the sky has its stars in the same places when the map changes from the globe to Mercator.
  */
-export function drawSpace(this: any, s: Scene, v: ReturnType<typeof skyValues>) {
-    const g = s.globe!, tr = s.tr, gl = this.gl;
-    if (!(v.space[3] > 0 || v.stars > 0 || v.milkyWay > 0) || !(g.t > 0)) return;
+function flatRays(tr: Scene['tr']): number[] {
+    const d = tr.cameraDistance, R = Math.PI / 180;
+    // (The turn by the angle a about the axis x, y or z, as `rot` and `turn` of globe.ts.)
+    const spin = (v: number[], axis: number, a: number) => {
+        const i = (axis + 1) % 3, j = (axis + 2) % 3, c = Math.cos(a), s = Math.sin(a), o = v.slice();
+        o[i] = c * v[i] - s * v[j]; o[j] = s * v[i] + c * v[j];
+        return o;
+    };
+    return [[1 / d, 0, 0], [0, -1 / d, 0], [-tr.cx / d, tr.cy / d, -1]].flatMap(v =>
+        spin(spin(spin(spin(spin(v, 2, -tr.roll * R), 0, tr.pitch * R), 2, -tr.bearing * R), 0, -tr.lat * R), 1, tr.lng * R));
+}
+
+/**
+ * The space (`SPACE`) before the sky: only when the `sky` has a `space-color` that is not transparent, a
+ * `star-intensity` or a `milky-way-intensity` above 0. On the globe it fills the space around the sphere in proportion
+ * to the change to the globe; in Mercator it fills the part of the screen above the line of the horizon of the sky,
+ * `line` (see u_line of SPACE), and nothing when that line is off the screen.
+ */
+export function drawSpace(this: any, s: Scene, v: ReturnType<typeof skyValues>, line: number[]) {
+    const g = s.globe, tr = s.tr, gl = this.gl, W = this.canvas.width, H = this.canvas.height;
+    if (!(v.space[3] > 0 || v.stars > 0 || v.milkyWay > 0) || (g ? !(g.t > 0) : Math.max(0, W * line[1]) + Math.max(0, H * line[2]) <= line[0])) return;
+    // (In Mercator nothing hides space but the ground, and the camera is at the center of the sphere of the sky.)
+    const t = g ? g.t : 1, rays = g ? g.rays : flatRays(tr), cam = g ? g.cam : [0, 0, 0], cut = g ? [-1, 0, 0] : line;
     const u = this.use('space', tr);
-    gl.uniformMatrix3fv(u.u_rays, false, g.rays);
-    gl.uniform3fv(u.u_cam, g.cam);
+    gl.uniformMatrix3fv(u.u_rays, false, rays);
+    gl.uniform3fv(u.u_cam, cam);
+    gl.uniform3fv(u.u_line, cut);
     // (The colors of `skyValues` are not premultiplied; the canvas is.)
     gl.uniform4f(u.u_space, v.space[0] * v.space[3], v.space[1] * v.space[3], v.space[2] * v.space[3], v.space[3]);
     gl.uniform2f(u.u_stars, v.stars, v.milkyWay);
-    gl.uniform2f(u.u_halo, g.t, this.canvas.height / tr.height);
+    gl.uniform2f(u.u_halo, t, H / tr.height);
+    // Space reaches 2 pixels under the edge of the globe. The edge of the mesh of the globe and the edge of the sphere
+    // differ by up to half a device pixel, and a pixel that neither covers stays transparent: the page shows through
+    // it, as white dots on most pages (#4305). Near the edge, one pixel is sqrt(d^2 - 1) / cameraDistance of the radius.
+    const d = Math.hypot(...cam), e = 1 - 2 * Math.sqrt(Math.max(d * d - 1, 0)) / tr.cameraDistance;
+    gl.uniform1f(u.u_inner, g && e > 0 ? e * e : 0);
     gl.bindVertexArray(this.quad);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     if (!(v.stars > 0)) return;
     // (The vertex array of the real stars is made at the first frame with stars, on the context of this map.)
     this.brightStars ??= starArray(gl, STAR_DATA);
     const p = this.use('stars', tr);
-    gl.uniformMatrix3fv(p.u_inv, false, invert3(g.rays));
-    gl.uniform3fv(p.u_cam, g.cam);
+    gl.uniformMatrix3fv(p.u_inv, false, invert3(rays));
+    gl.uniform3fv(p.u_cam, cam);
+    gl.uniform3fv(p.u_line, cut);
     // (u_stars has the intensity and the largest point size of the GPU.)
     gl.uniform2f(p.u_stars, v.stars, this.pointMax ??= gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1]);
-    gl.uniform2f(p.u_halo, g.t, this.canvas.height / tr.height);
+    gl.uniform2f(p.u_halo, t, H / tr.height);
     gl.bindVertexArray(this.brightStars.vao);
     gl.drawArrays(gl.POINTS, 0, this.brightStars.count);
 }

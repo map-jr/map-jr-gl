@@ -1,14 +1,15 @@
 import type {LngLatBoundsInput} from './geo/lnglat.ts';
-import {EXTENT, MAX_PITCH, TILE_SIZE, Transform, projectionOf, type TileID, demLevel, fitBox, flatName, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
+import {EXTENT, MAX_PITCH, TILE_SIZE, projectionOf, type TileID, demLevel, fitBox, flatName, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
+import {EngineTransform as Transform} from './geo/engine-transform.ts';
 import {SSR_KEY, applySSROverrides, type SSROverrides, compileLayer, loadSprite, promoteIds, geometrySeeds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style/style.ts';
 import {TileBuilder, type ElevationTile} from './tiles/tiles.ts';
-import {encodePNG, shadeTile, tileImage} from './server/hillshade.ts';
+import {encodePNG, reliefTile, shadeTile, tileImage} from './server/hillshade.ts';
 import {type Shaded, warpParts, warpView} from './server/warp.ts';
 import {filterForm} from './server/filter-form.ts';
 import {covering, fit as globeFit, frame, hidden, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, placeLabels, renderItems, type RenderItem} from './labels/placement.ts';
-import {DEFAULT_FONT, EstimateShaper, loadColumns, readGlyphs, UPRIGHT} from './labels/text.ts';
+import {codeRanges, DEFAULT_FONT, EstimateShaper, loadColumns, readGlyphs, UPRIGHT} from './labels/text.ts';
 import {badSelector, dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
 import {type SVGParts, type SVGScene, HILLSHADE, svgParts, joinSVG, cleanCredits, scopeIds} from './server/svg.ts';
 import type {DemEncoding} from './tiles/elevation.ts';
@@ -80,6 +81,11 @@ export interface RenderOptionsBase {
      * @default 60
      */
     maxPitch?: number | null;
+    /**
+     * How many times larger text and icons are drawn, as `scaleFactor` of the description. A value that is not a number above 0 counts as 1.
+     * @default 1
+     */
+    scaleFactor?: number | null;
     /**
      * The roll of the view in degrees: the turn of the camera about its line of sight.
      * @default 0
@@ -424,12 +430,12 @@ const warnedOptions = new Set<string>();
 
 // The options that each render function reads (#3303). Each list is kept equal to the members of its interface by
 // the unit test "server-unknown-options": add a member to both.
-const RENDER_OPTIONS = ['style', 'colorScheme', 'globalState', 'center', 'zoom', 'bearing', 'pitch', 'maxPitch', 'roll', 'bounds', 'padding', 'fitMaxZoom', 'viewPadding', 'renderWorldCopies', 'maxBounds', 'centerElevation',
+const RENDER_OPTIONS = ['style', 'colorScheme', 'globalState', 'center', 'zoom', 'bearing', 'pitch', 'maxPitch', 'scaleFactor', 'roll', 'bounds', 'padding', 'fitMaxZoom', 'viewPadding', 'renderWorldCopies', 'maxBounds', 'centerElevation',
     'width', 'height', 'images', 'fontFamily', 'fonts', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'sources', 'layers', 'sprite', 'terrain', 'sky', 'light', 'data', 'fetch', 'timeout', 'requestTimeout',
     'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset', 'precision'];
 const FIRST_VIEW_OPTIONS = [...RENDER_OPTIONS, 'attribution', 'controls', 'locale', 'nonce', 'minZoom', 'maxZoom', 'projection', 'attributionOptions', 'darkModeSelector'];
 // ("inlineImages" is not an option of `renderToImage`, but it has its own warning, E1582.)
-const IMAGE_OPTIONS = [...RENDER_OPTIONS, 'rasteriser', 'format', 'quality', 'pixelRatio'];
+const IMAGE_OPTIONS = [...RENDER_OPTIONS, 'rasteriser', 'format', 'quality', 'pixelRatio', 'projection'];
 const ELEMENT_OPTIONS = ['maxPitch', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'fetch', 'timeout', 'requestTimeout', 'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset', 'precision',
     'width', 'height', 'attribution', 'terrain', 'attributes'];
 // Objects that a render function made from options that were already checked, so that the inner call does not warn again.
@@ -593,7 +599,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // The `sky` and the `light` of the options take the place of those of the style, and `null` removes them, as in the map (#4136).
     for (const k of ['sky', 'light'] as const) if (o[k] !== undefined) { full = {...full}; if (o[k]) full[k] = o[k]; else delete full[k]; }
     // A cache of its own: the data of a GeoJSON source is fetched again for each render, within the limits of that render (#3219).
-    const style = await resolveStyle(full, request('source'), base, undefined, undefined, undefined, new WeakMap());
+    const style = await resolveStyle(full, request('source'), base, undefined, undefined, undefined, undefined, new WeakMap());
     // A custom encoding with a factor that is not finite is read as `mapbox`, as in the map (E590 there), with one warning for each source.
     for (const [source, src] of Object.entries(style.sources)) {
         const bad = (e?: string | number[]) => typeof e == 'object' && !e.every(Number.isFinite);
@@ -612,19 +618,21 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     style.layers = over === false ? style.layers.map(l => l.metadata?.[SSR_KEY] ? {...l, metadata: {...l.metadata, [SSR_KEY]: undefined}} : l)
         : applySSROverrides(style.layers.map(l => {
             const id = String(l.id).slice(0, 40), own = ssrKeys(l.metadata?.[SSR_KEY], `metadata["map-jr:ssr"] of the layer "${id}"`, LAYER_SSR, warn, seen), set = over && ssrKeys(over[l.id], `overrides["${id}"]`, LAYER_SSR, warn, seen);
-            // (`simplify` of the root is for fills and lines: on a `hillshade` layer it would be the size of a shaded pixel.)
-            return own || set || root ? {...l, metadata: {...l.metadata, [SSR_KEY]: {...root, ...(l.type == 'hillshade' && {simplify: undefined}), ...own, ...(o.precision && {precision: o.precision}), ...set}}} : l;
+            // (`simplify` of the root is for fills and lines: on a `hillshade` or `color-relief` layer it would be the size of a computed pixel.)
+            return own || set || root ? {...l, metadata: {...l.metadata, [SSR_KEY]: {...root, ...((l.type == 'hillshade' || l.type == 'color-relief') && {simplify: undefined}), ...own, ...(o.precision && {precision: o.precision}), ...set}}} : l;
         }));
     if (o.layerFilter) style.layers = style.layers.filter(l => o.layerFilter!(l.id));
     // The description's global state over the style's defaults, and the color scheme as `color-scheme`, as the map sets them (#1426).
     const state: Record<string, unknown> = {...style.state};
     state['color-scheme'] = o.colorScheme === 'dark' ? 'dark' : 'light';
     for (const [k, v] of Object.entries(o.globalState ?? {})) if (v != null) state[k] = v;
-    compileFor({g: state, f: {}});
+    const states = {g: state, f: {}};
+    compileFor(states);
     const layers = style.layers.map(compileLayer).filter((l): l is CompiledLayer => !!l);
     const tr = new Transform();
     tr.width = o.width; tr.height = o.height;
     tr.maxPitch = Math.min(MAX_PITCH, o.maxPitch ?? 60);
+    tr.symbolScale = usable(o.scaleFactor, '"scaleFactor"', v => v > 0 && v < Infinity, 'a number above 0, for example 1.5', message => console.warn(message)) ?? 1;
     if (o.maxTiles !== 0) tr.maxTiles = o.maxTiles ?? 1000;
     // The projection `identity` is drawn as the map draws it, and the tile workers cut the GeoJSON for it (#3195). The globe
     // (`globe`, `vertical-perspective` and an `interpolate` of them with `mercator`) goes through the globe of the map, which
@@ -654,8 +662,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     if (f.padding) { tr.padding = sides(f.padding) as Transform['padding']; tr.constrain(); }
     // The server render draws the flat projections in Mercator (#3208): it warns once per process, as E395 does.
     // (The name in the warning is one of these, never text of the style. Another name is a projection of `addProjection`, flat as `equal-earth` is.)
-    const known = ['equal-earth', 'equirectangular'].find(n => text.includes(`"${n}"`));
-    if (!warnedProjection && !tr.globe && globenessAt(typeof type == 'string' && !known && type !== 'mercator' && type !== 'identity' ? [4, 1, 8, 0] : globeStops(type), tr.zoom) > 0) {
+    const known = ['equal-earth', 'equirectangular', 'albers', 'lambert-conformal-conic'].find(n => text.includes(`"${n}"`));
+    if (!warnedProjection && !tr.globe && globenessAt(typeof type == 'string' && type !== 'mercator' && type !== 'identity' ? [4, 1, 8, 0] : globeStops(type), tr.zoom) > 0) {
         warnedProjection = true;
         const projectionName = known ? `the projection "${known}"` : 'a projection of addProjection';
         warn(`[map-jr-gl] E13208 server render: the server render draws ${projectionName} as a flat Mercator map, and the map draws it in the browser. This warning is written once. With the projection {type: "mercator"}, the render writes no warning.`);
@@ -726,13 +734,21 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         return px;
     };
     builder.setContours(Object.fromEntries(Object.entries(style.sources).filter(([, s]) => s.contour).map(([name, s]) => [name, s.contour!])), promoteIds(style), mltSources(style), geometrySeeds(style));
-    for (const [name, src] of Object.entries(style.sources)) if (src.type === 'geojson') builder.setGeoJSON(name, src.data, src.options, src.maxzoom);
+    // Data that the tile builder cannot read (a Polygon with a null ring, `coordinates: null`) fails here, and not in the tile that asks for it.
+    // The source then has no features, the other layers are drawn, and the render warns once for the source (#4282).
+    await Promise.all(Object.entries(style.sources).filter(([, src]) => src.type === 'geojson').map(async ([source, src]) => {
+        try { await builder.setGeoJSON(source, src.data, src.options, src.maxzoom); }
+        catch (e) { const reason = (e as Error)?.message ?? e; warn(`[map-jr-gl] E4282 server render: the data of the GeoJSON source "${source}" could not be read, so the source draws nothing. Check its "data". The error: ${reason}`); }
+    }));
     const items = new Map<string, RenderItem<TileIR | TileImage>[]>(), all: RenderItem<TileIR>[] = [], urls: string[] = [];
     // With `missing`, an image that the server does not have (404) or that is empty (204) gives '', as a vector tile of 404 or
     // 204 is an empty tile: a raster tile draws nothing, and an image source is left out with a warning (#3203).
     // (`seen` gets the bytes of the image.)
+    // (`empty`: the URLs that answered 204. An empty raster tile draws nothing and keeps its ancestor from showing, as in the map (#4336).)
+    const empty = new Set<string>();
     const dataURI = async (kind: string, url: string, missing?: boolean, seen?: (b: Uint8Array) => void) => {
         const res = await request(kind, missing)(url);
+        if (res.status === 204) empty.add(url);
         if (res.status === 404 || res.status === 204) return '';
         if (!res.ok) throw httpError(kind, show(url), res.status);
         const b = new Uint8Array(await res.arrayBuffer());
@@ -752,7 +768,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // its next frame. The tiles of both passes count against one "maxTiles". A tile that fails draws its ground at sea
     // level, as in the map, with one warning for each render.
     const terrain = style.terrain, dem = terrain && terrain.exaggeration > 0 && style.sources[terrain.source];
-    // The elevation tiles by URL, each loaded once for 3D terrain and the hillshade layers.
+    // The elevation tiles by URL, each loaded once for 3D terrain and the hillshade and color-relief layers.
     const dems = new Map<string, Promise<ElevationTile | null>>();
     const demTile = (url: string, encoding: DemEncoding) => { let t = dems.get(url); if (!t) dems.set(url, t = builder.loadElevation({id: req++, url, encoding})); return t; };
     if (dem) {
@@ -798,8 +814,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     }
     const jobs = Object.entries(style.sources).map(async ([source, src]) => {
         if (!layers.some(l => l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)) return;
-        // A `raster-dem` source is loaded for its `hillshade` layers (#3210). The `color-relief` layers are drawn by the client only.
-        const shades = layers.filter(l => l.source === source && l.type === 'hillshade' && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom);
+        // A `raster-dem` source is loaded for its `hillshade` layers (#3210) and its `color-relief` layers (#647).
+        const shades = layers.filter(l => l.source === source && (l.type === 'hillshade' || l.type === 'color-relief') && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom);
         if (src.type === 'raster-dem' && !shades.length) return;
         if (src.coordinates) {
             // An image source is drawn when its corners ([top left, top right, bottom right, bottom left]) are a parallelogram in Mercator: the
@@ -830,7 +846,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         // (`tiles` of the result are those that the live map requests, at the zoom of the render, whatever `tileZoomOffset` is.)
         // (Not the tiles of a PMTiles archive: a page cannot request a `pmtiles://` URL.)
         if (v) for (const id of dz ? cover(source, src.minzoom, src.maxzoom, src.tileSize) : ideal) if (!outside(src, id.z, id.x, id.y)) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX)) urls.push(url); }
+        const urlOf = new Map<string, string>();
         const rasters = new Map<string, Promise<TileImage | ElevationTile | string | 0 | false | null | undefined>>();
+        const ancestors = new Map<string, Promise<TileIR | null>>();
         let extra = 0;
         // (The bytes of the raster tiles whose header allows alpha, for the image of the view below.)
         const tileBytes = new Map<TileImage, Uint8Array>();
@@ -850,22 +868,46 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             // A raster tile of a PMTiles archive is read from the archive and always embedded, because a browser cannot load a
             // `pmtiles://` URL. A tile that the archive or the server does not have, or that is empty, gets no image.
             // The map draws the part of a loaded ancestor in its place (`renderItems`), so the render asks for the ancestors of
-            // a missing tile, up to `minzoom` and within `maxTiles`, each once for all of its children. An ancestor that fails leaves the hole (#3309).
+            // a missing tile, up to `minzoom` and at most 10 levels above, as in the map (#4340), within `maxTiles`, each once for all
+            // of its children. An ancestor that fails leaves the hole (#3309).
             if (pixels) {
-                for (let dz = 0; dz <= id.z - src.minzoom; dz++) {
+                for (let dz = 0; dz <= Math.min(10, id.z - src.minzoom); dz++) {
                     const key = `${id.z - dz}/${id.x >> dz}/${id.y >> dz}`;
                     let one = rasters.get(key);
                     if (!one) {
                         if (dz && ++extra + ideal.length > tr.maxTiles) throw tooMany(source);
-                        const get = rasterTile(tileURL(src, id.z - dz, id.x >> dz, id.y >> dz, o.highDensity ? 2 : 1));
+                        const tile = tileURL(src, id.z - dz, id.x >> dz, id.y >> dz, o.highDensity ? 2 : 1), get = rasterTile(tile);
                         rasters.set(key, one = dz ? get.catch(() => undefined) : get);
+                        urlOf.set(key, tile);
                     }
                     const got = await one;
                     if (got) { loaded.set(key, typeof got === 'string' ? {href: got} : got as TileImage); return; }
+                    if (empty.has(urlOf.get(key)!)) return;
                 }
                 return;
             }
-            loaded.set(id.key, await builder.loadIR({id: req++, source, url, at: [id.z, id.x, id.y], z: id.z, overscaled: (id.z >= maxzoom || dz < 0) && Math.floor(tr.zoom), maxZoom: v ? tr.maxZoom : undefined}));
+            const ask = (url: string, cut?: [number, number, number], again?: boolean) => builder.loadIR({id: req++, source, url, at: [id.z, id.x, id.y], cut, again, z: id.z, overscaled: (id.z >= maxzoom || dz < 0) && Math.floor(tr.zoom), maxZoom: v ? tr.maxZoom : undefined});
+            let ir = await ask(url);
+            // A vector tile of a `sparse` source that the server does not have (404, or none in a PMTiles archive) is built from
+            // its nearest ancestor that the server has, cut to the tile and laid out at the zoom of the tile, as the map does
+            // (`standIn` in engine.ts). Each ancestor is requested once for all of its children, within `maxTiles`. An ancestor
+            // that fails ends the search and leaves the tile empty (#4325).
+            if (ir.empty && src.sparse) for (let up = 1; up <= id.z - src.minzoom; up++) {
+                const cut: [number, number, number] = [id.z - up, id.x >> up, id.y >> up], key = cut.join('/');
+                let has = ancestors.get(key), first = false;
+                if (!has) {
+                    if (++extra + ideal.length > tr.maxTiles) throw tooMany(source);
+                    first = true;
+                    ancestors.set(key, has = ask(tileURL(src, ...cut, o.highDensity ? 2 : 1), cut).catch(() => null));
+                }
+                const got = await has;
+                if (got === null) break;
+                if (got.empty) continue;
+                // (The first child got its cut from the request of the ancestor. Another one is cut from the bytes that the builder keeps.)
+                ir = first ? got : await ask(tileURL(src, ...cut, o.highDensity ? 2 : 1), cut, true).catch(() => ir);
+                break;
+            }
+            loaded.set(id.key, ir);
         }));
         const list = renderItems(tr, ideal, k => loaded.get(k));
         // A raster tile reaches a pixel under its neighbors, and in a turned or tilted view, on 3D terrain and on the globe its
@@ -903,10 +945,11 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                 for (const L of on) views.set(L.id, view);
             }
         }
-        // Each `hillshade` layer has its own images, shaded with its paint properties: its tiles are under its id.
+        // Each `hillshade` or `color-relief` layer has its own images, computed with its paint properties: its tiles are under its id.
+        // (A color-relief layer takes the path of a hillshade, with the colors of `reliefTile` in place of the shading.)
         for (const L of src.type === 'raster-dem' ? shades : []) {
             const parts = new Map<object, number[]>(), shown: typeof list = [];
-            // `simplify` of the layer (`overrides` or `map-jr:ssr`) is the size of a shaded pixel in pixels of the view. Its
+            // `simplify` of the layer (`overrides` or `map-jr:ssr`) is the size of a shaded (or colored) pixel in pixels of the view. Its
             // default is 1, and 3 in a first view, whose bytes are in the page (the owner's decision in #3210): a tile of 256
             // pixels on 256 pixels of the view then gives an image of 86 pixels.
             const step = (it: RenderItem<TileIR | TileImage>) => Math.max(1, Math.round((L.ssr?.simplify ?? (firstView ? 3 : 1)) * (it.tile as unknown as ElevationTile).width / (TILE_SIZE * 2 ** (tr.zoom - it.id.z))));
@@ -955,7 +998,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                     // the neighbor tile. The SVG draws it at that size, from one pixel before the tile, and clips it to the tile: the
                     // smoothing of the viewer then goes on across the edge, where an image that ends at the edge showed a step of a
                     // whole pixel of the image, and an image that f does not divide is not stretched against its neighbors.
-                    const cw = i1 - i0, ch = j1 - j0, img = tileImage(shadeTile(L, tr.zoom, tr.bearing, tr.proj, it.id.z, it.id.y, t.width, t.height, t.pixels, src.encoding!, around, f, [i0, j0, cw, ch]), cw + 2 * f, ch + 2 * f, f);
+                    const cw = i1 - i0, ch = j1 - j0, img = tileImage(L.relief ? reliefTile(L, tr.zoom, t.width, t.height, t.pixels, src.encoding!, around, f, [i0, j0, cw, ch]) : shadeTile(L, tr.zoom, tr.bearing, tr.proj, it.id.z, it.id.y, t.width, t.height, t.pixels, src.encoding!, around, f, [i0, j0, cw, ch]), cw + 2 * f, ch + 2 * f, f);
                     shaded.set(t, one = {...img, cover: [(i0 - f) / t.width, (j0 - f) / t.height, img.width * f / t.width, img.height * f / t.height]});
                 }
                 return one;
@@ -1051,7 +1094,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const picked = new Map<string, string>();
     // (Images inside `format` text are sized by `find`, and the SVG draws them as it draws icons.)
     // (Vertical text is a part that loads on demand: the server waits for it when a layer can write vertically.)
-    const shaper = new NotingShaper(style.glyphs);
+    const shaper = new NotingShaper(style.glyphs, [...(style.fonts ?? []), ...fontFaces(o.fonts)]);
     // The map requests the file 0-255 of the font of each symbol layer of the view at its start (`GlyphAtlas.warm`), also when no text needs it (#3730).
     for (const l of layers) if (l.type === 'symbol' && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom && !l.p.font.dd && (l.p.field.dd || l.p.field.eval(tr.zoom) !== '')) shaper.note(l.p.font.eval(tr.zoom));
     if (style.layers.some(l => l.type === 'symbol' && JSON.stringify((l.layout as Record<string, unknown> | undefined)?.['text-writing-mode'] ?? '').includes('vertical'))) await loadColumns().catch((err: Error) => { shaper.noColumns = true; warn(err.message); });
@@ -1120,6 +1163,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const cos = p.dash.dd || p.dash.eval(z) ? 2 : p.cap.eval(z) !== 'round' ? 1 - 1 / (2 * w * w) : p.join.dd || p.join.eval(z) !== 'round' ? 2 * (w / (w + 1)) ** 2 - 1 : -1;
         strictest.set(k, Math.max(strictest.get(k) ?? -1, cos));
     }
+    // (svgParts compiles the sky and the light, after the awaits of the requests, while another render that runs at the
+    // same time can have set its global state for the expressions: #4376.)
+    compileFor(states);
     const parts = svgParts({
         tr, layers, items, pictures, views, labels, sky: style.sky as Record<string, unknown> | undefined, light: style.light, sprite, density: o.highDensity ? 2 : 1, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label,
         rootAttrs, firstView, precision: step,
@@ -1146,7 +1192,12 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
  */
 class NotingShaper extends EstimateShaper {
     files = new Map<string, [stack: string, range: number, advances: number[] | undefined, url: string | undefined]>();
-    constructor(private glyphs?: string) { super(); this.local = !glyphs; this.withGlyphs = !!glyphs; }
+    private faces: {name?: string; ranges: number[][]}[];
+    constructor(private glyphs?: string, faces: FontSource[] = []) { super(); this.local = !glyphs; this.withGlyphs = !!glyphs; this.faces = faces.map(f => ({name: f.name, ranges: codeRanges(f.unicodeRange)})); }
+    /** Whether a face of `font-faces` or `fonts` for a name of the stack covers the code points, so that the map draws them with the face and requests no glyph file (#4204). */
+    private face(stack: string, code: number, last = code) {
+        return stack.split(',').some(name => this.faces.some(f => f.name === name.trim() && f.ranges.some(([a, b]) => code >= a && last <= b)));
+    }
     /**
      * By font stack: the median middle of the ink of the kana and ideographs of its glyph files, in pixels at 24 px above the
      * baseline of the files (`top` minus half the height; #3674).
@@ -1168,7 +1219,7 @@ class NotingShaper extends EstimateShaper {
     }
     exact(ch: string, font: string) {
         const code = ch.codePointAt(0)!, stack = splitFontKey(font)[2], key = stack + '|' + (code >> 8);
-        if (!stack) return;
+        if (!stack || this.face(stack, code)) return;
         let f = this.files.get(key);
         if (!f) {
             const url = this.glyphs?.replace('{fontstack}', encodeURIComponent(stack)).replace('{range}', `${code >> 8 << 8}-${(code >> 8 << 8) + 255}`);
@@ -1179,6 +1230,7 @@ class NotingShaper extends EstimateShaper {
     /** Notes the file 0-255 of a font stack, which the map requests at its start (`GlyphAtlas.warm`). */
     note(names: unknown) {
         const stack = Array.isArray(names) ? names.join(',') : String(names);
+        if (this.face(stack, 0, 255)) return;
         if (!this.files.has(stack + '|0')) this.files.set(stack + '|0', [stack, 0, undefined, this.glyphs?.replace('{fontstack}', encodeURIComponent(stack)).replace('{range}', '0-255')]);
     }
 }
@@ -1341,7 +1393,7 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
 }
 
 /** The options of `renderElement`: those of `renderToSVG` that the description does not give, and the attributes of the element. */
-export interface ElementRenderOptions extends Omit<RenderOptionsBase, 'style' | 'colorScheme' | 'globalState' | 'center' | 'zoom' | 'bearing' | 'pitch' | 'roll' | 'bounds' | 'padding' | 'fitMaxZoom' | 'viewPadding' | 'renderWorldCopies' | 'maxBounds' | 'centerElevation' | 'width' | 'height' | 'images' | 'fontFamily' | 'sources' | 'layers' | 'sprite' | 'terrain' | 'sky' | 'light' | 'data' | 'fonts'> {
+export interface ElementRenderOptions extends Omit<RenderOptionsBase, 'style' | 'colorScheme' | 'globalState' | 'center' | 'zoom' | 'bearing' | 'pitch' | 'roll' | 'bounds' | 'padding' | 'fitMaxZoom' | 'viewPadding' | 'renderWorldCopies' | 'maxBounds' | 'centerElevation' | 'scaleFactor' | 'width' | 'height' | 'images' | 'fontFamily' | 'sources' | 'layers' | 'sprite' | 'terrain' | 'sky' | 'light' | 'data' | 'fonts'> {
     /**
      * The width in CSS pixels that the element has on most screens.
      * @default 800
@@ -1390,7 +1442,7 @@ export function firstViewOptions(description: MapDescription, options: Descripti
         images: d.images as RenderOptionsBase['images'], sources: d.sources, layers: d.layers as RenderOptionsBase['layers'], terrain: rest.terrain === undefined ? d.terrain : rest.terrain, sky: d.sky, light: d.light, sprite: d.sprite, data: d.data, fontFamily: d.fontFamily, fonts: d.fonts as FontFaces | undefined,
         attribution: d.attribution === false ? false : attribution, colorScheme: d.colorScheme ?? 'light', darkModeSelector: d.darkModeSelector, globalState: d.globalState as Record<string, unknown> | null | undefined,
         controls: (d.controls ?? []) as ControlSpec[], locale: d.locale, label: rest.label ?? d.locale?.['Map.Title'], nonce: d.nonce, minZoom: d.minZoom, maxZoom: d.maxZoom, maxPitch: d.maxPitch, projection: d.projection as {type?: unknown} | null | undefined,
-        viewPadding: d.padding, renderWorldCopies: d.renderWorldCopies, maxBounds: d.maxBounds as LngLatBoundsInput | undefined, centerElevation: d.centerElevation,
+        viewPadding: d.padding, renderWorldCopies: d.renderWorldCopies, maxBounds: d.maxBounds as LngLatBoundsInput | undefined, centerElevation: d.centerElevation, scaleFactor: d.scaleFactor,
         attributionOptions: d.attribution === false ? undefined : d.attribution as AttributionOptions | undefined};
 }
 
@@ -1478,6 +1530,8 @@ export interface ImageOptionsBase extends Omit<RenderOptionsBase, 'inlineImages'
      * @default 1
      */
     pixelRatio?: number;
+    /** The projection of the description, which takes the place of the projection of the style, as in `renderFirstView`. With `{type: 'globe'}`, the image draws the globe. */
+    projection?: {type?: unknown} | null;
 }
 /** The result of `renderToImage`: the bytes of the image, its MIME type (`image/jpeg` and others), the URLs of the tiles and the credits. */
 export interface ImageResult {

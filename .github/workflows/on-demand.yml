@@ -1,0 +1,68 @@
+# Jobs that a pull request does not run by itself, started by a label (#4416):
+#
+# - `run: render` runs the job "render" of CI (the render tests and the server render against the map).
+# - `run: safari` runs the Safari job of Browsers on the macOS runner, as a start by hand with safari_only does (the
+#   branch bench-results is not written).
+#
+# The job "label" removes the label at once, so each time the label is added starts one run. It runs no code of the
+# commit. The jobs run on the merge of the pull request with main, as the other runs of a pull request do. A label
+# other than these two starts no job. Only a branch of this repository runs them: a pull request from a fork gets a token
+# that cannot remove the label.
+#
+# This workflow is separate from CI on purpose. CI has the required checks "checks", "browser" and "render" and cancels a
+# run of its group ci-<ref> when a newer one starts, so a run of CI started by a label would cancel the run of the last
+# push, and its skipped jobs would count as passed required checks. Here the checks are named "<job here> / <job of the
+# called workflow>" (for example "run render / render"), and each pull request and label has a concurrency group of its
+# own, as has each called workflow (see their headers).
+name: On demand
+on:
+  pull_request:
+    types: [labeled]
+permissions:
+  contents: read
+concurrency:
+  group: on-demand-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
+  cancel-in-progress: true
+jobs:
+  label:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.label.name == 'run: render' || github.event.label.name == 'run: safari')
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Remove the label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          LABEL: ${{ github.event.label.name }}
+        run: |
+          gh api -X DELETE "repos/$REPO/issues/$PR/labels/$(jq -rn --arg l "$LABEL" '$l | @uri')" > /dev/null
+          echo "The label $LABEL started this run and was removed; add it again for another run." | tee -a "$GITHUB_STEP_SUMMARY"
+
+  render:
+    name: run render
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository && github.event.label.name == 'run: render'
+    # The permissions of the jobs of ci.yml, also of the ones that this call skips (GitHub checks them before the run).
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/ci.yml
+    with:
+      on_demand: render
+
+  safari:
+    name: run safari
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository && github.event.label.name == 'run: safari'
+    # The permissions of the jobs of browsers.yml. The job "publish" asks for contents: write, which GitHub checks before
+    # the run; that job is skipped with safari_only, and the Safari job itself has contents: read.
+    permissions:
+      contents: write
+    uses: ./.github/workflows/browsers.yml
+    with:
+      safari_only: true

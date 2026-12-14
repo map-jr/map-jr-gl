@@ -51,3 +51,20 @@ test('renderFirstView: with colorScheme auto, each file is in resources once', a
     assert.equal(new Set(resources.map(r => r.url)).size, resources.length);
     assert.ok(resources.some(r => r.type === 'Glyphs'));
 });
+
+test('renderFirstView: a face of font-faces that covers a character is neither requested nor preloaded as a glyph file (#4204)', async () => {
+    const requested: string[] = [];
+    const spy = (async (url: string, init?: RequestInit) => { requested.push(url); return (fetch as (u: string, i?: RequestInit) => Promise<Response>)(url, init); }) as typeof globalThis.fetch;
+    const face = (range?: string[]) => ({'Open Sans Semibold': [{url: 'https://maps.test/f.woff2', ...range && {'unicode-range': range}}]});
+    const glyphFiles = (urls: string[]) => urls.filter(u => u.includes('/fonts/'));
+    const covered = await renderFirstView({style: {...style, 'font-faces': face(['U+0000-00FF'])} as never, ...view, fetch: spy});
+    // (The "Noto Sans Bold" section has no face, so its file stays. A character outside U+0000-00FF still asks for its file.)
+    assert.ok(!glyphFiles(requested).some(u => u.includes('Open%20Sans%20Semibold/0-255')), glyphFiles(requested).join());
+    assert.ok(glyphFiles(requested).some(u => u.includes('Noto%20Sans%20Bold/0-255')));
+    assert.ok(!covered.resources.some(r => r.url.includes('Open%20Sans%20Semibold/0-255')), 'no preload of the covered file');
+    // A face for other characters leaves the file.
+    requested.length = 0;
+    const other = await renderFirstView({style: {...style, 'font-faces': face(['U+0400-04FF'])} as never, ...view, fetch: spy});
+    assert.ok(glyphFiles(requested).some(u => u.includes('Open%20Sans%20Semibold/0-255')));
+    assert.ok(other.resources.some(r => r.url.includes('Open%20Sans%20Semibold/0-255')));
+});

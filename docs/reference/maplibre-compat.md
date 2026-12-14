@@ -59,6 +59,7 @@ available, and of the types that differ.
 | `fonts` | `FontFaces` | | Web fonts for labels by `text-font` name, in the shape of [`fonts`](description.md#fonts) of the main API, for example `{'Open Sans': '/fonts/open-sans.woff2'}`. |
 | `fontFamily` | `string` | `'"Noto Sans", "Helvetica Neue", Arial, sans-serif'` | The CSS font family for labels that have no glyph file and no web font. |
 | `loadingGrid` | `boolean \| string` | `false` | Whether the map draws a faint grid where it has no tile to draw yet: see [`loadingGrid`](description.md#loadinggrid) of the main API. `setLoadingGrid` changes it. |
+| `scaleFactor` | `number` | `1` | How many times larger the map draws the text and the icons of every symbol layer: see [`scaleFactor`](description.md#scalefactor) of the main API. `setScaleFactor` changes it. |
 | `nonce` | `string` | | The nonce of a [Content Security Policy](../guide/loading.md#content-security-policy) with `style-src 'nonce-…'`. |
 
 These options of MapLibre GL JS have no effect: `canvasContextAttributes` other than `antialias`, `logoPosition`,
@@ -92,8 +93,18 @@ library" names a member that MapLibre GL JS does not have.
 | Name | Type | Description |
 |---|---|---|
 | `on` | `<T extends keyof MapLayerEventType>(type: T, layerId: string \| string[], listener: (e: MapLayerEventType[T]) => void) => Subscription` | Adds a listener and returns a `Subscription`, as in MapLibre GL JS: `unsubscribe()` removes that listener, as `off` with the same arguments does. |
+| `on` | `<T extends keyof MapEventType>(type: T, listener: (e: MapEventType[T]) => void) => Subscription` | Adds a listener and returns a `Subscription`, as in MapLibre GL JS: `unsubscribe()` removes that listener, as `off` with the same arguments does. |
+| `on` | `(type: string, listener: (e: any) => void) => Subscription` | Adds a listener and returns a `Subscription`, as in MapLibre GL JS: `unsubscribe()` removes that listener, as `off` with the same arguments does. |
+| `on` | `(type: string, layerId: string \| string[], listener: (e: any) => void) => Subscription` | Adds a listener and returns a `Subscription`, as in MapLibre GL JS: `unsubscribe()` removes that listener, as `off` with the same arguments does. |
 | `once` | `<T extends keyof MapEventType>(type: T, listener: (e: MapEventType[T]) => void) => this` | Calls `listener` one time, for the next event of `type`, as in MapLibre GL JS. |
+| `once` | `(type: string, listener: (e: any) => void) => this` | Calls `listener` one time, for the next event of `type`, as in MapLibre GL JS. |
+| `once` | `<T extends keyof MapLayerEventType>(type: T, layerId: string \| string[], listener: (e: MapLayerEventType[T]) => void) => this` | Calls `listener` one time, for the next event of `type`, as in MapLibre GL JS. |
+| `once` | `<T extends keyof MapEventType>(type: T, layerId?: string \| string[]) => Promise<MapEventType[T]>` | Calls `listener` one time, for the next event of `type`, as in MapLibre GL JS. |
+| `once` | `(type: string, layerId?: string \| string[]) => Promise<any>` | Calls `listener` one time, for the next event of `type`, as in MapLibre GL JS. |
 | `off` | `<T extends keyof MapLayerEventType>(type: T, layerId: string \| string[], listener: (e: MapLayerEventType[T]) => void) => this` | Removes a listener that `on` added, as in MapLibre GL JS. |
+| `off` | `<T extends keyof MapEventType>(type: T, listener: (e: MapEventType[T]) => void) => this` | Removes a listener that `on` added, as in MapLibre GL JS. |
+| `off` | `(type: string, listener: (e: any) => void) => this` | Removes a listener that `on` added, as in MapLibre GL JS. |
+| `off` | `(type: string, layerId: string \| string[], listener: (e: any) => void) => this` | Removes a listener that `on` added, as in MapLibre GL JS. |
 | `getSource` | `<T extends Source = Source>(id: string) => T \| undefined` | Returns the specification of the source with this id and the methods of its type, or `undefined` when the style has no such source. |
 | `easeTo` | `(o: EaseToOptions, eventData?: EventData) => this` | Moves the camera to a view with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 | [`setStyle`](#setstyle) | `(style: unknown, options?: StyleSwapOptions) => Promise<void>` | Replaces the style with a style URL or a style object, and returns a promise that settles when the new style has loaded. |
@@ -215,9 +226,10 @@ library" names a member that MapLibre GL JS does not have.
 | `loaded` | `() => boolean` | As in MapLibre: `false` from a call of `setStyle`, a style edit, a source change or a camera move until the next complete frame (the frame that fires `idle`). |
 | `isMoving` | `() => boolean` | Whether the camera moves now, by the user or by a camera method. |
 | `unproject` | `(point: {x: number; y: number} \| [number, number]) => LngLat` | Converts a point of the screen, in CSS pixels from the top left corner of the map, to a position. |
-| `isLocationOccluded` | `(lngLat: LngLatLike) => boolean` | Only in this library: whether the far side of the globe hides a position from the camera. |
+| `isLocationOccluded` | `(lngLat: LngLatLike) => boolean` | Only in this library: whether the far side of the globe or 3D terrain occludes a position from the camera, or the Lambert conformal conic projection does not draw it (the other hemisphere). |
 | `getBounds` | `() => LngLatBounds` | Returns the smallest box that contains the visible map. |
 | `setRenderWorldCopies` | `(copies?: boolean \| null \| undefined) => Map` | Sets whether copies of the world are drawn beside it, as in MapLibre GL JS. |
+| `setScaleFactor` | `(scale: number) => Map` | Only in this library, after Mapbox GL JS: draws the text and the icons of every symbol layer this many times larger and places the labels again (the option `scaleFactor`). |
 | `getRenderWorldCopies` | `() => boolean` | Returns whether copies of the world are drawn beside it. |
 | `setLoadingGrid` | `(grid: string \| boolean) => Map` | Only in this library: sets the faint grid where the map has no tile to draw yet (the option `loadingGrid`). |
 | `setMinZoom` | `(z?: number \| null \| undefined) => Map` | Sets the smallest zoom level that the user can reach. |
@@ -235,7 +247,7 @@ library" names a member that MapLibre GL JS does not have.
 | `isStyleLoaded` | `() => boolean` | Whether the style has loaded. |
 | `areTilesLoaded` | `() => boolean` | Whether the tiles of the current view have loaded. |
 | `triggerRepaint` | `() => void` | Draws the map again in the next frame. |
-| `setProjection` | `(projection?: ProjectionSpecification \| null \| undefined) => Map` | Sets the projection of the style to `'mercator'`, `'globe'`, `'identity'`, `'equal-earth'`, `'equirectangular'` or the name of a projection of `addProjection`. |
+| `setProjection` | `(projection?: ProjectionSpecification \| null \| undefined) => Map` | Sets the projection of the style to `'mercator'`, `'globe'`, `'identity'`, `'equal-earth'`, `'equirectangular'`, `'albers'`, `'lambert-conformal-conic'` or the name of a projection of `addProjection`. |
 | `getProjection` | `() => ProjectionSpecification \| undefined` | The projection of the style as it was given (`undefined` when the style has none), as in MapLibre GL JS. |
 | `removeFeatureState` | `(target: {source: string; sourceLayer?: string; id?: string \| number}, key?: string \| undefined) => Map` | Removes one key of a feature's state, a feature's whole state (no `key`), or all state of a source (no `id`). |
 | `getGlobalState` | `() => Record<string, unknown>` | The values `global-state` expressions read: the style's `state` defaults with anything set since. |

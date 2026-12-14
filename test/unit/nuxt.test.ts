@@ -325,3 +325,12 @@ test('image.fonts: the faces that @nuxt/fonts resolves, and a file, go to the se
     assert.match(seen[0], /^\[map-jr-gl\] E33396 .*gone\.ttf of "Gone"/);
     assert.match(seen[1], /^\[map-jr-gl\] E23396 .*"Missing Sans"/);
 });
+
+test('a nested sky or light that is null does not change the hash of <MapJrImage>, and that of the description does (#4157)', async () => {
+    const {imageKey} = await import('../../src/nuxt-image-key.ts');
+    const entry = (description: Record<string, unknown>) => ({description, width: 800, height: 500, format: 'jpeg' as const, quality: 75, pixelRatios: [1]});
+    const a = await imageKey(entry({style: {version: 8}, globalState: {}, data: {g: {properties: {}}}}));
+    assert.equal(await imageKey(entry({style: {version: 8, sky: null}, globalState: {light: null}, data: {g: {properties: {sky: null}}}})), a);
+    assert.notEqual(await imageKey(entry({style: {version: 8}, sky: null})), a);
+    assert.notEqual(await imageKey(entry({style: {version: 8}, light: null})), a);
+});

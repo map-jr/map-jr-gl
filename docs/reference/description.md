@@ -28,7 +28,7 @@ const map = createMap('map', {
 | [`sources`](#sources) | `Record<string, SourceInput> \| null` | | Sources to add to the style, by id. |
 | [`layers`](#layers) | `LayerInput[] \| null` | | Layers to add to the style, in order. |
 | [`terrain`](#terrain) | `TerrainSpecification \| null` | | 3D terrain from a raster-dem source, for example `{source: 'dem', exaggeration: 1.5}`, in place of the `terrain` of the style. |
-| [`sky`](#sky) | `SkySpecification \| null` | | The sky in place of the `sky` of the style: the gradient above the horizon, the fog on 3D terrain, the atmosphere of the globe and the space around it, for example `{'sky-color': '#88c6fc'}`. |
+| [`sky`](#sky) | `SkySpecification \| null` | | The sky in place of the `sky` of the style: the gradient above the horizon, the fog on 3D terrain, the atmosphere of the globe and space with its stars, for example `{'sky-color': '#88c6fc'}`. |
 | [`light`](#light) | `LightSpecification \| null` | | The light in place of the `light` of the style: the light on `fill-extrusion` layers and the direction of the sun of the atmosphere of the globe, for example `{anchor: 'map', intensity: 0.6}`. |
 | [`transition`](#transition) | `TransitionSpecification \| null` | | The transition of changed paint values in place of the `transition` of the style, as `{duration, delay}` in milliseconds, for example `{duration: 0}` for changes at once. |
 | [`fonts`](#fonts) | `FontFaces \| null` | | Web fonts for labels, by `text-font` name: a URL, or a list of `{url, 'unicode-range'}` as in `font-faces` of the style specification. |
@@ -36,10 +36,13 @@ const map = createMap('map', {
 | [`view`](#view-and-onviewchange) | [`ViewInput`](types.md#viewinput)` \| null` | | A view that the application controls. |
 | [`onViewChange`](#view-and-onviewchange) | `((view: `[`View`](state.md#view)`) => void) \| null` | | Called with the first view once, right after `createMap` returns, and then with the new view at each change of the view. |
 | [`data`](#data) | `Record<string, GeoJSON \| string> \| null` | | GeoJSON data or the URL of GeoJSON, by the id of a GeoJSON source of the style or of `sources`. |
+| [`animations`](#animations) | `LayerAnimation[] \| null` | | Paint values that go between two values, again and again, for example the halo of a location dot that grows and fades. |
+| [`follow`](#follow-and-onfollowend) | `FollowInput \| null` | | The live point that the center of the camera follows at each frame, in the same frame as the point is drawn. |
+| [`onFollowEnd`](#follow-and-onfollowend) | `(() => void) \| null` | | Called when the user or `moveTo` ends the follow of `follow`. |
 | [`images`](#images) | `Record<string, ImageInput> \| null` | | Images for `icon-image` and the pattern properties of style layers, by name: an SVG document as a string, the URL of an image, or `{image, width, height}`. |
 | [`sprite`](#sprite) | [`SpriteInput`](#spriteinput)`[] \| null` | | Sprites to add to the sprite of the style, as `[{id: 'pins', url: 'https://example.com/sprites/pins'}]`. |
 | [`controls`](#controls) | `ControlSpec[] \| null` | | Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. |
-| [`projection`](#projection) | `ProjectionSpecification \| null` | | The projection in place of the `projection` of the style, as `{type: 'globe'}`: `type` is `mercator`, `globe`, `equal-earth`, `equirectangular`, `identity` or a name of `addProjection` (`EPSG:3413`). |
+| [`projection`](#projection) | `ProjectionSpecification \| null` | | The projection in place of the `projection` of the style, as `{type: 'globe'}`: `type` is a built-in name, such as `equal-earth` or `albers`, or a name of `addProjection` (`EPSG:3413`). |
 | [`globalState`](#globalstate) | `Record<string, unknown> \| null` | | Values for the `global-state` expressions of the style, by name, for example `{season: 'winter'}`. |
 | [`interactiveLayers`](#interactivelayers) | `string[] \| null` | | The ids of the style layers that respond to the pointer: their features appear in [`state.hover`](state.md#mapstate) and in `onClick`. |
 | [`hoverState`](#hoverstate) | `boolean \| null` | `false` | Whether the top feature of `interactiveLayers` under the pointer has the feature state `hover: true`, for `feature-state` expressions. |
@@ -51,6 +54,7 @@ const map = createMap('map', {
 | `centerElevation` | `number \| null` | | The height of the map center in meters above sea level, which keeps the camera above the ground at a pitch above 90 when it is high enough. |
 | [`renderWorldCopies`](#renderworldcopies) | `boolean \| null` | `true` | Whether copies of the world are drawn beside it, as in MapLibre GL JS. |
 | [`loadingGrid`](#loadinggrid) | `boolean \| string \| null` | `true` | Whether the map draws a faint grid where it has no tile to draw yet, nor a tile of another zoom level that stands in, so that a movement shows while the tiles load. |
+| [`scaleFactor`](#scalefactor) | `number \| null` | `1` | How many times larger the map draws the text and the icons of every symbol layer, for a reader who wants larger labels. |
 | [`maxBounds`](#maxbounds) | `Bounds \| null` | | A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. |
 | `cursor` | `string \| null` | | The CSS cursor over the map in place of the default, which is `pointer` over a feature of `interactiveLayers`. |
 | [`cooperativeGestures`](#cooperativegestures) | `boolean \| null` | `false` | Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers, for a map in a page that scrolls. |
@@ -86,6 +90,8 @@ ignores a change in a later description. To change one, destroy the map and crea
 | The URL of a style, as a string | Loads the style from that URL. |
 | A style object of the MapLibre style specification | Draws it. |
 | A [`StylePair`](#stylepair), `{light, dark}` | Draws the style that matches the resolved [`colorScheme`](#colorscheme-and-oncolorschemechange), and loads the other style when the scheme changes. |
+
+When the scheme changes, the map keeps the old style, the class `map-jr-dark`, `state.colorScheme` and the global state `color-scheme` as they are until the style of the new scheme is applied, and then changes them together.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -154,6 +160,31 @@ A source has one of the types of the MapLibre style specification, `video` and `
 A `url` of a `vector`, `raster` or `raster-dem` source that ends in `.pmtiles` (the query and the hash are ignored, and the case does not matter) reads a PMTiles archive, for example `url: 'https://example.com/world.pmtiles'`. See [PMTiles](../recipes/pmtiles.md).
 
 To change the features of a GeoJSON source, set them in [`data`](#data). A changed source in `sources` [loads the style again](#style).
+
+A GeoJSON source in `sources` takes one option that the style specification does not have: [`live`](#live), for
+points that move.
+
+### `sparse`
+
+A `vector` source is sparse by default in `@map-jr/map-jr-gl`: where the server answers a tile with HTTP 404, the map
+draws the nearest ancestor tile that the server has, cut to the area of the missing tile. A tileset that leaves out
+empty tiles (open ocean, for example) then shows no holes.
+
+The map requests the ancestors one zoom level at a time until one answers with a tile, so a tile that answers 404 costs
+more requests. The tiles of one view share them. The server render (`renderToSVG`, `renderToImage`) builds
+the tile from its ancestor in the same way. A tile that answers 204 is empty on purpose and draws nothing. A
+source whose server answers 404 for many tiles and that needs no stand-in sets `sparse: false`.
+
+| Value | Result |
+|---|---|
+| `true` or not set | A tile that answers 404 draws its nearest ancestor. This is the default. |
+| `false` | A tile that answers 404 draws nothing. |
+
+`sparse` of the source in the style or in `sources` comes first, then `sparse` of its TileJSON. A key of a source that
+has a `url` and whose value is `undefined` counts as not set, so the TileJSON gives the value (`sparse` and each other
+key). The entry `@map-jr/map-jr-gl/maplibre-compat` keeps `false` as the default, as the style specification and
+MapLibre GL JS do. See
+[A vector tile that the server does not have](maplibre-differences.md#a-vector-tile-that-the-server-does-not-have-and-the-source-property-sparse).
 
 ### Size bounds of files
 
@@ -406,8 +437,11 @@ createMap('map', {
 });
 ```
 
-- When the style has `glyphs`, the labels use the glyph files, and a web font draws only the text that the files do
-  not have. A style without `glyphs` draws all text with the web fonts and the fonts of the browser.
+- When the style has `glyphs`, a web font draws each character that its `unicode-range` covers (all characters
+  without one) for the labels whose `text-font` names it, and the map requests no glyph file for that character, as
+  MapLibre GL JS does. The glyph files draw the other characters. While the web font loads, those labels wait for it.
+  When it fails to load, the glyph files draw its characters. A style without `glyphs` draws all text with the web fonts
+  and the fonts of the browser.
 - The map reads the weight and the style of a font from words such as `Thin`, `Extra Light`, `Bold`, `Semibold`, `Light` and `Italic` in
   its name. The rest of the name is the CSS family. So `Open Sans Semibold Italic` is the family `Open Sans` at
   weight 600 in italic.
@@ -540,6 +574,383 @@ map.update({style, layers, data: {routes: route([-73.95, 40.78])}});
   [Data](../guide/data.md).
 - When a key is removed from `data`, the map removes the source that it created for that key. A layer that still
   uses the source draws nothing, so remove such a layer in the same description.
+
+## `animations`
+
+`animations` animates paint values of layers. Each item names a layer and, for each paint property, the two values
+that the property goes between. The map evaluates the value at each frame and builds no tile again, so a loop costs
+no work on the page. This field exists only in `@map-jr/map-jr-gl`; the compat entry does not have it.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [-74.0035, 40.7066], zoom: 15},
+  data: {
+    me: {
+      type: 'Feature',
+      properties: {},
+      geometry: {type: 'Point', coordinates: [-74.0035, 40.7066]},
+    },
+  },
+  layers: [
+    {
+      id: 'me-halo',
+      type: 'circle',
+      source: 'me',
+      paint: {'circle-color': '#1d6fdc', 'circle-radius': 8},
+    },
+    {
+      id: 'me',
+      type: 'circle',
+      source: 'me',
+      paint: {
+        'circle-color': '#1d6fdc',
+        'circle-radius': 6,
+        'circle-stroke-color': '#fff',
+        'circle-stroke-width': 2,
+      },
+    },
+  ],
+  animations: [
+    {
+      layer: 'me-halo',
+      paint: {'circle-radius': [8, 24], 'circle-opacity': [0.6, 0]},
+      duration: 1500,
+      easing: 'ease-out',
+    },
+  ],
+});
+```
+
+- Only a number or a color is animated. Another property gets the message [E1870](messages.md#e1870) and keeps its
+  value.
+- In a layer of tiles, the value is the same for every feature. A value that reads `get` or `feature-state` gets
+  the message [E11870](messages.md#e11870). In a layer of a [`live`](#live) source, a value can read the properties
+  of the point.
+- The paint property `line-dash-offset` of this library moves the dashes of a line, and an item that animates it
+  makes the dashes move along the line. See [Show a moving location dot that the map follows](../recipes/animation.md), where the route has moving dashes.
+- While an item is in `animations`, its values replace the paint values of the layer. When the item is removed, the
+  layer returns to its own paint value.
+- When the user asks for reduced motion (`prefers-reduced-motion: reduce`), the layer keeps the first of the two
+  values, unless the item has `essential: true`. The map follows a change of the setting while it runs.
+- The map draws no frame for a loop while the element of the map is scrolled out of view, and none while the page is
+  hidden.
+- A map with animations reports `idle` once its style and tiles have loaded: `idle`, `state.idle` and `toBlob()` do
+  not wait for a loop.
+- The code of the animations loads on demand, with one request, at the first item of `animations`, the first
+  [`live`](#live) source or the first [`follow`](#follow-and-onfollowend). A map without them does not request it. See
+  [Loading](../guide/loading.md).
+
+### `LayerAnimation`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `layer` | `string` | | The id of a layer of the style or of `layers`. |
+| `paint` | `Record<string, [unknown, unknown]>` | | For each paint property, the two values that it goes between, for example `{'circle-radius': [8, 24]}`. |
+| `duration` | `number` | | The time of one pass, in milliseconds. |
+| `delay` | `number` | `0` | Moves the start of the passes later, in milliseconds. |
+| `repeat` | `boolean \| 'alternate'` | `true` | `true` starts each pass again at the first value, `'alternate'` goes back and forth, and `false` makes one pass. |
+| `easing` | `'linear' \| 'ease' \| 'ease-out'` | `'linear'` | The curve of a pass. |
+| `essential` | `boolean` | `false` | Whether the animation runs when the user asks for reduced motion. |
+
+## `live`
+
+The option `live` of a GeoJSON source in [`sources`](#sources) says that the source holds points that move. The map
+draws these points itself at each frame instead of cutting them into tiles, and a point glides to each new position.
+The positions arrive through [`data`](#data), as for any GeoJSON source.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const style = 'https://styles.map-jr.org/1/elevation-zero.json';
+const vehicles = positions => ({
+  type: 'FeatureCollection',
+  features: positions.map(p => ({
+    type: 'Feature',
+    id: p.id,
+    properties: {},
+    geometry: {type: 'Point', coordinates: p.at},
+  })),
+});
+const description = positions => ({
+  style,
+  initialView: {center: [-74.0035, 40.7066], zoom: 14},
+  sources: {vehicles: {type: 'geojson', live: {glide: 1000}}},
+  data: {vehicles: vehicles(positions)},
+  layers: [
+    {
+      id: 'vehicles',
+      type: 'circle',
+      source: 'vehicles',
+      paint: {'circle-color': '#d6453d', 'circle-radius': 5},
+    },
+  ],
+});
+
+const map = createMap(
+  'map',
+  description([{id: 'bus-12', at: [-74.0035, 40.7066]}]),
+);
+// One second later, the bus glides to its new position in one second.
+setTimeout(
+  () => map.update(description([{id: 'bus-12', at: [-74.0021, 40.7075]}])),
+  1000,
+);
+```
+
+| Field of `live` | Type | Default | Description |
+|---|---|---|---|
+| `glide` | `number` | `0` | The time in milliseconds that a point takes to move from its last position to a new one of `data`. With `extrapolate`, it is the time of the blend to the new path. |
+| `extrapolate` | `number` | none | The longest time in milliseconds that a point moves on after its last position, from the properties `speed` and `heading` of its feature. Unset, a point stops at each position. See [Extrapolation](#extrapolation). |
+| `trail` | `{positions: number} \| null` | `null` | The line behind each point, which `line` layers of the source draw. See [The trail of a live point](#the-trail-of-a-live-point). |
+| `trail.positions` | `number` | (required) | The number of positions that the line of each point keeps, counted as they arrive in `data`, at most 10,000. |
+
+- A point is the same point when its feature has the same `id` at the top level of the feature. Its number
+  properties move to their new values over the same time, so `circle-radius: ['get', 'size']` grows smoothly. A new
+  id appears at its position, and an id that is gone disappears.
+- A live source draws `Point` features only. A feature without an `id` gets the message
+  [E31870](messages.md#e31870), and a feature that is not a point gets [E21870](messages.md#e21870); the map leaves
+  both out.
+- `circle` and `symbol` layers draw a live source, and `line` layers draw the trails of a source with `trail`. A layer
+  of another type, or a `line` layer of a source without `trail`, gets the message [E51870](messages.md#e51870).
+- A symbol layer draws the icon and the text of each point at its position in each frame, without collision: the
+  symbols of a live source do not hide each other, and the labels of other sources do not avoid them. An icon is drawn
+  as with `icon-allow-overlap` and `icon-ignore-placement` set to `true`, whatever the layer says. Text is drawn only
+  when the layer sets both `text-allow-overlap` and `text-ignore-placement` to `true`; otherwise the map leaves the
+  text out, draws the icon, and gives the message [E4357](messages.md#e4357). `symbol-placement` `line` and
+  `line-center` draw nothing at a point, as for other data.
+- On a symbol layer of a live source, `icon-allow-overlap` or `icon-ignore-placement` set to `false` and
+  `icon-overlap` set to `never` or `cooperative` have no effect. In the development build, each one gives the message
+  [E14357](messages.md#e14357).
+- While a point glides, `icon-rotate` and `text-rotate` turn the short way between their two values, so a
+  heading of 350 that becomes 10 turns by 20 degrees.
+- The data of a live source is a GeoJSON object. A URL gets the message [E41870](messages.md#e41870).
+- Queries find live points where they are drawn now, with their current properties: `onClick`, `state.hover`, `hoverState` and `queryFeatures` report them as they report the features of a tiled layer. A `circle` layer tests a point with its `circle-radius` and `circle-stroke-width` at the zoom of the map. A `symbol` layer tests it with the boxes of its icon and its text as the last frame placed them, so a query finds the point where its icon is drawn.
+- With 3D terrain, a live point stands on the ground at its position, and the terrain in front of it hides it, as it
+  hides a circle of other data.
+- A move of a live point does not keep the map from `idle`.
+
+### Extrapolation
+
+Without `extrapolate`, a point reaches a position only at the end of `glide`. A point fed once a second with
+`glide: 1000` is drawn one interval behind: at 50 km/h, that is 13.9 m. With `extrapolate`, the map draws the point
+where it is now. From each position, the point moves on in a straight line at the velocity of two properties of its
+feature:
+
+| Property | Unit |
+|---|---|
+| `speed` | Meters per second. |
+| `heading` | Degrees clockwise from north. |
+
+These are the units of `GeolocationCoordinates` in the browser, so `coords.speed` and `coords.heading` go into
+`properties` as they are. GTFS Realtime calls the direction `bearing`: write it into `heading`.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const style = 'https://styles.map-jr.org/1/elevation-zero.json';
+// The position of the device. `speed` and `heading` are null when the device
+// does not know them, and the point then stops at each position.
+const me = coords => ({
+  type: 'Feature',
+  id: 'me',
+  properties: {speed: coords.speed, heading: coords.heading},
+  geometry: {type: 'Point', coordinates: [coords.longitude, coords.latitude]},
+});
+let description = {
+  style,
+  initialView: {center: [-74.0035, 40.7066], zoom: 17},
+  // The point moves on for at most 3 s after its last position, and a new
+  // position blends in over 1 s.
+  sources: {me: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}},
+  layers: [
+    {
+      id: 'me',
+      type: 'circle',
+      source: 'me',
+      paint: {'circle-color': '#1d6fdc', 'circle-radius': 6},
+    },
+  ],
+  follow: {source: 'me', id: 'me'},
+  onFollowEnd: () => map.update((description = {...description, follow: null})),
+};
+const map = createMap('map', description);
+
+navigator.geolocation.watchPosition(
+  position =>
+    map.update(
+      (description = {...description, data: {me: me(position.coords)}}),
+    ),
+  error => console.warn(`No position: ${error.message}`),
+  {enableHighAccuracy: true},
+);
+```
+
+- A new position does not make the point jump. Over `glide`, the point turns from the path that it was on to the path
+  of the new position (projective velocity blending). With `glide: 0`, it jumps to each new position and moves on
+  from there.
+- After `extrapolate` milliseconds without a new position, the point stops. When positions stop coming, the point can
+  run past the last one by `speed` times `extrapolate`: 41.7 m at 50 km/h with `extrapolate: 3000`.
+- At a turn or a stop, the point runs on past the corner or the place of the stop until the next position brings it
+  back over `glide`.
+- The map uses the time that the page receives a position: a position that is slow to reach the map thread (a busy tile worker, a loaded device) does not make the point lag. A feed whose positions are several seconds old draws the point
+  behind by that time.
+- A feature without a number in both `speed` and `heading` does not move on, and it glides as it does without
+  `extrapolate`. A feature with a `speed` other than 0 and no `heading`, or a `heading` and no `speed`, gets the
+  message [E14363](messages.md#e14363). A `speed` of 0 needs no `heading`, because `GeolocationCoordinates` gives none
+  then.
+- An `extrapolate` that is not a number above 0 gets the message [E4363](messages.md#e4363), and the points stop at
+  each position.
+- While a point moves on, the map draws a frame each frame, for at most `extrapolate` milliseconds after the last
+  position. It does not keep the map from `idle`, and it still runs when the user asks for reduced motion.
+- With [`follow`](#follow-and-onfollowend), the camera moves with the extrapolated point and stops when the point
+  stops. `follow` does not turn the map with `heading`.
+
+### The trail of a live point
+
+With `trail`, a live source keeps the last positions of each point, and each `line` layer of the source draws them as a
+line that ends where the point is drawn in every frame. The line has no gap behind the point and no part ahead of it,
+also while the point glides and turns. The app sends only the current positions in `data`, as without `trail`.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+// A simulated GPS: a new position of the car each second.
+let step = 0;
+const nextPosition = () => [
+  -74.0063 + 0.00012 * step,
+  40.7041 + 0.00008 * step++,
+];
+const located = lngLat => ({
+  type: 'Feature',
+  id: 'car',
+  properties: {},
+  geometry: {type: 'Point', coordinates: lngLat},
+});
+const start = nextPosition();
+
+const map = createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: start, zoom: 16},
+  // Each point glides for 1 s and keeps its last 600 positions as a line.
+  sources: {
+    car: {type: 'geojson', live: {glide: 1000, trail: {positions: 600}}},
+  },
+  layers: [
+    {
+      id: 'car-trail',
+      type: 'line',
+      source: 'car',
+      layout: {'line-join': 'round', 'line-cap': 'round'},
+      paint: {'line-color': '#2f7fd1', 'line-width': 4},
+    },
+    {
+      id: 'car-dot',
+      type: 'circle',
+      source: 'car',
+      paint: {
+        'circle-radius': 7,
+        'circle-color': '#2f7fd1',
+        'circle-stroke-width': 2,
+        'circle-stroke-color': '#fff',
+      },
+    },
+  ],
+  data: {car: located(start)},
+});
+setInterval(() => map.patch({data: {car: located(nextPosition())}}), 1000);
+```
+
+- The vertices of the line are the places where the glides of the point started. A new position that is the same as
+  the last vertex adds no vertex. The last piece of the line goes from the last vertex to the point, at the place where
+  the point is drawn in the frame.
+- The trail of a point is a `LineString` with the `id` and the properties of the point, so a filter and a value such as
+  `['get', 'color']` work for each point. A point that leaves `data` loses its trail.
+- `positions` counts the positions as they arrive, before the simplification below, so the line covers the same time on
+  a straight road and on a winding one. A value above 10,000 keeps 10,000 and gets the message
+  [E14361](messages.md#e14361). The development build warns with [E4361](messages.md#e4361) when the value is not a
+  whole number of 0 or more. A new value of `positions` takes effect at once, with the positions that the map has.
+- The map simplifies the line for each zoom, as a GeoJSON source does. It computes once how far each vertex moves the
+  line, for each block of 256 positions that is finished, and at each zoom it draws the vertices that move the line by
+  more than 0.375 pixels of a tile 512 pixels wide. From zoom 18 it draws every vertex. The newest block and the last
+  piece are not simplified. On a walk of 1,200 positions with noise of about 2 m, zoom 12 draws about 15% of the
+  vertices of zoom 18.
+- A new position builds the newest block of the line again and not the whole line, so a long trail costs as much for
+  each position as a short one. The trails of up to 8 points share their tiles on the GPU, so the newest blocks of the
+  other points of the group are built with it, and a finished block joins a tile of up to 8 finished blocks, which is
+  built again.
+- A new style or new properties of a point build its whole trail again before the next frame. A new zoom
+  level builds the trails again over the next frames, with about 4 ms of building in each frame, and the map draws the
+  build of the previous zoom until then.
+- A segment longer than 4 tiles of the zoom is built only in and around the view, so a jump of the point across a
+  continent at zoom 22 builds a few vertices and not one for each tile of the way. At a steep pitch the far part of such
+  a segment can be missing. The line of a point has at most 131,072 vertices.
+- `line-gradient` is not drawn on a trail, because the place along the whole line changes as the line grows. The line
+  has its `line-color`, and the layer gets the message [E24361](messages.md#e24361).
+- The dashes of `line-dasharray` start again at each block of 256 positions.
+- Queries find the points of a live source and not its trail.
+- With 3D terrain, the map drapes the trail on the ground as it drapes a line layer of tiles, so the trail lies on the
+  terrain up to the point. While a point glides, the map draws the end of its trail into the ground every 100 ms and
+  not in each frame, so the end of the line can be up to 100 ms of the glide behind the point.
+
+## `follow` and `onFollowEnd`
+
+`follow` names a point of a [`live`](#live) source. While it is set, the center of the camera is that point in every
+frame, in the same frame as the point is drawn, so the point does not shake on the screen. Zoom, bearing and pitch
+stay free: a pinch or the wheel zooms around the point.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const style = 'https://styles.map-jr.org/1/elevation-zero.json';
+const me = at => ({
+  type: 'Feature',
+  id: 'me',
+  properties: {},
+  geometry: {type: 'Point', coordinates: at},
+});
+let description;
+const map = createMap(
+  'map',
+  (description = {
+    style,
+    initialView: {center: [-74.0035, 40.7066], zoom: 16},
+    sources: {me: {type: 'geojson', live: {glide: 1000}}},
+    data: {me: me([-74.0035, 40.7066])},
+    layers: [
+      {
+        id: 'me',
+        type: 'circle',
+        source: 'me',
+        paint: {'circle-color': '#1d6fdc', 'circle-radius': 6},
+      },
+    ],
+    follow: {source: 'me', id: 'me'},
+    // The user dragged the map: stop following, so that the next position does
+    // not move the camera.
+    onFollowEnd: () =>
+      map.update((description = {...description, follow: null})),
+  }),
+);
+```
+
+- A drag, a call of `moveTo` and a new [`view`](#view-and-onviewchange) with another center end the follow. The map
+  then calls `onFollowEnd`. A pinch, the wheel and a tap do not end it.
+- Remove `follow` from the description in `onFollowEnd`. The map does not follow the same point again while `follow`
+  stays the same; set `follow` again to follow it again.
+- While the camera follows, the map calls `onViewChange` at each frame, as for any other move.
+- A move that only follows the point does not keep the map from `idle`: `state.idle` stays `true` once the tiles of
+  the view have loaded, and `toBlob()` does not wait for the end of a glide.
+- Before the point has a position in `data`, the camera does not move.
+
+### `FollowInput`
+
+| Field | Type | Description |
+|---|---|---|
+| `source` | `string` | The id of a GeoJSON source with the option `live`. |
+| `id` | `string \| number` | The `id` of the feature in the data of the source. |
 
 ## `images`
 
@@ -741,6 +1152,8 @@ See [Controls](controls.md) for the functions and their options.
 | `{type: 'vertical-perspective'}` | A globe at every zoom. |
 | `{type: 'equal-earth'}` | The world in the Equal Earth projection, which turns into Mercator between zoom 4 and 8. |
 | `{type: 'equirectangular'}` | The world with longitude as x and latitude as y, which turns into Mercator between zoom 4 and 8. |
+| `{type: 'albers', center: [-96, 37.5], parallels: [29.5, 45.5]}` | The world in the Albers equal-area conic projection, which turns into Mercator between zoom 4 and 8. |
+| `{type: 'lambert-conformal-conic', center: [-96, 37.5], parallels: [33, 45]}` | The hemisphere of the parallels in the Lambert conformal conic projection, which turns into Mercator (the whole world) between zoom 4 and 8. |
 | `{type: 'identity'}` | The flat map in the built-in projection `identity` of MapLibre GL JS 6, for image-space maps. |
 | `{type: 'EPSG:3413'}` | The flat map in a projection that the page registered with [`addProjection`](exports.md#addprojection) under that name. |
 | `{type: 'ESRI:54009'}` | The world in a projection that the page registered with [`addProjection`](exports.md#a-projection-of-the-world-without-a-tile-grid) without a tile grid, which turns into Mercator between zoom 4 and 8. |
@@ -773,6 +1186,42 @@ In `equal-earth`, `equirectangular` and a projection of `addProjection` without 
 - The edge of the world is not smoothed: the outline has no antialiasing.
 - The names `equal-earth` and `equirectangular` are names of this library. MapLibre GL JS 6.21 ships neither, and a
   later MapLibre GL JS may use other names.
+
+`albers` and `lambert-conformal-conic` are conic projections for a map of one country or one region. They follow the
+list above, with these differences:
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `center` | `[number, number]` | `[-96, 37.5]` in `albers`, `[0, 30]` in `lambert-conformal-conic` | The longitude and the latitude of the origin, in degrees. The longitude is the central meridian. |
+| `parallels` | `[number, number]` | `[29.5, 45.5]` in `albers`, `[30, 30]` in `lambert-conformal-conic` | The two standard parallels, in degrees, where the scale is true. Two equal values give a cone with one standard parallel. |
+
+- The central meridian stays at the longitude of `center`, so north is up only there. Away from it, north leans toward
+  the apex of the cone: at 21 degrees east of the central meridian of the default `albers`, by 12.7 degrees. The view
+  does not turn as it pans.
+- The view keeps the world in view, as Equal Earth does, but on the plane of the cone: along each axis, the center
+  stays at the middle of the world while the world is smaller than the view, and the edge of the world does not come
+  inside the view while it is larger. The world goes up to the latitudes of Mercator (85.05 degrees) here. In `albers`
+  the lowest zoom is `minZoom` (-2 by default), where the world is small in the middle of the view.
+- `lambert-conformal-conic` draws only the hemisphere of its parallels, from the equator: the northern hemisphere for
+  parallels north of the equator, and the southern one for parallels south of it. The other hemisphere would be a ring
+  many times larger than this one, so the whole map would not fit a phone. The view does not zoom out past the zoom at
+  which this hemisphere fits the view in width and in height (or past `minZoom`, when that is higher): on a view of
+  390 by 600 pixels with the `center` [-96, 38] and the `parallels` [33, 45], that zoom is -0.05.
+- Between zoom 4 and 8 the cut of `lambert-conformal-conic` moves from the equator past the far pole, and from zoom 8
+  Mercator draws the whole world. Below zoom 4, `view.bounds` stops at the equator, and reaches the pole and all
+  longitudes when the pole is in view. A label anchored in the other hemisphere is not placed, and `isLocationOccluded`
+  (in `@map-jr/map-jr-gl/maplibre-compat`) is `true` there.
+- Below zoom 4, the zoom gives the scale of Mercator at the latitude of `center`, wherever the center of the view is: a
+  pan does not change the size of the world, and each step of a zoom changes it by the same amount. Between zoom 4 and
+  8 the scale goes over to that of Mercator at the center of the view.
+- Below zoom 8, the longitude of the center in the state (`view.center`) stays within 180 degrees of the central
+  meridian, and can be past -180 or 180: `-186` for 174 degrees east with the central meridian -96.
+- `albers` keeps areas. `lambert-conformal-conic` keeps shapes.
+- A `center` or `parallels` that is not two numbers, a latitude past 90, or parallels whose sum is 0 (a cylinder and not
+  a cone) writes a warning once, and the map uses the defaults.
+- The fields take plain values. An `interpolate` on `zoom` between these names and `mercator` is not supported.
+- The names follow `albers` and `lambertConformalConic` of the Mapbox style specification, in the kebab case of the other
+  names of this library. MapLibre GL JS 6.21 has neither.
 
 In `identity`:
 
@@ -925,7 +1374,11 @@ While the tiles of a place load, the map draws a faint grid of small squares the
 flight shows its movement before the tiles arrive.
 
 The grid is drawn only on the tiles of the view where no source has a tile to draw, nor a tile of another zoom level
-that stands in for it. It is drawn over the `background` layers and below the other layers, and it follows the pitch,
+that stands in for it. A tile of a source that only `hillshade` or `color-relief` layers use does not count, so the grid
+also shows where the shading has arrived and the other tiles have not. When the map draws no other source of tiles at
+the current zoom, the tiles of such a source count.
+
+The grid is drawn over the `background` layers and below the other layers, and it follows the pitch,
 the globe and 3D terrain. A map whose style has no source of tiles draws no grid.
 
 | Value | Effect |
@@ -937,6 +1390,31 @@ the globe and 3D terrain. A map whose style has no source of tiles draws no grid
 Each tile is divided into 16 by 16 squares, which are 32 to 64 CSS pixels wide without pitch for a
 source of 512-pixel tiles. The lines are 1.5 CSS pixels wide. With `true`, a style without a `background` layer gets the lines of a white background. In `@map-jr/map-jr-gl/maplibre-compat` the grid is off unless the option
 `loadingGrid` of `new Map` or `setLoadingGrid` turns it on.
+
+## `scaleFactor`
+
+`scaleFactor` draws the text and the icons of every symbol layer that many times larger, so that a page can follow a
+reader's choice of larger labels. The default is 1, which draws the sizes of the style.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const description = {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [-74.0065, 40.7085], zoom: 13.6},
+  scaleFactor: 1.5,
+};
+const map = createMap('map', description);
+// Back to the sizes of the style:
+map.update({...description, scaleFactor: 1});
+```
+
+A change in `update` places the labels again at the new size. It does not load the style or the tiles again. The factor
+multiplies `text-size` and `icon-size`, so `text-offset`, `icon-offset` and the line height grow with it;
+`text-padding`, `icon-padding` and `symbol-spacing` keep their pixels. A value that is not a number above 0 counts as
+1, and the development build warns. The server render (`renderFirstView`, `renderElement`) reads the field too, and
+`<map-jr>` has the attribute `scale-factor`. In `@map-jr/map-jr-gl/maplibre-compat`, the option `scaleFactor` of
+`new Map` and `setScaleFactor` set it.
 
 ## `interactive`
 
@@ -1095,7 +1573,8 @@ const token = sessionStorage.getItem('tiles-token');
 createMap('map', {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   transformRequest: (url, resourceType) =>
-    resourceType === 'Tile' && new URL(url, location.href).host === 'tiles.example.com'
+    resourceType === 'Tile' &&
+    new URL(url, location.href).host === 'tiles.example.com'
       ? {url, headers: {Authorization: 'Bearer ' + token}}
       : undefined,
 });
@@ -1121,6 +1600,14 @@ new function as a change, so a framework can pass a new function in each render.
 | `'auto'` | In a worker when the browser can draw there, and on the main thread otherwise. |
 | `'worker'` | As `'auto'`, and the map warns once when it draws on the main thread instead. |
 | `'main'` | On the main thread. |
+
+A map that draws in a worker moves to the main thread when the worker does not draw or answer within 5 seconds while
+the page is visible. It also moves later, when the worker leaves a question of the map unanswered for more than 10
+seconds in which the page is visible.
+
+In Safari 27.2 on a macOS CI runner, every map that draws in a worker moves in this way. After a move, each new map of the page that makes
+its workers in the same way (the same `workerUrl` or `createWorker`) draws on the main thread from its start, with
+`'auto'` and with `'worker'`. The page keeps this until it is reloaded.
 
 In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), a map with `'auto'` or `'worker'` moves to the main thread
 at its first custom layer (see [Custom layers](maplibre-differences.md#custom-layers)).

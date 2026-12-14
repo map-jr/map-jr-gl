@@ -202,6 +202,8 @@ export class TileBuilder {
     async setGeoJSON(source: string, data: unknown, options?: GeoJSONOptions, maxzoom?: number) {
         const g = await part('geojson'), crs = options?.crs && part('crs').then(p => p.crsReady(options.projection!, options.crs!));
         if (crs) { this.crsWaits.set(source, crs); await crs; }
+        // (The filter and the clusterProperties are compiled after the awaits, when another map or render can have set its global state: #4376.)
+        compileFor(this.states);
         this.geojson.set(source, g.prepareSource(data, options, maxzoom));
     }
     private crsWaits = new Map<string, Promise<unknown>>();

@@ -77,6 +77,9 @@ writing); this brief has the steps.
    cluster issue and for each symptom issue that a test of the pull request shows fixed, and it names each symptom
    that the fix leaves. Then stop.
    The coordinator may send you a CI failure to fix on the same branch.
+   A pull request does not run `render` or Safari. After you open it, add the label `run: render` when the change
+   touches what a map draws, text or `src/server/`, and `run: safari` when it touches the choice of the renderer, the
+   workers or the canvas ("Jobs started by a label" in `docs/development.md`), and give the result in the report.
 
 ## Rules
 

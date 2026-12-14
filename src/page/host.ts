@@ -95,7 +95,54 @@ export type GeoJSON = {type: 'FeatureCollection'; features: readonly GeoJSONFeat
  * A source of the field `sources` of `MapDescription`: a source of the style specification, except that a GeoJSON source
  * needs no `data` when its id is a key of `data` of the description.
  */
-export type SourceInput = SourceSpecification | (Omit<Extract<SourceSpecification, {type: 'geojson'}>, 'data'> & {data?: Extract<SourceSpecification, {type: 'geojson'}>['data']});
+export type SourceInput = SourceSpecification | (Omit<Extract<SourceSpecification, {type: 'geojson'}>, 'data'> & {data?: Extract<SourceSpecification, {type: 'geojson'}>['data']; live?: LiveOptions | null});
+
+/**
+ * The option `live` of a GeoJSON source of `sources`: the source holds points that move, which the map draws itself at
+ * each frame instead of cutting them into tiles. The positions arrive through `data` as usual.
+ */
+export interface LiveOptions {
+    /**
+     * The time in milliseconds that a point takes to move from its last position to a new one of `data`. A point is the
+     * same point when its feature has the same `id`. Its number properties move to their new values in the same time.
+     * With `extrapolate`, it is the time in which the point blends from the path that it was on to the path of the new
+     * position.
+     * @default 0
+     */
+    glide?: number;
+    /**
+     * The longest time in milliseconds that a point moves on after its last position, from the properties `speed` (meters
+     * per second) and `heading` (degrees clockwise from north) of its feature, so that it is drawn where it is now and not
+     * where it was. A feature without both numbers does not move on. Unset, a point stops at each position.
+     */
+    extrapolate?: number;
+    /**
+     * The line behind each point: a `line` layer on this source draws the last positions of each point as a line that ends
+     * where the point is drawn in every frame. Without it the source keeps no line. See {@link LiveTrail}.
+     * @default null
+     */
+    trail?: LiveTrail | null;
+}
+
+/** The field `trail` of {@link LiveOptions} (#4361). */
+export interface LiveTrail {
+    /**
+     * The number of positions that the line of each point keeps, counted as they arrive in `data`, before the map simplifies
+     * the line for the zoom. At most 10,000: a larger number keeps 10,000, with a message.
+     */
+    positions: number;
+}
+
+export type {LayerAnimation} from '../style/style.ts';
+import type {LayerAnimation} from '../style/style.ts';
+
+/** The field `follow` of `MapDescription`: the live point that the center of the camera follows. */
+export interface FollowInput {
+    /** The id of a GeoJSON source with the option `live`. */
+    source: string;
+    /** The `id` of the feature in the data of the source. */
+    id: string | number;
+}
 /**
  * A layer of the field `layers` of `MapDescription`: a style layer of one of the types that the library draws, with
  * `before`. TypeScript checks `type` and the prefix of each name in `paint` and `layout`.
@@ -210,7 +257,11 @@ export const watchHover = (state: Readable<MapState>, fn: (event: MapPointer) =>
 
 /** The fields of `MapDescription` that add to the parts of the style: `sources`, `layers` and `terrain`. */
 type StyleParts = Pick<Given, 'sources' | 'layers' | 'terrain'>;
-const parts = (s: Given): StyleParts => ({sources: s.sources, layers: s.layers, terrain: s.terrain});
+/** The option `live` of a source of the description (#1870), which the style does not get. */
+const liveOf = (s: Given, id: string) => (s.sources?.[id] as {live?: LiveOptions | null} | undefined)?.live;
+const parts = (s: Given): StyleParts => ({sources: s.sources && Object.fromEntries(Object.entries(s.sources).map(([id, v]) => [id, liveOf(s, id) === undefined ? v : (({live: _, ...rest}) => rest)(v as {live?: unknown})])) as StyleParts['sources'], layers: s.layers, terrain: s.terrain});
+/** The `data` of the sources that the map cuts into tiles: a source with the option `live` gets its points in the engine (#1870). */
+const tiled = (s: Given, data: Given['data']) => data && Object.fromEntries(Object.entries(data).filter(([id]) => !liveOf(s, id)));
 /** The fields of `MapDescription` that take the place of a root property of the style of the same name (#4136). */
 const ROOT = ['sky', 'light', 'transition'] as const;
 type Root = typeof ROOT[number];
@@ -274,7 +325,7 @@ export interface MapDescription extends MapSetup {
     terrain?: TerrainSpecification | null;
     /**
      * The sky in place of the `sky` of the style: the gradient above the horizon, the fog on 3D terrain, the atmosphere of
-     * the globe and the space around it, for example `{'sky-color': '#88c6fc'}`. Without this field, the map uses the `sky`
+     * the globe and space with its stars, for example `{'sky-color': '#88c6fc'}`. Without this field, the map uses the `sky`
      * of the style. As with `terrain`, `null` is not the same as leaving the field out: `null` removes the `sky` of the style.
      */
     sky?: SkySpecification | null;
@@ -315,6 +366,22 @@ export interface MapDescription extends MapSetup {
      */
     data?: Record<string, GeoJSON | string> | null;
     /**
+     * Paint values that go between two values, again and again, for example the halo of a location dot that grows and
+     * fades. The map draws them at each frame without work on the page. The code loads on demand at the first item, with
+     * one request. A map with animations still reports `idle` once its style and tiles have loaded.
+     */
+    animations?: LayerAnimation[] | null;
+    /**
+     * The live point that the center of the camera follows at each frame, in the same frame as the point is drawn. Zoom,
+     * bearing and pitch stay free. A drag or a camera move by `moveTo` ends the follow and calls `onFollowEnd`.
+     */
+    follow?: FollowInput | null;
+    /**
+     * Called when the user or `moveTo` ends the follow of `follow`. Remove `follow` from the description here: the map
+     * does not follow the same point again while `follow` stays the same.
+     */
+    onFollowEnd?: (() => void) | null;
+    /**
      * Images for `icon-image` and the pattern properties of style layers, by name: an SVG document as a string, the URL of an image, or `{image, width, height}`.
      * An image here overrides the image of the sprite that has the same name.
      */
@@ -327,9 +394,11 @@ export interface MapDescription extends MapSetup {
     /** Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. */
     controls?: ControlSpec[] | null;
     /**
-     * The projection in place of the `projection` of the style, as `{type: 'globe'}`: `type` is `mercator`, `globe`,
-     * `equal-earth`, `equirectangular`, `identity` or a name of `addProjection` (`EPSG:3413`). Without this field, the map uses the projection of the style. A globe changes to
-     * Mercator between zoom 11 and 12, and `equal-earth` and `equirectangular` between zoom 4 and 8. `identity` is the
+     * The projection in place of the `projection` of the style, as `{type: 'globe'}`: `type` is a built-in name, such as
+     * `equal-earth` or `albers`, or a name of `addProjection` (`EPSG:3413`). The built-in names are `mercator`, `globe`,
+     * `equal-earth`, `equirectangular`, `albers`, `lambert-conformal-conic` and `identity`. Without this field, the map uses the projection of the style. A globe changes to
+     * Mercator between zoom 11 and 12, and `equal-earth`, `equirectangular`, `albers` and `lambert-conformal-conic` between zoom 4 and 8. The two conic
+     * projections take `center` and `parallels`, as `{type: 'albers', center: [-96, 37.5], parallels: [29.5, 45.5]}`. `identity` is the
      * built-in projection of MapLibre GL JS 6 for image-space maps: x is the longitude and y the latitude, tile 0/0/0
      * spans -90..90 on both axes, and the world has no copies.
      */
@@ -385,12 +454,20 @@ export interface MapDescription extends MapSetup {
     renderWorldCopies?: boolean | null;
     /**
      * Whether the map draws a faint grid where it has no tile to draw yet, nor a tile of another
-     * zoom level that stands in, so that a movement shows while the tiles load. `true` takes the color of the lines from the
+     * zoom level that stands in, so that a movement shows while the tiles load. A tile of a source that only `hillshade`
+     * or `color-relief` layers use does not count, unless the map draws no other source of tiles. `true` takes the color of the lines from the
      * background of the style (darker on a light background, lighter on a dark one), a CSS color sets it, and `false`
      * turns the grid off. The grid follows the pitch, the globe and 3D terrain, and a style without a source of tiles has none.
      * @default true
      */
     loadingGrid?: boolean | string | null;
+    /**
+     * How many times larger the map draws the text and the icons of every symbol layer, for a reader who wants larger
+     * labels. A change places the labels again at the new size and does not reload the style. A value that is not a
+     * number above 0 counts as 1.
+     * @default 1
+     */
+    scaleFactor?: number | null;
     /** A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. Without this field, the view has no limit. */
     maxBounds?: Bounds | null;
     /**
@@ -493,7 +570,7 @@ export interface MapState {
     loaded: boolean;
     /** Whether the camera is still and nothing loads. It becomes `false` again when the camera moves or the map loads. */
     idle: boolean;
-    /** Whether the camera moves. */
+    /** Whether the camera moves. It is `true` when `moveTo()` or `fitBounds()` returns with a duration or `fly`, before the map has drawn the first frame of the move, and `view` keeps the old view until then. */
     moving: boolean;
     /** The current view. */
     view: View;
@@ -542,7 +619,7 @@ export interface OverlayOptions {
      */
     closeOnClick?: boolean;
     /**
-     * Whether the user can drag the element. A popup cannot be dragged. To keep a dropped element in place across updates, pass its
+     * Whether the user can drag the element, with the mouse, a finger, a pen or the arrow keys (1 pixel, 10 with Shift) while it has the focus. A popup cannot be dragged. To keep a dropped element in place across updates, pass its
      * new position to `lngLat` in `onDragEnd`.
      * @default false
      */
@@ -553,6 +630,12 @@ export interface OverlayOptions {
     onDrag?: (lngLat: Position) => void;
     /** Called with the position where the element was dropped, `[lng, lat]`. */
     onDragEnd?: (lngLat: Position) => void;
+    /**
+     * The opacity of a marker, from 0 to 1, while 3D terrain or the far side of the globe occludes its position. `1` keeps
+     * it fully shown. A popup keeps its full opacity.
+     * @default 0.2
+     */
+    occludedOpacity?: number;
 }
 /** An element that `overlay` placed on the map. */
 export interface MapOverlay {
@@ -778,20 +861,42 @@ export interface MapInstance {
      */
     querySource(sourceId: string, at?: FeaturePlace | SourceOptions, options?: SourceOptions): Promise<QueriedFeature[]>;
     /**
-     * Calls `listener` with the result of `queryFeatures` now and again each time that the result changes.
-     * @param at A place as for `queryFeatures`, or `undefined` for the whole map.
-     * @param options The options of `queryFeatures`.
+     * Calls `listener` with the result of `queryFeatures` now and again each time that the result changes. The forms are
+     * `watchFeatures(listener)`, `watchFeatures(options, listener)` and `watchFeatures(at, options, listener)`.
      * @param listener Called with the features at the start and after each change of the result.
      * @returns A function that stops the calls.
      */
+    watchFeatures(listener: (features: RenderedFeature[]) => void): () => void;
+    /**
+     * @param options The options of `queryFeatures`.
+     * @param listener Called with the features at the start and after each change of the result.
+     */
+    watchFeatures(options: FeatureOptions, listener: (features: RenderedFeature[]) => void): () => void;
+    /**
+     * @param at A place as for `queryFeatures`, or `undefined` for the whole map.
+     * @param options The options of `queryFeatures`.
+     * @param listener Called with the features at the start and after each change of the result.
+     */
     watchFeatures(at: FeaturePlace | undefined, options: FeatureOptions, listener: (features: RenderedFeature[]) => void): () => void;
     /**
-     * Calls `listener` with the result of `querySource` now and again each time that the result changes.
+     * Calls `listener` with the result of `querySource` now and again each time that the result changes. The forms are
+     * `watchSource(sourceId, listener)`, `watchSource(sourceId, options, listener)` and `watchSource(sourceId, at, options, listener)`.
+     * @param sourceId The id of a source of the style or of `sources`.
+     * @param listener Called with the features at the start and after each change of the result.
+     * @returns A function that stops the calls.
+     */
+    watchSource(sourceId: string, listener: (features: QueriedFeature[]) => void): () => void;
+    /**
+     * @param sourceId The id of a source of the style or of `sources`.
+     * @param options The options of `querySource`.
+     * @param listener Called with the features at the start and after each change of the result.
+     */
+    watchSource(sourceId: string, options: SourceOptions, listener: (features: QueriedFeature[]) => void): () => void;
+    /**
      * @param sourceId The id of a source of the style or of `sources`.
      * @param at A place as for `querySource`, or `undefined` for the tiles of the view.
      * @param options The options of `querySource`.
      * @param listener Called with the features at the start and after each change of the result.
-     * @returns A function that stops the calls.
      */
     watchSource(sourceId: string, at: FeaturePlace | undefined, options: SourceOptions, listener: (features: QueriedFeature[]) => void): () => void;
     /**
@@ -971,7 +1076,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         container, style: spec.style, center: first.center, zoom: first.zoom, bearing: first.bearing, pitch: first.pitch, roll: first.roll,
         // (A `view` from the state has `bounds` too: it is a view, and only `initialView` gives a box to fit.)
         startPadding: spec.padding as PaddingInput | undefined, bounds: spec.view ? undefined : bounds as LngLatBoundsInput, fitBoundsOptions: {padding: fitPadding, maxZoom: fitMaxZoom}, renderer: spec.renderer, fontFamily: spec.fontFamily, interactive: spec.interactive !== false, ...gestureFlags(spec.interactive), antialias: spec.antialias, hash: spec.hash, nonce: spec.nonce, css: GLASS_CSS + LAST_CSS,
-        attributionControl: spec.attribution, minZoom: spec.minZoom, maxZoom: spec.maxZoom, maxPitch: spec.maxPitch, renderWorldCopies: spec.renderWorldCopies, loadingGrid: spec.loadingGrid ?? true,
+        attributionControl: spec.attribution, minZoom: spec.minZoom, maxZoom: spec.maxZoom, maxPitch: spec.maxPitch, renderWorldCopies: spec.renderWorldCopies, loadingGrid: spec.loadingGrid ?? true, scaleFactor: spec.scaleFactor ?? undefined,
     };
     for (const k in options) if ((options as any)[k] === undefined) delete (options as any)[k];
     // (The style is given after the map is made, with a function that adds the `sources`, `layers` and `terrain` of the description when it has loaded.)
@@ -1016,7 +1121,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         const canvas = map.getCanvas(), flags = gestureFlags(value);
         let on = false;
         for (const k of GESTURES) { const x = flags[k] !== false; on ||= x; map[k][x ? 'enable' : 'disable'](); }
-        for (const c of cls('interactive').split(' ')) canvas.classList.toggle(c, on);
+        for (const c of cls(map, 'interactive').split(' ')) canvas.classList.toggle(c, on);
         touchAction = on ? 'none' : '';
         if (!cooperating) canvas.style.touchAction = touchAction;
     };
@@ -1058,10 +1163,13 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const absolute = (faces: FontFaces | undefined) => { const out: FontFaces = {}; for (const f of fontFaces(faces, document.baseURI)) ((out[f.name!] ??= []) as {url: string; 'unicode-range'?: string[]}[]).push({url: f.src, ...(f.unicodeRange ? {'unicode-range': f.unicodeRange.split(', ')} : {})}); return out; };
     const typeError = (id: string, type: string) => setTimeout(() => { if (alive) map.fire('error', {error: dataTypeError(id, type)}); });
     // `style: {light, dark}`: the scheme of the style that the map has (`colorScheme` resolved), and the last description.
-    let styledDark = false, latest = spec;
+    // `held`: a change of the scheme (class, state and global state) that waits for the style of the new scheme (#4113).
+    let styledDark = false, latest = spec, held = false, release = () => {};
     const darkOf = (d: Given) => d.colorScheme === 'dark' || d.colorScheme === 'auto' && autoDark(box, d.darkModeSelector);
     const restyle = (next: Given) => { styled = false; styledDark = darkOf(next); map.setStyle(styleFor(next.style, styledDark) as MapOptions['style'], {transformStyle: (_, style) => {
         styled = true;
+        // (The old style stays in its old scheme until this one is applied; the new scheme reaches the map in the same step.)
+        if (held) { held = false; release(); }
         baseSources = style.sources ?? {};
         styleTerrain = style.terrain ?? null;
         styleRoot = {sky: style.sky, light: style.light, transition: style.transition};
@@ -1088,7 +1196,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         sent.clear();
         check(4, style, parts(next));
         const sprite = absoluteSprites(next.sprite);
-        const made = withData(extended(style, {...parts(next), layers: next.layers && copy(next.layers), sprite}), wantedData, false, typeError);
+        const made = withData(extended(style, {...parts(next), layers: next.layers && copy(next.layers), sprite}), tiled(latest, wantedData), false, typeError);
         madeData.clear();
         for (const id in wantedData) if (!Object.hasOwn(style.sources ?? {}, id) && !Object.hasOwn(next.sources ?? {}, id)) madeData.add(id);
         return made;
@@ -1104,12 +1212,20 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     let dark: MediaQueryList | undefined, watcher: MutationObserver | undefined;
     // The resolved scheme is also the global state property `color-scheme` (#492), unless `globalState` gives that name.
     let forced = false, schemeSent: string | undefined;
-    const paint = () => {
-        const on = darkOf(latest);
+    const showScheme = (on: boolean) => {
         box.classList.toggle('map-jr-dark', on);
         state.set({colorScheme: on ? 'dark' : 'light'});
         if (!forced && schemeSent !== (schemeSent = on ? 'dark' : 'light')) map.setGlobalStateProperty('color-scheme', schemeSent);
-        if (isStylePair(latest.style) && on !== styledDark && alive) { state.set({idle: false}); sent.clear(); restyle(latest); }
+    };
+    release = () => showScheme(styledDark);
+    const paint = () => {
+        const on = darkOf(latest);
+        // (With `style: {light, dark}` the scheme changes when the style of the other scheme is applied: `restyle` calls `paint` again; #4113.)
+        if (isStylePair(latest.style) && on !== styledDark && alive) { held = true; state.set({idle: false}); sent.clear(); return restyle(latest); }
+        if (held) return;
+        box.classList.toggle('map-jr-dark', on);
+        state.set({colorScheme: on ? 'dark' : 'light'});
+        if (!forced && schemeSent !== (schemeSent = on ? 'dark' : 'light')) map.setGlobalStateProperty('color-scheme', schemeSent);
     };
     const watchPage = () => {
         watcher ??= new MutationObserver(records => { if (records.some(r => r.type === 'childList')) watchPage(); paint(); });
@@ -1148,7 +1264,11 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
 
     map.on('load', () => state.set({loaded: true, renderer: map.renderer}));
     // (The map can move from the worker to the main thread after `load`: the new engine reports `idle`; #1840.)
-    map.on('idle', () => state.set({idle: true, ...(state.get().loaded && {renderer: map.renderer})}));
+    map.on('idle', () => { early = false; state.set({idle: true, ...(state.get().moving && !map.isMoving() && {moving: false}), ...(state.get().loaded && {renderer: map.renderer})}); });
+    // `early`: `moveTo` has sent an animation that the engine has not reported yet. The state says `moving` from the call (as
+    // `isMoving()` of MapLibre GL JS does after `easeTo()`), and the next report of the engine, or the end of the move, replaces it.
+    let early = false;
+    const unearly = () => { if (early) { early = false; if (alive && state.get().moving && !map.isMoving()) state.set({moving: false}); } };
     map.on('error', e => {
         const error = e.error instanceof Error ? e.error : new Error(String(e.error));
         // (This listener takes the place of the report of the map itself: an error must not be lost in silence.)
@@ -1157,16 +1277,18 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const moved = (moving: boolean) => {
         const view = viewOf();
         // (A new size of the map changes only `bounds`.)
-        if (same(view, state.get().view) && view.bounds + '' === state.get().view.bounds + '') return state.set({moving, idle: false});
+        // (A move that only follows a live point keeps the map idle, #1870.)
+        const idle = map._followMoving && state.get().idle;
+        if (same(view, state.get().view) && view.bounds + '' === state.get().view.bounds + '') return state.set({moving, idle});
         if (fresh) { run = 0; fresh = false; }
         reported.push(view); run++;
         if (reported.length > 60) reported.shift();
-        state.set({view, moving, idle: false});
+        state.set({view, moving, idle});
         now.onViewChange?.(view);
     };
-    map.on('movestart', () => { fresh = true; moved(true); });
+    map.on('movestart', () => { early = false; fresh = true; moved(true); });
     map.on('move', () => moved(true));
-    map.on('moveend', () => moved(false));
+    map.on('moveend', () => { early = false; moved(false); });
     map.on('resize', () => moved(state.get().moving));
     // The first view is reported once, after `createMap` has returned, unless a move has reported a view before (#1135).
     queueMicrotask(() => {
@@ -1220,13 +1342,18 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // again after a new style, which has the data of the style itself.
     const giveData = () => {
         for (const id in now.data) {
-            const data = now.data[id];
+            const data = now.data[id], live = liveOf(now, id);
             if (sent.get(id) === data) continue;
+            if (live) { sent.set(id, data); map._live(id, data, live.glide, live.extrapolate, live.trail?.positions); continue; }
             const source = map.getSource(id) as {setData?: (data: unknown) => void} | undefined;
             if (source?.setData) { sent.set(id, data); source.setData(data); }
         }
     };
     map.on('styledata', giveData);
+    // (The geolocate control of the main API follows a live point of its own, #4364: its end is not the end of `follow`.
+    // A new `follow` of the description that replaces the old one is not an end either: `own` is set while it is sent.)
+    let own = false;
+    map.on('_followend', e => { const f = (e as {follow?: FollowInput}).follow, d = now.follow; if (!own && f && d && f.source === d.source && f.id === d.id) now.onFollowEnd?.(); });
     // (At `idle`, and not when the style comes: an application can add a layer or a source itself in `load`.)
     map.on('idle', () => check(1));
 
@@ -1379,6 +1506,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             else if (__DEV__ && !state.get().moving && !same(next.view, state.get().view) && !(run && reported.slice(-run).some(v => same(next.view, v)))) check(1190);
         }
         if ((next.loadingGrid ?? true) !== (before?.loadingGrid ?? true) && before) map.setLoadingGrid(next.loadingGrid ?? true);
+        if ((next.scaleFactor ?? 1) !== (before?.scaleFactor ?? 1) && before) map.setScaleFactor(next.scaleFactor ?? 1);
         if (next.minZoom !== before?.minZoom && before) map.setMinZoom(next.minZoom);
         if (next.maxZoom !== before?.maxZoom && before) map.setMaxZoom(next.maxZoom);
         if (next.maxPitch !== before?.maxPitch && before) map.setMaxPitch(next.maxPitch);
@@ -1415,9 +1543,21 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (!next.cooperativeGestures !== !before?.cooperativeGestures) cooperate(!!next.cooperativeGestures);
         if (next.colorScheme !== before?.colorScheme || next.darkModeSelector !== before?.darkModeSelector || !before) scheme(next);
         if (differ(next.interactiveLayers, before?.interactiveLayers) || !next.hoverState !== !before?.hoverState) hover();
+        // The animations (#1870). A source that gets or loses the option `live` gets its data again by the other way.
+        if (differ(next.animations ?? [], before?.animations ?? [])) map._animations(copy(next.animations ?? []));
+        let retrail = false;
+        for (const id of new Set([...Object.keys(next.sources ?? {}), ...Object.keys(before?.sources ?? {})])) {
+            // (A new `trail` takes effect with the positions that the map has: the data goes again, #4361.)
+            if (before && liveOf(next, id) && liveOf(before, id) && liveOf(next, id)!.trail?.positions !== liveOf(before, id)!.trail?.positions) { sent.delete(id); retrail = true; }
+            if (!before || !liveOf(next, id) === !liveOf(before, id)) continue;
+            sent.delete(id);
+            if (liveOf(before, id)) map._live(id, null);
+            else (map.getSource(id) as {setData?: (data: unknown) => void} | undefined)?.setData?.({type: 'FeatureCollection', features: []});
+        }
+        if (differ(next.follow, before?.follow)) { own = true; map._follow(next.follow ? {source: next.follow.source, id: next.follow.id} : null, before?.follow ? {source: before.follow.source, id: before.follow.id} : undefined); own = false; }
         check(2, next, before);
         now = next;
-        if (next.data !== before?.data && !restyled) giveData();
+        if ((next.data !== before?.data || retrail) && !restyled) giveData();
         busy();
     };
     apply(spec);
@@ -1437,6 +1577,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         map.preload = preload === true ? 2000 : preload as number;
         check(3936, name + '()', fly);
         if (fly) map.flyTo({...view, duration, ...(fly === true ? {} : fly)}); else if (duration) map.easeTo({...view, duration}); else map.jumpTo(view);
+        // (An animation is sent: the state says `moving` now, and not at the report of the engine, which can be late.)
+        if (!map.animating()) unearly(); else if (!map.isMoving()) { early = true; state.set({moving: true, idle: false}); }
     };
     const isPosition = (at: FeaturePlace): at is [number, number] => typeof (at as number[])[0] === 'number';
     /** Rejects with the message of the mistake `code`, or with `short` when the checks do not load. */
@@ -1454,6 +1596,18 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (isOptions(at)) { o = at as SourceOptions; at = undefined; }
         check(6, at, {...o, id});
         return map.querySource(id, at as FeaturePlace | undefined, o);
+    };
+    /** Reads the forms of `watchFeatures` and `watchSource`: `(listener)`, `(options, listener)` and `(at, options, listener)`. */
+    const watchArgs = (method: string, args: unknown[]): [FeaturePlace | undefined, any, (features: any[]) => void] => {
+        const listener = args[args.length - 1];
+        if (typeof listener !== 'function' || args.length > 3) {
+            // E4345: The last argument is the listener. The call does not throw: the map fires an "error" event, and the call returns a function that does nothing.
+            reject(4345, method, `${method}(): the last argument is not a function.`).catch(error => { if (alive) map.fire('error', {error}); });
+            return [undefined, {}, () => {}];
+        }
+        if (args.length === 1) return [undefined, {}, listener as any];
+        if (args.length === 2) return isOptions(args[0]) || args[0] == null ? [undefined, args[0] ?? {}, listener as any] : [args[0] as FeaturePlace, {}, listener as any];
+        return [args[0] as FeaturePlace | undefined, args[1] ?? {}, listener as any];
     };
     /** Runs `ask` now and after each change that can change its answer, and gives each new answer to `listener`. */
     const watch = <T extends {layer?: unknown; source: string; id?: unknown; properties: unknown}>(at: FeaturePlace | undefined, source: string | undefined, ask: () => Promise<T[]>, listener: (features: T[]) => void) => {
@@ -1523,7 +1677,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         },
         get description() { return now; },
         getResolvedDescription: () => ({...now, style: map.getStyle() as StyleSpecification ?? now.style, globalState: copy(map.getGlobalState())}),
-        destroy() { if (!alive) return; alive = false; cooperate(false); box.removeEventListener('keydown', input, true); box.removeEventListener('pointerdown', input, true); dark?.removeEventListener('change', paint); watcher?.disconnect(); map.remove(); box.classList.remove('map-jr-glass', 'map-jr-dark'); for (const drop of waiting) drop(); waiting.clear(); },
+        destroy() { if (!alive) return; unearly(); alive = false; cooperate(false); box.removeEventListener('keydown', input, true); box.removeEventListener('pointerdown', input, true); dark?.removeEventListener('change', paint); watcher?.disconnect(); map.remove(); box.classList.remove('map-jr-glass', 'map-jr-dark'); for (const drop of waiting) drop(); waiting.clear(); },
         state,
         queryFeatures,
         setFeatureState(target, value) { if (alive) map.setFeatureState(target, value); },
@@ -1535,8 +1689,14 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             return s.getClusterLeaves(clusterId, options?.limit, options?.offset);
         }),
         querySource,
-        watchFeatures: (at, o, listener) => watch(at, undefined, () => queryFeatures(at, o), listener),
-        watchSource: (id, at, o, listener) => watch(at, id, () => querySource(id, at, o), listener),
+        watchFeatures: (...args: unknown[]) => {
+            const [at, o, listener] = watchArgs('watchFeatures', args);
+            return watch(at, undefined, () => queryFeatures(at, o), listener);
+        },
+        watchSource: (id: string, ...args: unknown[]) => {
+            const [at, o, listener] = watchArgs('watchSource', args);
+            return watch(at, id, () => querySource(id, at, o), listener);
+        },
         queryElevation: (at, options) => map.queryElevation(at, options),
         toBlob: (type, quality) => map.toBlob(type, quality),
         moveTo,
@@ -1549,7 +1709,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             let now = o;
             const make = () => {
                 if (!now.popup) {
-                    const m = new Marker({element, anchor: now.anchor, offset: Array.isArray(now.offset) ? now.offset : undefined, draggable: now.draggable}).setLngLat(now.lngLat).addTo(map);
+                    const m = new Marker({element, anchor: now.anchor, offset: Array.isArray(now.offset) ? now.offset : undefined, draggable: now.draggable, opacityWhenCovered: now.occludedOpacity}).setLngLat(now.lngLat).addTo(map);
                     // (The callbacks of the latest options run, so that a framework can pass a new function each render.)
                     const at = (): Position => { const p = m.getLngLat(); return [p.lng, p.lat]; };
                     m.on('dragstart', () => now.onDragStart?.(at())); m.on('drag', () => now.onDrag?.(at())); m.on('dragend', () => now.onDragEnd?.(at()));
@@ -1572,7 +1732,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
                 now = next;
                 if (!made) return;
                 if (again) { const old = made; made = null; old.remove(); made = make(); return; }
-                if (made instanceof Marker) made.setDraggable(!!next.draggable);
+                if (made instanceof Marker) made.setDraggable(!!next.draggable).setOpacity(undefined, next.occludedOpacity ?? 0.2);
                 if (moved) made.setLngLat(next.lngLat);
             };
             const overlay: MapOverlay = {

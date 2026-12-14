@@ -7,6 +7,259 @@ number, and its entry starts with a section "Breaking changes". See
 `#12` is a link to pull request 12. A change without a number comes from before 2026-11-11, when the repository had
 no pull requests.
 
+## Unreleased
+
+### Breaking changes
+
+- `@map-jr/map-jr-gl`: the elements of a map no longer have the `maplibregl-*` class names, only the `map-jr-*` names.
+  CSS, plugins and tests that select `.maplibregl-*` in a map of the main API (for example `.maplibregl-ctrl-group`)
+  stop matching, and no message says so. Select the `map-jr-*` name instead. A page that also loads the CSS of
+  MapLibre GL JS no longer changes the look of the map. `@map-jr/map-jr-gl/maplibre-compat` keeps both names ([#4510]).
+
+## 0.14.0 (2026-12-13)
+
+This entry covers the changes after 0.13.0 (the tag `v0.13.0`).
+
+### Breaking changes
+
+- `@map-jr/map-jr-gl` and `@map-jr/map-jr-gl/server`: a `vector` source is sparse by default. Where the server answers a tile with HTTP 404, the map
+  draws the nearest ancestor tile in its place, where it drew nothing, so a page can see features at a coarser level
+  there. The map requests the ancestors one zoom level at a time until one answers, so a server that answers 404 for
+  empty tiles gets more tile requests. To keep the earlier behavior, set `sparse: false` on the source in the style, in
+  `sources` or in its TileJSON. A tile that answers 204 still draws nothing, and `@map-jr/map-jr-gl/maplibre-compat`
+  keeps `false` as the default, as MapLibre GL JS does ([#4317]).
+- Both entries: a key of a source with a `url` whose value is `undefined` in the style or in `sources` no longer hides
+  the value of the TileJSON, so the TileJSON gives it, as for a key that is missing ([#4317]).
+- `@map-jr/map-jr-gl`: the map draws a faint grid where it has no tile to draw yet (the new description field
+  `loadingGrid`, default `true`). Pass `loadingGrid: false` for the earlier look. The compat entry keeps the grid off
+  unless `loadingGrid` of `new Map` or `setLoadingGrid` turns it on ([#3965], [#4303]).
+- Both entries: a drag with Ctrl and the right mouse button only tilts the map, as in MapLibre GL JS, where it also
+  turned it. The right button alone still turns and tilts the map. In the compat entry, `rollEnabled: true` makes that
+  drag roll the map ([#3894], [#3881]).
+- Both entries, queries: a polygon of a vector tile with several outer rings is a `MultiPolygon` in `geometry`, where
+  it was a `Polygon`; read both types ([#4455]). A circle layer finds lines and polygons only at their vertices, and a
+  fill layer finds no point, as in MapLibre GL JS ([#4275]).
+- Both entries, GeoJSON clusters: `clusterLeaves` with `limit: 0` and `getClusterLeaves(id, 0)` return 10 points, where
+  they returned all; pass `limit: Infinity` for all. A `MultiPoint` of a clustered source joins the clusters ([#4279]).
+- `@map-jr/map-jr-gl/maplibre-compat`: `new LngLat` throws for a longitude or latitude that is not a number and for a
+  latitude outside -90 to 90 (E4264, E14264), and `wrap()` of -180 gives 180, as in MapLibre GL JS. Check the values
+  before you build a `LngLat` from input ([#4289]).
+- `@map-jr/map-jr-gl/maplibre-compat`, markers and popups now follow MapLibre GL JS:
+  - The default pin has the anchor `center` and the offset `[0, -14]`, so its tip is 6.5 pixels below the position.
+    Pass `anchor: 'bottom', offset: [0, 0]` for the earlier place ([#4320]). A popup of `setPopup` without an offset
+    takes the offsets of MapLibre GL JS and sits higher ([#4315]).
+  - A marker behind 3D terrain is drawn at `opacityWhenCovered` (default 0.2) ([#4245]).
+  - `Popup.getMaxWidth()` returns `undefined` before `addTo` and after `remove()`, a popup adds no element to the page
+    until it has a position and content, `getLngLat()` can return a longitude outside -180 to 180, and the default pin
+    has the role `img` ([#4365]). `addTo` on an open popup fires `close` and `open` and plays no animation ([#4313]).
+- `@map-jr/map-jr-gl`: `moving` of the state is `true` right after `moveTo()` with a duration, where it was `false`
+  until the first frame ([#4170]). For a style pair `{light, dark}`, `colorScheme` of the state and the class
+  `map-jr-dark` change when the map applies the style of the new scheme, not at once; wait for the change in a
+  subscriber of the state ([#4252]).
+- Both entries: a tile, a style or a TileJSON file above 32 MiB, a GeoJSON file above 500 MB, an image tile above
+  4096 × 4096 pixels and an image above 8192 × 8192 pixels fail with a message, where they loaded ([#4091]).
+- `@map-jr/map-jr-gl/server`: a style, TileJSON or GeoJSON file that is not JSON rejects with an `Error` with E4073,
+  where it rejected with a `SyntaxError`. Test the message, not the class of the error ([#4089]).
+- `@map-jr/map-jr-gl/nuxt`: the key of a `<MapJrImage>` image has 32 hexadecimal digits (SHA-256), so the URLs of the
+  images change and the images in a storage from before render once again ([#4094], [#4284]).
+
+### New
+
+- `@map-jr/map-jr-gl`: animations in the renderer. The description field `animations` loops paint values of a layer,
+  the option `live` of a GeoJSON source glides its points from one position to the next (with `extrapolate` from speed
+  and heading, and a `trail` drawn by a line layer), and `follow` keeps the camera on a live point. Circle and symbol
+  layers draw live points, on 3D terrain and in every projection, and queries, `onClick` and `state.hover` find them
+  ([#4172], [#4443], [#4449], [#4450], [#4452], [#4460], [#4442], [#4483], [#4481]). The page stamps each patch of a
+  live source, and the engine extrapolates from that time, so a patch that is slow to reach the worker no longer
+  makes the point lag ([#4490]). See [Animate a map](docs/recipes/animation.md), which also shows moving dashes and an
+  arrow on a live symbol layer ([#4471]).
+- `@map-jr/map-jr-gl`: `querySource` and `queryElevation` are exports that read the tiles of a vector or `raster-dem`
+  source with no map, in a page, a worker or Node. `queryElevation` gives the profile of a line ([#4440]). See
+  [Show the elevation profile of a route](docs/recipes/route-profile.md).
+- Both entries: the projections `albers` and `lambert-conformal-conic`, with `center` and `parallels` ([#4250]).
+- Both entries: the `sky` of a style takes `space-color`, `star-intensity` and `milky-way-intensity`, which draw space,
+  the stars and the Milky Way on the globe and above the horizon of a Mercator map, from a part that loads on demand
+  ([#4127], [#4308], [#4470]). See [Show a sky](docs/recipes/sky.md).
+- Both entries: the paint property `line-dash-offset` moves the dashes of a line, and an animation can move it ([#4444]).
+- `@map-jr/map-jr-gl`: the description fields `sky`, `light` and `transition` replace those of the style, and `null`
+  removes them ([#4156]). The field `scaleFactor` scales all text and icons; the compat entry has the option
+  `scaleFactor` and `setScaleFactor` ([#4243]).
+- Both entries: a source `url` that ends in `.pmtiles` is read as a PMTiles archive, without `pmtiles://` ([#4110]).
+- `@map-jr/map-jr-gl`: `moveTo` with `fly` takes `preload`, which waits for the coarse tiles of the path. Every flight
+  that zooms out by 5 levels or more requests those tiles at its start, in both entries ([#3944]).
+- `@map-jr/map-jr-gl`: `occludedOpacity` of `overlay()` sets the opacity of an element behind 3D terrain or the globe
+  ([#4245]). The arrow keys move a draggable `overlay()` and a draggable compat `Marker` with an element of its own
+  ([#4385]). `watchFeatures(listener)` and `watchSource(sourceId, listener)` need no options ([#4371]).
+- `@map-jr/map-jr-gl/controls`: in the main entry, `geolocate()` draws the dot and the accuracy circle in the canvas,
+  so `toBlob` has them. The dot glides to each position, and while tracking is locked the camera keeps its zoom and
+  follows the dot ([#4448]).
+- `@map-jr/map-jr-gl/nuxt`: `<MapJrImage>` takes `sky`, `light` and `projection`, and `renderToImage` takes
+  `projection` ([#4190]). `@map-jr/map-jr-gl/server` draws `color-relief` layers ([#4242]).
+- `@map-jr/map-jr-gl/maplibre-compat`: the option `globalState` of `new Map()` and of `setStyle` sets the global state
+  ([#4049]).
+- The development build warns for an invalid `sky`, `light`, `transition` or `terrain` of the description ([#4165]).
+
+### Fixed
+
+- Both entries, text and labels: `text-letter-spacing` spaces Hebrew, Devanagari, Thai and Myanmar ([#4395]),
+  `text-field` draws an object or an array as JSON ([#4378], [#4287]), CJK text on a steep line is set in a column
+  ([#4020]), and line labels with `text-offset`, one glyph or images follow MapLibre GL JS ([#4029], [#4003], [#3996],
+  [#4306], [#3889], [#4346]). A label follows its line while a pitched map turns ([#3988]). `text-radial-offset: 0`
+  replaces `text-offset` for `text-variable-anchor` ([#3978]). Local glyphs and faces of `font-faces` are placed and
+  chosen as in MapLibre GL JS ([#4026], [#4137], [#4203]).
+- Both entries, icons: a distance-field icon of a layer with `icon-overlap` is drawn where it falls, not on a whole
+  pixel, as in MapLibre GL JS, and `renderToSVG` does the same ([#4494]). SDF and stretched icons have the halo and the edge of MapLibre GL JS ([#4405], [#4403]),
+  `icon-text-fit-padding` is not scaled by `icon-size` ([#4374]), a fitted icon is not snapped on the axis that it
+  stretches ([#4008], [#4176]), and `addImage` keeps a raster image at its own size ([#3966]).
+- Both entries, globe and 3D terrain: zooms near the edge of the globe and past 85.05° keep their place ([#4129],
+  [#4150]), the atmosphere is drawn under the labels ([#4117]), fill-extrusions are lit along the sphere ([#3974],
+  [#3953]), and a marker or position whose elevation tile has not arrived is not occluded ([#4399]). 3D terrain shows
+  a skirt only from outside its tile ([#3888]), and a ground tile below the minzoom of the elevation lies at 0 m
+  ([#3912]).
+- Both entries, data: a GeoJSON feature with a bad part or a position that is not finite is left out alone ([#4355],
+  [#4279]), and one bad layer, source, sprite entry or font face leaves out only itself instead of the whole style
+  ([#4088], [#4089]). A negative integer property of a vector tile is negative ([#4277]), and a latitude past
+  90° is placed as in MapLibre GL JS ([#3956]). A query does not reject when one tile fails ([#3989]).
+- Both entries, worker renderer: the camera of the page follows the drawn frame on a slow page ([#4248]), a canvas
+  read in a `render` listener in WebKit gets that frame ([#4396]), and a page whose engine worker hung starts later
+  maps on the main thread ([#4214]). Web fonts of one map no longer draw the labels of another map ([#3906]).
+- `@map-jr/map-jr-gl`: `moving` of the state is `true` from the call of `moveTo()` with `fly` and no
+  duration ([#4487]).
+- Both entries, debug collision: the circles of line labels that `keep-upright` turned lie where MapLibre GL JS puts
+  them, up to 2.3 pixels along the line from where they were ([#4484]).
+- `@map-jr/map-jr-gl/maplibre-compat`: a controlled map with `setTransformCameraUpdate` follows its state through a
+  drag, a wheel zoom and a pinch ([#3891], [#3914], [#4115]), a drag that starts on a marker moves the map ([#4314]),
+  `load` fires while a page calls `jumpTo` in each frame ([#4482]), and a custom layer in a flat projection gets the
+  prelude of the plane ([#3899]).
+- Both entries, gestures: a two-finger pan under `cooperativeGestures` has inertia ([#4010]), a touch that ends with no
+  `pointerup` does not stay down ([#3846]), and a press lets a wheel zoom finish ([#4374]).
+- Both entries, speed: a zoom past the deepest level of a source builds the tiles of the next level and shows them when
+  the zoom stops ([#4024], [#4055], [#4298]). A new style keeps the picture of the old one until its tiles are built
+  ([#4122]). A flight requests only the tiles that its view still draws ([#3987]). The programs of the layers of a
+  style link first ([#3890], [#3879], [#4202], [#4384]). An expired tile with the same ETag is not built again
+  ([#3896], [#3930]). Neither entry loads a runtime chunk up front ([#3952]).
+- Both entries, untrusted input: the decoders of tiles, PMTiles archives, MLT, sprites and images bound their sizes
+  and counts ([#4061], [#4084], [#4090], [#4093], [#4099], [#4112]). The Nuxt image route bounds its registry
+  ([#4083]).
+
+[#3846]: https://github.com/map-jr/map-jr-gl/pull/3846
+[#3879]: https://github.com/map-jr/map-jr-gl/pull/3879
+[#3881]: https://github.com/map-jr/map-jr-gl/pull/3881
+[#3888]: https://github.com/map-jr/map-jr-gl/pull/3888
+[#3889]: https://github.com/map-jr/map-jr-gl/pull/3889
+[#3890]: https://github.com/map-jr/map-jr-gl/pull/3890
+[#3891]: https://github.com/map-jr/map-jr-gl/pull/3891
+[#3894]: https://github.com/map-jr/map-jr-gl/pull/3894
+[#3896]: https://github.com/map-jr/map-jr-gl/pull/3896
+[#3899]: https://github.com/map-jr/map-jr-gl/pull/3899
+[#3906]: https://github.com/map-jr/map-jr-gl/pull/3906
+[#3912]: https://github.com/map-jr/map-jr-gl/pull/3912
+[#3914]: https://github.com/map-jr/map-jr-gl/pull/3914
+[#3930]: https://github.com/map-jr/map-jr-gl/pull/3930
+[#3944]: https://github.com/map-jr/map-jr-gl/pull/3944
+[#3952]: https://github.com/map-jr/map-jr-gl/pull/3952
+[#3953]: https://github.com/map-jr/map-jr-gl/pull/3953
+[#3956]: https://github.com/map-jr/map-jr-gl/pull/3956
+[#3965]: https://github.com/map-jr/map-jr-gl/pull/3965
+[#3966]: https://github.com/map-jr/map-jr-gl/pull/3966
+[#3974]: https://github.com/map-jr/map-jr-gl/pull/3974
+[#3978]: https://github.com/map-jr/map-jr-gl/pull/3978
+[#3987]: https://github.com/map-jr/map-jr-gl/pull/3987
+[#3988]: https://github.com/map-jr/map-jr-gl/pull/3988
+[#3989]: https://github.com/map-jr/map-jr-gl/pull/3989
+[#3996]: https://github.com/map-jr/map-jr-gl/pull/3996
+[#4003]: https://github.com/map-jr/map-jr-gl/pull/4003
+[#4008]: https://github.com/map-jr/map-jr-gl/pull/4008
+[#4010]: https://github.com/map-jr/map-jr-gl/pull/4010
+[#4020]: https://github.com/map-jr/map-jr-gl/pull/4020
+[#4024]: https://github.com/map-jr/map-jr-gl/pull/4024
+[#4026]: https://github.com/map-jr/map-jr-gl/pull/4026
+[#4029]: https://github.com/map-jr/map-jr-gl/pull/4029
+[#4049]: https://github.com/map-jr/map-jr-gl/pull/4049
+[#4055]: https://github.com/map-jr/map-jr-gl/pull/4055
+[#4061]: https://github.com/map-jr/map-jr-gl/pull/4061
+[#4083]: https://github.com/map-jr/map-jr-gl/pull/4083
+[#4084]: https://github.com/map-jr/map-jr-gl/pull/4084
+[#4088]: https://github.com/map-jr/map-jr-gl/pull/4088
+[#4089]: https://github.com/map-jr/map-jr-gl/pull/4089
+[#4090]: https://github.com/map-jr/map-jr-gl/pull/4090
+[#4091]: https://github.com/map-jr/map-jr-gl/pull/4091
+[#4093]: https://github.com/map-jr/map-jr-gl/pull/4093
+[#4094]: https://github.com/map-jr/map-jr-gl/pull/4094
+[#4099]: https://github.com/map-jr/map-jr-gl/pull/4099
+[#4110]: https://github.com/map-jr/map-jr-gl/pull/4110
+[#4112]: https://github.com/map-jr/map-jr-gl/pull/4112
+[#4115]: https://github.com/map-jr/map-jr-gl/pull/4115
+[#4117]: https://github.com/map-jr/map-jr-gl/pull/4117
+[#4122]: https://github.com/map-jr/map-jr-gl/pull/4122
+[#4127]: https://github.com/map-jr/map-jr-gl/pull/4127
+[#4129]: https://github.com/map-jr/map-jr-gl/pull/4129
+[#4137]: https://github.com/map-jr/map-jr-gl/pull/4137
+[#4150]: https://github.com/map-jr/map-jr-gl/pull/4150
+[#4156]: https://github.com/map-jr/map-jr-gl/pull/4156
+[#4165]: https://github.com/map-jr/map-jr-gl/pull/4165
+[#4170]: https://github.com/map-jr/map-jr-gl/pull/4170
+[#4172]: https://github.com/map-jr/map-jr-gl/pull/4172
+[#4176]: https://github.com/map-jr/map-jr-gl/pull/4176
+[#4190]: https://github.com/map-jr/map-jr-gl/pull/4190
+[#4202]: https://github.com/map-jr/map-jr-gl/pull/4202
+[#4203]: https://github.com/map-jr/map-jr-gl/pull/4203
+[#4214]: https://github.com/map-jr/map-jr-gl/pull/4214
+[#4242]: https://github.com/map-jr/map-jr-gl/pull/4242
+[#4243]: https://github.com/map-jr/map-jr-gl/pull/4243
+[#4245]: https://github.com/map-jr/map-jr-gl/pull/4245
+[#4248]: https://github.com/map-jr/map-jr-gl/pull/4248
+[#4250]: https://github.com/map-jr/map-jr-gl/pull/4250
+[#4252]: https://github.com/map-jr/map-jr-gl/pull/4252
+[#4275]: https://github.com/map-jr/map-jr-gl/pull/4275
+[#4277]: https://github.com/map-jr/map-jr-gl/pull/4277
+[#4279]: https://github.com/map-jr/map-jr-gl/pull/4279
+[#4284]: https://github.com/map-jr/map-jr-gl/pull/4284
+[#4287]: https://github.com/map-jr/map-jr-gl/pull/4287
+[#4289]: https://github.com/map-jr/map-jr-gl/pull/4289
+[#4298]: https://github.com/map-jr/map-jr-gl/pull/4298
+[#4303]: https://github.com/map-jr/map-jr-gl/pull/4303
+[#4306]: https://github.com/map-jr/map-jr-gl/pull/4306
+[#4308]: https://github.com/map-jr/map-jr-gl/pull/4308
+[#4313]: https://github.com/map-jr/map-jr-gl/pull/4313
+[#4314]: https://github.com/map-jr/map-jr-gl/pull/4314
+[#4315]: https://github.com/map-jr/map-jr-gl/pull/4315
+[#4317]: https://github.com/map-jr/map-jr-gl/pull/4317
+[#4320]: https://github.com/map-jr/map-jr-gl/pull/4320
+[#4346]: https://github.com/map-jr/map-jr-gl/pull/4346
+[#4355]: https://github.com/map-jr/map-jr-gl/pull/4355
+[#4365]: https://github.com/map-jr/map-jr-gl/pull/4365
+[#4371]: https://github.com/map-jr/map-jr-gl/pull/4371
+[#4374]: https://github.com/map-jr/map-jr-gl/pull/4374
+[#4378]: https://github.com/map-jr/map-jr-gl/pull/4378
+[#4384]: https://github.com/map-jr/map-jr-gl/pull/4384
+[#4385]: https://github.com/map-jr/map-jr-gl/pull/4385
+[#4395]: https://github.com/map-jr/map-jr-gl/pull/4395
+[#4396]: https://github.com/map-jr/map-jr-gl/pull/4396
+[#4399]: https://github.com/map-jr/map-jr-gl/pull/4399
+[#4403]: https://github.com/map-jr/map-jr-gl/pull/4403
+[#4405]: https://github.com/map-jr/map-jr-gl/pull/4405
+[#4440]: https://github.com/map-jr/map-jr-gl/pull/4440
+[#4442]: https://github.com/map-jr/map-jr-gl/pull/4442
+[#4443]: https://github.com/map-jr/map-jr-gl/pull/4443
+[#4444]: https://github.com/map-jr/map-jr-gl/pull/4444
+[#4448]: https://github.com/map-jr/map-jr-gl/pull/4448
+[#4449]: https://github.com/map-jr/map-jr-gl/pull/4449
+[#4450]: https://github.com/map-jr/map-jr-gl/pull/4450
+[#4452]: https://github.com/map-jr/map-jr-gl/pull/4452
+[#4455]: https://github.com/map-jr/map-jr-gl/pull/4455
+[#4460]: https://github.com/map-jr/map-jr-gl/pull/4460
+[#4470]: https://github.com/map-jr/map-jr-gl/pull/4470
+[#4471]: https://github.com/map-jr/map-jr-gl/pull/4471
+[#4481]: https://github.com/map-jr/map-jr-gl/pull/4481
+[#4482]: https://github.com/map-jr/map-jr-gl/pull/4482
+[#4483]: https://github.com/map-jr/map-jr-gl/pull/4483
+[#4484]: https://github.com/map-jr/map-jr-gl/pull/4484
+[#4487]: https://github.com/map-jr/map-jr-gl/pull/4487
+[#4490]: https://github.com/map-jr/map-jr-gl/pull/4490
+[#4494]: https://github.com/map-jr/map-jr-gl/pull/4494
+[#4510]: https://github.com/map-jr/map-jr-gl/pull/4510
+
 ## 0.13.0 (2026-12-08)
 
 This entry covers the changes after 0.12.0 (the tag `v0.12.0`).

@@ -89,22 +89,104 @@ export default async function demoMap({page, mode, workerCan}) {
     }));
     check(`[${mode}] easeTo reaches target`, Math.abs(cam[0] - 40) < 0.01 && Math.abs(cam[1] - 15) < 0.01, JSON.stringify(cam));
 
-    // Frames produced while the page's own thread is blocked for a second, mid-animation.
+    // Frames produced while the page's own thread is blocked, mid-animation. The worker renderer makes a frame every few
+    // milliseconds on a fast machine. On a loaded one with software WebGL it can make one frame, or none, in a block of
+    // 1 s, as many as the main thread gets after the block; #4221. So the block starts when the animation runs (two frames
+    // have reached the page), blocks for four frame intervals of the worker (at least 1 s), and counts the frames that
+    // arrive before the next animation frame after the block. A frame after that batch is made after the block, and a fixed wait counted
+    // such frames for the main thread.
     const frames = await page.evaluate(async () => {
-        let moves = 0;
-        window.map.on('move', () => moves++);
-        window.map.easeTo({center: [-73.99, 40.72], duration: 1500});
-        await new Promise(r => setTimeout(r, 100));
-        const start = moves, t0 = performance.now();
-        while (performance.now() - t0 < 1000) { /* simulate a busy page */ }
-        await new Promise(r => setTimeout(r, 0));
-        return moves - start;
+        const stamps = [];
+        window.map.on('move', () => stamps.push(performance.now()));
+        const waitFor = (test, ms) => new Promise(r => { const t0 = performance.now(), poll = () => test() || performance.now() - t0 > ms ? r() : setTimeout(poll, 10); poll(); });
+        window.map.easeTo({center: [-73.99, 40.72], duration: 6000});
+        {
+            await waitFor(() => stamps.length >= 2, 10000);
+            const interval = stamps.length >= 2 ? stamps[1] - stamps[0] : 0, block = Math.min(3000, Math.max(1000, 4 * interval));
+            const start = stamps.length, t0 = performance.now();
+            while (performance.now() - t0 < block) { /* simulate a busy page */ }
+            // (The frames that the worker made during the block arrive as messages after it, and the messages are tasks that
+            // run before the next animation frame of the page. The frames that have arrived at that animation frame are
+            // the ones of the block. The animation frame is requested at the end of the block, so that it runs after the
+            // frame that the main renderer draws first. If no frame has arrived yet, the first one and its batch are awaited.)
+            await new Promise(r => requestAnimationFrame(r));
+            await waitFor(() => stamps.length > start, 5000);
+            const frames = stamps.length - start;
+            await new Promise(r => setTimeout(r, 100));
+            window.blockInfo = {interval, block, stamps: stamps.map(t => Math.round(t - t0))};
+            return frames;
+        }
     });
-    console.log(`INFO  [${mode}] camera frames rendered during a 1s main-thread block: ${frames}`);
+    console.log(`INFO  [${mode}] camera frames rendered during a main-thread block: ${frames} ${JSON.stringify(await page.evaluate(() => window.blockInfo))}`);
     if (mode === 'main') shared.mainFrames = frames;
     // (In Firefox the measurements show that a blocked page also stops the frames of a worker: 1 frame, as on the main thread.)
     else if (!workerCan || browserName === 'firefox') console.log(`INFO  [worker] not tested in this browser: keeps animating while the main thread is blocked (${frames} frames vs ${shared.mainFrames})`);
     else check('[worker] keeps animating while the main thread is blocked', frames > shared.mainFrames, `${frames} frames vs ${shared.mainFrames} on the main thread`);
+
+    // #4063: on a slow page (a `render` listener that is busy for 40 ms, about 24 frames per second) the camera of the page
+    // follows the drawn picture during a wheel zoom. In each `render` the red circle of the canvas is where `project()`
+    // puts its point. With the worker renderer, the `frame` reports of the worker queued up behind the busy listener, so
+    // that `project()` trailed the picture by up to 100 px (Chromium, 3 runs) and the page's zoom settled up to 1 s after
+    // the picture. The circle's center is the centroid of its red pixels. Each frame is measured against the camera of its
+    // own `render`, and the first frame of the zoom must be within 2 px. (The worker drew the next picture while the page
+    // ran `render`, so that on a loaded runner the canvas was 1 to 3 frames ahead of the camera that `render` reads, up to
+    // 35 px (#4296, #4457). A read in `render` got the frame before in WebKit (#4169, #4192), and in Chromium under load in
+    // about one frame of forty, up to 13 px, the first frame of the zoom included (#4480).)
+    const trail = await (async () => {
+        await page.evaluate(async renderer => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'trail-4063', style: 'position:fixed;left:0;top:0;width:800px;height:500px;z-index:10000'}));
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), P = [10.02, 50.01];
+            const m = window.trailMap = new mod.Map({container: el, renderer, attributionControl: false, center: [10, 50], zoom: 11, fadeDuration: 0,
+                style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: P}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'c', type: 'circle', source: 'p', paint: {'circle-color': '#f00', 'circle-radius': 6}}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            const cv = m.getCanvas(), g = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(cv.width, cv.height) : Object.assign(document.createElement('canvas'), {width: cv.width, height: cv.height})).getContext('2d', {willReadFrequently: true}), r = cv.width / el.clientWidth, z0 = m.getZoom();
+            const offs = window.trailOffs = [];
+            m.on('render', () => {
+                if (m.getZoom() === z0) return;
+                g.clearRect(0, 0, cv.width, cv.height); g.drawImage(cv, 0, 0);
+                const d = g.getImageData(0, 0, cv.width, cv.height).data, p = m.project(P);
+                let sw = 0, sx = 0, sy = 0;
+                for (let i = 0; i < d.length; i += 4) { const w = Math.max(0, d[i] - d[i + 1]) / 255; if (w > 0.1) { const k = i / 4; sw += w; sx += w * (k % cv.width + 0.5); sy += w * (Math.floor(k / cv.width) + 0.5); } }
+                offs.push({at: sw < 5 ? null : {x: sx / sw / r, y: sy / sw / r}, p});
+            });
+            m.on('render', () => { const t = performance.now(); while (performance.now() - t < 40) { /* a slow page */ } });
+        }, mode);
+        await page.mouse.move(400, 250);
+        for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, -100); await page.waitForTimeout(40); }
+        await page.waitForFunction(() => !window.trailMap.isMoving(), null, {polling: 100, timeout: 30000}).catch(() => {});
+        return page.evaluate(() => { const offs = window.trailOffs; window.trailMap.remove(); document.getElementById('trail-4063').remove();
+            const d = offs.map(o => !o.at ? Infinity : Math.hypot(o.at.x - o.p.x, o.at.y - o.p.y));
+            return {frames: d.length, first: +(d[0] ?? Infinity).toFixed(2), over2px: d.filter(v => v > 2).length, worst: +Math.max(0, ...d).toFixed(2)}; });
+    })().catch(async e => {
+        // (A throw must not leave the map with the busy `render` listener on the page: every later check would run slowly.)
+        await page.evaluate(() => { window.trailMap?.remove(); document.getElementById('trail-4063')?.remove(); }).catch(() => {});
+        return {error: String(e)};
+    });
+    check(`[${mode}] on a page whose render listener is busy for 40 ms, project() puts a circle within 2 px of where the canvas shows it in the frames of a wheel zoom, the first frame included (#4063, #4480)`,
+        trail.frames >= 3 && trail.first <= 2 && trail.over2px <= trail.frames / 10, JSON.stringify(trail));
+
+    // #4457: on the same busy page, the worker renderer draws no frame while the page runs `render` for the frame before.
+    // Each frame that moves the camera sends one camera report (a `move`) and one `frame` (a `render`), so an ease has no
+    // more `move` events than `render` events. Before the fix the worker drew on while the page was busy, and its pictures
+    // ran ahead of `project()`: about two `move` events for each `render`, as the worker drew at its own rate.
+    const pace = await page.evaluate(async renderer => {
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'pace-4457', style: 'position:fixed;left:0;top:0;width:800px;height:500px;z-index:10000'}));
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const m = new mod.Map({container: el, renderer, attributionControl: false, center: [10, 50], zoom: 11, fadeDuration: 0,
+            style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [10.02, 50.01]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'c', type: 'circle', source: 'p', paint: {'circle-color': '#f00', 'circle-radius': 6}}]}});
+        try {
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            const n = {move: 0, render: 0};
+            m.on('move', () => n.move++);
+            m.on('render', () => { n.render++; const t = performance.now(); while (performance.now() - t < 40) { /* a slow page */ } });
+            await new Promise(r => { m.once('moveend', r); m.easeTo({zoom: 13, duration: 2000}); setTimeout(r, 30000); });
+            return n;
+        } finally { m.remove(); el.remove(); }
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] on a page whose render listener is busy for 40 ms, an ease fires no more move events than render events: the canvas is not ahead of the camera (#4457)`,
+        pace.move >= 3 && pace.move <= pace.render + 1, JSON.stringify(pace));
 
     // Queries read tile data directly: no layer needs to draw the feature, and the place need not be on screen.
     await settle(page);

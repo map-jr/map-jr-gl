@@ -4,7 +4,8 @@
  * the server draws the same view as the map. The map hides the far side of the sphere with the depth buffer; the SVG has
  * none, so the server cuts each line at the horizon and closes each polygon along the circle of the horizon.
  */
-import {EXTENT, mercY, clamp, type TileID, type Transform} from '../geo/geo.ts';
+import {EXTENT, mercY, clamp, type TileID} from '../geo/geo.ts';
+import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {haloSun, rays} from '../geo/globe.ts';
 import {compileProp} from '../style/expr.ts';
 import type {Light} from '../style/style.ts';

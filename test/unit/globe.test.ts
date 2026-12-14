@@ -2,7 +2,8 @@
 // screen and the sphere, hides the far side, picks the tiles in view, and turns into Mercator between zoom 11 and 12.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, globeStops, globenessAt, mercX, mercY} from '../../src/geo/geo.ts';
+import {globeStops, globenessAt, mercX, mercY} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import * as globe from '../../src/geo/globe.ts';
 
 const make = (center: [number, number], zoom: number, bearing = 0, pitch = 0, stops: number[] | null = [0, 1]) => {

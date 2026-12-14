@@ -13,9 +13,9 @@ const typeOf = (style, layer) => style.sources?.[layer.source]?.type;
  * operation, which leaves it out anyway.)
  */
 export const notDrawn = [
-    {row: '`color-relief` and `heatmap` layers', test: s => (s.layers ?? []).some(l => ['color-relief', 'heatmap'].includes(l.type))},
+    {row: '`heatmap` layers', test: s => (s.layers ?? []).some(l => l.type === 'heatmap')},
     // (Every projection other than Mercator, identity, the globe and vertical-perspective, also at a zoom where the map draws it as Mercator.)
-    {row: 'The projections `equal-earth`, `equirectangular` and those of `addProjection`, below the zoom where the map turns them into Mercator', test: s => !!s.projection && !['mercator', 'identity', 'globe', 'vertical-perspective'].includes(s.projection.type)},
+    {row: 'The projections `equal-earth`, `equirectangular`, `albers`, `lambert-conformal-conic` and those of `addProjection`, below the zoom where the map turns them into Mercator', test: s => !!s.projection && !['mercator', 'identity', 'globe', 'vertical-perspective'].includes(s.projection.type)},
     {row: '`raster` layers on `video` and `canvas` sources', test: s => (s.layers ?? []).some(l => l.type === 'raster' && ['video', 'canvas'].includes(typeOf(s, l)))},
     {row: '`raster` layers on an `image` source whose `coordinates` are not a parallelogram in Mercator', test: s => (s.layers ?? []).some(l => l.type === 'raster' && typeOf(s, l) === 'image' && !parallelogram(s.sources[l.source].coordinates, s.zoom ?? 0))},
     {row: '`fill-extrusion` layers with a height above 0', test: s => (s.layers ?? []).some(l => l.type === 'fill-extrusion' && aboveZero(l.paint?.['fill-extrusion-height']))},

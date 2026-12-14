@@ -111,9 +111,36 @@ test('a glyph that empties the full atlas is drawn on the emptied canvas, at a p
     assert.notDeepEqual(atlas.drawn[1].slice(0, 2), atlas.drawn[0].slice(0, 2), 'the next glyph has another place on the canvas');
 });
 
-// Complex text is one glyph for each line (#3044): when the glyph of a later line empties the full atlas, the glyph of
-// an earlier line points to a place of the emptied atlas. The text is shaped again, and the stale result is not cached.
-test('text shaped while the atlas is emptied gets glyphs of the emptied atlas, and so does its cached copy', () => {
+// While the camera moves, the map sets `hold`: a full atlas then keeps its glyphs and is not emptied, and the text that
+// needs more waits. Emptying it placed every label of the view again in one frame.
+test('a full atlas that holds keeps its glyphs: the next glyph waits, and the atlas keeps them after the hold', () => {
+    const atlas = new GlyphAtlas('sans-serif') as any;
+    const fake = (height: number) => ({canvas: {width: 2048, height}, font: '', textBaseline: '', fillStyle: '', clearRect() {}, fillText() {},
+        measureText: () => ({width: 50, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 50, actualBoundingBoxAscent: 50, actualBoundingBoxDescent: 10})});
+    atlas.ctx = fake(128); atlas.newContext = fake;
+    atlas.flush = () => atlas.drawnSent();
+    atlas.hold = true;
+    let i = 0;
+    while (!atlas.keep && i < 5000) atlas.glyph(String.fromCodePoint(0x4e00 + i++), '400|x');
+    assert.equal(atlas.resets, 0, 'the full atlas is not emptied');
+    assert.equal(atlas.keep, true, 'it keeps its glyphs');
+    const first = atlas.glyph(String.fromCodePoint(0x4e00), '400|x');
+    assert.ok(first.w > 0, 'a glyph that it had is still there');
+    atlas.waiting = false;
+    const next = atlas.glyph(String.fromCodePoint(0x4e00 + i + 1), '400|x');
+    assert.deepEqual([next.w, atlas.waiting], [0, true], 'a new glyph waits');
+    atlas.hold = false;
+    atlas.glyph(String.fromCodePoint(0x4e00 + i + 2), '400|x');
+    assert.equal(atlas.resets, 0, 'after the hold the atlas keeps its glyphs until the map empties it');
+    atlas.clear(false, true);
+    assert.equal(atlas.keep, false);
+});
+
+// Complex text is one glyph for each line (#3044), and it takes its place in the atlas when a label that shows it is
+// placed (`commit`, #4504). When the glyph of a later line empties the full atlas, the glyph of an earlier line points to a
+// place of the emptied atlas, and `resets` says so: the map places the labels again, and the text shaped again gets
+// glyphs of the emptied atlas.
+test('complex text takes its places in the atlas at its commit, and text shaped again after a commit that empties the atlas gets glyphs of the emptied atlas', () => {
     const font = '400|x', text = 'မြန်မာ နိုင်ငံ ရန်ကုန်';
     const fake = (height: number) => ({canvas: {width: 2048, height}, font: '', textBaseline: '', fillStyle: '', clearRect() {}, fillText() {},
         measureText: (t: string) => ({width: 20 * t.length, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 100, actualBoundingBoxAscent: 100, actualBoundingBoxDescent: 20})});
@@ -122,15 +149,22 @@ test('text shaped while the atlas is emptied gets glyphs of the emptied atlas, a
         const atlas = new GlyphAtlas('sans-serif') as any;
         atlas.ctx = fake(128); atlas.newContext = fake; atlas.flush = () => atlas.drawnSent();
         for (let i = 0; i < fill; i++) atlas.glyph(String.fromCodePoint(0x4e00 + i), font);
-        const resets = atlas.resets;
-        for (const s of [atlas.shape(text, font, 6, 0), atlas.shape(text, font, 6, 0)]) {
-            assert.ok(s.lines.length > 1, `${s.lines.length} lines`);
-            // A glyph of the current atlas is the one that the atlas keeps for its text.
-            for (const l of s.lines) assert.equal(l.glyphs[0], atlas.glyphs.get(`${font}|${l.text}`), `"${l.text}" after ${fill} glyphs is in the atlas`);
+        const resets = atlas.resets, version = atlas.version;
+        let s = atlas.shape(text, font, 6, 0);
+        assert.ok(s.lines.length > 1, `${s.lines.length} lines`);
+        assert.equal(atlas.version, version, 'shaping alone takes no place in the atlas');
+        assert.equal(atlas.commit(s), true);
+        if (atlas.resets > resets) {
+            across++;
+            s = atlas.shape(text, font, 6, 0);
+            const again = atlas.resets;
+            assert.equal(atlas.commit(s), true);
+            assert.equal(atlas.resets, again, 'the text fits in the emptied atlas');
         }
-        if (atlas.resets > resets) across++;
+        // A glyph of the current atlas is the one that the atlas keeps for its text, and it has its place.
+        for (const l of s.lines) assert.ok(l.glyphs[0] === atlas.glyphs.get(`${font}|${l.text}`) && !atlas.pending.has(l.glyphs[0]), `"${l.text}" after ${fill} glyphs is in the atlas`);
     }
-    assert.ok(across > 0, 'the atlas is emptied while the text is shaped');
+    assert.ok(across > 0, 'the atlas is emptied while the text is committed');
 });
 
 // The first use of a font family can take half a second, so the fonts of the style are looked up before the first
@@ -173,4 +207,15 @@ test('warm() requests the first glyph file of each font stack once, when the sty
     assert.equal(atlas.loading, 0, 'a file that fails counts as arrived');
     atlas.warm(['Noto Sans Regular']);
     assert.equal(urls.length, 2, 'a file is requested once');
+});
+
+// A face of `font-faces` that covers only some of 0-255 leaves the other characters to the glyph file, so warm() still requests
+// the file 0-255; a face that covers all of 0-255 makes it unnecessary (#4139).
+test('warm() skips the first glyph file only for a stack whose face covers all of 0-255 (#4139)', () => {
+    const atlas = new GlyphAtlas('sans-serif') as any, urls: string[] = [];
+    atlas.setGlyphs('https://example.com/{fontstack}/{range}.pbf');
+    atlas.fetchGlyphs = (url: string) => { urls.push(url); return Promise.resolve(new Response(null, {status: 404})); };
+    atlas.faces = new Map([['a', {name: 'Letters', ranges: [[0x61, 0x7a]]}], ['b', {name: 'Latin', ranges: [[0, 0xff]]}]]);
+    atlas.warm(['Letters', 'Latin']);
+    assert.deepEqual(urls, ['https://example.com/Letters/0-255.pbf']);
 });

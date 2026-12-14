@@ -514,6 +514,101 @@ another line. The options of a contour source:
 | `levelKey` | `'level'` | The name of the property that is 1 for a major line. |
 | `maxzoom` | `15` | The most detailed zoom level of the contour tiles. |
 
+### Change the options of a contour source
+
+The object that `map.getSource(id)` returns for a contour source has no method that changes its options. The map draws the lines again after either of these changes:
+
+- In the main entry `@map-jr/map-jr-gl`, call `map.update()` with the complete description, in which the source has the new options.
+- In the entry `@map-jr/map-jr-gl/maplibre-compat`, call `map.setStyle()` with a style in which the source has the new options. Alternatively, call `removeLayer` for each layer of the source and `removeSource`, and then call `addSource` with the new options and `addLayer` for each layer.
+
+**Map Jr**
+
+```js [Map Jr]
+import {createMap} from '@map-jr/map-jr-gl';
+
+const description = {
+  style: 'https://styles.map-jr.org/1/elevation.json',
+  initialView: {center: [7.6586, 45.9763], zoom: 13},
+  sources: {
+    contours: {
+      type: 'contour',
+      source: 'terrarium',
+      thresholds: {11: [100, 500]},
+    },
+  },
+  layers: [
+    {
+      id: 'contour-lines',
+      type: 'line',
+      source: 'contours',
+      'source-layer': 'contours',
+      before: 'water',
+    },
+  ],
+};
+const map = createMap('map', description);
+
+// A line every 50 meters instead of every 100 meters.
+map.update({
+  ...description,
+  sources: {
+    contours: {
+      type: 'contour',
+      source: 'terrarium',
+      thresholds: {11: [50, 250]},
+    },
+  },
+});
+```
+
+**MapLibre**
+
+```js [MapLibre]
+import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
+
+const map = new Map({
+  container: 'map',
+  style: 'https://styles.map-jr.org/1/elevation.json',
+  center: [7.6586, 45.9763],
+  zoom: 13,
+});
+
+map.on('load', () => {
+  map.addSource('contours', {
+    type: 'contour',
+    source: 'terrarium',
+    thresholds: {11: [100, 500]},
+  });
+  map.addLayer(
+    {
+      id: 'contour-lines',
+      type: 'line',
+      source: 'contours',
+      'source-layer': 'contours',
+    },
+    'water',
+  );
+
+  // A line every 50 meters instead of every 100 meters.
+  map.removeLayer('contour-lines');
+  map.removeSource('contours');
+  map.addSource('contours', {
+    type: 'contour',
+    source: 'terrarium',
+    thresholds: {11: [50, 250]},
+  });
+  map.addLayer(
+    {
+      id: 'contour-lines',
+      type: 'line',
+      source: 'contours',
+      'source-layer': 'contours',
+    },
+    'water',
+  );
+});
+```
+
 The server renderer draws contour lines. See [Server rendering](server-rendering.md) for the formats of elevation
 tiles that it reads.
 

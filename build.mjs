@@ -318,7 +318,9 @@ const esm = (input, extra = {}) => ({
 // imports them, and src/control-specs.ts and src/page/host.ts load them with import(). A chunk that a file loads with import()
 // gets a namespace object, which the bundler builds with a helper in a chunk of its own; the file of an entry has its
 // exports and needs no helper, so the compat entry does not load that chunk up front, #2861.)
-const entries = {'map-jr-gl': 'src/index.ts', 'map-jr-gl-controls-more': 'src/controls/controls-more.ts', 'map-jr-gl-maplibre-compat': 'src/maplibre-compat.ts', vue: 'src/vue.ts', react: 'src/react.ts', svelte: 'src/svelte.ts', element: 'src/element.ts', nuxt: 'src/nuxt.ts', 'nuxt-rasteriser-node': 'src/nuxt-rasteriser-node.ts', 'nuxt-rasteriser-wasm': 'src/nuxt-rasteriser-wasm.ts', 'nuxt-cache': 'src/nuxt-cache.ts', 'nuxt-image': 'src/nuxt-image.ts', 'nuxt-image-server': 'src/nuxt-image-server.ts', 'nuxt-image-route': 'src/nuxt-image-route.ts', controls: 'src/control-specs.ts'};
+// (src/tile-query.ts, the standalone `querySource` and `queryElevation` of #4435, is an entry for the same reason: the main
+// entry loads it with import(), and its file has its exports, so the page script needs no helper for a namespace object.)
+const entries = {'map-jr-gl': 'src/index.ts', 'map-jr-gl-controls-more': 'src/controls/controls-more.ts', 'map-jr-gl-tile-query': 'src/tile-query.ts', 'map-jr-gl-maplibre-compat': 'src/maplibre-compat.ts', vue: 'src/vue.ts', react: 'src/react.ts', svelte: 'src/svelte.ts', element: 'src/element.ts', nuxt: 'src/nuxt.ts', 'nuxt-rasteriser-node': 'src/nuxt-rasteriser-node.ts', 'nuxt-rasteriser-wasm': 'src/nuxt-rasteriser-wasm.ts', 'nuxt-cache': 'src/nuxt-cache.ts', 'nuxt-image': 'src/nuxt-image.ts', 'nuxt-image-server': 'src/nuxt-image-server.ts', 'nuxt-image-route': 'src/nuxt-image-route.ts', controls: 'src/control-specs.ts'};
 // (The production files keep the code of each message and its link, and not its text: scripts/message-codes.mjs, #2148.)
 await run(esm(entries), undefined, [messageCodes, controlCss, noColorsOnPage]);
 // The development build of the same entries (`<name>.dev.js`, the `development` condition of package.json). It differs
@@ -355,7 +357,7 @@ for (const f of ['map-jr-gl-standalone', 'map-jr-gl-maplibre-compat-standalone']
 }
 // The server renderer (Node, Cloudflare Workers and other runtimes without a DOM). It draws without WebGL, so of the
 // part `dem` it takes the contour lines and not 3D terrain, which would bring the renderer of WebGL with it (#1849).
-// The parts `globe`, `space`, `subdivide`, `layers`, `query` and `debug` are for the WebGL engine and its tiles only, and the server renderer does not contain them (#2006, #2075, #2215, #2342, #3075). The part `roofs` is for the roofs of the WebGL engine: the server renderer draws the footprint of a building, so its part loads as nothing, and the code is not in the file (#3814).
+// The parts `globe`, `space`, `subdivide`, `layers`, `query`, `debug` and `animate` are for the WebGL engine and its tiles only, and the server renderer does not contain them (#2006, #2075, #2215, #2342, #3075, #1870). The part `roofs` is for the roofs of the WebGL engine: the server renderer draws the footprint of a building, so its part loads as nothing, and the code is not in the file (#3814).
 const contourOnly = {
     name: 'server-dem',
     enforce: 'pre',
@@ -364,7 +366,7 @@ const contourOnly = {
         const edited = new MagicString(code);
         // (The import of src/tiles/contour.ts is written from the folder of src/engine/parts.ts, which can be another folder, #104.)
         const contour = path.posix.relative(path.posix.dirname(partsFile), 'src/' + srcPath('contour.ts')).replace(/^(?!\.)/, './');
-        for (const [part, file, to] of [['dem', 'dem.ts', `import('${contour}')`], ['globe', 'globe.ts'], ['reproject', 'reproject.ts'], ['subdivide', 'subdivide.ts'], ['layers', 'layers-more.ts'], ['query', 'engine-query.ts'], ['debug', 'debug-draw.ts'], ['roofs', 'roof-shapes.ts', 'Promise.resolve()'], ['space', 'space.ts']]) {
+        for (const [part, file, to] of [['dem', 'dem.ts', `import('${contour}')`], ['globe', 'globe.ts'], ['reproject', 'reproject.ts'], ['subdivide', 'subdivide.ts'], ['layers', 'layers-more.ts'], ['query', 'engine-query.ts'], ['debug', 'debug-draw.ts'], ['roofs', 'roof-shapes.ts', 'Promise.resolve()'], ['space', 'space.ts'], ['animate', 'animate.ts']]) {
             const from = new RegExp(`${part}: \\(\\) => import\\('(?:\\.\\.?/)+(?:[\\w-]+/)*${file.replace('.', '\\.')}'\\)`).exec(code);
             if (!from) throw new Error(`build.mjs: ${partsFile} has no line "${part}: () => import('./${file}')".`);
             edited.overwrite(from.index, from.index + from[0].length, `${part}: () => ${to ?? `Promise.reject(Error('${part}'))`}`);
@@ -381,7 +383,8 @@ const contourOnly = {
 // Of src/tiles/exact-pixels.ts, the server renderer needs only `decodePixels` with a decoder: it always has one (`decodeImage`,
 // with a default), and it has no browser that could decode an image or an `ImageBitmap` to decode.
 const serverDrops = {
-    'geo.ts': {Transform: ['perspectiveAt', 'mercToScreen', 'screenToGround', 'fogRange', 'project', 'unproject', 'panned', 'unprojectFlat', 'recenterOnGround', 'setLocationAt']},
+    'geo.ts': {Transform: ['perspectiveAt', 'mercToScreen', 'screenToGround', 'project', 'unproject', 'setLocationAt']},
+    'engine-transform.ts': {EngineTransform: ['fogRange', 'panned', 'unprojectFlat', 'recenterOnGround']},
     'tiles.ts': {TileBuilder: ['loadImage', 'find', 'query']},
     'geojson.ts': {ClusterIndex: ['expansionZoom']},
 };
@@ -470,6 +473,14 @@ if (process.env.COMPILE_HINTS === 'page') {
 // The compat entry does not set the class map-jr-glass, so the files that it loads up front do not have the look of the
 // main API (src/controls/glass-css.ts, #2596).
 for (const f of withStaticImports('map-jr-gl-maplibre-compat.js', fromDist)) if (fromDist(f).includes(':where(.map-jr-glass)')) throw new Error(`build.mjs: dist/${f}, which the compat entry loads up front, has the style sheet of src/controls/glass-css.ts. Only src/page/host.ts and src/server/server-controls.ts may import it.`);
+// The files that an entry loads up front have the camera of the page only (`Transform`). The methods of the camera that
+// only the engine calls are in src/geo/engine-transform.ts: a page-side file that imports it puts them back into the
+// page script (#4424).
+for (const entry of ['map-jr-gl.js', 'map-jr-gl-maplibre-compat.js']) for (const f of withStaticImports(entry, fromDist)) {
+    let sources = [];
+    try { sources = JSON.parse(fromDist(f + '.map')).sources; } catch { /* a file that only passes exports on has no map */ }
+    if (sources.some(s => /(^|\/)geo\/engine-transform\.ts$/.test(s))) throw new Error(`build.mjs: dist/${f}, which dist/${entry} loads up front, contains src/geo/engine-transform.ts. Only the engine, the worker and the server renderer may import it: a file of the page uses Transform of src/geo/geo.ts.`);
+}
 const upfront =[...withStaticImports('map-jr-gl.js', fromDist)];
 // Neither entry loads the chunk of the bundler's helpers up front: a module that is loaded with `import()` and that the
 // files up front contain makes one, and costs a request (src/page/vue-host.ts, the entry map-jr-gl-controls-more above, #2861).

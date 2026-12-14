@@ -157,6 +157,8 @@ export class Point {
     _round() { return this.set(Math.round(this.x), Math.round(this.y)); }
 }
 export class Map extends CoreMap {
+    /** The elements of this map also have the `maplibregl-*` class names (see `cls`). A getter, because the base class names its elements in its constructor. */
+    get _maplibreClasses() { return true; }
     /** As in MapLibre GL JS, a query answers with the old `visibility` and filter of a layer until `idle` (#2364). */
     protected keepsOldQuery = true;
     /** The answers that were asked with the old values are dropped, so the next call asks the engine again. */
@@ -591,6 +593,12 @@ export class Map extends CoreMap {
     /** Returns the step of the zoom that the option `zoomSnap` or `setZoomSnap` set, or 0 when the zoom does not snap. */
     getZoomSnap() { return this.zoomSnap; }
     private zoomSnap = 0;
+    /**
+     * @internal The longitude of the copy of the world that `project` draws at, which `getLngLat()` of a `Marker` and a
+     * `Popup` gives, as MapLibre's `smartWrap` does: the copy nearest the center, or -180..180 without copies of the world
+     * and on the globe (#4311).
+     */
+    shownLng(lng: number) { return this.tr.copies && !this.tr.globeness ? lng + 360 * Math.round((this.tr.lng - lng) / 360) : Math.abs(lng) > 180 ? new LngLat(lng, 0).wrap().lng : lng; }
     private snapped<T extends {zoom?: number}>(o: T, down?: boolean): T {
         const s = this.zoomSnap;
         return o.zoom === undefined || !(s > 0) ? o : {...o, zoom: (down ? Math.floor(o.zoom / s + 1e-10) : Math.round(o.zoom / s)) * s};
@@ -885,6 +893,8 @@ export class Map extends CoreMap {
     }
     /** As in MapLibre GL JS, a GeoJSON source without `buffer` keeps 128 pixels around each tile (the main entry keeps 16). */
     protected geojsonBuffer() { return 128; }
+    // (A vector source without `sparse` is not sparse, as in the style specification and MapLibre GL JS; #4316.)
+    protected sparse() { return false; }
     /** As in MapLibre GL JS, a raster layer without `raster-fade-duration` fades a tile in over 300 ms (the main entry shows it at once). */
     protected rasterFade() { return 300; }
     private keepExpired = false;
@@ -1143,8 +1153,8 @@ export class Map extends CoreMap {
     remove() { super.remove(); this.unfollowClock(); this.getContainer().classList.remove('maplibregl-map'); }
     /** The engine takes the time of `setNow` for its animations while the time is frozen (#3141). */
     private unfollowClock = followClock(at => this.tellNow(at));
-    /** (The time goes as milliseconds since 1970: the clock of a worker that draws starts later than the clock of the page; #3513.) */
-    private tellNow(at: number | null) { this.post({type: 'now', at: at === null ? null : at + performance.timeOrigin}); }
+    /** (The time goes as milliseconds since 1970: the `performance.now()` of a worker starts later than the one of the page, and its `timeOrigin` differs after a step of the system clock; #3513, #4523.) */
+    private tellNow(at: number | null) { this.post({type: 'now', at: at === null ? null : at - performance.now() + Date.now()}); }
     /** Draws the map again in the next frame. */
     redraw() { this.triggerRepaint(); return this; }
     // react-map-gl and other wrappers read these private members of the MapLibre map. They are here only so that

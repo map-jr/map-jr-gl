@@ -36,6 +36,8 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
         gap: ['line-gap-width', 'number', 0],
         pattern: ['line-pattern', 'string', ''],
         dash: ['line-dasharray', 'discrete', null],
+        // (A property of this library, not of the style specification; both entries draw it, #4362.)
+        dashOffset: ['line-dash-offset', 'number', 0],
         cap: ['line-cap', 'string', 'butt'],
         join: ['line-join', 'string', 'miter'],
         miterLimit: ['line-miter-limit', 'number', 2],
@@ -202,13 +204,13 @@ export interface SSROverrides {
     /** Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. */
     layout?: Record<string, unknown>;
     /**
-     * How much of fills and lines to drop in pixels, or the size of a shaded pixel of a `hillshade` layer. In
-     * `renderFirstView` and `renderElement`, the default is 3 for fills and for a `hillshade` layer, and 2 for lines. With `3`,
+     * How much of fills and lines to drop in pixels, or the size of a computed pixel of a `hillshade` or `color-relief` layer. In
+     * `renderFirstView` and `renderElement`, the default is 3 for fills and for a `hillshade` or `color-relief` layer, and 2 for lines. With `3`,
      * the image of a `hillshade` layer is about a seventh of the size of `1` and the relief is blurred. On fills, which include fill-extrusion layers, and on lines, a larger value drops more
      * vertices: a vertex goes when the triangle that it makes with its two neighbors has an area under (`simplify` / 2)²
      * square pixels, so that spikes and zigzags go and corners stay. The first and the last point of each ring and line
      * stay. With a value of 0 or less, only a vertex that rounds to the same point as the one before it goes.
-     * @default `0.6`; `1` on a `hillshade` layer
+     * @default `0.6`; `1` on a `hillshade` or `color-relief` layer
      */
     simplify?: number;
     /**
@@ -382,10 +384,10 @@ function compileOne(l: LayerJSON): CompiledLayer | null {
     };
 }
 
-const ease = (t: number) => 4 * (t < 0.5 ? t * t * t : 3 * (t - t * t) + t * t * t - 0.75);
+export const ease = (t: number) => 4 * (t < 0.5 ? t * t * t : 3 * (t - t * t) + t * t * t - 0.75);
 const numbers = (a: any) => Array.isArray(a) && a.every(x => typeof x == 'number');
 /** The value at `t` between `a` and `b`: numbers, and lists of numbers of one length (a color premultiplied), else `b`. */
-function blend(a: any, b: any, t: number, color: boolean): any {
+export function blend(a: any, b: any, t: number, color: boolean): any {
     if (typeof a == 'number' && typeof b == 'number') return a + (b - a) * t;
     // (A colorArray: each color of two lists of the same length.)
     if (Array.isArray(a?.[0]) && Array.isArray(b?.[0]) && a.length === b.length) return a.map((x: any, i: number) => blend(x, b[i], t, true));
@@ -395,6 +397,33 @@ function blend(a: any, b: any, t: number, color: boolean): any {
     return [0, 1, 2].map(i => alpha && (a[i] * a[3] + (b[i] * b[3] - a[i] * a[3]) * t) / alpha).concat(alpha);
 }
 
+/**
+ * An item of `animations`: paint values of one layer that go between two values, again and again. The map evaluates them
+ * at each frame and builds no tile again.
+ */
+export interface LayerAnimation {
+    /** The id of a layer of the style or of `layers`. */
+    layer: string;
+    /**
+     * For each paint property, the two values that it goes between, for example `{'circle-radius': [8, 24]}`. Each value is
+     * a number or a color. In a tiled layer, the value is the same for every feature; in a layer of a `live` source, a value
+     * can read the properties of the point with `get`.
+     */
+    paint: Record<string, [unknown, unknown]>;
+    /** The time of one pass, in milliseconds. */
+    duration: number;
+    /** Moves the start of the passes later, in milliseconds. @default 0 */
+    delay?: number;
+    /** `true` starts each pass again at the first value, `'alternate'` goes back and forth, and `false` makes one pass. @default true */
+    repeat?: boolean | 'alternate';
+    /** @default 'linear' */
+    easing?: 'linear' | 'ease' | 'ease-out';
+    /**
+     * Whether the animation runs when the user asks for reduced motion (`prefers-reduced-motion: reduce`). Without it, the
+     * layer then keeps the first of the two values. @default false
+     */
+    essential?: boolean;
+}
 /**
  * Paint transitions (#960), as in MapLibre GL JS: a paint value of `l` (compiled from `json`) that differs from the one
  * of the same layer before (`was`, compiled from `old`) goes from the old value to the new one, eased, over the
@@ -414,10 +443,13 @@ export function transition(l: CompiledLayer, json: LayerJSON, was: CompiledLayer
         if (end <= now) continue;
         last = Math.max(last, end);
         // An outline color that the style did not set was the fill color (as in MapLibre GL JS), so it changes from that color.
-        const start = k === 'outline' && l.type === 'fill' && !was.outlined && !was.p.color.dd ? was.p.color : from;
+        // (A transition that has ended starts from its last value: it does not keep the one before it, #4406.)
+        let start: Prop = k === 'outline' && l.type === 'fill' && !was.outlined && !was.p.color.dd ? was.p.color : from;
+        if ((start as any).end <= now) start = (start as any).to;
         l.p[k] = {dd: false, zoom: true, tokens: to.tokens, end, to, eval(zoom, f) {
             const t = clock();
-            if (t >= end) return to.eval(zoom, f);
+            // (As `prior = null` of MapLibre GL JS: the value before goes once the transition has ended.)
+            if (t >= end) { start = to; return to.eval(zoom, f); }
             const a = start.eval(zoom, f);
             return t < begin ? a : blend(a, to.eval(zoom, f), ease((t - begin) / span), kind === 'color' || kind === 'colorArray');
         }} as Prop;

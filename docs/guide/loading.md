@@ -106,13 +106,14 @@ when a map needs it, from the folder of the worker file.
 | `map-jr-gl-worker-vertical.js` | A label whose `text-writing-mode` has `"vertical"` and whose text has ideographs, kana or Hangul. When the part does not load, the map warns once and writes the text horizontally. |
 | `map-jr-gl-worker-mlt.js` | A vector source with `encoding: 'mlt'` (MapLibre Tiles) |
 | `map-jr-gl-worker-globe.js` | A style whose `projection` draws a globe. With `renderer: 'main'`, the page loads the globe as a chunk of the library instead. |
-| `map-jr-gl-worker-space.js` | A globe whose `sky` has `space-color`, `star-intensity` or `milky-way-intensity`: space, the stars and the Milky Way. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |
-| `map-jr-gl-worker-reproject.js` | A style whose `projection` is `'equal-earth'`, `'equirectangular'` or a projection of `addProjection` without a tile grid |
+| `map-jr-gl-worker-space.js` | A map whose `sky` has `space-color`, `star-intensity` or `milky-way-intensity`: space, the stars and the Milky Way. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |
+| `map-jr-gl-worker-reproject.js` | A style whose `projection` is `'equal-earth'`, `'equirectangular'`, `'albers'`, `'lambert-conformal-conic'` or a projection of `addProjection` without a tile grid |
 | `map-jr-gl-worker-crs.js` | A map whose `projection` is a name of `addProjection`, such as `'EPSG:3413'`, and a script that `importScriptInWorkers` runs in the workers |
 | `map-jr-gl-worker-subdivide.js` | A style whose `projection` draws a globe: the tile workers cut the tiles along the grid of the globe with it |
 | `map-jr-gl-worker-layers.js` | A style with a layer of the type `heatmap`, `hillshade` or `color-relief`. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |
 | `map-jr-gl-worker-query.js` | The queries of features. A map loads it after its first `idle`, or at a query before that. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |
 | `map-jr-gl-worker-debug.js` | The debug drawing of the compat entry, such as `showCollisionBoxes = true`. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |
+| `map-jr-gl-worker-animate.js` | A description with `animations`, `follow` or a source with the option `live`. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |
 | `map-jr-gl-worker-colors.js` | The table of the CSS color names, in a browser without `OffscreenCanvas` in workers (Safari before 16.4, WebKit on Windows). Other browsers do not load it. |
 
 Copy every `map-jr-gl-worker*.js` file of `node_modules/@map-jr/map-jr-gl/dist/` into one folder under its own name, so that a part
@@ -162,7 +163,10 @@ has a `Retry-After` header, the map waits at least that long before the next req
 origin reads the header only when the tile server lists it in `Access-Control-Expose-Headers`.
 
 A response with the status 404
-is not an error: the map treats the tile as empty and does not request it again.
+is not an error, and the map does not request the tile again. In `@map-jr/map-jr-gl`, a `vector` source is sparse by
+default, so the map draws the nearest ancestor tile in place of the missing tile (see
+[`sparse`](../reference/description.md#sparse)). A vector source with `sparse: false` and a vector source of
+`@map-jr/map-jr-gl/maplibre-compat` without `sparse: true` draw nothing there.
 
 A tile that fails is reported once to `onError` of `@map-jr/map-jr-gl` and to the `error` event of
 `@map-jr/map-jr-gl/maplibre-compat`, at its first failure. The retries report nothing. The map reports `loaded` and
@@ -289,7 +293,7 @@ Import the entry from the CDN with the version in the URL. The map finds the wor
 
 ```js
 const {createMap} = await import(
-  'https://unpkg.com/@map-jr/map-jr-gl@0.13.0/dist/map-jr-gl.js'
+  'https://unpkg.com/@map-jr/map-jr-gl@0.14.0/dist/map-jr-gl.js'
 );
 
 // The page has <div id="map" style="height: 400px"></div>.
