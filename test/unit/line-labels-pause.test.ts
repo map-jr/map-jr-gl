@@ -1,5 +1,5 @@
 // The line labels of a dense tile take about 100 ms to shape on a phone (Cairo, 1612 line labels in one tile): a moving
-// map shapes them in slices, `pause` of `lineLabels`, and the result is the same as that of one run (#3960).
+// map shapes them in slices, `pause` of `lineLabels`, and the result is the same as that of one run (#4533).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {lineLabels} from '../../src/labels/placement.ts';
