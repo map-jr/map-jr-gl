@@ -3,6 +3,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {forbiddenKeys} from '../../scripts/check-wrangler-config.mjs';
 import {sandboxHost, sandboxOrigin} from '../../website/app/utils/sandbox.ts';
 
 const file = (path: string) => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
@@ -32,6 +33,16 @@ test('site: the configuration of map-jr-sandbox names no script and no build, an
     assert.match(config, /"pattern":\s*"sandbox\.map-jr\.org",\s*"custom_domain":\s*true/);
     assert.match(config, /"workers_dev":\s*false/);
     const workflow = file('.github/workflows/site.yml');
-    assert.match(workflow, /for config in website\/wrangler\.jsonc website\/sandbox\/wrangler\.jsonc; do/);
+    assert.match(workflow, /node scripts\/check-wrangler-config\.mjs website\/wrangler\.jsonc website\/sandbox\/wrangler\.jsonc/);
     assert.match(workflow, /deploy --config sandbox\/wrangler\.jsonc/);
+});
+
+test('site: the check of wrangler.jsonc finds "main" and "build" however the key is written (#4463)', () => {
+    assert.deepEqual(forbiddenKeys(file('website/wrangler.jsonc')), []);
+    assert.deepEqual(forbiddenKeys(file('website/sandbox/wrangler.jsonc')), []);
+    assert.deepEqual(forbiddenKeys('{"main": "x.js"}'), ['main']);
+    assert.deepEqual(forbiddenKeys('{"\\u006dain": "x.js"}'), ['main']);
+    assert.deepEqual(forbiddenKeys('{"a": {"b\\u0075ild": {"command": "x"}}}'), ['a.build']);
+    // Comments, trailing commas and a "//" inside a string do not confuse it.
+    assert.deepEqual(forbiddenKeys('{\n// "main": 1\n"u": "http://x", /* "build": 1 */ "env": {"main": 2,},}'), ['env.main']);
 });
