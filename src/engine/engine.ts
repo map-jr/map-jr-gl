@@ -2841,7 +2841,7 @@ export class Engine {
         if (cameraChanged || animating !== this.moving || proposed) {
             this.lastCamera = camera;
             this.moving = animating;
-            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, follow: this.followOnly || undefined, tiles: complete && !this.spritePending && !this.atlas.loading, seq: this.seq, at: frozen === null ? Date.now() - performance.now() + now : performance.timeOrigin + frozen,
+            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, follow: this.followOnly || undefined, tiles: complete && !this.spritePending && !this.atlas.loading, seq: this.seq, at: Date.now() - performance.now() + (frozen ?? now),
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
         const labelWork = fading || this.placeDirty || !!this.placeJob;
