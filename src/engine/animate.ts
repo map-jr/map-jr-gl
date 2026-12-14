@@ -26,7 +26,7 @@ type Item = LayerAnimation & {still?: boolean};
  * its new position (`x1`, `y1`), which moves on at the velocity `vx1`, `vy1` of `speed` and `heading`. Each path moves on
  * for at most `ext` ms (`extrapolate`). `until`: the time after which the point stands still.
  */
-interface LiveState { id: string | number; x0: number; y0: number; x1: number; y1: number; vx0: number; vy0: number; vx1: number; vy1: number; p0: Record<string, unknown>; p1: Record<string, unknown>; t0: number; span: number; ext: number; until: number }
+interface LiveState { id: string | number; x0: number; y0: number; x1: number; y1: number; vx0: number; vy0: number; vx1: number; vy1: number; p0: Record<string, unknown>; p1: Record<string, unknown>; t0: number; span: number; ext: number; until: number; /** The past positions of the feature member `trail` (lng, lat pairs), which a new trail starts with (#4587). */ h?: number[] }
 /** A live point at a time (see `liveAt`). On its way it also has the part of the way `t` and the feature with its properties at the start and at the end (`ends`). */
 type LiveAt = {x: number; y: number; f: Feature; vx?: number; vy?: number; t?: number; ends?: [Feature, Feature]};
 /**
@@ -60,7 +60,7 @@ export function animate(this: any, c: Extract<Command, {type: 'animations' | 'li
         let positions = c.data == null ? 0 : Math.max(0, Math.floor(+c.trail!) || 0);
         if (positions > 10000) { warnOnce(`E14361 sources: "live.trail.positions" of the source "${c.source}" is ${c.trail}, and a trail keeps at most 10000 positions, so it keeps 10000. Write a number up to 10000, or put the older positions in a source without "live".`); positions = 10000; }
         trails.set(c.source, positions);
-        setLive.call(this, c.source, c.data == null ? null : points(c.source, c.data), c.glide, c.extrapolate, c.at);
+        setLive.call(this, c.source, c.data == null ? null : points(c.source, c.data, positions), c.glide, c.extrapolate, c.at);
         track.call(this, c.source, positions);
         if (had !== !!positions) restyle.call(this);
     }
@@ -74,9 +74,12 @@ export function animate(this: any, c: Extract<Command, {type: 'animations' | 'li
 }
 
 /** A point of a live source: its id, its place and its properties. */
-interface LivePoint { id: string | number; lngLat: [number, number]; properties: Record<string, unknown> }
-/** The points of the GeoJSON of a live source. A feature with no `id`, or one that is not a point, is left out with a message. */
-function points(source: string, data: any): LivePoint[] {
+interface LivePoint { id: string | number; lngLat: [number, number]; properties: Record<string, unknown>; h?: number[] }
+/**
+ * The points of the GeoJSON of a live source. A feature with no `id`, or one that is not a point, is left out with a message.
+ * With a trail of `n` positions, the feature member `trail` gives the last `n` past positions of a point (#4587).
+ */
+function points(source: string, data: any, n: number): LivePoint[] {
     const out: LivePoint[] = [];
     if (typeof data == 'string') { warnOnce(`E41870 data: the source "${source}" has the option "live", which takes GeoJSON objects and not a URL. Load the GeoJSON with fetch() and pass the object.`); return out; }
     for (const f of data?.type === 'FeatureCollection' ? data.features ?? [] : [data]) {
@@ -84,7 +87,17 @@ function points(source: string, data: any): LivePoint[] {
         const geometryType = g?.type ?? 'feature without geometry';
         if (geometryType !== 'Point' || !Array.isArray(at)) { warnOnce(`E21870 data: the source "${source}" has the option "live", which draws Point features only, and a ${geometryType} is left out. Put lines and polygons in a source without "live".`); continue; }
         if (f.id == null) { warnOnce(`E31870 data: a feature of the source "${source}" has no "id", and the option "live" needs one to move the point. Give each feature an "id" at the top level of the feature.`); continue; }
-        out.push({id: f.id, lngLat: [+at[0], +at[1]], properties: f.properties ?? {}});
+        // (The data comes from other parties: only the last `n` entries are read, and a trail with an entry that is not a
+        // position is left out with a message.)
+        let h: number[] | undefined, past = f.trail;
+        if (past != null) {
+            if (!n) warnOnce(`E14587 data: a feature of the source "${source}" has "trail", which a source reads only with "live.trail". Give the source live: {trail: {positions: …}}, or leave out "trail".`);
+            else if (!Array.isArray(past) || (h = past.slice(-n).flatMap(q => [+q?.[0], +q?.[1]])).some((v, i) => !Number.isFinite(v) || i % 2 && Math.abs(v) > 90)) {
+                warnOnce(`E24587 data: the feature "${f.id}" of the source "${source}" has a "trail" that is not a list of positions [lng, lat], so its trail starts empty. Write for example trail: [[-74.01, 40.70], [-74.0, 40.71]].`);
+                h = undefined;
+            }
+        }
+        out.push({id: f.id, lngLat: [+at[0], +at[1]], properties: f.properties ?? {}, h});
     }
     return out;
 }
@@ -125,7 +138,7 @@ function setLive(this: any, source: string, points: LivePoint[] | null, duration
             // is 40,075,016.686 m times the cosine of the latitude (#4363).
             const speed = properties.speed, heading = properties.heading as number, k = ext && typeof speed == 'number' && Number.isFinite(speed) && Number.isFinite(heading) ? speed / (40075016686 * Math.cos(p.lngLat[1] * Math.PI / 180)) : 0;
             const vx1 = k && k * Math.sin(heading * Math.PI / 180), vy1 = k && -k * Math.cos(heading * Math.PI / 180), span = at ? duration : 0;
-            next.set(p.id, {id: p.id, x0, y0: at ? at.y : y, x1, y1: y, vx0: at ? at.vx! : 0, vy0: at ? at.vy! : 0, vx1, vy1, p0: at ? at.f.properties! : properties, p1: properties, t0: now, span, ext, until: now + Math.max(span, vx1 || vy1 ? ext : 0)});
+            next.set(p.id, {id: p.id, x0, y0: at ? at.y : y, x1, y1: y, vx0: at ? at.vx! : 0, vy0: at ? at.vy! : 0, vx1, vy1, p0: at ? at.f.properties! : properties, p1: properties, t0: now, span, ext, until: now + Math.max(span, vx1 || vy1 ? ext : 0), h: p.h});
         }
         live.set(source, next);
     }
@@ -354,7 +367,7 @@ type Cut = {f: Feature; x: number; y: number; c: number[]; d: number; a: boolean
  * after `b`: two blocks meet in the middle of a straight segment, where the butt ends of both meet with no gap. A finished
  * block (`done`) has `BLOCK` positions and is simplified for the zoom of its build (`imp`, see `importance`).
  */
-interface Block { a: number; b: number; t: Trail; done?: boolean; imp?: Float64Array; /** The projection of `imp`. */ ip?: Proj; sheet?: Sheet; /** The vertices of its last build. */ n?: number; /** The length of its line in world units of the map's projection, where the tail continues the dashes. */ len?: number }
+interface Block { a: number; b: number; t: Trail; done?: boolean; /** A block of the past positions of the feature member `trail` that was finished before its first build (see `trailFrame`). */ h?: boolean; imp?: Float64Array; /** The projection of `imp`. */ ip?: Proj; sheet?: Sheet; /** The vertices of its last build. */ n?: number; /** The length of its line in world units of the map's projection, where the tail continues the dashes. */ len?: number }
 /**
  * Blocks that are built together, into one tile of the GPU for the parts in the frame of each tile (see `upload`). `changed`:
  * a block changed, and the sheet is built again before the frame is drawn. `z`, `layers` and `box` name what the pieces were
@@ -402,6 +415,10 @@ function track(this: any, source: string, n: number) {
             if (!G) S.groups.push(G = {hot: sheet(), cold: [], size: 0});
             G.size++;
             t = {xy: [], s: 0, blocks: [], f: {} as Feature, g: G};
+            // (A new trail starts with the past positions of the feature member `trail`, unwrapped from the point back, #4587.)
+            const h = p.h ?? [], xs: number[] = [];
+            for (let i = h.length - 2, x = p.x0; i >= 0; i -= 2) xs[i >> 1] = x += ((mercX(h[i]) - x + 0.5) % 1 + 1) % 1 - 0.5;
+            for (let i = 0; i < h.length; i += 2) { const x = xs[i >> 1], y = mercY(h[i + 1]), l = t.xy.length; if (t.xy[l - 2] !== x || t.xy[l - 1] !== y) t.xy.push(x, y); }
         }
         const xy = t.xy, props = JSON.stringify(p.p1);
         before?.delete(p.id);
@@ -418,8 +435,16 @@ function track(this: any, source: string, n: number) {
         // (The last block grows up to the position before the last, which belongs to the tail, and is finished at `BLOCK` positions.)
         let g = t.blocks[t.blocks.length - 1];
         if (!g || g.done) t.blocks.push(g = {a: g ? g.b + 1 : first, b: first - 1, t});
-        if (g.b !== last - 1) { g.b = last - 1; if (g.sheet) g.sheet.changed = true; }
-        if (g.b - g.a + 1 >= BLOCK) g.done = true;
+        // (The past positions of a new trail make finished blocks of `BLOCK` positions, as they would have one by one.)
+        for (;;) {
+            const b = Math.min(last - 1, g.a + BLOCK - 1);
+            if (g.b !== b) { g.b = b; if (g.sheet) g.sheet.changed = true; }
+            if (b - g.a + 1 < BLOCK) break;
+            g.done = true;
+            if (b >= last - 1) break;
+            g.h = true;
+            t.blocks.push(g = {a: b + 1, b, t});
+        }
         // (Each block goes to the sheet of its kind. A finished block stays in its cold sheet, and a new one goes to the last cold
         // sheet of the group that has room.)
         const G = t.g;
@@ -673,17 +698,22 @@ function trailFrame(this: any, source: string, S: Trails, points: Map<string | n
     // A group whose style changed is built at once. The others wait for the budget, and the groups take turns: a frame
     // starts at the first group that the frame before left, so that new positions each second for hundreds of points do not
     // build every group in one frame (#4590), and a group waits no longer than the others.)
+    // (A sheet of the past positions of new trails that was never built, #4587, waits for the budget on its own, the newest
+    // first: so a long history is built over several frames from the point back, and the line of each point has no gap.)
+    const old = (G: Group, sh: Sheet) => sh !== G.hot && sh.z == null && [...sh.blocks].every(B => B.h);
+    const wait = (i: number) => { if (!later) S.next = (start + i) % ng; later = true; };
     for (let i = 0; i < ng; i++) {
-        const G = groups[(start + i) % ng], sheets = [G.hot, ...G.cold];
-        if (!sheets.some(due)) continue;
-        if (!sheets.some(urgent) && performance.now() >= until) {
-            if (!later) S.next = (start + i) % ng;
-            later = true;
-            continue;
+        const G = groups[(start + i) % ng], sheets = [G.hot, ...G.cold].filter(due), rest = sheets.filter(sh => !old(G, sh));
+        if (rest.length) {
+            if (!rest.some(urgent) && performance.now() >= until) { wait(i); continue; }
+            for (const sh of rest) build.call(this, source, sh, z, box, P);
+            // (The tails start where the new lines end.)
+            S.v++;
         }
-        for (const sh of sheets) if (due(sh)) build.call(this, source, sh, z, box, P);
-        // (The tails start where the new lines end.)
-        S.v++;
+        for (const sh of sheets.filter(sh => old(G, sh)).reverse()) {
+            if (performance.now() >= until) { wait(i); break; }
+            build.call(this, source, sh, z, box, P);
+        }
     }
     for (const G of groups) for (const sh of [G.hot, ...G.cold]) place(sh.pieces, tr, view, out, boxes);
     const T = S.tail, trails: Map<string | number, Trail> = this.trails.get(source), key = box.key + '|' + view.key;

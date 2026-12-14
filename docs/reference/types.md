@@ -84,11 +84,14 @@ interface GeoJSONFeature {
   id?: string | number;
   geometry: GeoJSONGeometry | null;
   properties: object | null;
+  trail?: readonly Position[];
 }
 ```
 
 `GeoJSONGeometry` is a `Point`, `MultiPoint`, `LineString`, `MultiLineString`, `Polygon`, `MultiPolygon` or
-`GeometryCollection`. `properties` accepts any object, so an interface of the application fits.
+`GeometryCollection`. `properties` accepts any object, so an interface of the application fits. `trail` is a member
+that only a source with `live.trail` reads: the past positions of a point, oldest first (see
+[The trail of a live point](description.md#the-trail-of-a-live-point)). Other sources ignore it.
 
 ## `LayerInput`
 
