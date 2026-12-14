@@ -13,7 +13,8 @@ pnpm install
 | Command | What it does |
 |---|---|
 | `pnpm build` | Checks the types and builds the library into `dist` with Vite. `node build.mjs` is the same without the type check. Both write the type declarations into `dist/types` and a source map beside each built file. |
-| `pnpm demo` | Builds the library and the pages of `site-dist`. Then starts a server at `http://localhost:8080`. |
+| `pnpm demo` | Builds the library and the pages of `site-dist`. Then starts a server at `http://localhost:8080`. With `HTTPS_CERT` and `HTTPS_KEY` it also serves https on port 8443 (see [Opening the demo on a phone over https](#opening-the-demo-on-a-phone-over-https)). |
+| `node scripts/local-ca.mjs` | Creates a local certificate authority and a certificate for the demo server in `~/.map-jr-dev-ca/`, and prints how to install the authority on a phone. |
 | `pnpm site` | Builds into `site-dist` the harness page of the examples, the benchmark page that the docs site publishes at `/bench/`, and the picture of the server renderer (`ssr.jpg`). |
 | `pnpm test` | Runs the unit tests, the MapLibre expression tests and the API check |
 | `pnpm test:browser` | Drives the map in a browser. Start `pnpm demo` first. Both commands read the port from the environment variable `PORT` (default 8080), so two checkouts can run their tests at the same time. |
@@ -945,13 +946,43 @@ again after each push, until the label is removed.
   `/play` of the preview with that code in it. Without `--pr`, the link goes to `https://map-jr.org/play`.
 - Say in the message what to try on the phone, step by step.
 - The pages of the demo (`/?sky&pitch=85`, `/bench`) are not on the docs site. For those, the owner runs the demo on
-  the Mac and opens it through a quick tunnel (`cloudflared tunnel --url http://localhost:8000`). A cloud session cannot
-  open a tunnel: its network does not reach the tunnel servers (tried on 2026-11-24).
+  the Mac with https and opens it on the phone over the local network (see the next section). A cloud session cannot
+  reach the owner's network.
 - A phone measures over https. Safari on iOS 27 runs JavaScript without the JIT on an http page whose address is not
   `localhost` (WebKit bug 324968), and the sky scenario then gave 44 / 40 / 57 fps instead of 60 / 60 / 60 on an
-  iPhone 12 mini (#3069). Use the tunnel (it is https) or `https://map-jr.org/bench/`. The results of the page say
+  iPhone 12 mini (#3069). Use the https server of the demo (next section) or `https://map-jr.org/bench/`. The results of the page say
   "secure context: no" for an http page, and `test/bench/webdriver.mjs` stops with a `[bench]` message for a phone
   on an http address.
+
+### Opening the demo on a phone over https
+
+The demo server serves https with a certificate of a local certificate authority. Each phone installs that authority
+once, and then opens the demo and `/bench` from the Mac over the Wi-Fi, with no public tunnel.
+
+1. Create the certificates on the Mac: `node scripts/local-ca.mjs`. The script writes into `~/.map-jr-dev-ca/`
+   (`--dir` or `MAP_JR_DEV_CA` changes the folder; a folder inside the repository is refused):
+   - `ca.crt` and `ca.key`: the authority, valid for 825 days. A second run keeps it, so that the phones keep trusting
+     it. `--force-ca` makes a new one, which each phone must then install again.
+   - `ca.mobileconfig`: `ca.crt` as a configuration profile for iOS.
+   - `server.crt` and `server.key`: the certificate of the server, valid for 825 days (the longest that iOS accepts),
+     for `localhost`, `127.0.0.1`, the IPv4 addresses of the Mac on its networks and its `.local` name. Run the script
+     again when the Mac gets another address on the Wi-Fi: it makes this certificate again and keeps the authority.
+
+   The script prints the commands and the addresses of the next steps.
+2. Start the demo with the certificate:
+   `HTTPS_CERT=~/.map-jr-dev-ca/server.crt HTTPS_KEY=~/.map-jr-dev-ca/server.key pnpm demo`. The server keeps http on
+   port 8080 and adds https on port 8443 (`PORT` and `HTTPS_PORT` change them). Both listen on every interface. The
+   http server also serves the public certificate of the authority at `/ca.crt` and `/ca.mobileconfig` (from
+   `ca.crt` next to `HTTPS_CERT`, or the file that `HTTPS_CA` names). It never serves a key.
+3. Install the authority on each phone, which is on the same Wi-Fi as the Mac:
+   - iPhone: open `http://<address of the Mac>:8080/ca.mobileconfig` in Safari and allow the download. Then go to
+     Settings > General > VPN & Device Management, choose "Map Jr. GL development CA", and install it. Then go to
+     Settings > General > About > Certificate Trust Settings and turn on full trust for it.
+   - Android: open `http://<address of the Mac>:8080/ca.crt` in Chrome. Then go to Settings > Security >
+     More security settings > Encryption & credentials > Install a certificate > CA certificate, and choose the file.
+     The names of the menus differ between makers.
+4. Open `https://<address of the Mac>:8443/bench` on the phone (or `https://<name>.local:8443/bench`). The results of
+   the page say "secure context: yes". `test/bench/webdriver.mjs` takes the same address in `BENCH_URL`.
 
 The workflow `Browsers` can run Safari itself on a macOS runner, but only when it is started by hand (the inputs
 `safari`, `safari_only` and `simulator`) or by the label `run: safari` of a pull request (see "Jobs started by a
