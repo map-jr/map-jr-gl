@@ -118,7 +118,8 @@ jobs:
         part: [interact, rest]
     runs-on: ${{ (matrix.os == 'ubuntu-latest' && vars.LINUX_RUNNER) || (matrix.os == 'macos-latest' && vars.MACOS_RUNNER) || (matrix.os == 'windows-latest' && vars.WINDOWS_RUNNER) || matrix.os }}
     # The macOS Firefox jobs ran 38 to 45 minutes and were cancelled at 45 (#4301): they get 60.
-    timeout-minutes: ${{ (matrix.os == 'macos-latest' && matrix.browser == 'firefox') && 60 || 45 }}
+    # The Windows Chromium jobs ran 43 to 45 minutes (interact 42) and the rest job was cancelled at 45 in two of the last six runs (#4550): they get 60 too.
+    timeout-minutes: ${{ ((matrix.os == 'macos-latest' && matrix.browser == 'firefox') || (matrix.os == 'windows-latest' && matrix.browser == 'chromium')) && 60 || 45 }}
     defaults:
       run:
         shell: bash
@@ -179,6 +180,9 @@ jobs:
           if [ "${{ matrix.part }}" = interact ]; then suites="timed '$run node test/interact.mjs results/shots'"; else suites="timed '$run node test/host.mjs'; timed '$run node test/vue.mjs'; timed '$run node test/element.mjs'; timed '$run node test/react.mjs'"; fi
           # A PASS line is cut at 600 characters and a FAIL line at 4,000, so that the detail of a failing check stays whole (#4195).
           ((eval "$suites") 2>&1 | grep -E "^(PASS|FAIL|TIMING)" | awk '{ print substr($0, 1, ($0 ~ /^FAIL/ ? 4000 : 600)) }' | tee "results/$name-tests.txt" | grep -E "^TIMING" ) || true
+          # The line "DONE" says that the suites ran to their end: a job that is cancelled at its limit does not reach it, and
+          # the README then shows the job as not complete (#4550).
+          echo DONE >> "results/$name-tests.txt"
           sed -i.bak '/^TIMING/d' "results/$name-tests.txt"; rm -f "results/$name-tests.txt.bak"
           rm -rf results/shots
       - uses: actions/upload-artifact@v7
@@ -281,6 +285,11 @@ jobs:
       # The push to the branch bench-results.
       contents: write
     steps:
+      # Only for scripts/browsers-readme.mjs, which writes the table of behavior tests (#4550).
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/browsers-readme.mjs
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: all
@@ -299,7 +308,7 @@ jobs:
             echo
             echo "| System and browser | Pass | Fail |"
             echo "|---|---|---|"
-            for f in *-tests.txt; do echo "| ${f%-tests.txt} | $(grep -c '^PASS' "$f") | $(grep -c '^FAIL' "$f") |"; done
+            node "$GITHUB_WORKSPACE/scripts/browsers-readme.mjs" *-tests.txt
             echo
             echo "## Benchmarks"
             echo
