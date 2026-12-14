@@ -1651,7 +1651,9 @@ export class GLRenderer {
                 continue;
             }
             // A background-pattern that is set but names no image (also "") draws nothing; only an unset one draws the color.
-            if (L.type === 'background' && L.p.pattern.eval(zoom) != null || L.type === 'background' && !this.proj.wraps) {
+            // On a pitched map without terrain the color is drawn tile by tile too, so that the area beyond the top and
+            // bottom edges of the world stays clear, as in MapLibre GL JS (#4554).
+            if (L.type === 'background' && (L.p.pattern.eval(zoom) != null || !this.proj.wraps || tr.pitch > 0 && !tr.globeness && !s.terrain && tr.underside() === null)) {
                 const name = L.p.pattern.eval(zoom), place = name != null ? pattern(name, L.p.opacity.eval(zoom)) : null;
                 if (name != null && !place) continue;
                 gl.bindVertexArray(this.quad);

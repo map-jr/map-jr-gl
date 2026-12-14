@@ -279,7 +279,7 @@ Without the option `pixelRatio`, the canvas follows `devicePixelRatio` up to 3 i
 ### The `renderWorldCopies` option
 
 - **MapLibre GL JS:** With `renderWorldCopies: false` or `setRenderWorldCopies(false)`, the view stays inside -180 to 180 degrees of longitude, and the zoom rises until the world is as wide as the view. Only the tiles of one world load, markers and popups are not wrapped to the copy of the world nearest the center, and the `background` layer is drawn over that world only.
-- This library does the same in both entries (`renderWorldCopies` of the description in `@map-jr/map-jr-gl`), with one difference: the `background` layer fills the whole view, so past the antimeridian a tilted or rotated view shows the background color where MapLibre GL JS shows the color of the page.
+- This library does the same in both entries (`renderWorldCopies` of the description in `@map-jr/map-jr-gl`), with one difference: on a map that is not tilted, the `background` layer fills the whole view, so past the antimeridian a rotated view shows the background color where MapLibre GL JS shows the color of the page. A tilted map draws the `background` layer over that world only, as MapLibre GL JS does.
 
 ### The `cooperativeGestures` option
 

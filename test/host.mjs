@@ -1384,6 +1384,24 @@ for (const renderer of renderers) {
         check(`[${renderer}] projection identity: a view larger than the world square keeps zoom 0, and the background is drawn on the square only (#2796)`,
             JSON.stringify(square) === JSON.stringify({zoom: 0, outside: false, inside: true}), JSON.stringify(square));
 
+        // 3b1b. On a pitched map the background covers the world and not the area beyond its top and bottom edges, which
+        // stays transparent as in MapLibre GL JS (#4554). At zoom 1, pitch 60 and bearing 90 (the view of the render test
+        // debug/collision-pitched-wrapped), the top corners of a 500 by 500 px view are beyond the poles, and the middle
+        // is on the world. The alpha is read 3 px from the top-left corner and in the middle, at the device ratio.
+        const poles = await page.evaluate(async renderer => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:500px;height:500px'}));
+            const host = window.t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 1, pitch: 60, bearing: 90}, renderer, attribution: false});
+            await window.t.idle(host);
+            const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+            g.drawImage(bmp, 0, 0);
+            const k = bmp.width / 500, alpha = (x, y) => g.getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data[3];
+            const out = {corner: alpha(3, 3), middle: alpha(250, 250)};
+            host.destroy(); el.remove();
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] pitched map: the area beyond the top edge of the world is transparent, as in MapLibre GL JS (#4554)`,
+            JSON.stringify(poles) === JSON.stringify({corner: 0, middle: 255}), JSON.stringify(poles));
+
         // 3b2. `globalState` of the description (#486): a value replaces the default in `state` of the style, a change in
         // update() changes the paint without a new request of the style, a name left out gives the default back, and a
         // new style gets the values.
