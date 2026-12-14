@@ -2855,6 +2855,8 @@ export class Engine {
             // line follows its line (see `moveLabel`); otherwise they would hold the old angle and then snap, which reads as
             // rocking while the map rotates.)
             st.turned = moveLabel(tr, p, d, q[0], q[1], q[2], turn, !!st.turned, movesOf(p.layer), this.lineLists, viewNo);
+            // (The drawn copy has the distance of its anchor in this frame: the edge of text on the ground widens with it, see `textQuads`.)
+            d.depth = q[2];
             if (p.icon?.merc) d.icon!.corners = globeness ? groundCorners(tr, p, q[2]) : undefined;
         }
         // Labels are drawn in the order of the layers, as in MapLibre GL JS: placement puts the top layer first, and an
