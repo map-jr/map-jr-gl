@@ -2384,7 +2384,7 @@ export class GLRenderer {
         const plainAt: number[] = [], customAt: number[] = [], textAt: number[] = [];
         this.iconQuads(labels, false, s.icon, s, cuts, plainAt);
         const icons = this.iconQuads(labels, true, s.icon, s, cuts, customAt, plainAt[plainAt.length - 1]);
-        const quads = this.textQuads(labels, s.tr.pitch, cuts, textAt); // shaping may add glyphs, so build quads before uploading the atlas
+        const quads = this.textQuads(labels, s.tr, cuts, textAt); // shaping may add glyphs, so build quads before uploading the atlas
         if (this.sdfVersion !== s.atlas.version) this.glyphs(s.atlas);
         if (icons.length) { gl.bindBuffer(gl.ARRAY_BUFFER, this.spriteBuf); gl.bufferData(gl.ARRAY_BUFFER, icons, gl.DYNAMIC_DRAW); }
         if (quads.length) { gl.bindBuffer(gl.ARRAY_BUFFER, this.textBuf); gl.bufferData(gl.ARRAY_BUFFER, quads, gl.DYNAMIC_DRAW); }
@@ -2712,7 +2712,7 @@ export class GLRenderer {
     /** The numbers of the glyph in work in `textQuads`: see `glyph` there. */
     private glyphArgs = new Float64Array(13);
     /** Writes the glyphs of `labels`. `starts` receives the vertex where each layer of `cuts` begins, and the end (see `iconQuads`). */
-    private textQuads(labels: Placed[], pitch: number, cuts: number[], starts: number[]): Uint8Array {
+    private textQuads(labels: Placed[], tr: Transform, cuts: number[], starts: number[]): Uint8Array {
         // (Indexed loops, here and below: an iterator makes an object for each step until the function is optimized.)
         let glyphCount = 0;
         for (let j = 0; j < labels.length; j++) {
@@ -2768,8 +2768,10 @@ export class GLRenderer {
             hw = P[2] ?? src.haloWidth;
             hedge = hw > 0 && halo[3] > 0 ? 0.75 - hw / s / SDF_RADIUS : 2;
             // Text on the ground of a tilted map is shorter across than along, and its edge is wider by 1 / cos(pitch), as in
-            // MapLibre GL JS (u_gamma_scale), so that the glyphs keep their weight at a high pitch.
-            const tilt = fr || l.ground ? 1 / Math.max(Math.cos(pitch * Math.PI / 180), 0.01) : 1;
+            // MapLibre GL JS (u_gamma_scale), so that the glyphs keep their weight at a high pitch. As there, the edge also
+            // grows with the distance of the anchor from the camera over the distance of the center (`gamma_scale`, the w of
+            // the vertex): a far glyph is softer and a near one sharper (#4556).
+            const tilt = fr || l.ground ? (l.depth > 0 ? l.depth / tr.cameraDistance : 1) / Math.max(Math.cos(tr.pitch * Math.PI / 180), 0.01) : 1;
             gamma = 0.7 / (SDF_RADIUS * s * this.dpr) * tilt; haloGamma = gamma + (P[3] ?? src.haloBlur) * 1.19 / s / SDF_RADIUS * tilt;
             c0 = Math.round(col[0] * 255); c1 = Math.round(col[1] * 255); c2 = Math.round(col[2] * 255); c3 = Math.round(col[3] * a * (P[0] ? src.op ?? 1 : 1));
             h0 = Math.round(halo[0] * 255); h1 = Math.round(halo[1] * 255); h2 = Math.round(halo[2] * 255); h3 = Math.round(halo[3] * a * (P[1] ? src.op ?? 1 : 1));
