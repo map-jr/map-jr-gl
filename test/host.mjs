@@ -2699,6 +2699,38 @@ for (const renderer of renderers) {
             } finally { window.Worker = W; }
         }, renderer);
         check(`[${renderer}] a live point whose positions reach the engine 500 ms late is within 1 m of its true position (#4473)`, lateLive.frames > 30 && lateLive.most < 1, JSON.stringify(lateLive));
+        // The same point when the map moves from the worker to the main thread while it follows the point: the new engine gets
+        // the last position with the time that the page made it, so the point is not one interval (up to 5 m) behind after the
+        // move (#4492). (The page drops the questions of the watchdog after the first, so the map moves about 5 s after its
+        // start, as in the check of `state.renderer` above. On loaded CI runners a slow worker moved in the same way.)
+        if (renderer === 'worker' && await workerRenders(page)) {
+            const moved = await page.evaluate(async () => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+                const LNG = 10, LAT = 40, SPEED = 5, M = 40075016.686 / 360, W = window.Worker;
+                window.Worker = class extends W { constructor(...a) { super(...a); const post = this.postMessage; this.postMessage = (m, ...r) => m?.type === 'ping' && m.n > 1 ? undefined : post.call(this, m, ...r); } };
+                const T0 = performance.now(), truth = now => LAT + SPEED * (now - T0) / 1000 / M;
+                const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 0}, geometry: {type: 'Point', coordinates: [LNG, truth(performance.now())]}});
+                try {
+                    // (The first position is in the description, so that the map follows the point before the move.)
+                    const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer: 'worker', attribution: false, initialView: {center: [LNG, LAT], zoom: 18},
+                        sources: {car: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}}, layers: [{id: 'car', type: 'circle', source: 'car', paint: {'circle-radius': 8}}],
+                        data: {car: located()}, follow: {source: 'car', id: 'car'}});
+                    // (Half a second after the ticks of the watchdog, which counts its seconds from the start: the move comes about 0.5 s
+                    // after a position, and without its time the new engine drew the point 2.5 m behind.)
+                    let timer, movedAt = null;
+                    const errors = [], begin = setTimeout(() => { host.patch({data: {car: located()}}); timer = setInterval(() => host.patch({data: {car: located()}}), 1000); }, 500);
+                    const offR = host.state.subscribe(s => s.renderer, r => { if (r === 'main') movedAt ??= Math.round(performance.now() - T0); });
+                    const off = host.state.subscribe(s => s.view.center, c => { const at = host._map.cameraAt - Date.now() + performance.now(); if (at - T0 > 1500) errors.push(Math.abs(c[1] - truth(at)) * M); });
+                    const until = performance.now() + 20000;
+                    while (movedAt === null && performance.now() < until) await new Promise(r => setTimeout(r, 200));
+                    await new Promise(r => setTimeout(r, 2500));
+                    clearTimeout(begin); clearInterval(timer); off(); offR(); host.destroy();
+                    return {movedAt, after: errors.length, most: +Math.max(...errors).toFixed(2)};
+                } finally { window.Worker = W; el.remove(); }
+            });
+            check(`[${renderer}] a live point that the camera follows is within 1 m of its true position after the map moves from the worker to the main thread (#4492)`,
+                moved.movedAt > 1500 && moved.after > 30 && moved.most < 1, JSON.stringify(moved));
+        } else if (renderer === 'worker') skip(`[${renderer}] a live point that the camera follows is within 1 m of its true position after the map moves from the worker to the main thread (#4492)`, noWorkerRender);
         // The geolocate control of the main entry draws its dot and its accuracy circle as a live point (#4364), with the
         // position of the browser's geolocation emulation: a click locks on the position at zoom 15, a new position glides
         // in 1 s while the camera follows the dot, a drag ends the lock and the follow, and a click turns tracking off.
