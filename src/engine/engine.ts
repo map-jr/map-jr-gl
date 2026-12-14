@@ -428,7 +428,7 @@ export class Engine {
     private wentIdle = false;
     /** When the previous frame began (performance.now()). */
     private lastFrameAt = 0;
-    /** The time of `setNow` of the compat entry: the animations and transitions take it in place of `performance.now()` (#3141). */
+    /** The time of `setNow` of the compat entry: the animations and transitions take it in place of `performance.now()` (#3141). It is on the scale of `performance.now()` of the engine: the engine turns the `Date.now()` time of the command into it (#4523). */
     private frozen: number | null = null;
     /** The time of the animations: `performance.now()`, or the time of `setNow`. */
     private clock() { return this.frozen ?? performance.now(); }
