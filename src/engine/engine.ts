@@ -2893,7 +2893,6 @@ export class Engine {
                 })];
                 this.atlas.warmScripts(this.scriptFonts[1], () => this.wasIdle && !this.lost);
             });
-            if (typeof document !== 'undefined' && !this.inResize) this.emit({type: 'idle', seq: this.seq});
             if (typeof document !== 'undefined' && !this.inResize) { this.idleSent = true; this.emit({type: 'idle', seq: this.seq}); }
             else {
                 const seq = this.seq;
