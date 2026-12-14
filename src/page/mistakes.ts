@@ -66,6 +66,8 @@ texts[30] = (layerId, sourceType) => `hoverState: a feature of the layer "${laye
 texts[2412] = (gesture, wrongValue) => `interactive: ${wrongValue ? `the value of "${gesture}" is not true or false, so the gesture stays on. Write true or false.` : `"${gesture}" is not a gesture, so it has no effect. Write one of dragPan, scrollZoom, dragRotate, doubleClickZoom, touchZoomRotate, touchPitch, keyboard or boxZoom.`}`;
 texts[3244] = (field, why) => `${field}: ${why}`;
 texts[14357] = (layer, property) => `${layer}: "${property}" has no effect, because the layer draws a source with the option "live", whose icons are drawn without collision. Remove "${property}" from the layer, or use a source without "live" for this layer if its icons must avoid other symbols.`;
+texts[4498] = (layer, property) => `${layer}: "${property}" has no effect: the map does not draw ambient occlusion yet (#4498). Remove the property.`;
+texts[4499] = () => 'light: "shadow-intensity" has no effect: the map does not draw shadows yet (#4499). Remove the property.';
 texts[1692] = layer => `${layer}: "symbol-avoid-edges" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.`;
 texts[1009] = (layer, why) => `${layer}: "text-writing-mode" has "vertical", and this library draws the text horizontal ${why}. See docs/reference/maplibre-differences.md.`;
 texts[645] = (layer, set) => `${layer}: "color-relief-color" ${set ? 'is not an "interpolate" expression' : 'is missing'}, so the layer draws nothing, as in MapLibre GL JS. Write ["interpolate", ["linear"], ["elevation"], elevation, color, ...].`;
@@ -575,6 +577,8 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         unknownProperties(layers, (l, g, k, near, right) => right ? warn(1683, `the ${l.type} layer "${l.id}", ${g} property "${k}"`, right) : warn(1139, `the ${l.type} layer "${l.id}", ${g} property "${k}"`, near));
         // (Accepted, and read neither here nor by MapLibre GL JS 6.17: #1692.)
         for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'symbol' && l.layout?.['symbol-avoid-edges'] != null) warn(1692, `the symbol layer "${l.id}"`);
+        // (The ambient occlusion of 27.3.0 is accepted and not drawn: #4498.)
+        for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'fill-extrusion') for (const k in l.paint) if (k.startsWith('fill-extrusion-ambient-occlusion-') && !k.endsWith('-transition') && l.paint[k] != null) warn(4498, `the fill-extrusion layer "${l.id}"`, k);
         // (Vertical text stays horizontal on the ground of a tilted map: #1009.)
         for (const l of Array.isArray(layers) ? layers : []) {
             const modes = l?.layout?.['text-writing-mode'];
@@ -654,6 +658,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             if (typeof v !== 'object' || Array.isArray(v)) { warn(3244, f, `${JSON.stringify(v)} is not an object. The map keeps it in its style as written. Write an object with ${names}, for example {"${e0[0]}": ${e0[2]}}, or null for none.`); continue; }
             for (const k in v) {
                 const [, code, example] = spec.find(e => e[0] === k) ?? [];
+                if (f === 'light' && k === 'shadow-intensity') { warn(4499); continue; }
                 if (!code) warn(3244, f, `"${k}" is not a property of "${f}". The map keeps it in its style as written and does not read it. Write one of ${names}.`);
                 else checkValue(k, v[k], code, (_, why) => warn(3244, f, `"${k}": ${why}. The map keeps the value in its style as written. Write for example {"${k}": ${example}}.`));
             }
