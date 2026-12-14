@@ -443,7 +443,7 @@ export class Engine {
     /** Tiles requested for a target that are on their way: they finish when a newer movement replaces it (#361). */
     private early = new Set<string>();
     /** The tiles of the last `preload` (#4114), kept in the cache until a movement of the camera by a call or a newer `preload`; `id` is the query that waits for them. */
-    private held: {id: number; keys: string[]; done?: boolean} | null = null;
+    private preloaded: {id: number; keys: string[]; done?: boolean} | null = null;
     /** The average time from the request of a tile to its arrival, in milliseconds (see `request`). */
     private lag = 500;
     /** When the engine started. A map that never becomes idle (a long animation, a style that keeps repainting) requests
@@ -1347,7 +1347,7 @@ export class Engine {
                 this.emit({type: 'resized', width: c.width, height: c.height, dpr: c.dpr, buffer: [this.renderer.gl.drawingBufferWidth, this.renderer.gl.drawingBufferHeight]});
                 return;
             case 'jump': // (A change of the field of view alone keeps a running animation, as in MapLibre GL JS; #1858.)
-                if (!c.gesture && (c.center || c.zoom !== undefined || c.bearing !== undefined || c.pitch !== undefined)) this.release();
+                if (!c.gesture && (c.center || c.zoom !== undefined || c.bearing !== undefined || c.pitch !== undefined)) this.unpreload();
                 if (Object.keys(c).some(k => k !== 'type' && k !== 'seq' && k !== 'fov')) this.stop();
                 if (c.center) this.unfollow();
                 if (c.padding) tr.padding = c.padding; if (c.fov) tr.fov = c.fov; tr.set(c.center, c.zoom, c.bearing, c.pitch, c.roll); if (c.center || c.zoom !== undefined) this.centreGiven = true;
@@ -1361,7 +1361,7 @@ export class Engine {
                 break;
             case 'ease': {
                 this.stop(); this.unfollow();
-                this.release();
+                this.unpreload();
                 const to = new Transform();
                 // (The target is constrained as a jump is: it needs the size, the padding and the bounds of the map.)
                 Object.assign(to, tr, {padding: c.padding ?? tr.padding});
@@ -1444,7 +1444,7 @@ export class Engine {
             }
             case 'stop': this.stop(); break;
             case 'preload': {
-                this.release();
+                this.unpreload();
                 const to = Object.assign(new Transform(), tr, {padding: c.padding ?? tr.padding}), keys: string[] = [];
                 to.set(c.center, c.zoom, c.bearing, c.pitch, c.roll);
                 // (The tiles of each source that a layer draws at the zoom of the view, the nearest to its center first, as a frame
@@ -1462,7 +1462,7 @@ export class Engine {
                         if (!this.tiles.has(key)) this.request(source, id, key);
                     }
                 }
-                this.held = {id: c.id, keys};
+                this.preloaded = {id: c.id, keys};
                 this.repaint();
                 break;
             }
@@ -1651,7 +1651,7 @@ export class Engine {
         if (wait > 0) e.hold = this.clock() + +wait;
     }
     /** Ends the hold of the tiles of the last `preload`: its answer is `false` when they had not all arrived. */
-    private release() { if (this.held && !this.held.done) this.emit({type: 'result', id: this.held.id, value: false}); this.held = null; }
+    private unpreload() { const p = this.preloaded; if (p && !p.done) this.emit({type: 'result', id: p.id, value: false}); this.preloaded = null; }
     /** Ends the follow of a live point, and tells the page (`onFollowEnd`, #1870). */
     private unfollow() { const f = this.followed as [string, string | number] | null | undefined; if (f) { this.followed = null; this.emit({type: 'followEnd', source: f[0], id: f[1]}); } }
     private stop() { this.ease = null; this.wheel = null; this.fling = null; this.grab = null; this.target = null; }
@@ -2480,7 +2480,7 @@ export class Engine {
         // (The coarse tiles of the path of a flight are kept while it runs; see `route`.)
         for (const [, , key] of this.ease?.route ?? []) { const t = this.tiles.get(key); if (t) { wanted.add(key); if (t.state !== 'loading') t.used = frameNo; } }
         // (The tiles of `preload` are kept and stay on their way; its answer comes when none of them is loading.)
-        const kept = this.held;
+        const kept = this.preloaded;
         if (kept) {
             let waiting = false;
             for (const key of kept.keys) { const t = this.tiles.get(key); if (t) { wanted.add(key); if (t.state === 'loading') waiting = true; else t.used = frameNo; } }
