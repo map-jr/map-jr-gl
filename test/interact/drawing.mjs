@@ -187,11 +187,10 @@ export default async function drawing({page, mode}) {
     // (`icon-allow-overlap` and `icon-ignore-placement`), icons that are placed among the labels, and the same image in
     // text (`format` with `image`), which sits a few pixels off its point, so that its offset is the mean of its offsets
     // in the frames of the move. Without the fix nearly every frame is more than 0.25 px off (about 0.75 px at worst),
-    // and with it none was. A few frames may be over: the worker renderer on a loaded machine can show a frame of the
-    // transform before.
-    // (Each frame is measured against the camera of its `render`. In WebKit with the worker renderer, a read of the canvas
-    // in a handler of `render` got the frame before, and those icons were up to 4.3 px off; #4192. `behind` counts the
-    // frames that are nearer to the camera of the `render` before.)
+    // and with it none was. Each frame is measured against the camera of its own `render` only. The worker posts each
+    // `frame` in the task after its drawing in every browser, so a frame does not match the camera of the `render` before
+    // (in WebKit a read of the canvas in a handler of `render` got the frame before, and those icons were up to 4.3 px
+    // off; #4192, #4519). A few frames may still be over on a loaded machine.
     const iconGlide = await page.evaluate(async renderer => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
         for (const kind of ['gpu', 'placed', 'text']) {
@@ -210,11 +209,11 @@ export default async function drawing({page, mode}) {
             const cv = m.getCanvas(), g = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(cv.width, cv.height) : Object.assign(document.createElement('canvas'), {width: cv.width, height: cv.height})).getContext('2d', {willReadFrequently: true}); // (WebKit on Windows has no OffscreenCanvas; #4180)
             /** The centroid of the magenta of each icon in device pixels, and its distance in CSS pixels from where `project()` puts its point. */
             const project = () => feats.map(f => m.project(f.geometry.coordinates));
-            /** For each icon, `{f, cx, cy}` and its offset in CSS pixels from its point in each list of points of `cams` (`d`, a list of `[dx, dy]`). */
-            const read = (cams = [project()]) => {
+            /** For each icon, `{f, cx, cy}` and its offset in CSS pixels from its point (`d`, `[dx, dy]`) in the list of points `cam`. */
+            const read = (cam = project()) => {
                 g.clearRect(0, 0, cv.width, cv.height); g.drawImage(cv, 0, 0);
                 return feats.map((f, n) => {
-                    const p = cams[0][n], px = p.x * r, py = p.y * r, R = Math.ceil(12 * r), x0 = Math.round(px) - R, y0 = Math.round(py) - R;
+                    const p = cam[n], px = p.x * r, py = p.y * r, R = Math.ceil(12 * r), x0 = Math.round(px) - R, y0 = Math.round(py) - R;
                     if (x0 < 0 || y0 < 0 || x0 + 2 * R >= cv.width || y0 + 2 * R >= cv.height) return null;
                     const d = g.getImageData(x0, y0, 2 * R + 1, 2 * R + 1).data;
                     let sw = 0, sx = 0, sy = 0;
@@ -222,30 +221,28 @@ export default async function drawing({page, mode}) {
                         const k = (y * (2 * R + 1) + x) * 4, w = Math.max(0, (Math.min(d[k], d[k + 2]) - d[k + 1]) / 255);
                         sw += w; sx += w * (x0 + x + 0.5); sy += w * (y0 + y + 0.5);
                     }
-                    return sw < 5 ? null : {f, cx: sx / sw, cy: sy / sw, d: cams.map(c => [sx / sw / r - c[n].x, sy / sw / r - c[n].y])};
+                    return sw < 5 ? null : {f, cx: sx / sw, cy: sy / sw, d: [sx / sw / r - cam[n].x, sy / sw / r - cam[n].y]};
                 });
             };
             // (Only the frames in which the zoom or the bearing changed: the first frame of the move draws the map as at rest.)
             const seen = [];
-            let before = m.getZoom() + ',' + m.getBearing(), last = project();
+            let before = m.getZoom() + ',' + m.getBearing();
             const on = () => {
                 const now = m.getZoom() + ',' + m.getBearing(), points = project();
-                if (now !== before) seen.push(read([points, last]).filter(Boolean));
-                before = now; last = points;
+                if (now !== before) seen.push(read(points).filter(Boolean));
+                before = now;
             };
             m.on('render', on);
             m.easeTo({zoom: 15.2, bearing: 40, duration: 1000});
             await new Promise(r => { m.once('moveend', r); setTimeout(r, 5000); });
             m.off('render', on);
-            // (The mean offset of each image in text is taken for each of the two cameras.)
-            const mean = [0, 1].map(c => new Map(kind !== 'text' ? [] : feats.map(f => { const all = seen.flat().filter(i => i.f === f).map(i => i.d[c]); return [f, [all.reduce((a, d) => a + d[0], 0) / all.length, all.reduce((a, d) => a + d[1], 0) / all.length]]; })));
-            const off = (frame, c) => Math.max(0, ...frame.map(i => Math.hypot(i.d[c][0] - (mean[c].get(i.f)?.[0] ?? 0), i.d[c][1] - (mean[c].get(i.f)?.[1] ?? 0))));
-            const offs = seen.map(frame => off(frame, 0)), frames = offs.length, over = offs.filter(v => v > 0.25).length, worst = Math.max(0, ...offs);
-            const behind = seen.filter(frame => off(frame, 1) < off(frame, 0)).length;
+            // (The mean offset of each image in text is taken over the frames.)
+            const mean = new Map(kind !== 'text' ? [] : feats.map(f => { const all = seen.flat().filter(i => i.f === f).map(i => i.d); return [f, [all.reduce((a, d) => a + d[0], 0) / all.length, all.reduce((a, d) => a + d[1], 0) / all.length]]; }));
+            const offs = seen.map(frame => Math.max(0, ...frame.map(i => Math.hypot(i.d[0] - (mean.get(i.f)?.[0] ?? 0), i.d[1] - (mean.get(i.f)?.[1] ?? 0))))), frames = offs.length, over = offs.filter(v => v > 0.25).length, worst = Math.max(0, ...offs);
             await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
             await new Promise(r => { m.once('render', r); m.triggerRepaint(); setTimeout(r, 2000); });
             const still = read().filter(Boolean), half = v => Math.abs(v - Math.floor(v) - 0.5);
-            out[kind] = {frames, behind, over, worst: +worst.toFixed(3), icons: still.length, restOff: +Math.max(...still.map(i => Math.max(half(i.cx), half(i.cy)))).toFixed(3)};
+            out[kind] = {frames, over, worst: +worst.toFixed(3), icons: still.length, restOff: +Math.max(...still.map(i => Math.max(half(i.cx), half(i.cy)))).toFixed(3)};
             m.remove(); el.remove();
         }
         return out;
