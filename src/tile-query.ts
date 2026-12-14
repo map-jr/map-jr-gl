@@ -3,7 +3,7 @@
 // entry loads this file on demand (src/page/tile-query-load.ts), and it is an entry of the shared build, so that a page
 // with a map reuses the map's chunks and its `addProtocol` registry. It imports the chunk `map`, so a page that queries
 // with no map downloads that chunk too (the owner's decision on #4440: no chunk of its own for the shared files). See
-// docs/development/design/4435-standalone-queries.md.
+// docs/reference/exports.md (querySource, queryElevation).
 import {resolveStyle, tileURL, type SourceInfo} from './style/resolve.ts';
 import {fetchTile, newPMCache, type PMCache} from './tiles/tile-fetch.ts';
 import {queryTile} from './tiles/query.ts';
