@@ -114,7 +114,7 @@
   },
   "pnpm": {
     "overrides": {
-      "@maplibre/maplibre-gl-style-spec": "27.1.0"
+      "@maplibre/maplibre-gl-style-spec": "27.3.0"
     },
     "onlyBuiltDependencies": [
       "esbuild"
