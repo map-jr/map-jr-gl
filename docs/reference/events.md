@@ -28,7 +28,7 @@ const stop = map.listen('click', event => console.log(event.lngLat));
 | `style.load` | [`MapEventBase`](#mapeventbase)`<'style.load'>` | A complete style has loaded. |
 | `webglcontextlost` | [`MapEventBase`](#mapeventbase)`<'webglcontextlost'>` | The browser has taken the WebGL context away. |
 | `webglcontextrestored` | [`MapEventBase`](#mapeventbase)`<'webglcontextrestored'>` | The map has a WebGL context again after `webglcontextlost`. |
-| `movestart` | [`MapEventBase`](#mapeventbase)`<'movestart'>` | The view starts to change. A move with the option `preload` of `moveTo` fires it at the call, while it waits for its tiles. |
+| `movestart` | [`MapEventBase`](#mapeventbase)`<'movestart'>` | The view starts to change. |
 | `move` | [`MapEventBase`](#mapeventbase)`<'move'>` | The view changes. |
 | `moveend` | [`MapEventBase`](#mapeventbase)`<'moveend'>` | The view has stopped changing. |
 | `zoomstart` | [`MapEventBase`](#mapeventbase)`<'zoomstart'>` | The zoom starts to change. |
