@@ -563,8 +563,9 @@ export default async function compatCamera({page, mode}) {
                     T0 = performance.now();
                     host.patch({data: {car: located()}});
                     const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), errors = [];
-                    // (The error is against the true position when the report reaches the page, which is one or two frames after the frame: 0.5 m at most.)
-                    const off = host.state.subscribe(s => s.view.center, c => { if (performance.now() - T0 > 1500) errors.push(Math.abs(c[1] - truth(performance.now())) * M); });
+                    // (The error is against the true position at the time of the frame of the report (`cameraAt`), as in the checks of
+                    // #4492 in test/host.mjs: a loaded page reads the report up to 1.6 s after its frame, which is 8 m at 5 m/s; #4600.)
+                    const off = host.state.subscribe(s => s.view.center, c => { const at = host._map.cameraAt - Date.now() + performance.now(); if (at - T0 > 1500) errors.push(Math.abs(c[1] - truth(at)) * M); });
                     await new Promise(r => setTimeout(r, 3500));
                     clearInterval(timer); off(); host.destroy();
                     res.frames = errors.length; res.most = +Math.max(...errors).toFixed(2);
