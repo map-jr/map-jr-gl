@@ -227,7 +227,7 @@
 "custom-layer-js/null-island-terrain": "near",
 "custom-layer-js/tent-3d": "match",
 "custom-layer-js/uniform-buffer-bindings": "match",
-"debug/collision": "near",
+"debug/collision": "match",
 "debug/collision-horizon-cutoff": "match",
 "debug/collision-icon-text-line-translate": "match",
 "debug/collision-icon-text-point-translate": "match",
