@@ -3153,6 +3153,39 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] the missing image of a live icon is asked for with styleimagemissing, and the icon is drawn when it arrives (#4357)`,
             liveMissing.asked.includes('late-4357') && liveMissing.green > 100, JSON.stringify(liveMissing));
+        // An icon of a live point whose image is an SVG template gets the value of its slot from the property of the point, or
+        // from `params`, as an icon of a tile does, and a new value of the property changes its color (#4585).
+        const liveTemplate = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:100'}));
+            const jet = '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><circle cx="14" cy="14" r="12" fill="{{color}}"/></svg>';
+            const pt = color => ({type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {color}, geometry: {type: 'Point', coordinates: [0, 0]}}]});
+            const desc = (image, data) => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}}]}, initialView: {center: [0, 0], zoom: 5}, renderer, attribution: false,
+                images: {jet}, sources: {v: {type: 'geojson', live: {glide: 0}}}, data: {v: data}, layers: [{id: 'liveJet', type: 'symbol', source: 'v', layout: {'icon-image': image}}]});
+            // (The count of the green and of the blue pixels.)
+            const pixels = async host => {
+                const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                c.drawImage(i, 0, 0);
+                const d = c.getImageData(0, 0, i.width, i.height).data;
+                let green = 0, blue = 0;
+                for (let p = 0; p < d.length; p += 4) { if (d[p + 1] > 150 && d[p] < 100 && d[p + 2] < 100) green++; if (d[p + 2] > 150 && d[p] < 100 && d[p + 1] < 100) blue++; }
+                return {green, blue};
+            };
+            const until = async (host, ok) => { let px; for (const end = performance.now() + 8000; performance.now() < end; await new Promise(r => setTimeout(r, 100))) if (ok(px = await pixels(host))) break; return px; };
+            const out = {};
+            for (const [name, image] of [['slot', ['image', 'jet']], ['params', ['image', 'jet', {params: {color: ['get', 'color']}}]]]) {
+                const host = t.lib.createMap(el, desc(image, pt('#0f0')));
+                const green = await until(host, p => p.green > 100);
+                const found = (await host.queryFeatures({layers: ['liveJet']})).length;
+                host.update(desc(image, pt('#00f')));
+                const blue = await until(host, p => p.blue > 100 && p.green === 0);
+                out[name] = {green, found, blue};
+                host.destroy();
+            }
+            el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] an icon of a live point whose image is an SVG template fills its slot from the property or from params, and a new value changes its color (#4585)`,
+            ['slot', 'params'].every(k => liveTemplate[k].green.green > 100 && liveTemplate[k].found === 1 && liveTemplate[k].blue.blue > 100 && liveTemplate[k].blue.green === 0), JSON.stringify(liveTemplate));
         // `icon-allow-overlap` or `icon-ignore-placement` set to false has no effect on a symbol layer of a live source, whose icons
         // are drawn without collision: the development build warns once for each property (E14357), and not for a source without "live".
         const liveCollision = await page.evaluate(async renderer => {
