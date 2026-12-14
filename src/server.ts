@@ -505,7 +505,9 @@ function ssrKeys(v: unknown, where: string, known: string[], warn: (message: str
     if (v === undefined) return undefined;
     if (!v || typeof v != 'object' || Array.isArray(v)) {
         const wrongValue = v === null ? 'null' : given(v);
-        if (once('')) warn(`[map-jr-gl] E23711 server render: ${where} is ${wrongValue}, so the render ignores it. Write an object, for example {"precision": 2}.`);
+        if (once('')) warn(where == 'the option "firstView"'
+            ? `[map-jr-gl] E33711 server render: ${where} is ${wrongValue}, so the render ignores it. Write true, or an object such as {"precision": 2}.`
+            : `[map-jr-gl] E23711 server render: ${where} is ${wrongValue}, so the render ignores it. Write an object, for example {"precision": 2}.`);
         return undefined;
     }
     const out: Record<string, unknown> = {};

@@ -673,7 +673,7 @@ test('server: renders a tile to SVG offline, with generated icons and overrides'
     const warned: string[] = [], warn = console.warn;
     console.warn = (m: string) => { warned.push(String(m)); };
     try { assert.equal((await renderToSVG({...plain, firstView: 'yes' as any})).svg, asMap.svg); } finally { console.warn = warn; }
-    assert.ok(warned.some(m => m.includes('E23711') && m.includes('the option "firstView"')), warned.join('\n'));
+    assert.ok(warned.some(m => m.includes("E33711") && m.includes("the option \"firstView\"")), warned.join('\n'));
 });
 
 test('style: an empty sprite is no sprite (#760)', async () => {

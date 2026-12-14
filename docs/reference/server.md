@@ -498,7 +498,7 @@ the defaults of `simplify` and `minSize` of `renderToSVG`. The first view keeps 
 default `precision` of 1. Changes for one layer go into [`overrides`](#overrides).
 
 With `overrides: false`, the render ignores the key of the style, and an object of `firstView` still applies. A value
-that is not a boolean or an object is ignored with the warning E23711, and an object with a key that the render does
+that is not a boolean or an object is ignored with the warning E33711, and an object with a key that the render does
 not read warns E3711.
 
 This example renders the lighter image of the style `elevation-zero`, with the points rounded to 2 pixels:
