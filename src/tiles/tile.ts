@@ -431,6 +431,16 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     }
                 }
             }
+            // The values that every feature of the layer has alike go on one object behind the values of each feature, so
+            // that the copy between threads sends them once (see `packLabels`, #4563). (Here, before a label is made: an object
+            // behind another is slow to read in V8, and packLabels would read each value of each feature from it.)
+            if (pieces.length > 1) {
+                const bases = [...new Set(pieces.map(q => q.base))], [same, rests] = factor(bases);
+                if (Object.keys(same).length) {
+                    const behind = new Map(bases.map((b, i) => [b, Object.assign(Object.create(same), rests[i])]));
+                    for (const q of pieces) q.base = behind.get(q.base);
+                }
+            }
             for (const {base, ring, type, along, spacing, key, sizeMax, wide} of pieces) {
                 // (As in MapLibre GL JS, a point has no anchor along a line: `line` and `line-center` place nothing at it.)
                 if (!ring.length || along && type === 1) continue; // (an empty ring is joined to another line)
@@ -789,20 +799,73 @@ function ringArea(c: ArrayLike<number>, start: number, end: number) {
     return a;
 }
 
-/** Labels as sent between threads: the shared part of each feature's labels once, then each label's own values. */
-export type PackedLabels = Record<string, {shared: object[]; own: [number, object][]}>;
+/**
+ * Labels as sent between threads: for each layer the shared part of each feature's labels once, then each label's own
+ * values. The values that every shared part of the layer has alike, and those that every label has alike, are sent once
+ * (`same`), and each shared part and each label has only its other values (#4563).
+ */
+export type PackedLabels = Record<string, {shared: object[]; own: [number, object][]; same: [object, object]}>;
+/** Whether two values of a label are equal: the same value (NaN too: `text-radial-offset` without a value), or arrays or objects of one kind with equal entries. */
+function equal(a: any, b: any): boolean {
+    if (Object.is(a, b)) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+    if (Array.isArray(a)) {
+        if (!Array.isArray(b) || a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) if (!equal(a[i], b[i])) return false;
+        return true;
+    }
+    if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
+    let n = 0;
+    for (const k in a) { n++; if (!Object.hasOwn(b, k) || !equal(a[k], b[k])) return false; }
+    for (const k in b) n--;
+    return n === 0;
+}
+/**
+ * The values that all of `objects` have alike, and for each object its other values. The copy between threads writes
+ * each value of each object, and the shared part of a label has about 30 values (its color, halo and offset each an
+ * array), of which a layer whose values do not depend on the feature has two or three of its own: the text, the number
+ * of the feature and its image. With the values sent once, reading the labels of a dense tile from the message took 3.8 ms
+ * in place of 8.3 ms (Node on an M4), and 2 to 4 ms in place of up to 14 ms of the page thread in a frame of a pan at Cairo
+ * with the CPU slowed four times (#4563). Objects whose fields are not the same in the same order are sent as they are.
+ */
+function factor(objects: object[]): [object, object[]] {
+    const same: Record<string, unknown> = {}, first = objects[0], keys = first ? Object.keys(first) : [], n = keys.length;
+    if (objects.length < 2) return [same, objects];
+    const rows = objects.map(o => Object.values(o)), head = rows[0];
+    for (const o of objects) {
+        const k = Object.keys(o);
+        if (k.length !== n) return [{}, objects];
+        for (let i = 0; i < n; i++) if (k[i] !== keys[i]) return [{}, objects];
+    }
+    const differ: number[] = [];
+    for (let i = 0; i < n; i++) {
+        const v = head[i];
+        let alike = true;
+        for (const r of rows) if (!equal(r[i], v)) { alike = false; break; }
+        if (alike) same[keys[i]] = v; else differ.push(i);
+    }
+    return [same, rows.map(r => { const rest: Record<string, unknown> = {}; for (const i of differ) rest[keys[i]] = r[i]; return rest; })];
+}
 /** Prepares labels for posting to another thread (which copies only an object's own values, not what is behind it). */
 export function packLabels(labels: Record<string, LabelSrc[]>): PackedLabels {
     const out: PackedLabels = Object.create(null);
     for (const id in labels) {
         const shared: object[] = [], index = new Map<object, number>();
-        out[id] = {shared, own: labels[id].map(l => {
+        let sharedSame: object = {};
+        const own = labels[id].map((l): [number, object] => {
             const behind = Object.getPrototypeOf(l);
             if (behind === Object.prototype) return [-1, l];
             let i = index.get(behind);
-            if (i === undefined) index.set(behind, i = shared.push(behind) - 1);
+            if (i === undefined) {
+                // (The values that the features of the layer have alike: see `buildTile`.)
+                const all = Object.getPrototypeOf(behind);
+                if (all !== Object.prototype) sharedSame = all;
+                index.set(behind, i = shared.push(behind) - 1);
+            }
             return [i, {...l}];
-        })};
+        });
+        const [ownSame, ownRest] = factor(own.map(o => o[1]));
+        out[id] = {shared, own: own.map((o, n) => [o[0], ownRest[n]]), same: [sharedSame, ownSame]};
     }
     return out;
 }
@@ -810,8 +873,13 @@ export function packLabels(labels: Record<string, LabelSrc[]>): PackedLabels {
 export function unpackLabels(packed: PackedLabels): Record<string, LabelSrc[]> {
     const out: Record<string, LabelSrc[]> = Object.create(null);
     for (const id in packed) {
-        const shared = packed[id].shared;
-        out[id] = packed[id].own.map(([i, own]) => labelShape((i < 0 ? own : {...shared[i], ...own}) as LabelSrc));
+        const {shared, own, same: [sharedSame, ownSame]} = packed[id];
+        // Each label is a copy of a label of the values of the layer, made by `labelShape`, with the values of its feature and
+        // its own written over them: a copy keeps the hidden class of its label, and writing a field that it has keeps it too.
+        // (A label of four spreads took three times as long.) Own values come over shared ones, as the prototype of a label
+        // in the worker gives them.
+        const all = labelShape({...sharedSame, ...ownSame} as LabelSrc), alone = labelShape(ownSame as LabelSrc);
+        out[id] = own.map(([i, o]) => i < 0 ? Object.assign({...alone}, o) : Object.assign({...all}, shared[i], ownSame, o));
     }
     return out;
 }
