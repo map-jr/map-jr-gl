@@ -945,12 +945,65 @@ const map = createMap(
   the view have loaded, and `toBlob()` does not wait for the end of a glide.
 - Before the point has a position in `data`, the camera does not move.
 
+### Moving the camera to the point
+
+`follow` also takes the options of [`moveTo`](map.md#moveto) other than `center`, `bounds`, `fitPadding` and
+`fitMaxZoom`. With `duration` or `fly`, the camera moves to the point as `moveTo` would, and in each frame it aims at
+the place where the point is drawn in that frame, so a moving point is reached at the end of the move without a jump.
+The camera then holds the point.
+
+With `zoom`, `bearing`, `pitch` or `roll`, the camera gets that view on the way. Without `duration` and `fly`, the
+center jumps to the point and the other options apply at once.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const style = 'https://styles.map-jr.org/1/elevation-zero.json';
+const jet = {
+  type: 'Feature',
+  id: 'N123',
+  properties: {},
+  geometry: {type: 'Point', coordinates: [-72.571, 42.678]},
+};
+let description;
+const map = createMap(
+  'map',
+  (description = {
+    style,
+    initialView: {center: [-73.95, 40.72], zoom: 7},
+    sources: {planes: {type: 'geojson', live: {glide: 1000}}},
+    data: {planes: {type: 'FeatureCollection', features: [jet]}},
+    layers: [{id: 'planes', type: 'circle', source: 'planes'}],
+    onFollowEnd: () =>
+      map.update((description = {...description, follow: null})),
+  }),
+);
+// A click on the plane flies to it over 1.5 s, zooms in and tilts the map, and
+// then follows it.
+map.update(
+  (description = {
+    ...description,
+    follow: {source: 'planes', id: 'N123', duration: 1500, zoom: 10, pitch: 55},
+  }),
+);
+```
+
+- A drag or a call of `moveTo` during the move ends the follow, as after it.
+- `follow: null` during the move lets the move finish at the last place that it aimed at, and ends nothing else.
+- `padding` is not an option of `follow`: the `padding` of the description applies, as for `moveTo`.
+- A change of `follow` starts the move again, also when only an option of the move changes.
+- With `fly` and no `duration`, the duration follows from the distance to the place of the point at the start.
+- The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) has no `follow`.
+
 ### `FollowInput`
 
 | Field | Type | Description |
 |---|---|---|
 | `source` | `string` | The id of a GeoJSON source with the option `live`. |
 | `id` | `string \| number` | The `id` of the feature in the data of the source. |
+| `duration` | `number` | The duration of the move to the point in milliseconds, as in `moveTo`. Default `0`: the center jumps to the point. |
+| `fly` | `boolean \| MoveFlyOptions` | Whether the camera zooms out and back in on the way, as in `moveTo`. Default `false`. |
+| `zoom`, `bearing`, `pitch`, `roll` | `number` | The view at the end of the move, as in `moveTo`. The current value when it is missing. |
 
 ## `images`
 

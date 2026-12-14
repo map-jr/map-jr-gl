@@ -136,8 +136,13 @@ export interface LiveTrail {
 export type {LayerAnimation} from '../style/style.ts';
 import type {LayerAnimation} from '../style/style.ts';
 
-/** The field `follow` of `MapDescription`: the live point that the center of the camera follows. */
-export interface FollowInput {
+/**
+ * The field `follow` of `MapDescription`: the live point that the center of the camera follows, and how the camera moves
+ * to it. The options of `moveTo` other than `center` and `bounds` (and the options of a fit) set the view and the
+ * animation: the camera moves as `moveTo` would, aims in each frame at the place where the point is drawn, and then holds
+ * the point. Without `duration` and `fly` the camera jumps to the point.
+ */
+export interface FollowInput extends Omit<MoveToOptions, 'center' | 'bounds' | 'fitPadding' | 'fitMaxZoom'> {
     /** The id of a GeoJSON source with the option `live`. */
     source: string;
     /** The `id` of the feature in the data of the source. */
@@ -370,7 +375,9 @@ export interface MapDescription extends MapSetup {
     animations?: LayerAnimation[] | null;
     /**
      * The live point that the center of the camera follows at each frame, in the same frame as the point is drawn. Zoom,
-     * bearing and pitch stay free. A drag or a camera move by `moveTo` ends the follow and calls `onFollowEnd`.
+     * bearing and pitch stay free. With `duration` or `fly`, the camera moves to the point as `moveTo` would, aiming at the
+     * point as it moves, and with `zoom`, `bearing`, `pitch` and `roll` it gets that view on the way. A drag or a
+     * camera move by `moveTo` ends the follow and calls `onFollowEnd`.
      */
     follow?: FollowInput | null;
     /**
@@ -1551,7 +1558,17 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             if (liveOf(before, id)) map._live(id, null);
             else (map.getSource(id) as {setData?: (data: unknown) => void} | undefined)?.setData?.({type: 'FeatureCollection', features: []});
         }
-        if (differ(next.follow, before?.follow)) { own = true; map._follow(next.follow ? {source: next.follow.source, id: next.follow.id} : null, before?.follow ? {source: before.follow.source, id: before.follow.id} : undefined); own = false; }
+        if (differ(next.follow, before?.follow)) {
+            own = true;
+            const f = next.follow, {source, id, center: _c, bounds: _b, fitPadding: _p, fitMaxZoom: _m, ...move} = (f ?? {}) as FollowInput & MoveToOptions;
+            // (The options of `moveTo`: the camera starts toward the place of the last data of the point, and the engine aims
+            // at the point where it is drawn in each frame; #4586. The animation goes first: an engine in a worker can draw a
+            // frame between two commands, and the follow alone would put the center on the point in that frame. A jump has no
+            // center: a jump to a center ends a follow, and the follow puts the center on the point.)
+            if (f && Object.keys(move).length) { map._chase = [source, id]; moveTo({...move, center: move.duration || move.fly ? map._livePlace(source, id) : undefined}, 'follow'); map._chase = undefined; }
+            map._follow(f ? {source, id} : null, before?.follow ? {source: before.follow.source, id: before.follow.id} : undefined);
+            own = false;
+        }
         check(2, next, before);
         now = next;
         if ((next.data !== before?.data || retrail) && !restyled) giveData();
@@ -1560,15 +1577,16 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     apply(spec);
 
     /** The camera of a view of `moveTo` or `preload`: a fit of `bounds` gives its center and zoom. */
-    const aim = ({bounds, fitPadding, fitMaxZoom, ...view}: InitialView, name: string): ViewInput => {
+    function aim({bounds, fitPadding, fitMaxZoom, ...view}: InitialView, name: string): ViewInput {
         // (`fitPadding` is space for this one fit; the padding of the map belongs to the description.)
         // (The old names of the two options of a fit are left out, so that `padding` does not reach the camera; #1147.)
         if ('padding' in view || 'maxZoom' in view) { check(1147, name + '()', view); const {padding: _p, maxZoom: _m, ...rest} = view as MoveToOptions & {padding?: unknown; maxZoom?: unknown}; view = rest; }
         if (bounds) { const fit = map.cameraForBounds(bounds as LngLatBoundsInput, {padding: fitPadding, maxZoom: fitMaxZoom, bearing: view.bearing}); view = {bearing: fit.bearing, ...view, center: [fit.center.lng, fit.center.lat], zoom: fit.zoom}; }
         else if (fitPadding !== undefined || fitMaxZoom !== undefined) check(7);
         return view;
-    };
-    const moveTo = ({duration, fly, preload, ...target}: MoveToOptions, name = 'moveTo') => {
+    }
+    // (A declaration, so that the first `apply` can call it for `follow`.)
+    function moveTo({duration, fly, preload, ...target}: MoveToOptions, name = 'moveTo') {
         const view = aim(target, name);
         check(4114, name + '()', preload);
         // (A jump with `preload` is an ease of 1 ms, which the engine holds until the tiles arrive; see `easeTo` of map.ts.)
@@ -1577,7 +1595,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         // (An animation is sent: the state says `moving` now, and not at the report of the engine, which can be late.)
         // (A jump, or an ease that reduced motion made a jump, is sent too: the state says `idle: false` from the call until the engine reports `idle`, #4538.)
         if (!map.animating()) { unearly(); if (alive && state.get().idle) state.set({idle: false}); } else if (!map.isMoving()) { early = true; state.set({moving: true, idle: false}); }
-    };
+    }
     const isPosition = (at: FeaturePlace): at is [number, number] => typeof (at as number[])[0] === 'number';
     /** Rejects with the message of the mistake `code`, or with `short` when the checks do not load. */
     const reject = (code: number, a: string, short: string) => checks().then(m => m.mistake(code, a), () => '[map-jr-gl] E' + code + ' ' + short).then(text => { throw withCode(new Error(text)); });

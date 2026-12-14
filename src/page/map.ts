@@ -1416,7 +1416,7 @@ export class Map {
      */
     easeTo(o: CameraInput & {duration?: number; aroundPoint?: [number, number]; offset?: PointLike; easing?: (t: number) => number; /** @internal The zoom to add to the zoom that the engine has when the ease starts (`zoom` is then the page's estimate). */ zoomBy?: number}) {
         // (A move that ends a running move or gesture does not wait for its tiles, #4114; the engine also checks its animation.)
-        const fly = this.flight, wait = this.moving || this.dragging ? 0 : this.preloadMs; this.flight = this.preloadMs = undefined;
+        const fly = this.flight, chase = this._chase, wait = this.moving || this.dragging ? 0 : this.preloadMs; this.flight = this._chase = this.preloadMs = undefined;
         const {zoom, bearing, pitch, roll, aroundPoint: around} = o;
         let center = o.center;
         const padding = o.padding === undefined ? undefined : paddingOf(o.padding);
@@ -1446,9 +1446,10 @@ export class Map {
             to.setLocationAt(anchor[0], anchor[1], around[0], around[1]);
             return this.jumpTo({...o, center: [to.lng, to.lat], elevation: undefined});
         }
-        if (duration <= 0) return this.jumpTo({...o, center, elevation: undefined});
+        // (A jump of `follow` has no center, which would end the follow: the follow puts the center on the point; #4586.)
+        if (duration <= 0) return this.jumpTo({...o, center: chase ? undefined : center, elevation: undefined});
         const easing = o.easing && Array.from({length: 65}, (_, i) => o.easing!(i / 64));
-        const c: Command = {type: 'ease', duration, zoomBy: o.zoomBy, center: center && toLngLat(center), zoom, bearing, pitch, roll, around, padding, easing, fly: jump ? undefined : fly, wait};
+        const c: Command = {type: 'ease', duration, zoomBy: o.zoomBy, center: center && toLngLat(center), zoom, bearing, pitch, roll, around, padding, easing, fly: jump ? undefined : fly, wait, chase};
         this.post(c);
         this.eased = {c, at: performance.now()};
         this.easeStarted(c);
@@ -1985,6 +1986,15 @@ export class Map {
         const at = Date.now();
         if (data == null) delete this.livePoints[source]; else this.livePoints[source] = {data, glide, extrapolate, trail, at};
         this.post({type: 'live', source, data, glide, extrapolate, trail, at});
+    }
+    /** @internal The live point that the next animation of `easeTo` aims at in each frame (`follow` with the options of `moveTo`, #4586). */
+    _chase?: [string, string | number];
+    /** @internal Where the last data of a live source puts the point `id`, `[lng, lat]`, or `undefined`. */
+    _livePlace(source: string, id: string | number): [number, number] | undefined {
+        type F = {type?: string; id?: unknown; features?: F[]; geometry?: {coordinates?: unknown}};
+        const data = this.livePoints[source]?.data as F | undefined;
+        const at = (data?.type === 'FeatureCollection' ? data.features ?? [] : [data]).find(f => f?.id === id)?.geometry?.coordinates;
+        return Array.isArray(at) && Number.isFinite(+at[0]) && Number.isFinite(+at[1]) ? [+at[0], +at[1]] : undefined;
     }
     /** The live point that the camera follows (`follow`, #1870), or `null`. */
     _follow(f: {source: string; id: string | number} | null, only?: {source: string; id: string | number}) {
