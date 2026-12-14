@@ -87,8 +87,12 @@ export type GeoJSONGeometry =
     | {type: 'LineString'; coordinates: readonly Position[]} | {type: 'MultiLineString'; coordinates: readonly (readonly Position[])[]}
     | {type: 'Polygon'; coordinates: readonly (readonly Position[])[]} | {type: 'MultiPolygon'; coordinates: readonly (readonly (readonly Position[])[])[]}
     | {type: 'GeometryCollection'; geometries: readonly GeoJSONGeometry[]};
-/** A GeoJSON feature (RFC 7946). `properties` is any object, so an interface of the application fits. */
-export interface GeoJSONFeature { type: 'Feature'; id?: string | number; geometry: GeoJSONGeometry | null; properties: object | null }
+/**
+ * A GeoJSON feature (RFC 7946). `properties` is any object, so an interface of the application fits. `trail` gives the past
+ * positions of a point of a source with `live.trail`, oldest first, which a point that the map does not have yet starts its
+ * trail with (see "The trail of a live point" in docs/reference/description.md).
+ */
+export interface GeoJSONFeature { type: 'Feature'; id?: string | number; geometry: GeoJSONGeometry | null; properties: object | null; trail?: readonly Position[] }
 /** GeoJSON (RFC 7946): a feature collection, a feature or a geometry. */
 export type GeoJSON = {type: 'FeatureCollection'; features: readonly GeoJSONFeature[]} | GeoJSONFeature | GeoJSONGeometry;
 /**
