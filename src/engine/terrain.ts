@@ -187,7 +187,7 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
     // size of the elevation tiles and draws each into a picture of twice that size (`rttSize`). With elevation tiles of
     // 256 pixels, that is one picture of 1024 pixels for each tile here. With elevation tiles of 512 pixels, its tiles are
     // mostly one level coarser than those here and have 2048 pixels for four of them, which is the same detail. Where
-    // its tile is of the same level as one here (a third to two thirds of the tiles of a tilted view, away from the center),
+    // its tile is of the same level as one here (a fifth to a half of the tiles of a tilted view, away from the center),
     // that tile gets a picture of 2048 pixels here too. (`fine`: those tiles and their ancestors. At most 16 tiles get
     // 2048 pixels, about 360 MB of the GPU with the mipmaps.)
     const fine = new Set<string>();
