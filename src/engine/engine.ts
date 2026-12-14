@@ -2699,7 +2699,9 @@ export class Engine {
         if (job) {
             const start = performance.now();
             job.until = sliced ? start + PLACE_SLICE : Infinity;
-            const step = job.run.next();
+            this.atlas.hold = sliced;
+            let step;
+            try { step = job.run.next(); } finally { this.atlas.hold = false; }
             let placed = step.done ? step.value : undefined;
             // The glyph atlas filled up and was emptied part-way through: earlier labels now point at stale glyphs. Place
             // again, to the end; the fresh atlas only has to hold this view's text.

@@ -111,6 +111,31 @@ test('a glyph that empties the full atlas is drawn on the emptied canvas, at a p
     assert.notDeepEqual(atlas.drawn[1].slice(0, 2), atlas.drawn[0].slice(0, 2), 'the next glyph has another place on the canvas');
 });
 
+// While the camera moves, the map sets `hold`: a full atlas then keeps its glyphs and is not emptied, and the text that
+// needs more waits. Emptying it placed every label of the view again in one frame.
+test('a full atlas that holds keeps its glyphs: the next glyph waits, and the atlas keeps them after the hold', () => {
+    const atlas = new GlyphAtlas('sans-serif') as any;
+    const fake = (height: number) => ({canvas: {width: 2048, height}, font: '', textBaseline: '', fillStyle: '', clearRect() {}, fillText() {},
+        measureText: () => ({width: 50, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 50, actualBoundingBoxAscent: 50, actualBoundingBoxDescent: 10})});
+    atlas.ctx = fake(128); atlas.newContext = fake;
+    atlas.flush = () => atlas.drawnSent();
+    atlas.hold = true;
+    let i = 0;
+    while (!atlas.keep && i < 5000) atlas.glyph(String.fromCodePoint(0x4e00 + i++), '400|x');
+    assert.equal(atlas.resets, 0, 'the full atlas is not emptied');
+    assert.equal(atlas.keep, true, 'it keeps its glyphs');
+    const first = atlas.glyph(String.fromCodePoint(0x4e00), '400|x');
+    assert.ok(first.w > 0, 'a glyph that it had is still there');
+    atlas.waiting = false;
+    const next = atlas.glyph(String.fromCodePoint(0x4e00 + i + 1), '400|x');
+    assert.deepEqual([next.w, atlas.waiting], [0, true], 'a new glyph waits');
+    atlas.hold = false;
+    atlas.glyph(String.fromCodePoint(0x4e00 + i + 2), '400|x');
+    assert.equal(atlas.resets, 0, 'after the hold the atlas keeps its glyphs until the map empties it');
+    atlas.clear(false, true);
+    assert.equal(atlas.keep, false);
+});
+
 // Complex text is one glyph for each line (#3044), and it takes its place in the atlas when a label that shows it is
 // placed (`commit`, #4504). When the glyph of a later line empties the full atlas, the glyph of an earlier line points to a
 // place of the emptied atlas, and `resets` says so: the map places the labels again, and the text shaped again gets

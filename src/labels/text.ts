@@ -617,6 +617,13 @@ export class GlyphAtlas extends BaseShaper {
      * empty the atlas and draw every glyph again (#3096). `clear` unsets it.
      */
     keep = false;
+    /**
+     * Set by the map while a placement in slices runs, as the camera moves: a full atlas is then not emptied, and it sets
+     * `keep` instead, so that the text that needs more waits until the camera stops. The map places the labels again from
+     * an empty atlas then. (Emptying it during the movement placed every label of the view again in one frame: 45 ms on an
+     * M4 when turning at Cairo, and more than 250 ms with the CPU slowed six times.)
+     */
+    hold = false;
     private glyphs = new Map<string, Glyph>();
     /**
      * The runs that the browser shapes (Arabic, Hebrew, Indic, ...) that are measured and not drawn yet, each with what
@@ -829,7 +836,7 @@ export class GlyphAtlas extends BaseShaper {
             data.set(this.data); this.data = data;
         }
         if (this.penY + h + 1 > this.height) {
-            if (this.keep) return false;
+            if (this.keep || this.hold) { this.keep = true; return false; }
             // Atlas full: start over. Shaped text holds glyph references, so drop those too.
             this.clear(false, true);
             this.onReset?.();
