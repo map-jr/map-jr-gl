@@ -496,7 +496,7 @@ const rootValues = {
 const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
 /** The properties of the style specification that the map does not read (and so are not in `SPEC` of src/style/style.ts), by layer type. */
 const unread: Record<string, string> = {line: 'line-gradient', symbol: 'symbol-avoid-edges', heatmap: 'heatmap-color',
-    'color-relief': 'color-relief-color'};
+    'color-relief': 'color-relief-color', 'fill-extrusion': 'fill-extrusion-ambient-occlusion-wall-intensity fill-extrusion-ambient-occlusion-wall-radius fill-extrusion-ambient-occlusion-ground-intensity fill-extrusion-ambient-occlusion-ground-radius'};
 /** The paint and layout properties of the style specification for the layer type `type` (with line-dash-offset of this library, #4362), or undefined for a type that the map does not know or that has none. */
 export const layerProperties = (type: string) => Object.hasOwn(SPEC, type) && type !== 'custom'
     ? [...Object.values(SPEC[type]).map(p => p[0]).filter(n => n !== 'heatmap-no-such-property'), 'visibility', ...unread[type]?.split(' ') ?? []] : undefined;
