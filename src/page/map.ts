@@ -357,7 +357,6 @@ export class Map {
             this.drawTask = new MessageChannel();
             this.drawTask.port1.onmessage = () => {
                 this.drawing = false;
-                if (this.removed) return void (this.drawQueue = []);
                 if (!this.drawQueue.length) return;
                 this.openDrawing();
                 do this.drawQueue.shift()!(); while (this.drawQueue.length && performance.now() - this.drawStart < DRAW_BUDGET);
@@ -3381,6 +3380,7 @@ export class Map {
         for (const c of [...this.controls.keys()]) this.removeControl(c);
         for (const fn of this.inputCleanup) fn();
         this.tilePool?.release();
+        this.drawTask?.port1.close(); this.drawQueue = [];
         this.observer?.disconnect();
         this.viewWatch?.disconnect();
         for (const fn of this.cleanup) fn();
