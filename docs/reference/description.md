@@ -822,6 +822,55 @@ vehicle that a tracking API returns with its position. The member belongs to the
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
 
+// A bus at its position, with the positions of the last minutes before it,
+// oldest first.
+const bus = {
+  type: 'Feature',
+  id: 'bus-12',
+  properties: {},
+  geometry: {type: 'Point', coordinates: [-73.9857, 40.7484]},
+  trail: [
+    [-73.9934, 40.7505],
+    [-73.9901, 40.7497],
+    [-73.9876, 40.749],
+  ],
+};
+
+const map = createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [-73.9857, 40.7484], zoom: 15},
+  sources: {
+    buses: {type: 'geojson', live: {glide: 1000, trail: {positions: 300}}},
+  },
+  layers: [
+    {
+      id: 'bus-trail',
+      type: 'line',
+      source: 'buses',
+      paint: {'line-color': '#d1495b', 'line-width': 3},
+    },
+    {
+      id: 'bus-dot',
+      type: 'circle',
+      source: 'buses',
+      paint: {'circle-radius': 6, 'circle-color': '#d1495b'},
+    },
+  ],
+  data: {buses: bus},
+});
+// Later positions come without `trail`: the map keeps the positions that it
+// has.
+const moved = {
+  ...bus,
+  geometry: {type: 'Point', coordinates: [-73.9846, 40.748]},
+  trail: undefined,
+};
+setTimeout(() => map.patch({data: {buses: moved}}), 1000);
+```
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
 // A simulated GPS: a new position of the car each second.
 let step = 0;
 const nextPosition = () => [
