@@ -248,10 +248,15 @@ const turnFrame = (f: number[], to: number[], c: number, s: number) => { for (le
  * with the distance on a pitched map and follows the curve of the sphere on the globe (#2021).
  */
 function translateAt(tr: Transform, id: TileID, l: LabelSrc, ax: number, ay: number, t: unknown[]): [number, number] {
-    const m = mapTranslate(t[0], t[1], tr.bearing), mx = m[0], my = m[1], k = 2 ** id.z * EXTENT / tr.worldSize;
-    if (!mx && !my) return NO_MOVE;
-    const p = tr.projectTile(id, l.x + mx * k, l.y + my * k, liftOf(tr, id, l));
+    const q = translatedTile(tr, id, l, t);
+    if (!q) return NO_MOVE;
+    const p = tr.projectTile(id, q[0], q[1], liftOf(tr, id, l));
     return [p[0] - ax, p[1] - ay];
+}
+/** The point of the tile `id` where a `*-translate` (`t`) moves the anchor of the label `l`, or null when it does not move it. */
+function translatedTile(tr: Transform, id: TileID, l: LabelSrc, t: unknown[]): [number, number] | null {
+    const m = mapTranslate(t[0], t[1], tr.bearing), k = 2 ** id.z * EXTENT / tr.worldSize;
+    return m[0] || m[1] ? [l.x + m[0] * k, l.y + m[1] * k] : null;
 }
 /** The direction on the screen of the line of the label `l` of the tile `id` at its anchor (ax, ay), from a point 64 units of the tile along the line. */
 const lineDir = (tr: Transform, id: TileID, l: LabelSrc, ax: number, ay: number, pt?: [number, number, number]) => {
@@ -1083,7 +1088,7 @@ export function* placing(
                 // Where the text could go: along the line, at one of several anchors, or at its fixed anchor. The candidates are
                 // the first `nc` pairs of `cand`, as offsets from the anchor; on the ground, `ground` has them on the ground.
                 let twin: Twin | undefined, twinned = false, twinSize = 0;
-                let flatFrames: number[][] | undefined, fw = 0, fh = 0, textAngle = 0, nc = 0, frame: number[] | undefined;
+                let flatFrames: number[][] | undefined, fw = 0, fh = 0, textAngle = 0, nc = 0, frame: number[] | undefined, boxFrame: number[] | undefined, bk = 1, grow = 1, m = NO_MOVE;
                 /** Text that follows its line (placed already). */
                 let bent: Placed | undefined, bentBoxes: readonly Circle[] = NO_CIRCLES;
                 let anchors = NO_ANCHORS;
@@ -1148,6 +1153,10 @@ export function* placing(
                     if (vshaped) { w = hw; h = hh; }
                     // At a point, text that is aligned with the map turns with the map (an arrow keeps its direction on the ground).
                     const turned = l.rotate + (l.upright ? 0 : north);
+                    m = textMoves ? translateAt(tr, it.id, l, ax, ay, tt) : NO_MOVE;
+                    // As in MapLibre GL JS (`placeCollisionBox`), the box of text at a point goes through the translated anchor
+                    // `q` and has the perspective there (#4486): `boxFrame` and `bk` on the ground, `grow` on the screen.
+                    const q = line || m === NO_MOVE || !(tr.pitch || tr.globeness) ? null : translatedTile(tr, it.id, l, tt), dq = q ? tr.projectTile(it.id, q[0], q[1], lift, [0, 0, 0])[2] : 0;
                     if (flat) {
                         // Text on the ground: its offsets and its glyphs go through the ground at the anchor. Text that
                         // is aligned with the viewport is turned on the ground so that it reads along the screen's x axis.
@@ -1166,13 +1175,21 @@ export function* placing(
                         // `_projectCollisionBox`, and not the bound of a turned box, which is taller where the frame is skewed.)
                         fw = w; fh = h;
                         w *= Math.hypot(a, b); h *= Math.hypot(c, d);
-                    } else if (!line && turned) {
+                        // (At an anchor of `text-variable-anchor` or `text-variable-anchor-offset`, the box and its shift from the
+                        // anchor have the size of the text without `flatSize`, as in MapLibre GL JS (`_projectCollisionBox` with a
+                        // shift). The glyphs keep the frame and the size above.)
+                        if (anchors.length || q) {
+                            boxFrame = q ? groundFrame(tr, it, q[0], q[1], ax + m[0], ay + m[1], turned - north, lift) : frame;
+                            bk = (anchors.length ? 1 : flatSize(tr, dq)) / gk;
+                        }
+                    } else if (q) grow = perspective(tr, dq) / persp;
+                    if (!flat && !line && turned) {
                         // text-rotate turns the label about its anchor point, so the offset from the anchor turns with it.
                         const c = Math.cos(turned), sn = Math.sin(turned);
                         textAngle = turned;
                         for (let i = 0; i < nc * 2; i += 2) { const dx = cand[i], dy = cand[i + 1]; cand[i] = dx * c - dy * sn; cand[i + 1] = dx * sn + dy * c; }
                     }
-                    const m = textMoves ? translateAt(tr, it.id, l, ax, ay, tt) : NO_MOVE, mx = m[0], my = m[1];
+                    const mx = m[0], my = m[1];
                     if (mx || my) for (let i = 0; i < nc * 2; i += 2) { cand[i] += mx; cand[i + 1] += my; }
                     // The same name often arrives from several tiles or road segments: keep them apart.
                     // The same label in a second layer (for example, to draw it twice for more weight) goes where the first is.
@@ -1209,7 +1226,9 @@ export function* placing(
                     for (let q = 0; q < nt; q++) {
                         const k = tries[q], i = k % n, overlap = k >= n;
                         if (modes) { w = i < vstart ? hw : vw; h = i < vstart ? hh : vh; }
-                        const dx = cand[i * 2], dy = cand[i * 2 + 1], box = flatFrames ? quadBox(flatFrames[i], ax + dx, ay + dy, fw, fh, tpad) : boxAround(ax + dx, ay + dy, w, h, textAngle, tpad, bturn, tbox);
+                        const dx = cand[i * 2], dy = cand[i * 2 + 1], g = boxFrame && frameAt(boxFrame, gcand[i * 2] * bk, gcand[i * 2 + 1] * bk), mx = m[0], my = m[1];
+                        const box = g ? quadBox(g[0], ax + mx + g[1], ay + my + g[2], fw * bk, fh * bk, tpad * bk) : flatFrames ? quadBox(flatFrames[i], ax + dx, ay + dy, fw, fh, tpad)
+                            : boxAround(ax + mx + (dx - mx) * grow, ay + my + (dy - my) * grow, w * grow, h * grow, textAngle, tpad * grow, bturn, tbox);
                         if (rejected) missed ??= [box[0], box[1], box[2], box[3]];
                         if (!inView(box) || !overlap && grid.hitsBox(box)) continue;
                         if (fitted && !overlap) {
