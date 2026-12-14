@@ -80,8 +80,10 @@ const foundGrids = new WeakMap<object, Map<number, {h: Float32Array; n: number; 
 export function heightsChanged(grids: Map<string, Float32Array>) { foundGrids.get(grids)?.clear(); }
 
 export const mercX = (lng: number) => (lng + 180) / 360;
+const MAX_SIN = 1 - 1e-16;
 export const mercY = (lat: number) => {
-    const s = Math.sin(lat * Math.PI / 180);
+    // The sine stays short of ±1, so that a pole is far beyond the edge but finite (MapLibre GL JS gives y -5.4 at 90; here it is -2.5).
+    const s = Math.max(-MAX_SIN, Math.min(MAX_SIN, Math.sin(lat * Math.PI / 180)));
     return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI);
 };
 export const lngFromMerc = (x: number) => x * 360 - 180;
@@ -624,6 +626,8 @@ export class Transform {
 
     project(lng: number, lat: number): [number, number] {
         // Pick the world copy nearest the center so markers stay put across the antimeridian.
+        // (A latitude past a pole is the pole, so that 100 and 90 are one point.)
+        lat = clamp(lat, -90, 90);
         let mx = this.proj.x(lng, lat);
         const cx = this.mx;
         if (this.copies) mx += Math.round(cx - mx);

@@ -819,7 +819,7 @@ places where a glide started.
 - `animations`, `live` and `follow` exist only in `@map-jr/map-jr-gl`. The compat entry has none of them.
 - Only `circle` and `symbol` layers draw a `live` source, and `line` layers draw its trails. A symbol layer draws its
   icons without collision, and its text only when `text-allow-overlap` and `text-ignore-placement` are both `true`.
-- A trail keeps at most 10,000 positions, and it does not draw `line-gradient`. With 3D terrain, the map does not draw the trail.
+- A trail keeps at most 10,000 positions, and it does not draw `line-gradient`. While a point glides on 3D terrain, the end of its trail can be up to 100 ms of the glide behind the point.
 - [`onClick`](../reference/description.md#onclick), `state.hover` and [`queryFeatures`](../reference/map.md#queryfeatures)
   find the points of a `live` source where a layer draws them now, with their current properties. A circle layer is
   tested with `circle-radius` and `circle-stroke-width`, and a symbol layer with the boxes of its icon and its text of

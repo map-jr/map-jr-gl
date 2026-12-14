@@ -1926,7 +1926,7 @@ for (const renderer of renderers) {
                 if (again) { host.update(again); await idle(host); }
                 const m = host._map, v = host.state.get().view;
                 const out = {style: JSON.stringify(m.getStyle()), view: [v.center.map(n => n.toFixed(6)), v.zoom, v.bearing, v.pitch], limits: [m.getMinZoom(), m.getMaxZoom(), m.getMaxPitch(), m.getMaxBounds()],
-                    cursor: el.querySelector('canvas').style.cursor, controls: el.querySelectorAll('.maplibregl-ctrl').length, scheme: host.state.get().colorScheme, keys: Object.keys(host.description).sort()};
+                    cursor: el.querySelector('canvas').style.cursor, controls: el.querySelectorAll('.map-jr-ctrl').length, scheme: host.state.get().colorScheme, keys: Object.keys(host.description).sort()};
                 host.destroy(); el.remove();
                 return out;
             };
@@ -2611,8 +2611,9 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a map that follows a live point with a loop stays idle while new positions come (#1870)`, followIdle.notIdle === 0 && followIdle.moved > 0.0005, JSON.stringify(followIdle));
         // With `extrapolate` (#4363), a point fed once a second with `speed` and `heading` moves on from each position: the
-        // camera of `follow`, which is the drawn point at each frame, is within 1 m of the true position of the point. (Without
-        // it, the point is one interval, 5 m, behind.) A wrong `extrapolate`, and a feature with `speed` but no `heading`, warn.
+        // camera of `follow`, which is the drawn point at each frame, is within 1 m of the true position of the point at the time
+        // of that frame. (Without it, the point is one interval, 5 m, behind.) A wrong `extrapolate`, and a feature with `speed`
+        // but no `heading`, warn.
         const extrapolated = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
             // A point that drives north at 5 m/s from 40° N. (M: meters per degree of latitude on the sphere of Web Mercator.)
@@ -2629,7 +2630,10 @@ for (const renderer of renderers) {
             T0 = performance.now();
             host.patch({data: {car: located()}});
             const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), errors = [];
-            const off = host.state.subscribe(s => s.view.center, c => { const now = performance.now(); if (now - T0 > 1000) errors.push(Math.hypot((c[1] - truth(now)) * M, (c[0] - LNG) * M * Math.cos(LAT * Math.PI / 180))); });
+            // (The error is measured at the time of the frame that the engine reports, not when the report reaches the page. That time
+            // is by the clock of the system, which the page and a worker share: `Date.now()` minus `performance.now()` turns it into the
+            // time of the page, #4492.)
+            const off = host.state.subscribe(s => s.view.center, c => { const at = host._map.cameraAt - Date.now() + performance.now(); if (at - T0 > 1000) errors.push(Math.hypot((c[1] - truth(at)) * M, (c[0] - LNG) * M * Math.cos(LAT * Math.PI / 180))); });
             await new Promise(r => setTimeout(r, 4500));
             // The dot is at the center of the canvas.
             const b = await host.toBlob(), i = await createImageBitmap(b), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
@@ -2642,6 +2646,33 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a live point fed at 1 Hz with speed, heading and extrapolate is within 1 m of its true position at each frame, follow keeps it at the center, and a wrong extrapolate or a speed without heading warns (#4363)`,
             extrapolated.frames > 30 && extrapolated.most < 1 && extrapolated.centre[1] > 150 && extrapolated.centre[0] < 100 && extrapolated.wrong && extrapolated.half && !extrapolated.car, JSON.stringify(extrapolated));
+        // The time of the frame in the camera report is the same on the page and in a worker when the clocks of the two threads
+        // disagree. A step of the system clock between the load of the page and the start of the worker does that, because
+        // each thread fixes its `performance.timeOrigin` when it starts: on loaded CI runners the clock of the page was 0.8 s
+        // ahead, which the check above read as an error of 4 m (#4492). Here the page's `timeOrigin` is put 800 ms ahead.
+        const skewed = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const LNG = 10, LAT = 40, SPEED = 5, M = 40075016.686 / 360, origin = performance.timeOrigin;
+            Object.defineProperty(performance, 'timeOrigin', {configurable: true, get: () => origin + 800});
+            let T0 = 0;
+            const truth = now => LAT + SPEED * (now - T0) / 1000 / M;
+            const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 0}, geometry: {type: 'Point', coordinates: [LNG, truth(performance.now())]}});
+            try {
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [LNG, LAT], zoom: 18},
+                    sources: {car: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}}, layers: [{id: 'car', type: 'circle', source: 'car', paint: {'circle-radius': 8}}],
+                    data: {car: {type: 'FeatureCollection', features: []}}, follow: {source: 'car', id: 'car'}});
+                await t.idle(host);
+                T0 = performance.now();
+                host.patch({data: {car: located()}});
+                const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), errors = [];
+                const off = host.state.subscribe(s => s.view.center, c => { const at = host._map.cameraAt - Date.now() + performance.now(); if (at - T0 > 1000) errors.push(Math.abs(c[1] - truth(at)) * M); });
+                await new Promise(r => setTimeout(r, 3500));
+                clearInterval(timer); off(); host.destroy();
+                return {frames: errors.length, most: +Math.max(...errors).toFixed(2)};
+            } catch (e) { return {error: String(e)}; } finally { delete performance.timeOrigin; el.remove(); }
+        }, renderer);
+        check(`[${renderer}] the camera report gives the time of its frame by the clock that the page and a worker share, so a follow of a live point is within 1 m when their performance.timeOrigin disagree by 0.8 s (#4492)`,
+            skewed.frames > 20 && skewed.most < 1, JSON.stringify(skewed));
         // The same point when the messages with the positions are held for 500 ms on their way to the worker: the page stamps
         // each patch with the time it made it, and the engine moves the point on from that time, so a late patch does not make
         // the point lag (#4473). (The main renderer has no worker, so it only shows that the same point stays within 1 m.)
@@ -2833,6 +2864,43 @@ for (const renderer of renderers) {
         check(`[${renderer}] with 3D terrain a live point stands on the ground, as a circle of a tile does (#4359)`,
             ['flat', 'step'].every(k => liveGround[k].red !== null && liveGround[k].green !== null && Math.abs(liveGround[k].red - liveGround[k].green) < 2 * liveGround[k].height / 400)
             && liveGround.ridge.red === null && liveGround.ridge.green === null, JSON.stringify(liveGround));
+        // With 3D terrain the trail of a live point lies on the ground, as a line of a tile does (#4451): on terrain of 1792 m,
+        // a green trail north to the blue point has about the pixels and the last row of a red tiled line beside it, and it
+        // ends under the point.
+        const trailGround = await page.evaluate(async renderer => {
+            const t = window.t;
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+            const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+            g.fillStyle = 'rgb(135,0,0)'; g.fillRect(0, 0, 256, 256); // 1792 m in the terrarium encoding
+            const pt = lat => ({type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0.002, lat]}});
+            const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 14, pitch: 60},
+                style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 10}}, terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                sources: {tiled: {type: 'geojson'}, live: {type: 'geojson', live: {glide: 0, trail: {positions: 20}}}},
+                data: {tiled: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-0.002, -0.004], [-0.002, 0.002]]}}, live: pt(-0.004)},
+                layers: [{id: 'tiled', type: 'line', source: 'tiled', paint: {'line-width': 4, 'line-color': '#f00'}}, {id: 'trail', type: 'line', source: 'live', paint: {'line-width': 4, 'line-color': '#0f0'}},
+                    {id: 'dot', type: 'circle', source: 'live', paint: {'circle-radius': 5, 'circle-color': '#00f'}}]});
+            await t.idle(host).catch(() => {});
+            for (let k = 1; k <= 6; k++) { host.patch({data: {live: pt(-0.004 + k * 0.001)}}); await new Promise(r => setTimeout(r, 100)); }
+            await t.idle(host).catch(() => {});
+            // The count and the first and last rows of the red, green and blue pixels, once the trail is drawn (or after 5 s).
+            let rows;
+            for (const end = performance.now() + 5000; performance.now() < end; await new Promise(r => setTimeout(r, 100))) {
+                const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                cx.drawImage(i, 0, 0);
+                const d = cx.getImageData(0, 0, i.width, i.height).data, sum = {r: [0, 1e9, -1], g: [0, 1e9, -1], b: [0, 1e9, -1]};
+                for (let p = 0; p < d.length; p += 4) {
+                    const k = d[p] > 200 && d[p + 1] < 80 && d[p + 2] < 80 ? 'r' : d[p + 1] > 200 && d[p] < 80 && d[p + 2] < 80 ? 'g' : d[p + 2] > 200 && d[p] < 80 && d[p + 1] < 80 ? 'b' : '';
+                    if (k) { const y = Math.floor(p / 4 / i.width) * 400 / i.height; sum[k][0]++; sum[k][1] = Math.min(sum[k][1], y); sum[k][2] = Math.max(sum[k][2], y); }
+                }
+                rows = {red: sum.r, green: sum.g, blue: sum.b, k: i.height / 400};
+                if (sum.g[0] && sum.r[0] && sum.b[0]) break;
+            }
+            host.destroy(); el.remove();
+            return rows;
+        }, renderer);
+        check(`[${renderer}] with 3D terrain the trail of a live point is drawn on the ground up to the point, as a line of a tile is (#4451)`,
+            trailGround.green[0] > trailGround.red[0] * 0.8 && Math.abs(trailGround.green[2] - trailGround.red[2]) <= 2 && trailGround.green[1] >= trailGround.blue[1] && trailGround.green[1] <= trailGround.blue[2] + 2,
+            JSON.stringify(trailGround));
         // In a projection of addProjection with a tile grid (a CRS, here plate carrée in kilometers of degrees), a live point
         // is drawn where a circle of a tile at the same position is (#4360). The registry of projections is per page, so the
         // check has a page of its own; a map in a CRS renders on the main thread.
@@ -4965,8 +5033,9 @@ for (const renderer of renderers) {
         check(`[${renderer}] darkModeSelector: with 'auto' the class of an ancestor sets the scheme of two maps (class, state, global state, style of a pair) in a dark browser, a toggle of the class moves each map, also after a move to another parent and out of a shadow root, 'light' keeps light and warns, an unreadable or too long selector is light and warns, and a removed map stops following`,
             JSON.stringify(selected) === JSON.stringify({start: ['class dark dark dark', '- light light light'], toggled: ['- light light light', 'class dark dark dark'], root: 'class dark dark dark', rootOff: '- light light light',
                 moved: '- light light light', movedOn: 'class dark dark dark', back: 'class dark dark dark', shadow: '- light light light', shadowOut: 'class dark dark dark', fixed: '- light light light', unreadable: ['- light light light', '- light light light', '- light light light'], warned:['[map-jr-gl] E13232', '[map-jr-gl] E3232 '], removed: false}), JSON.stringify(selected));
-        // The look of the main API (#541): the class map-jr-glass gives the controls a blur. A rule of the page still wins
-        // (the CSS of MapLibre GL JS on /bench sets the radius of a group to 4px), and a map of the compat entry has neither.
+        // The look of the main API (#541): the class map-jr-glass gives the controls a blur. A rule of the page with one
+        // class still wins, and a map of the compat entry has neither. The CSS of MapLibre GL JS on /bench (a radius of 4px
+        // for `.maplibregl-ctrl-group`) does not reach a map of the main API, whose elements have no maplibregl-* names (#722).
         const glass = await page.evaluate(async () => {
             const t = window.t, {navigation} = await import('/dist/controls.js'), mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             t.host.update({...t.spec, controls: [navigation()]});
@@ -4977,6 +5046,9 @@ for (const renderer of renderers) {
             await new Promise(r => requestAnimationFrame(r));
             const css = e => e ? getComputedStyle(e) : {};
             const s = css(document.querySelector('#host .map-jr-ctrl-group')), group = {backdropFilter: s.backdropFilter ?? null, borderTopLeftRadius: s.borderTopLeftRadius ?? null};
+            const rule = document.head.appendChild(Object.assign(document.createElement('style'), {textContent: '.map-jr-ctrl-group{border-radius:4px}'}));
+            group.pageRadius = s.borderTopLeftRadius ?? null;
+            rule.remove();
             const el = Object.assign(document.createElement('div'), {style: 'width:100px;height:80px'});
             document.body.appendChild(el);
             const m = new mod.Map({container: el, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: []}});
@@ -5000,10 +5072,10 @@ for (const renderer of renderers) {
             // (The compass follows the event move, which can come a few frames later with the worker renderer.)
             for (const [bearing, face] of [[90, 'E'], [-135, 'W'], [0, 'N']]) { map.jumpTo({bearing}); for (let i = 0; i < 40 && letter() !== face; i++) await new Promise(r => setTimeout(r, 25)); faces.push(letter() + (map.getBearing() === bearing ? '' : '@' + map.getBearing()) + document.querySelectorAll('#host .map-jr-ctrl-compass').length); }
             t.host.update(t.spec);
-            return {main: host.classList.contains('map-jr-glass'), blur: group.backdropFilter, radius: group.borderTopLeftRadius, compat, compatClass: el.classList.contains('map-jr-glass'), popupDefault, popupSet, faces: faces.join(' ')};
+            return {main: host.classList.contains('map-jr-glass'), blur: group.backdropFilter, radius: group.borderTopLeftRadius, pageRadius: group.pageRadius, compat, compatClass: el.classList.contains('map-jr-glass'), popupDefault, popupSet, faces: faces.join(' ')};
         });
         check(`[${renderer}] the controls of the main API have a blur, a rule of the page still wins, --map-control-opacity and --map-control-radius reach the popup, the compass names the nearest of N, E, S and W, and a map of the compat entry keeps the look of MapLibre GL JS`,
-            glass.main && glass.blur === 'blur(5px)' && glass.radius === '4px' && glass.compat === 'none' && !glass.compatClass
+            glass.main && glass.blur === 'blur(5px)' && glass.radius !== '4px' && glass.pageRadius === '4px' && glass.compat === 'none' && !glass.compatClass
             && glass.popupDefault === 'rgba(255, 255, 255, 0.65) 12px' && glass.popupSet === 'rgba(255, 255, 255, 0.4) 6px' && glass.faces === 'N E1 W1 N1', JSON.stringify(glass));
         // #709: Escape closes a popup of overlay() that has `onClose` and holds the focus. A popup without `onClose` stays open.
         const escape = await page.evaluate(async () => {
@@ -8016,13 +8088,13 @@ for (const visualizePitch of [undefined, true]) {
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:300px;z-index:99'}));
             const host = window.compassHost = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, initialView: {center: [0, 0], zoom: 2, pitch: 20}, controls: [navigation(visualizePitch ? {visualizePitch} : {})], attribution: false});
             await new Promise(r => host.state.subscribe(s => s.loaded, v => v && r()));
-            for (let i = 0; i < 50 && !el.querySelector('.maplibregl-ctrl-compass'); i++) await new Promise(r => setTimeout(r, 100));
+            for (let i = 0; i < 50 && !el.querySelector('.map-jr-ctrl-compass'); i++) await new Promise(r => setTimeout(r, 100));
         }, visualizePitch);
-        const box = await page.evaluate(() => { const r = document.querySelector('.maplibregl-ctrl-compass').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; });
+        const box = await page.evaluate(() => { const r = document.querySelector('.map-jr-ctrl-compass').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; });
         await page.mouse.move(box.x, box.y); await page.mouse.down();
         for (let i = 1; i <= 6; i++) await page.mouse.move(box.x + i * 8, box.y - i * 4);
         await page.mouse.up(); await page.waitForTimeout(300);
-        const view = () => page.evaluate(() => { const v = window.compassHost.state.get().view; return {bearing: v.bearing, pitch: v.pitch, needle: document.querySelector('.maplibregl-ctrl-compass svg g').style.transform}; });
+        const view = () => page.evaluate(() => { const v = window.compassHost.state.get().view; return {bearing: v.bearing, pitch: v.pitch, needle: document.querySelector('.map-jr-ctrl-compass svg g').style.transform}; });
         const dragged = await view();
         await page.mouse.click(box.x, box.y); await page.waitForTimeout(1200);
         const clicked = await view();
@@ -8112,9 +8184,9 @@ for (const renderer of renderers) {
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:600px;z-index:99'}));
             const host = window.fastHost = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer, controls: [navigation()], attribution: false});
             await new Promise(r => host.state.subscribe(s => s.loaded, v => v && r()));
-            for (let i = 0; i < 50 && !el.querySelector('.maplibregl-ctrl-compass'); i++) await new Promise(r => setTimeout(r, 100));
+            for (let i = 0; i < 50 && !el.querySelector('.map-jr-ctrl-compass'); i++) await new Promise(r => setTimeout(r, 100));
         }, renderer);
-        const box = await page.evaluate(() => { const r = document.querySelector('.maplibregl-ctrl-compass').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; });
+        const box = await page.evaluate(() => { const r = document.querySelector('.map-jr-ctrl-compass').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; });
         const cdp = cdpTouch && await page.context().newCDPSession(page), ends = {}, steps = {}, letters = {};
         if (!cdpTouch) skip(`[${renderer}] a fast drag from the compass with the touch`, noCDP);
         const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' ? [] : [{x, y}]});
@@ -8122,7 +8194,7 @@ for (const renderer of renderers) {
             await page.evaluate(() => window.fastHost.moveTo({bearing: 0, duration: 0}));
             await page.waitForTimeout(200);
             await page.evaluate(() => {
-                const f = window.seen = [], m = window.fastHost._map, needle = document.querySelector('.maplibregl-ctrl-compass svg g');
+                const f = window.seen = [], m = window.fastHost._map, needle = document.querySelector('.map-jr-ctrl-compass svg g');
                 window.drawn.length = 0; window.recording = true;
                 const tick = () => { f.push([m.getBearing(), -parseFloat(/rotate\((-?[\d.e-]+)deg\)\s*$/.exec(needle.style.transform)?.[1] ?? 'NaN')]); if (window.recording) requestAnimationFrame(tick); };
                 requestAnimationFrame(tick);
@@ -8140,7 +8212,7 @@ for (const renderer of renderers) {
             if (kind === 'touch') await touch('touchEnd'); else await page.mouse.up();
             await page.waitForTimeout(400);
             ends[`${kind} ${moves}`] = Math.round(await page.evaluate(() => window.fastHost._map.getBearing()) * 10) / 10;
-            letters[`${kind} ${moves}`] = await page.evaluate(() => document.querySelector('.maplibregl-ctrl-compass text')?.textContent);
+            letters[`${kind} ${moves}`] = await page.evaluate(() => document.querySelector('.map-jr-ctrl-compass text')?.textContent);
             // A step against the drag (a drag to the left turns the bearing up, modulo 360) in getBearing(), the needle or the
             // drawn camera.
             const r = await page.evaluate(() => { window.recording = false; return {seen: window.seen, drawn: window.drawn}; });

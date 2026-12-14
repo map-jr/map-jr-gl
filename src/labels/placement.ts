@@ -477,8 +477,10 @@ function clipLine(c: number[], x0 = 0, y0 = 0, size = EXTENT, grid = 1): number[
             if (p < 0) t0 = Math.max(t0, t); else t1 = Math.min(t1, t);
         }
         if (t0 > t1) { cur = null; continue; }
-        if (!cur || t0 > 0) out.push(cur = [r(ax + dx * t0), r(ay + dy * t0)]);
-        cur.push(r(ax + dx * t1), r(ay + dy * t1));
+        // (A point of the line keeps its place: rounded, the turns along the line differ from those of MapLibre GL JS, and
+        // `text-max-angle` drops labels that it places, #1017.)
+        if (!cur || t0 > 0) out.push(cur = t0 > 0 ? [r(ax + dx * t0), r(ay + dy * t0)] : [ax, ay]);
+        if (t1 < 1) cur.push(r(ax + dx * t1), r(ay + dy * t1)); else cur.push(c[i + 2], c[i + 3]);
         if (t1 < 1) cur = null;
     }
     return out;
@@ -1357,7 +1359,7 @@ export class LineLists {
     xs: number[] = []; ys: number[] = []; us: number[] = []; vs: number[] = []; cum: number[] = [];
     /** The points of the line on the screen moved across it by `text-offset` (see `followLine`). */
     ox: number[] = []; oy: number[] = [];
-    curve: number[] = []; ground: number[] = []; mids: number[] = []; at: number[] = []; turns: number[] = []; path: number[] = []; along: number[] = [];
+    curve: number[] = []; ground: number[] = []; mids: number[] = []; at: number[] = []; path: number[] = []; along: number[] = [];
     /** Text in a column (see `columnSteps`): the step of each glyph down the column, and 1 for a glyph that stands upright. */
     va: number[] = []; vu: number[] = [];
     pt: [number, number, number] = [0, 0, 0];
@@ -1417,9 +1419,10 @@ const hiddenAt = (tr: Transform, id: TileID, u: number, v: number) => {
 
 /**
  * Lays one line of text along a label's path. Returns each glyph's start point (relative to the anchor) and angle, plus
- * collision circles, or null when the text does not fit or the line bends too sharply to read. `fit` scales each glyph
- * about its place on the line, for a glyph drawn at another size than the one that places it. `F` has the lists that it
- * writes into (see `LineLists`). Without `circles` the result has no circles (a frame between placements, see `moveLabel`).
+ * collision circles, or null when the text does not fit. As in MapLibre GL JS, `text-max-angle` is tested only where the
+ * anchors are found (`anchorDistances`), and not here (#1017). `fit` scales each glyph about its place on the line, for a
+ * glyph drawn at another size than the one that places it. `F` has the lists that it writes into (see `LineLists`).
+ * Without `circles` the result has no circles (a frame between placements, see `moveLabel`).
  */
 function followLine(
     tr: Transform, it: RenderItem<unknown>, l: LabelSrc, line: ShapedLine, s: number, ax: number, ay: number, w: number, h: number, flat = 0, fit = 1, up = false,
@@ -1541,12 +1544,7 @@ function followLine(
     const curve = F.curve, ground = F.ground, mids = F.mids, at = F.at;
     let nc = 0, ng = 0, nm = 0;
     // (The first glyph and the length of the longest run of glyphs in front of the horizon, and of the current run.)
-    let seg = 1, pen = start, last = NaN, bx = 0, by = 0, from = 0, most = 0, run = 0;
-    // (The turns between neighboring glyphs within the window of `text-max-angle`: where each is, and its angle.)
-    // (`turns` from `t0` to `tn`. Indexed loops and no array per glyph: this runs for each glyph of each label in each frame
-    // of a moving map, and an iterator makes an object for each step until the function is optimized, #3380.)
-    const turns = F.turns;
-    let bend = 0, t0 = 0, tn = 0;
+    let seg = 1, pen = start, bx = 0, by = 0, from = 0, most = 0, run = 0;
     for (let i = 0; i < ad.length; i++) {
         const a = ad[i] * size, mid = pen + a / 2;
         while (seg < n - 1 && cum[seg] < mid) seg++;
@@ -1581,18 +1579,6 @@ function followLine(
             }
         }
         const angle = Math.atan2(dy, dx);
-        // A sharp bend inside the text makes it unreadable. As in MapLibre GL JS (`checkMaxAngle`), the turns within
-        // 3/5 em along the line add up, and the text is not placed where they exceed `text-max-angle` (45 degrees by default).
-        // Text on the ground of the globe measures the turns in the tile, as MapLibre GL JS does: near the horizon the ground is seen
-        // edge-on, and the directions of its steps on the screen turn far more than the line does (#2686).
-        const along = k && tr.globeness ? Math.atan2(vs[seg] - vs[seg - 1], us[seg] - us[seg - 1]) : angle;
-        if (!Number.isNaN(last)) {
-            let d = along - last; d = Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
-            turns[tn++] = mid; turns[tn++] = d; bend += d;
-            while (mid - turns[t0] > 0.6 * EM * size) { bend -= turns[t0 + 1]; t0 += 2; }
-            if (bend > (l.maxAngle ?? 45) * Math.PI / 180) return null;
-        }
-        last = along;
         if (!k) { bx = -dy; by = dx; }
         // (A glyph that stays upright (`up`) has its center on the line, moved across the line by `text-offset`, and its
         // baseline and its half advance on the axes of the screen.)

@@ -393,7 +393,7 @@ export class Map {
         (this as any).__v_skip = true; // (Vue does not make the map reactive: its proxies cannot be posted, #242)
         // As in MapLibre GL JS, a class gives the container `position: relative` and `overflow: hidden` (a frame from before
         // a shrink must not spill out). A style rule applies also to a container that is attached to the page later (#201).
-        const mapClass = cls('map').split(' ');
+        const mapClass = cls(this, 'map').split(' ');
         c.classList.add(...mapClass);
         this.canvas = document.createElement('canvas');
         this.canvas.className = 'map-jr-canvas';
@@ -441,7 +441,7 @@ export class Map {
         const still = options.interactive === false;
         if (still) this.canvas.style.touchAction = '';
         // As in MapLibre's CSS, an interactive map shows `grab`, and `grabbing` while the button is down; setCursor() overrides it.
-        else this.canvas.classList.add(...cls('interactive').split(' '));
+        else this.canvas.classList.add(...cls(this, 'interactive').split(' '));
         for (const k of ['dragPan', 'scrollZoom', 'doubleClickZoom', 'dragRotate', 'touchZoomRotate', 'touchPitch', 'keyboard', 'boxZoom'] as const) {
             if (options[k] === false || still) this[k].disable();
             if (still) this[k].wake = () => { this.canvas.style.touchAction = 'none'; };
@@ -455,7 +455,7 @@ export class Map {
         this.styles();
         for (const pos of ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const) {
             const corner = this.corners[pos] = document.createElement('div');
-            corner.className = cls('ctrl-' + pos);
+            corner.className = cls(this, 'ctrl-' + pos);
             c.appendChild(corner);
             this.cleanup.push(() => corner.remove());
         }
@@ -639,10 +639,9 @@ export class Map {
             // (A style with a Vue reactive proxy in it cannot be cloned: the engine then gets a JSON copy, #242.)
             // (The engine loads the part for 3D terrain, #1849: the page sends the code that it fetches, see `partsComing`.)
             const parts = partUrls(o), coming = partsComing(o, [w]);
-            // (`late`: in WebKit the engine posts each `frame` after the first in the task after its drawing; see `emit` in worker.ts, #4192.)
-            const [options, buffers] = toWorker ?? forWorker(), late = navigator.vendor.startsWith('Apple');
-            try { w.postMessage({role: 'engine', canvas: off, options, ports, parts, coming, late, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
-            catch { w.postMessage({role: 'engine', canvas: off, options: plain(options), ports, parts, coming, late, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
+            const [options, buffers] = toWorker ?? forWorker();
+            try { w.postMessage({role: 'engine', canvas: off, options, ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
+            catch { w.postMessage({role: 'engine', canvas: off, options: plain(options), ports, parts, coming, ref: pageReferrer()}, [off, ...ports, ...buffers]); }
             this.send = (c, transfer) => w.postMessage(c, transfer ?? []);
             this.renderer = 'worker';
         } else {
@@ -993,6 +992,7 @@ export class Map {
             const turned = e.bearing !== was.bearing && !late, tilted = e.pitch !== was.pitch && !late, rolled = e.roll !== was.roll && !late;
             this.seen = {zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll};
             if (e.seq !== undefined) this.reported = e.seq;
+            this.cameraAt = e.at;
             // (A report from before the last jumpTo would move the camera back for a frame: the needle of the compass and
             // getBearing() stepped back during a fast drag of the compass with the worker renderer, #548.)
             if ((e.seq ?? this.jumped) >= this.jumped) Object.assign(this.tr, {lng: e.lng, lat: e.lat, zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll, elevation: e.elevation, padding: e.padding});
@@ -1943,6 +1943,10 @@ export class Map {
     private motion?: MediaQueryList;
     /** The camera of the engine moves only because it follows a live point: the map stays idle (see `follow` of the event `camera`). */
     _followMoving = false;
+    /** The time of the frame of the last camera report, in ms since 1970 (`Date.now()`, which the page and a worker share; `performance.timeOrigin` differs between threads after a step of the system clock; read by the tests, #4492).
+     * @internal
+     */
+    cameraAt = 0;
     // (The commands `live` and `animations` load nothing: they keep the map loaded and idle, see `post`.)
     private sendAnimations() {
         const still = !!this.motion?.matches;
@@ -1962,7 +1966,7 @@ export class Map {
     /** The GeoJSON of a source with the option `live` (#1870), or `null` when the source has tiles again. `trail`: the positions of `live.trail` (#4361). */
     _live(source: string, data: unknown, glide = 0, extrapolate?: number, trail?: number) {
         if (data == null) delete this.livePoints[source]; else this.livePoints[source] = {data, glide, extrapolate, trail};
-        this.post({type: 'live', source, data, glide, extrapolate, trail, at: performance.timeOrigin + performance.now()});
+        this.post({type: 'live', source, data, glide, extrapolate, trail, at: Date.now()});
     }
     /** The live point that the camera follows (`follow`, #1870), or `null`. */
     _follow(f: {source: string; id: string | number} | null, only?: {source: string; id: string | number}) {
@@ -2895,7 +2899,7 @@ export class Map {
             if (inert) return;
             // Shift and drag: a box to zoom to.
             if (e.shiftKey && e.button === 0 && e.pointerType === 'mouse' && this.boxZoom.isEnabled()) {
-                box = {x: p.x, y: p.y, el: this.container.appendChild(Object.assign(document.createElement('div'), {className: cls('boxzoom')}))};
+                box = {x: p.x, y: p.y, el: this.container.appendChild(Object.assign(document.createElement('div'), {className: cls(this, 'boxzoom')}))};
                 box.el.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;border:2px dotted #202020;background:rgba(255,255,255,.3);pointer-events:none;z-index:2';
                 this.boxZoom.active = true;
                 this.fire('boxzoomstart', {originalEvent: e});

@@ -891,7 +891,9 @@ setInterval(() => map.patch({data: {car: located(nextPosition())}}), 1000);
   has its `line-color`, and the layer gets the message [E24361](messages.md#e24361).
 - The dashes of `line-dasharray` start again at each block of 256 positions.
 - Queries find the points of a live source and not its trail.
-- With 3D terrain, the map draws the points of a live source and not its trail.
+- With 3D terrain, the map drapes the trail on the ground as it drapes a line layer of tiles, so the trail lies on the
+  terrain up to the point. While a point glides, the map draws the end of its trail into the ground every 100 ms and
+  not in each frame, so the end of the line can be up to 100 ms of the glide behind the point.
 
 ## `follow` and `onFollowEnd`
 

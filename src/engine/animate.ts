@@ -16,7 +16,7 @@ import {symbolSrc} from '../labels/symbol-src.ts';
 import {buildTile, toGL, type LabelSrc} from '../tiles/tile.ts';
 import {GEOJSON_LAYER} from '../tiles/geojson.ts';
 import type {Command} from './engine.ts';
-import type {GLTile, Scene} from './gl.ts';
+import type {GLTile, Scene, TerrainTile} from './gl.ts';
 
 type Item = LayerAnimation & {still?: boolean};
 
@@ -108,7 +108,7 @@ function setLive(this: any, source: string, points: LivePoint[] | null, duration
     const ext = Math.max(0, +extrapolate! || 0);
     const live: Map<string, Map<string | number, LiveState>> = this.live, had = live.has(source);
     // The time that the page made the patch, when it is not in the future and less than 3 s old (clocks of two threads can disagree), else the time it arrives (#4473).
-    const late = performance.timeOrigin + performance.now() - stamp!, now = this.clock() - (late >= 0 && late <= 3000 && this.frozen == null ? late : 0);
+    const late = Date.now() - stamp!, now = this.clock() - (late >= 0 && late <= 3000 && this.frozen == null ? late : 0);
     if (!points) live.delete(source);
     else {
         const before = live.get(source), next = new Map<string | number, LiveState>();
@@ -152,9 +152,10 @@ export function followLive(this: any, now: number, tr: Transform): number {
 /**
  * Where each live point is at `clockAt`, by source, and whether the map draws the next frame: a point that moves, and a
  * paint value that repeats in a layer that is drawn at this zoom, ask for it, and so does a trail that is still built for a new
- * zoom (see `trailFrame`). None of them keeps the map from `idle`. The render items of the trails replace those of their source in `items`.
+ * zoom (see `trailFrame`). None of them keeps the map from `idle`. The render items of the trails replace those of their source in `items`,
+ * and with 3D terrain in the pictures of the `ground` tiles (see `drape`).
  */
-export function liveFrame(this: any, clockAt: number, tr: Transform, items?: Map<string, RenderItem<GLTile>[]>): [Map<string, LiveAt[]> | undefined, boolean] {
+export function liveFrame(this: any, clockAt: number, tr: Transform, items?: Map<string, RenderItem<GLTile>[]>, ground?: TerrainTile[]): [Map<string, LiveAt[]> | undefined, boolean] {
     // (Scrolled out of view, the map draws no frame for a loop; a glide still draws, so that a follow keeps the view of the page up to date.)
     let live: Map<string, LiveAt[]> | undefined, playing = !this.animHidden && (this.anims as Item[]).some(a => !a.still && (this.layers as CompiledLayer[]).some(l => l.id === a.layer && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom));
     for (const [source, points] of this.live as Map<string, Map<string | number, LiveState>>) {
@@ -166,9 +167,10 @@ export function liveFrame(this: any, clockAt: number, tr: Transform, items?: Map
         }
         (live ??= new Map()).set(source, list);
         if (trails && items) {
-            const lines: RenderItem<GLTile>[] = [];
-            if (trailFrame.call(this, source, trails, points, list, moving, tr, lines)) playing = true;
+            const lines: RenderItem<GLTile>[] = [], boxes: number[][] = [];
+            if (trailFrame.call(this, source, trails, points, list, moving, tr, lines, boxes)) playing = true;
             items.set(source, lines);
+            if (ground) drape(source, lines, boxes, ground);
         }
     }
     return [live, playing];
@@ -314,12 +316,14 @@ const BLOCK = 256;
  * group. A tile is one draw for each layer: 300 points with a tile each took twice the time of a frame without trails.
  */
 const GROUP = 8, SHEET = 8;
+/** With 3D terrain, the time in ms between two drawings of the tails of gliding points into the pictures of the ground (see `drape`). */
+const TAIL_DRAPE = 100;
 /** A segment that is longer than this, in tiles of the zoom of the build, is drawn only in the part of the view of `viewBox`. */
 const LONG = 4;
 /** The vertices of the line of one point, and of its tail, at most (see `cut`). */
 const MAX_TRAIL = 1 << 17;
 /** A tile of the GPU of a part of a trail, in the frame of the tile (x, y) of the zoom `z` of its build (see `cut`). */
-type Piece = {z: number; x: number; y: number; tile: GLTile};
+type Piece = {z: number; x: number; y: number; tile: GLTile; /** The box of its points, in tiles of `z`: x0, y0, x1, y1. */ b: number[]};
 /**
  * A part of the line of a point before it is built: its points `c` in units of the tile (x, y) of the zoom of the build,
  * the distance of its dashes at its start (`d`, tile units), and whether its start (`a`) and its end (`b`) have the cap of
@@ -345,7 +349,7 @@ interface Sheet { blocks: Set<Block>; pieces: Piece[]; changed?: boolean; z?: nu
  */
 interface Group { hot: Sheet; cold: Sheet[]; size: number }
 /** The trails of a live source: their groups, and the sheet of the tails, which is built again when `v` (a change of the trails) or the frame changes them. */
-interface Trails { groups: Group[]; v: number; tail: Sheet & {v?: number; moved?: boolean} }
+interface Trails { groups: Group[]; v: number; tail: Sheet & {v?: number; moved?: boolean; /** The key of the tails in the pictures of 3D terrain, and when it changed (see `drape`). */ dv?: number; at?: number} }
 /**
  * The line of one live point (`live.trail`, #4361). `xy` has its last positions in Mercator units of the world, unwrapped
  * as the point moves (see `setLive`), and `s` is the sequence number of the first. The last position is where the glide
@@ -519,7 +523,9 @@ function upload(this: any, source: string, z: number, cuts: Cut[], out: Piece[])
         // of another image of `line-pattern` has some of them, so its parts meet with butt ends and start their dashes at 0.)
         for (const id in ir.layers) ir.layers[id].trail = list.flatMap(c => [0, 1, 0]);
         for (const L of layers) { const b = ir.layers[L.id]; if (b) b.trail = list.filter(c => !L.filter || L.filter({zoom: z, f: c.f})).flatMap(c => [c.d, +!c.a, +!c.b]); }
-        out.push({z, x: list[0].x, y: list[0].y, tile: this.renderer.createTile(toGL(ir).tile)});
+        const b = [Infinity, Infinity, -Infinity, -Infinity];
+        for (const c of list) for (let i = 0; i < c.c.length; i += 2) { const x = c.x + c.c[i], y = c.y + c.c[i + 1]; b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); }
+        out.push({z, x: list[0].x, y: list[0].y, tile: this.renderer.createTile(toGL(ir).tile), b});
     }
     return count;
 }
@@ -575,11 +581,41 @@ function build(this: any, source: string, sh: Sheet, z: number, box: Box, P: Pro
     if (this.tap) this.emit({type: 'tile', key: source + '|trail', kind: 'trail', t: performance.now(), n: built});
 }
 
-/** The render items of the pieces of a trail in a frame: the copy of the world that is nearest to the center of the map, as for the points. */
-function place(pieces: Piece[], tr: Transform, out: RenderItem<GLTile>[]) {
+/**
+ * The render items of the pieces of a trail in a frame: the copy of the world that is nearest to the center of the map, as for the
+ * points. `boxes` gets the box of each item in world units of that copy, the number of tiles of its zoom and the key of its
+ * build in the pictures of 3D terrain (`key`, or the number of the tile of the GPU; see `drape`).
+ */
+function place(pieces: Piece[], tr: Transform, out: RenderItem<GLTile>[], boxes: number[][], key?: number) {
     for (const p of pieces) {
         const n = 2 ** p.z, id = {z: p.z, x: p.x, y: p.y, w: Math.round(tr.mx - (p.x + 0.5) / n), key: ''};
         out.push({id, matrix: tr.tileMatrix(id), matrix4: tr.tileMatrix4(id), scale: tr.worldSize / n / EXTENT, clip: [-1e9, -1e9, 1e9, 1e9], tile: p.tile});
+        boxes.push([id.w + p.b[0] / n, p.b[1] / n, id.w + p.b[2] / n, p.b[3] / n, n, key ?? p.tile.uid!]);
+    }
+}
+
+/**
+ * 3D terrain (#4451): the pieces of the trails of a live source replace the tiles of the source in the picture of each ground
+ * tile, as the line of a tile is draped on the ground, so that the trail lies on the terrain under the point. A ground tile
+ * takes the pieces whose box (`boxes`, see `place`), with a margin of a quarter of a tile of their zoom for the width of the
+ * line, reaches into it, and its picture is made again when the key of one of them changes. So a gliding point makes again
+ * the pictures under its tail, and not those of the whole trail, and at most each `TAIL_DRAPE` ms (see `trailFrame`). The
+ * items of a ground tile are shared with the cache of `groundSources`, so it gets a copy.
+ */
+function drape(source: string, lines: RenderItem<GLTile>[], boxes: number[][], ground: TerrainTile[]) {
+    for (const g of ground) {
+        const n = 2 ** g.id.z, x0 = g.id.w + g.id.x / n, y0 = g.id.y / n, x1 = x0 + 1 / n, y1 = y0 + 1 / n, list: RenderItem<GLTile>[] = [];
+        let signature = '|' + source;
+        for (let k = 0; k < lines.length; k++) {
+            const it = lines[k], [bx0, by0, bx1, by1, m, key] = boxes[k], r = 0.25 / m;
+            if (bx0 - r > x1 || bx1 + r < x0 || by0 - r > y1 || by1 + r < y0) continue;
+            // (The view of the picture is in the world of wrap 0, see `groundSources`.)
+            const id = {...it.id, w: it.id.w - g.id.w};
+            list.push({id, matrix: g.view.tileMatrix(id), matrix4: g.view.tileMatrix4(id), scale: g.view.tileScale(id.z), clip: it.clip, tile: it.tile});
+            signature += ',' + key;
+        }
+        g.items = new Map(g.items).set(source, list);
+        g.signature += signature;
     }
 }
 
@@ -590,14 +626,14 @@ function place(pieces: Piece[], tr: Transform, out: RenderItem<GLTile>[]) {
  * so that a new zoom level does not build a long history in one frame: then it returns true, for the next frame. The tails,
  * the lines from the last block of each point to `at`, are built together in each frame that changes one of them.
  */
-function trailFrame(this: any, source: string, S: Trails, points: Map<string | number, LiveState>, at: LiveAt[], moving: boolean, tr: Transform, out: RenderItem<GLTile>[]): boolean {
+function trailFrame(this: any, source: string, S: Trails, points: Map<string | number, LiveState>, at: LiveAt[], moving: boolean, tr: Transform, out: RenderItem<GLTile>[], boxes: number[][]): boolean {
     const z = Math.max(0, Math.floor(tr.zoom)), box = viewBox(tr, z), until = performance.now() + 4, P = tr.proj;
     let later = false;
     for (const G of S.groups) for (let k = -1; k < G.cold.length; k++) {
         const sh = k < 0 ? G.hot : G.cold[k];
         if (sh.changed || sh.layers !== this.layers || sh.P !== P || sh.box && sh.box !== box.key) build.call(this, source, sh, z, box, P);
         else if (sh.z !== z) { if (performance.now() < until) build.call(this, source, sh, z, box, P); else later = true; }
-        place(sh.pieces, tr, out);
+        place(sh.pieces, tr, out, boxes);
     }
     const T = S.tail, trails: Map<string | number, Trail> = this.trails.get(source);
     if (moving || T.moved || T.v !== S.v || T.z !== z || T.P !== P || T.layers !== this.layers || T.box && T.box !== box.key) {
@@ -614,8 +650,12 @@ function trailFrame(this: any, source: string, S: Trails, points: Map<string | n
         T.pieces = [];
         const built = upload.call(this, source, z, cuts, T.pieces);
         T.v = S.v; T.z = z; T.P = P; T.layers = this.layers; T.box = clipped ? box.key : undefined; T.moved = moving;
+        // (With 3D terrain, each new key of the tails makes the pictures of the ground under them again, see `drape`. While a point
+        // glides, a new key comes at most each `TAIL_DRAPE` ms: a picture in each frame was more than WebGL in software could draw.)
+        const now = performance.now();
+        if (!moving || now - T.at! >= TAIL_DRAPE || !T.dv) { T.dv = (T.dv ?? 0) + 1; T.at = now; }
         if (this.tap) this.emit({type: 'tile', key: source + '|trail', kind: 'tail', t: performance.now(), n: built});
     }
-    place(T.pieces, tr, out);
+    place(T.pieces, tr, out, boxes, -T.dv!);
     return later;
 }

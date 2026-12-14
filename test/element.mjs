@@ -888,7 +888,7 @@ try {
     // 8. The controls in the first view of the server (#1396): the same places and look as the controls of the map.
     const desc = {style: origin + '/blank.json', initialView: {center: [7.4, 46.9], zoom: 9}, controls: controlList()};
     controlsPage = await renderElement(desc, {width: 600, height: 400, attributes: {id: 'a', style: 'width:600px;height:400px'}});
-    check('server: renderElement puts the style sheet, the controls and the attribution into the first view', controlsPage.includes('<style data-map-jr-ssr=""') && ['zoom-in', 'compass', 'fullscreen', 'geolocate', 'globe', 'terrain', 'color-scheme'].every(n => controlsPage.includes(`map-jr-ctrl-${n} `)) && controlsPage.includes('map-jr-ctrl-scale') && controlsPage.includes('ctrl-attrib-inner'), `${(controlsPage.length / 1024).toFixed(1)} KB`);
+    check('server: renderElement puts the style sheet, the controls and the attribution into the first view', controlsPage.includes('<style data-map-jr-ssr=""') && ['zoom-in', 'compass', 'fullscreen', 'geolocate', 'globe', 'terrain', 'color-scheme'].every(n => controlsPage.includes(`map-jr-ctrl-${n}"`)) && controlsPage.includes('map-jr-ctrl-scale') && controlsPage.includes('ctrl-attrib-inner'), `${(controlsPage.length / 1024).toFixed(1)} KB`);
     const png = async buffer => `data:image/png;base64,${buffer.toString('base64')}`;
     page = await open('/ssrc', {javaScriptEnabled: false});
     const shotServer = await page.locator('map-jr').screenshot();
