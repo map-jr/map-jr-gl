@@ -2,7 +2,8 @@
   The one live map of the home page (pages/index.vue). The first paint is the SVG of the server renderer from a file of the
   repository, and the map takes over when it has loaded. The visitor can drag the map; the wheel zooms only with Ctrl (⌘ on a
   Mac) and a touch pans only with two fingers (`cooperativeGestures`), so the page scrolls over the map, until the visitor
-  uses a control of the panel (`cooperative` false). A click shows what is at the point in a popup.
+  uses a control of the panel (`cooperative` false). A click shows what is at the point in a popup, unless it is on a plane
+  of the section Flights (a feature of `interactiveLayers`). Each click goes to the panel too (`click`).
 
   `mapProps` are the props of the map, and a new `camera` moves the camera: a flight, or a cut when the system asks for
   reduced motion. The map draws the color scheme `scheme`, which the panel sets, and
@@ -112,10 +113,8 @@ const layerIcons: Record<string, string> = {symbol: 'i-lucide-type', line: 'i-lu
 const answer = shallowRef<Answer | null>(null);
 let asked = 0;
 async function onClick(event: HomeClick) {
-    if (!props.popups) {
-        emit('click', {point: event.point, lngLat: event.lngLat});
-        return;
-    }
+    emit('click', {point: event.point, lngLat: event.lngLat, features: event.features ?? []});
+    if (!props.popups || event.features?.length) return;
     const instance = ready ? map.value as unknown as {queryFeatures: (at: {x: number; y: number}) => Promise<{properties: Record<string, unknown>; layer: {id: string; type: string}}[]>; queryElevation: (at: [number, number]) => Promise<number | null>} | null : null;
     if (!instance) return;
     const mine = ++asked;

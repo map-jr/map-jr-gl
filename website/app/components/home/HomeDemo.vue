@@ -1,7 +1,7 @@
 <!--
   The panel beside the map of the home page. One set of compact controls changes one scene (utils/home-scenes.ts): the
   style and each property of its global state, the view, the stars, 3D terrain, a layer of buildings, markers, what a
-  click does, the server render and the thread that draws. A click on the map shows what is there in a popup (HomeMap.vue). Each change sets the props of the map (`update:mapProps`); the camera moves only
+  click does, a replay of flights, the server render and the thread that draws. A click on the map shows what is there in a popup (HomeMap.vue). Each change sets the props of the map (`update:mapProps`); the camera moves only
   for a projection, a style on a globe or a place (`update:camera`). Below the controls is the description of
   `@map-jr/map-jr-gl` that makes the same map; a line that a change made is marked for a moment.
 
@@ -18,8 +18,9 @@
 import type {AccordionItem} from '@nuxt/ui';
 import {
     firstCamera, firstState, flightPlaces, languageChoices, markerCount, markerLimit, homePlaces, projectionCamera, projectionChoices, roofChoices,
-    sceneCode, sceneProps, shapeChoices, styleChoices, styleOf, styleUrl, type Camera, type HomeClick, type HomeView, type StageView, type StyleId,
+    sceneCode, sceneProps, shapeChoices, styleChoices, styleOf, styleUrl, type Camera, type HomeClick, type HomeView, type SceneFlights, type StageView, type StyleId,
 } from '~/utils/home-scenes';
+import type {FlightCard, FlightController, FlightLive} from '~/utils/home-flights';
 
 type Feature = {properties: Record<string, unknown>; layer: {id: string; type: string}; sourceLayer?: string};
 type MapLike = {
@@ -43,11 +44,15 @@ const state = reactive(firstState());
 const style = computed(() => styleOf(state.style));
 // A click on the map adds a marker when the section Click says so; otherwise the map shows a popup (HomeMap.vue).
 watch(() => state.click, mode => emit('update:clickMode', mode));
-watch(() => props.click, click => { if (click && state.click === 'marker' && markerCount(state) < markerLimit) state.clicks = [...state.clicks, click.lngLat]; });
+// A click on a plane follows it (the section Flights), and a click elsewhere lets it go.
+watch(() => props.click, click => {
+    if (!click || state.flights && flights?.click(click.features)) return;
+    if (state.click === 'marker' && markerCount(state) < markerLimit) state.clicks = [...state.clicks, click.lngLat];
+});
 // The control of the styles on the map sets the style of the panel too.
 watch(() => props.pickedStyle, picked => { if (picked) state.style = picked.id; });
-// The map ended its follow of the vehicle (a drag or a move of the camera), so the switch goes off.
-watch(() => props.followEnded, () => { state.follow = false; });
+// The map ended its follow of a plane (a drag or a move of the camera).
+watch(() => props.followEnded, () => flights?.followEnded());
 const reads = (key: string) => (style.value.state as readonly string[]).includes(key);
 
 // The color scheme of the map. The server does not know the color mode of the visitor, so the page shows "light" until
@@ -73,7 +78,13 @@ watch(() => state.style, async id => {
     if (state.style === id) styleSky.value = value;
 }, {immediate: true});
 
-watch(() => sceneProps(state, styleSky.value), next => emit('update:mapProps', next));
+// The flights while they play: the module of the flights, the data of each poll, and the padding under the card.
+const flightModule = shallowRef<typeof import('~/utils/home-flights')>();
+const flightLive = shallowRef<FlightLive>();
+const flightPadding = ref(0);
+const sceneFlights = computed<SceneFlights | undefined>(() => flightModule.value && flightLive.value
+    ? {parts: flightModule.value.flightParts(scheme.value), live: flightLive.value, padding: flightPadding.value} : undefined);
+watch(() => sceneProps(state, styleSky.value, sceneFlights.value), next => emit('update:mapProps', next));
 
 // The camera of the scene: the last place that the panel asked for. The code shows it as `initialView`.
 const camera = shallowRef<Camera>(firstCamera);
@@ -131,7 +142,7 @@ watch(() => props.view, view => {
 });
 
 // The lines of the description. The first lines of the page are not marked.
-const lines = computed(() => sceneCode(state, scheme.value, camera.value));
+const lines = computed(() => sceneCode(state, scheme.value, camera.value, flightLive.value?.follow?.id));
 const marking = ref(false);
 watch(lines, () => { if (armed) marking.value = true; }, {flush: 'sync'});
 
@@ -181,20 +192,60 @@ function clearMarkers() {
 }
 onBeforeUnmount(() => cancelAnimationFrame(addFrame));
 
-// The vehicle: a new position of its route each second, while it is on and the live map shows. The server render is a
-// still picture, so the clock stops there. A first position arrives with the switch, and the map glides to the next one.
-let rideTimer: ReturnType<typeof setInterval> | undefined;
-watch(() => state.vehicle && !server.value, on => {
-    clearInterval(rideTimer);
-    if (on) rideTimer = setInterval(() => { state.vehicleStep++; }, 1000);
-}, {immediate: true});
-onBeforeUnmount(() => clearInterval(rideTimer));
-// Turning the vehicle on flies to its route. Turning it off ends the follow too.
-function setVehicle(on: boolean) {
-    state.vehicle = on;
-    if (on) goTo('Route');
-    else state.follow = false;
+// The flights: a replay of 15 minutes of air traffic over New York (utils/home-flights.ts). The module and the data
+// (public/home/flights.json, about 690 KB with gzip) load when the visitor first turns the section on. The clock of the
+// replay stops while the server render shows, because that is a still picture.
+let flights: FlightController | undefined;
+let flightData: Promise<[typeof import('~/utils/home-flights'), import('~/utils/home-flights').FlightData]> | undefined;
+const flightsLoad = ref<'' | 'loading' | 'failed'>('');
+const flightCard = shallowRef<FlightCard | null>(null);
+async function setFlights(on: boolean) {
+    state.flights = on;
+    if (!on) {
+        flights?.stop();
+        flights = undefined;
+        flightLive.value = undefined;
+        flightCard.value = null;
+        return;
+    }
+    goTo('Flights');
+    flightsLoad.value = 'loading';
+    flightData ??= Promise.all([
+        import('~/utils/home-flights'),
+        fetch('/home/flights.json').then(response => {
+            if (!response.ok) throw new Error(`the data of the flights answered ${response.status}`);
+            return response.json();
+        }),
+    ]);
+    let module, data;
+    try {
+        [module, data] = await flightData;
+    } catch {
+        flightData = undefined;
+        if (state.flights) flightsLoad.value = 'failed';
+        return;
+    }
+    // The visitor turned the section off, or on again, while the data loaded.
+    if (!state.flights || flights) return;
+    flightsLoad.value = '';
+    flightModule.value = module;
+    flights = module.flightController(module.replayFeed(data, 4), {
+        map: () => props.map() as never,
+        set: live => { flightLive.value = live; },
+        // The card renders, and then its height sets the padding: a move waits for both, because a change of padding stops it.
+        settled: async () => { await nextTick(); await nextTick(); },
+        onCard: next => { flightCard.value = next; },
+    });
+    if (!server.value) flights.start();
 }
+watch(server, on => { if (on) flights?.stop(); else flights?.start(); });
+onBeforeUnmount(() => flights?.stop());
+// On a narrow screen the card covers the bottom of the map, and the padding keeps the followed plane above it.
+const cardElement = useTemplateRef<HTMLElement>('card');
+watch(flightCard, () => {
+    flightPadding.value = flightCard.value && matchMedia('(max-width: 640px)').matches ? (cardElement.value?.offsetHeight ?? 0) + 16 : 0;
+}, {flush: 'post'});
+const feet = (value: number) => `${Math.round(value).toLocaleString('en')} ft`;
 
 // The view: sliders set one value, and a place is a flight (`flyTo`).
 const sliders = [
@@ -253,7 +304,7 @@ const sections = computed<AccordionItem[]>(() => [
     {value: 'sky', slot: 'sky', icon: 'i-lucide-sparkles', label: 'Stars', summary: onOff(state.stars)},
     {value: 'terrain', slot: 'terrain', icon: 'i-lucide-mountain', label: '3D terrain', summary: onOff(style.value.terrain && state.terrain)},
     {value: 'buildings', slot: 'buildings', icon: 'i-lucide-building-2', label: 'Buildings', summary: style.value.buildings ? onOff(state.buildings) : 'Not in this style'},
-    {value: 'vehicle', slot: 'vehicle', icon: 'i-lucide-bus', label: 'Vehicle', summary: state.vehicle ? (state.follow ? 'Following' : 'On') : 'Off'},
+    {value: 'flights', slot: 'flights', icon: 'i-lucide-plane', label: 'Flights', summary: state.flights ? (flightCard.value ? `${flightCard.value.following ? 'Following' : 'Selected'} ${flightCard.value.name}` : 'On') : 'Off'},
     {value: 'markers', slot: 'markers', icon: 'i-lucide-map-pin', label: 'Markers', summary: markerCount(state) ? markerCount(state).toLocaleString('en') : 'None'},
     {value: 'click', slot: 'click', icon: 'i-lucide-mouse-pointer-click', label: 'Click', summary: state.click === 'popup' ? 'Popup' : 'Adds a marker'},
     {value: 'server', slot: 'server', icon: 'i-lucide-server', label: 'Server render', summary: server.value ? (tuned.value ? 'Showing, first view' : 'Showing') : 'Off'},
@@ -425,16 +476,13 @@ const note = 'text-xs text-pretty text-muted';
           <p v-else :class="note">This style has no buildings. Elevation Zero, Elevation and Elevation Radar have them.</p>
         </template>
 
-        <template #vehicle-body>
+        <template #flights-body>
           <div :class="row">
-            <span :class="rowLabel">Vehicle</span>
-            <USwitch :model-value="state.vehicle" size="sm" :disabled="server" aria-label="A vehicle on a route" data-home-vehicle @update:model-value="setVehicle" />
+            <span :class="rowLabel">Flights</span>
+            <USwitch :model-value="state.flights" size="sm" :disabled="server" aria-label="A replay of flights over New York" data-home-flights @update:model-value="setFlights" />
           </div>
-          <div :class="row">
-            <span :class="rowLabel">Follow</span>
-            <USwitch v-model="state.follow" size="sm" :disabled="!state.vehicle || server" aria-label="Follow the vehicle with the camera" data-home-follow />
-          </div>
-          <p :class="note">The vehicle is a live point: a new position arrives each second and the map glides to it, moving on at its speed and heading (<code>extrapolate</code>). A line of the last minute (<code>trail</code>) follows it, its halo pulses, and the dashes of the route move (<code>line-dash-offset</code>). With <code>follow</code> the camera keeps the vehicle at the center until you drag the map. Click the vehicle to see what the map finds there.</p>
+          <p v-if="state.flights && flightsLoad" class="text-xs text-toned" role="status" data-home-flights-load>{{ flightsLoad === 'loading' ? 'Loading the positions…' : 'The positions did not load. Turn the switch off and on to try again.' }}</p>
+          <p :class="note">A replay of 15 minutes of air traffic over New York at four times the speed, with a new position for each aircraft once a second. Each aircraft is a point of a live source, which glides it to each new position (<code>glide</code>) and moves it on at its speed and heading until the next one arrives (<code>extrapolate</code>), so the planes move smoothly between the updates. A click on a plane keeps the camera on it (<code>follow</code>) until you drag the map.</p>
         </template>
 
         <template #markers-body>
@@ -519,6 +567,33 @@ const note = 'text-xs text-pretty text-muted';
         <HomeCode :code="lines" :mark="marking" class="p-3" data-home-code />
       </div>
     </fieldset>
+    <!-- The card of the selected flight, on the map: at the bottom left, or along the bottom above the attribution on a narrow
+      screen, where it has one line (name, altitude and speed) so that it covers little of the map. -->
+    <Teleport v-if="flightCard" to="[data-home-map]">
+      <div ref="card" class="absolute inset-x-2 bottom-14 z-5 rounded-lg border border-accented bg-default/90 px-2.5 py-1.5 text-xs shadow-lg backdrop-blur sm:inset-x-auto sm:start-3 sm:bottom-9 sm:w-80 sm:px-3 sm:py-2.5" role="status" data-home-flight-card>
+        <p class="flex items-center gap-2">
+          <span class="size-2 shrink-0 rounded-full" :style="{backgroundColor: flightCard.color}" />
+          <span class="font-display text-sm font-semibold text-highlighted sm:text-base">{{ flightCard.name }}</span>
+          <span class="hidden min-w-0 truncate text-muted sm:inline">{{ flightCard.type }}</span>
+          <span class="figure-text min-w-0 flex-1 truncate text-toned sm:hidden">{{ flightCard.alt === undefined ? '' : `${flightCard.alt < 0 ? 'Ground' : feet(flightCard.alt)} · ${Math.round(flightCard.gs ?? 0)} kt` }}</span>
+          <span class="hidden flex-1 sm:block" />
+          <UButton v-if="!flightCard.following && !flightCard.gone" class="rounded-full sm:hidden" size="xs" color="neutral" variant="ghost" icon="i-lucide-locate-fixed" aria-label="Follow" @click="flights?.follow()" />
+          <UButton class="-me-1 rounded-full" size="xs" color="neutral" variant="ghost" icon="i-lucide-x" aria-label="Let the flight go" @click="flights?.deselect()" />
+        </p>
+        <div class="hidden sm:block">
+          <p class="truncate text-toned">{{ [flightCard.airline, flightCard.reg && flightCard.reg !== flightCard.name ? flightCard.reg : ''].filter(Boolean).join(' · ') || flightCard.kind }}</p>
+          <dl class="my-2 grid grid-cols-3 gap-2">
+            <div><dt class="label-text text-[10px] text-muted">Altitude</dt><dd class="figure-text text-highlighted">{{ flightCard.alt === undefined ? '–' : flightCard.alt < 0 ? 'Ground' : feet(flightCard.alt) }}</dd></div>
+            <div><dt class="label-text text-[10px] text-muted">Speed</dt><dd class="figure-text text-highlighted">{{ flightCard.gs === undefined ? '–' : `${Math.round(flightCard.gs)} kt` }}</dd></div>
+            <div><dt class="label-text text-[10px] text-muted">Climb</dt><dd class="figure-text text-highlighted">{{ flightCard.vr === undefined ? '–' : `${flightCard.vr > 50 ? '▲' : flightCard.vr < -50 ? '▼' : ''} ${Math.abs(Math.round(flightCard.vr)).toLocaleString('en')} ft/min` }}</dd></div>
+          </dl>
+          <p class="flex items-center gap-2 text-muted">
+            <span class="min-w-0 flex-1 truncate">{{ flightCard.story }}</span>
+            <UButton v-if="!flightCard.following && !flightCard.gone" class="rounded-full" size="xs" color="neutral" variant="outline" icon="i-lucide-locate-fixed" @click="flights?.follow()">Follow</UButton>
+          </p>
+        </div>
+      </div>
+    </Teleport>
     <p class="mt-3 flex flex-wrap gap-x-5 gap-y-1">
       <UButton to="/guide/getting-started" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Make this map</UButton>
       <UButton to="/play" variant="link" color="neutral" trailing-icon="i-lucide-arrow-right" class="px-0">Edit a map in the playground</UButton>

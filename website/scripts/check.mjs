@@ -1320,20 +1320,38 @@ try {
                 return {count: triggers.length, inside: triggers.every(trigger => trigger.left >= box.left - 0.5 && trigger.right <= box.right + 0.5)};
             });
             check('home page: the panel has ten sections inside it', sections.count === 10 && sections.inside, JSON.stringify(sections));
-            // Vehicle: the switch sets a live source with a trail, the animations and a follow, and the switch "Follow" the follow.
-            await section('Vehicle');
-            await page.locator('[data-home-vehicle]').click();
-            const vehicle = await page.waitForFunction(() => {
+            // Flights: the switch loads the replay into a live source with the credit of adsb.lol, the code shows the sources
+            // and leaves out the data, and a click on a plane moves the camera to it and then follows it.
+            await section('Flights');
+            await page.locator('[data-home-flights]').click();
+            const flights = await page.waitForFunction(() => {
                 const description = document.querySelector('[data-home-map]').__homeMap.description;
-                return description.sources?.vehicle?.live?.trail && description.animations?.length === 2 && description.data?.vehicle?.id === 'bus';
-            }, null, {timeout: 10000}).then(() => true, () => false);
-            check('home page: the switch of the section Vehicle sets a live source with a trail, two animations and a vehicle', vehicle);
-            await page.locator('[data-home-follow]').click();
-            const followed = await page.waitForFunction(() => document.querySelector('[data-home-map]').__homeMap.description.follow?.id === 'bus', null, {timeout: 10000}).then(() => true, () => false);
-            check('home page: the switch "Follow" sets the follow of the vehicle, and the code shows it', followed && (await page.locator('[data-home-code]').textContent()).includes("follow: {source: 'vehicle', id: 'bus'}"));
-            await page.locator('[data-home-vehicle]').click();
-            const gone = await page.waitForFunction(() => { const description = document.querySelector('[data-home-map]').__homeMap.description; return !description.animations?.length && !description.follow; }, null, {timeout: 10000}).then(() => true, () => false);
-            check('home page: the switch of the section Vehicle off takes the vehicle and its follow away', gone);
+                return description.sources?.planes?.live && description.sources.planes.attribution?.includes('https://www.adsb.lol/') && description.data?.planes?.features?.length > 100 && description.interactiveLayers?.includes('flight-planes');
+            }, null, {timeout: 20000}).then(() => true, () => false);
+            check('home page: the switch of the section Flights sets a live source with the credit of adsb.lol and the planes of the replay', flights);
+            const flightCode = await page.locator('[data-home-code]').textContent();
+            check('home page: the code of the section Flights shows the sources and leaves out the data', flightCode.includes('data: {planes, focus, path, tracks}') && flightCode.includes('live: {glide: 1000, extrapolate: 3000}') && !flightCode.includes('coordinates'));
+            // A plane in the view, once the camera has reached New York: the first one that the map draws at its point.
+            await page.waitForFunction(() => Math.abs(document.querySelector('[data-home-map]').__homeMap.state.get().view.zoom - 7.6) < 0.05, null, {timeout: 15000}).catch(() => {});
+            const plane = await page.evaluate(async () => {
+                const element = document.querySelector('[data-home-map]'), map = element.__homeMap, box = element.getBoundingClientRect();
+                for (const feature of map.description.data.planes.features) {
+                    const point = map.project(feature.geometry.coordinates);
+                    if (point.x < 60 || point.y < 60 || point.x > box.width - 60 || point.y > box.height - 120) continue;
+                    const hit = (await map.queryFeatures(point)).find(found => found.layer.id === 'flight-planes');
+                    if (hit) return {x: box.left + point.x, y: box.top + point.y, id: String(hit.id)};
+                }
+                return null;
+            });
+            if (plane) await page.mouse.click(plane.x, plane.y);
+            const following = plane && await page.waitForFunction(id => {
+                const follow = document.querySelector('[data-home-map]').__homeMap.description.follow;
+                return follow?.source === 'planes' && follow.id.split('#')[0] === id.split('#')[0] && document.querySelector('[data-home-flight-card]');
+            }, plane.id, {timeout: 15000}).then(() => true, () => false);
+            check('home page: a click on a plane shows its card and follows it, and the code shows the follow', following && (await page.locator('[data-home-code]').textContent()).includes("follow: {source: 'planes'"), JSON.stringify(plane));
+            await page.locator('[data-home-flights]').click();
+            const flightsGone = await page.waitForFunction(() => { const description = document.querySelector('[data-home-map]').__homeMap.description; return !description.sources?.planes && !description.follow && !document.querySelector('[data-home-flight-card]'); }, null, {timeout: 10000}).then(() => true, () => false);
+            check('home page: the switch of the section Flights off takes the planes, the follow and the card away', flightsGone);
             // Markers: "+1,000" adds the symbol layer of the markers, which fills in over a few frames.
             await section('Markers');
             await page.locator('[data-home-add="1000"]').click();

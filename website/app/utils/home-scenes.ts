@@ -4,12 +4,24 @@
 // (`sceneCode`). The camera moves only when the panel asks for it (a projection, a style on a globe, a place).
 // The first view of the page is `firstState()` at `firstCamera`: scripts/first-paint.mjs renders that view as the SVG of
 // the first paint.
+import type {FlightLive, FlightParts} from './home-flights';
+
 export type Camera = {center: [number, number]; zoom: number; bearing?: number; pitch?: number};
-/** A click on the map and the view of the map, as components/home/HomeMap.vue reports them. */
-export type HomeClick = {point: {x: number; y: number}; lngLat: [number, number]};
+/**
+ * A click on the map and the view of the map, as components/home/HomeMap.vue reports them. `features` are those of
+ * `interactiveLayers` at the point: the planes of the section Flights.
+ */
+export type HomeClick = {point: {x: number; y: number}; lngLat: [number, number]; features?: readonly {id?: unknown; layer?: unknown}[]};
 export type HomeView = {center: [number, number]; zoom: number; bearing: number; pitch: number};
 /** What the stage shows: the live map, or the SVG of the server renderer for the same scene. */
 export type StageView = 'live' | 'server';
+/**
+ * The flights while they play (components/home/HomeDemo.vue): the fields of the description that do not change, the data
+ * and the follow of each poll, and the space at the bottom of the map that the card of a followed flight covers.
+ */
+/** The credit of the flight data, as the source `planes` has it (utils/home-flights.ts). */
+export const flightAttribution = 'Flight data © <a href="https://www.adsb.lol/docs/open-data/historical">adsb.lol</a>';
+export type SceneFlights = {parts: FlightParts; live: FlightLive; padding: number};
 
 const base = 'https://styles.map-jr.org/1/';
 export const styleUrl = (id: string) => `${base}${id}.json`;
@@ -132,18 +144,15 @@ export interface SceneState {
     click: 'popup' | 'marker';
     /** The markers that the visitor added with a click, as positions. */
     clicks: [number, number][];
-    /** A vehicle that drives along a route (a live point with a trail), and the position of the route that it has reached. */
-    vehicle: boolean;
-    vehicleStep: number;
-    /** Whether the center of the camera follows the vehicle. */
-    follow: boolean;
+    /** The replay of real flights over New York (utils/home-flights.ts). */
+    flights: boolean;
 }
 export const firstState = (): SceneState => ({
     style: 'elevation-zero', language: '', unit: 'ft', relief: true, contours: true, imagery: 'day', overlay: 'radar',
     projection: 'mercator', terrain: false, exaggeration: 1, stars: false, starIntensity: 0.6, milkyWay: 0.3,
     buildings: false, seedColors: true, rounded: true, roof: 'flat',
     markers: [], shape: 'pin', markerSize: 1, click: 'popup', clicks: [],
-    vehicle: false, vehicleStep: 0, follow: false,
+    flights: false,
 });
 
 // The first view of the page: San Francisco, where the atlas styles have the detail of the United States (to zoom 10).
@@ -158,8 +167,8 @@ export const homePlaces = {
     Matterhorn: {center: [7.6586, 45.9763], zoom: 12.4, pitch: 60, bearing: 25},
     Tokyo: {center: [139.7671, 35.6812], zoom: 14.5, pitch: 55, bearing: -20},
     'Rio de Janeiro': {center: [-43.1729, -22.9519], zoom: 13.2, pitch: 60, bearing: 150},
-    // The loop of the vehicle (`route`), over Lower Manhattan.
-    Route: {center: [-74.0035, 40.7066], zoom: 14.8},
+    // The air traffic of New York, for the section Flights.
+    Flights: {center: [-73.95, 40.72], zoom: 7.6, pitch: 35, bearing: -14},
     // The Nile through Cairo: names in Arabic script with the language "Local".
     Cairo: {center: [31.2243, 30.0459], zoom: 12.2, pitch: 40, bearing: -15},
 } satisfies Record<string, Camera>;
@@ -256,42 +265,6 @@ const buildingLayer = (state: SceneState) => ({
 });
 
 
-// The vehicle: a live point that drives around a closed route, one position each second, with a trail behind it and
-// dashes that move along the route. `speed` (meters per second) and `heading` (degrees clockwise from north) of each
-// position let the map move the point on between two positions (`extrapolate`).
-const routeSteps = 120;
-const routeCenter: [number, number] = [-74.0035, 40.7066];
-const routePoints = Array.from({length: routeSteps}, (_, index): [number, number] => {
-    const angle = index / routeSteps * 2 * Math.PI;
-    return [+(routeCenter[0] + 0.0055 * Math.sin(angle)).toFixed(6), +(routeCenter[1] + 0.0035 * Math.cos(angle)).toFixed(6)];
-});
-const route = {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [...routePoints, routePoints[0]]}};
-const metersPerDegree = 111320;
-/** The feature of the vehicle at a step of the route. */
-export function vehicleAt(step: number) {
-    const at = routePoints[step % routeSteps]!, back = routePoints[(step + routeSteps - 1) % routeSteps]!;
-    const east = (at[0] - back[0]) * metersPerDegree * Math.cos(at[1] * Math.PI / 180), north = (at[1] - back[1]) * metersPerDegree;
-    return {
-        type: 'Feature', id: 'bus',
-        properties: {speed: +Math.hypot(east, north).toFixed(1), heading: Math.round((Math.atan2(east, north) * 180 / Math.PI + 360) % 360)},
-        geometry: {type: 'Point', coordinates: at},
-    };
-}
-// These are the same objects at each step, so that a new position changes only the data.
-const vehicleSources = {vehicle: {type: 'geojson', live: {glide: 1000, extrapolate: 3000, trail: {positions: 60}}}};
-const vehicleLayers = [
-    {id: 'route', type: 'line', source: 'route', paint: {'line-color': '#1d6fdc', 'line-width': 3, 'line-dasharray': [3, 4]}},
-    {id: 'vehicle-trail', type: 'line', source: 'vehicle', layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-color': '#9cc3ec', 'line-width': 4}},
-    {id: 'vehicle-halo', type: 'circle', source: 'vehicle', paint: {'circle-color': '#2f7fd1'}},
-    {id: 'vehicle-dot', type: 'circle', source: 'vehicle', paint: {'circle-radius': 7, 'circle-color': '#2f7fd1', 'circle-stroke-width': 2, 'circle-stroke-color': '#fff'}},
-];
-const vehicleAnimations = [
-    {layer: 'vehicle-halo', paint: {'circle-radius': [8, 24], 'circle-opacity': [0.6, 0]}, duration: 1500, easing: 'ease-out'},
-    // The dashes move toward the end of the route by one period (3 + 4) each second.
-    {layer: 'route', paint: {'line-dash-offset': [0, 7]}, duration: 1000},
-];
-const vehicleFollow = {source: 'vehicle', id: 'bus'};
-
 /** The global state that the map gets: the properties that the style reads and that differ from their default. */
 export function sceneGlobalState(state: SceneState): Record<string, unknown> {
     const values: Record<StateKey, unknown> = {language: state.language, 'elevation-unit': state.unit, relief: state.relief, contours: state.contours, imagery: state.imagery, overlay: state.overlay};
@@ -307,11 +280,20 @@ export function sceneStars(state: SceneState): Record<string, unknown> | null {
     return {'space-color': '#010b19', 'star-intensity': ['interpolate', ['linear'], ['zoom'], 3, state.starIntensity, 5, 0], 'milky-way-intensity': state.milkyWay};
 }
 
+// The images of a scene. The same object comes back while the images stay as they are, so that a new position of the
+// flights does not send the images to the map again.
+let imageCache: {marker?: string; planes?: Record<string, string>; images?: Record<string, string>} = {};
+function sceneImages(marker?: string, planes?: Record<string, string>) {
+    if (!marker && !planes) return undefined;
+    if (imageCache.marker !== marker || imageCache.planes !== planes) imageCache = {marker, planes, images: {...planes, ...(marker ? {marker} : {})}};
+    return imageCache.images;
+}
+
 /**
  * The props of `MapJr` for a scene. `styleSky` is the `sky` of the style, once the panel has fetched it: the prop `sky`
- * replaces the whole sky of the style, so the stars are added to it.
+ * replaces the whole sky of the style, so the stars are added to it. `flights` are the flights once they play.
  */
-export function sceneProps(state: SceneState, styleSky?: Record<string, unknown> | null): Record<string, unknown> {
+export function sceneProps(state: SceneState, styleSky?: Record<string, unknown> | null, flights?: SceneFlights): Record<string, unknown> {
     const style = styleOf(state.style);
     const props: Record<string, unknown> = {mapStyle: styleUrl(state.style)};
     const globalState = sceneGlobalState(state);
@@ -320,14 +302,15 @@ export function sceneProps(state: SceneState, styleSky?: Record<string, unknown>
     if (style.terrain) props.terrain = state.terrain ? {source: 'terrarium', exaggeration: state.exaggeration} : null;
     const stars = sceneStars(state);
     if (stars && styleSky !== undefined) props.sky = {...styleSky, ...stars};
-    const images: Record<string, string> = {}, data: Record<string, unknown> = {}, layers: unknown[] = [];
+    const data: Record<string, unknown> = {}, layers: unknown[] = [];
+    let marker: string | undefined;
     if (state.buildings && style.buildings) {
         props.maxZoom = buildingsMaxZoom;
         layers.push(buildingLayer(state));
     }
     if (markerCount(state)) {
         const shape = shapeChoices.find(choice => choice.id === state.shape)!;
-        images.marker = shape.svg;
+        marker = shape.svg;
         data.places = markerData(state);
         const params: Record<string, unknown> = {color: shape.id === 'gauge' ? levelColor : byKind(kindColors)};
         layers.push({id: 'places', type: 'symbol', source: 'places', layout: {
@@ -337,15 +320,18 @@ export function sceneProps(state: SceneState, styleSky?: Record<string, unknown>
             ...(shape.id === 'heading' ? {'icon-rotation-alignment': 'map'} : {}),
         }});
     }
-    if (state.vehicle) {
-        props.sources = vehicleSources;
-        data.vehicle = vehicleAt(state.vehicleStep);
-        data.route = route;
-        layers.push(...vehicleLayers);
-        props.animations = vehicleAnimations;
-        if (state.follow) props.follow = vehicleFollow;
+    const planes = state.flights ? flights : undefined;
+    if (planes) {
+        props.sources = planes.parts.sources;
+        Object.assign(data, planes.live.data);
+        layers.push(...planes.parts.layers);
+        props.animations = planes.parts.animations;
+        props.interactiveLayers = planes.parts.interactiveLayers;
+        if (planes.live.follow) props.follow = planes.live.follow;
+        if (planes.padding) props.padding = {bottom: planes.padding};
     }
-    if (Object.keys(images).length) props.images = images;
+    const images = sceneImages(marker, planes?.parts.images);
+    if (images) props.images = images;
     if (Object.keys(data).length) props.data = data;
     if (layers.length) props.layers = layers;
     // Deep pitch for the 3D scenes.
@@ -358,10 +344,10 @@ const key = (name: string) => /^[a-z]+$/i.test(name) ? name : `'${name}'`;
 
 /**
  * The description of `@map-jr/map-jr-gl` that makes the map of a scene, as lines of code. `scheme` is the color scheme
- * that the map draws and `view` the view of the map. Long values are shortened to a comment, so the text is a sketch and
- * not a program.
+ * that the map draws, `view` the view of the map and `followed` the id of the plane that the camera follows. Long values
+ * and the data are shortened to a comment, so the text is a sketch and not a program.
  */
-export function sceneCode(state: SceneState, scheme: 'light' | 'dark', view: Camera): string[] {
+export function sceneCode(state: SceneState, scheme: 'light' | 'dark', view: Camera, followed?: string): string[] {
     const style = styleOf(state.style);
     const round = (value: number, digits: number) => +value.toFixed(digits);
     const camera = [`center: [${round(view.center[0], 4)}, ${round(view.center[1], 4)}]`, `zoom: ${round(view.zoom, 1)}`, view.pitch ? `pitch: ${round(view.pitch, 0)}` : '', view.bearing ? `bearing: ${round(view.bearing, 0)}` : ''].filter(Boolean).join(', ');
@@ -380,12 +366,19 @@ export function sceneCode(state: SceneState, scheme: 'light' | 'dark', view: Cam
     const count = markerCount(state);
     if (count) {
         const shape = shapeChoices.find(choice => choice.id === state.shape)!;
-        add(`images: {marker: '${shape.svg.length > 90 ? shape.svg.slice(0, 60) + '…' : shape.svg}'},  // slots ${shape.slots}`);
+        add(`images: {${state.flights ? '...planeIcons, ' : ''}marker: '${shape.svg.length > 90 ? shape.svg.slice(0, 60) + '…' : shape.svg}'},  // slots ${shape.slots}`);
+    } else if (state.flights) {
+        add('images: planeIcons,  // an icon for each kind of aircraft and each band of altitude');
     }
-    if (state.vehicle) add("sources: {vehicle: {type: 'geojson', live: {glide: 1000, extrapolate: 3000, trail: {positions: 60}}}},");
-    if (count && state.vehicle) add(`data: {places, vehicle, route},  // ${count.toLocaleString('en')} points of places`);
+    if (state.flights) {
+        add('sources: {');
+        add(`  planes: {type: 'geojson', attribution: '${flightAttribution}', live: {glide: 1000, extrapolate: 3000}},`);
+        add("  focus: {type: 'geojson', live: {glide: 1000, extrapolate: 3000, trail: {positions: 3600}}},  // the followed plane");
+        add('},');
+    }
+    if (count && state.flights) add(`data: {places, planes, focus, path, tracks},  // ${count.toLocaleString('en')} points of places, new planes each second`);
     else if (count) add(`data: {places},  // ${count.toLocaleString('en')} points`);
-    else if (state.vehicle) add('data: {vehicle, route},  // a new vehicle each second');
+    else if (state.flights) add('data: {planes, focus, path, tracks},  // new positions of the planes each second');
     const layers: string[] = [];
     if (state.buildings && style.buildings) {
         const parts = [`'fill-extrusion-color': ${state.seedColors ? "['match', ['%', ['get', '$seed'], 5], …]" : `'${buildingColors[4]}'`}`];
@@ -394,28 +387,32 @@ export function sceneCode(state: SceneState, scheme: 'light' | 'dark', view: Cam
         layers.push(`{id: 'my-buildings', type: 'fill-extrusion', source: 'openmaptiles', …},  // ${parts.join(', ')}`);
     }
     if (count) layers.push("{id: 'places', type: 'symbol', source: 'places', layout: {'icon-image': ['image', 'marker', …]}},");
-    if (state.vehicle) {
-        layers.push("{id: 'route', type: 'line', source: 'route', paint: {'line-dasharray': [3, 4], …}},");
-        layers.push("{id: 'vehicle-trail', type: 'line', source: 'vehicle', …},  // the last 60 positions");
-        layers.push("{id: 'vehicle-halo', …}, {id: 'vehicle-dot', type: 'circle', source: 'vehicle', …},");
+    if (state.flights) {
+        layers.push("{id: 'flight-tracks', type: 'line', source: 'tracks', …},  // the last 6 minutes of each plane");
+        layers.push("{id: 'flight-path', type: 'line', source: 'path', …}, {id: 'flight-focus-trail', type: 'line', source: 'focus', …},");
+        layers.push("{id: 'flight-ring', type: 'circle', source: 'focus', …},");
+        layers.push("{id: 'flight-planes', type: 'symbol', source: 'planes', layout: {'icon-image': ['get', 'icon'], 'icon-rotate': ['get', 'rot'], …}},");
+        layers.push("{id: 'flight-focus', type: 'symbol', source: 'focus', …}, {id: 'flight-callsigns', …},");
     }
     if (layers.length) {
         add('layers: [');
         for (const layer of layers) add('  ' + layer);
         add('],');
     }
-    if (state.vehicle) {
-        add("animations: [{layer: 'vehicle-halo', …}, {layer: 'route', paint: {'line-dash-offset': [0, 7]}, duration: 1000}],");
-        if (state.follow) add("follow: {source: 'vehicle', id: 'bus'},  // a drag ends it (onFollowEnd)");
+    if (state.flights) {
+        add("animations: [{layer: 'flight-ring', paint: {'circle-radius': [12, 40], 'circle-stroke-opacity': [0.95, 0]}, duration: 1700}],");
+        add("interactiveLayers: ['flight-planes'],");
+        if (followed) add(`follow: {source: 'planes', id: '${followed}'},  // a drag ends it (onFollowEnd)`);
     }
     if (state.click === 'popup') {
-        add('onClick: async ({point, lngLat}) => {');
+        add(`onClick: async ({point, lngLat${state.flights ? ', features' : ''}}) => {`);
+        if (state.flights) add('  if (features.length) return followPlane(features[0]);  // moveTo, then follow');
         add('  const features = await map.queryFeatures(point);');
         add('  const height = await map.queryElevation(lngLat);');
         add('  showPopup(lngLat, features, height);');
         add('},');
     } else {
-        add('onClick: ({lngLat}) => addMarker(lngLat),  // a new point in data.places');
+        add(state.flights ? 'onClick: ({lngLat, features}) => features.length ? followPlane(features[0]) : addMarker(lngLat),' : 'onClick: ({lngLat}) => addMarker(lngLat),  // a new point in data.places');
     }
     lines.push('});');
     return lines;
