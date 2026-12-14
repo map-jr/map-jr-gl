@@ -324,10 +324,46 @@ export class Map {
         const now = this.templates.get(image);
         if (now !== template) { if (now?.svg === template.svg && String(now.slots) === String(template.slots)) this.addVariant(name, image, now, values); return; }
         // (A template that cannot be drawn gives one error with its name, not one for each of its variants.)
-        this.putImage(name, svg, template.options, true).catch(error => {
+        // (While the variant waits to be drawn, its template can be replaced: a new SVG draws no old variant.)
+        this.putImage(name, svg, template.options, () => { const t = this.templates.get(image); return t === template || t?.svg === template.svg && String(t.slots) === String(template.slots); }).catch(error => {
             if (!template.failed) this.fire('error', {error: new Error(`[map-jr-gl] E40121 The image "${image}" cannot be drawn with the values of its slots (${(error as Error).message}). Check that the SVG is well-formed, also with a value in each slot.`)});
             template.failed = true;
         });
+    }
+    /** The drawings of loaded images that wait for a later task, in order (#4541). */
+    private drawQueue: (() => void)[] = [];
+    /** The port that starts the next task of drawings, and the time at which the drawings of this task began (`drawing`: they began in this task). */
+    private drawTask?: MessageChannel;
+    private drawStart = 0;
+    private drawing = false;
+    /**
+     * Runs `draw` in this task if the drawings of images in this task have taken less than DRAW_BUDGET ms, or else in
+     * a later task. The drawings keep their order. (A zoom loads many images at once, and one task drew up to 21 of
+     * them, 12 to 22 ms on a slow CPU; #4541.)
+     */
+    private budgeted<T>(draw: () => T): Promise<T> {
+        return new Promise<T>((resolve, reject) => {
+            const run = () => { try { resolve(draw()); } catch (error) { reject(error); } };
+            if (this.drawQueue.length || this.drawing && performance.now() - this.drawStart >= DRAW_BUDGET) return void this.drawQueue.push(run);
+            if (!this.drawing) this.openDrawing();
+            run();
+        });
+    }
+    /** Starts the drawings of this task. A message marks the end of the task, and the next task draws what waits. */
+    private openDrawing() {
+        this.drawing = true;
+        this.drawStart = performance.now();
+        if (!this.drawTask) {
+            this.drawTask = new MessageChannel();
+            this.drawTask.port1.onmessage = () => {
+                this.drawing = false;
+                if (this.removed) return void (this.drawQueue = []);
+                if (!this.drawQueue.length) return;
+                this.openDrawing();
+                do this.drawQueue.shift()!(); while (this.drawQueue.length && performance.now() - this.drawStart < DRAW_BUDGET);
+            };
+        }
+        this.drawTask.port2.postMessage(0);
     }
     private imageTurn(name: string) { const turn = (this.imageTurns.get(name) ?? 0) + 1; this.imageTurns.set(name, turn); return turn; }
     private imageResolver: ((id: string, later?: boolean) => void | Promise<void>) | null = null;
@@ -2380,8 +2416,11 @@ export class Map {
         const length = data.length, expected = width * height * 4;
         if (length !== expected) throw new Error(`[map-jr-gl] E2233 ${method}("${name}"): the data has ${length} values, but an image of ${width}×${height} needs ${expected} (width × height × 4, RGBA). Pass an array of that length.`);
     }
-    /** `variant`: the image is one variant of a template. It is not an image that the page added, and it is not looked at for slots. */
-    private async putImage(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: boolean, update?: boolean): Promise<this> {
+    /**
+     * `variant`: the image is one variant of a template, and the function says whether its template is still the one
+     * that the map has. A variant is not an image that the page added, and it is not looked at for slots.
+     */
+    private async putImage(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: () => boolean, update?: boolean): Promise<this> {
         if (!update) this.sendUpdates();
         this.checkPixels(name, source);
         let drawable: CanvasImageSource | undefined, width = options.width, height = options.height, sourceWidth = 0, w = 0, h = 0;
@@ -2457,6 +2496,13 @@ export class Map {
             exact = await import('../tiles/exact-pixels.ts');
             if (this.removed || this.imageTurns.get(name) !== turn) return this;
         }
+        const store = () => this.storeImage(name, source, options, !variant, update, drawable, width!, height!, sourceWidth, w, h);
+        // An image that was loaded waits for its turn to be drawn: during a zoom, the variants of templates and the
+        // images of a resolver load many at once (#4541). Pixels, a canvas or a bitmap are stored in this call.
+        return typeof source === 'string' ? this.budgeted(() => this.removed || this.imageTurns.get(name) !== turn || variant?.() === false ? this : store()) : store();
+    }
+    /** Reads the pixels of an image that `putImage` has loaded and sends them to the engine. `added`: the page added the image (it is not a variant). */
+    private storeImage(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, added: boolean, update: boolean | undefined, drawable: CanvasImageSource | undefined, width: number, height: number, sourceWidth: number, w: number, h: number) {
         let data: Uint8Array;
         // An image of another origin that was loaded without CORS taints the canvas, and its pixels cannot be read: the call
         // fires `error` and adds nothing, where the error escaped unhandled before (#4073).
@@ -2468,7 +2514,7 @@ export class Map {
         }
         // Stretch ranges and the content box are given in the source image's pixels; the stored copy may be another size.
         const k = sourceWidth ? w / sourceWidth : 1, scale = (v?: number[]) => v?.map(n => n * k);
-        if (!variant) { this.imageNames.add(name); this.imageInputs.set(name, [source, options]); }
+        if (added) { this.imageNames.add(name); this.imageInputs.set(name, [source, options]); }
         this.post({type: 'image', name, w, h, width, height, data, stretchX: options.stretchX?.map(r => scale(r) as [number, number]), stretchY: options.stretchY?.map(r => scale(r) as [number, number]),
             content: scale(options.content) as [number, number, number, number] | undefined, textFitWidth: options.textFitWidth, textFitHeight: options.textFitHeight, sdf: options.sdf, update, fromRender: this.fromRender || undefined}, [data.buffer]);
         return this;
@@ -2493,7 +2539,7 @@ export class Map {
         if (this.templates.has(name) || typeof source === 'string' && source.trimStart().startsWith('<') && templateSlots(source).length) return this.removeImage(name).addImage(name, source, this.imageInputs.get(name)?.[1]);
         // Pixels and drawables wait for the end of the task: of several calls in one task, only the last is scaled,
         // premultiplied and sent (#979). Any other command sends them first, so the order stays.
-        if (typeof source === 'string' || 'data' in source && typeof (source.data as {length?: unknown})?.length !== 'number') return this.putImage(name, source, this.imageInputs.get(name)?.[1] ?? {}, false, true);
+        if (typeof source === 'string' || 'data' in source && typeof (source.data as {length?: unknown})?.length !== 'number') return this.putImage(name, source, this.imageInputs.get(name)?.[1] ?? {}, undefined, true);
         if (!this.updates.size) queueMicrotask(() => this.sendUpdates());
         this.updates.set(name, source);
         return Promise.resolve(this);
@@ -2506,7 +2552,7 @@ export class Map {
         if (!this.updates.size) return;
         const list = [...this.updates];
         this.updates.clear();
-        for (const [name, source] of list) if (!this.removed && this.imageNames.has(name)) this.putImage(name, source, this.imageInputs.get(name)?.[1] ?? {}, false, true);
+        for (const [name, source] of list) if (!this.removed && this.imageNames.has(name)) this.putImage(name, source, this.imageInputs.get(name)?.[1] ?? {}, undefined, true);
     }
     /** Whether the map has an image with this name: an image that `addImage` added or an icon of a sprite of the style (`<id>:name` for a sprite that is not `default`). */
     hasImage(name: string) { return this.imageNames.has(name) || this.spriteNames.includes(name); }
@@ -3378,6 +3424,8 @@ function paddingOf(p: PaddingInput): [number, number, number, number] {
 
 /** The largest number of variants of one SVG template that a map draws. The values come from data, and the texture of the images has a fixed size. */
 const MAX_VARIANTS = 1000;
+/** The time in ms that the loaded images (variants of templates, images of a resolver) may take to draw in one task (#4541). */
+const DRAW_BUDGET = 2;
 /** The largest picture, in bytes, that an SVG image (a template or a marker) takes into itself (#4073). */
 const EMBED_LIMIT = 10 * 1048576;
 /** The longest SVG file (in bytes) that `addImage` reads as text to find its size; a longer one is drawn at its natural size (#2828). */

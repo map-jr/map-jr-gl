@@ -4257,6 +4257,38 @@ for (const renderer of renderers) {
             && replaced30.full === 0 && replaced30.asked === 0 && replaced30.broken.length === 1 && replaced30.broken[0].startsWith('[map-jr-gl] E40121 The image "tile" cannot be drawn with the values of its slots'),
             JSON.stringify({fromProperties, fromParams, otherTemplate, stateOff, stateOn, unsafe, many, replaced30}));
 
+        // #4541: many variants that load at once are drawn within a budget of time per task. Each drawing of a variant
+        // takes 3 ms here, more than the budget, so a task draws one. (A message marks the end of a task; it can come
+        // after the next task of the map, so a count of up to 4 passes. Before, one task drew most of the 24.)
+        const burst = await page.evaluate(async () => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), c = t.host.unproject({x: 450, y: 300});
+            const features = Array.from({length: 24}, (_, i) => ({type: 'Feature', id: i, properties: {n: i}, geometry: {type: 'Point', coordinates: [c[0] + (i % 6) * 1e-4, c[1] + Math.floor(i / 6) * 1e-4]}}));
+            const style = {...t.style, sources: {...t.style.sources, burst: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+                layers: [...t.style.layers, {id: 'burst', type: 'symbol', source: 'burst', layout: {'icon-image': 'burst', 'icon-allow-overlap': true, 'icon-ignore-placement': true}}]};
+            const tasks = [], ch = new MessageChannel(), proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage;
+            let task = null;
+            ch.port1.onmessage = () => { task = null; };
+            proto.drawImage = function (image, ...rest) {
+                if (String(image?.src).includes('burst-4541')) {
+                    if (!task) { tasks.push(task = {n: 0}); ch.port2.postMessage(0); }
+                    task.n++;
+                    for (const end = performance.now() + 3; performance.now() < end;);
+                }
+                return draw.call(this, image, ...rest);
+            };
+            try {
+                t.host.update(t.spec = {...t.spec, style, images: {burst: '<svg viewBox="0 0 4 4"><rect width="4" height="4" fill="#000" data-test="burst-4541" data-n="{{n}}"/></svg>'}});
+                for (let i = 0; i < 100 && tasks.reduce((sum, x) => sum + x.n, 0) < 24; i++) await wait(100);
+            } finally {
+                proto.drawImage = draw;
+                const {images: _, ...rest} = t.spec;
+                t.host.update(t.spec = {...rest, style: t.style});
+            }
+            return tasks.map(x => x.n);
+        });
+        check(`[${renderer}] variants of a template that load at once are drawn within a budget of time per task (#4541)`,
+            burst.reduce((sum, n) => sum + n, 0) === 24 && Math.max(...burst) <= 4, JSON.stringify(burst));
+
         // Icons that need no place among the labels are drawn from buffers of the tiles. The picture is the same as for
         // icons that are placed with the labels (a sort key makes the layer use that way). The style has no labels here:
         // a label is drawn over a placed icon.
