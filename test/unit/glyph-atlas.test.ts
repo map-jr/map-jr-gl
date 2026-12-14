@@ -71,6 +71,32 @@ test('the canvas draws a glyph at twice EM, and the glyph has its measures at EM
     assert.deepEqual(atlas.drawn.map((d: number[]) => d[6]), [2, 1], 'the renderer gets the scale of each glyph');
 });
 
+// Text that is small on the screen takes glyphs drawn at EM, a quarter of the room in the atlas, and text that is large on
+// the screen takes glyphs drawn at twice EM (LARGE_TEXT, in pixels of the device). Both have the same advances, so the text
+// breaks into the same lines and keeps its width at both. Without this, a dense view at Tokyo, Yangon or Cairo needs more
+// than one atlas.
+test('text small on the screen takes glyphs drawn at EM and large text glyphs drawn at twice EM, with the same layout', () => {
+    const atlas = new GlyphAtlas('sans-serif') as any, fonts: string[] = [];
+    // (The advance at 48 px is not twice the advance at 24 px, as with the hinting of a real font.)
+    const fake = (height: number) => ({canvas: {width: 2048, height}, font: '', textBaseline: '', fillStyle: '', direction: '', textAlign: '', clearRect() {},
+        measureText(this: {font: string}, t: string) { const m = at(this, {width: 13 * t.length, actualBoundingBoxLeft: 1, actualBoundingBoxRight: 12 * t.length, actualBoundingBoxAscent: 17, actualBoundingBoxDescent: 5}); if (/48px/.test(this.font)) m.width += 1; return m; },
+        fillText(this: {font: string}) { fonts.push(this.font); }});
+    atlas.ctx = fake(256); atlas.newContext = fake; atlas.flush = () => atlas.drawnSent();
+    atlas.dpr = 2;
+    // 16 px at a pixel ratio of 2 is 32 pixels of the device, under LARGE_TEXT (36); 20 px is 40.
+    const small = atlas.shape('ab cd', '400|x', 2, 0, 1.2, 16, 16), large = atlas.shape('ab cd', '400|x', 2, 0, 1.2, 16, 20);
+    const res = (s: any) => s.lines.flatMap((l: any) => l.glyphs.filter((g: any) => g.w).map((g: any) => g.res));
+    assert.deepEqual(res(small), [1, 1, 1, 1], 'drawn at EM');
+    assert.deepEqual(res(large), [2, 2, 2, 2], 'drawn at twice EM');
+    // (The space at the break of the line is drawn too.)
+    assert.deepEqual(fonts, [...Array(5).fill('400 24px "x", sans-serif'), ...Array(5).fill('400 48px "x", sans-serif')]);
+    assert.deepEqual(small.lines.map((l: any) => [l.text, l.width]), large.lines.map((l: any) => [l.text, l.width]), 'the same lines and widths');
+    assert.equal(small.lines[0].glyphs[0].advance, 13.5, 'the advance at 48 px');
+    assert.equal(atlas.shape('ab cd', '400|x', 2, 0, 1.2, 16, 16), small, 'each resolution is shaped once');
+    // Text without a size on the screen takes glyphs drawn at twice EM.
+    assert.deepEqual(res(atlas.shape('ab', '400|x', 2, 0)), [2, 2]);
+});
+
 // MapLibre GL JS draws a glyph from a local font 0.88 units lower than a glyph of a glyph file with the same ascent: every
 // glyph of a style without glyphs (#3960), and in a style with glyphs each glyph that it draws locally, such as CJK or Thai
 // (#4027). It draws Hebrew from the glyph files, so a run of Hebrew that the canvas draws in its place stays.
@@ -165,7 +191,7 @@ test('complex text takes its places in the atlas at its commit, and text shaped 
             assert.equal(atlas.resets, again, 'the text fits in the emptied atlas');
         }
         // A glyph of the current atlas is the one that the atlas keeps for its text, and it has its place.
-        for (const l of s.lines) assert.ok(l.glyphs[0] === atlas.glyphs.get(`${font}|${l.text}`) && !atlas.pending.has(l.glyphs[0]), `"${l.text}" after ${fill} glyphs is in the atlas`);
+        for (const l of s.lines) assert.ok(l.glyphs[0] === atlas.glyphs.get(`2${font}|${l.text}`) && !atlas.pending.has(l.glyphs[0]), `"${l.text}" after ${fill} glyphs is in the atlas`);
     }
     assert.ok(across > 0, 'the atlas is emptied while the text is committed');
 });

@@ -578,7 +578,7 @@ export class Engine {
         this.atlas.onGlyphsError = err => this.emit({type: 'error', message: String(err.message), glyphs: true, ...failed(err)});
         this.tr.width = o.width;
         this.tr.height = o.height;
-        this.dpr = o.dpr;
+        this.dpr = this.atlas.dpr = o.dpr;
         this.renderer.resize(o.width, o.height, o.dpr);
         Object.assign(this.tr, {minZoom: o.minZoom ?? -2, maxZoom: o.maxZoom ?? 22, maxPitch: o.maxPitch ?? 60, worldCopies: o.worldCopies ?? true, symbolScale: o.scale ?? 1});
         // (The projection decides how the camera is kept on the map: a globe is not kept inside the height of the world.)
@@ -1328,7 +1328,7 @@ export class Engine {
                     this.emit({type: 'resized', width: c.width, height: c.height, dpr: c.dpr, buffer: [this.renderer.gl.drawingBufferWidth, this.renderer.gl.drawingBufferHeight]});
                     return;
                 }
-                tr.width = c.width; tr.height = c.height; this.dpr = c.dpr;
+                tr.width = c.width; tr.height = c.height; this.dpr = this.atlas.dpr = c.dpr;
                 this.renderer.resize(c.width, c.height, c.dpr);
                 this.placeDirty = true;
                 // Draw immediately: resizing clears the canvas, and waiting a frame would flash. On the page this runs in

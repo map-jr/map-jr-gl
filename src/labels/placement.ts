@@ -619,7 +619,7 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
     let final = true, made = 0;
     for (const l of labels) {
         if (!l.line) { out.push(l); continue; }
-        const shaped = l.text ? shaper.shape(l.text, l.font, 1e3, l.spacing, l.lineHeight, l.size0) : null;
+        const shaped = l.text ? shaper.shape(l.text, l.font, 1e3, l.spacing, l.lineHeight, l.size0, l.size0) : null;
         if (shaped?.wait) { final = false; continue; }
         const meta = l.icon ? icons?.(l.icon.name) : undefined;
         if (l.icon && !meta) final = false;
@@ -1061,10 +1061,10 @@ export function* placing(
                 // known for a label on the screen without a translate, once it was shaped (see `LabelSrc.reach`).
                 const quick = outside && !moved && !flat && !(l.icon?.flat && (tr.pitch || tr.globeness));
                 if (quick && l.reach && l.reach[2] === (shaper.measures ?? shaper.generation) && outOfReach(l, ox, oy, size, tpad, north, meta, persp)) continue;
-                let shaped = l.text ? shaper.shape(l.text, l.font, line ? 1e3 : l.maxWidth, l.spacing, l.lineHeight, l.size0) : null;
+                let shaped = l.text ? shaper.shape(l.text, l.font, line ? 1e3 : l.maxWidth, l.spacing, l.lineHeight, l.size0, size) : null;
                 // `text-writing-mode` with `vertical`: the text in columns too, as in MapLibre GL JS (see `Shaped.columns`). Text
                 // that lies on the ground of a tilted map stays horizontal.
-                const vshaped = l.writing && !flat && shaped ? shaper.vertical?.(l.text, l.font, l.maxWidth, l.spacing, l.lineHeight, l.size0) : null;
+                const vshaped = l.writing && !flat && shaped ? shaper.vertical?.(l.text, l.font, l.maxWidth, l.spacing, l.lineHeight, l.size0, size) : null;
                 if (shaped?.wait || vshaped?.wait) continue; // its glyph file is on its way
                 // A negative `text-letter-spacing` can take the width below 0: it is clamped there and the text is still drawn, as in MapLibre (#2694).
                 let w = shaped ? Math.max(0, shaped.width * s) : 0, h = shaped ? shaped.height * s : 0;

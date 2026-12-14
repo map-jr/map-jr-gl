@@ -27,6 +27,12 @@ export const SDF_RADIUS = 8;
  * has SDF_BUFFER and SDF_RADIUS times this many pixels of the atlas. A glyph file has its glyphs at EM (#3960).
  */
 export const CANVAS_SCALE = 2;
+/**
+ * The size on the screen, in pixels of the device, above which a label takes glyphs drawn at CANVAS_SCALE. A smaller label
+ * takes glyphs drawn at EM, which it shows at most 1.5 times enlarged: a quarter of the room in the atlas and of the work of
+ * the distance field.
+ */
+export const LARGE_TEXT = 1.5 * EM;
 const LINE_HEIGHT = 1.2 * EM;
 
 export interface Glyph {
@@ -106,14 +112,15 @@ export interface Shaper {
      * not when only the places of its glyphs change (a full atlas that is emptied). `LabelSrc.reach` holds while it is the same.
      */
     measures?: number;
-    shape(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number): Shaped;
+    /** `screenPx` is the size of the text on the screen in CSS pixels, which chooses the resolution of its glyphs (see `GlyphAtlas`). */
+    shape(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number, screenPx?: number): Shaped;
     /**
      * Puts the glyphs of shaped text that a label shows into the atlas, before the label is placed: a run that the browser
      * shapes takes its place only then (see `GlyphAtlas.commit`). False when they do not fit, and the label is not placed.
      */
     commit?(shaped: Shaped): boolean;
     /** The text in vertical writing (see `Shaped.columns`), or null when it has no character that stands upright in a column. */
-    vertical?(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number): Shaped | null }
+    vertical?(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number, screenPx?: number): Shaped | null }
 
 const COMPLEX = /[֐-ࣿऀ-႟ក-៿יִ-﷿ﹰ-﻿]/;
 // The scripts of COMPLEX that MapLibre GL JS draws from a local font also in a style with glyphs (Indic, Thai, Myanmar, Khmer;
@@ -347,10 +354,15 @@ abstract class BaseShaper implements Shaper {
     /** The text in work has styles or images, so its lines copy their glyphs (see `GlyphAtlas.pending`). */
     protected copies = false;
 
-    shape(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm = 1.2, sizePx = 16): Shaped {
+    /** The pixels of the atlas for each pixel at EM of the glyphs of the text in work (see `Glyph.res`). */
+    protected res = 1;
+    /** The resolution of the glyphs of text of `screenPx` CSS pixels on the screen; see `GlyphAtlas`. */
+    protected resFor(screenPx?: number) { return 1; }
+
+    shape(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm = 1.2, sizePx = 16, screenPx?: number): Shaped {
         text = capText(text);
-        const hasImages = text.includes('\uE000'), hasStyles = text.includes('\uE002');
-        const key = `${this.upright ? 'v' : ''}${font}|${maxWidthEm}|${spacingEm}|${lineHeightEm}|${hasImages ? sizePx : ''}|${text}`, LINE_HEIGHT = lineHeightEm * EM;
+        const hasImages = text.includes('\uE000'), hasStyles = text.includes('\uE002'), res = this.res = this.resFor(screenPx);
+        const key = `${res}${this.upright ? 'v' : ''}${font}|${maxWidthEm}|${spacingEm}|${lineHeightEm}|${hasImages ? sizePx : ''}|${text}`, LINE_HEIGHT = lineHeightEm * EM;
         let s = this.cache.get(key);
         if (!s) {
             if (this.cache.size > 5000) this.cache.clear();
@@ -405,7 +417,7 @@ abstract class BaseShaper implements Shaper {
             if (this.generation !== resets) {
                 if (this.again) return s;
                 this.again = true;
-                try { return this.shape(input, font, maxWidthEm, spacingEm, lineHeightEm, sizePx); } finally { this.again = false; }
+                try { return this.shape(input, font, maxWidthEm, spacingEm, lineHeightEm, sizePx, screenPx); } finally { this.again = false; }
             }
             if (!this.missingImage && !this.waiting) this.cache.set(key, s);
         }
@@ -415,13 +427,13 @@ abstract class BaseShaper implements Shaper {
     /** Vertical text is being shaped, and its first letter is of a script that is written from right to left. */
     protected upright = false;
     protected rtl = false;
-    vertical(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm = 1.2, sizePx = 16): Shaped | null {
+    vertical(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm = 1.2, sizePx = 16, screenPx?: number): Shaped | null {
         text = capText(text);
         if (!verticalText(text)) return null;
         // (The code of the columns is a part that loads on demand, the first time that a label needs it. Until it is
         // there the label waits, as for a glyph file; when it fails, the text is horizontal.)
         if (!columnsCode) return this.noColumns ? null : (this.loadColumns(), {lines: [], width: 0, height: 0, lineHeight: 0, wait: true});
-        return columnsCode.vertical.call(this, text, font, maxWidthEm, spacingEm, lineHeightEm, sizePx);
+        return columnsCode.vertical.call(this, text, font, maxWidthEm, spacingEm, lineHeightEm, sizePx, screenPx);
     }
     /**
      * Loads the part of vertical text for this shaper once, and calls `onGlyphs` when it is there or has failed. After a
@@ -628,6 +640,15 @@ export class GlyphAtlas extends BaseShaper {
      */
     keep = false;
     private glyphs = new Map<string, Glyph>();
+    /** The pixel ratio of the screen (`devicePixelRatio`), which the map sets. */
+    dpr = 1;
+    /**
+     * A glyph that the canvas draws is drawn at CANVAS_SCALE for text that is large on the screen (LARGE_TEXT), as MapLibre
+     * GL JS draws every such glyph (#3960), and at EM for smaller text. Text without a size on the screen takes CANVAS_SCALE.
+     * Both resolutions have the same layout, so the choice does not move a glyph (see `glyph`).
+     */
+    protected override res = CANVAS_SCALE;
+    protected override resFor(screenPx?: number) { return screenPx === undefined || screenPx * this.dpr > LARGE_TEXT ? CANVAS_SCALE : 1; }
     /**
      * The runs that the browser shapes (Arabic, Hebrew, Indic, ...) that are measured and not drawn yet, each with what
      * draws it: the CSS font, the direction, the text and the offsets of the drawing. Such a run is one entry for each
@@ -655,11 +676,8 @@ export class GlyphAtlas extends BaseShaper {
         this.ctx = this.newContext();
     }
 
-    /**
-     * The canvas is as wide as the atlas, so that any glyph fits, and 256 rows high (2 MB: three shelves of glyphs at
-     * CANVAS_SCALE), or as high as the highest glyph.
-     */
-    private newContext(height = 256): Canvas2D {
+    /** The canvas is as wide as the atlas, so that any glyph fits, and 128 rows high (1 MB), or as high as the highest glyph. */
+    private newContext(height = 128): Canvas2D {
         const width = this.width;
         const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), {width, height});
         // (A canvas in memory, not on the GPU: the renderer uploads it into its own context.)
@@ -874,8 +892,9 @@ export class GlyphAtlas extends BaseShaper {
     }
 
     private glyph(text: string, font: string): Glyph {
-        const key = font + '|' + text;
-        let g = this.glyphs.get(key);
+        // (A glyph that the canvas draws is kept for each resolution, see `resFor`, and a glyph of a glyph file once.)
+        const key = this.res + font + '|' + text, fileKey = font + '|' + text;
+        let g = this.glyphs.get(key) ?? this.glyphs.get(fileKey);
         // (Rich text copies its glyphs, so a run that waits is drawn before the copy: see `pending`.)
         if (g) return this.pending.has(g) && this.copies && !this.draw(g) ? this.full() : g;
         const stack = this.glyphsURL && splitFontKey(font)[2];
@@ -886,28 +905,31 @@ export class GlyphAtlas extends BaseShaper {
             const found = face === 0 ? undefined : this.fromFile(text, stack);
             // (A glyph that waits for its file is not kept: the text is shaped again when the file is there.)
             if (found === undefined) { this.waiting = true; return {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: EM / 2}; }
-            if (found) { this.glyphs.set(key, found); return found; }
+            if (found) { this.glyphs.set(fileKey, found); return found; }
             if (found === false) return this.full();
         }
         const ctx = this.ctx, direction = text[0] === RLM ? 'rtl' : 'ltr';
-        // (A line of complex text that is too wide for the atlas at CANVAS_SCALE is drawn at EM.)
-        let r = CANVAS_SCALE, css, m, left, top, gw, gh, w, h;
+        // The advance is measured at CANVAS_SCALE for both resolutions, so that text breaks into the same lines and its glyphs
+        // have the same places at both. A glyph drawn at EM, and a line of complex text that is too wide for the atlas at
+        // CANVAS_SCALE, has the box that is measured at EM.
+        let r = CANVAS_SCALE, css, m, left, top, gw, gh, w, h, advance = 0;
         do {
             css = this.css(font, r);
             ctx.font = css;
             // (The base direction orders a line that mixes directions; `left` keeps the measured box where it is drawn.)
             ctx.direction = direction; ctx.textAlign = 'left';
             m = ctx.measureText(text);
-            if (this.measuring && COMPLEX.test(text)) return {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: m.width / r};
+            if (r === CANVAS_SCALE) advance = m.width / r;
+            if (this.measuring && COMPLEX.test(text)) return {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance};
             left = Math.ceil(m.actualBoundingBoxLeft); top = Math.ceil(m.actualBoundingBoxAscent);
             gw = Math.max(0, left + Math.ceil(m.actualBoundingBoxRight)); gh = Math.max(0, top + Math.ceil(m.actualBoundingBoxDescent));
             w = gw + 2 * SDF_BUFFER * r; h = gh + 2 * SDF_BUFFER * r;
-        } while (w >= this.width && r > 1 && (r = 1));
+        } while ((w >= this.width || r > this.res) && r > 1 && (r = 1));
         // MapLibre GL JS draws a glyph from a local font lower (LOCAL_DROP): each glyph of a style without glyphs, and in a style
         // with glyphs a grapheme that it does not take from a file (CJK, a cluster, a file that failed) and the scripts of
         // LOCAL_SCRIPTS (#4027). A run of Hebrew or Arabic stands in for the glyphs of a file and does not move.
         const local = !this.glyphsURL || !COMPLEX.test(text) || LOCAL_SCRIPTS.test(text);
-        g = {x: 0, y: 0, w, h, left: -left / r, top: local ? top / r - LOCAL_DROP : top / r, advance: m.width / r, res: r, local: local || undefined};
+        g = {x: 0, y: 0, w, h, left: -left / r, top: local ? top / r - LOCAL_DROP : top / r, advance, res: r, local: local || undefined};
         if (gw && gh && w < this.width) {
             this.pending.set(g, [css, direction, text, left, top]);
             if (!(COMPLEX.test(text) && !this.copies) && !this.draw(g)) { this.pending.delete(g); return this.full(); }

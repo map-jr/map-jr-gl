@@ -425,7 +425,7 @@
 "filter/none": "match",
 "font-faces/complex-scripts": "near",
 "font-faces/vertical-alternates": "near",
-"font-faces/vertical-forms": "match",
+"font-faces/vertical-forms": "near",
 "geojson/clustered": "match",
 "geojson/clustered-filter": "match",
 "geojson/clustered-properties": "match",
