@@ -4534,4 +4534,20 @@ setCenterElevation(<meters>): the height is not a number. Pass a number of meter
 ```text
 Worker rendering unavailable, using the main thread: <why>
 ```
+
+## E4498
+
+`Warning` `Main API` `Development build only`
+
+```text
+<layer>: "<property>" has no effect: the map does not draw ambient occlusion yet (#4498). Remove the property.
+```
+
+## E4499
+
+`Warning` `Main API` `Development build only`
+
+```text
+light: "shadow-intensity" has no effect: the map does not draw shadows yet (#4499). Remove the property.
+```
 <!-- messages:end -->
