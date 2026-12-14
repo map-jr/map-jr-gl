@@ -183,6 +183,16 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
     if (this.frameTime - this.zoomMovedAt >= 200 || Math.floor(this.pictureZoom) !== Math.floor(tr.zoom)) this.pictureZoom = tr.zoom;
     const zt = this.pictureZoom, moved = this.layers.filter((l: CompiledLayer) => moves(l, zt));
     const shift = moved.length ? `${tr.zoom}|${moved.some((l: CompiledLayer) => l.p.translateAnchor.eval(zt) === 'viewport') ? tr.bearing : ''}` : '';
+    // The size of each picture follows the detail of MapLibre GL JS (#4564). It covers the ground with tiles of twice the
+    // size of the elevation tiles and draws each into a picture of twice that size (`rttSize`). With elevation tiles of
+    // 256 pixels, that is one picture of 1024 pixels for each tile here. With elevation tiles of 512 pixels, its tiles are
+    // mostly one level coarser than those here and have 2048 pixels for four of them, which is the same detail. Where
+    // its tile is of the same level as one here (about half the tiles of a tilted view, those away from the center),
+    // that tile gets a picture of 2048 pixels here too. (`fine`: those tiles and their ancestors. At most 16 tiles get
+    // 2048 pixels, about 360 MB of the GPU with the mipmaps.)
+    const fine = new Set<string>();
+    let big = 16;
+    if (demSrc.tileSize >= TILE_SIZE) for (const t of tr.tileCover(0, 22, demSrc.tileSize * 2).slice(0, 96)) for (let k = 0; k <= t.z; k++) fine.add(`${t.z - k}/${t.x >> k}/${t.y >> k}|${t.w}`);
     for (const id of tr.tileCover(0, 22, TILE_SIZE).slice(0, 96)) { // nearest first; a cap keeps odd views affordable
         // A ground tile can be of a coarser level than the map (far ground, and with a steep tilt also the ground at the
         // center) or of a finer one (ground near the camera). Its picture still uses the style at the zoom of the map.
@@ -247,7 +257,7 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         mesh.used = this.frameNo;
         // Relief shading that is lit from the viewer's side turns with the map: the picture is drawn again when the
         // map has turned a dozen degrees (the renderer waits until the map is still, see updateDrapes).
-        out.push({id, key: tkey, matrix: tr.tileMatrix4(id), view, items, signature, labels, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: this.demRef(id), heights: mesh.data, heightsVersion: mesh.version});
+        out.push({id, key: tkey, size: fine.has(tkey) && big-- > 0 ? 2048 : 1024, matrix: tr.tileMatrix4(id), view, items, signature, labels, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: this.demRef(id), heights: mesh.data, heightsVersion: mesh.version});
     }
     return out;
 }
@@ -297,7 +307,8 @@ export function terrainGrid(this: any) {
 export function freeDrape(this: any, d: {tex: WebGLTexture; size: number}) {
     const list = this.sparePictures.get(d.size) ?? [];
     this.sparePictures.set(d.size, list);
-    if (list.length < 8) list.push(d.tex); else this.gl.deleteTexture(d.tex);
+    // (At most 8 spare textures of a size, and 2 of 2048 pixels, which are 22 MB each with the mipmaps.)
+    if (list.length < (d.size > 1024 ? 2 : 8)) list.push(d.tex); else this.gl.deleteTexture(d.tex);
 }
 
 /** How many levels up the nearest coarser tile with a picture is (0: there is none). */
@@ -331,24 +342,24 @@ export function updateDrapes(this: any, s: Scene) {
     const custom = this.custom?.revision?.() ?? '';
     for (const t of s.terrain!.tiles) {
         let d = this.drapes.get(t.key);
-        // 1024 pixels a side, as MapLibre GL JS draws the picture of a ground tile for elevation tiles of 256 pixels
-        // (`rttSize`), whatever the pixel ratio. The antialiased edge of a fill, one pixel of the picture, then has the
-        // width on the screen that it has there; a smaller picture made a checkerboard of fills darker (#3093). (MapLibre
-        // GL JS takes 2048 for elevation tiles of 512 pixels; larger pictures cost high-density phones frames for little gain.)
-        const full = 1024;
-        // A picture that is first made while the camera moves is made at half the size: a quarter of the work for the
-        // GPU, which is what limits a zoom on a phone. It is made again at the full size when the camera is still.
-        // A picture is also made again when the light in it is out of date. That waits until the camera is still: while
-        // the map turns, each step of the light would make every picture again, which phones cannot keep up with.
-        const sharpen = !!d && !s.moving && (!!d.rough || d.light !== t.light || d.shift !== t.shift);
-        if (d && (d.rough || d.light !== t.light || d.shift !== t.shift) && s.moving) behind = true; // more frames must come, to make this picture sharp after the movement
+        // 1024 or 2048 pixels a side (see terrainTiles), whatever the pixel ratio, as in MapLibre GL JS. The antialiased
+        // edge of a fill, one pixel of the picture, then has the width on the screen that it has there; a smaller picture
+        // made a checkerboard of fills darker (#3093).
+        const full = t.size;
+        // A picture that is first made while the camera moves is made at 512 pixels: a quarter of the work for the
+        // GPU or less, which is what limits a zoom on a phone. It is made again at the full size when the camera is still.
+        // A picture is also made again when the light in it is out of date, or when the camera has moved so that the
+        // tile takes another size. That waits until the camera is still: while the map turns, each step of the light
+        // would make every picture again, which phones cannot keep up with.
+        const sharpen = !!d && !s.moving && (!!d.rough || d.size !== full || d.light !== t.light || d.shift !== t.shift);
+        if (d && (d.rough || d.size !== full || d.light !== t.light || d.shift !== t.shift) && s.moving) behind = true; // more frames must come, to make this picture sharp after the movement
         if (d && d.signature === t.signature + custom && !sharpen) { d.used = this.frame; continue; }
         // A picture whose data is not complete is made again as more of its data arrives, but at most two times in a
         // second: the ground fills in step by step (the map, then the relief, then the contour lines), and a tile
         // does not wait for its slowest part. (On a slow device the contour lines can take seconds.)
         // (Except when a tile of a source with labels has come: its labels show at once, and its fills and lines with them, #4300.)
         if (d && !t.complete && now - d.at! < 500 && !sharpen && d.labels === t.labels) { d.used = this.frame; behind = true; continue; }
-        const rough = !!s.moving && !quick && (!d || !!d.rough) && full > 256, size = rough ? full >> 1 : full;
+        const rough = !!s.moving && !quick && (!d || !!d.rough) , size = rough ? 512 : full;
         if (d && budget-- <= 0) { d.used = this.frame; behind = true; continue; }
         if (!d && !t.complete && fresh < Infinity) {
             // A new tile whose data is still on its way: for a short time, the picture of a coarser tile shows in its
