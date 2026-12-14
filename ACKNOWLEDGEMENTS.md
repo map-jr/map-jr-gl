@@ -253,6 +253,9 @@ These are not part of the built library.
 - [OpenFreeMap](https://openfreemap.org/), [OpenMapTiles](https://openmaptiles.org/) and
   [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors: the styles and map data of the examples.
 - [Mapterhorn](https://mapterhorn.com/): the elevation tiles of the examples.
+- [adsb.lol](https://www.adsb.lol/docs/open-data/historical) (ODbL 1.0): the positions of the section Flights of the
+  home page (`website/public/home/flights.json`) are taken from its historical data of 2026-12-11, 22:00 to 22:15 UTC,
+  and resampled to every 10 s. The map of the section credits adsb.lol in its attribution.
 - [Open Sans](https://fonts.google.com/specimen/Open+Sans) (Apache-2.0, Steve Matteson, Google): the file
   `test/fixtures/glyphs/open-sans-semibold-0-255.pbf` is the glyph range 0-255 of Open Sans Semibold in the format of
   glyph files, copied unchanged from the test assets of

@@ -34,7 +34,7 @@ const note = computed(() => {
     if (flat) return `The server renderer draws ${flat} as Mercator.`;
     const layers = (props.mapProps.layers as {type?: string}[] | undefined) ?? [];
     if (layers.some(layer => layer.type === 'fill-extrusion')) return 'The server renderer draws buildings flat, without walls and roofs.';
-    if (props.mapProps.animations) return 'The server renderer draws the route and not the moving vehicle.';
+    if ((props.mapProps.data as Record<string, unknown> | undefined)?.planes) return 'The server renderer draws the tracks of the flights and not the planes.';
     return '';
 });
 
@@ -97,12 +97,14 @@ async function render() {
     status.value = 'rendering';
     try {
         const {renderToSVG} = await import('@map-jr/map-jr-gl/server');
-        const {mapStyle, projection, globalState, maxZoom: _maxZoom, maxPitch: _maxPitch, sources: _sources, animations: _animations, follow: _follow, ...rest} = props.mapProps as Record<string, any>;
-        // The server renderer draws one picture, so the moving vehicle (a live source) stays out of it. The route stays.
-        if (rest.data?.vehicle) {
-            const {vehicle: _vehicle, ...data} = rest.data;
+        const {mapStyle, projection, globalState, maxZoom: _maxZoom, maxPitch: _maxPitch, sources: _sources, animations: _animations, follow: _follow, padding: _padding, interactiveLayers: _interactive, ...rest} = props.mapProps as Record<string, any>;
+        // The server renderer draws one picture, so the planes of the flights (live sources, with the followed plane and its
+        // path) stay out of it, with their icons. The tracks stay.
+        if (rest.data?.planes) {
+            const {planes: _planes, focus: _focus, path: _path, ...data} = rest.data;
             rest.data = data;
-            rest.layers = rest.layers.filter((layer: {source: string}) => layer.source !== 'vehicle');
+            rest.layers = rest.layers.filter((layer: {source: string}) => !['planes', 'focus', 'path'].includes(layer.source));
+            rest.images = rest.images?.marker ? {marker: rest.images.marker} : undefined;
         }
         const style = projection ? {...await styleOf(mapStyle), projection} : mapStyle;
         if (mine !== asked) return;

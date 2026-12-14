@@ -48,7 +48,7 @@ const engaged = ref(false);
 // What a click on the map does (the section Click of the panel): a popup of HomeMap.vue, or a marker that the panel adds.
 const clickMode = ref<'popup' | 'marker'>('popup');
 const click = shallowRef<HomeClick>();
-// The map ended its follow of the vehicle (a drag or a move of the camera), for the panel. A new object each time.
+// The map ended its follow of a plane (a drag or a move of the camera), for the panel. A new object each time.
 const followEnded = shallowRef<object>();
 const map = useTemplateRef<{instance: () => any}>('map');
 const instance = () => map.value?.instance() ?? null;
