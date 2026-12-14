@@ -26,6 +26,25 @@ export default async function controls({page, mode}) {
         });
         check('[main] maplibre-compat: the container, the canvas, the controls, their buttons, markers and popups have their maplibregl-* class names, and remove() takes the name from the container',
             names.missing.length === 0 && names.canvasInMap && !names.left, JSON.stringify(names));
+        // #4571: with no attributionControl, the credits of a compat map are compact and open at the start at every width,
+        // as in MapLibre GL JS 6.21 (`compact: true` is its default); `attributionControl: {}` and a map of the main API keep the 640-px rule.
+        const wide = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]};
+            const box = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:300px'}));
+            const els = [box(), box(), box()];
+            const maps = [new compat.Map({container: els[0], renderer: 'main', style, center: [0, 0], zoom: 2, attributionControl: {customAttribution: 'Credits'}}),
+                new compat.Map({container: els[1], renderer: 'main', style, center: [0, 0], zoom: 2})];
+            const host = lib.createMap(els[2], {renderer: 'main', style, initialView: {center: [0, 0], zoom: 2}, attribution: {customAttribution: 'Credits'}});
+            await Promise.all(maps.map(m => new Promise(r => m.once('load', r))));
+            await new Promise(r => setTimeout(r, 300));
+            const state = el => { const a = el.querySelector('.map-jr-ctrl-attrib'); return a ? [a.classList.contains('map-jr-compact'), a.classList.contains('map-jr-compact-show'), a.classList.contains('maplibregl-compact')] : null; };
+            const out = {empty: state(els[0]), none: state(els[1]), host: state(els[2])};
+            maps.forEach(m => m.remove()); host.destroy(); els.forEach(el => el.remove());
+            return out;
+        });
+        check('[main] maplibre-compat: with no attributionControl, the credits of an 800-px map are compact and open, as in MapLibre GL JS; {} and the main API keep the 640-px rule (#4571)',
+            String(wide.none) === 'true,true,true' && String(wide.empty) === 'false,false,false' && String(wide.host) === 'false,false,false', JSON.stringify(wide));
         // #722: the names of MapLibre GL JS are per map. A map of the main API and a compat map on the same page: only the
         // elements of the compat map have them, also those made after the start (a popup, the geolocate dot, a state class).
         const two = await page.evaluate(async () => {

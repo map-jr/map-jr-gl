@@ -171,6 +171,11 @@ each layer, are not supported.
 - **MapLibre GL JS:** The `attribution` of a source and the `customAttribution` option are HTML. The control removes the elements and attributes that are not on an allow list (formatting elements, `a`, `img` and others, with `http`, `https` and `mailto` URLs) and shows the rest.
 - **This library:** The attribution control keeps only the text and the links (`<a>`) to `http` and `https` URLs, and it removes every other element and attribute, so `<img>`, `<b>` and a `mailto:` link become plain text or disappear. A link opens in a new tab with `rel="noopener noreferrer"`. The attribution that `renderToSVG` returns is cleaned in the same way.
 
+### The default of the attribution
+
+- **MapLibre GL JS:** Without the map option `attributionControl`, the attribution is compact at every width: a button "i" and the credits, which are open at the start and close at the first drag of the map. With `attributionControl: {}`, `true` or a `new AttributionControl()` without `compact`, the attribution is compact only while the map is at most 640 CSS pixels wide (MapLibre GL JS 6.21).
+- **This library:** The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) does the same. The main API (`@map-jr/map-jr-gl`) has no default of its own: without [`attribution`](description.md#attribution), or without its `compact`, the attribution is compact only while the map is at most 640 CSS pixels wide.
+
 ### Text
 
 - **MapLibre GL JS:** Text uses the glyph files of the style (`glyphs`), Arabic included.
