@@ -682,6 +682,8 @@ export class Engine {
         };
         // (The atlas is emptied because it is full, or for another view: the text keeps its sizes, and the labels outside
         // the view whose text cannot reach into it are still skipped before they are shaped; see `LabelSrc.reach`.)
+        // (Each placement here draws its glyphs only when it is kept: the atlas drops those of a placement that empties it.)
+        atlas.defer();
         atlas.clear(false, true); atlas.onReset!();
         let placed = job.again(shaper);
         if (full < 0) return placed;
@@ -2704,16 +2706,21 @@ export class Engine {
             const start = performance.now();
             job.until = sliced ? start + PLACE_SLICE : Infinity;
             this.atlas.hold = sliced;
-            let step;
-            try { step = job.run.next(); } finally { this.atlas.hold = false; }
-            let placed = step.done ? step.value : undefined;
-            // The glyph atlas filled up and was emptied part-way through: earlier labels now point at stale glyphs. Place
-            // again, to the end; the fresh atlas only has to hold this view's text.
-            if (this.atlas.resets !== job.glyphGen) placed = this.placeAgain(job);
-            // (When the camera has stopped at another view while the atlas keeps the glyphs of an earlier one, the atlas is
-            // filled again for this view. A placement in slices that ends there before the camera counts as stopped is
-            // placed again after the stop, or the labels whose glyphs did not fit would wait until the next movement; #3919.)
-            else if (placed && this.atlas.keep && job.camera !== this.fittedCamera) { if (!sliced) placed = this.placeAgain(job); else this.placeDirty = true; }
+            // (A placement to the end draws its glyphs when it is kept: one that `placeAgain` drops does not draw them.)
+            if (!sliced) this.atlas.defer();
+            let placed;
+            try {
+                let step;
+                try { step = job.run.next(); } finally { this.atlas.hold = false; }
+                placed = step.done ? step.value : undefined;
+                // The glyph atlas filled up and was emptied part-way through: earlier labels now point at stale glyphs. Place
+                // again, to the end; the fresh atlas only has to hold this view's text.
+                if (this.atlas.resets !== job.glyphGen) placed = this.placeAgain(job);
+                // (When the camera has stopped at another view while the atlas keeps the glyphs of an earlier one, the atlas is
+                // filled again for this view. A placement in slices that ends there before the camera counts as stopped is
+                // placed again after the stop, or the labels whose glyphs did not fit would wait until the next movement; #3919.)
+                else if (placed && this.atlas.keep && job.camera !== this.fittedCamera) { if (!sliced) placed = this.placeAgain(job); else this.placeDirty = true; }
+            } finally { this.atlas.drawDeferred(); }
             job.cost += performance.now() - start;
             if (placed) {
                 this.placeJob = null;
