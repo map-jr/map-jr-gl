@@ -234,8 +234,8 @@ interface TileState { state: 'loading' | 'ok' | 'error'; gl?: GLTile; /** Featur
  */
 interface LabelState { placed: Placed; opacity: number; target: number; drawn?: Placed; drawnFrom?: Placed; turned?: boolean }
 
-const raf: (cb: (t: number) => void) => unknown = globalThis.requestAnimationFrame
-    ? cb => globalThis.requestAnimationFrame(cb) : cb => setTimeout(() => cb(performance.now()), 16);
+const raf: (cb: () => void) => unknown = globalThis.requestAnimationFrame
+    ? cb => globalThis.requestAnimationFrame(cb) : cb => setTimeout(cb, 16);
 const MAX_TILES = 160;
 /** The keys of feature state whose change a source remembers, for the tiles that are built for them later (see `rebuildState`). */
 const STATE_LOG = 256;
@@ -1337,7 +1337,7 @@ export class Engine {
                 // the callback of the ResizeObserver, so `idle` waits for the next frame: code that runs on `idle` (a new
                 // map, for example) must not change the layout in that callback (#751).
                 this.inResize = true;
-                try { this.frame(performance.now()); } finally { this.inResize = false; }
+                try { this.frame(); } finally { this.inResize = false; }
                 this.emit({type: 'resized', width: c.width, height: c.height, dpr: c.dpr, buffer: [this.renderer.gl.drawingBufferWidth, this.renderer.gl.drawingBufferHeight]});
                 return;
             case 'jump': // (A change of the field of view alone keeps a running animation, as in MapLibre GL JS; #1858.)
@@ -1710,7 +1710,7 @@ export class Engine {
         this.scheduled = true;
         // (A resize draws its frame at once. When nothing has asked for a frame since that frame started, the frame
         // that was asked for before it would draw the same picture a second time.)
-        raf(t => { this.scheduled = false; this.idleSend?.(); if (this.wants !== this.served) { if (this.held) this.owed = true; else this.frame(t); } });
+        raf(() => { this.scheduled = false; this.idleSend?.(); if (this.wants !== this.served) { if (this.held) this.owed = true; else this.frame(); } });
     }
     /**
      * True while the page has not answered the last `frame` (see `emit` in worker.ts): a frame drawn then would reach the
@@ -2272,8 +2272,10 @@ export class Engine {
         if ([tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.roll].some((v, i) => v !== d[i])) return;
         tr.set([r[0], r[1]], r[2], r[3], r[4], r[5]);
     }
-    private frame(now: number) {
-        const tr = this.tr, frameNo = ++this.frameNo, began = performance.now(), skipPre = this.skipPreFrame, frozen = this.frozen, clockAt = frozen ?? began;
+    // A frame has one time, the time at its start, as in MapLibre GL JS: the camera of a follow and the live point that it
+    // follows are placed at it (#4512). The time of `requestAnimationFrame` is earlier by the callbacks that ran before this one.
+    private frame() {
+        const tr = this.tr, frameNo = ++this.frameNo, began = performance.now(), now = began, skipPre = this.skipPreFrame, frozen = this.frozen, clockAt = frozen ?? began;
         if (this.terrainPart && !this.terrainCode && this.renderer.linked('terrain')) this.terrainCode = this.terrainPart;
         this.skipPreFrame = false;
         this.served = this.wants;
