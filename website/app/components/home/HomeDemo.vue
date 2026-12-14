@@ -482,7 +482,7 @@ const note = 'text-xs text-pretty text-muted';
             <USwitch :model-value="state.flights" size="sm" :disabled="server" aria-label="A replay of flights over New York" data-home-flights @update:model-value="setFlights" />
           </div>
           <p v-if="state.flights && flightsLoad" class="text-xs text-toned" role="status" data-home-flights-load>{{ flightsLoad === 'loading' ? 'Loading the positions…' : 'The positions did not load. Turn the switch off and on to try again.' }}</p>
-          <p :class="note">A replay of 15 minutes of air traffic over New York, at four times the speed. Each aircraft is a point of a live source: the map glides it to each new position and moves it on at its speed and heading (<code>extrapolate</code>), and a click on a plane keeps the camera on it (<code>follow</code>) until you drag the map.</p>
+          <p :class="note">A replay of 15 minutes of air traffic over New York at four times the speed, with a new position for each aircraft once a second. Each aircraft is a point of a live source, which glides it to each new position (<code>glide</code>) and moves it on at its speed and heading until the next one arrives (<code>extrapolate</code>), so the planes move smoothly between the updates. A click on a plane keeps the camera on it (<code>follow</code>) until you drag the map.</p>
         </template>
 
         <template #markers-body>
