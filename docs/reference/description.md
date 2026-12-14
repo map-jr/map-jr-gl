@@ -812,9 +812,12 @@ navigator.geolocation.watchPosition(
 
 With `trail`, a live source keeps the last positions of each point, and each `line` layer of the source draws them as a
 line that ends where the point is drawn in every frame. The line has no gap behind the point and no part ahead of it,
-also while the point glides and turns. The app sends the current positions in `data`, as without `trail`. A point that
-the map does not have yet can bring its past positions in the feature member `trail` (`trail: [[lng, lat], …]`, oldest
-first, next to `id`), for example the track of a vehicle that a tracking API returns, and its trail starts with them.
+also while the point glides and turns. The app sends the current positions in `data`, as without `trail`.
+
+A point that the map does not have yet can bring its past positions in the feature member `trail`
+(`trail: [[lng, lat], …]`, oldest first, next to `id`), and its trail starts with them. An example is the track of a
+vehicle that a tracking API returns with its position. The member belongs to the main API (`@map-jr/map-jr-gl`), as
+`live` does. MapLibre GL JS has no trail, so the compat entry has no form of it.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -868,16 +871,15 @@ setInterval(() => map.patch({data: {car: located(nextPosition())}}), 1000);
 - The vertices of the line are the places where the glides of the point started. A new position that is the same as
   the last vertex adds no vertex. The last piece of the line goes from the last vertex to the point, at the place where
   the point is drawn in the frame.
-- The member `trail` of a feature is read only when the map does not have the point yet: at its first position, or when
-  the source gets `trail`. Later patches send only the position, and a `trail` in them is ignored, so it does not
-  replace the positions that the map keeps. The map reads the last `positions` entries of `trail`, then adds the
-  position of the point, and the line joins the point as a line of positions that arrived one by one. A `trail` that
-  is not a list of `[lng, lat]` positions with a latitude from -90 to 90 is left out with the message
-  [E24587](messages.md#e24587), and a `trail` in a source without `live.trail` gets the message
-  [E14587](messages.md#e14587). The member belongs to the main API (`@map-jr/map-jr-gl`), as `live` does; MapLibre GL
-  JS has no trail, so the compat entry has no form of it.
-- A long `trail` is built over several frames from the point back: the newest positions are drawn in the first frame,
-  and each finished block of 256 older positions is built while the builds of the frame take less than 4 ms.
+- The map reads the member `trail` only when it does not have the point yet: at its first position, or when the source
+  gets `trail`. Later patches send only the position. A `trail` in them is ignored and does not replace the positions
+  that the map keeps.
+- The map reads the last `positions` entries of `trail` and adds the position of the point after them, so the line
+  joins the point as if the positions had arrived one by one. A `trail` that is not a list of `[lng, lat]` positions
+  with a latitude from -90 to 90 is left out with the message [E24587](messages.md#e24587). A `trail` in a source
+  without `live.trail` gets the message [E14587](messages.md#e14587).
+- A long `trail` is built over several frames from the point back. The newest block of up to 256 positions is drawn in
+  the first frame, and the tiles of 8 older blocks each are built while the builds of the frame take less than 4 ms.
 - The trail of a point is a `LineString` with the `id` and the properties of the point, so a filter and a value such as
   `['get', 'color']` work for each point. A point that leaves `data` loses its trail.
 - `positions` counts the positions as they arrive, before the simplification below, so the line covers the same time on
