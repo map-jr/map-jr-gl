@@ -124,7 +124,7 @@ const imageFixture = createServer((req, res) => {
         res.end(JSON.stringify({version: 8, sources: {t: {type: 'vector', tiles: [`http://127.0.0.1:${imageFixture.address().port}/tiles/{z}/{x}/{y}.pbf`], minzoom: 14, maxzoom: 14,
             attribution: '© <a href="https://example.com/tiles">Fixture tiles</a><script>alert(1)</script>'}},
         layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f2efe9'}}, {id: 'water', type: 'fill', source: 't', 'source-layer': 'water', paint: {'fill-color': '#4a90d9'}},
-            {id: 'roads', type: 'line', source: 't', 'source-layer': 'transportation', paint: {'line-color': '#c33', 'line-width': 2}}]}));
+            {id: 'roads', type: 'line', source: 't', 'source-layer': 'transportation', paint: {'line-color': '#c33', 'line-width': 2}, metadata: {'map-jr:first-view': {hidden: true}}}]}));
     } else if (req.url === '/tiles/14/4823/6160.pbf') res.end(readFileSync(path.join(root, 'test/fixtures/14-4823-6160.pbf')));
     else { res.statusCode = 404; res.end(); }
 });
@@ -200,6 +200,21 @@ try {
         check('MapJrImage fonts: the label of the route is in the font of mapJr.image.fonts, not in the fallback font of Takumi',
             res.ok && without.size && without.dark > 500 && without.differ > without.dark / 4 && same.differ < same.dark / 100, JSON.stringify({key, without, same}));
         fontImages = {key, served};
+    }
+
+    {
+        // <MapJrImage> draws the layers that the style hides for the first view, and the prop `first-view` hides them (#4577): the
+        // roads of the fixture (#c33) have `map-jr:first-view: {hidden: true}`.
+        const page = await fetch(origin + '/image-first-view').then(r => r.text()), keys = [...page.matchAll(/src="\/_map-jr\/([0-9a-f]{32})\.png"/g)].map(m => m[1]);
+        const red = [];
+        for (const key of keys) {
+            const res = await fetch(`${origin}/_map-jr/${key}.png`), png = res.ok ? PNG.sync.read(Buffer.from(await res.arrayBuffer())) : undefined;
+            let n = 0;
+            for (let i = 0; png && i < png.data.length; i += 4) if (png.data[i] > 150 && png.data[i + 1] < 100 && png.data[i + 2] < 100) n++;
+            red.push(png ? n : -1);
+        }
+        check('MapJrImage first-view: the image draws the roads that the style hides for the first view, and the prop first-view leaves them out',
+            keys.length === 2 && keys[0] !== keys[1] && red[0] > 200 && red[1] === 0, JSON.stringify({keys, red}));
     }
 
     browser = await launch();

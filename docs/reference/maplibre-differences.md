@@ -110,7 +110,7 @@ archive still load. MapLibre GL JS with the `pmtiles` plugin has no such limit.
 
 ### Changes for the server in the style
 
-`metadata["map-jr:ssr"]` on a layer changes that layer only on the server. At the root of the style, it sets defaults of the server render for all layers. See [Defaults of the style](server.md#defaults-of-the-style).
+`metadata["map-jr:first-view"]` on a layer changes that layer only in the first view of the server (`renderFirstView`, `renderElement`, the `ssr` prop, and `renderToSVG` and `renderToImage` with the option `firstView`). At the root of the style, it sets defaults of the first view for all layers. See [Defaults of the style](server.md#defaults-of-the-style).
 
 ### Images in the style
 

@@ -18,8 +18,8 @@ const data = {type: 'FeatureCollection', features: [
 ]};
 const styleWith = (ssr?: {fill?: object; line?: object}) => ({version: 8, sources: {g: {type: 'geojson', data}}, layers: [
     {id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}},
-    {id: 'fill', type: 'fill', source: 'g', filter: ['!=', ['get', 'k'], 'line'], paint: {'fill-color': '#ff0000'}, ...(ssr?.fill && {metadata: {'map-jr:ssr': ssr.fill}})},
-    {id: 'line', type: 'line', source: 'g', filter: ['==', ['get', 'k'], 'line'], paint: {'line-color': '#0000ff', 'line-width': 1}, ...(ssr?.line && {metadata: {'map-jr:ssr': ssr.line}})},
+    {id: 'fill', type: 'fill', source: 'g', filter: ['!=', ['get', 'k'], 'line'], paint: {'fill-color': '#ff0000'}, ...(ssr?.fill && {metadata: {'map-jr:first-view': ssr.fill}})},
+    {id: 'line', type: 'line', source: 'g', filter: ['==', ['get', 'k'], 'line'], paint: {'line-color': '#0000ff', 'line-width': 1}, ...(ssr?.line && {metadata: {'map-jr:first-view': ssr.line}})},
 ]});
 const view = {center: [0, 0] as [number, number], zoom: 10, width: 300, height: 300};
 /** The paths of one color: their count and the numbers in their `d`, which grow with the vertices. */
@@ -45,26 +45,32 @@ test('renderFirstView: fills get simplify 3 and minSize 8, lines simplify 2; ren
 test('renderFirstView: simplify and minSize of the layer come before the defaults of a first view (#3412)', async () => {
     const full = (await renderToSVG({style: styleWith(), ...view})).svg;
     const own = {simplify: 0.6, minSize: 0.8};
-    // By `map-jr:ssr` of the layer, and by `overrides`: the geometry of renderToSVG (at its `precision` of 0.25 pixel, #3668).
+    // By `map-jr:first-view` of the layer, and by `overrides`: the geometry of renderToSVG (at its `precision` of 0.25 pixel, #3668).
     const bySSR = (await renderFirstView({style: styleWith({fill: own, line: own}), ...view, precision: 0.25})).html;
     const byOverrides = (await renderFirstView({style: styleWith(), ...view, overrides: {fill: own, line: own}, precision: 0.25})).html;
     assert.deepEqual(shapes(bySSR), shapes(full));
     assert.deepEqual(shapes(byOverrides), shapes(full));
 });
 
-/** The style of `styleWith` with `map-jr:ssr` at its root (#3711). */
-const rootWith = (root: object, ssr?: {fill?: object; line?: object}) => ({...styleWith(ssr), metadata: {'map-jr:ssr': root}});
+/** The style of `styleWith` with `map-jr:first-view` at its root (#3711). */
+const rootWith = (root: object, ssr?: {fill?: object; line?: object}) => ({...styleWith(ssr), metadata: {'map-jr:first-view': root}});
+
+// (`firstView: true` applies the key of the style in `renderToSVG` (#4577). `fine` at the root gives the fills and the lines the
+// defaults of `renderToSVG` in place of the coarser defaults of `firstView`.)
+const fv = {...view, firstView: true}, fine = {simplify: 0.6, minSize: 0.8};
 
 test('minSize at the root of the style is the default of each layer, and a value of the layer overrides it (#3711)', async () => {
     const full = shapes((await renderToSVG({style: styleWith(), ...view})).svg);
+    assert.deepEqual(shapes((await renderToSVG({style: rootWith(fine), ...fv})).svg), full);
     // The square of 5 pixels goes with a root minSize of 6, as with a minSize of 6 in the layer.
-    const byRoot = shapes((await renderToSVG({style: rootWith({minSize: 6}), ...view})).svg);
-    assert.deepEqual(byRoot, shapes((await renderToSVG({style: styleWith({fill: {minSize: 6}, line: {minSize: 6}}), ...view})).svg));
+    const byRoot = shapes((await renderToSVG({style: rootWith({...fine, minSize: 6}), ...fv})).svg);
+    assert.deepEqual(byRoot, shapes((await renderToSVG({style: styleWith({fill: {...fine, minSize: 6}, line: {...fine, minSize: 6}}), ...fv})).svg));
     assert.ok(byRoot.fill.numbers < full.fill.numbers, 'a root minSize of 6 drops the square');
-    // The layer, and `overrides`, override the root; `overrides: false` ignores it.
-    assert.deepEqual(shapes((await renderToSVG({style: rootWith({minSize: 6}, {fill: {minSize: 0.8}}), ...view})).svg).fill, full.fill);
-    assert.deepEqual(shapes((await renderToSVG({style: rootWith({minSize: 6}), ...view, overrides: {fill: {minSize: 0.8}}})).svg).fill, full.fill);
-    assert.deepEqual(shapes((await renderToSVG({style: rootWith({minSize: 6}), ...view, overrides: false})).svg), full);
+    // The layer, and `overrides`, override the root; without `firstView` and with `overrides: false`, the render ignores it.
+    assert.deepEqual(shapes((await renderToSVG({style: rootWith({...fine, minSize: 6}, {fill: {minSize: 0.8}}), ...fv})).svg).fill, full.fill);
+    assert.deepEqual(shapes((await renderToSVG({style: rootWith({...fine, minSize: 6}), ...fv, overrides: {fill: {minSize: 0.8}}})).svg).fill, full.fill);
+    assert.deepEqual(shapes((await renderToSVG({style: rootWith({minSize: 6}), ...view})).svg), full);
+    assert.deepEqual(shapes((await renderToSVG({style: rootWith({...fine, minSize: 6}), ...fv, overrides: false})).svg), shapes((await renderToSVG({style: styleWith(), ...fv})).svg));
     // A first view takes the root in place of its default of 8 pixels for fills.
     const first = shapes((await renderFirstView({style: styleWith(), ...view})).html).fill;
     assert.ok(shapes((await renderFirstView({style: rootWith({minSize: 0.8}), ...view})).html).fill.numbers > first.numbers, 'a root minSize of 0.8 keeps the square in a first view');
@@ -72,9 +78,12 @@ test('minSize at the root of the style is the default of each layer, and a value
 
 test('simplify at the root of the style is the default of each fill and line layer, and a value of the layer overrides it (#3711)', async () => {
     const full = shapes((await renderToSVG({style: styleWith(), ...view})).svg);
-    const byRoot = shapes((await renderToSVG({style: rootWith({simplify: 3}), ...view})).svg);
-    assert.deepEqual(byRoot, shapes((await renderToSVG({style: styleWith({fill: {simplify: 3}, line: {simplify: 3}}), ...view})).svg));
+    const byRoot = shapes((await renderToSVG({style: rootWith({...fine, simplify: 3}), ...fv})).svg);
+    assert.deepEqual(byRoot, shapes((await renderToSVG({style: styleWith({fill: {...fine, simplify: 3}, line: {...fine, simplify: 3}}), ...fv})).svg));
     assert.ok(byRoot.fill.numbers < full.fill.numbers / 2 && byRoot.line.numbers < full.line.numbers / 2, 'a root simplify of 3 drops vertices');
-    assert.deepEqual(shapes((await renderToSVG({style: rootWith({simplify: 3}, {line: {simplify: 0.6}}), ...view})).svg).line, full.line);
-    assert.deepEqual(shapes((await renderToSVG({style: rootWith({simplify: 3}), ...view, overrides: false})).svg), full);
+    assert.deepEqual(shapes((await renderToSVG({style: rootWith({...fine, simplify: 3}, {line: {simplify: 0.6}}), ...fv})).svg).line, full.line);
+    assert.deepEqual(shapes((await renderToSVG({style: rootWith({simplify: 3}), ...view})).svg), full);    // `firstView: true` gives `renderToSVG` the coarser defaults of a first view, and `firstView: false` those of `renderToSVG` (#4577).
+    const coarse = shapes((await renderToSVG({style: styleWith(), ...fv})).svg);
+    assert.ok(coarse.fill.numbers < full.fill.numbers / 2 && coarse.line.numbers < full.line.numbers / 2, 'firstView: true simplifies the fill and the line');
+    assert.deepEqual(shapes((await renderFirstView({style: styleWith(), ...view, firstView: false, precision: 0.25})).html), full);
 });

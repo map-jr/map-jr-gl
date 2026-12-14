@@ -573,8 +573,8 @@ test('placement: collision grid and tile fallback', () => {
 
 test('style: server overrides hide layers, add filters and adjust detail', () => {
     const out = applySSROverrides([
-        {id: 'a', type: 'line', metadata: {'map-jr:ssr': {hidden: true}}},
-        {id: 'b', type: 'line', filter: ['==', 'class', 'x'], paint: {'line-width': 1}, metadata: {'map-jr:ssr': {filter: ['>', ['get', 'rank'], 2], paint: {'line-width': 3}, minSize: 5}}},
+        {id: 'a', type: 'line', metadata: {'map-jr:first-view': {hidden: true}}},
+        {id: 'b', type: 'line', filter: ['==', 'class', 'x'], paint: {'line-width': 1}, metadata: {'map-jr:first-view': {filter: ['>', ['get', 'rank'], 2], paint: {'line-width': 3}, minSize: 5}}},
         {id: 'c', type: 'fill'},
     ]);
     assert.deepEqual(out.map(l => l.id), ['b', 'c']);
@@ -587,7 +587,7 @@ test('style: server overrides hide layers, add filters and adjust detail', () =>
 
 test('style: a server filter can read ["zoom"], the zoom of the tile, or the over-zoomed zoom, as in MapLibre (#984, #991)', () => {
     const roads = (filter: unknown, overscaled: number | false = false) => {
-        const [l] = applySSROverrides([{id: 'r', type: 'line', source: 's', 'source-layer': 'transportation', metadata: {'map-jr:ssr': {filter}}}]);
+        const [l] = applySSROverrides([{id: 'r', type: 'line', source: 's', 'source-layer': 'transportation', metadata: {'map-jr:first-view': {filter}}}]);
         return buildTile(bytes, TILE.z, [compileLayer(l)!], overscaled).layers.r;
     };
     assert.ok(roads(undefined), 'the tile has roads');
@@ -619,7 +619,7 @@ test('server: renders a tile to SVG offline, with generated icons and overrides'
             {id: 'bg', type: 'background', paint: {'background-color': '#eee'}},
             {id: 'water', type: 'fill', source: 's', 'source-layer': 'water', paint: {'fill-color': '#0af'}},
             {id: 'roads', type: 'line', source: 's', 'source-layer': 'transportation', paint: {'line-color': '#fff', 'line-width': 2, 'line-dasharray': [2, 1]}},
-            {id: 'hidden', type: 'fill', source: 's', 'source-layer': 'building', paint: {'fill-color': '#123456'}, metadata: {'map-jr:ssr': {hidden: true}}},
+            {id: 'hidden', type: 'fill', source: 's', 'source-layer': 'building', paint: {'fill-color': '#123456'}, metadata: {'map-jr:first-view': {hidden: true}}},
             {id: 'shields', type: 'symbol', source: 's', 'source-layer': 'transportation_name', filter: ['has', 'ref'], layout: {'icon-image': ['concat', 'ref-', ['get', 'ref']], 'symbol-placement': 'line'}},
             {id: 'names', type: 'symbol', source: 's', 'source-layer': 'transportation_name', layout: {'text-field': '{name}', 'symbol-placement': 'line'}, paint: {'text-halo-color': '#fff', 'text-halo-width': 1}},
         ],
@@ -628,7 +628,9 @@ test('server: renders a tile to SVG offline, with generated icons and overrides'
     const fetch = async (url: any) => { requested.push(String(url)); return String(url).includes('/14/4823/6160.pbf') ? new Response(bytes) : new Response(null, {status: 404}); };
     const n = 2 ** 14, center: [number, number] = [(TILE.x + 0.5) / n * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * (TILE.y + 0.5) / n))) * 180 / Math.PI];
     close(mercX(center[0]) * n, TILE.x + 0.5, 1e-6); close(mercY(center[1]) * n, TILE.y + 0.5, 1e-6);
-    const opts = {style, center, zoom: 14.5, width: 400, height: 300, fetch: fetch as any, resolveImage: (name: string) => ({svg: `<svg viewBox="0 0 20 12"><rect width="20" height="12" class="${name}"/></svg>`, width: 20, height: 12})};
+    const plain = {style, center, zoom: 14.5, width: 400, height: 300, fetch: fetch as any, resolveImage: (name: string) => ({svg: `<svg viewBox="0 0 20 12"><rect width="20" height="12" class="${name}"/></svg>`, width: 20, height: 12})};
+    // (`firstView: true` applies `map-jr:first-view` of the style, as `renderFirstView` does (#4577).)
+    const opts = {...plain, firstView: true};
     const {svg, tiles} = await renderToSVG(opts);
     assert.ok(tiles.includes('https://tiles.test/14/4823/6160.pbf'));
     assert.match(svg, /^<svg xmlns="http:\/\/www.w3.org\/2000\/svg" width="400" height="300"/);
@@ -646,11 +648,32 @@ test('server: renders a tile to SVG offline, with generated icons and overrides'
     // `overrides: false` renders the style with no override (#699): the hidden layer is drawn.
     const full = await renderToSVG({...opts, overrides: false});
     assert.ok(full.svg.includes('#123456') && full.svg.length > svg.length);
-    // It also ignores `simplify` and `minSize` of `map-jr:ssr` (#723): the geometry is that of the style without the metadata.
-    const coarse = {...style, layers: style.layers.map(l => l.id === 'roads' || l.id === 'water' ? {...l, metadata: {'map-jr:ssr': {simplify: 40, minSize: 40}}} : l)};
+    // It also ignores `simplify` and `minSize` of `map-jr:first-view` (#723): the geometry is that of the style without the metadata.
+    const coarse = {...style, layers: style.layers.map(l => l.id === 'roads' || l.id === 'water' ? {...l, metadata: {'map-jr:first-view': {simplify: 40, minSize: 40}}} : l)};
     const simplified = await renderToSVG({...opts, style: coarse});
     assert.ok(simplified.svg.length < svg.length, '`simplify` and `minSize` of the style apply without the option');
     assert.equal((await renderToSVG({...opts, style: coarse, overrides: false})).svg, full.svg);
+
+    // Without `firstView`, `renderToSVG` draws the style as the map does (#4577): the layer that the style hides for the first view
+    // is drawn, and `simplify` and `minSize` of the style have no effect.
+    const asMap = await renderToSVG(plain);
+    assert.ok(asMap.svg.includes('#123456'), 'the layer hidden for the first view is drawn without firstView');
+    assert.equal((await renderToSVG({...plain, firstView: false})).svg, asMap.svg);
+    assert.equal((await renderToSVG({...plain, style: coarse})).svg, asMap.svg, 'simplify and minSize of the style apply only with firstView');
+    assert.ok(asMap.svg.length > svg.length, 'the render with firstView is lighter');
+    // `overrides` keeps its meaning without `firstView`.
+    assert.ok(!(await renderToSVG({...plain, overrides: {water: {hidden: true}}})).svg.includes('#00aaff'));
+    // An object applies the key too, and its values come before those of the root of the style.
+    const fine = await renderToSVG({...plain, firstView: {simplify: 0.6, minSize: 0.8}});
+    assert.ok(!fine.svg.includes('#123456'), 'an object of firstView applies the key');
+    const rooted = {...style, metadata: {'map-jr:first-view': {simplify: 40, minSize: 40}}};
+    assert.ok((await renderToSVG({...plain, style: rooted, firstView: true})).svg.length < fine.svg.length, 'the root of the style applies with firstView');
+    assert.equal((await renderToSVG({...plain, style: rooted, firstView: {simplify: 0.6, minSize: 0.8}})).svg, fine.svg, 'the object comes before the root of the style');
+    // A value that is neither a boolean nor an object warns, and the render draws the style as the map does.
+    const warned: string[] = [], warn = console.warn;
+    console.warn = (m: string) => { warned.push(String(m)); };
+    try { assert.equal((await renderToSVG({...plain, firstView: 'yes' as any})).svg, asMap.svg); } finally { console.warn = warn; }
+    assert.ok(warned.some(m => m.includes("E33711") && m.includes("the option \"firstView\"")), warned.join('\n'));
 });
 
 test('style: an empty sprite is no sprite (#760)', async () => {

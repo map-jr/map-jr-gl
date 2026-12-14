@@ -525,6 +525,14 @@ server render: "<k>" in <where> is <x>, so the render ignores it. Write <example
 server render: <where> is <wrongValue>, so the render ignores it. Write an object, for example {"precision": 2}.
 ```
 
+## E33711
+
+`Warning` `Server renderer`
+
+```text
+server render: <where> is <wrongValue>, so the render ignores it. Write true, or an object such as {"precision": 2}.
+```
+
 ## E12
 
 `Warning` `Main API` `Development build only`

@@ -1,7 +1,7 @@
 import type {LngLatBoundsInput} from './geo/lnglat.ts';
 import {EXTENT, MAX_PITCH, TILE_SIZE, projectionOf, type TileID, demLevel, fitBox, flatName, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
 import {EngineTransform as Transform} from './geo/engine-transform.ts';
-import {SSR_KEY, applySSROverrides, type SSROverrides, compileLayer, loadSprite, promoteIds, geometrySeeds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style/style.ts';
+import {FIRST_VIEW_KEY, applySSROverrides, type FirstViewOverrides, compileLayer, loadSprite, promoteIds, geometrySeeds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style/style.ts';
 import {TileBuilder, type ElevationTile} from './tiles/tiles.ts';
 import {encodePNG, reliefTile, shadeTile, tileImage} from './server/hillshade.ts';
 import {type Shaded, warpParts, warpView} from './server/warp.ts';
@@ -43,6 +43,18 @@ export type RenderView = {center: LngLatLike; zoom: number} | {bounds: LngLatBou
  * `zoom`, or `bounds`.
  */
 export type RenderOptions = RenderOptionsBase & RenderView;
+
+/** The settings of `firstView` of the render options, for all layers: the keys of `metadata["map-jr:first-view"]` at the root of the style. */
+export interface FirstViewSettings {
+    /** The step in pixels to which the points of fills and lines are rounded, from 0.01 to 10, as `precision` of the render. */
+    precision?: number;
+    /** How much of fills and lines to drop in pixels, for each fill, fill-extrusion and line layer that sets no `simplify`. */
+    simplify?: number;
+    /** The size in pixels under which a feature of a fill, fill-extrusion or line layer is left out, for each layer that sets no `minSize`. */
+    minSize?: number;
+    /** The number of zoom levels below the zoom of the render at which the server loads vector tiles, as a whole number of 0 or more. */
+    tileZoomOffset?: number;
+}
 
 /** The members of `RenderOptions`, with `center` and `zoom` optional. `RenderOptions` adds that a view is required. */
 export interface RenderOptionsBase {
@@ -171,11 +183,18 @@ export interface RenderOptionsBase {
      */
     resolveImage?: (name: string) => {svg: string; width: number; height: number} | undefined;
     /**
-     * Changes for the server render, for each id of a style layer: the same values as `map-jr:ssr` in the metadata of a
+     * Changes for the server render, for each id of a style layer: the same values as `map-jr:first-view` in the metadata of a
      * layer, for example `{building: {hidden: true}, 'road-minor': {minzoom: 15}}`. A value here overrides the value in
-     * the style, and `false` ignores every `map-jr:ssr` of the style.
+     * the style, and `false` ignores every `map-jr:first-view` of the style.
      */
-    overrides?: false | Record<string, SSROverrides>;
+    overrides?: false | Record<string, FirstViewOverrides>;
+    /**
+     * Whether the render applies the settings of the style for the first view, `metadata["map-jr:first-view"]` of its layers
+     * and of its root, and the coarser defaults of `simplify` and `minSize`. An object applies them too, and its values
+     * come before those of the root of the style. `false` draws the style as the map draws it.
+     * @default `false`; `true` in `renderFirstView` and `renderElement`
+     */
+    firstView?: boolean | FirstViewSettings;
     /** Sources to add to the style, by id, as `sources` in the description of a map (`MapDescription`). */
     sources?: Record<string, object>;
     /** Layers to add to the layers of the style, as `layers` in the description of a map (`MapDescription`). */
@@ -241,7 +260,7 @@ export interface RenderOptionsBase {
     /**
      * The step in pixels of the render to which the points of fills and lines are rounded, from 0.01 to 10. A larger step writes
      * fewer bytes, and a point moves by up to half of it. A page that shows a first view larger than `width` by `height` (an
-     * element that is larger, or `bounds`) shows the step larger by the same factor. It overrides `precision` in `map-jr:ssr` of a layer
+     * element that is larger, or `bounds`) shows the step larger by the same factor. It overrides `precision` in `map-jr:first-view` of a layer
      * and of the style, and `overrides` of a layer overrides it.
      * The default is 1 in `renderFirstView` and `renderElement`.
      * @default `0.25`; `0.5` with pitch, 3D terrain or the globe
@@ -431,12 +450,12 @@ const warnedOptions = new Set<string>();
 // The options that each render function reads (#3303). Each list is kept equal to the members of its interface by
 // the unit test "server-unknown-options": add a member to both.
 const RENDER_OPTIONS = ['style', 'colorScheme', 'globalState', 'center', 'zoom', 'bearing', 'pitch', 'maxPitch', 'scaleFactor', 'roll', 'bounds', 'padding', 'fitMaxZoom', 'viewPadding', 'renderWorldCopies', 'maxBounds', 'centerElevation',
-    'width', 'height', 'images', 'fontFamily', 'fonts', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'sources', 'layers', 'sprite', 'terrain', 'sky', 'light', 'data', 'fetch', 'timeout', 'requestTimeout',
+    'width', 'height', 'images', 'fontFamily', 'fonts', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'firstView', 'sources', 'layers', 'sprite', 'terrain', 'sky', 'light', 'data', 'fetch', 'timeout', 'requestTimeout',
     'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset', 'precision'];
 const FIRST_VIEW_OPTIONS = [...RENDER_OPTIONS, 'attribution', 'controls', 'locale', 'nonce', 'minZoom', 'maxZoom', 'projection', 'attributionOptions', 'darkModeSelector'];
 // ("inlineImages" is not an option of `renderToImage`, but it has its own warning, E1582.)
 const IMAGE_OPTIONS = [...RENDER_OPTIONS, 'rasteriser', 'format', 'quality', 'pixelRatio', 'projection'];
-const ELEMENT_OPTIONS = ['maxPitch', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'fetch', 'timeout', 'requestTimeout', 'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset', 'precision',
+const ELEMENT_OPTIONS = ['maxPitch', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'firstView', 'fetch', 'timeout', 'requestTimeout', 'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset', 'precision',
     'width', 'height', 'attribution', 'terrain', 'attributes'];
 // Objects that a render function made from options that were already checked, so that the inner call does not warn again.
 const checkedOptions = new WeakSet<object>();
@@ -465,7 +484,7 @@ function checkOptions(fn: string, o: unknown, known: string[]) {
         console.warn(`[map-jr-gl] E3303 ${fn}(): the option "${field}" is not known and has no effect.${hint} Remove it or write one of the documented options.`);
     }
 }
-// The keys of `map-jr:ssr` of a layer and of `overrides`, and those of `map-jr:ssr` at the root of the style (#3711), and for each
+// The keys of `map-jr:first-view` of a layer and of `overrides`, and those of `map-jr:first-view` at the root of the style (#3711), and for each
 // key that is a number, the lowest and the highest value and an example.
 const LAYER_SSR = ['hidden', 'filter', 'minzoom', 'maxzoom', 'paint', 'layout', 'simplify', 'minSize', 'precision'], STYLE_SSR = ['precision', 'simplify', 'minSize', 'tileZoomOffset'];
 const SSR_NUMBERS: Record<string, [number, number, string]> = {precision: [0.01, 10, 'a step in pixels from 0.01 to 10, for example "precision": 0.5'], simplify: [-Infinity, Infinity, 'a number of pixels, for example "simplify": 2'], minSize: [-Infinity, Infinity, 'a number of pixels, for example "minSize": 4'],
@@ -473,7 +492,7 @@ const SSR_NUMBERS: Record<string, [number, number, string]> = {precision: [0.01,
     tileZoomOffset: [0, Infinity, 'a whole number of zoom levels of 0 or more, for example "tileZoomOffset": 1']};
 
 /**
- * The keys of a `map-jr:ssr` object (`where` names it) that the render reads, without a value of the wrong type (#3711). It warns
+ * The keys of a `map-jr:first-view` object (`where` names it) that the render reads, without a value of the wrong type (#3711). It warns
  * for each other key and each such value, in the same words for a layer, for `overrides` and for the root of the style. `seen`
  * belongs to one render: it warns once for each kind of place (`where` without the id of a layer) and key, and at most 20 times.
  */
@@ -486,7 +505,9 @@ function ssrKeys(v: unknown, where: string, known: string[], warn: (message: str
     if (v === undefined) return undefined;
     if (!v || typeof v != 'object' || Array.isArray(v)) {
         const wrongValue = v === null ? 'null' : given(v);
-        if (once('')) warn(`[map-jr-gl] E23711 server render: ${where} is ${wrongValue}, so the render ignores it. Write an object, for example {"precision": 2}.`);
+        if (once('')) warn(where == 'the option "firstView"'
+            ? `[map-jr-gl] E33711 server render: ${where} is ${wrongValue}, so the render ignores it. Write true, or an object such as {"precision": 2}.`
+            : `[map-jr-gl] E23711 server render: ${where} is ${wrongValue}, so the render ignores it. Write an object, for example {"precision": 2}.`);
         return undefined;
     }
     const out: Record<string, unknown> = {};
@@ -608,19 +629,25 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         src.encoding = 'mapbox';
         warn(`[map-jr-gl] E10654 server render: the source "${source}": "redFactor", "greenFactor", "blueFactor" and "baseShift" of the encoding "custom" must be finite numbers. The source is read with the encoding "mapbox". Write a number for each one, or leave it out for its default (1, 1, 1 and 0).`);
     }
-    const over = o.overrides;
-    // The values of `map-jr:ssr` of each layer, in the order of server.md (#3711): the layer in `overrides`, `precision` of the
-    // options, `map-jr:ssr` of the layer, and `map-jr:ssr` at the root of the style, whose values are defaults for the layers.
-    const seen = new Set<string>(), root = over === false ? undefined : ssrKeys(full.metadata?.[SSR_KEY], 'metadata["map-jr:ssr"] of the style', STYLE_SSR, warn, seen);
+    const over = o.overrides, fv = o.firstView, seen = new Set<string>();
+    // `firstView` of the options (#4577): a boolean, or an object of the keys of the root of `map-jr:first-view`, which applies
+    // the key too. Without it, only a first view (`renderFirstView`, `renderElement`) applies the key and the coarser defaults.
+    const fvSet = fv === undefined || typeof fv == 'boolean' ? undefined : ssrKeys(fv, 'the option "firstView"', STYLE_SSR, warn, seen);
+    const coarse = typeof fv == 'boolean' ? fv : fv === undefined ? !!firstView : !!fvSet, useKey = coarse && over !== false;
+    // The values of `map-jr:first-view` of each layer, in the order of server.md (#3711): the layer in `overrides`, `precision` of the
+    // options, `map-jr:first-view` of the layer, `firstView` of the options, and `map-jr:first-view` at the root of the style, whose
+    // values are defaults for the layers.
+    const styleRoot = useKey ? ssrKeys(full.metadata?.[FIRST_VIEW_KEY], 'metadata["map-jr:first-view"] of the style', STYLE_SSR, warn, seen) : undefined;
+    const root = coarse && (styleRoot || fvSet) ? {...styleRoot, ...fvSet} : undefined;
     // (A `tileZoomOffset` of the root is of 0 or more, so it lowers the zoom of the tiles at most to the `minzoom` of each source.)
     const dz = o.tileZoomOffset ?? (root?.tileZoomOffset as number | undefined) ?? 0;
-    // (`false` also removes `map-jr:ssr` from the layers, because `compileLayer` reads `simplify` and `minSize` from it (#723).)
-    style.layers = over === false ? style.layers.map(l => l.metadata?.[SSR_KEY] ? {...l, metadata: {...l.metadata, [SSR_KEY]: undefined}} : l)
-        : applySSROverrides(style.layers.map(l => {
-            const id = String(l.id).slice(0, 40), own = ssrKeys(l.metadata?.[SSR_KEY], `metadata["map-jr:ssr"] of the layer "${id}"`, LAYER_SSR, warn, seen), set = over && ssrKeys(over[l.id], `overrides["${id}"]`, LAYER_SSR, warn, seen);
-            // (`simplify` of the root is for fills and lines: on a `hillshade` or `color-relief` layer it would be the size of a computed pixel.)
-            return own || set || root ? {...l, metadata: {...l.metadata, [SSR_KEY]: {...root, ...((l.type == 'hillshade' || l.type == 'color-relief') && {simplify: undefined}), ...own, ...(o.precision && {precision: o.precision}), ...set}}} : l;
-        }));
+    // (Without `useKey`, the key of each layer is removed, because `compileLayer` reads `simplify` and `minSize` from it (#723).)
+    style.layers = applySSROverrides(style.layers.map(l => {
+        const id = String(l.id).slice(0, 40), own = useKey ? ssrKeys(l.metadata?.[FIRST_VIEW_KEY], `metadata["map-jr:first-view"] of the layer "${id}"`, LAYER_SSR, warn, seen) : undefined, set = over && ssrKeys(over[l.id], `overrides["${id}"]`, LAYER_SSR, warn, seen);
+        // (`simplify` of the root is for fills and lines: on a `hillshade` or `color-relief` layer it would be the size of a computed pixel.)
+        return own || set || root ? {...l, metadata: {...l.metadata, [FIRST_VIEW_KEY]: {...root, ...((l.type == 'hillshade' || l.type == 'color-relief') && {simplify: undefined}), ...own, ...(o.precision && {precision: o.precision}), ...set}}}
+            : l.metadata?.[FIRST_VIEW_KEY] ? {...l, metadata: {...l.metadata, [FIRST_VIEW_KEY]: undefined}} : l;
+    }));
     if (o.layerFilter) style.layers = style.layers.filter(l => o.layerFilter!(l.id));
     // The description's global state over the style's defaults, and the color scheme as `color-scheme`, as the map sets them (#1426).
     const state: Record<string, unknown> = {...style.state};
@@ -949,10 +976,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         // (A color-relief layer takes the path of a hillshade, with the colors of `reliefTile` in place of the shading.)
         for (const L of src.type === 'raster-dem' ? shades : []) {
             const parts = new Map<object, number[]>(), shown: typeof list = [];
-            // `simplify` of the layer (`overrides` or `map-jr:ssr`) is the size of a shaded (or colored) pixel in pixels of the view. Its
+            // `simplify` of the layer (`overrides` or `map-jr:first-view`) is the size of a shaded (or colored) pixel in pixels of the view. Its
             // default is 1, and 3 in a first view, whose bytes are in the page (the owner's decision in #3210): a tile of 256
             // pixels on 256 pixels of the view then gives an image of 86 pixels.
-            const step = (it: RenderItem<TileIR | TileImage>) => Math.max(1, Math.round((L.ssr?.simplify ?? (firstView ? 3 : 1)) * (it.tile as unknown as ElevationTile).width / (TILE_SIZE * 2 ** (tr.zoom - it.id.z))));
+            const step = (it: RenderItem<TileIR | TileImage>) => Math.max(1, Math.round((L.ssr?.simplify ?? (coarse ? 3 : 1)) * (it.tile as unknown as ElevationTile).width / (TILE_SIZE * 2 ** (tr.zoom - it.id.z))));
             // The image has only the part of the tile that the view shows (#3568, #3573): an overzoomed tile spans many screens.
             // In a flat view without bearing the corners of the view go through the inverse of the matrix of the tile. In a view
             // with a bearing, in a tilted view, on 3D terrain and on the globe the part is what the image of the view samples
@@ -964,7 +991,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             // more than `simplify` (a tile of 64 pixels on 256 pixels of the view), and the image has one pixel for each (the
             // owner's decision in #3671: 1.5 made the SVG of rough terrain about twice as large as the images of the tiles).
             const flat = !(tr.pitch || tr.heightAt || tr.globeness), warp = !flat || tr.bearing;
-            const k = Math.min(1, (flat ? 1 : 1.5) / Math.max(L.ssr?.simplify ?? (firstView ? 3 : 1), flat ? Math.min(...list.map(it => step(it) * TILE_SIZE * 2 ** (tr.zoom - it.id.z) / (it.tile as unknown as ElevationTile).width)) : 0));
+            const k = Math.min(1, (flat ? 1 : 1.5) / Math.max(L.ssr?.simplify ?? (coarse ? 3 : 1), flat ? Math.min(...list.map(it => step(it) * TILE_SIZE * 2 ** (tr.zoom - it.id.z) / (it.tile as unknown as ElevationTile).width)) : 0));
             const w = Math.max(1, Math.round(tr.width * k)), h = Math.max(1, Math.round(tr.height * k)), seen = warp && warpParts(tr, list, w, h);
             list.forEach((it, n) => {
                 const t = it.tile as unknown as ElevationTile, f = step(it), [cx0, cy0, cx1, cy1] = it.clip;
@@ -1154,7 +1181,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // only in form are one filter here (`filterForm`, #3680). Two layers that draw with another step of `precision` share no path,
     // so each joins as it allows (#3711). The step of the scene is that of `svgParts`.
     const step = o.precision ?? (root?.precision as number | undefined) ?? (firstView ? 1 : tr.pitch > 0 || tr.heightAt || tr.globeness > 0 ? 0.5 : 0.25);
-    const lineGroup = new Map(style.layers.filter(l => l.type === 'line').map(l => [l.id, JSON.stringify([l.source, l['source-layer'], filterForm(l.filter), filterForm(l.metadata?.['map-jr:and-filter']), (l.metadata?.[SSR_KEY] as SSROverrides | undefined)?.precision ?? step])])), strictest = new Map<string, number>();
+    const lineGroup = new Map(style.layers.filter(l => l.type === 'line').map(l => [l.id, JSON.stringify([l.source, l['source-layer'], filterForm(l.filter), filterForm(l.metadata?.['map-jr:and-filter']), (l.metadata?.[FIRST_VIEW_KEY] as FirstViewOverrides | undefined)?.precision ?? step])])), strictest = new Map<string, number>();
     for (const {id, p, visible, minzoom, maxzoom} of layers) {
         const k = lineGroup.get(id), z = tr.zoom;
         // (Only the layers that this render draws: a dashed layer that is hidden or out of its zooms stops no joins.)
@@ -1168,7 +1195,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     compileFor(states);
     const parts = svgParts({
         tr, layers, items, pictures, views, labels, sky: style.sky as Record<string, unknown> | undefined, light: style.light, sprite, density: o.highDensity ? 2 : 1, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label,
-        rootAttrs, firstView, precision: step,
+        rootAttrs, firstView, coarse, precision: step,
         joins: new Map([...lineGroup].map(([id, k]) => [id, strictest.get(k) ?? 2])),
         // Once for each layer and render: a server renders other styles in other calls, so no list of layers is kept between calls (#2434).
         skipped: (layerId, kind) => warn(`[map-jr-gl] E2434 server render: the layer "${layerId}" is not drawn, because the server render does not draw ${kind}. The map draws it in the browser. To leave it out of the server render without this warning, set overrides: {"${layerId}": {hidden: true}}.`),

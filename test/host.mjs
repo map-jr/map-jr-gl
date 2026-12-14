@@ -5557,12 +5557,12 @@ for (const renderer of renderers) {
         });
         await page.emulateMedia({reducedMotion: null});
         check(`[${renderer}] a picture of the control styles() does not fade in with prefers-reduced-motion`, stillFade === 'none', stillFade);
-        // preview.style of styles() changes the style of the pictures only, and the pictures apply map-jr:ssr unless preview.ssr is false (#1507).
+        // preview.style of styles() changes the style of the pictures only, and the pictures apply map-jr:first-view unless preview.firstView is false (#1507).
         const pictureOnly = await page.evaluate(async renderer => {
             const t = window.t, {styles} = await import('/dist/controls.js'), seen = [];
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:100'}));
             const bg = (id, color, metadata) => ({id, type: 'background', paint: {'background-color': color}, ...(metadata && {metadata})});
-            const hidden = {version: 8, sources: {}, layers: [bg('bg', '#ff0000'), bg('cover', '#00ff00', {'map-jr:ssr': {hidden: true}})]};
+            const hidden = {version: 8, sources: {}, layers: [bg('bg', '#ff0000'), bg('cover', '#00ff00', {'map-jr:first-view': {hidden: true}})]};
             const red = {version: 8, sources: {}, layers: [bg('bg', '#ff0000')]};
             const entries = [{label: 'Hidden', style: hidden}, {label: 'Blue', style: red}, {label: 'URL', style: '/style.json'}];
             const preview = {style: (s, e) => {
@@ -5582,15 +5582,15 @@ for (const renderer of renderers) {
             out.entryColor = red.layers[0].paint['background-color'];
             host.destroy();
             el.replaceChildren();
-            // With preview.ssr false, the layer that map-jr:ssr hides is in the picture.
-            const off = t.lib.createMap(el, {style: red, renderer, attribution: false, controls: [styles({entries: [entries[0]], preview: {ssr: false}})]});
+            // With preview.firstView false, the layer that map-jr:first-view hides is in the picture.
+            const off = t.lib.createMap(el, {style: red, renderer, attribution: false, controls: [styles({entries: [entries[0]], preview: {firstView: false}})]});
             await until(() => imgs().length === 1);
             out.off = await pixel(imgs()[0]);
             off.destroy();
             el.remove();
             return out;
         }, renderer);
-        check(`[${renderer}] preview.style and the default preview.ssr of styles() change the style of the pictures only, preview.ssr false draws the full style, and a style of a URL comes to preview.style with absolute URLs`,
+        check(`[${renderer}] preview.style and the default preview.firstView of styles() change the style of the pictures only, preview.firstView false draws the full style, and a style of a URL comes to preview.style with absolute URLs`,
             pictureOnly.count === 3 && pictureOnly.colors === 'rb' && pictureOnly.off === 'g' && pictureOnly.seen === 'Hidden:1,Blue:1,URL:true' && pictureOnly.mapColor === '#ff0000' && pictureOnly.entryColor === '#ff0000', JSON.stringify(pictureOnly));
         // Without preview, a picture of styles() shows the area of the shorter side of the map, not a small window at its center (#2822).
         const area = await page.evaluate(async renderer => {

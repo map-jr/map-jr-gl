@@ -58,7 +58,7 @@ const WAIT = 20000;
 const isStyle = (s: any) => !!s && typeof s === 'object' && 'version' in s && !!s.sources && typeof s.sources === 'object' && Array.isArray(s.layers);
 /**
  * The style of a picture (#1507): the style of the URL, loaded with `get` (the request path of the map: its protocols,
- * `transformRequest` and timeout) and with its URLs made absolute; with the overrides of `metadata["map-jr:ssr"]` unless
+ * `transformRequest` and timeout) and with its URLs made absolute; with the overrides of `metadata["map-jr:first-view"]` unless
  * `server` is false (hidden, filter, minzoom, maxzoom, paint and layout, never simplify or minSize); and then `transform`
  * of `preview.style`. A failure is an error whose message is the reason and what to do.
  */
@@ -379,7 +379,7 @@ export class StylesControl implements Control {
                 let given: unknown;
                 try {
                     given = await pictureStyle(styleFor(style, scheme === 'dark' || scheme === 'auto' && !!globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches),
-                        p?.ssr ?? true, transform && (s => transform(s, slots[i].entry)), get, (this.abort = new AbortController()).signal);
+                        p?.firstView ?? true, transform && (s => transform(s, slots[i].entry)), get, (this.abort = new AbortController()).signal);
                 } catch (e) { if (!this.removed) this.fail(slots[i].entry, (e as Error).message); continue; }
                 if (this.removed) break;
                 const spec: MapDescription = {...base, style: given as MapDescription['style'], colorScheme: scheme};

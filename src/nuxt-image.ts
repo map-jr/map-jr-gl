@@ -17,6 +17,7 @@ import {mistake} from './page/mistakes.ts';
 import type {AttributionOptions, InitialView, MapDescription, ViewInput} from './page/host.ts';
 import {imageKey, imagePath, stable, type ImageEntry} from './nuxt-image-key.ts';
 import type {MapJr as MapJrComponent} from './vue.ts';
+import type {FirstViewSettings} from './server.ts';
 
 export type {ImageEntry};
 
@@ -88,6 +89,11 @@ export const MapJrImage = defineComponent({
         quality: {type: Number, default: 75},
         /** The pixel ratios of the images of `srcset`. The first one is `src`. @default [1, 2] */
         pixelRatios: {type: Array as PropType<number[]>, default: () => [1, 2]},
+        /**
+         * Whether the image applies the settings of the style for the first view (`metadata["map-jr:first-view"]`), as `firstView` of
+         * `renderToImage`: `true`, or an object with `precision`, `simplify`, `minSize` and `tileZoomOffset` for all layers. @default false
+         */
+        firstView: {type: [Boolean, Object] as PropType<boolean | FirstViewSettings>, default: false},
     },
     setup(props) {
         // E3395: A `<MapJrImage>` has no `alt`. The image is shown, and a screen reader has no text for it. Write what the map shows.
@@ -100,6 +106,7 @@ export const MapJrImage = defineComponent({
                 images: raw(props.images), sprite: raw(props.sprite), data: raw(props.data), fonts: raw(props.fonts), fontFamily: props.fontFamily, colorScheme: props.colorScheme, globalState: raw(props.globalState),
                 maxPitch: props.maxPitch, padding: raw(props.padding), renderWorldCopies: props.renderWorldCopies, maxBounds: raw(props.maxBounds), centerElevation: props.centerElevation, attribution: raw(props.attribution)},
             width: props.width, height: props.height, format: props.format, quality: props.quality, pixelRatios: [...props.pixelRatios],
+            firstView: props.firstView ? props.firstView === true ? true : toRaw(props.firstView) as Record<string, unknown> : undefined,
         });
         // The attribution as HTML. On the server the Nitro plugin gives it. In the browser it is read from the page that the server
         // rendered, so that hydration finds no difference, and else from the route (`/_map-jr/<hash>.json`).

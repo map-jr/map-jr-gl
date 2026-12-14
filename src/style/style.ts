@@ -183,10 +183,10 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
 
 
 /**
- * Per-layer adjustments for server-rendered output, read from `metadata["map-jr:ssr"]` in the style. `metadata` is the
+ * Per-layer adjustments for server-rendered output, read from `metadata["map-jr:first-view"]` in the style. `metadata` is the
  * style specification's extension point, so a style carrying these stays valid for MapLibre, which ignores them.
  */
-export interface SSROverrides {
+export interface FirstViewOverrides {
     /** Leave the layer out of server output. */
     hidden?: boolean;
     /**
@@ -205,7 +205,7 @@ export interface SSROverrides {
     layout?: Record<string, unknown>;
     /**
      * How much of fills and lines to drop in pixels, or the size of a computed pixel of a `hillshade` or `color-relief` layer. In
-     * `renderFirstView` and `renderElement`, the default is 3 for fills and for a `hillshade` or `color-relief` layer, and 2 for lines. With `3`,
+     * `renderFirstView`, `renderElement` and a render with `firstView`, the default is 3 for fills and for a `hillshade` or `color-relief` layer, and 2 for lines. With `3`,
      * the image of a `hillshade` layer is about a seventh of the size of `1` and the relief is blurred. On fills, which include fill-extrusion layers, and on lines, a larger value drops more
      * vertices: a vertex goes when the triangle that it makes with its two neighbors has an area under (`simplify` / 2)²
      * square pixels, so that spikes and zigzags go and corners stay. The first and the last point of each ring and line
@@ -214,7 +214,7 @@ export interface SSROverrides {
      */
     simplify?: number;
     /**
-     * Drop features smaller than this many pixels. In `renderFirstView` and `renderElement`, the default is 8 for fill and
+     * Drop features smaller than this many pixels. In `renderFirstView`, `renderElement` and a render with `firstView`, the default is 8 for fill and
      * fill-extrusion layers. The tiles cut a road into many short pieces, and each
      * piece is tested on its own, so a large value on a line layer leaves gaps in the roads; keep it to a few pixels there.
      * @default 0.8
@@ -222,18 +222,18 @@ export interface SSROverrides {
     minSize?: number;
     /**
      * The step in pixels to which the points of the fills and lines of the layer are rounded, from 0.01 to 10, as `precision`
-     * of the render. In `overrides` it comes before the `precision` option of the render, and in `map-jr:ssr` of the layer after
-     * it. `precision` in `metadata["map-jr:ssr"]` of the style comes last.
+     * of the render. In `overrides` it comes before the `precision` option of the render, and in `map-jr:first-view` of the layer after
+     * it. `precision` in `metadata["map-jr:first-view"]` of the style comes last.
      */
     precision?: number;
 }
-export const SSR_KEY = 'map-jr:ssr';
+export const FIRST_VIEW_KEY = 'map-jr:first-view';
 
 /** Applies each layer's server overrides, returning the style layers to render on the server. */
 export function applySSROverrides(layers: LayerJSON[]): LayerJSON[] {
     const out: LayerJSON[] = [];
     for (const l of layers) {
-        const o = l.metadata?.[SSR_KEY] as SSROverrides | undefined;
+        const o = l.metadata?.[FIRST_VIEW_KEY] as FirstViewOverrides | undefined;
         if (!o) { out.push(l); continue; }
         if (o.hidden) continue;
         out.push({...l, minzoom: o.minzoom ?? l.minzoom, maxzoom: o.maxzoom ?? l.maxzoom, paint: {...l.paint, ...o.paint}, layout: {...l.layout, ...o.layout},
@@ -261,7 +261,7 @@ export interface CompiledLayer {
     outlined?: boolean;
     /** Fill-extrusion layers: the style sets `fill-extrusion-roof-color`. Unset, the roofs take `fill-extrusion-color`. */
     roofed?: boolean;
-    ssr?: SSROverrides;
+    ssr?: FirstViewOverrides;
     /** Heatmap layers: the color for each density (see colorRamp). Line layers: the colors of `line-gradient` along the line. */
     ramp?: Uint8Array;
     /**
@@ -369,7 +369,7 @@ function compileOne(l: LayerJSON): CompiledLayer | null {
     const camera = l.type === 'symbol' && !!(own?.camera || extra?.camera) || undefined, cameraGeometry = camera && !!(own?.geometry || extra?.geometry) || undefined;
     return {
         only: filterOnly(l.filter) ?? filterOnly(l.metadata?.['map-jr:and-filter']) ?? undefined,
-        ssr: l.metadata?.[SSR_KEY],
+        ssr: l.metadata?.[FIRST_VIEW_KEY],
         group: l.type === 'symbol' ? JSON.stringify([l.source, l['source-layer'], l.minzoom, l.maxzoom, l.filter, l.layout]) : undefined,
         fixedSize: l.layout?.['icon-offset'] != null,
         relief, steps, ramp: ramp ?? (l.type === 'heatmap' ? colorRamp(l.paint?.['heatmap-color'] ?? HEATMAP_COLORS) : g ? colorRamp(g) : undefined),
