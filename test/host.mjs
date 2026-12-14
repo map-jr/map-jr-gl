@@ -3397,6 +3397,41 @@ for (const renderer of renderers) {
                 out.far = {builds: list.length, largest: Math.max(...list), red: d[0] > 200 && d[1] < 100};
                 host.destroy();
             }
+            // 600 points with trails of 150 positions, every 16th in a row of the view and the others out of it, and then a new
+            // position for each (#4590): the groups of trails are built over several frames (counted by the render events), no
+            // frame builds more than 60% of their vertices, and no trail in the view has a gap while it waits (read from the
+            // canvas in each render event of the main renderer, as the frames between two builds are few). A trail adds the
+            // position where a glide starts, so the new position of the trail is x(149), and a tail that started after it
+            // would leave the line from x(147.5) to x(148.5) to a block that waits.
+            {
+                const N = 600, x = i => -0.0015 + i * 0.00002, y = k => k % 16 ? 0.01 + k * 0.00002 : (k / 16 - 18.5) * 0.00006;
+                const all = (i, jump = 0) => ({type: 'FeatureCollection', features: Array.from({length: N}, (_, k) => pt(x(i) + jump, y(k), k))});
+                const host = make(150, 16, [0, 0], {sources: {car: {type: 'geojson', live: {glide: 0, trail: {positions: 150}}}}, data: {car: all(0)}});
+                await t.idle(host);
+                for (let i = 1; i < 150; i++) host.patch({data: {car: all(i)}});
+                await wait(3000);
+                const rows = Array.from({length: N / 16}, (_, r) => [host.project([x(147), y(r * 16)]), host.project([x(149), y(r * 16)])]), gaps = [], gl = el.querySelector('canvas');
+                const c = Object.assign(document.createElement('canvas'), {width: gl.width, height: gl.height}).getContext('2d', {willReadFrequently: true});
+                let frameNo = 0, read = 0;
+                const perFrame = new Map(), on = e => { if (e.kind === 'trail') perFrame.set(frameNo, (perFrame.get(frameNo) ?? 0) + e.n); };
+                const offRender = host.listen('render', () => {
+                    frameNo++;
+                    if (renderer !== 'main' || frameNo > 30) return;
+                    read++;
+                    c.drawImage(gl, 0, 0);
+                    for (const [a, b] of rows) {
+                        const k = gl.width / 400, x0 = Math.round(a.x * k), d = c.getImageData(x0, Math.round(a.y * k), Math.round(b.x * k) - x0, 1).data;
+                        for (let o = 0; o < d.length; o += 4) if (d[o + 1] > 150) { gaps.push([frameNo, Math.round(a.y), x0 + o / 4]); break; }
+                    }
+                });
+                host._map._tileReport(true); host._map.on('tile', on);
+                host.patch({data: {car: all(150)}});
+                await wait(1500);
+                host._map._tileReport(false); host._map.off('tile', on); offRender();
+                const n = [...perFrame.values()], total = n.reduce((a, b) => a + b, 0);
+                out.budget = {frames: n.length, share: +(Math.max(...n) / total).toFixed(2), total, read, gaps: gaps.slice(0, 3)};
+                host.destroy();
+            }
             // 800 positions, some in the same frame.
             {
                 const host = make(3000, 14, [0.004, 0]);
@@ -3468,6 +3503,8 @@ for (const renderer of renderers) {
             && two.shorter.own[0] === 0 && two.shorter.own[2] > 5, JSON.stringify(two));
         check(`[${renderer}] a frame builds the tails of the live trails in the view and not those far out of it, and a jump to those draws their tails (#4589)`,
             trail.far.builds > 3 && trail.far.largest < 100 && trail.far.red, JSON.stringify(trail.far));
+        check(`[${renderer}] new positions of 600 live points with trails build their groups over several frames, and a trail that waits has no gap (#4590)`,
+            trail.budget.frames >= 2 && trail.budget.share <= 0.6 && (renderer !== 'main' || trail.budget.read > 2) && !trail.budget.gaps.length, JSON.stringify(trail.budget));
         check(`[${renderer}] each new position of a live trail builds its last block and not the whole history, and a finished block has fewer vertices at zoom 12 (#4361)`,
             trail.work.builds > 0 && trail.work.largest <= 300 && trail.work.total < 800 * 260 && trail.simplify.z18 > 1200 && trail.simplify.z12 < trail.simplify.z18 * 0.2, JSON.stringify({work: trail.work, simplify: trail.simplify}));
         check(`[${renderer}] a jump of a live trail of 30° at zoom 20 and of 10° at zoom 22 builds fewer than 5,000 vertices, and the line shows in the view (#4361)`,
