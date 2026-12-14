@@ -214,17 +214,14 @@ export interface MoveToOptions extends InitialView {
     duration?: number;
     /**
      * Whether the camera zooms out and back in on the way. An object sets the options `curve`, `speed`, `screenSpeed`,
-     * `minZoom` and `maxDuration` of `flyTo` of MapLibre GL JS, and `preload`.
+     * `minZoom` and `maxDuration` of `flyTo` of MapLibre GL JS.
      * @default false
      */
-    fly?: boolean | MoveFlyOptions;
-}
-/** The options of `fly` of `moveTo`: the options of `flyTo` of MapLibre GL JS (`FlyOptions`), and `preload`. */
-export interface MoveFlyOptions extends FlyOptions {
+    fly?: boolean | FlyOptions;
     /**
-     * How long the camera waits at the start, in milliseconds, for the coarse tiles of the path of the flight; `true` waits
-     * up to 2000 ms, and `false` does not wait. The camera starts when those tiles have arrived, or after this time. A
-     * flight that zooms out by less than 5 zoom levels requests no such tiles and does not wait. A newer movement ends the wait.
+     * How long the camera waits at the start, in milliseconds, for the tiles of the end view (and, for a flight, the coarse
+     * tiles of its path); `true` waits up to 1000 ms, and `false` does not wait. The camera starts when those tiles have
+     * arrived, or after this time. A move that ends a running move or gesture does not wait.
      * @default false
      */
     preload?: number | boolean;
@@ -963,6 +960,17 @@ export interface MapInstance {
      */
     fitBounds(bounds: Bounds, options?: Omit<MoveToOptions, 'bounds' | 'center' | 'zoom'>): void;
     /**
+     * Requests the tiles of a view before the camera goes there, so that a later `moveTo` to that view draws its tiles in its
+     * first frame. The view is the one that `moveTo` takes, and a missing field keeps the value of the current camera. The map
+     * requests at most 64 tiles over all sources, the nearest to the center of the view first, and keeps them until the next
+     * movement of the camera by `moveTo`, `fitBounds` or `view`, or until the next call of `preload`. A gesture does not end the hold.
+     * @param view Where the camera will go, as in `moveTo`.
+     * @param options `timeout` is the longest wait in milliseconds (default 5000). The tiles that have not arrived then stay on their way.
+     * @returns A promise of `true` when the tiles have arrived (or failed), and `false` after `timeout`, or when a newer
+     *   `preload`, a movement by a call or the removal of the map came first. It does not reject.
+     */
+    preload(view: InitialView, options?: {timeout?: number}): Promise<boolean>;
+    /**
      * Converts a position to a point of the screen.
      * @param lngLat The position, `[lng, lat]`.
      * @returns The point in CSS pixels from the top left corner of the map.
@@ -1551,16 +1559,21 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     };
     apply(spec);
 
-    const moveTo = ({duration, fly, bounds, fitPadding, fitMaxZoom, ...view}: MoveToOptions, name = 'moveTo') => {
+    /** The camera of a view of `moveTo` or `preload`: a fit of `bounds` gives its center and zoom. */
+    const aim = ({bounds, fitPadding, fitMaxZoom, ...view}: InitialView, name: string): ViewInput => {
         // (`fitPadding` is space for this one fit; the padding of the map belongs to the description.)
         // (The old names of the two options of a fit are left out, so that `padding` does not reach the camera; #1147.)
         if ('padding' in view || 'maxZoom' in view) { check(1147, name + '()', view); const {padding: _p, maxZoom: _m, ...rest} = view as MoveToOptions & {padding?: unknown; maxZoom?: unknown}; view = rest; }
         if (bounds) { const fit = map.cameraForBounds(bounds as LngLatBoundsInput, {padding: fitPadding, maxZoom: fitMaxZoom, bearing: view.bearing}); view = {bearing: fit.bearing, ...view, center: [fit.center.lng, fit.center.lat], zoom: fit.zoom}; }
         else if (fitPadding !== undefined || fitMaxZoom !== undefined) check(7);
-        const preload = (fly as MoveFlyOptions)?.preload;
-        map.preload = preload === true ? 2000 : preload as number;
-        check(3936, name + '()', fly);
-        if (fly) map.flyTo({...view, duration, ...(fly === true ? {} : fly)}); else if (duration) map.easeTo({...view, duration}); else map.jumpTo(view);
+        return view;
+    };
+    const moveTo = ({duration, fly, preload, ...target}: MoveToOptions, name = 'moveTo') => {
+        const view = aim(target, name);
+        check(4114, name + '()', preload);
+        // (A jump with `preload` is an ease of 1 ms, which the engine holds until the tiles arrive; see `easeTo` of map.ts.)
+        map.preloadMs = preload === true ? 1000 : typeof preload === 'number' && preload > 0 ? preload : undefined;
+        if (fly) map.flyTo({...view, duration, ...(fly === true ? {} : fly)}); else if (duration || map.preloadMs) map.easeTo({...view, duration: duration || 0}); else map.jumpTo(view);
         // (An animation is sent: the state says `moving` now, and not at the report of the engine, which can be late.)
         // (A jump, or an ease that reduced motion made a jump, is sent too: the state says `idle: false` from the call until the engine reports `idle`, #4538.)
         if (!map.animating()) { unearly(); if (alive && state.get().idle) state.set({idle: false}); } else if (!map.isMoving()) { early = true; state.set({moving: true, idle: false}); }
@@ -1686,6 +1699,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         toBlob: (type, quality) => map.toBlob(type, quality),
         moveTo,
         fitBounds: (bounds, o = {}) => moveTo({...o, bounds}, 'fitBounds'),
+        preload: (view, o = {}) => map.preloadView(aim(view, 'preload'), o.timeout ?? 5000),
         project: lngLat => map.project(lngLat),
         unproject: point => { const p = map.unproject(point); return [p.lng, p.lat]; },
         overlay(element, o) {

@@ -13,9 +13,9 @@ import {defaults as loadDefaults} from '../page/loader.ts';
 import {absolute, LAYER_TYPES} from '../style/resolve.ts';
 import type {SpriteInput} from '../page/host.ts';
 import {Transform, sides, toLngLat, globenessAt, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
-import {LngLat, LngLatBounds} from '../geo/lnglat.ts';
+import {LngLat, LngLatBounds, type LngLatBoundsInput} from '../geo/lnglat.ts';
 import {followClock, isTimeFrozen, now} from './clock.ts';
-import type {SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
+import type {SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, PreloadOption, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
 
 /**
  * The error class of MapLibre GL JS for a failed request, for `new` and `instanceof`. The `error` event, and the promise
@@ -954,7 +954,9 @@ export class Map extends CoreMap {
      * As in MapLibre GL JS, `eventData` goes onto the events of this move (`movestart` to `moveend`, and the zoom,
      * rotate and pitch events). A later camera call or user input replaces it; a nested call (fitBounds calls flyTo) keeps it.
      */
-    jumpTo(o: CameraInput, eventData?: EventData) {
+    jumpTo(o: CameraInput & PreloadOption, eventData?: EventData) {
+        // With `preload` (#4114), the jump is an ease of 1 ms that waits for the tiles of its view; see `preloading`.
+        if (o.preload && !this.nested && !this.isMoving() && !this.gesturing?.()) return this.easeTo({...o, duration: 0}, eventData);
         // `elevation` is the height of the center, as with setCenterElevation: it lasts only after setCenterClampedToGround(false) (#1852).
         if (o.elevation !== undefined) {
             if (this.unclamped) o = {...o, elevation: +o.elevation!};
@@ -1031,7 +1033,31 @@ export class Map extends CoreMap {
         return {...rest, aroundPoint: this.tr.project(lng, lat)} as unknown as T;
     }
     easeTo(o: EaseToOptions, eventData?: EventData) {
+        this.preloading(o, 'easeTo');
         return this.interrupting(() => this.camera(eventData, () => super.easeTo(this.snapped(this.anchored(o)))));
+    }
+    /**
+     * Sets how long the next ease waits for its tiles from `preload` of the outer call (#4114), before `interrupting` ends a
+     * running move: a move that ends a running move or a gesture does not wait.
+     */
+    private preloading({preload}: PreloadOption, call: string) {
+        if (this.nested) return;
+        // E14114: `preload` of a camera method of the compat entry is not a number of milliseconds of 0 or more, `true` or `false`. The camera does not wait.
+        if (__DEV__ && preload !== undefined && typeof preload !== 'boolean' && !(typeof preload === 'number' && preload >= 0)) console.warn(`[map-jr-gl] E14114 ${call}(): "preload" is ${JSON.stringify(preload)}, which is not a number of milliseconds of 0 or more, true or false, so the camera does not wait for the tiles. Write for example preload: 1000, or preload: true for up to 1000 ms.`);
+        this.preloadMs = this.isMoving() || this.gesturing?.() ? undefined : preload === true ? 1000 : typeof preload === 'number' && preload > 0 ? preload : undefined;
+    }
+    /**
+     * Requests the tiles of a view before the camera goes there, so that a later move to that view draws its tiles in its first
+     * frame. MapLibre GL JS has no such method (#4114). The view has the fields of `jumpTo`, or `bounds` with the `padding`
+     * and `maxZoom` of the fit as in `fitBounds`; a missing field keeps the value of the current camera. The map requests at
+     * most 64 tiles over all sources and keeps them until the next move by a call, or until the next call of `preload`.
+     * @param options `timeout` is the longest wait in milliseconds (default 5000).
+     * @returns A promise of `true` when the tiles have arrived (or failed), and `false` after `timeout`, or when a newer
+     *   `preload`, a move by a call or the removal of the map came first. It does not reject.
+     */
+    preload(view: CameraInput & {bounds?: LngLatBoundsInput; maxZoom?: number}, options: {timeout?: number} = {}): Promise<boolean> {
+        const {bounds, maxZoom, ...v} = view;
+        return this.preloadView(bounds ? {...v, ...this.cameraForBounds(bounds, {padding: v.padding, maxZoom, bearing: v.bearing}), padding: undefined} : v, options.timeout ?? 5000);
     }
     /**
      * As `scheduleSegment` of MapLibre GL JS, an animation that starts while another runs ends the old movement during
@@ -1077,6 +1103,7 @@ export class Map extends CoreMap {
     private nested = 0;
     protected override fireResize = true;
     flyTo(o: EaseToOptions & FlyOptions, eventData?: EventData) {
+        this.preloading(o, 'flyTo');
         return this.interrupting(() => this.camera(eventData, () => super.flyTo(this.snapped(this.anchored(o)))));
     }
     protected override observed(first: boolean) {
@@ -1113,23 +1140,23 @@ export class Map extends CoreMap {
     /** Sets the roll in degrees (the turn of the camera about its line of sight) without an animation, as in MapLibre GL JS. */
     setRoll(roll: number, eventData?: EventData) { return this.jumpTo({roll}, eventData); }
     /** Turns the map to bearing 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. */
-    resetNorth(o: {duration?: number} = {}, eventData?: EventData) { return this.easeTo({bearing: 0, duration: 1000, ...o}, eventData); }
+    resetNorth(o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({bearing: 0, duration: 1000, ...o}, eventData); }
     /** Turns the map to bearing 0 and pitch 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. */
-    resetNorthPitch(o: {duration?: number} = {}, eventData?: EventData) { return this.easeTo({bearing: 0, pitch: 0, duration: 1000, ...o}, eventData); }
+    resetNorthPitch(o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({bearing: 0, pitch: 0, duration: 1000, ...o}, eventData); }
     /** Moves the map center to a position with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
-    panTo(center: LngLatLike, o: {duration?: number} = {}, eventData?: EventData) { return this.easeTo({center, ...o}, eventData); }
+    panTo(center: LngLatLike, o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({center, ...o}, eventData); }
     /** Moves the map by `offset` in CSS pixels with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
-    panBy(offset: [number, number], o: {duration?: number} = {}, eventData?: EventData) {
+    panBy(offset: [number, number], o: {duration?: number} & PreloadOption = {}, eventData?: EventData) {
         return this.easeTo({center: this.unproject([this.tr.cx + offset[0], this.tr.cy + offset[1]]), ...o}, eventData);
     }
     /** Changes the zoom level with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
-    zoomTo(zoom: number, o: {duration?: number} = {}, eventData?: EventData) { return this.easeTo({zoom, ...o}, eventData); }
+    zoomTo(zoom: number, o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({zoom, ...o}, eventData); }
     /** Increases the zoom level by 1 with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
-    zoomIn(o: {duration?: number} = {}, eventData?: EventData) { return this.easeTo({zoom: this.tr.zoom + 1, ...o}, eventData); }
+    zoomIn(o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({zoom: this.tr.zoom + 1, ...o}, eventData); }
     /** Decreases the zoom level by 1 with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
-    zoomOut(o: {duration?: number} = {}, eventData?: EventData) { return this.easeTo({zoom: this.tr.zoom - 1, ...o}, eventData); }
+    zoomOut(o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({zoom: this.tr.zoom - 1, ...o}, eventData); }
     /** Changes the bearing in degrees with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
-    rotateTo(bearing: number, o: {duration?: number} = {}, eventData?: EventData) { return this.easeTo({bearing, ...o}, eventData); }
+    rotateTo(bearing: number, o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({bearing, ...o}, eventData); }
     /** The option `bearingSnap` in degrees: a gesture that ends closer to north than this turns the map north. */
     private bearingSnap = 7;
     /**

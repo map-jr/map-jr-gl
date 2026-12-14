@@ -675,6 +675,14 @@ Removed after 0.12.0.
 <layer>: "<property>" has no effect, because this library does not draw roof shapes yet and the roof stays flat. Remove the property.
 ```
 
+## E4114
+
+`Warning` `Main API` `Development build only`
+
+```text
+<call>: "preload" is <preload>, which is not a number of milliseconds of 0 or more, true or false, so the camera does not wait for the tiles. Write for example preload: 1000, or preload: true for up to 1000 ms.
+```
+
 ## E11214
 
 `Error` `Both entries`
@@ -697,6 +705,16 @@ queryElevation(): the style has no "raster-dem" source. Add a source of type "ra
 
 ```text
 <layer>: "fill-extrusion-roof-shape" has no effect on the globe, which cuts each tile to the sphere, so the roofs stay flat. The roof shapes show where the map draws Mercator, from zoom 12. Remove the property, or use the projection "mercator".
+```
+
+## E14114
+
+`Warning` `Compat entry` `Development build only`
+
+`preload` of a camera method of the compat entry is not a number of milliseconds of 0 or more, `true` or `false`. The camera does not wait.
+
+```text
+<call>(): "preload" is <preload>, which is not a number of milliseconds of 0 or more, true or false, so the camera does not wait for the tiles. Write for example preload: 1000, or preload: true for up to 1000 ms.
 ```
 
 ## E23814
@@ -1910,6 +1928,8 @@ The source "<source>" has a tile that is not valid MapLibre Tiles (<reason>). Th
 ```
 
 ## E3936
+
+Removed after 0.14.0.
 
 `Warning` `Main API` `Development build only`
 

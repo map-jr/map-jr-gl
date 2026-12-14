@@ -267,10 +267,11 @@ export class Map {
      * @internal
      */
     styleFailed = false;
-    /** How long a flight waits for the coarse tiles of its path, in milliseconds (`fly.preload` of `moveTo`, set by `host.ts`; #3936).
+    /** How long the next `easeTo` or `flyTo` waits at its start for the tiles of its end view (and the coarse tiles of the path
+     * of a flight), in milliseconds: `preload` of a move, set by `host.ts` and the compat entry, and cleared by `easeTo` (#4114).
      * @internal
      */
-    preload?: number;
+    preloadMs?: number;
     /** Whether a point of the screen, in CSS pixels, is in the view or at most `margin` pixels outside it (read by a marker, which
      * tests only those for 3D terrain; #4104).
      * @internal
@@ -1414,7 +1415,8 @@ export class Map {
      * values, because a function cannot be sent to the engine's worker.
      */
     easeTo(o: CameraInput & {duration?: number; aroundPoint?: [number, number]; offset?: PointLike; easing?: (t: number) => number; /** @internal The zoom to add to the zoom that the engine has when the ease starts (`zoom` is then the page's estimate). */ zoomBy?: number}) {
-        const fly = this.flight; this.flight = undefined;
+        // (A move that ends a running move or gesture does not wait for its tiles, #4114; the engine also checks its animation.)
+        const fly = this.flight, wait = this.moving || this.dragging ? 0 : this.preloadMs; this.flight = this.preloadMs = undefined;
         const {zoom, bearing, pitch, roll, aroundPoint: around} = o;
         let center = o.center;
         const padding = o.padding === undefined ? undefined : paddingOf(o.padding);
@@ -1431,7 +1433,10 @@ export class Map {
         // A user who asked the system for less motion gets the new view at once (as in MapLibre GL JS, `essential: true`
         // keeps the animation).
         const still = !(o as {essential?: boolean}).essential && matchMedia('(prefers-reduced-motion: reduce)').matches;
-        const duration = still ? 0 : o.duration ?? 500;
+        let duration = still ? 0 : o.duration ?? 500;
+        // A move with `preload` that would jump is an ease of 1 ms, which the engine holds until the tiles arrive (#4114).
+        const jump = duration <= 0 && wait! > 0;
+        if (jump) duration = 1;
         // As in MapLibre GL JS, no duration is a jump, so reads right after the call see the new view.
         // (As in MapLibre GL JS, `easeTo` does not read `elevation`, also when it jumps.)
         if (duration <= 0 && around) {
@@ -1443,7 +1448,7 @@ export class Map {
         }
         if (duration <= 0) return this.jumpTo({...o, center, elevation: undefined});
         const easing = o.easing && Array.from({length: 65}, (_, i) => o.easing!(i / 64));
-        const c: Command = {type: 'ease', duration, zoomBy: o.zoomBy, center: center && toLngLat(center), zoom, bearing, pitch, roll, around, padding, easing, fly};
+        const c: Command = {type: 'ease', duration, zoomBy: o.zoomBy, center: center && toLngLat(center), zoom, bearing, pitch, roll, around, padding, easing, fly: jump ? undefined : fly, wait};
         this.post(c);
         this.eased = {c, at: performance.now()};
         this.easeStarted(c);
@@ -1499,7 +1504,7 @@ export class Map {
      */
     flyTo(o: Parameters<Map['easeTo']>[0] & FlyOptions) {
         // (The options reach easeTo, also through the override of the compat entry, in this member.)
-        this.flight = [o.curve ?? 1.42, o.speed ?? 1.2, o.screenSpeed ?? 0, o.minZoom ?? -99, o.maxDuration ?? 1e12, o.duration === undefined ? 1 : 0, this.preload!];
+        this.flight = [o.curve ?? 1.42, o.speed ?? 1.2, o.screenSpeed ?? 0, o.minZoom ?? -99, o.maxDuration ?? 1e12, o.duration === undefined ? 1 : 0];
         // As in MapLibre GL JS, a flight has no `aroundPoint`: only the jump for reduced motion, which is an `easeTo`, keeps it.
         const still = !(o as {essential?: boolean}).essential && matchMedia('(prefers-reduced-motion: reduce)').matches;
         return this.easeTo({...o, aroundPoint: still ? o.aroundPoint : undefined, duration: o.duration ?? 1});
@@ -1522,6 +1527,15 @@ export class Map {
     }
     fitBounds(bounds: Parameters<Map['cameraForBounds']>[0], o: Parameters<Map['cameraForBounds']>[1] & {duration?: number} = {}) {
         return this.easeTo({...this.cameraForBounds(bounds, o), duration: o.duration ?? 800});
+    }
+    /**
+     * Requests the tiles of a view and keeps them until the next movement by a call, or a newer call (`preload` of the main API; #4114).
+     * Resolves `true` when they have arrived, `false` after `timeout` ms, when a newer call or a movement came first, or when the map is removed.
+     * @internal
+     */
+    preloadView(o: CameraInput, timeout: number): Promise<boolean> {
+        const answer = this.ask<boolean>(id => ({type: 'preload', id, center: o.center && toLngLat(o.center), zoom: o.zoom, bearing: o.bearing, pitch: o.pitch, roll: o.roll, padding: o.padding === undefined ? undefined : paddingOf(o.padding)})).catch(() => false);
+        return Promise.race([answer, new Promise<boolean>(r => setTimeout(r, timeout, false))]);
     }
 
     private limits(keep?: boolean) { this.post({type: 'limits', keep, minZoom: this.tr.minZoom, maxZoom: this.tr.maxZoom, maxPitch: this.tr.maxPitch, minPitch: this.tr.minPitch, maxBounds: this.tr.maxBounds, worldCopies: this.tr.worldCopies, aniso: this.tr.aniso}); return this; }
