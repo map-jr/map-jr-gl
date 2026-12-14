@@ -283,7 +283,7 @@ export function liveLabels(this: any, tr: Transform, live: Map<string, LiveAt[]>
     for (const L of layers) for (const a of live.get(L.source!)!) {
         ctx.f = a.f;
         if (L.filter && !L.filter(ctx)) continue;
-        const l = symbolSrc(L.p, a.f, zoom, z, z + 1, false, `layer "${L.id}"`), ic = l?.icon;
+        const l = symbolSrc(L.p, a.f, zoom, z, z + 1, false, `layer "${L.id}"`, this.slots), ic = l?.icon;
         if (!l) continue;
         if (l.text && !(l.overlap && l.ignore)) {
             warnOnce(`E4357 layers: the symbol layer "${L.id}" draws the source "${L.source}", which has the option "live", and its text is left out, because a live point draws text without collision only. Set "text-allow-overlap" and "text-ignore-placement" of the layer to true, or use a source without "live" for this layer.`);
