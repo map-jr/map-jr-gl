@@ -1044,7 +1044,7 @@ export class Map extends CoreMap {
         if (this.nested) return;
         // E14114: `preload` of a camera method of the compat entry is not a number of milliseconds of 0 or more, `true` or `false`. The camera does not wait.
         if (__DEV__ && preload !== undefined && typeof preload !== 'boolean' && !(typeof preload === 'number' && preload >= 0)) console.warn(`[map-jr-gl] E14114 ${call}(): "preload" is ${JSON.stringify(preload)}, which is not a number of milliseconds of 0 or more, true or false, so the camera does not wait for the tiles. Write for example preload: 1000, or preload: true for up to 1000 ms.`);
-        this.preloadMs = this.isMoving() || this.gesturing?.() ? undefined : preload === true ? 1000 : +preload! || undefined;
+        this.preloadMs = this.isMoving() || this.gesturing?.() ? undefined : preload === true ? 1000 : typeof preload === 'number' && preload > 0 ? preload : undefined;
     }
     /**
      * Requests the tiles of a view before the camera goes there, so that a later move to that view draws its tiles in its first

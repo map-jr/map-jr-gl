@@ -1572,7 +1572,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         const view = aim(target, name);
         check(4114, name + '()', preload);
         // (A jump with `preload` is an ease of 1 ms, which the engine holds until the tiles arrive; see `easeTo` of map.ts.)
-        map.preloadMs = preload === true ? 1000 : +preload! || undefined;
+        map.preloadMs = preload === true ? 1000 : typeof preload === 'number' && preload > 0 ? preload : undefined;
         if (fly) map.flyTo({...view, duration, ...(fly === true ? {} : fly)}); else if (duration || map.preloadMs) map.easeTo({...view, duration: duration || 0}); else map.jumpTo(view);
         // (An animation is sent: the state says `moving` now, and not at the report of the engine, which can be late.)
         if (!map.animating()) unearly(); else if (!map.isMoving()) { early = true; state.set({moving: true, idle: false}); }

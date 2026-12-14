@@ -8682,6 +8682,15 @@ for (const renderer of ['main', 'worker']) {
             const r = {arrived: at && at - t0, released: p.released.length - r0};
             check(`preload (${renderer}): preload true of moveTo waits 1000 ms when the tiles do not arrive (#4114)`, at - t0 >= 900 && !r.released, JSON.stringify(r));
         }
+        // (6b) A value that is not true, false or a number does not wait, as its warning says.
+        {
+            const t = {center: [from[0] + 11, from[1]], zoom: 13, preload: '10000'}, r0 = p.released.length;
+            await page.evaluate(t => window.watch(t.center[0]), t);
+            const t0 = Date.now();
+            await page.evaluate(t => window.host.moveTo(t), t);
+            const at = await poll4114(page, () => window.arrived, 5000);
+            check(`preload (${renderer}): a string value of preload does not wait (#4114)`, at > 0 && at - t0 < 800 && !(p.released.length - r0), JSON.stringify({arrived: at && at - t0}));
+        }
         // (7, 8) A move that ends a running ease, or that comes during a drag, does not wait.
         for (const during of ['ease', 'drag']) {
             const t = {center: [from[0] + (during === 'ease' ? 9 : 10), from[1]], zoom: 13, preload: 10000}, r0 = p.released.length;

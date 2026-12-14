@@ -831,7 +831,7 @@ arrived, and then moves for the full `duration`. A flight also waits for the coa
 - **The tiles.** The map requests at most 64 tiles of the end view over all sources, raster and vector alike: the
   tiles that the layers draw at the zoom of the view and the tiles 3 levels coarser. Tiles that the map has are not
   requested again. A jump to a view whose tiles have arrived draws them in its first frame.
-- **During the wait.** The camera stays where it is, and `state.moving` is `true` from the call. A jump with
+- **During the wait.** The camera stays where it is, and `state.moving` is `true` and `movestart` fires from the call, not when the camera starts to move. A jump with
   `preload` moves as an ease of 1 ms once the wait ends. A later `moveTo`, `fitBounds`, a new `view` or a gesture
   replaces the move, also during the wait.
 - **A move that ends another move.** A call that comes while a move of an earlier call or a gesture still runs,
