@@ -473,6 +473,20 @@ function viewBox(tr: Transform, z: number): Box {
 }
 
 /**
+ * The part of the world where the trails are drawn and their tails built (see `trailFrame`): the box of the screen's corners
+ * on the ground (on the globe, the bounds of the view), in tiles of the zoom of the frame, with a margin of a tile and its
+ * edges on whole tiles, so that a pan builds the tails of points at rest again once for each tile.
+ */
+function inView(tr: Transform): Box {
+    const n = 2 ** Math.max(0, Math.floor(tr.zoom));
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    if (tr.globeness) { const [w, s, e, north] = tr.globe!.bounds(tr); x0 = mercX(w); x1 = mercX(e); y0 = mercY(north); y1 = mercY(s); }
+    else for (const [x, y] of tr.footprints().flat()) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    x0 = Math.floor(x0 * n) - 1; y0 = Math.floor(y0 * n) - 1; x1 = Math.ceil(x1 * n) + 1; y1 = Math.ceil(y1 * n) + 1;
+    return {x0, y0, x1, y1, key: `${x0} ${y0} ${x1} ${y1}`};
+}
+
+/**
  * Cuts a line (x, y pairs in world units of the map's projection) at the zoom `z` into parts for `upload`. A vertex of a line is an
  * int16 in halves of a tile unit, so a part reaches two tiles each way from the corner of its tile: the line is cut in the
  * middle of a segment where it leaves that frame, and a segment longer than a tile gets vertices on its way. A segment longer
@@ -604,9 +618,12 @@ function build(this: any, source: string, sh: Sheet, z: number, box: Box, P: Pro
  * points. `boxes` gets the box of each item in world units of that copy, the number of tiles of its zoom and the key of its
  * build in the pictures of 3D terrain (`key`, or the number of the tile of the GPU; see `drape`).
  */
-function place(pieces: Piece[], tr: Transform, out: RenderItem<GLTile>[], boxes: number[][], key?: number) {
+function place(pieces: Piece[], tr: Transform, view: Box, out: RenderItem<GLTile>[], boxes: number[][], key?: number) {
+    const m = 2 ** Math.max(0, Math.floor(tr.zoom));
     for (const p of pieces) {
         const n = 2 ** p.z, id = {z: p.z, x: p.x, y: p.y, w: Math.round(tr.mx - (p.x + 0.5) / n), key: ''};
+        // (A piece out of the view is not drawn, #4589.)
+        if (id.w + p.b[2] / n < view.x0 / m || id.w + p.b[0] / n > view.x1 / m || p.b[3] / n < view.y0 / m || p.b[1] / n > view.y1 / m) continue;
         out.push({id, matrix: tr.tileMatrix(id), matrix4: tr.tileMatrix4(id), scale: tr.worldSize / n / EXTENT, clip: [-1e9, -1e9, 1e9, 1e9], tile: p.tile});
         boxes.push([id.w + p.b[0] / n, p.b[1] / n, id.w + p.b[2] / n, p.b[3] / n, n, key ?? p.tile.uid!]);
     }
@@ -642,38 +659,48 @@ function drape(source: string, lines: RenderItem<GLTile>[], boxes: number[][], g
  * glides). A sheet whose blocks or style changed is built at the zoom of the frame before the frame is drawn. A sheet of
  * another zoom is drawn as it is, and is built at the zoom of the frame while the builds of the frame take less than 4 ms,
  * so that a new zoom level does not build a long history in one frame: then it returns true, for the next frame. The tails,
- * the lines from the last block of each point to `at`, are built together in each frame that changes one of them.
+ * the lines from the last block of each point to `at`, are built together in each frame that changes one of them, for the
+ * points in the view (see `inView`), and only the pieces in the view are drawn.
  */
 function trailFrame(this: any, source: string, S: Trails, points: Map<string | number, LiveState>, at: LiveAt[], moving: boolean, tr: Transform, out: RenderItem<GLTile>[], boxes: number[][]): boolean {
     const z = Math.max(0, Math.floor(tr.zoom)), box = viewBox(tr, z), until = performance.now() + 4, P = tr.proj;
+    const view = inView(tr);
     let later = false;
     for (const G of S.groups) for (let k = -1; k < G.cold.length; k++) {
         const sh = k < 0 ? G.hot : G.cold[k];
         if (sh.changed || sh.layers !== this.layers || sh.P !== P || sh.box && sh.box !== box.key) build.call(this, source, sh, z, box, P);
         else if (sh.z !== z) { if (performance.now() < until) build.call(this, source, sh, z, box, P); else later = true; }
-        place(sh.pieces, tr, out, boxes);
+        place(sh.pieces, tr, view, out, boxes);
     }
-    const T = S.tail, trails: Map<string | number, Trail> = this.trails.get(source);
-    if (moving || T.moved || T.v !== S.v || T.z !== z || T.P !== P || T.layers !== this.layers || T.box && T.box !== box.key) {
+    const T = S.tail, trails: Map<string | number, Trail> = this.trails.get(source), key = box.key + '|' + view.key;
+    if (moving || T.moved || T.v !== S.v || T.z !== z || T.P !== P || T.layers !== this.layers || T.box && T.box !== key) {
         free.call(this, T.pieces);
         const cuts: Cut[] = [];
         let k = 0, clipped = false;
+        const n = 2 ** z, bx = (view.x0 + view.x1) / 2;
         for (const p of points.values()) {
             const t = trails.get(p.id), here = at[k++], xy = t?.xy ?? [], count = xy.length / 2, l = count - 1;
             if (!count) continue;
             // (The tail continues the dashes of the last block, which is not simplified.)
             const g = t!.blocks[t!.blocks.length - 1], tail = count > 1 ? [(xy[l * 2 - 2] + xy[l * 2]) / 2, (xy[l * 2 - 1] + xy[l * 2 + 1]) / 2] : [];
-            clipped = cut(t!.f, inWorld([...tail, xy[l * 2], xy[l * 2 + 1], here.x, here.y], P), z, count < 2, true, g && !g.done && g.a <= g.b ? g.len! * 2 ** z * EXTENT : 0, cuts, box, MAX_TRAIL)[1] || clipped;
+            const line = inWorld([...tail, xy[l * 2], xy[l * 2 + 1], here.x, here.y], P);
+            // (A tail out of `view`, in the copy of the world that is nearest to it, is not built: with hundreds of points, the
+            // tails out of view were most of the time of a frame, #4589.)
+            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+            for (let i = 0; i < line.length; i += 2) { const x = line[i] * n, y = line[i + 1] * n; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+            const s = n * Math.round(((x0 + x1) / 2 - bx) / n);
+            if (x1 - s < view.x0 || x0 - s > view.x1 || y1 < view.y0 || y0 > view.y1) { clipped = true; continue; }
+            clipped = cut(t!.f, line, z, count < 2, true, g && !g.done && g.a <= g.b ? g.len! * 2 ** z * EXTENT : 0, cuts, box, MAX_TRAIL)[1] || clipped;
         }
         T.pieces = [];
         const built = upload.call(this, source, z, cuts, T.pieces);
-        T.v = S.v; T.z = z; T.P = P; T.layers = this.layers; T.box = clipped ? box.key : undefined; T.moved = moving;
+        T.v = S.v; T.z = z; T.P = P; T.layers = this.layers; T.box = clipped ? key : undefined; T.moved = moving;
         // (With 3D terrain, each new key of the tails makes the pictures of the ground under them again, see `drape`. While a point
         // glides, a new key comes at most each `TAIL_DRAPE` ms: a picture in each frame was more than WebGL in software could draw.)
         const now = performance.now();
         if (!moving || now - T.at! >= TAIL_DRAPE || !T.dv) { T.dv = (T.dv ?? 0) + 1; T.at = now; }
         if (this.tap) this.emit({type: 'tile', key: source + '|trail', kind: 'tail', t: performance.now(), n: built});
     }
-    place(T.pieces, tr, out, boxes, -T.dv!);
+    place(T.pieces, tr, view, out, boxes, -T.dv!);
     return later;
 }

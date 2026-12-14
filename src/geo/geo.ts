@@ -662,7 +662,7 @@ export class Transform {
 
 
     /** The screen's corners on the ground: one quad on flat ground, two (lowest and highest ground in view) with 3D terrain. */
-    private footprints(): [number, number][][] {
+    footprints(): [number, number][][] {
         // Ground level with the camera has no sensible footprint, so a height is kept well below the camera, or well above
         // it when the camera is below the lowest ground (above a pitch of 90).
         const ppm = this.pixelsPerMetre, d = this.cameraDistance, cam = d * Math.cos(this.pitch * Math.PI / 180), gap = 0.4 * Math.max(Math.abs(cam), 0.01 * d);
