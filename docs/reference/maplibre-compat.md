@@ -66,6 +66,11 @@ These options of MapLibre GL JS have no effect: `canvasContextAttributes` other 
 `fadeDuration` other than 300, `pitchWithRotate: false`, `terrainSkirtLength` as a number, `localIdeographFontFamily` (also in the
 options of `setStyle`), and `projection` other than `'mercator'`.
 
+Without the option `attributionControl`, the attribution is compact at every width, as in MapLibre GL JS: a button
+"i" and the credits, which are open at the start and close at the first drag of the map. With `attributionControl: {}`,
+the attribution is compact only while the map is at most 640 CSS pixels wide. `attributionControl: false`
+removes it. See [The default of the attribution](maplibre-differences.md#the-default-of-the-attribution).
+
 The option `pixelRatio` sets the number of canvas pixels for each CSS pixel, as in MapLibre GL JS. Without it, the map
 follows `devicePixelRatio`, up to 3. A value that is not a number above 0 writes a warning, and the map follows
 `devicePixelRatio`.

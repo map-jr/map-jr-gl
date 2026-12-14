@@ -643,7 +643,8 @@ export class Map extends CoreMap {
         (typeof o.container == 'string' ? document.getElementById(o.container) : o.container)?.classList?.add('maplibregl-map');
         // (MapLibre GL JS has `antialias` in `canvasContextAttributes`.)
         // (A transformConstrain function runs in the engine, so without a renderer the map draws on the main thread.)
-        super({...options, ...context?.antialias !== undefined && {antialias: context.antialias}, ...o.transformConstrain && !o.renderer && {renderer: 'main'}});
+        // (#4571: with no option, the attribution is compact at every width, as in MapLibre GL JS; `{}` and `true` keep the 640-px rule.)
+        super({...options, ...o.attributionControl === undefined && {attributionControl: {compact: true}}, ...context?.antialias !== undefined && {antialias: context.antialias}, ...o.transformConstrain && !o.renderer && {renderer: 'main'}});
         this.strict = !!o.strict;
         // (#3991: `globalState` sets the values of `global-state` expressions, and `setStyle` sets them again, as in MapLibre GL JS.)
         this.initialState = o.globalState;
