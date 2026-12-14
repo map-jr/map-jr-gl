@@ -1153,8 +1153,8 @@ export class Map extends CoreMap {
     remove() { super.remove(); this.unfollowClock(); this.getContainer().classList.remove('maplibregl-map'); }
     /** The engine takes the time of `setNow` for its animations while the time is frozen (#3141). */
     private unfollowClock = followClock(at => this.tellNow(at));
-    /** (The time goes as milliseconds since 1970: the clock of a worker that draws starts later than the clock of the page; #3513.) */
-    private tellNow(at: number | null) { this.post({type: 'now', at: at === null ? null : at + performance.timeOrigin}); }
+    /** (The time goes as milliseconds since 1970: the `performance.now()` of a worker starts later than the one of the page, and its `timeOrigin` differs after a step of the system clock; #3513, #4523.) */
+    private tellNow(at: number | null) { this.post({type: 'now', at: at === null ? null : at - performance.now() + Date.now()}); }
     /** Draws the map again in the next frame. */
     redraw() { this.triggerRepaint(); return this; }
     // react-map-gl and other wrappers read these private members of the MapLibre map. They are here only so that

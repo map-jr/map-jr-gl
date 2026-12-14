@@ -108,7 +108,7 @@ function setLive(this: any, source: string, points: LivePoint[] | null, duration
     const ext = Math.max(0, +extrapolate! || 0);
     const live: Map<string, Map<string | number, LiveState>> = this.live, had = live.has(source);
     // The time that the page made the patch, when it is not in the future and less than 3 s old (clocks of two threads can disagree), else the time it arrives (#4473).
-    const late = performance.timeOrigin + performance.now() - stamp!, now = this.clock() - (late >= 0 && late <= 3000 && this.frozen == null ? late : 0);
+    const late = Date.now() - stamp!, now = this.clock() - (late >= 0 && late <= 3000 && this.frozen == null ? late : 0);
     if (!points) live.delete(source);
     else {
         const before = live.get(source), next = new Map<string | number, LiveState>();

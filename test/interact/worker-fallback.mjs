@@ -62,7 +62,7 @@ export default async function workerFallback({page, mode, workerCan}) {
         const steps = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:400px'}));
-            const code = `const post = self.postMessage.bind(self); self.postMessage = (m, t) => { if (m && m.type === 'camera') { post({type: 'test-camera', lng: m.lng, t: performance.timeOrigin + performance.now()}); setTimeout(() => post(m, t), 50); } else post(m, t); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const code = `const post = self.postMessage.bind(self); self.postMessage = (m, t) => { if (m && m.type === 'camera') { post({type: 'test-camera', lng: m.lng, t: Date.now()}); setTimeout(() => post(m, t), 50); } else post(m, t); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
             const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
             const log = [];
             const m = new mod.Map({container: el, renderer: 'worker', center: [-150, 0], zoom: 3, attributionControl: false, dragPan: {inertia: false},
@@ -74,7 +74,7 @@ export default async function workerFallback({page, mode, workerCan}) {
             const frame = () => new Promise(r => requestAnimationFrame(r));
             m.easeTo({center: [150, 0], duration: 3000, easing: t => t});
             await new Promise(r => setTimeout(r, 1000));
-            const t0 = performance.timeOrigin + performance.now();
+            const t0 = Date.now();
             ptr('pointerdown', 250); ptr('pointermove', 240);
             for (let i = 2; i <= 5; i++) { await frame(); ptr('pointermove', 250 - i * 10); }
             await frame(); await frame();

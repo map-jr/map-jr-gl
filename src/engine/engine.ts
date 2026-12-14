@@ -70,7 +70,7 @@ export type Command =
     | {type: 'grid'; grid?: boolean | string}
     /** `scaleFactor` of the description (#4105): text and icons this many times larger. */
     | {type: 'scale'; scale: number}
-    /** The time of `setNow` of the compat entry (ms since 1970: `performance.timeOrigin` plus the time of the page), or `null` when the time runs again: the animations of the map follow it (#3141). */
+    /** The time of `setNow` of the compat entry (ms since 1970 by `Date.now()`), or `null` when the time runs again: the animations of the map follow it (#3141). */
     | {type: 'now'; at: number | null}
     | {type: 'style'; style: ResolvedStyle; reload: boolean; /** A number for each source that changes when the page changes what its tiles are built from. */ versions?: Record<string, number>;
         /** The data of the GeoJSON sources that are new or changed since the last style (the sources in `style` carry no data). */ data?: Record<string, unknown>;
@@ -107,7 +107,7 @@ export type Command =
      * position, and its numbers go to their new values, over `glide` milliseconds. With `extrapolate`, a point with `speed`
      * and `heading` moves on from each position for up to that many milliseconds (#4363).
      */
-    | {type: 'live'; source: string; data: unknown; glide: number; extrapolate?: number; /** `live.trail.positions` (#4361). */ trail?: number; /** When the page made the patch (`performance.timeOrigin + performance.now()`): a late delivery does not make the points lag (#4473). */ at?: number}
+    | {type: 'live'; source: string; data: unknown; glide: number; extrapolate?: number; /** `live.trail.positions` (#4361). */ trail?: number; /** When the page made the patch (`Date.now()`): a late delivery does not make the points lag (#4473). */ at?: number}
     /** The center of the camera follows a live point (`follow` of the description, #1870) until a drag, an ease or a jump to a center (`source: null` ends it too). */
     | {type: 'follow'; source: string | null; id?: string | number}
     /** The map was removed: free the memory of the GPU. */
@@ -1569,7 +1569,7 @@ export class Engine {
                 for (const face of this.faces) ((globalThis as any).fonts ?? (globalThis as any).document?.fonts).delete(face);
                 return;
             case 'frames': this.reportFrames = c.on; break;
-            case 'now': this.frozen = c.at === null ? null : c.at - performance.timeOrigin; break;
+            case 'now': this.frozen = c.at === null ? null : c.at - Date.now() + performance.now(); break;
             case 'beforeFrames': this.preFrames = c.on; break;
             case 'ping':
                 // An engine that has drawn and has no frame planned answers in its next animation frame, with no new
