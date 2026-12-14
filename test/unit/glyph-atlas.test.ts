@@ -204,6 +204,18 @@ test('warmScripts() looks up each script that the canvas drew in each font, once
     atlas.warmScripts(['Noto Sans Italic']);
     for (let i = 0; i < 5; i++) await turn();
     assert.equal(measured.length, 16, 'a script is looked up once in each font');
+    // (While the map moves, the lookups wait for the next idle.)
+    // (The map moves after the first lookup of this call.)
+    let moved = false;
+    const idle = () => { if (measured.length >= 17) moved = true; return !moved; };
+    atlas.warmScripts(['Noto Sans Regular'], idle);
+    await until(() => moved);
+    for (let i = 0; i < 5; i++) await turn();
+    assert.equal(measured.length, 17, 'no lookup while the map is not idle');
+    atlas.warmScripts(['Noto Sans Regular'], () => true);
+    await until(() => measured.length >= 24);
+    for (let i = 0; i < 5; i++) await turn();
+    assert.equal(measured.length, 24, 'the rest at the next idle');
 });
 
 // With glyph files, the file of the first 256 characters of each font stack is requested when the map starts, at the

@@ -2876,14 +2876,17 @@ export class Engine {
         // frame in six was lost while the page called `triggerRepaint()` in each of its frames; #3172.)
         if (idle && !this.wasIdle) {
             // The fallback fonts of the scripts on the map are looked up for every font of the labels, at every zoom, before a
-            // zoom needs them (#4532).
-            if (this.scriptFonts?.[0] !== this.layers) this.scriptFonts = [this.layers, this.layers.flatMap(l => {
-                if (l.type !== 'symbol' || !l.visible || l.p.font.dd) return [];
-                const fonts = [];
-                for (let z = Math.max(0, Math.floor(l.minzoom)); z < Math.min(24, l.maxzoom); z++) if (l.p.field.dd || l.p.field.eval(z) !== '') fonts.push(l.p.font.eval(z));
-                return fonts;
-            })];
-            this.atlas.warmScripts(this.scriptFonts[1]);
+            // zoom needs them, in tasks after `idle` and only while the map stays idle (#4532).
+            setTimeout(() => {
+                if (!this.wasIdle) return;
+                if (this.scriptFonts?.[0] !== this.layers) this.scriptFonts = [this.layers, this.layers.flatMap(l => {
+                    if (l.type !== 'symbol' || !l.visible || l.p.font.dd) return [];
+                    const fonts = [];
+                    for (let z = Math.max(0, Math.floor(l.minzoom)); z < Math.min(24, l.maxzoom); z++) if (l.p.field.dd || l.p.field.eval(z) !== '') fonts.push(l.p.font.eval(z));
+                    return fonts;
+                })];
+                this.atlas.warmScripts(this.scriptFonts[1], () => this.wasIdle && !this.lost);
+            });
             if (typeof document !== 'undefined' && !this.inResize) this.emit({type: 'idle', seq: this.seq});
             else {
                 const seq = this.seq;

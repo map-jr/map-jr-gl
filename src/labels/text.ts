@@ -734,9 +734,11 @@ export class GlyphAtlas extends BaseShaper {
      * and the font itself for a font that `warm` did not reach. The first character of a script in a font style (weight
      * and italic) makes the browser look for a font that has it: 5 to 15 ms, and a zoom that brings labels of that style
      * into view would wait for it in one frame (#4532). The engine calls this at each `idle`. One font and one script are
-     * looked up in each task, and nothing is drawn.
+     * looked up in each task while `idle()` is true, so that the lookups do not slow a move; the rest waits for the next call.
+     * Nothing is drawn.
      */
-    warmScripts(fonts: unknown[]) {
+    warmScripts(fonts: unknown[], idle: () => boolean = () => true) {
+        this.idle = idle;
         for (const css of new Set([...new Set(fonts.map(names => fontKey(names)))].map(key => this.css(key)))) {
             if (!this.glyphsURL && !this.warmed.has(css)) { this.warmed.add(css); this.lookups.push([css, 'a']); }
             for (const ch of this.scripts.values()) if (!this.warmed.has(css + '|' + ch)) { this.warmed.add(css + '|' + ch); this.lookups.push([css, ch]); }
@@ -745,7 +747,9 @@ export class GlyphAtlas extends BaseShaper {
     }
     private lookups: [string, string][] = [];
     private looking = false;
+    private idle = () => true;
     private lookup = () => {
+        if (!this.idle()) { this.looking = false; return; }
         const next = this.lookups.shift();
         if (next) { this.ctx.font = next[0]; this.ctx.measureText(next[1]); }
         if ((this.looking = this.lookups.length > 0)) setTimeout(this.lookup);
