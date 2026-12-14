@@ -214,17 +214,14 @@ export interface MoveToOptions extends InitialView {
     duration?: number;
     /**
      * Whether the camera zooms out and back in on the way. An object sets the options `curve`, `speed`, `screenSpeed`,
-     * `minZoom` and `maxDuration` of `flyTo` of MapLibre GL JS, and `preload`.
+     * `minZoom` and `maxDuration` of `flyTo` of MapLibre GL JS.
      * @default false
      */
-    fly?: boolean | MoveFlyOptions;
-}
-/** The options of `fly` of `moveTo`: the options of `flyTo` of MapLibre GL JS (`FlyOptions`), and `preload`. */
-export interface MoveFlyOptions extends FlyOptions {
+    fly?: boolean | FlyOptions;
     /**
-     * How long the camera waits at the start, in milliseconds, for the coarse tiles of the path of the flight; `true` waits
-     * up to 2000 ms, and `false` does not wait. The camera starts when those tiles have arrived, or after this time. A
-     * flight that zooms out by less than 5 zoom levels requests no such tiles and does not wait. A newer movement ends the wait.
+     * How long the camera waits at the start, in milliseconds, for the tiles of the end view (and, for a flight, the coarse
+     * tiles of its path); `true` waits up to 1000 ms, and `false` does not wait. The camera starts when those tiles have
+     * arrived, or after this time. A move that ends a running move or gesture does not wait.
      * @default false
      */
     preload?: number | boolean;
@@ -1571,12 +1568,12 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         else if (fitPadding !== undefined || fitMaxZoom !== undefined) check(7);
         return view;
     };
-    const moveTo = ({duration, fly, ...target}: MoveToOptions, name = 'moveTo') => {
+    const moveTo = ({duration, fly, preload, ...target}: MoveToOptions, name = 'moveTo') => {
         const view = aim(target, name);
-        const preload = (fly as MoveFlyOptions)?.preload;
-        map.preload = preload === true ? 2000 : preload as number;
-        check(3936, name + '()', fly);
-        if (fly) map.flyTo({...view, duration, ...(fly === true ? {} : fly)}); else if (duration) map.easeTo({...view, duration}); else map.jumpTo(view);
+        check(4114, name + '()', preload);
+        // (A jump with `preload` is an ease of 1 ms, which the engine holds until the tiles arrive; see `easeTo` of map.ts.)
+        map.preload = preload === true ? 1000 : +preload! || undefined;
+        if (fly) map.flyTo({...view, duration, ...(fly === true ? {} : fly)}); else if (duration || map.preload) map.easeTo({...view, duration: duration || 0}); else map.jumpTo(view);
         // (An animation is sent: the state says `moving` now, and not at the report of the engine, which can be late.)
         if (!map.animating()) unearly(); else if (!map.isMoving()) { early = true; state.set({moving: true, idle: false}); }
     };

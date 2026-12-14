@@ -49,7 +49,7 @@ export interface FeatureQuery { radius: number; zoom?: number; sources?: string[
 export type Command =
     | {type: 'resize'; width: number; height: number; dpr: number}
     | ({type: 'jump'; /** The vertical field of view in radians. */ fov?: number; /** The jump is a step of a gesture, which keeps the pitch and the zoom that it edits over 3D terrain. */ gesture?: boolean} & CameraOptions)
-    | ({type: 'ease'; duration: number; around?: [number, number]; easing?: number[]; fly?: number[]; /** The zoom to add to the zoom that the engine has when it starts the ease (the inertia of a pinch, #2812). It replaces `zoom`. */ zoomBy?: number} & CameraOptions)
+    | ({type: 'ease'; duration: number; around?: [number, number]; easing?: number[]; fly?: number[]; /** `preload` of the move, in milliseconds: the camera waits at the start for the tiles of the end view and the coarse tiles of the path of a flight, at most this long (#4114). */ wait?: number; /** The zoom to add to the zoom that the engine has when it starts the ease (the inertia of a pinch, #2812). It replaces `zoom`. */ zoomBy?: number} & CameraOptions)
     /** Moves the map by a screen distance. With `x`, `y` (where the pointer now is) the ground first grabbed stays under the pointer, tilt, terrain and all. */
     | {type: 'pan'; dx: number; dy: number; x?: number; y?: number}
     | {type: 'zoom'; delta: number; x: number; y: number}
@@ -288,7 +288,7 @@ export const fadeStep = (opacity: number, target: number, dt: number, fade: numb
 /** Camera feel, matching MapLibre's defaults so the map responds the way people expect. */
 /**
  * The curve of flyTo (van Wijk and Nuij, as `flyTo` of MapLibre GL JS 6.17) from `tr` to `to`. `o` is [curve, speed,
- * screenSpeed, minZoom, maxDuration, 1 when the duration follows from the distance, and the wait of `route`]. Returns [r0, rho, S, the factor of
+ * screenSpeed, minZoom, maxDuration, 1 when the duration follows from the distance]. Returns [r0, rho, S, the factor of
  * u, the sign of an exponential zoom when the center does not move (else 0), the duration in milliseconds]; S is 0 when
  * the camera eases instead (nothing to fly, or longer than maxDuration, which is then a jump).
  */
@@ -333,10 +333,11 @@ function globeWay([lng0, lat0, dLng, dLat]: number[], t: number): [number, numbe
     return [((lng0 + dLng * part) % 360 + 540) % 360 - 180, lat];
 }
 /**
- * An animation of the camera. `route` has the coarse tiles of the path of a flight (see `route`), and the camera waits
- * at its start until `hold` (a time of the clock) while one of them loads.
+ * An animation of the camera. `route` has the coarse tiles of the path of a flight (see `route`), and `ahead` the tiles of
+ * the end view (see `cover`). With `preload` of the move, the camera waits at its start until `hold` (a time of the clock)
+ * while one of them loads (#4114).
  */
-type Ease = {from: number[]; to: number[]; start: number; duration: number; around?: [number, number]; anchor?: [number, number]; easing?: number[]; fly?: number[]; globe?: boolean; way?: number[]; route?: [string, TileID, string, number][]; hold?: number};
+type Ease = {from: number[]; to: number[]; start: number; duration: number; around?: [number, number]; anchor?: [number, number]; easing?: number[]; fly?: number[]; globe?: boolean; way?: number[]; route?: [string, TileID, string, number][]; ahead?: string[]; hold?: number};
 /** The progress of the animation `e` at the part `t` of its time (0 to 1), after its easing. */
 const eased = (e: Ease, t: number, q = e.easing, j = t * 64 | 0) => q ? q[j] + ((q[j + 1] ?? q[j]) - q[j]) * (t * 64 - j) : defaultEasing(t);
 /** Puts `tr` where the animation `e` is at the progress `k` (0 to 1, after the easing). */
@@ -1360,6 +1361,9 @@ export class Engine {
                 else if (c.elevation != null && !((this.style?.terrain?.exaggeration ?? 0) > 0) && !tr.globeness) { tr.elevation = c.elevation; aboveSeaLevel(tr); }
                 break;
             case 'ease': {
+                // (A move that ends a running move or gesture does not wait for its tiles: it starts at once, #4114.)
+                // (The page drops `wait` during a drag, which only it knows; here an animation, inertia or a zoom by the wheel runs.)
+                const w = this.wheel, busy = this.ease || this.fling || w && w.doneAt === undefined;
                 this.stop(); this.unfollow();
                 this.unpreload();
                 const to = new Transform();
@@ -1380,7 +1384,8 @@ export class Engine {
                 // (With `around`, the end differs from `to` in its center: the point under `around` stays there.)
                 if (c.around && this.ease.anchor) to.setLocationAt(this.ease.anchor[0], this.ease.anchor[1], c.around[0], c.around[1]);
                 this.aim(to);
-                if (this.ease.fly) this.route(this.ease, c.fly![6]);
+                if (this.ease.fly) this.route(this.ease);
+                if (c.wait! > 0 && !busy) { this.ease.ahead = this.cover(to); this.ease.hold = this.clock() + c.wait!; }
                 this.centreGiven = !c.around;
                 break;
             }
@@ -1445,24 +1450,9 @@ export class Engine {
             case 'stop': this.stop(); break;
             case 'preload': {
                 this.unpreload();
-                const to = Object.assign(new Transform(), tr, {padding: c.padding ?? tr.padding}), keys: string[] = [];
+                const to = Object.assign(new Transform(), tr, {padding: c.padding ?? tr.padding});
                 to.set(c.center, c.zoom, c.bearing, c.pitch, c.roll);
-                // (The tiles of each source that a layer draws at the zoom of the view, the nearest to its center first, as a frame
-                // would request them; image and video sources have no tiles.)
-                for (const source in this.style?.sources) {
-                    const src = this.style.sources[source], ground = this.style.terrain?.source === source;
-                    if (src.coordinates || !ground && !this.layers.some(l => l.source === source && l.visible && to.zoom >= l.minzoom && to.zoom < l.maxzoom)) continue;
-                    const ideal = to.tileCover(src.minzoom, src.maxzoom, ground ? src.tileSize * 2 : src.tileSize, !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source]);
-                    // (And the coarse overview 3 levels up that a frame of that view keeps; see `frame`.)
-                    const dz = Math.min(3, ideal.length ? ideal[0].z - src.minzoom : 0);
-                    for (const id of [...ideal, ...dz > 0 ? ideal.map(i => { const z = Math.max(src.minzoom, i.z - dz), x = i.x >> i.z - z, y = i.y >> i.z - z; return {z, x, y, w: i.w, key: `${z}/${x}/${y}`}; }) : []]) {
-                        const key = source + '|' + id.key;
-                        if (keys.length >= PRELOAD_TILES || keys.includes(key)) continue;
-                        keys.push(key);
-                        if (!this.tiles.has(key)) this.request(source, id, key);
-                    }
-                }
-                this.preloaded = {id: c.id, keys};
+                this.preloaded = {id: c.id, keys: this.cover(to)};
                 this.repaint();
                 break;
             }
@@ -1631,10 +1621,9 @@ export class Engine {
      * for most frames of a long flight (#3936). The camera is put at 95 points of the way, the tiles of each are taken 3
      * zoom levels coarser, and the 20 tiles that the most points need are requested, without those that the map has.
      * A flight that zooms out by less than 5 zoom levels from its start requests nothing: there the cost was larger than
-     * the gain. `wait` (`fly.preload` of `moveTo`, in milliseconds) holds the camera at the start until those tiles have
-     * arrived, at most that long.
+     * the gain.
      */
-    private route(e: Ease, wait = 0) {
+    private route(e: Ease) {
         const at: Transform[] = [], counts = new Map<string, [string, TileID, string, number]>();
         for (let i = 1; i < 96; i++) { const p = Object.assign(new Transform(), this.tr); pose(p, e, defaultEasing(i / 96)); at.push(p); }
         if (this.tr.zoom - Math.min(...at.map(p => p.zoom)) < 5) return;
@@ -1648,7 +1637,29 @@ export class Engine {
         }
         // (They are requested now, before the tiles of the target, and they finish when a newer movement starts; see `early`.)
         for (const [source, id, key] of e.route = [...counts.values()].sort((a, b) => b[3] - a[3] || a[1].z - b[1].z).slice(0, 20)) { this.request(source, id, key); const t = this.tiles.get(key); if (t) { t.used = -1; this.early.add(key); } }
-        if (wait > 0) e.hold = this.clock() + +wait;
+    }
+    /**
+     * Requests the tiles of the view `to` that the map does not have, and returns the keys of the tiles of that view (`preload`
+     * of the main API and of a move; #4114). At most `PRELOAD_TILES` tiles over all sources, raster and vector alike.
+     */
+    private cover(to: Transform) {
+        const keys: string[] = [];
+        // (The tiles of each source that a layer draws at the zoom of the view, the nearest to its center first, as a frame
+        // would request them; image and video sources have no tiles.)
+        for (const source in this.style?.sources) {
+            const src = this.style.sources[source], ground = this.style.terrain?.source === source;
+            if (src.coordinates || !ground && !this.layers.some(l => l.source === source && l.visible && to.zoom >= l.minzoom && to.zoom < l.maxzoom)) continue;
+            const ideal = to.tileCover(src.minzoom, src.maxzoom, ground ? src.tileSize * 2 : src.tileSize, !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source]);
+            // (And the coarse overview 3 levels up that a frame of that view keeps; see `frame`.)
+            const dz = Math.min(3, ideal.length ? ideal[0].z - src.minzoom : 0);
+            for (const id of [...ideal, ...dz > 0 ? ideal.map(i => { const z = Math.max(src.minzoom, i.z - dz), x = i.x >> i.z - z, y = i.y >> i.z - z; return {z, x, y, w: i.w, key: `${z}/${x}/${y}`}; }) : []]) {
+                const key = source + '|' + id.key;
+                if (keys.length >= PRELOAD_TILES || keys.includes(key)) continue;
+                keys.push(key);
+                if (!this.tiles.has(key)) this.request(source, id, key);
+            }
+        }
+        return keys;
     }
     /** Ends the hold of the tiles of the last `preload`: its answer is `false` when they had not all arrived. */
     private unpreload() { const p = this.preloaded; if (p && !p.done) this.emit({type: 'result', id: p.id, value: false}); this.preloaded = null; }
@@ -1768,8 +1779,9 @@ export class Engine {
             // (The time of a frame can be before the start of an ease that came in the same frame: `t` is not below 0, or
             // the table of a custom easing gives NaN.)
             const e = this.ease;
-            // (With `fly.preload` of `moveTo`, the flight starts when the coarse tiles of its path have arrived, or at `hold`.)
-            if (e.hold! > now && e.route!.some(([, , key]) => { const t = this.tiles.get(key); return t?.state === 'loading' && !t.built; })) e.start = now;
+            // (With `preload` of the move, the camera starts when the tiles of the end view and the coarse tiles of the path of a
+            // flight have arrived, or at `hold`.)
+            if (e.hold! > now && [...e.ahead!, ...(e.route ?? []).map(r => r[2])].some(key => { const t = this.tiles.get(key); return t?.state === 'loading' && !t.built; })) e.start = now;
             const t = Math.max(0, Math.min(1, (now - e.start) / e.duration));
             pose(tr, e, eased(e, t));
             if (t >= 1) this.ease = null, this.target = null;
@@ -2478,7 +2490,8 @@ export class Engine {
         // that were not requested yet are not requested, and those on their way finish and stay in the cache.
         const aim = this.target;
         // (The coarse tiles of the path of a flight are kept while it runs; see `route`.)
-        for (const [, , key] of this.ease?.route ?? []) { const t = this.tiles.get(key); if (t) { wanted.add(key); if (t.state !== 'loading') t.used = frameNo; } }
+        // (And the tiles of the end view of a move with `preload`; #4114.)
+        for (const key of [...this.ease?.route?.map(r => r[2]) ?? [], ...this.ease?.ahead ?? []]) { const t = this.tiles.get(key); if (t) { wanted.add(key); if (t.state !== 'loading') t.used = frameNo; } }
         // (The tiles of `preload` are kept and stay on their way; its answer comes when none of them is loading.)
         const kept = this.preloaded;
         if (kept) {

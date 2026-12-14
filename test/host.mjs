@@ -8550,8 +8550,8 @@ for (const method of ['easeTo', 'flyTo']) {
 // top is set by `minZoom`. The view stays above zoom 12 in the first 500 ms, so its own tiles and their overview are of
 // zoom 9 and more there. (1) With `minZoom` 7 the flight zooms out by 6 levels: tiles of zoom 7 and less are requested
 // at its start, at most 20. (2) With `minZoom` 9.5 it zooms out by 3.5 levels: nothing of zoom 8 and less is requested.
-// (3) `fly.preload` holds the camera until the coarse tiles (held back here) have arrived, (4) at most that long, and
-// (5) a newer `moveTo` ends the wait. (6) `preload: true` waits up to 2000 ms.
+// (3) `preload` of `moveTo` holds a flight until the coarse tiles (held back here) have arrived, (4) at most that long, and
+// (5) a newer `moveTo` ends the wait. (6) `preload: true` waits up to 1000 ms (#4114).
 const flightPage = async (late = 0) => {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     const asked = [], released = [];
@@ -8594,7 +8594,7 @@ for (const how of ['waits', 'bounded', 'replaced', 'true']) {
     try {
         const p = await flightPage(how === 'waits' ? 1000 : 4000); page = p.page;
         const before = p.asked.length, t0 = Date.now();
-        await page.evaluate(([east, lat, preload]) => window.host.moveTo({center: [east, lat], zoom: 13, duration: 3000, fly: {minZoom: 7, preload}}), [east, from[1], how === 'bounded' ? 400 : how === 'true' ? true : 10000]);
+        await page.evaluate(([east, lat, preload]) => window.host.moveTo({center: [east, lat], zoom: 13, duration: 3000, fly: {minZoom: 7}, preload}), [east, from[1], how === 'bounded' ? 400 : how === 'true' ? true : 10000]);
         if (how === 'replaced') {
             await page.waitForTimeout(300);
             await page.evaluate(lng => window.host.moveTo({center: [lng, 40.7], zoom: 12}), from[0]);
@@ -8606,36 +8606,49 @@ for (const how of ['waits', 'bounded', 'replaced', 'true']) {
         // (`last`: the last of the tiles requested before the camera moved, which are those of the path.)
         const first = Math.min(...p.released.map(r => r[1])), last = Math.max(...p.released.filter(r => !moved || r[0] < moved).map(r => r[1]));
         const r = {coarse: coarse(), released: p.released.length, moved: moved && moved - t0, first: first - t0, last: last - t0, view: [+view.center[0].toFixed(4), view.zoom]};
-        if (how === 'waits') check('flight path: fly.preload of moveTo holds the camera until the coarse tiles of the path have arrived (#3936)', r.coarse > 0 && moved >= last, JSON.stringify(r));
-        if (how === 'bounded') check('flight path: fly.preload of moveTo holds the camera at most that long (#3936)', r.coarse > 0 && moved > 0 && (!p.released.length || moved < first), JSON.stringify(r));
-        if (how === 'true') check('flight path: fly.preload true of moveTo holds the camera for 2000 ms when the coarse tiles of the path do not arrive (#3936)', r.coarse > 0 && r.moved >= 1900 && (!p.released.length || moved < first), JSON.stringify(r));
-        if (how === 'replaced') check('flight path: a newer moveTo ends the wait of fly.preload, and the flight does not start (#3936)', r.coarse > 0 && !moved && r.view[0] === +from[0].toFixed(4) && r.view[1] === 12, JSON.stringify(r));
+        if (how === 'waits') check('flight path: preload of moveTo holds the camera until the coarse tiles of the path have arrived (#3936)', r.coarse > 0 && moved >= last, JSON.stringify(r));
+        if (how === 'bounded') check('flight path: preload of moveTo holds the camera at most that long (#3936)', r.coarse > 0 && moved > 0 && (!p.released.length || moved < first), JSON.stringify(r));
+        if (how === 'true') check('flight path: preload true of moveTo holds the camera for 1000 ms when the coarse tiles of the path do not arrive (#4114)', r.coarse > 0 && r.moved >= 900 && (!p.released.length || moved < first), JSON.stringify(r));
+        if (how === 'replaced') check('flight path: a newer moveTo ends the wait of preload, and the flight does not start (#3936)', r.coarse > 0 && !moved && r.view[0] === +from[0].toFixed(4) && r.view[1] === 12, JSON.stringify(r));
     } catch (e) { check(`flight path, ${how}: the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page?.close();
 }
-// `preload` of the main API (#4114), in both renderers. Each tile answers 300 ms late. (1) After `preload` of a view 1 degree
-// east has resolved `true`, a jump there requests no tile before `idle`. (2) A newer `preload` resolves the older one `false`.
-// (3) A movement by `moveTo` resolves a `preload` whose tiles are on their way `false`.
+// `preload` of the main API (#4114), in both renderers: the method `preload` and the option `preload` of a move. Each tile
+// answers `p.late` ms late, and `Infinity` holds it until `p.open()`. (1) After `preload` of a view has resolved `true`, a
+// jump there requests no tile before `idle`. (2) A newer `preload` resolves the older one `false`. (3) A movement by `moveTo`
+// resolves a `preload` whose tiles are on their way `false`. (4) A jump and (5) an ease with `preload` start when the tiles of
+// their end view have arrived, and a jump requests no tile after it. (6) `preload: true` waits 1000 ms for tiles that do not
+// arrive. A move with `preload` during (7) an ease or (8) a drag starts at once. (9) `preload` requests the tiles of `raster`
+// and `raster-dem` sources too.
+const preloadPage = async (renderer, raster = false) => {
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    const p = {page, late: 600, asked: [], released: [], gates: [], open() { for (const g of p.gates.splice(0)) g(); }};
+    await page.goto(`${origin}/bench`);
+    const hold = async () => { await new Promise(r => { if (p.late === Infinity) p.gates.push(r); else setTimeout(r, p.late); }); p.released.push(Date.now()); };
+    await page.route(/\/tiles\/\d+\/\d+\/\d+\.pbf/, async route => { p.asked.push(['pbf', Date.now()]); await hold(); route.continue().catch(() => {}); });
+    await page.route(/\/t4114\/[rd]\//, async route => { p.asked.push([new URL(route.request().url()).pathname.split('/')[2], Date.now()]); await hold(); route.fulfill({contentType: 'image/png', body: solidPNG(256, [128, 0, 0])}).catch(() => {}); });
+    await page.evaluate(async ([from, renderer, raster]) => {
+        const lib = await import('/dist/map-jr-gl.js'), style = await (await fetch('/style.json')).json();
+        if (raster) {
+            Object.assign(style.sources, {r: {type: 'raster', tiles: [location.origin + '/t4114/r/{z}/{x}/{y}.png'], tileSize: 256}, d: {type: 'raster-dem', tiles: [location.origin + '/t4114/d/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 12}});
+            style.layers.push({id: 'r', type: 'raster', source: 'r', paint: {'raster-opacity': 0.3}}, {id: 'h', type: 'hillshade', source: 'd'});
+        }
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+        window.host = lib.createMap(el, {style, initialView: {center: from, zoom: 13}, renderer, attribution: false});
+        window.idle = () => new Promise(r => { const s = window.host.state; if (s.get().idle) r(); else { const off = s.subscribe(x => x.idle, idle => idle && (off(), r())); } });
+        await window.idle();
+        // (Idle at the view `t`: the state has the view of the jump and `idle` after it.)
+        window.there = t => new Promise(r => { const ok = x => Math.abs(x.view.center[0] - t.center[0]) < 1e-6 && x.idle, s = window.host.state; if (ok(s.get())) r(); else { const off = s.subscribe(ok, v => v && (off(), r())); } });
+        // (`moved`: the time, as Date.now() of the test, at which the center first leaves where it was at `watch`; `arrived`, at which it reaches `lng`.)
+        window.watch = lng => { const s = window.host.state, at = s.get().view.center[0]; window.moved = window.arrived = 0; window.off?.(); window.off = s.subscribe(x => x.view.center[0], c => { if (!window.moved && Math.abs(c - at) > 1e-6) window.moved = Date.now(); if (!window.arrived && Math.abs(c - lng) < 1e-6) window.arrived = Date.now(); }); };
+    }, [from, renderer, raster]);
+    return p;
+};
+const poll4114 = async (page, what, ms = 15000) => { for (const end = Date.now() + ms; Date.now() < end && !(await page.evaluate(what)); ) await page.waitForTimeout(25); return page.evaluate(what); };
 for (const renderer of ['main', 'worker']) {
-    let page;
+    let p;
     try {
-        page = await browser.newPage({viewport: {width: 900, height: 600}});
-        const asked = [];
-        await page.goto(`${origin}/bench`);
-        await page.route(/\/tiles\/\d+\/\d+\/\d+\.pbf/, async route => {
-            asked.push(new URL(route.request().url()).pathname);
-            await new Promise(r => setTimeout(r, 300));
-            route.continue().catch(() => {});
-        });
-        await page.evaluate(async ([from, renderer]) => {
-            const lib = await import('/dist/map-jr-gl.js'), style = await (await fetch('/style.json')).json();
-            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
-            window.host = lib.createMap(el, {style, initialView: {center: from, zoom: 13}, renderer, attribution: false});
-            window.idle = () => new Promise(r => { const s = window.host.state; if (s.get().idle) r(); else { const off = s.subscribe(x => x.idle, idle => idle && (off(), r())); } });
-            await window.idle();
-            // (Idle at the view `t`: the state has the view of the jump and `idle` after it.)
-            window.there = t => new Promise(r => { const ok = x => Math.abs(x.view.center[0] - t.center[0]) < 1e-6 && x.idle, s = window.host.state; if (ok(s.get())) r(); else { const off = s.subscribe(ok, v => v && (off(), r())); } });
-        }, [from, renderer]);
+        p = await preloadPage(renderer); const {page, asked} = p;
         const target = {center: [from[0] + 1, from[1]], zoom: 13};
         const got = await page.evaluate(t => window.host.preload(t, {timeout: 20000}), target);
         const before = asked.length;
@@ -8645,8 +8658,63 @@ for (const renderer of ['main', 'worker']) {
         check(`preload (${renderer}): a newer preload resolves the older one false (#4114)`, older === false && newer === true, JSON.stringify({older, newer}));
         const moved = await page.evaluate(([a, b]) => { const p = window.host.preload(a); window.host.moveTo(b); return p; }, [{center: [from[0] + 4, from[1]], zoom: 13}, {center: from, zoom: 12}]);
         check(`preload (${renderer}): a moveTo before the tiles arrive resolves preload false (#4114)`, moved === false, JSON.stringify({moved}));
+        await page.evaluate(t => window.there(t), {center: from});
+        // (4, 5) The camera moves after the last tile requested before it moved has arrived; a jump requests nothing after it.
+        for (const [lng, duration] of [[from[0] + 5, 0], [from[0] + 6, 300]]) {
+            const t = {center: [lng, from[1]], zoom: 13, duration, preload: 10000};
+            await page.evaluate(t => window.watch(t.center[0]), t);
+            const t0 = Date.now(), n0 = asked.length, r0 = p.released.length;
+            await page.evaluate(t => window.host.moveTo(t), t);
+            const at = await poll4114(page, () => window.moved);
+            await page.evaluate(t => window.there(t), t);
+            const ahead = asked.slice(n0).filter(a => !at || a[1] < at).length, released = p.released.slice(r0, r0 + ahead), after = asked.slice(n0).filter(a => at && a[1] >= at).length;
+            const r = {moved: at && at - t0, ahead, lastArrived: Math.max(0, ...released) - t0, after};
+            check(`preload (${renderer}): ${duration ? 'an ease' : 'a jump'} with preload starts when the tiles of its end view have arrived${duration ? '' : ', and requests no tile after it'} (#4114)`, at > 0 && ahead > 0 && at >= Math.max(...released) && (duration || !after), JSON.stringify(r));
+        }
+        // (6) preload: true waits 1000 ms for tiles that do not arrive.
+        p.late = Infinity;
+        {
+            const t = {center: [from[0] + 7, from[1]], zoom: 13, preload: true}, r0 = p.released.length;
+            await page.evaluate(t => window.watch(t.center[0]), t);
+            const t0 = Date.now();
+            await page.evaluate(t => window.host.moveTo(t), t);
+            const at = await poll4114(page, () => window.arrived);
+            const r = {arrived: at && at - t0, released: p.released.length - r0};
+            check(`preload (${renderer}): preload true of moveTo waits 1000 ms when the tiles do not arrive (#4114)`, at - t0 >= 900 && !r.released, JSON.stringify(r));
+        }
+        // (7, 8) A move that ends a running ease, or that comes during a drag, does not wait.
+        for (const during of ['ease', 'drag']) {
+            const t = {center: [from[0] + (during === 'ease' ? 9 : 10), from[1]], zoom: 13, preload: 10000}, r0 = p.released.length;
+            if (during === 'ease') await page.evaluate(lng => window.host.moveTo({center: [lng, 40.7], zoom: 13, duration: 4000}), from[0] + 8);
+            else { await page.mouse.move(600, 300); await page.mouse.down(); for (let i = 1; i <= 8; i++) { await page.mouse.move(600 - i * 20, 300); await page.waitForTimeout(30); } }
+            await page.waitForTimeout(300);
+            await page.evaluate(t => window.watch(t.center[0]), t);
+            const t0 = Date.now();
+            await page.evaluate(t => window.host.moveTo(t), t);
+            const at = await poll4114(page, () => window.arrived, 5000);
+            if (during === 'drag') await page.mouse.up();
+            const r = {arrived: at && at - t0, released: p.released.length - r0};
+            check(`preload (${renderer}): a moveTo with preload during ${during === 'ease' ? 'an ease' : 'a drag'} starts at once (#4114)`, at > 0 && !r.released, JSON.stringify(r));
+        }
     } catch (e) { check(`preload (${renderer}): the test run was completed`, false, String(e.message).split('\n')[0]); }
-    await page?.close();
+    p?.open();
+    await p?.page.close();
+}
+// (9) Raster and elevation tiles. (An elevation tile is decoded with OffscreenCanvas in a worker; the check counts requests only.)
+for (const renderer of ['main', 'worker']) {
+    let p;
+    try {
+        p = await preloadPage(renderer, true); p.late = 300; const {page, asked} = p;
+        const target = {center: [from[0] + 1, from[1]], zoom: 13};
+        await page.evaluate(t => window.host.preload(t, {timeout: 5000}), target);
+        const kinds = k => asked.filter(a => a[0] === k).length, before = {r: kinds('r'), d: kinds('d')};
+        await page.evaluate(t => window.host.moveTo(t), target);
+        await page.waitForTimeout(1500);
+        const after = {r: kinds('r') - before.r, d: kinds('d') - before.d};
+        check(`preload (${renderer}): preload requests the tiles of raster and raster-dem sources, and a jump to its view requests none of them (#4114)`, before.r > 0 && before.d > 0 && !after.r && !after.d, JSON.stringify({before, after}));
+    } catch (e) { check(`preload, raster (${renderer}): the test run was completed`, false, String(e.message).split('\n')[0]); }
+    p?.open();
+    await p?.page.close();
 }
 // A flight requests only the tiles that the view still draws when they arrive (#3937). Each tile answers 600 ms late, and
 // `moveTo` with `fly` goes 1 degree east at zoom 13 in 3 s. Before the fix, the flight requested the tiles of each view
