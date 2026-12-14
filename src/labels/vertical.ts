@@ -32,12 +32,12 @@ function verticalize(text: string): string {
 
 
 /** The text in columns (see `Shaped.columns`); `this` is the shaper. */
-export function vertical(this: any, text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm = 1.2, sizePx = 16): Shaped | null {
+export function vertical(this: any, text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm = 1.2, sizePx = 16, screenPx?: number): Shaped | null {
     // As in MapLibre GL JS, the lines break where they break in horizontal text. In a column an upright glyph takes one
     // em (times its "font-scale"), an image its height, and a glyph on its side its advance (`shapeImageSection`).
     // (A line in a script that the browser shapes is cut into its runs: see `runs`.)
     this.upright = true; this.rtl = RTL.test(text.match(/\p{L}/u)?.[0] ?? '');
-    const h: Shaped = this.shape(verticalize(text), font, maxWidthEm, spacingEm, lineHeightEm, sizePx), spacing = spacingEm * EM;
+    const h: Shaped = this.shape(verticalize(text), font, maxWidthEm, spacingEm, lineHeightEm, sizePx, screenPx), spacing = spacingEm * EM;
     this.upright = false;
     let v: Shaped | undefined = this.columns.get(h);
     if (h.wait || v) return v ?? h;
