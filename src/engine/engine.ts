@@ -404,6 +404,8 @@ export class Engine {
     private frameNo = 0;
     /** The layers whose fonts the glyph atlas has looked up (see `GlyphAtlas.warm`). */
     private warmed?: CompiledLayer[];
+    /** The layers and the fonts of their labels at each zoom (see `GlyphAtlas.warmScripts`). */
+    private scriptFonts?: [CompiledLayer[], unknown[]];
     private scheduled = false;
     private nextReq = 1;
     /** The sources and the messages of failures that are final and not from a request, which are reported once (see the tile error). */
@@ -426,6 +428,8 @@ export class Engine {
     private inResize = false;
     /** The map has been idle once: the overview tiles wait for that (#326). */
     private wentIdle = false;
+    /** Whether an `idle` has gone to the page. A first `idle` that a command of the page canceled in its task (`send` below) is owed to it (#4543). */
+    private idleSent = false;
     /** When the previous frame began (performance.now()). */
     private lastFrameAt = 0;
     /** The time of `setNow` of the compat entry: the animations and transitions take it in place of `performance.now()` (#3141). It is on the scale of `performance.now()` of the engine: the engine turns the `Date.now()` time of the command into it (#4523). */
@@ -488,6 +492,14 @@ export class Engine {
     private fetchAs = (kind: string) => fetchWith(() => this.rules, this.ask, kind);
     /** When the camera last changed. A short time after that still counts as movement, so that a pause in a gesture does not start costly work. */
     private cameraMovedAt = -1e9;
+    /**
+     * When the camera of a follow of a live point last moved (#4565). A follow does not set `cameraMovedAt`, which keeps the
+     * map from `idle`. Its frames are still drawn as for a map that moves, because images and labels at whole pixels step
+     * against the map in each frame.
+     */
+    private followMovedAt = -1e9;
+    /** The timer of the frame at rest after a follow has stopped moving the camera. */
+    private followRest?: ReturnType<typeof setTimeout>;
     /** How many sprite and font downloads are in progress. */
     private spritePending = 0;
     /** The code of the animations (#1870), which loads at the first of their commands (animate.ts, which keeps its state on the engine). */
@@ -680,6 +692,8 @@ export class Engine {
         };
         // (The atlas is emptied because it is full, or for another view: the text keeps its sizes, and the labels outside
         // the view whose text cannot reach into it are still skipped before they are shaped; see `LabelSrc.reach`.)
+        // (Each placement here draws its glyphs only when it is kept: the atlas drops those of a placement that empties it.)
+        atlas.defer();
         atlas.clear(false, true); atlas.onReset!();
         let placed = job.again(shaper);
         if (full < 0) return placed;
@@ -2656,7 +2670,7 @@ export class Engine {
         // (Nor is a new height of the ground under the camera, which comes with the elevation data of 3D terrain and not
         // from a movement: the camera string without it is `flat`.)
         const flat = camera.replace(/,[^,]*,[^,]*$/, '');
-        if (cameraChanged) { this.placeDirty = true; if (this.lastCamera && flat !== this.lastView && !this.followOnly) this.cameraMovedAt = began; }
+        if (cameraChanged) { this.placeDirty = true; if (this.lastCamera && flat !== this.lastView) { if (this.followOnly) this.followMovedAt = began; else this.cameraMovedAt = began; } }
         this.lastView = flat;
 
         // Decide which labels show only every so often; in between they ride along with the map and fade.
@@ -2702,16 +2716,21 @@ export class Engine {
             const start = performance.now();
             job.until = sliced ? start + PLACE_SLICE : Infinity;
             this.atlas.hold = sliced;
-            let step;
-            try { step = job.run.next(); } finally { this.atlas.hold = false; }
-            let placed = step.done ? step.value : undefined;
-            // The glyph atlas filled up and was emptied part-way through: earlier labels now point at stale glyphs. Place
-            // again, to the end; the fresh atlas only has to hold this view's text.
-            if (this.atlas.resets !== job.glyphGen) placed = this.placeAgain(job);
-            // (When the camera has stopped at another view while the atlas keeps the glyphs of an earlier one, the atlas is
-            // filled again for this view. A placement in slices that ends there before the camera counts as stopped is
-            // placed again after the stop, or the labels whose glyphs did not fit would wait until the next movement; #3919.)
-            else if (placed && this.atlas.keep && job.camera !== this.fittedCamera) { if (!sliced) placed = this.placeAgain(job); else this.placeDirty = true; }
+            // (A placement to the end draws its glyphs when it is kept: one that `placeAgain` drops does not draw them.)
+            if (!sliced) this.atlas.defer();
+            let placed;
+            try {
+                let step;
+                try { step = job.run.next(); } finally { this.atlas.hold = false; }
+                placed = step.done ? step.value : undefined;
+                // The glyph atlas filled up and was emptied part-way through: earlier labels now point at stale glyphs. Place
+                // again, to the end; the fresh atlas only has to hold this view's text.
+                if (this.atlas.resets !== job.glyphGen) placed = this.placeAgain(job);
+                // (When the camera has stopped at another view while the atlas keeps the glyphs of an earlier one, the atlas is
+                // filled again for this view. A placement in slices that ends there before the camera counts as stopped is
+                // placed again after the stop, or the labels whose glyphs did not fit would wait until the next movement; #3919.)
+                else if (placed && this.atlas.keep && job.camera !== this.fittedCamera) { if (!sliced) placed = this.placeAgain(job); else this.placeDirty = true; }
+            } finally { this.atlas.drawDeferred(); }
             job.cost += performance.now() - start;
             if (placed) {
                 this.placeJob = null;
@@ -2822,7 +2841,7 @@ export class Engine {
         const hold = unplaced && !cameraAnimating && now - this.unplacedSince < 3000 || began < this.styleHold;
         // For a moment after the camera stops, a frame is drawn as for a map that moves. One more frame comes after it:
         // the frame for the map at rest (sharp images). The map is not idle before that frame.
-        const settling = began - this.cameraMovedAt < 200;
+        const settling = began - this.cameraMovedAt < 200, followed = began - this.followMovedAt < 200;
         let globeScene;
         if (globeness) {
             // (The shader of the globe takes the longitude from the center: its x as a float, with sin and cos of exactly that x.)
@@ -2837,7 +2856,7 @@ export class Engine {
         const [live, playing] = this.anim?.liveFrame.call(this, clockAt, tr, items, ground) ?? [];
         // (The icons and the text of the symbol layers of live sources join the labels: see `liveLabels`, #4357.)
         if (live) this.anim!.liveLabels.call(this, tr, live, labels);
-        const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.style.light, sky: globeScene && this.globeName !== 'globe' ? undefined : this.style.sky, moving: settling, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode,
+        const behind = hold || this.renderer.render({live, anim: this.anim, tr, layers: this.layers, items, labels, gridTiles, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.style.light, sky: globeScene && this.globeName !== 'globe' ? undefined : this.style.sky, moving: settling, glide: settling || followed, globe: globeScene, layerCode: this.layerCode, spaceCode: this.spaceCode,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
             // terrain around a camera in the wrong place; #2589.)
             terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!, noSkirt: this.noSkirt} : undefined});
@@ -2850,10 +2869,12 @@ export class Engine {
         }
         const labelWork = fading || this.placeDirty || !!this.placeJob;
         const busy = animating && !this.followOnly || labelWork && !this.followOnly || clockAt < this.transitionEnd || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || this.meshBehind || !!terrain && (this.demLoading || !this.terrainCode && !!this.terrainPart) || centreWaits;
-        // (The first `idle` does not wait for the camera to settle: MapLibre GL JS fires `load` and `idle` while the page moves the camera in each frame, #4477.)
-        const idle = complete && !busy && (!settling || !this.wentIdle) && !this.spritePending && !this.contourWait && !this.atlas.loading;
+        // (The first `idle` that reaches the page does not wait for the camera to settle: MapLibre GL JS fires `load` and `idle` while the page moves the camera in each frame, #4477. In a worker a jump of the page can come before the task of `send` and cancel it: the next frame sends it, #4543.)
+        const idle = complete && !busy && (!settling || !this.idleSent) && !this.spritePending && !this.contourWait && !this.atlas.loading;
         // (The frame for the map at rest comes when the 200 ms are over, not 200 ms after this frame.)
         if (settling && !busy) setTimeout(() => this.repaint(), 200 - (began - this.cameraMovedAt));
+        // (Also after a follow: its frames keep the map idle, so the timer is not one for each frame.)
+        if (followed && !settling && !this.followRest) this.followRest = setTimeout(() => { this.followRest = undefined; this.repaint(); }, 200 - (began - this.followMovedAt));
         if (this.contourWait) { this.contourWait = false; setTimeout(() => this.repaint(), CONTOUR_WAIT + 20); }
         // (A context can be lost with no event. Nothing was drawn then, and the page must not take this for a frame.)
         // The page always gets a `frame` event for the first frame that an engine has drawn to its end: a new engine that
@@ -2877,10 +2898,22 @@ export class Engine {
         // frame: in WebKit, one that waits runs before the message of the page that came in the same frame, and about one
         // frame in six was lost while the page called `triggerRepaint()` in each of its frames; #3172.)
         if (idle && !this.wasIdle) {
-            if (typeof document !== 'undefined' && !this.inResize) this.emit({type: 'idle', seq: this.seq});
+            // The fallback fonts of the scripts on the map are looked up for every font of the labels, at every zoom, before a
+            // zoom needs them, in tasks after `idle` and only while the map stays idle (#4532).
+            setTimeout(() => {
+                if (!this.wasIdle) return;
+                if (this.scriptFonts?.[0] !== this.layers) this.scriptFonts = [this.layers, this.layers.flatMap(l => {
+                    if (l.type !== 'symbol' || !l.visible || l.p.font.dd) return [];
+                    const fonts = [];
+                    for (let z = Math.max(0, Math.floor(l.minzoom)); z < Math.min(24, l.maxzoom); z++) if (l.p.field.dd || l.p.field.eval(z) !== '') fonts.push(l.p.font.eval(z));
+                    return fonts;
+                })];
+                this.atlas.warmScripts(this.scriptFonts[1], () => this.wasIdle && !this.lost);
+            });
+            if (typeof document !== 'undefined' && !this.inResize) { this.idleSent = true; this.emit({type: 'idle', seq: this.seq}); }
             else {
                 const seq = this.seq;
-                const send = this.idleSend = () => { if (this.idleSend === send) { this.idleSend = undefined; if (this.wasIdle && seq === this.seq) this.emit({type: 'idle', seq}); } };
+                const send = this.idleSend = () => { if (this.idleSend === send) { this.idleSend = undefined; if (this.wasIdle && seq === this.seq) { this.idleSent = true; this.emit({type: 'idle', seq}); } } };
                 setTimeout(send);
             }
         }

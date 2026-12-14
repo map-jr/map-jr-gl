@@ -1384,6 +1384,28 @@ for (const renderer of renderers) {
         check(`[${renderer}] projection identity: a view larger than the world square keeps zoom 0, and the background is drawn on the square only (#2796)`,
             JSON.stringify(square) === JSON.stringify({zoom: 0, outside: false, inside: true}), JSON.stringify(square));
 
+        // 3b1b. On a pitched map the background covers the world and not the area beyond its top and bottom edges, which
+        // stays transparent as in MapLibre GL JS (#4554). At zoom 1, pitch 60 and bearing 90 (the view of the render test
+        // debug/collision-pitched-wrapped), the top corners of a 500 by 500 px view are beyond the poles. With
+        // renderWorldCopies: false, at zoom 3, pitch 60 and bearing 90 about longitude 170, the middle of the top edge is past
+        // the antimeridian. The alpha is read at that point (3 px below the top edge) and in the middle, at the device ratio.
+        const poles = await page.evaluate(async renderer => {
+            const out = [];
+            for (const [extra, view, x] of [[{}, {center: [0, 0], zoom: 1}, 3], [{renderWorldCopies: false}, {center: [170, 0], zoom: 3}, 250]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:500px;height:500px'}));
+                const host = window.t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {...view, pitch: 60, bearing: 90}, renderer, attribution: false, ...extra});
+                await window.t.idle(host);
+                const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                const k = bmp.width / 500, alpha = (x, y) => g.getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data[3];
+                out.push({beyond: alpha(x, 3), middle: alpha(250, 250)});
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] pitched map: the area beyond the top edge of the world, and past the antimeridian without copies of the world, is transparent, as in MapLibre GL JS (#4554)`,
+            JSON.stringify(poles) === JSON.stringify([{beyond: 0, middle: 255}, {beyond: 0, middle: 255}]), JSON.stringify(poles));
+
         // 3b2. `globalState` of the description (#486): a value replaces the default in `state` of the style, a change in
         // update() changes the paint without a new request of the style, a name left out gives the default back, and a
         // new style gets the values.
@@ -2662,6 +2684,45 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a live point fed at 1 Hz with speed, heading and extrapolate is within 1 m of its true position at each frame, follow keeps it at the center, and a wrong extrapolate or a speed without heading warns (#4363)`,
             extrapolated.frames > 30 && extrapolated.most < 1 && extrapolated.centre[1] > 150 && extrapolated.centre[0] < 100 && extrapolated.wrong && extrapolated.half && !extrapolated.car, JSON.stringify(extrapolated));
+        // While the camera follows a live point, a scaled icon moves with the map by fractions of a pixel, as in an ease. Before,
+        // the frames of a follow were drawn as at rest: the icon stood at whole pixels, so it stepped against the map in every
+        // frame (#4565). The check reads the x of the icon in images of the follow: at whole pixels, its fraction is the same in
+        // each. When the point has stopped, a frame at rest puts the icon at whole pixels again, as before the follow.
+        const followGlide = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const LNG = 10, LAT = 40, SPEED = 2, K = 360 / 40075016.686 / Math.cos(LAT * Math.PI / 180);
+            let T0 = 0;
+            const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 90}, geometry: {type: 'Point', coordinates: [LNG + SPEED * (performance.now() - T0) / 1000 * K, LAT]}});
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [LNG, LAT], zoom: 19},
+                sources: {car: {type: 'geojson', live: {glide: 1000, extrapolate: 1000}}}, images: {red: '<svg viewBox="0 0 12 12"><rect width="12" height="12" fill="#f00"/></svg>'},
+                data: {car: {type: 'Feature', id: 'car', properties: {}, geometry: {type: 'Point', coordinates: [LNG, LAT]}}, pin: {type: 'Point', coordinates: [LNG - 0.00005, LAT + 0.00005]}},
+                layers: [{id: 'pin', type: 'symbol', source: 'pin', layout: {'icon-image': 'red', 'icon-size': 1.3, 'icon-allow-overlap': true}}],
+                follow: {source: 'car', id: 'car'}});
+            await t.idle(host);
+            // (The x of the red icon in an image of the map: the mean of the x of its pixels, weighted by how red each is.)
+            const iconX = async () => {
+                const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                c.drawImage(i, 0, 0);
+                const d = c.getImageData(0, 0, i.width, i.height).data;
+                let sx = 0, sw = 0;
+                for (let k = 0; k < d.length; k += 4) { const w = (255 - d[k + 1]) / 255; sx += (k / 4 % i.width) * w; sw += w; }
+                return sx / sw;
+            };
+            const fraction = x => (x - Math.floor(x)).toFixed(2), still = fraction(await iconX());
+            T0 = performance.now();
+            host.patch({data: {car: located()}});
+            const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), xs = [];
+            await new Promise(r => setTimeout(r, 1200));
+            for (let n = 0; n < 12; n++) { xs.push(await iconX()); await new Promise(r => setTimeout(r, 80)); }
+            clearInterval(timer);
+            // (The point stops one second after its last position, when `extrapolate` ends.)
+            await new Promise(r => setTimeout(r, 2500));
+            const rest = fraction(await iconX());
+            host.destroy(); el.remove();
+            return {moved: +(xs[0] - xs.at(-1)).toFixed(2), fractions: new Set(xs.map(fraction)).size, xs: xs.map(x => +x.toFixed(2)), still, rest};
+        }, renderer);
+        check(`[${renderer}] a scaled icon moves by fractions of a pixel while the camera follows a live point, and stands at whole pixels when the point stops (#4565)`,
+            followGlide.moved > 3 && followGlide.fractions >= 4 && followGlide.rest === followGlide.still, JSON.stringify(followGlide));
         // The time of the frame in the camera report is the same on the page and in a worker when the clocks of the two threads
         // disagree. A step of the system clock between the load of the page and the start of the worker does that, because
         // each thread fixes its `performance.timeOrigin` when it starts: on loaded CI runners the clock of the page was 0.8 s
@@ -2715,6 +2776,41 @@ for (const renderer of renderers) {
             } finally { window.Worker = W; }
         }, renderer);
         check(`[${renderer}] a live point whose positions reach the engine 500 ms late is within 1 m of its true position (#4473)`, lateLive.frames > 30 && lateLive.most < 1, JSON.stringify(lateLive));
+        // The same point when the engine starts again while the camera follows the point (a lost WebGL context here; a move
+        // from the worker to the main thread does the same): the new engine gets the last position with the time that the page
+        // made it, so the point is not drawn behind by the age of that position (#4492). The context is lost 0.5 s after the
+        // second position, at a time that the check sets. (The main renderer, whose context the page can reach: the watchdog of
+        // a worker moves a map at a time that depends on the runner, and a worker that stalled makes the later maps of the page
+        // start on the main thread, #4196.)
+        if (renderer === 'main') {
+            const restarted = await page.evaluate(async () => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+                const LNG = 10, LAT = 40, SPEED = 5, M = 40075016.686 / 360;
+                let T0 = performance.now();
+                const truth = now => LAT + SPEED * (now - T0) / 1000 / M;
+                const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 0}, geometry: {type: 'Point', coordinates: [LNG, truth(performance.now())]}});
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer: 'main', attribution: false, initialView: {center: [LNG, LAT], zoom: 18},
+                    sources: {car: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}}, layers: [{id: 'car', type: 'circle', source: 'car', paint: {'circle-radius': 8}}],
+                    data: {car: {type: 'FeatureCollection', features: []}}, follow: {source: 'car', id: 'car'}});
+                try {
+                    await t.idle(host);
+                    T0 = performance.now();
+                    host.patch({data: {car: located()}});
+                    const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), errors = [];
+                    let lostAt = null, restoredAt = null;
+                    host._map.once('webglcontextrestored', () => { restoredAt = Math.round(performance.now() - T0); });
+                    const off = host.state.subscribe(s => s.view.center, c => { const at = host._map.cameraAt - Date.now() + performance.now(); if (lostAt !== null && at - T0 > lostAt) errors.push(Math.abs(c[1] - truth(at)) * M); });
+                    await new Promise(r => setTimeout(r, 1500));
+                    lostAt = Math.round(performance.now() - T0);
+                    host._map.getCanvas().getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+                    await new Promise(r => setTimeout(r, 3000));
+                    clearInterval(timer); off();
+                    return {lostAt, restoredAt, after: errors.length, most: +Math.max(...errors).toFixed(2)};
+                } finally { host.destroy(); el.remove(); }
+            });
+            check(`[${renderer}] a live point that the camera follows is within 1 m of its true position after the engine starts again (#4492)`,
+                restarted.restoredAt > restarted.lostAt && restarted.after > 30 && restarted.most < 1, JSON.stringify(restarted));
+        }
         // The geolocate control of the main entry draws its dot and its accuracy circle as a live point (#4364), with the
         // position of the browser's geolocation emulation: a click locks on the position at zoom 15, a new position glides
         // in 1 s while the camera follows the dot, a drag ends the lock and the follow, and a click turns tracking off.

@@ -1196,8 +1196,13 @@ export function* placing(
                         const a = frame[0], b = frame[1], c = frame[2], d = frame[3];
                         textAngle = Math.atan2(b, a);
                         flatFrames = [];
+                        // At an anchor of `text-variable-anchor` or `text-variable-anchor-offset`, MapLibre GL JS draws the shift
+                        // from the anchor at the text size times the perspective ratio of the screen (`ratio`), while the glyphs
+                        // have `flatSize` (`updateVariableAnchorsForBucket`): a far text sits nearer its anchor than its size
+                        // gives (#4149). `dk` takes the shift there; the box keeps its own shift (see `bk` below).
+                        const dk = anchors.length ? ratio / tgk : 1;
                         for (let i = 0; i < nc * 2; i += 2) {
-                            const g = frameAt(frame, cand[i], cand[i + 1]);
+                            const g = frameAt(frame, cand[i] * dk, cand[i + 1] * dk);
                             gcand[i] = cand[i]; gcand[i + 1] = cand[i + 1];
                             flatFrames.push(g[0]); cand[i] = g[1]; cand[i + 1] = g[2];
                         }
@@ -1271,7 +1276,10 @@ export function* placing(
                     }
                 }
                 if (hasText && !textBox && !bent && missed) rejected?.push([...missed, anchors.length > 1 ? 2 : line && !l.upright ? 1 : 0]);
-                if (hasText && !textBox && !bent && !(meta && l.textOptional)) continue;
+                // (For `showCollisionBoxes`, a label whose text is rejected shows the box of its icon in red too, as in MapLibre GL JS,
+                // which draws the boxes of every symbol. An icon that `icon-text-fit` fits to that text has no box here.)
+                const dropped = hasText && !textBox && !bent && !(meta && l.textOptional);
+                if (dropped && !(rejected && ic && ic.fit === 'none')) continue;
                 if (!textBox && vstart < Infinity) { w = hw; h = hh; }
 
                 let icon: PlacedIcon | undefined, iconBox: Box | null = null;
@@ -1322,6 +1330,7 @@ export function* placing(
                         const g = flatSize(tr, depth) / k, ux = held.bx - cx, uy = held.by - cy, bc = Math.cos(base + rot), bs = Math.sin(base + rot);
                         box = groundBox(S, iw * g, ih * g, (point ? dx : ux * bc + uy * bs) * g, (point ? dy : uy * bc - ux * bs) * g);
                     }
+                    if (dropped) { rejected!.push([...box, 0]); continue; }
                     if (inView(box) && (ic.overlap || !grid.hitsBox(box))) {
                         iconBox = box;
                         icon = {x: bx, y: by, w: iw, h: ih, angle, frame: iframe, merc, fixedSize: L.fixedSize, img: meta, custom: meta.custom, name: ic.name, gx, gy, tt: itt, opacity: ic.opacity, color: meta.sdf ? ic.color : undefined, k: isize / meta.pixelRatio};

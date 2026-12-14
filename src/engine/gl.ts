@@ -777,6 +777,8 @@ export interface DemRef { tex: WebGLTexture; rect: [number, number, number, numb
 /** One tile of the 3D ground: where it is, the flat map view drawn onto it, and the heights that shape it. */
 export interface TerrainTile {
     id: TileID; key: string; matrix: Float32Array;
+    /** The size of the picture in pixels when the camera is still: 1024, or 2048 where MapLibre GL JS draws the tile with more detail (see `terrainTiles`). */
+    size: number;
     /** A straight-down view of exactly this tile, and what each source contributes to it. */
     view: Transform; items: Map<string, RenderItem<GLTile>[]>;
     /** Changes whenever the picture on this tile would. */
@@ -825,6 +827,12 @@ export interface Scene {
     sky?: Sky;
     /** True while the camera moves. */
     moving?: boolean;
+    /**
+     * True while the camera moves, a follow of a live point included: images, labels and raster tiles are drawn at fractions
+     * of a pixel then, and at whole pixels at rest. (`moving` leaves out the follow, so that 3D terrain does not keep a map that
+     * follows a point from `idle`; #4565.)
+     */
+    glide?: boolean;
     /** Looks up a sprite or runtime image by name, for patterns. */
     icon?: IconOf;
     /**
@@ -1313,7 +1321,7 @@ export class GLRenderer {
                     gl.uniform4f(u.u_color, color[0], color[1], color[2], color[3]);
                     gl.uniform1i(u.u_img, 0);
                     gl.uniform1f(u.u_nearest, this.iconNearest(L, tr, this.turning) ? 1 : 0);
-                    gl.uniform1f(u.u_moving, s.moving ? 1 : 0);
+                    gl.uniform1f(u.u_moving, s.glide ? 1 : 0);
                 }
                 this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
                 this.placeTile(u, it.id, moveTile(it, move[0], move[1]), [move[0] / it.scale, move[1] / it.scale]);
@@ -1651,7 +1659,12 @@ export class GLRenderer {
                 continue;
             }
             // A background-pattern that is set but names no image (also "") draws nothing; only an unset one draws the color.
-            if (L.type === 'background' && L.p.pattern.eval(zoom) != null || L.type === 'background' && !this.proj.wraps) {
+            // On a pitched map without terrain whose view reaches past the top or bottom edge of the world (or past the
+            // antimeridian without copies of the world), the color is drawn tile by tile too, so that the area beyond that
+            // edge stays clear, as in MapLibre GL JS (#4554). (Other views keep the band below, which reaches the far plane:
+            // the tiles end at the horizon, a row of pixels short at a pitch of 85.)
+            if (L.type === 'background' && (L.p.pattern.eval(zoom) != null || !this.proj.wraps || tr.pitch > 0 && !tr.globeness && !s.terrain && tr.underside() === null
+                && [[0, 0], [tr.width, 0], [0, tr.height], [tr.width, tr.height]].some(([x, y]) => { const [mx, my] = tr.screenToMerc(x, y); return my < 0 || my > 1 || !tr.copies && (mx < 0 || mx > 1); }))) {
                 const name = L.p.pattern.eval(zoom), place = name != null ? pattern(name, L.p.opacity.eval(zoom)) : null;
                 if (name != null && !place) continue;
                 gl.bindVertexArray(this.quad);
@@ -1732,7 +1745,7 @@ export class GLRenderer {
                     if (o < 1) this.fading = true;
                     if (o !== last) { adjust!(o); last = o; }
                     let m = it.matrix4;
-                    if (pass === 'all' && !s.moving && !this.globe) {
+                    if (pass === 'all' && !s.glide && !this.globe) {
                         const a = -tr.turn * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a), xs = tr.width % 2 / 2, ys = tr.height % 2 / 2;
                         snap ??= [tr.mx * tr.worldSize + cos * xs + sin * ys, tr.my * tr.worldSize + cos * ys + sin * xs].map(v => (v -= Math.round(v)) > 0.5 ? v - 1 : v);
                         const x = snap[0] / it.scale, y = snap[1] / it.scale;
@@ -2577,7 +2590,7 @@ export class GLRenderer {
                 // Plain icons are one quad; stretched ones are a grid whose fixed cells keep their size.
                 // (On the globe a plain icon has a border of one transparent pixel of the image: see `groundBorder`.)
                 // (`z` is the icon-size, against which MapLibre GL JS measures the halo of a distance field (`fontScale`), not the pixelRatio of the image: #4382.)
-                const pr = lookup?.(i.name)?.pixelRatio, z = i.k * (pr ?? 1), sharp = !i.color && nearest(layer, false) && pr === dpr, glide = !!s?.moving && (!!labels[j].shaped || !sharp), up = i.angle === 0 && !i.color && !glide;
+                const pr = lookup?.(i.name)?.pixelRatio, z = i.k * (pr ?? 1), sharp = !i.color && nearest(layer, false) && pr === dpr, glide = !!s?.glide && (!!labels[j].shaped || !sharp), up = i.angle === 0 && !i.color && !glide;
                 const gc = i.corners, fit = !!(i.gx || i.gy) && (glide || !sharp), ex = gc && !i.gx && !i.gy && !i.color ? 1 / sw : 0, ey = ex && 1 / sh;
                 let gx = i.gx ?? [-sw * ex, -i.w * ex, sw * (1 + ex), i.w * (1 + ex)], gy = i.gy ?? [-sh * ey, -i.h * ey, sh * (1 + ey), i.h * (1 + ey)];
                 // An icon that `icon-text-fit` stretches has a cell of one transparent texel on each side, as the padding of
@@ -2641,7 +2654,7 @@ export class GLRenderer {
                 // moves, the images of a label with an icon move with its text and its icon, as the icon does above, and so do
                 // the images that do not read single texels then, as their glyphs do (#4078). An image takes `text-opacity`,
                 // also a value for each feature (`LabelSrc.op`), as in MapLibre GL JS; #3515.)
-                const glide = !!s?.moving && (!!l.icon || !nearest(l.layer, true)), fade = Math.min(1, l.opacity) * Math.min(1, (this.paint.get(l.layer) ?? NO_PAINT)[4] ?? (l.alpha ?? 1) * (l.src.op ?? 1)) * 0.999, near = !glide && nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr && !glide;
+                const glide = !!s?.glide && (!!l.icon || !nearest(l.layer, true)), fade = Math.min(1, l.opacity) * Math.min(1, (this.paint.get(l.layer) ?? NO_PAINT)[4] ?? (l.alpha ?? 1) * (l.src.op ?? 1)) * 0.999, near = !glide && nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr && !glide;
                 // One image of the text, centered at (cx, cy) from the anchor of the label, w by h pixels. Where MapLibre GL JS
                 // reads single texels of the images in text (`near`), it does so at any pixel ratio of the image and does not
                 // round their place to a pixel, so neither does this (#1738).
