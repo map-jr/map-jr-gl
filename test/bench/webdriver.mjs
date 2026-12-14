@@ -50,7 +50,7 @@ mkdirSync(out, {recursive: true});
 const phone = /^(ios|android)$/i.test(String(caps.platformName ?? caps['appium:platformName'] ?? ''));
 const target = new URL(benchURL);
 if (phone && target.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(target.hostname)) {
-    console.error(`[bench] ${target.origin} is an http page, and a phone does not measure well on it: Safari on iOS 27 runs JavaScript without the JIT there. Use https, for example BENCH_URL=https://map-jr.org/bench or a tunnel (cloudflared tunnel --url http://localhost:8000).`);
+    console.error(`[bench] ${target.origin} is an http page, and a phone does not measure well on it: Safari on iOS 27 runs JavaScript without the JIT there. Use https, for example BENCH_URL=https://map-jr.org/bench or the https server of the demo (BENCH_URL=https://<address of this machine>:8443/bench; see "Opening the demo on a phone over https" in docs/development.md).`);
     process.exit(1);
 }
 
