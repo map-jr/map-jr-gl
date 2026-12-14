@@ -7015,12 +7015,14 @@ else {
                 }
                 return +(ink / cells).toFixed(2);
             };
-            // (Waits until the state has the new center, and then until the map is idle.)
-            const go = async center => {
+            // (Waits until the state has the new center and is idle, or gives false after 120 s. Until the map draws the first
+            // frame of the jump, the state keeps the old view and its `idle`. With WebGL in software on a loaded runner, that frame
+            // came up to 27 s after `moveTo`: the wait of 5 s for the center that this check had before ran out, and the picture
+            // was taken of the labels of the view away, carried back to the center (#4497).)
+            const go = center => {
                 host.moveTo({center, zoom: 12});
-                for (let i = 0; i < 100 && Math.hypot(host.state.get().view.center[0] - center[0], host.state.get().view.center[1] - center[1]) > 1e-9; i++) await new Promise(r => setTimeout(r, 50));
-                await new Promise(r => setTimeout(r, 100));
-                return idle();
+                const there = s => s.idle && Math.hypot(s.view.center[0] - center[0], s.view.center[1] - center[1]) <= 1e-9;
+                return Promise.race([new Promise(r => { if (there(host.state.get())) r(true); const off = host.state.subscribe(s => there(s), v => { if (v) { off(); r(true); } }); }), new Promise(r => setTimeout(() => r(false), 120000))]);
             };
             const first = await idle(), before = await pixels(), idles = [], changed = [];
             // (Each placement of a view that does not fit empties the atlas: the warning comes once all the same.)
