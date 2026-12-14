@@ -17,16 +17,16 @@ no pull requests.
   MapLibre GL JS no longer changes the look of the map. `@map-jr/map-jr-gl/maplibre-compat` keeps both names ([#4510]).
 - `@map-jr/map-jr-gl/server`: the key of the style for the first view is `map-jr:first-view`, in the `metadata` of a layer
   and of the root of the style. The render ignores `map-jr:ssr` with no message. Rename the key in your styles; the
-  styles of `https://styles.map-jr.org/1/` have the new key ([#4577]).
+  styles of `https://styles.map-jr.org/1/` have the new key ([#4591]).
 - `@map-jr/map-jr-gl/server`: `renderToSVG` and `renderToImage` draw the style as the map draws it, and no longer apply
   `map-jr:first-view` of the style or its `simplify` and `minSize`. To get the lighter render, pass `firstView: true`,
   or an object such as `firstView: {precision: 2}`. `renderFirstView`, `renderElement` and the `ssr` prop apply the key
-  as before ([#4577]).
+  as before ([#4591]).
 - The module for Nuxt: `<MapJrImage>` draws all the layers of the style. Add the prop `first-view` for the lighter
   image of the first view. An image without `first-view` keeps its hash but is now the full style, so a cache or a
-  prerendered output from an earlier version keeps the lighter image until it is cleared ([#4577]).
-- `@map-jr/map-jr-gl/controls`: the option `preview.ssr` of `styles()` is `preview.firstView` ([#4577]).
-- `@map-jr/map-jr-gl/server`: the type `SSROverrides` (the values of `overrides`) is `FirstViewOverrides` ([#4577]).
+  prerendered output from an earlier version keeps the lighter image until it is cleared ([#4591]).
+- `@map-jr/map-jr-gl/controls`: the option `preview.ssr` of `styles()` is `preview.firstView` ([#4591]).
+- `@map-jr/map-jr-gl/server`: the type `SSROverrides` (the values of `overrides`) is `FirstViewOverrides` ([#4591]).
 
 ## 0.14.0 (2026-12-13)
 
@@ -271,7 +271,7 @@ This entry covers the changes after 0.13.0 (the tag `v0.13.0`).
 [#4490]: https://github.com/map-jr/map-jr-gl/pull/4490
 [#4494]: https://github.com/map-jr/map-jr-gl/pull/4494
 [#4510]: https://github.com/map-jr/map-jr-gl/pull/4510
-[#4577]: https://github.com/map-jr/map-jr-gl/issues/4577
+[#4591]: https://github.com/map-jr/map-jr-gl/pull/4591
 
 ## 0.13.0 (2026-12-08)
 
