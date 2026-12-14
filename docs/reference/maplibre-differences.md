@@ -156,7 +156,8 @@ MapLibre GL JS 6.21 has neither form.
 - `map.preload(view, {timeout})` requests the tiles of a view and returns a promise of `true` when they have arrived,
   or of `false` after `timeout` (default 5000 ms) or when a newer call or a move came first. `view` has the fields of
   `jumpTo`, or `bounds` with the `padding` and `maxZoom` of the fit, as in `fitBounds`.
-- The option `preload` of `jumpTo`, `easeTo`, `flyTo`, `fitBounds` and `fitScreenCoordinates` makes the camera wait at the start until the tiles of the end view have arrived (and, for a flight,
+- The option `preload` of `jumpTo`, `easeTo`, `flyTo`, `fitBounds`, `fitScreenCoordinates`, `panTo`, `panBy`, `zoomTo`,
+  `zoomIn`, `zoomOut`, `rotateTo`, `resetNorth` and `resetNorthPitch` makes the camera wait at the start until the tiles of the end view have arrived (and, for a flight,
   the coarse tiles of its path). A number is the longest wait in milliseconds, and `true` waits up to 1000 ms. A move
   that ends a running move or gesture ignores the option and starts at once.
 - A `jumpTo` with `preload` that waits is an ease of 1 ms: its events fire when the camera moves after the wait,

@@ -34,6 +34,10 @@ map.state.subscribe(state => {
 
 // Positions as input.
 map.moveTo({center: NYC, zoom: 12, duration: 300});
+map.moveTo({center: NYC, zoom: 12, fly: {curve: 1.2}, preload: true}); map.fitBounds([[-74.1, 40.6], [-73.9, 40.8]], {preload: 500});
+map.preload({center: NYC, zoom: 12}, {timeout: 3000}).then(ok => ok.valueOf());
+// @ts-expect-error `preload` of a move is at the top level since #4114, not in `fly`
+map.moveTo({center: NYC, fly: {preload: true}});
 map.project(NYC).x.toFixed(0);
 map.queryElevation(NYC).then(metres => metres?.toFixed(0));
 map.queryElevation(NYC, {source: 'dem', zoom: 12}).then(metres => metres?.toFixed(0));
