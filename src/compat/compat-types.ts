@@ -134,7 +134,7 @@ export type CustomLayerProjectionDataParams = {tileID: {canonical: {x: number; y
 /**
  * What `render` and `prerender` of a custom layer get: the fields of MapLibre GL JS 6, with values that put a point on
  * the same pixel. The near and the far plane, and so the depth, differ (see docs/reference/maplibre-differences.md). The
- * matrices are `Float64Array`s. `renderTerrainHeightMap` is never set.
+ * matrices are `Float64Array`s.
  */
 export type CustomRenderMethodInput = {
     farZ: number; nearZ: number; /** The vertical field of view in radians. */ fov: number;
@@ -147,8 +147,15 @@ export type CustomRenderMethodInput = {
     defaultProjectionData: ProjectionData;
     /** The projection of one tile: `mainMatrix` maps tile units (0 to 8192) to clip space. */
     getProjectionData(params: CustomLayerProjectionDataParams): ProjectionData;
-    renderTerrainHeightMap?: undefined;
+    /**
+     * Only in `prerender` with 3D terrain: draws the heights of the ground tiles of the frame into `target.texture`,
+     * which a framebuffer must be able to draw into (`RGBA32F` with `EXT_color_buffer_float`). Red is the height in
+     * meters with the exaggeration, alpha is 1 where the ground has heights, and the first row is the south edge.
+     */
+    renderTerrainHeightMap?: (target: TerrainHeightMapTarget) => void;
 };
+/** The texture of `renderTerrainHeightMap` and its area: `[minX, minY, maxX, maxY]` in `MercatorCoordinate` units, with x counting world copies. */
+export type TerrainHeightMapTarget = {texture: WebGLTexture; width: number; height: number; bounds: [number, number, number, number]};
 export type CustomRenderMethod = (gl: WebGL2RenderingContext, options: CustomRenderMethodInput) => void;
 /** What `renderToTerrainTile` of a custom layer gets: the ground tile, and the size of its picture in pixels. */
 export type CustomTerrainRenderInput = {tileID: {canonical: {x: number; y: number; z: number}; wrap: number}; width: number; height: number};
