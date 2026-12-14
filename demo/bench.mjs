@@ -4,7 +4,7 @@
 // The query of the page (test/bench/browsers.mjs and test/bench/webdriver.mjs use it):
 //   auto              runs the scenarios that are checked when the page opens, and sets window.benchResults at the end
 //   runs=N            the number of runs of each scenario (the default is 3)
-//   seconds=S         the length of each animation in seconds (the default is 5; the camera parts take 0.6 × S each)
+//   seconds=S         the length of each animation in seconds (the default is 5; the parts of the camera and dense-label scenarios take 0.6 × S each)
 //   only=text         only the scenarios whose id or name contains the text, for example only=terrain
 //   skip=a,b          leaves out the scenarios with these ids, for example skip=markers10000,terrain
 //   nomarkers         leaves out the marker scenarios
@@ -279,6 +279,28 @@ const camera = ratio => ({id: ratio ? 'camera' + ratio : 'camera', name: ratio ?
 // returns {values, steps?} for one run and removes its maps.
 const cam = (key, label) => [[key + 'Fps', `${label}: frames per second`, 'fps', 1], [key + 'Gap', `${label}: median frame gap`, 'ms', 1], [key + 'P90', `${label}: 90th percentile frame gap`, 'ms', 1], [key + 'Worst', `${label}: worst frame gap`, 'ms', 0]];
 const camValues = (key, f) => ({[key + 'Fps']: f.fps, [key + 'Gap']: f.gap, [key + 'P90']: f.p90, [key + 'Worst']: f.worst});
+/**
+ * The names of the places in their local script: each label of the style that shows the Latin name (Liberty takes
+ * `name:latin` and `name_en`) shows `name` instead, so that Cairo has Arabic labels and Tokyo has Japanese ones.
+ */
+function localNames(style) {
+    for (const l of style.layers) {
+        const field = l.layout?.['text-field'];
+        if (field && /name:latin|name_en|name:en/.test(JSON.stringify(field))) l.layout['text-field'] = ['coalesce', ['get', 'name'], field];
+    }
+    return style;
+}
+const CAIRO = [31.2357, 30.0444], TOKYO = [139.7671, 35.6812];
+/** Frames of a list of animations one after the other, counted as one part: each step is {to, ms} for easeTo. */
+async function animateSteps(map, steps) {
+    const f = frames(map).start();
+    // (map.benchIdle is the first idle after the last step starts.)
+    for (const {to, ms} of steps) { map.benchIdle = nextIdle(map); map.easeTo({...to, duration: ms, essential: true}); await sleep(ms); }
+    return f.stop();
+}
+/** Jumps to a view and waits until the map is idle there. */
+async function jumpSettled(map, ids, view) { const armed = nextIdle(map); map.jumpTo(view); await settle(map, ids, armed); await sleep(300); }
+const dense = (key, label) => cam(key, label).filter(m => !m[0].endsWith('Gap'));
 const TERRAIN_VIEW = {center: [7.70, 45.99], zoom: 12, pitch: 60, bearing: 20}, TERRAIN_END = {center: [7.66, 45.975], zoom: 13.2, bearing: 110, pitch: 60};
 
 const scenarios = [
@@ -310,6 +332,28 @@ const scenarios = [
             await sleep(300);
             const f = await animate(map, {center: [50, 30]}); map.remove();
             return {values: {load, ...camValues('turn', f)}};
+        }},
+    // The places where frames stalled on 2026-12-14 (#4559), where every camera scenario at New York showed none:
+    // labels in Arabic and Japanese, a tilted map with many labels, and a fast zoom that builds many tiles in turn.
+    {id: 'dense', name: 'Dense labels', note: 'the names in the local script; Cairo at zoom 15 and pitch 60: a pan, then a turn; Tokyo: a zoom in from 11 to 15 and a pitch sweep 0 → 60 → 0 at 15; a fast zoom from 3 to 15 at Tokyo',
+        measures: [...dense('cairoPan', 'Cairo pan'), ...dense('cairoTurn', 'Cairo turn'), ...dense('tokyoZoom', 'Tokyo zoom in'), ...dense('tokyoPitch', 'Tokyo pitch sweep'), ...dense('fastZoom', 'Fast zoom from 3 to 15')],
+        async run(lib) {
+            const {map, ids} = await loaded(lib, {style: localNames(await loadStyle()), view: {center: CAIRO, zoom: 15, pitch: 60, bearing: 0}}), part = SECONDS * 600, values = {};
+            try {
+                await sleep(300);
+                Object.assign(values, camValues('cairoPan', await animate(map, {center: [31.2457, 30.0524]}, part)));
+                await settle(map, ids, map.benchIdle);
+                Object.assign(values, camValues('cairoTurn', await animate(map, {bearing: 90}, part)));
+                await settle(map, ids, map.benchIdle);
+                await jumpSettled(map, ids, {center: TOKYO, zoom: 11, pitch: 0, bearing: 0});
+                Object.assign(values, camValues('tokyoZoom', await animate(map, {zoom: 15}, part)));
+                await settle(map, ids, map.benchIdle);
+                Object.assign(values, camValues('tokyoPitch', await animateSteps(map, [{to: {pitch: 60}, ms: part / 2}, {to: {pitch: 0}, ms: part / 2}])));
+                await settle(map, ids, map.benchIdle);
+                await jumpSettled(map, ids, {center: TOKYO, zoom: 3, pitch: 0, bearing: 0});
+                Object.assign(values, camValues('fastZoom', await animate(map, {zoom: 15}, part)));
+            } finally { map.remove(); }
+            return {values};
         }},
     camera(), camera(2), camera(3),
     ...[1000, 10000].map(n => ({id: 'markers' + n, name: `${n.toLocaleString('en')} markers`, note: 'MapLibre GL JS: Marker (DOM); this library: a marker layer', skip: q.has('nomarkers'), markers: true,
