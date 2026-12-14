@@ -404,8 +404,9 @@ void main() {
     // search of the pixels nearby, within the place of the glyph on the canvas (v_box). The radius of the field is
     // SDF_RADIUS times the scale of the glyph (v_res, see `Glyph.res`). A pixel 6 or more pixels out, or 2 or more
     // pixels in, each times v_res, has the value 0 or 255, so the search goes no farther. A pixel that is less than half
-    // covered looks for the nearest ink, ring by ring, and stops at a ring that cannot be nearer; the others look for
-    // the nearest pixel that is not covered.
+    // covered looks for the nearest ink in the square of that radius, in two passes, because the squared distance is
+    // separable: the program `glyphRow` (ROW) finds the nearest ink in the row of each pixel, and this program the nearest
+    // of the rows above and below (#4563). The others look for the nearest pixel that is not covered.
     // The coverage is raised to a power (u_cover). For a style without glyphs, MapLibre GL JS draws the glyphs from local
     // fonts too (TinySDF at 48 px), and puts the edge where the coverage to the power 1 / 2.2 is a half: 0.28 pixels out at
     // 48 px. A glyph drawn at 48 px (v_res 2) takes that power, and a glyph drawn at 24 px takes 0.75, which moves the edge
@@ -413,7 +414,12 @@ void main() {
     // keeps the power 1, as the edge of a glyph file is where the coverage is a half.
     glyphSdf: [`uniform vec2 u_size; layout(location=0) in vec4 a_v; layout(location=1) in vec4 a_box; layout(location=2) in float a_res; out vec2 v_src; flat out vec4 v_box; flat out int v_res;
 void main() { v_src = a_v.zw; v_box = a_box; v_res = int(a_res); gl_Position = vec4(a_v.xy / u_size * 2.0 - 1.0, 0.0, 1.0); }`, `
-uniform sampler2D u_cov; uniform vec2 u_cover; in vec2 v_src; flat in vec4 v_box; flat in int v_res; out vec4 o;
+uniform sampler2D u_cov; uniform vec2 u_cover; in vec2 v_src; flat in vec4 v_box; flat in int v_res;
+#ifdef ROW
+out uint h; vec4 o;
+#else
+uniform highp usampler2D u_row; out vec4 o;
+#endif
 ivec2 lo, hi;
 // (pow of 0 is not 0 on every GPU, and SwiftShader gives each empty pixel a little ink: an empty pixel stays 0.)
 float cov(ivec2 q) {
@@ -424,15 +430,19 @@ float cov(ivec2 q) {
 void main() {
   ivec2 p = ivec2(floor(v_src));
   lo = ivec2(v_box.xy); hi = ivec2(v_box.zw) - 1;
-  float a = cov(p), best = 1e20, dist;
+  int R = 6 * v_res;
+  float best = 1e20, dist;
+#ifdef ROW
+  for (int x = -R; x <= R; x++) {
+    float c = cov(p + ivec2(x, 0));
+    if (c > 0.0) best = min(best, float(x * x) + (c < 1.0 ? pow(max(0.0, 0.5 - c), 2.0) : 0.0));
+  }
+  h = floatBitsToUint(best);
+}
+#else
+  float a = cov(p);
   if (a <= 0.5) {
-    if (a > 0.0) best = pow(0.5 - a, 2.0);
-    for (int r = 1; r <= 6 * v_res && best > float(r * r); r++) for (int i = 0; i < 8 * r; i++) {
-      int t = i % (2 * r) - r, side = i / (2 * r);
-      ivec2 d = side == 0 ? ivec2(t, -r) : side == 1 ? ivec2(r, t) : side == 2 ? ivec2(-t, r) : ivec2(-r, -t);
-      float c = cov(p + d);
-      if (c > 0.0) best = min(best, float(d.x * d.x + d.y * d.y) + (c < 1.0 ? pow(max(0.0, 0.5 - c), 2.0) : 0.0));
-    }
+    for (int y = max(-R, lo.y - p.y); y <= min(R, hi.y - p.y); y++) best = min(best, float(y * y) + uintBitsToFloat(texelFetch(u_row, p + ivec2(0, y), 0).r));
     dist = sqrt(best);
   } else {
     if (a < 1.0) best = pow(a - 0.5, 2.0);
@@ -443,7 +453,8 @@ void main() {
     dist = -sqrt(best);
   }
   o = vec4(clamp(floor(255.5 - 255.0 * (dist / float(${SDF_RADIUS} * v_res) + 0.25)), 0.0, 255.0) / 255.0, 0.0, 0.0, 1.0);
-}`],
+}
+#endif`],
 
     // Buildings: roofs and walls with a height in meters and a baked light level.
     extrusion: [`${VS_COMMON} ${TERRAIN_GLSL}
@@ -641,7 +652,7 @@ void main() {
  * the atmosphere of the globe, which the renderer adds from the part of the globe (see `linkGlobe`), `space` and `stars`,
  * the space around it, which it adds from the part `space` (see `drawSky`), or one of the layer types that the part `layers` adds (see layers-more.ts).
  */
-type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'sphere' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
+type ProgramName = keyof typeof BUILTIN | 'glyphRow' | 'lineStep' | 'linePattern' | 'sphere' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
 /**
  * The second order of a frame on the globe (see `groundFrame` in placement.ts) at the point (u, v) of a symbol: for
  * x on the screen with k = 0, for y with k = 1. Without it (Mercator, a frame of four numbers, no frame) it is 0.
@@ -649,13 +660,16 @@ type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'sphere' 
 const second = (q: number[] | undefined, k: number, u: number, v: number) => q && q.length > 4 ? q[4 + k] * u * u + q[6 + k] * u * v + q[8 + k] * v * v : 0;
 /** The shaders of each program. The part for elevation data adds the program `terrain` when it loads (#1849), the globe adds `halo`, and the part `layers` adds the programs of its layer types (#2215). */
 /** The built-in programs that each type of layer draws with first (see `linkNew`). */
-const PROGRAMS_OF: Record<string, ProgramName[]> = {background: ['fill'], fill: ['fill', 'edge'], line: ['line'], symbol: ['text', 'glyphSdf', 'sprite'], circle: ['circle'], 'fill-extrusion': ['extrusion'], raster: ['raster']};
+const PROGRAMS_OF: Record<string, ProgramName[]> = {background: ['fill'], fill: ['fill', 'edge'], line: ['line'], symbol: ['text', 'glyphRow', 'glyphSdf', 'sprite'], circle: ['circle'], 'fill-extrusion': ['extrusion'], raster: ['raster']};
 // (A copy, so that `BUILTIN` keeps only the built-in programs: `linkNew` tells by it which programs a part has added; #4175.)
 export const SHADERS: Partial<Record<ProgramName, string[]>> & typeof BUILTIN = {...BUILTIN};
 // A line with a `step` gradient has a program of its own, which is linked at its first use and not with the others:
 // SwiftShader (WebGL without a GPU) spends the time of the search of the stops on each pixel of every line, even where
 // a branch skips it. In the line program that made a quad of 1000 x 700 pixels 35% slower to draw (#1808).
 SHADERS.lineStep = [SHADERS.line[0], '#define STEPS\n' + SHADERS.line[1]];
+// (The first pass of the distance field of the glyphs that the canvas drew: see `glyphSdf`. It draws at the place of each glyph on the
+// canvas. It links with the programs of the symbol layers, see `PROGRAMS_OF`, or at its first use.)
+SHADERS.glyphRow = [SHADERS.glyphSdf[0].replace('a_v.xy', 'a_v.zw'), '#define ROW\n' + SHADERS.glyphSdf[1]];
 // (A line layer with a line-pattern has its own program, so that a plain line does not pay for the pattern in software GL.)
 SHADERS.linePattern = [SHADERS.line[0], '#define PATTERN\n' + SHADERS.line[1]];
 // (The depth of the sphere of the globe for the '3d' custom layers, at the depth of the buildings: see `sphereDepth`.)
@@ -912,6 +926,8 @@ export class GLRenderer {
     /** The canvas of the glyph atlas as a texture, and the quads that take its glyphs into the atlas. */
     private coverageTex?: WebGLTexture;
     private coverageSize = [0, 0];
+    /** For each pixel of the canvas, the distance to the nearest ink in its row, as a float (the first pass of `glyphSdf`). */
+    private rowTex?: WebGLTexture;
     private sdfVao?: WebGLVertexArrayObject;
     private sdfBuf?: WebGLBuffer;
     private spriteTex: WebGLTexture;
@@ -920,7 +936,8 @@ export class GLRenderer {
     private spriteSize = 256;
     private iconTex: WebGLTexture;
     private iconSize: [number, number] = [1, 1];
-    private newTexture: () => WebGLTexture;
+    /** (`filter`: the filter of both sizes; LINEAR when not given.) */
+    private newTexture: (filter?: number) => WebGLTexture;
     private fbo: WebGLFramebuffer;
     private dpr = 1;
     /** The largest anisotropy of a texture filter (EXT_texture_filter_anisotropic), or 0 without the extension. */
@@ -966,11 +983,11 @@ export class GLRenderer {
         }
         gl.bindVertexArray(null);
 
-        const tex = () => {
+        const tex = (filter: number = gl.LINEAR) => {
             const t = gl.createTexture()!;
             gl.bindTexture(gl.TEXTURE_2D, t);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
             return t;
@@ -1032,7 +1049,7 @@ export class GLRenderer {
         }
         // (0x91B1 is COMPLETION_STATUS_KHR, which does not wait for the compile.)
         this.linkedAll ||= this.parallel && Object.values(this.programs).every(p => !p.shaders || this.gl.getProgramParameter(p.prog, 0x91B1));
-        for (const n in SHADERS) if ((this.linkedAll || this.parallel && !(n in BUILTIN)) && !['lineStep', 'linePattern', 'sphere'].includes(n)) this.start(n as ProgramName);
+        for (const n in SHADERS) if ((this.linkedAll || this.parallel && !(n in BUILTIN)) && !['lineStep', 'linePattern', 'sphere', 'glyphRow'].includes(n)) this.start(n as ProgramName);
         // (A map whose style has the globe and that shows Mercator at this zoom: the variants are linked when it zooms out.)
         if (this.linkedAll && s.tr.globe) this.linkGlobe(s.tr.globe);
     }
@@ -2194,14 +2211,12 @@ export class GLRenderer {
         const gl = this.gl;
         let ramp = this.ramps.get(pixels);
         if (!ramp) {
-            ramp = this.newTexture();
+            // (A browser filters a texture of floats only with an extension, and the shader reads single pixels.)
+            const bytes = pixels instanceof Uint8Array;
+            ramp = this.newTexture(bytes ? gl.LINEAR : gl.NEAREST);
             gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-            if (pixels instanceof Uint8Array) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, pixels.length / 4, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-            else {
-                // (A browser filters a texture of floats only with an extension, and the shader reads single pixels.)
-                gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, pixels.length, 1, 0, gl.RED, gl.FLOAT, pixels);
-                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-            }
+            if (bytes) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, pixels.length / 4, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+            else gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, pixels.length, 1, 0, gl.RED, gl.FLOAT, pixels);
             this.ramps.set(pixels, ramp);
         }
         return ramp;
@@ -2485,10 +2500,11 @@ export class GLRenderer {
                 gl.enableVertexAttribArray(2);
                 gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 36, 32);
             }
+            const resized = this.coverageSize[0] !== c.width || this.coverageSize[1] !== c.height;
             gl.bindTexture(gl.TEXTURE_2D, this.coverageTex);
             // (A new size takes the whole canvas, so that the texture has defined contents: see `uploadSprite`. After that only
             // the rows that glyphs use. In Firefox this upload does not wait for the page thread, as getImageData does.)
-            if (this.coverageSize[0] !== c.width || this.coverageSize[1] !== c.height) {
+            if (resized) {
                 gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
                 this.coverageSize = [c.width, c.height];
             } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, c.width, a.canvasRows, gl.RGBA, gl.UNSIGNED_BYTE, c);
@@ -2499,20 +2515,35 @@ export class GLRenderer {
                     v.set([x + i * w, y + j * h, sx + i * w, sy + j * h, sx, sy, sx + w, sy + h, r], o); o += 9;
                 }
             }
-            const u = this.ready('glyphSdf');
             gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
-            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.sdfTex, 0);
-            gl.viewport(0, 0, a.width, a.height);
             gl.disable(gl.BLEND);
-            gl.useProgram(u.prog);
-            this.current = null;
-            gl.uniform2f(u.u.u_size, a.width, a.height);
-            gl.uniform1i(u.u.u_cov, 0);
-            gl.uniform2f(u.u.u_cover, a.glyphsURL ? 1 : 0.75, a.glyphsURL ? 1 : 1 / 2.2);
             gl.bindVertexArray(this.sdfVao!);
             gl.bindBuffer(gl.ARRAY_BUFFER, this.sdfBuf!);
             gl.bufferData(gl.ARRAY_BUFFER, v, gl.DYNAMIC_DRAW);
-            gl.drawArrays(gl.TRIANGLES, 0, o / 9);
+            // Two passes, because the distance is separable: the nearest ink in each row, at the place of the glyph on the
+            // canvas, and then the nearest of those rows. With a search of the whole square of 25 by 25 pixels around each
+            // pixel, a frame with a few new words of Arabic held the GPU of an iPhone 12 mini so long that the next frame
+            // came 40 to 50 ms after it (#4563).
+            this.current = null;
+            // (The texture of the first pass has the size of the canvas. An integer texture is read with texelFetch only, and has no filter.)
+            gl.activeTexture(gl.TEXTURE1);
+            gl.bindTexture(gl.TEXTURE_2D, this.rowTex ??= this.newTexture(gl.NEAREST));
+            if (resized) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32UI, c.width, c.height, 0, gl.RED_INTEGER, gl.UNSIGNED_INT, null);
+            gl.activeTexture(gl.TEXTURE0);
+            for (const [name, into, w, h] of [['glyphRow', this.rowTex!, c.width, c.height], ['glyphSdf', this.sdfTex, a.width, a.height]] as const) {
+                const u = this.ready(name);
+                gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, into, 0);
+                gl.viewport(0, 0, w, h);
+                gl.useProgram(u.prog);
+                gl.uniform2f(u.u.u_size, w, h);
+                gl.uniform1i(u.u.u_cov, 0);
+                gl.uniform1i(u.u.u_row, 1);
+                gl.uniform2f(u.u.u_cover, a.glyphsURL ? 1 : 0.75, a.glyphsURL ? 1 : 1 / 2.2);
+                gl.drawArrays(gl.TRIANGLES, 0, o / 9);
+            }
+            // (Unit 1 is free again: a program that reads it with a sampler of floats, as `u_dem` with no elevation tile does,
+            // cannot draw while it holds a texture of integers.)
+            gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0);
             gl.bindFramebuffer(gl.FRAMEBUFFER, null);
             gl.viewport(0, 0, this.canvas.width, this.canvas.height);
             gl.enable(gl.BLEND);
