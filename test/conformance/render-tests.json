@@ -253,7 +253,7 @@
 "debug/collision-text-translate/rotation-alignment-viewport/pitch-alignment-viewport/text-translate-anchor-viewport": "match",
 "debug/collision-variable-anchor/base": "match",
 "debug/collision-variable-anchor/pitched": "match",
-"debug/collision-variable-anchor/pitched-and-rotated": "near",
+"debug/collision-variable-anchor/pitched-and-rotated": "match",
 "debug/collision-variable-anchor/rotated": "match",
 "debug/overdraw": "match",
 "debug/padding/ease-to-btm-distort": "match",
