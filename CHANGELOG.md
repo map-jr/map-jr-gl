@@ -23,7 +23,8 @@ no pull requests.
   or an object such as `firstView: {precision: 2}`. `renderFirstView`, `renderElement` and the `ssr` prop apply the key
   as before ([#4577]).
 - The module for Nuxt: `<MapJrImage>` draws all the layers of the style. Add the prop `first-view` for the lighter
-  image of the first view ([#4577]).
+  image of the first view. An image without `first-view` keeps its hash but is now the full style, so a cache or a
+  prerendered output from an earlier version keeps the lighter image until it is cleared ([#4577]).
 - `@map-jr/map-jr-gl/controls`: the option `preview.ssr` of `styles()` is `preview.firstView` ([#4577]).
 - `@map-jr/map-jr-gl/server`: the type `SSROverrides` (the values of `overrides`) is `FirstViewOverrides` ([#4577]).
 
