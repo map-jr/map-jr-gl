@@ -586,6 +586,53 @@ export default async function compatCamera({page, mode}) {
             check('[main] maplibre-compat: a live point with extrapolate and a frozen setNow time are drawn at their time when the clock of the system steps 800 ms between the page and the worker (#4523)',
                 steps4523.renderer === 'worker' && steps4523.frames > 20 && steps4523.most < 2 && steps4523.lng > 8 && steps4523.lng < 30, JSON.stringify(steps4523));
         } else skip('[main] maplibre-compat: a live point with extrapolate and a frozen setNow time are drawn at their time when the clock of the system steps 800 ms between the page and the worker (#4523)', noWorkerRender);
+        // #4512: a camera that follows a live point and the point itself are placed at one time in each frame. The frame
+        // callback of the engine here runs 40 ms after the time that the browser gives it, as it does behind a slow callback
+        // of the page in the same frame: each `requestAnimationFrame` of the page and of the workers waits 40 ms before it
+        // calls its callback. The point drives north at about 800 px/s, so a camera at the time of the browser and a point at
+        // the time of the drawing put the dot 30 px or more off the center. The dot is read in three images of `toBlob`, and the
+        // center moves between the first two (the point still moves there).
+        const follow4512 = {};
+        for (const renderer of ['main', 'worker']) {
+            if (renderer === 'worker' && !await workerRenders(page)) { follow4512.worker = noWorkerRender; continue; }
+            const p = await browser.newPage();
+            await p.goto(page.url());
+            follow4512[renderer] = await p.evaluate(async renderer => {
+                const res = {}, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
+                const slow = 'const r = self.requestAnimationFrame; if (r) self.requestAnimationFrame = cb => r.call(self, t => { const end = performance.now() + 40; while (performance.now() < end); cb(t); });';
+                new Function(slow)();
+                const RealWorker = Worker;
+                window.Worker = class extends RealWorker {
+                    constructor(url, options) { super(URL.createObjectURL(new Blob([`${slow} importScripts(${JSON.stringify(new URL(url, location.href).href)});`], {type: 'text/javascript'})), options); }
+                };
+                try {
+                    const lib = await import('/dist/map-jr-gl.js');
+                    const pt = lat => ({type: 'Feature', id: 'car', properties: {}, geometry: {type: 'Point', coordinates: [10, lat]}});
+                    const host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [10, 40], zoom: 18},
+                        sources: {car: {type: 'geojson', live: {glide: 3000}}}, layers: [{id: 'car', type: 'circle', source: 'car', paint: {'circle-radius': 8, 'circle-color': '#0c0'}}], data: {car: pt(40)}, follow: {source: 'car', id: 'car'}});
+                    await new Promise((resolve, reject) => { const t = setTimeout(() => reject(new Error('no idle within 20 s')), 20000), off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(t); off(); resolve(); } }); if (host.state.get().idle) { clearTimeout(t); resolve(); } });
+                    host.patch({data: {car: pt(40.01)}});
+                    res.offsets = []; res.lats = [];
+                    for (const wait of [500, 300, 300]) {
+                        await new Promise(r => setTimeout(r, wait));
+                        const b = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d');
+                        c.drawImage(b, 0, 0);
+                        const d = c.getImageData(0, 0, b.width, b.height).data;
+                        let n = 0, sx = 0, sy = 0;
+                        for (let i = 0; i < d.length; i += 4) if (d[i + 1] > 120 && d[i] < 100) { n++; sx += i / 4 % b.width; sy += Math.floor(i / 4 / b.width); }
+                        res.offsets.push(n ? +Math.hypot(sx / n + 0.5 - b.width / 2, sy / n + 0.5 - b.height / 2).toFixed(1) : null);
+                        res.lats.push(+host.state.get().view.center[1].toFixed(5));
+                    }
+                    res.renderer = host.state.get().renderer;
+                    host.destroy();
+                } catch (e) { res.error = String(e); } finally { window.Worker = RealWorker; el.remove(); }
+                return res;
+            }, renderer);
+            await p.close();
+        }
+        // (The images are in device pixels; the page of the demo has a device pixel ratio of 1.)
+        check('[main] a camera that follows a live point and the point are placed at one time in each frame: the dot is within 2 px of the center when the frame runs 40 ms after its time, on both renderers (#4512)',
+            ['main', 'worker'].every(k => follow4512[k] === noWorkerRender || follow4512[k]?.renderer === k && follow4512[k].offsets.length === 3 && follow4512[k].offsets.every(o => o !== null && o <= 2) && follow4512[k].lats[1] > follow4512[k].lats[0]), JSON.stringify(follow4512));
         // #3513: the fade-in of raster tiles (`raster-fade-duration`) runs on the time of setNow. A red tile that arrives while
         // the time is frozen shows at once and stays, as in MapLibre GL JS (served at /ml/): its fade of 0 at the frozen time
         // ends there. A tile that fades in when setNow freezes the time keeps its opacity until the time moves, and then
