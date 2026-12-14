@@ -330,39 +330,39 @@ export class Map {
             template.failed = true;
         });
     }
-    /** The drawings of loaded images that wait for a later task, in order (#4541). */
+    /** The drawings of loaded images that wait for a later frame, in order (#4541). */
     private drawQueue: (() => void)[] = [];
-    /** The port that starts the next task of drawings, and the time at which the drawings of this task began (`drawing`: they began in this task). */
-    private drawTask?: MessageChannel;
-    private drawStart = 0;
-    private drawing = false;
+    /** The time in ms that the drawings of images have taken since the last frame, and whether the next frame is awaited (`drawPlanned`). */
+    private drawnMs = 0;
+    private drawPlanned = false;
     /**
-     * Runs `draw` in this task if the drawings of images in this task have taken less than DRAW_BUDGET ms, or else in
-     * a later task. The drawings keep their order. (A zoom loads many images at once, and one task drew up to 21 of
-     * them, 12 to 22 ms on a slow CPU; #4541.)
+     * Runs `draw` now if the drawings of images since the last frame have taken less than DRAW_BUDGET ms, or else in
+     * a later frame. The drawings keep their order. (A zoom loads many images at once: one task drew up to 22 of them,
+     * and tasks that followed each other drew 30 ms and more between two frames, on a slow CPU; #4541.)
      */
     private budgeted<T>(draw: () => T): Promise<T> {
         return new Promise<T>((resolve, reject) => {
-            const run = () => { try { resolve(draw()); } catch (error) { reject(error); } };
-            if (this.drawQueue.length || this.drawing && performance.now() - this.drawStart >= DRAW_BUDGET) return void this.drawQueue.push(run);
-            if (!this.drawing) this.openDrawing();
-            run();
+            const run = () => { const start = performance.now(); try { resolve(draw()); } catch (error) { reject(error); } this.drawnMs += performance.now() - start; };
+            if (this.drawQueue.length || this.drawnMs >= DRAW_BUDGET) this.drawQueue.push(run); else run();
+            this.planDrawing();
         });
     }
-    /** Starts the drawings of this task. A message marks the end of the task, and the next task draws what waits. */
-    private openDrawing() {
-        this.drawing = true;
-        this.drawStart = performance.now();
-        if (!this.drawTask) {
-            this.drawTask = new MessageChannel();
-            this.drawTask.port1.onmessage = () => {
-                this.drawing = false;
-                if (!this.drawQueue.length) return;
-                this.openDrawing();
-                do this.drawQueue.shift()!(); while (this.drawQueue.length && performance.now() - this.drawStart < DRAW_BUDGET);
-            };
-        }
-        this.drawTask.port2.postMessage(0);
+    /**
+     * At the next frame, the budget starts again and the images that wait are drawn within it. A hidden page has no
+     * frames: a timer draws there, and it draws all that wait, because no frame is shown.
+     */
+    private planDrawing() {
+        if (this.drawPlanned) return;
+        this.drawPlanned = true;
+        let done = false;
+        const next = () => {
+            if (done) return;
+            done = true; this.drawPlanned = false; this.drawnMs = 0;
+            if (this.removed) return;
+            while (this.drawQueue.length && (document.hidden || this.drawnMs < DRAW_BUDGET)) this.drawQueue.shift()!();
+            if (this.drawQueue.length || this.drawnMs) this.planDrawing();
+        };
+        requestAnimationFrame(next); setTimeout(next, 200);
     }
     private imageTurn(name: string) { const turn = (this.imageTurns.get(name) ?? 0) + 1; this.imageTurns.set(name, turn); return turn; }
     private imageResolver: ((id: string, later?: boolean) => void | Promise<void>) | null = null;
@@ -3380,7 +3380,7 @@ export class Map {
         for (const c of [...this.controls.keys()]) this.removeControl(c);
         for (const fn of this.inputCleanup) fn();
         this.tilePool?.release();
-        this.drawTask?.port1.close(); this.drawQueue = [];
+        this.drawQueue = [];
         this.observer?.disconnect();
         this.viewWatch?.disconnect();
         for (const fn of this.cleanup) fn();
@@ -3424,7 +3424,7 @@ function paddingOf(p: PaddingInput): [number, number, number, number] {
 
 /** The largest number of variants of one SVG template that a map draws. The values come from data, and the texture of the images has a fixed size. */
 const MAX_VARIANTS = 1000;
-/** The time in ms that the loaded images (variants of templates, images of a resolver) may take to draw in one task (#4541). */
+/** The time in ms that the loaded images (variants of templates, images of a resolver) may take to draw between two frames (#4541). */
 const DRAW_BUDGET = 2;
 /** The largest picture, in bytes, that an SVG image (a template or a marker) takes into itself (#4073). */
 const EMBED_LIMIT = 10 * 1048576;

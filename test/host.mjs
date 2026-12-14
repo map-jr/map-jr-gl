@@ -4257,21 +4257,26 @@ for (const renderer of renderers) {
             && replaced30.full === 0 && replaced30.asked === 0 && replaced30.broken.length === 1 && replaced30.broken[0].startsWith('[map-jr-gl] E40121 The image "tile" cannot be drawn with the values of its slots'),
             JSON.stringify({fromProperties, fromParams, otherTemplate, stateOff, stateOn, unsafe, many, replaced30}));
 
-        // #4541: many variants that load at once are drawn within a budget of time per task. Each drawing of a variant
-        // takes 3 ms here, more than the budget, so a task draws one. (A message marks the end of a task; it can come
-        // after the next task of the map, so a count of up to 4 passes. Before, one task drew most of the 24.)
+        // #4541: many variants that load at once are drawn within a budget of time per frame. Each drawing of a variant
+        // takes 3 ms here, more than the budget, so a frame draws one. The drawings are counted for each task (a message
+        // marks the end of a task) and for each frame (between two callbacks of requestAnimationFrame). Before, one task
+        // drew most of the 24, and then tasks that followed each other drew many between two frames.
+        // (A count of up to 2 passes: the callback of the check and the drawing of the map can share a frame in either order.)
         const burst = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), c = t.host.unproject({x: 450, y: 300});
             const features = Array.from({length: 24}, (_, i) => ({type: 'Feature', id: i, properties: {n: i}, geometry: {type: 'Point', coordinates: [c[0] + (i % 6) * 1e-4, c[1] + Math.floor(i / 6) * 1e-4]}}));
             const style = {...t.style, sources: {...t.style.sources, burst: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
                 layers: [...t.style.layers, {id: 'burst', type: 'symbol', source: 'burst', layout: {'icon-image': 'burst', 'icon-allow-overlap': true, 'icon-ignore-placement': true}}]};
-            const tasks = [], ch = new MessageChannel(), proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage;
-            let task = null;
+            const tasks = [], frames = [], ch = new MessageChannel(), proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage;
+            let task = null, frame = null, counting = true;
             ch.port1.onmessage = () => { task = null; };
+            const tick = () => { frame = null; if (counting) requestAnimationFrame(tick); };
+            requestAnimationFrame(tick);
             proto.drawImage = function (image, ...rest) {
                 if (String(image?.src).includes('burst-4541')) {
                     if (!task) { tasks.push(task = {n: 0}); ch.port2.postMessage(0); }
-                    task.n++;
+                    if (!frame) frames.push(frame = {n: 0});
+                    task.n++; frame.n++;
                     for (const end = performance.now() + 3; performance.now() < end;);
                 }
                 return draw.call(this, image, ...rest);
@@ -4280,14 +4285,14 @@ for (const renderer of renderers) {
                 t.host.update(t.spec = {...t.spec, style, images: {burst: '<svg viewBox="0 0 4 4"><rect width="4" height="4" fill="#000" data-test="burst-4541" data-n="{{n}}"/></svg>'}});
                 for (let i = 0; i < 100 && tasks.reduce((sum, x) => sum + x.n, 0) < 24; i++) await wait(100);
             } finally {
-                proto.drawImage = draw;
+                proto.drawImage = draw; counting = false;
                 const {images: _, ...rest} = t.spec;
                 t.host.update(t.spec = {...rest, style: t.style});
             }
-            return tasks.map(x => x.n);
+            return {tasks: tasks.map(x => x.n), frames: frames.map(x => x.n)};
         });
-        check(`[${renderer}] variants of a template that load at once are drawn within a budget of time per task (#4541)`,
-            burst.reduce((sum, n) => sum + n, 0) === 24 && Math.max(...burst) <= 4, JSON.stringify(burst));
+        check(`[${renderer}] variants of a template that load at once are drawn within a budget of time per frame (#4541)`,
+            burst.tasks.reduce((sum, n) => sum + n, 0) === 24 && Math.max(...burst.tasks) <= 2 && Math.max(...burst.frames) <= 2, JSON.stringify(burst));
 
         // Icons that need no place among the labels are drawn from buffers of the tiles. The picture is the same as for
         // icons that are placed with the labels (a sort key makes the layer use that way). The style has no labels here:
