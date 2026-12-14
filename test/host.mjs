@@ -304,6 +304,22 @@ for (const renderer of renderers) {
         check(`[${renderer}] moveTo() with a duration: the state says moving and not idle when the call returns, a jump or destroy() ends it, and another map is not affected (#4060)`,
             early.after[0] && !early.after[1] && !early.otherAfter[0] && !early.jumped[0] && early.settled[0] === false && early.settled[1] && early.other[0] && !early.other[1] && !early.destroyed[0] && !early.ended[0] && early.ended[1], JSON.stringify(early));
 
+        // 2 (continued). A jump says `idle: false` when `moveTo()` returns, and the state is idle again when the engine reports, also for a jump to the view that the map has (#4538).
+        const jump = await page.evaluate(async () => {
+            const t = window.t, h = t.host, wait = ms => new Promise(r => setTimeout(r, ms)), settled = () => { const s = h.state.get(); return !s.moving && s.idle; };
+            const settle = async () => { for (let i = 0; i < 100 && !settled(); i++) await wait(100); return settled(); };
+            const out = {start: await settle()};
+            h.moveTo({zoom: h.state.get().view.zoom + 0.5});
+            out.jumped = h.state.get().idle;
+            out.jumpedEnd = await settle();
+            h.moveTo({zoom: h.state.get().view.zoom});
+            out.same = h.state.get().idle;
+            out.sameEnd = await settle();
+            return out;
+        });
+        check(`[${renderer}] moveTo() without a duration: the state says idle: false when the call returns and idle: true again at the report of the engine (#4538)`,
+            jump.start && jump.jumped === false && jump.jumpedEnd && jump.same === false && jump.sameEnd, JSON.stringify(jump));
+
         // 2b. update() with the description object that the map already has warns once in the development build (#1144); a new object does not.
         const same = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
@@ -7015,12 +7031,14 @@ else {
                 }
                 return +(ink / cells).toFixed(2);
             };
-            // (Waits until the state has the new center, and then until the map is idle.)
-            const go = async center => {
+            // (Waits until the state has the new center and is idle, or gives false after 120 s. Until the map draws the first
+            // frame of the jump, the state keeps the old view and its `idle`. With WebGL in software on a loaded runner, that frame
+            // came up to 27 s after `moveTo`: the wait of 5 s for the center that this check had before ran out, and the picture
+            // was taken of the labels of the view away, carried back to the center (#4497).)
+            const go = center => {
                 host.moveTo({center, zoom: 12});
-                for (let i = 0; i < 100 && Math.hypot(host.state.get().view.center[0] - center[0], host.state.get().view.center[1] - center[1]) > 1e-9; i++) await new Promise(r => setTimeout(r, 50));
-                await new Promise(r => setTimeout(r, 100));
-                return idle();
+                const there = s => s.idle && Math.hypot(s.view.center[0] - center[0], s.view.center[1] - center[1]) <= 1e-9;
+                return Promise.race([new Promise(r => { if (there(host.state.get())) r(true); const off = host.state.subscribe(s => there(s), v => { if (v) { off(); r(true); } }); }), new Promise(r => setTimeout(() => r(false), 120000))]);
             };
             const first = await idle(), before = await pixels(), idles = [], changed = [];
             // (Each placement of a view that does not fit empties the atlas: the warning comes once all the same.)

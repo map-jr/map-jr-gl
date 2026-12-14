@@ -401,23 +401,25 @@ void main() {
 
     // The distance field of glyphs that the canvas drew (#1841), into the texture of the glyph atlas: the same field as
     // a distance transform of the coverage on both sides of the edge (Felzenszwalb and Huttenlocher), found here by a
-    // search of the pixels nearby, within the place of the glyph on the canvas (v_box). A pixel 6 or more pixels out,
-    // or 2 or more pixels in, has the value 0 or 255, so the search goes no farther. A pixel that is less than half
+    // search of the pixels nearby, within the place of the glyph on the canvas (v_box). The radius of the field is
+    // SDF_RADIUS times the scale of the glyph (v_res, see `Glyph.res`). A pixel 6 or more pixels out, or 2 or more
+    // pixels in, each times v_res, has the value 0 or 255, so the search goes no farther. A pixel that is less than half
     // covered looks for the nearest ink, ring by ring, and stops at a ring that cannot be nearer; the others look for
     // the nearest pixel that is not covered.
-    // The coverage is raised to the power u_cover. For a style without glyphs, MapLibre GL JS draws the glyphs from local
+    // The coverage is raised to a power (u_cover). For a style without glyphs, MapLibre GL JS draws the glyphs from local
     // fonts too (TinySDF at 48 px), and puts the edge where the coverage to the power 1 / 2.2 is a half: 0.28 pixels out at
-    // 48 px. At 24 px, the power 0.75 moves the edge by about as much, and the glyphs have the weight of MapLibre's (#3960).
-    // A glyph that stands in for a glyph file keeps the power 1, as the edge of a glyph file is where the coverage is a half.
-    glyphSdf: [`uniform vec2 u_size; layout(location=0) in vec4 a_v; layout(location=1) in vec4 a_box; out vec2 v_src; flat out vec4 v_box;
-void main() { v_src = a_v.zw; v_box = a_box; gl_Position = vec4(a_v.xy / u_size * 2.0 - 1.0, 0.0, 1.0); }`, `
-uniform sampler2D u_cov; uniform float u_cover; in vec2 v_src; flat in vec4 v_box; out vec4 o;
+    // 48 px. A glyph drawn at 48 px (v_res 2) takes that power, and a glyph drawn at 24 px takes 0.75, which moves the edge
+    // by about as much, so that the glyphs have the weight of MapLibre's (#3960). A glyph that stands in for a glyph file
+    // keeps the power 1, as the edge of a glyph file is where the coverage is a half.
+    glyphSdf: [`uniform vec2 u_size; layout(location=0) in vec4 a_v; layout(location=1) in vec4 a_box; layout(location=2) in float a_res; out vec2 v_src; flat out vec4 v_box; flat out int v_res;
+void main() { v_src = a_v.zw; v_box = a_box; v_res = int(a_res); gl_Position = vec4(a_v.xy / u_size * 2.0 - 1.0, 0.0, 1.0); }`, `
+uniform sampler2D u_cov; uniform vec2 u_cover; in vec2 v_src; flat in vec4 v_box; flat in int v_res; out vec4 o;
 ivec2 lo, hi;
 // (pow of 0 is not 0 on every GPU, and SwiftShader gives each empty pixel a little ink: an empty pixel stays 0.)
 float cov(ivec2 q) {
   if (any(lessThan(q, lo)) || any(greaterThan(q, hi))) return -1.0;
   float a = texelFetch(u_cov, q, 0).a;
-  return a > 0.0 ? pow(a, u_cover) : 0.0;
+  return a > 0.0 ? pow(a, v_res > 1 ? u_cover.y : u_cover.x) : 0.0;
 }
 void main() {
   ivec2 p = ivec2(floor(v_src));
@@ -425,7 +427,7 @@ void main() {
   float a = cov(p), best = 1e20, dist;
   if (a <= 0.5) {
     if (a > 0.0) best = pow(0.5 - a, 2.0);
-    for (int r = 1; r <= 6 && best > float(r * r); r++) for (int i = 0; i < 8 * r; i++) {
+    for (int r = 1; r <= 6 * v_res && best > float(r * r); r++) for (int i = 0; i < 8 * r; i++) {
       int t = i % (2 * r) - r, side = i / (2 * r);
       ivec2 d = side == 0 ? ivec2(t, -r) : side == 1 ? ivec2(r, t) : side == 2 ? ivec2(-t, r) : ivec2(-r, -t);
       float c = cov(p + d);
@@ -434,13 +436,13 @@ void main() {
     dist = sqrt(best);
   } else {
     if (a < 1.0) best = pow(a - 0.5, 2.0);
-    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+    for (int y = -2 * v_res; y <= 2 * v_res; y++) for (int x = -2 * v_res; x <= 2 * v_res; x++) {
       float c = cov(p + ivec2(x, y));
       if (c >= 0.0 && c < 1.0) best = min(best, float(x * x + y * y) + (c > 0.0 ? pow(max(0.0, c - 0.5), 2.0) : 0.0));
     }
     dist = -sqrt(best);
   }
-  o = vec4(clamp(floor(255.5 - 255.0 * (dist / ${SDF_RADIUS}.0 + 0.25)), 0.0, 255.0) / 255.0, 0.0, 0.0, 1.0);
+  o = vec4(clamp(floor(255.5 - 255.0 * (dist / float(${SDF_RADIUS} * v_res) + 0.25)), 0.0, 255.0) / 255.0, 0.0, 0.0, 1.0);
 }`],
 
     // Buildings: roofs and walls with a height in meters and a baked light level.
@@ -2464,9 +2466,11 @@ export class GLRenderer {
                 this.sdfBuf = gl.createBuffer()!;
                 gl.bindBuffer(gl.ARRAY_BUFFER, this.sdfBuf);
                 gl.enableVertexAttribArray(0);
-                gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, 0);
+                gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 36, 0);
                 gl.enableVertexAttribArray(1);
-                gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 16);
+                gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 36, 16);
+                gl.enableVertexAttribArray(2);
+                gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 36, 32);
             }
             gl.bindTexture(gl.TEXTURE_2D, this.coverageTex);
             // (A new size takes the whole canvas, so that the texture has defined contents: see `uploadSprite`. After that only
@@ -2475,11 +2479,11 @@ export class GLRenderer {
                 gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
                 this.coverageSize = [c.width, c.height];
             } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, c.width, a.canvasRows, gl.RGBA, gl.UNSIGNED_BYTE, c);
-            const v = new Float32Array(a.drawn.length * 48);
+            const v = new Float32Array(a.drawn.length * 54);
             let o = 0;
-            for (const [sx, sy, x, y, w, h] of a.drawn) {
+            for (const [sx, sy, x, y, w, h, r] of a.drawn) {
                 for (const [i, j] of [[0, 0], [1, 0], [0, 1], [0, 1], [1, 0], [1, 1]]) {
-                    v.set([x + i * w, y + j * h, sx + i * w, sy + j * h, sx, sy, sx + w, sy + h], o); o += 8;
+                    v.set([x + i * w, y + j * h, sx + i * w, sy + j * h, sx, sy, sx + w, sy + h, r], o); o += 9;
                 }
             }
             const u = this.ready('glyphSdf');
@@ -2491,11 +2495,11 @@ export class GLRenderer {
             this.current = null;
             gl.uniform2f(u.u.u_size, a.width, a.height);
             gl.uniform1i(u.u.u_cov, 0);
-            gl.uniform1f(u.u.u_cover, a.glyphsURL ? 1 : 0.75);
+            gl.uniform2f(u.u.u_cover, a.glyphsURL ? 1 : 0.75, a.glyphsURL ? 1 : 1 / 2.2);
             gl.bindVertexArray(this.sdfVao!);
             gl.bindBuffer(gl.ARRAY_BUFFER, this.sdfBuf!);
             gl.bufferData(gl.ARRAY_BUFFER, v, gl.DYNAMIC_DRAW);
-            gl.drawArrays(gl.TRIANGLES, 0, o / 8);
+            gl.drawArrays(gl.TRIANGLES, 0, o / 9);
             gl.bindFramebuffer(gl.FRAMEBUFFER, null);
             gl.viewport(0, 0, this.canvas.width, this.canvas.height);
             gl.enable(gl.BLEND);
@@ -2781,7 +2785,7 @@ export class GLRenderer {
                     const keep = [c0, c1, c2, gamma, haloGamma, hedge];
                     if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
                     const gcos = Math.cos(ga) * along, gsin = Math.sin(ga) * along;
-                    G[OX] = l.x + curve[i * 3]; G[OY] = l.y + curve[i * 3 + 1]; G[COS] = gcos; G[SIN] = gsin; G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w * k; G[Y1] = y0 + g.h * k;
+                    G[OX] = l.x + curve[i * 3]; G[OY] = l.y + curve[i * 3 + 1]; G[COS] = gcos; G[SIN] = gsin; G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w / (g.res ?? 1) * k; G[Y1] = y0 + g.h / (g.res ?? 1) * k;
                     G[PX] = l.ground?.[i * 3 + 1] ?? -gsin; G[PY] = l.ground?.[i * 3 + 2] ?? gcos; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
                     glyph(g);
                     [c0, c1, c2, gamma, haloGamma, hedge] = keep;
@@ -2802,7 +2806,7 @@ export class GLRenderer {
                         const k = g.scale ?? 1, t = at[j] - shaped.height / 2, x0 = (up[j] ? -mid - g.advance / 2 + (g.left - B) * k : t + (g.left - B) * k) * s, y0 = ((up[j] ? t + (10 + EM * BASELINE) * k - ((g.file || g.local ? 17 + BASELINE * EM : 27.5) - EM) * (k - 1) : mid + EM * BASELINE * k - EM * (k - 1) / 2) - (g.top + B) * k) * s;
                         const keep = [c0, c1, c2, gamma, haloGamma, hedge];
                         if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
-                        G[OX] = l.x; G[OY] = l.y; G[COS] = up[j] ? cos : nx; G[SIN] = up[j] ? sin : ny; G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w * k * s; G[Y1] = y0 + g.h * k * s;
+                        G[OX] = l.x; G[OY] = l.y; G[COS] = up[j] ? cos : nx; G[SIN] = up[j] ? sin : ny; G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w / (g.res ?? 1) * k * s; G[Y1] = y0 + g.h / (g.res ?? 1) * k * s;
                         G[PX] = up[j] ? nx : -cos; G[PY] = up[j] ? ny : -sin; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
                         glyph(g);
                         [c0, c1, c2, gamma, haloGamma, hedge] = keep;
@@ -2827,13 +2831,13 @@ export class GLRenderer {
                             // that the halo of a section is wider by its font-scale; #3960, #4028.)
                             const k = g.scale ?? 1, x0 = (pen + (g.left - B) * k) * s, y0 = (baseline + (g.dy ?? 0) - (g.top + B) * k) * s, keep = [c0, c1, c2, gamma, haloGamma, hedge];
                             if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
-                            G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w * k * s; G[Y1] = y0 + g.h * k * s; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
+                            G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w / (g.res ?? 1) * k * s; G[Y1] = y0 + g.h / (g.res ?? 1) * k * s; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
                             glyph(g);
                             [c0, c1, c2, gamma, haloGamma, hedge] = keep;
                             G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
                         } else {
                             const x0 = (pen + g.left - B) * s, y0 = (baseline - g.top - B) * s;
-                            G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w * s; G[Y1] = y0 + g.h * s;
+                            G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w / (g.res ?? 1) * s; G[Y1] = y0 + g.h / (g.res ?? 1) * s;
                             glyph(g);
                         }
                     }

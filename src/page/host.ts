@@ -1562,7 +1562,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         check(3936, name + '()', fly);
         if (fly) map.flyTo({...view, duration, ...(fly === true ? {} : fly)}); else if (duration) map.easeTo({...view, duration}); else map.jumpTo(view);
         // (An animation is sent: the state says `moving` now, and not at the report of the engine, which can be late.)
-        if (!map.animating()) unearly(); else if (!map.isMoving()) { early = true; state.set({moving: true, idle: false}); }
+        // (A jump, or an ease that reduced motion made a jump, is sent too: the state says `idle: false` from the call until the engine reports `idle`, #4538.)
+        if (!map.animating()) { unearly(); if (alive && state.get().idle) state.set({idle: false}); } else if (!map.isMoving()) { early = true; state.set({moving: true, idle: false}); }
     };
     const isPosition = (at: FeaturePlace): at is [number, number] => typeof (at as number[])[0] === 'number';
     /** Rejects with the message of the mistake `code`, or with `short` when the checks do not load. */
