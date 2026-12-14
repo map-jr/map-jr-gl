@@ -70,7 +70,7 @@ export type Command =
     | {type: 'grid'; grid?: boolean | string}
     /** `scaleFactor` of the description (#4105): text and icons this many times larger. */
     | {type: 'scale'; scale: number}
-    /** The time of `setNow` of the compat entry (ms since 1970: `performance.timeOrigin` plus the time of the page), or `null` when the time runs again: the animations of the map follow it (#3141). */
+    /** The time of `setNow` of the compat entry (ms since 1970 by `Date.now()`), or `null` when the time runs again: the animations of the map follow it (#3141). */
     | {type: 'now'; at: number | null}
     | {type: 'style'; style: ResolvedStyle; reload: boolean; /** A number for each source that changes when the page changes what its tiles are built from. */ versions?: Record<string, number>;
         /** The data of the GeoJSON sources that are new or changed since the last style (the sources in `style` carry no data). */ data?: Record<string, unknown>;
@@ -107,7 +107,7 @@ export type Command =
      * position, and its numbers go to their new values, over `glide` milliseconds. With `extrapolate`, a point with `speed`
      * and `heading` moves on from each position for up to that many milliseconds (#4363).
      */
-    | {type: 'live'; source: string; data: unknown; glide: number; extrapolate?: number; /** `live.trail.positions` (#4361). */ trail?: number; /** When the page made the patch (`performance.timeOrigin + performance.now()`): a late delivery does not make the points lag (#4473). */ at?: number}
+    | {type: 'live'; source: string; data: unknown; glide: number; extrapolate?: number; /** `live.trail.positions` (#4361). */ trail?: number; /** When the page made the patch (`Date.now()`): a late delivery does not make the points lag (#4473). */ at?: number}
     /** The center of the camera follows a live point (`follow` of the description, #1870) until a drag, an ease or a jump to a center (`source: null` ends it too). */
     | {type: 'follow'; source: string | null; id?: string | number}
     /** The map was removed: free the memory of the GPU. */
@@ -140,7 +140,7 @@ export type EngineEvent =
         grab?: [number, number, number];
         /** The number of the last command that the engine has applied (see `seq` in map.ts). */
         seq?: number;
-        /** The time of the frame at which the animations, and a camera that follows a live point, placed this camera: ms since 1970 (`performance.timeOrigin` plus the time of the engine), so that the page and a worker agree (#4492). */
+        /** The time of the frame at which the animations, and a camera that follows a live point, placed this camera: ms since 1970 by the clock of the system (`Date.now()`), or the time of `setNow` while it is frozen. It is not `performance.timeOrigin` plus the time of the engine: each thread fixes its `timeOrigin` when it starts, so a step of the system clock between the start of the page and the start of a worker makes the two disagree (#4492). */
         at: number}
     | {type: 'idle'; seq: number}
     /** A drag, an ease or a jump to a center ended the follow of a live point (#1870). */
@@ -428,7 +428,7 @@ export class Engine {
     private wentIdle = false;
     /** When the previous frame began (performance.now()). */
     private lastFrameAt = 0;
-    /** The time of `setNow` of the compat entry: the animations and transitions take it in place of `performance.now()` (#3141). */
+    /** The time of `setNow` of the compat entry: the animations and transitions take it in place of `performance.now()` (#3141). It is on the scale of `performance.now()` of the engine: the engine turns the `Date.now()` time of the command into it (#4523). */
     private frozen: number | null = null;
     /** The time of the animations: `performance.now()`, or the time of `setNow`. */
     private clock() { return this.frozen ?? performance.now(); }
@@ -1569,7 +1569,7 @@ export class Engine {
                 for (const face of this.faces) ((globalThis as any).fonts ?? (globalThis as any).document?.fonts).delete(face);
                 return;
             case 'frames': this.reportFrames = c.on; break;
-            case 'now': this.frozen = c.at === null ? null : c.at - performance.timeOrigin; break;
+            case 'now': this.frozen = c.at === null ? null : c.at - Date.now() + performance.now(); break;
             case 'beforeFrames': this.preFrames = c.on; break;
             case 'ping':
                 // An engine that has drawn and has no frame planned answers in its next animation frame, with no new
@@ -2841,7 +2841,7 @@ export class Engine {
         if (cameraChanged || animating !== this.moving || proposed) {
             this.lastCamera = camera;
             this.moving = animating;
-            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, follow: this.followOnly || undefined, tiles: complete && !this.spritePending && !this.atlas.loading, seq: this.seq, at: performance.timeOrigin + (frozen ?? now),
+            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, follow: this.followOnly || undefined, tiles: complete && !this.spritePending && !this.atlas.loading, seq: this.seq, at: Date.now() - performance.now() + (frozen ?? now),
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
         const labelWork = fading || this.placeDirty || !!this.placeJob;

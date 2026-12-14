@@ -1,7 +1,7 @@
 // The checks of the camera of the compat Map: maxBounds, fitBounds, calculateCameraOptions…, constraints,
 // coveringTiles, zoomIn, bearingSnap, zoomSnap, inertia, eventData. test/interact.mjs runs them in each renderer,
 // on the page of the demo (see docs/development.md).
-import {check, skip} from './setup.mjs';
+import {browser, check, skip} from './setup.mjs';
 import {workerRenders, noWorkerRender} from '../launch.mjs';
 import {solidPNG} from '../png.mjs';
 
@@ -532,6 +532,60 @@ export default async function compatCamera({page, mode}) {
         check('[main] maplibre-compat: while setNow freezes the time, easeTo and a paint transition are drawn at that time in each frame, as in MapLibre GL JS, on both renderers (#3141)',
             ['ml', 'main', 'worker'].every(k => { const r = m3141[k]; return r.frozen?.[0] === 0 && r.frozen[1] === 0 && r.half[0] > 1 && r.half[0] < 39 && r.half[1] > 60 && r.half[1] < 200 && near3141(r.still, r.half) && r.end?.[0] === 40 && r.end[1] === 255; })
             && near3141(m3141.main.half, m3141.ml.half) && near3141(m3141.worker.half, m3141.ml.half), JSON.stringify(m3141));
+        // #4523: the times that cross between the page and the worker are ms since 1970 by `Date.now()`, which a step of the
+        // system clock moves on both threads together. `performance.timeOrigin` of each thread is fixed when it starts, so a step
+        // between the start of the page and the start of the worker shifts the two by the step. The test makes the step of +800 ms:
+        // `Date.now()` is 800 ms ahead on the page and in the worker, and the `timeOrigin` of the worker is 800 ms ahead of the page's.
+        // A live point with `extrapolate` is drawn at its true position (the error was 4 m at 5 m/s), and an easeTo of 2000 ms that
+        // started 100 ms ago and is frozen at 500 ms by `setNow` is drawn at that time (it stayed at its start).
+        if (await workerRenders(page)) {
+            // (A page of its own, so that the workers of the step do not stay in the pool of the page of the other checks.)
+            const stepPage = await browser.newPage();
+            await stepPage.goto(page.url());
+            const steps4523 = await stepPage.evaluate(async () => {
+                const res = {}, dateNow = Date.now, RealWorker = Worker, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
+                Date.now = () => dateNow.call(Date) + 800;
+                // (Each worker of the page starts with the clock stepped.)
+                window.Worker = class extends RealWorker {
+                    constructor(url, options) {
+                        const code = `const d = Date.now.bind(Date); Date.now = () => d() + 800; const o = performance.timeOrigin; Object.defineProperty(performance, 'timeOrigin', {get: () => o + 800}); importScripts(${JSON.stringify(new URL(url, location.href).href)});`;
+                        super(URL.createObjectURL(new Blob([code], {type: 'text/javascript'})), options);
+                    }
+                };
+                try {
+                    const lib = await import('/dist/map-jr-gl.js'), LNG = 10, LAT = 40, SPEED = 5, M = 40075016.686 / 360;
+                    let T0 = 0;
+                    const truth = now => LAT + SPEED * (now - T0) / 1000 / M;
+                    const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 0}, geometry: {type: 'Point', coordinates: [LNG, truth(performance.now())]}});
+                    const host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer: 'worker', attribution: false, initialView: {center: [LNG, LAT], zoom: 18},
+                        sources: {car: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}}, layers: [{id: 'car', type: 'circle', source: 'car'}], data: {car: {type: 'FeatureCollection', features: []}}, follow: {source: 'car', id: 'car'}});
+                    await new Promise((resolve, reject) => { const t = setTimeout(() => reject(new Error('no idle within 20 s')), 20000), off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(t); off(); resolve(); } }); if (host.state.get().idle) { clearTimeout(t); resolve(); } });
+                    T0 = performance.now();
+                    host.patch({data: {car: located()}});
+                    const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), errors = [];
+                    // (The error is against the true position when the report reaches the page, which is one or two frames after the frame: 0.5 m at most.)
+                    const off = host.state.subscribe(s => s.view.center, c => { if (performance.now() - T0 > 1500) errors.push(Math.abs(c[1] - truth(performance.now())) * M); });
+                    await new Promise(r => setTimeout(r, 3500));
+                    clearInterval(timer); off(); host.destroy();
+                    res.frames = errors.length; res.most = +Math.max(...errors).toFixed(2);
+                    const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                    const m = new mod.Map({container: el, renderer: 'worker', attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                    if (!await new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 20000); })) throw new Error('no first idle within 20 s');
+                    m.easeTo({center: [40, 0], duration: 2000});
+                    await new Promise(r => setTimeout(r, 100));
+                    mod.setNow(performance.now() + 400);
+                    m.triggerRepaint();
+                    await new Promise(r => setTimeout(r, 600));
+                    res.lng = +m.getCenter().lng.toFixed(2); res.renderer = m.renderer;
+                    mod.restoreNow(); m.remove();
+                } catch (e) { res.error = String(e); } finally { Date.now = dateNow; window.Worker = RealWorker; el.remove(); }
+                return res;
+            });
+            await stepPage.close();
+            // (An easeTo of 2000 ms is at 16.4° after 500 ms with the default easing, and at 0° when the time is 800 ms early.)
+            check('[main] maplibre-compat: a live point with extrapolate and a frozen setNow time are drawn at their time when the clock of the system steps 800 ms between the page and the worker (#4523)',
+                steps4523.renderer === 'worker' && steps4523.frames > 20 && steps4523.most < 2 && steps4523.lng > 8 && steps4523.lng < 30, JSON.stringify(steps4523));
+        } else skip('[main] maplibre-compat: a live point with extrapolate and a frozen setNow time are drawn at their time when the clock of the system steps 800 ms between the page and the worker (#4523)', noWorkerRender);
         // #3513: the fade-in of raster tiles (`raster-fade-duration`) runs on the time of setNow. A red tile that arrives while
         // the time is frozen shows at once and stays, as in MapLibre GL JS (served at /ml/): its fade of 0 at the frozen time
         // ends there. A tile that fades in when setNow freezes the time keeps its opacity until the time moves, and then

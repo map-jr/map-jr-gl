@@ -1943,7 +1943,7 @@ export class Map {
     private motion?: MediaQueryList;
     /** The camera of the engine moves only because it follows a live point: the map stays idle (see `follow` of the event `camera`). */
     _followMoving = false;
-    /** The time of the frame of the last camera report, in ms since 1970 (`performance.timeOrigin` plus `performance.now()`; read by the tests, #4492).
+    /** The time of the frame of the last camera report, in ms since 1970 (`Date.now()`, which the page and a worker share; `performance.timeOrigin` differs between threads after a step of the system clock; read by the tests, #4492).
      * @internal
      */
     cameraAt = 0;
@@ -1966,7 +1966,7 @@ export class Map {
     /** The GeoJSON of a source with the option `live` (#1870), or `null` when the source has tiles again. `trail`: the positions of `live.trail` (#4361). */
     _live(source: string, data: unknown, glide = 0, extrapolate?: number, trail?: number) {
         if (data == null) delete this.livePoints[source]; else this.livePoints[source] = {data, glide, extrapolate, trail};
-        this.post({type: 'live', source, data, glide, extrapolate, trail, at: performance.timeOrigin + performance.now()});
+        this.post({type: 'live', source, data, glide, extrapolate, trail, at: Date.now()});
     }
     /** The live point that the camera follows (`follow`, #1870), or `null`. */
     _follow(f: {source: string; id: string | number} | null, only?: {source: string; id: string | number}) {
