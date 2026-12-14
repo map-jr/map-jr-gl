@@ -361,7 +361,7 @@ export function flightController(feed: Feed, {map, set, settled, onCard, trail =
     // Fly to where the plane will be when the camera arrives, then follow it. (Setting `follow` alone jumps, and a
     // `moveTo` ends a follow: #4586.)
     const duration = quiet ? 600 : 1600, there = (running ? feed.predict(hex, duration / 1000) : null) ?? s, view = instance.state.get().view;
-    instance.moveTo({center: [there.lon, there.lat], zoom: Math.max(view.zoom, s.alt < 0 ? 12.5 : s.alt < 10000 ? 10.5 : 9.2), pitch: 50, bearing: view.bearing, duration});
+    instance.moveTo({center: [there.lon, there.lat], zoom: Math.max(view.zoom, s.alt < 0 ? 12.5 : s.alt < 10000 ? 10.5 : 9.2), duration});
     setTimeout(() => {
       if (token !== moveToken || selected !== hex) return;
       following = true;

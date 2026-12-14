@@ -567,25 +567,31 @@ const note = 'text-xs text-pretty text-muted';
         <HomeCode :code="lines" :mark="marking" class="p-3" data-home-code />
       </div>
     </fieldset>
-    <!-- The card of the selected flight, on the map: at the bottom left, or along the bottom above the attribution on a narrow screen. -->
+    <!-- The card of the selected flight, on the map: at the bottom left, or along the bottom above the attribution on a narrow
+      screen, where it has one line (name, altitude and speed) so that it covers little of the map. -->
     <Teleport v-if="flightCard" to="[data-home-map]">
-      <div ref="card" class="absolute inset-x-2 bottom-14 z-5 rounded-lg border border-accented bg-default/90 px-3 py-2.5 text-xs shadow-lg backdrop-blur sm:inset-x-auto sm:start-3 sm:bottom-9 sm:w-80" role="status" data-home-flight-card>
-        <UButton class="absolute end-1.5 top-1.5 rounded-full" size="xs" color="neutral" variant="ghost" icon="i-lucide-x" aria-label="Let the flight go" @click="flights?.deselect()" />
-        <p class="flex items-baseline gap-2 pe-7">
-          <span class="size-2 shrink-0 self-center rounded-full" :style="{backgroundColor: flightCard.color}" />
-          <span class="font-display text-base font-semibold text-highlighted">{{ flightCard.name }}</span>
-          <span class="truncate text-muted">{{ flightCard.type }}</span>
+      <div ref="card" class="absolute inset-x-2 bottom-14 z-5 rounded-lg border border-accented bg-default/90 px-2.5 py-1.5 text-xs shadow-lg backdrop-blur sm:inset-x-auto sm:start-3 sm:bottom-9 sm:w-80 sm:px-3 sm:py-2.5" role="status" data-home-flight-card>
+        <p class="flex items-center gap-2">
+          <span class="size-2 shrink-0 rounded-full" :style="{backgroundColor: flightCard.color}" />
+          <span class="font-display text-sm font-semibold text-highlighted sm:text-base">{{ flightCard.name }}</span>
+          <span class="hidden min-w-0 truncate text-muted sm:inline">{{ flightCard.type }}</span>
+          <span class="figure-text min-w-0 flex-1 truncate text-toned sm:hidden">{{ flightCard.alt === undefined ? '' : `${flightCard.alt < 0 ? 'Ground' : feet(flightCard.alt)} · ${Math.round(flightCard.gs ?? 0)} kt` }}</span>
+          <span class="hidden flex-1 sm:block" />
+          <UButton v-if="!flightCard.following && !flightCard.gone" class="rounded-full sm:hidden" size="xs" color="neutral" variant="ghost" icon="i-lucide-locate-fixed" aria-label="Follow" @click="flights?.follow()" />
+          <UButton class="-me-1 rounded-full" size="xs" color="neutral" variant="ghost" icon="i-lucide-x" aria-label="Let the flight go" @click="flights?.deselect()" />
         </p>
-        <p class="truncate text-toned">{{ [flightCard.airline, flightCard.reg && flightCard.reg !== flightCard.name ? flightCard.reg : ''].filter(Boolean).join(' · ') || flightCard.kind }}</p>
-        <dl class="my-2 grid grid-cols-3 gap-2">
-          <div><dt class="label-text text-[10px] text-muted">Altitude</dt><dd class="figure-text text-highlighted">{{ flightCard.alt === undefined ? '–' : flightCard.alt < 0 ? 'Ground' : feet(flightCard.alt) }}</dd></div>
-          <div><dt class="label-text text-[10px] text-muted">Speed</dt><dd class="figure-text text-highlighted">{{ flightCard.gs === undefined ? '–' : `${Math.round(flightCard.gs)} kt` }}</dd></div>
-          <div><dt class="label-text text-[10px] text-muted">Climb</dt><dd class="figure-text text-highlighted">{{ flightCard.vr === undefined ? '–' : `${flightCard.vr > 50 ? '▲' : flightCard.vr < -50 ? '▼' : ''} ${Math.abs(Math.round(flightCard.vr)).toLocaleString('en')} ft/min` }}</dd></div>
-        </dl>
-        <p class="flex items-center gap-2 text-muted">
-          <span class="min-w-0 flex-1 truncate">{{ flightCard.story }}</span>
-          <UButton v-if="!flightCard.following && !flightCard.gone" class="rounded-full" size="xs" color="neutral" variant="outline" icon="i-lucide-locate-fixed" @click="flights?.follow()">Follow</UButton>
-        </p>
+        <div class="hidden sm:block">
+          <p class="truncate text-toned">{{ [flightCard.airline, flightCard.reg && flightCard.reg !== flightCard.name ? flightCard.reg : ''].filter(Boolean).join(' · ') || flightCard.kind }}</p>
+          <dl class="my-2 grid grid-cols-3 gap-2">
+            <div><dt class="label-text text-[10px] text-muted">Altitude</dt><dd class="figure-text text-highlighted">{{ flightCard.alt === undefined ? '–' : flightCard.alt < 0 ? 'Ground' : feet(flightCard.alt) }}</dd></div>
+            <div><dt class="label-text text-[10px] text-muted">Speed</dt><dd class="figure-text text-highlighted">{{ flightCard.gs === undefined ? '–' : `${Math.round(flightCard.gs)} kt` }}</dd></div>
+            <div><dt class="label-text text-[10px] text-muted">Climb</dt><dd class="figure-text text-highlighted">{{ flightCard.vr === undefined ? '–' : `${flightCard.vr > 50 ? '▲' : flightCard.vr < -50 ? '▼' : ''} ${Math.abs(Math.round(flightCard.vr)).toLocaleString('en')} ft/min` }}</dd></div>
+          </dl>
+          <p class="flex items-center gap-2 text-muted">
+            <span class="min-w-0 flex-1 truncate">{{ flightCard.story }}</span>
+            <UButton v-if="!flightCard.following && !flightCard.gone" class="rounded-full" size="xs" color="neutral" variant="outline" icon="i-lucide-locate-fixed" @click="flights?.follow()">Follow</UButton>
+          </p>
+        </div>
       </div>
     </Teleport>
     <p class="mt-3 flex flex-wrap gap-x-5 gap-y-1">
