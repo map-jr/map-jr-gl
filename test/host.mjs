@@ -8606,8 +8606,8 @@ for (const how of ['waits', 'bounded', 'replaced', 'true']) {
         // (`last`: the last of the tiles requested before the camera moved, which are those of the path.)
         const first = Math.min(...p.released.map(r => r[1])), last = Math.max(...p.released.filter(r => !moved || r[0] < moved).map(r => r[1]));
         const r = {coarse: coarse(), released: p.released.length, moved: moved && moved - t0, first: first - t0, last: last - t0, view: [+view.center[0].toFixed(4), view.zoom]};
-        if (how === 'waits') check('flight path: preload of moveTo holds the camera until the coarse tiles of the path have arrived (#3936)', r.coarse > 0 && moved >= last, JSON.stringify(r));
-        if (how === 'bounded') check('flight path: preload of moveTo holds the camera at most that long (#3936)', r.coarse > 0 && moved > 0 && (!p.released.length || moved < first), JSON.stringify(r));
+        if (how === 'waits') check('flight path: preload of moveTo holds the camera until the coarse tiles of the path have arrived (#3936)', r.coarse > 0 && r.released > 0 && moved >= last, JSON.stringify(r));
+        if (how === 'bounded') check('flight path: preload of moveTo holds the camera at most that long (#3936)', r.coarse > 0 && r.moved >= 300 && (!p.released.length || moved < first), JSON.stringify(r));
         if (how === 'true') check('flight path: preload true of moveTo holds the camera for 1000 ms when the coarse tiles of the path do not arrive (#4114)', r.coarse > 0 && r.moved >= 900 && (!p.released.length || moved < first), JSON.stringify(r));
         if (how === 'replaced') check('flight path: a newer moveTo ends the wait of preload, and the flight does not start (#3936)', r.coarse > 0 && !moved && r.view[0] === +from[0].toFixed(4) && r.view[1] === 12, JSON.stringify(r));
     } catch (e) { check(`flight path, ${how}: the test run was completed`, false, String(e.message).split('\n')[0]); }

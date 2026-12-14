@@ -794,7 +794,8 @@ When the system asks for reduced motion, the camera jumps to the target.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `duration` | `number` | `0` | The duration of the animation in milliseconds. |
-| `fly` | `boolean \| `[`MoveFlyOptions`](#moveflyoptions) | `false` | Whether the camera zooms out and back in on the way. |
+| `fly` | `boolean \| `[`FlyOptions`](#flyoptions) | `false` | Whether the camera zooms out and back in on the way. |
+| [`preload`](#preload-of-a-move) | `number \| boolean` | `false` | How long the camera waits at the start, in milliseconds, for the tiles of the end view (and, for a flight, the coarse tiles of its path); `true` waits up to 1000 ms, and `false` does not wait. |
 <!-- ref:MoveToOptions:end -->
 
 ### `FlyOptions`
@@ -811,15 +812,7 @@ The options of a flight, for `fly`, as in `flyTo` of MapLibre GL JS:
 | `maxDuration` | `number` | | The longest duration of the flight in milliseconds, without `duration`: a longer flight jumps to the target instead. |
 <!-- ref:FlyOptions:end -->
 
-### `MoveFlyOptions`
-
-The type of `fly` of `moveTo` and `fitBounds`: the members of [`FlyOptions`](#flyoptions), and this one.
-
-<!-- ref:MoveFlyOptions:start -->
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `preload` | `number \| boolean` | `false` | How long the camera waits at the start, in milliseconds, for the coarse tiles of the path of the flight; `true` waits up to 2000 ms, and `false` does not wait. |
-<!-- ref:MoveFlyOptions:end -->
+### Coarse tiles of a flight
 
 At the start of a flight that zooms out by 5 zoom levels or more, the map requests the tiles that the frames of the
 flight need most. These tiles are 3 zoom levels coarser than the view, and there are at most 20 of them for all the
@@ -829,9 +822,25 @@ arrive after the camera has passed.
 A flight from New York to Tokyo with the style of the example below downloaded 1.0 to 1.4 MB more in a test. A flight that zooms out
 by less, such as a flight within one region, requests none of these tiles.
 
-With `preload`, the camera waits at the start until those tiles have arrived, at most that many milliseconds, and then
-flies for the full `duration`. `true` waits up to 2000 ms: in a test, the tiles of a flight from New York to Tokyo
-arrived in 0.34 to 0.82 s at 50 Mbps, and at 9 Mbps they had not all arrived after 2 s. A later `moveTo` or a gesture replaces the flight, also during the wait.
+### `preload` of a move
+
+With `preload`, the camera waits at the start of a jump, an ease or a flight until the tiles of its end view have
+arrived, and then moves for the full `duration`. A flight also waits for the coarse tiles of its path (see above).
+
+- **The value.** A number is the longest wait in milliseconds. `true` waits up to 1000 ms, and `false` or `0` does not wait.
+- **The tiles.** The map requests at most 64 tiles of the end view over all sources, raster and vector alike: the
+  tiles that the layers draw at the zoom of the view and the tiles 3 levels coarser. Tiles that the map has are not
+  requested again. A jump to a view whose tiles have arrived draws them in its first frame.
+- **During the wait.** The camera stays where it is, and `state.moving` is `true` from the call. A jump with
+  `preload` moves as an ease of 1 ms once the wait ends. A later `moveTo`, `fitBounds`, a new `view` or a gesture
+  replaces the move, also during the wait.
+- **A move that ends another move.** A call that comes while a move of an earlier call or a gesture still runs,
+  including a move that waits for its tiles, ignores `preload` and starts at once.
+- **With `preload()`.** A move resolves a running [`preload`](#preload) with `false`. Call `preload` early, and give the move
+  `preload` too, so that it waits only for the tiles that have not arrived yet.
+
+In a test, the coarse tiles of the path of a flight from New York to Tokyo arrived in 0.34 to 0.82 s at 50 Mbps, and
+at 9 Mbps they had not all arrived after 2 s. A longer wait than 1000 ms suits a slow network or a flight across the world.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -846,14 +855,18 @@ function showTokyo() {
     center: [139.767, 35.681],
     zoom: 14,
     duration: 4000,
-    fly: {preload: true},
+    fly: true,
+    preload: true,
   });
+}
+function showBrooklyn() {
+  map.moveTo({center: [-73.95, 40.65], zoom: 14, preload: 500});
 }
 ```
 
 ## `fitBounds`
 
-`options` accepts `bearing`, `pitch`, `fitPadding`, `fitMaxZoom`, `duration` and `fly` of [`MoveToOptions`](#movetooptions).
+`options` accepts `bearing`, `pitch`, `fitPadding`, `fitMaxZoom`, `duration`, `fly` and `preload` of [`MoveToOptions`](#movetooptions).
 
 <!-- ref:MapInstance.fitBounds:start -->
 ```ts
@@ -887,11 +900,11 @@ map.moveTo(next);
 ```
 
 - **The bound.** One call requests at most 64 tiles over all sources, the nearest to the center of the view first. These are the tiles that the layers draw at the zoom of the view and the tiles 3 levels coarser that the map keeps as an overview. Tiles that the map has are not requested again. Image and video sources are not preloaded.
-- **How long the tiles stay.** The map keeps the tiles until the next movement of the camera by `moveTo`, `fitBounds` or a new `view`, or until the next call of `preload`. After that, they age in the cache like other tiles. A gesture does not end the hold.
+- **How long the tiles stay.** The map keeps the tiles until the next movement of the camera by `moveTo`, `fitBounds` or a new `view`, or until the next call of `preload`. After that, they age in the cache like other tiles. A gesture does not end the hold. To make a move wait for the tiles that have not arrived, give it the option [`preload`](#preload-of-a-move).
 - **A newer call.** A newer call of `preload`, or a movement by a call, resolves the promise of the older call with `false`. The tiles of the older call that are still loading are canceled unless the view needs them.
 - **The time limit.** After `timeout` the promise resolves with `false`, and the tiles stay on their way and stay kept.
 
-The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) has no `preload`, because MapLibre GL JS has no such method.
+The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) has the same method, and the option `preload` of its camera methods; see [`preload`](maplibre-differences.md#preload) in the differences from MapLibre GL JS.
 
 <!-- ref:MapInstance.preload:start -->
 ```ts

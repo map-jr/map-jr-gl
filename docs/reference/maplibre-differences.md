@@ -148,6 +148,22 @@ off in `@map-jr/map-jr-gl/maplibre-compat`, where the option `loadingGrid` of `n
 The tiles of a source that only `hillshade` or `color-relief` layers use do not count as tiles to draw, so the grid also shows
 under the shading.
 
+### `preload`
+
+The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) can load the tiles of a view before the camera goes there.
+MapLibre GL JS 6.21 has neither form.
+
+- `map.preload(view, {timeout})` requests the tiles of a view and returns a promise of `true` when they have arrived,
+  or of `false` after `timeout` (default 5000 ms) or when a newer call or a move came first. `view` has the fields of
+  `jumpTo`, or `bounds` with the `padding` and `maxZoom` of the fit, as in `fitBounds`.
+- The option `preload` of `jumpTo`, `easeTo`, `flyTo`, `fitBounds` and `fitScreenCoordinates` makes the camera wait at the start until the tiles of the end view have arrived (and, for a flight,
+  the coarse tiles of its path). A number is the longest wait in milliseconds, and `true` waits up to 1000 ms. A move
+  that ends a running move or gesture ignores the option and starts at once.
+- A `jumpTo` with `preload` that waits is an ease of 1 ms: its events fire when the camera moves after the wait,
+  and not during the call as for other jumps.
+
+Both work as [`preload`](map.md#preload) and the option [`preload`](map.md#preload-of-a-move) of `moveTo` of the main entry.
+
 ### Larger text and icons for the whole map
 
 [`scaleFactor`](description.md#scalefactor) of the description draws the text and the icons of every symbol layer

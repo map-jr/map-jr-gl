@@ -271,7 +271,7 @@ export class Map {
      * of a flight), in milliseconds: `preload` of a move, set by `host.ts` and the compat entry, and cleared by `easeTo` (#4114).
      * @internal
      */
-    preload?: number;
+    preloadMs?: number;
     /** Whether a point of the screen, in CSS pixels, is in the view or at most `margin` pixels outside it (read by a marker, which
      * tests only those for 3D terrain; #4104).
      * @internal
@@ -1414,7 +1414,7 @@ export class Map {
      */
     easeTo(o: CameraInput & {duration?: number; aroundPoint?: [number, number]; offset?: PointLike; easing?: (t: number) => number; /** @internal The zoom to add to the zoom that the engine has when the ease starts (`zoom` is then the page's estimate). */ zoomBy?: number}) {
         // (A move that ends a running move or gesture does not wait for its tiles, #4114; the engine also checks its animation.)
-        const fly = this.flight, wait = this.moving || this.dragging ? 0 : this.preload; this.flight = this.preload = undefined;
+        const fly = this.flight, wait = this.moving || this.dragging ? 0 : this.preloadMs; this.flight = this.preloadMs = undefined;
         const {zoom, bearing, pitch, roll, aroundPoint: around} = o;
         let center = o.center;
         const padding = o.padding === undefined ? undefined : paddingOf(o.padding);

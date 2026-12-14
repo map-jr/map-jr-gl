@@ -176,8 +176,17 @@ export interface CustomLayerInterface {
 
 export type AnimationOptions = {duration?: number; around?: LngLatLike};
 export type JumpToOptions = Parameters<Map['jumpTo']>[0];
-/** `essential: true` animates the change also when the user asked the system for less motion. */
-export type EaseToOptions = CameraInput & {duration?: number; around?: LngLatLike; essential?: boolean; offset?: [number, number] | {x: number; y: number}; easing?: (t: number) => number};
+/** `preload` of a move, which MapLibre GL JS does not have (#4114). */
+export type PreloadOption = {
+    /**
+     * How long the camera waits at the start, in milliseconds, for the tiles of the end view (and, for a flight, the coarse
+     * tiles of its path); `true` waits up to 1000 ms, and `false` does not wait. A move that ends a running move or gesture does not wait.
+     * @default false
+     */
+    preload?: number | boolean;
+};
+/** `essential: true` animates the change also when the user asked the system for less motion. `preload` is not in MapLibre GL JS. */
+export type EaseToOptions = CameraInput & PreloadOption & {duration?: number; around?: LngLatLike; essential?: boolean; offset?: [number, number] | {x: number; y: number}; easing?: (t: number) => number};
 export type FlyToOptions = EaseToOptions;
 /**
  * The options of `map.fitBounds`, as in MapLibre GL JS: those of `flyTo`, `maxZoom`, and `linear`, which makes the fit ease as `easeTo`

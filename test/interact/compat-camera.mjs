@@ -1,7 +1,7 @@
 // The checks of the camera of the compat Map: maxBounds, fitBounds, calculateCameraOptions…, constraints,
 // coveringTiles, zoomIn, bearingSnap, zoomSnap, inertia, eventData. test/interact.mjs runs them in each renderer,
 // on the page of the demo (see docs/development.md).
-import {browser, check, skip} from './setup.mjs';
+import {browser, check, skip, origin} from './setup.mjs';
 import {workerRenders, noWorkerRender} from '../launch.mjs';
 import {solidPNG} from '../png.mjs';
 
@@ -1424,6 +1424,68 @@ export default async function compatCamera({page, mode}) {
         }, [mode, labels]);
         check(`[${mode}] maplibre-compat: loaded() and areTilesLoaded() are false right after a jumpTo (#4431)`, r.sync === false, JSON.stringify(r));
         check(`[${mode}] maplibre-compat: loaded() stays true while jumpTo moves the camera in each frame over loaded data${labels ? ' with labels' : ''}, with new data once a second (#4431)`, r.n > 5 && r.ok >= 0.8 * r.n, JSON.stringify(r));
+    }
+
+    // #4114: `preload` of the compat entry, which MapLibre GL JS does not have. Each tile answers `late` ms late, and
+    // `Infinity` holds it until the end. (1) After `map.preload(view)` resolves `true`, a jumpTo there requests no tile.
+    // (2) A jumpTo and (3) an easeTo with `preload` start when the tiles of their end view have arrived. (4) A flyTo with
+    // `preload: true` waits 1000 ms for tiles that do not arrive. (5) A fitBounds with `preload` during an easeTo starts at once.
+    {
+        const p = await browser.newPage({viewport: {width: 900, height: 600}}), asked = [], released = [], gates = [];
+        let late = 600;
+        try {
+            await p.goto(`${origin}/bench`);
+            await p.route(/\/tiles\/\d+\/\d+\/\d+\.pbf/, async route => {
+                asked.push(Date.now());
+                await new Promise(r => { if (late === Infinity) gates.push(r); else setTimeout(r, late); });
+                released.push(Date.now()); route.continue().catch(() => {});
+            });
+            await p.evaluate(async renderer => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json();
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+                const m = window.m4114 = new mod.Map({container: el, renderer, style, center: [-74.0065, 40.7085], zoom: 13, attributionControl: false});
+                await new Promise(r => m.once('load', r));
+                await new Promise(r => m.loaded() && !m.isMoving() ? r() : m.once('idle', r));
+                // (`moved`: the time, as Date.now(), at which the center first leaves where it was at `watch`; `arrived`, at which it reaches `lng`.)
+                window.watch = lng => { const at = m.getCenter().lng; window.moved = window.arrived = 0; m.off('move', window.onMove4114); m.on('move', window.onMove4114 = () => { const c = m.getCenter().lng; if (!window.moved && Math.abs(c - at) > 1e-6) window.moved = Date.now(); if (!window.arrived && Math.abs(c - lng) < 1e-6) window.arrived = Date.now(); }); };
+            }, mode);
+            const poll = async (what, ms = 15000) => { for (const end = Date.now() + ms; Date.now() < end && !(await p.evaluate(what)); ) await p.waitForTimeout(25); return p.evaluate(what); };
+            const idle = () => p.evaluate(() => new Promise(r => window.m4114.loaded() && !window.m4114.isMoving() ? r() : window.m4114.once('idle', r)));
+            const got = await p.evaluate(() => window.m4114.preload({center: [-73.0065, 40.7085]}, {timeout: 20000}));
+            const before = asked.length;
+            await p.evaluate(() => window.m4114.jumpTo({center: [-73.0065, 40.7085]}));
+            await idle();
+            check(`[${mode}] maplibre-compat: after map.preload resolves, a jumpTo to its view requests no tile (#4114)`, got === true && before > 0 && asked.length === before, JSON.stringify({got, preloaded: before, after: asked.length - before}));
+            for (const [method, lng] of [['jumpTo', -72.0065], ['easeTo', -71.0065]]) {
+                await p.evaluate(lng => window.watch(lng), lng);
+                const t0 = Date.now(), n0 = asked.length, r0 = released.length;
+                await p.evaluate(([method, lng]) => window.m4114[method]({center: [lng, 40.7085], duration: method === 'easeTo' ? 300 : undefined, preload: 10000}), [method, lng]);
+                const at = await poll(() => window.moved);
+                await idle();
+                const ahead = asked.slice(n0).filter(a => !at || a < at).length, done = released.slice(r0, r0 + ahead);
+                check(`[${mode}] maplibre-compat: ${method} with preload starts when the tiles of its end view have arrived (#4114)`, at > 0 && ahead > 0 && at >= Math.max(...done), JSON.stringify({moved: at && at - t0, ahead, lastArrived: Math.max(0, ...done) - t0}));
+            }
+            late = Infinity;
+            {
+                await p.evaluate(() => window.watch(-70.0065));
+                const t0 = Date.now(), r0 = released.length;
+                await p.evaluate(() => window.m4114.flyTo({center: [-70.0065, 40.7085], duration: 300, preload: true}));
+                const at = await poll(() => window.arrived);
+                check(`[${mode}] maplibre-compat: flyTo with preload true waits 1000 ms when the tiles do not arrive (#4114)`, at - t0 >= 900 && released.length === r0, JSON.stringify({arrived: at && at - t0, released: released.length - r0}));
+            }
+            {
+                await p.evaluate(() => window.m4114.easeTo({center: [-69.0065, 40.7085], duration: 4000}));
+                await p.waitForTimeout(300);
+                const b = [[-68.1, 40.6], [-67.9, 40.8]];
+                await p.evaluate(() => window.watch(-68));
+                const t0 = Date.now(), r0 = released.length;
+                await p.evaluate(b => window.m4114.fitBounds(b, {duration: 0, preload: 10000}), b);
+                const at = await poll(() => window.arrived, 5000);
+                check(`[${mode}] maplibre-compat: fitBounds with preload during an easeTo starts at once (#4114)`, at > 0 && released.length === r0, JSON.stringify({arrived: at && at - t0, released: released.length - r0}));
+            }
+        } catch (e) { check(`[${mode}] maplibre-compat: the checks of preload were completed (#4114)`, false, String(e.message).split('\n')[0]); }
+        for (const g of gates.splice(0)) g();
+        await p.close();
     }
 
     // #4431: after a jumpTo the map fires `render` when the frame ends loaded() = false, so a page that waits for loaded() on `render` goes on (the render tests do).
