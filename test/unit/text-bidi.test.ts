@@ -12,7 +12,8 @@ function atlas() {
     const a = new GlyphAtlas('sans-serif') as any, drawn: [string, string][] = [];
     const fake = (height: number) => {
         const ctx: any = {canvas: {width: 2048, height}, font: '', textBaseline: '', fillStyle: '', direction: 'inherit', textAlign: 'start', clearRect() {},
-            measureText: (t: string) => ({width: 10 * t.length, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 10 * t.length, actualBoundingBoxAscent: 20, actualBoundingBoxDescent: 4}),
+            // (The numbers are those at 24 px, EM: the canvas draws at 48 px, #3960.)
+            measureText: (t: string) => { const k = Number(/(\d+)px/.exec(ctx.font)?.[1] ?? 24) / 24; return {width: 10 * t.length * k, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 10 * t.length * k, actualBoundingBoxAscent: 20 * k, actualBoundingBoxDescent: 4 * k}; },
             fillText: (t: string) => drawn.push([t.replace('‏', ''), ctx.direction])};
         return ctx;
     };
@@ -87,7 +88,7 @@ test('a formatted Arabic label whose options are empty is drawn into the atlas, 
     a.commit(a.shape('شارع النيل', font, 20, 0)); a.glyph('x', font);
     const s = a.shape('\uE002|||\uE003سلام عليكم', font, 20, 0);
     assert.equal(a.commit(s), true);
-    const g = s.lines[0].glyphs[0], own = a.glyphs.get(`${font}|سلام عليكم`);
+    const g = s.lines[0].glyphs[0], own = a.glyphs.get(`2${font}|سلام عليكم`);
     assert.deepEqual(fills.filter(t => t === 'سلام عليكم'), ['سلام عليكم']);
     assert.deepEqual([g.x, g.y, g.w, g.h], [own.x, own.y, own.w, own.h]);
     assert.ok(g.x > 1 || g.y > 1, `the glyph has its own place: ${g.x}, ${g.y}`);
