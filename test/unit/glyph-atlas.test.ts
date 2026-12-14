@@ -97,21 +97,29 @@ test('text small on the screen takes glyphs drawn at EM and large text glyphs dr
     assert.deepEqual(res(atlas.shape('ab', '400|x', 2, 0)), [2, 2]);
 });
 
-// A run that the browser shapes waits for its label to be placed (#4504), and most runs of a dense view never are. When it
-// is drawn at EM, it is measured at EM only when it is drawn; until then it has the box at twice EM, halved.
-test('a run of small text that waits for its label is measured at EM only when it is drawn', () => {
+// A run that the browser shapes is one glyph for a whole line, and the label is centered on its advance. At 24 px, Chromium
+// on Linux rounds the width of such a run, which then differs from half of its width at 48 px by up to about 1 %
+// (font-faces/complex-scripts moved 1 to 3 px to the left, #4000). A run drawn at EM has the advance of what is drawn, and
+// it is measured at EM only. Line breaking still measures at 48 px, so the text breaks into the same lines at both sizes.
+test('a run of small text that the browser shapes has the advance and the box that are measured at EM', () => {
     const atlas = new GlyphAtlas('sans-serif') as any, measured: string[] = [];
+    // (The width at 24 px is not half of the width at 48 px, as in Chromium on Linux.)
     const fake = (height: number) => ({canvas: {width: 2048, height}, font: '', textBaseline: '', fillStyle: '', direction: '', textAlign: '', clearRect() {}, fillText() {},
-        measureText(this: {font: string}, t: string) { measured.push(this.font); return at(this, {width: 10 * t.length, actualBoundingBoxLeft: 1, actualBoundingBoxRight: 10 * t.length, actualBoundingBoxAscent: 15, actualBoundingBoxDescent: 7}); }});
+        measureText(this: {font: string}, t: string) { measured.push(this.font); const m = at(this, {width: 10 * t.length, actualBoundingBoxLeft: 1, actualBoundingBoxRight: 10 * t.length, actualBoundingBoxAscent: 15, actualBoundingBoxDescent: 7}); if (/48px/.test(this.font)) m.width += 6; return m; }});
     atlas.ctx = fake(128); atlas.newContext = fake; atlas.flush = () => atlas.drawnSent();
     // (16 px at a pixel ratio of 1: glyphs drawn at EM.)
     const s = atlas.shape('شارع النيل', '400|x', 20, 0, 1.2, 16, 16), g = s.lines[0].glyphs[0];
-    assert.ok(measured.every(f => f.includes('48px')), `measured at 48 px only: ${measured}`);
     assert.equal(g.res, 1);
+    assert.deepEqual([g.advance, s.lines[0].width], [100, 100], 'the advance is the width at 24 px, not half of the width at 48 px (103)');
+    assert.deepEqual(measured.filter(f => f.includes('24px')), ['400 24px "x", sans-serif'], 'the run is measured once at 24 px');
     const before = measured.length;
     assert.equal(atlas.commit(s), true);
-    assert.deepEqual(measured.slice(before), ['400 24px "x", sans-serif'], 'measured at 24 px when it is drawn');
+    assert.equal(measured.length, before, 'it is not measured again when it is drawn');
     assert.deepEqual([g.left, Math.round(g.top + 0.88), g.w, g.h], [-1, 15, 1 + 100 + 8, 15 + 7 + 8], 'the box measured at 24 px, with the top of a local glyph');
+    // Large text draws the run at 48 px, with the advance at 48 px, and breaks it into the same lines.
+    const large = atlas.shape('شارع النيل', '400|x', 20, 0, 1.2, 16, 40);
+    assert.deepEqual([large.lines[0].glyphs[0].res, large.lines[0].glyphs[0].advance], [2, 103]);
+    assert.deepEqual(large.lines.map((l: any) => l.text), s.lines.map((l: any) => l.text));
 });
 
 // MapLibre GL JS draws a glyph from a local font 0.88 units lower than a glyph of a glyph file with the same ascent: every
