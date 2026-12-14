@@ -1935,7 +1935,8 @@ export class Map {
     }
     // The animations of the main entry (#1870; `animations`, `live` and `follow` of the description in host.ts). The compat entry does not have them.
     private animations?: LayerAnimation[];
-    private livePoints: Record<string, {data: unknown; glide: number; extrapolate?: number; trail?: number}> = {};
+    /** The last data of each live source, with the time that the page made it (`at`, `Date.now()`): a new engine gets that time too, so a point that moves on is not placed one interval behind (#4492). */
+    private livePoints: Record<string, {data: unknown; glide: number; extrapolate?: number; trail?: number; at: number}> = {};
     private followed?: {source: string; id: string | number};
     /** Whether the element of the map is out of view (an `IntersectionObserver`, made at the first animation). */
     private outOfView = false;
@@ -1965,8 +1966,9 @@ export class Map {
     }
     /** The GeoJSON of a source with the option `live` (#1870), or `null` when the source has tiles again. `trail`: the positions of `live.trail` (#4361). */
     _live(source: string, data: unknown, glide = 0, extrapolate?: number, trail?: number) {
-        if (data == null) delete this.livePoints[source]; else this.livePoints[source] = {data, glide, extrapolate, trail};
-        this.post({type: 'live', source, data, glide, extrapolate, trail, at: Date.now()});
+        const at = Date.now();
+        if (data == null) delete this.livePoints[source]; else this.livePoints[source] = {data, glide, extrapolate, trail, at};
+        this.post({type: 'live', source, data, glide, extrapolate, trail, at});
     }
     /** The live point that the camera follows (`follow`, #1870), or `null`. */
     _follow(f: {source: string; id: string | number} | null, only?: {source: string; id: string | number}) {
