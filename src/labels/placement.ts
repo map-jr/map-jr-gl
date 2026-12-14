@@ -592,7 +592,9 @@ function labelKey(layer: string, l: LabelSrc, id: TileID, line: boolean): string
  * The labels at the anchors of the line labels of one tile layer, for one shaper (one map), with the `generation` of
  * the shaper that they were found at. `final` is false while a glyph file or an icon was missing.
  */
-const alongLine = new WeakMap<LabelSrc[], {shaper: Shaper; generation: number; maxZoom: number; level?: number; inView: string; reach: number; final: boolean; out: LabelSrc[]}>();
+const alongLine = new WeakMap<LabelSrc[], {shaper: Shaper; generation: number; maxZoom: number; level?: number; inView: string; reach: number; final: boolean; out: LabelSrc[];
+    /** A run that `pause` stopped: the index of the next label, and what the run had found before it. */
+    next?: number; seen?: Map<string, Map<number, number[]>>; made?: number}>();
 /**
  * The labels of a tile with each line label (`LabelSrc.line`) made into one label at each of its anchors. The anchors
  * need the width of the label, which is known only here: a label whose glyph file is on its way has none yet, and is
@@ -603,9 +605,11 @@ const alongLine = new WeakMap<LabelSrc[], {shaper: Shaper; generation: number; m
  * MapLibre GL JS shows at the zoom of the map: a tile of a lower level is cut into squares of that level, each with the
  * spacing of a tile of its own, so that `symbol-spacing` is as wide on the screen as in MapLibre GL JS. `row` is the y
  * of the tile, on the globe only (see the path of each anchor below). `unit` is the pixels on the screen of a unit of
- * the tile at the zoom of the map (`it.scale`).
+ * the tile at the zoom of the map (`it.scale`). With `pause`, the run stops when `pause` says so, after a label, and gives
+ * undefined: the next call with the same arguments goes on from there. (Shaping the line labels of a dense tile, as at
+ * Cairo, takes about 100 ms on a phone, which a moving map must not spend in one frame.)
  */
-export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLookup, maxZoom = 22, view?: (k: number) => number[], level?: number, row?: number, unit?: number): LabelSrc[] {
+export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLookup, maxZoom = 22, view?: (k: number) => number[], level?: number, row?: number, unit?: number, pause?: () => boolean): LabelSrc[] | undefined {
     if (!labels.some(l => l.line)) return labels;
     const generation = shaper.generation ?? 0;
     let done = alongLine.get(labels);
@@ -616,11 +620,15 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
     // camera, has its text that many times longer in the tile: the path of each anchor grows by the next power of 2,
     // which keeps the result in the cache while the map zooms (#2662).)
     const reach = unit ? 2 ** Math.max(0, Math.ceil(Math.log2(first.ov! / (8 * unit)) - 1e-9)) : 1;
-    if (done && done.final && done.shaper === shaper && done.generation === generation && done.maxZoom === maxZoom && done.level === level && done.inView === inView && done.reach === reach) return done.out;
-    const out: LabelSrc[] = [], seen = new Map<string, Map<number, number[]>>();
-    let final = true, made = 0;
-    for (const l of labels) {
+    const same = done && done.shaper === shaper && done.generation === generation && done.maxZoom === maxZoom && done.level === level && done.inView === inView && done.reach === reach;
+    if (same && done!.final && done!.next === undefined) return done!.out;
+    const go = same && done!.next !== undefined ? done! : undefined, from = go?.next ?? 0;
+    const out: LabelSrc[] = go?.out ?? [], seen = go?.seen ?? new Map<string, Map<number, number[]>>();
+    let final = go?.final ?? true, made = go?.made ?? 0;
+    for (let n = from; n < labels.length; n++) {
+        const l = labels[n];
         if (!l.line) { out.push(l); continue; }
+        if (pause && n > from && pause()) { alongLine.set(labels, {shaper, generation, maxZoom, level, inView, reach, final, out, next: n, seen, made}); return undefined; }
         const shaped = l.text ? shaper.shape(l.text, l.font, 1e3, l.spacing, l.lineHeight, l.size0, l.size0) : null;
         if (shaped?.wait) { final = false; continue; }
         const meta = l.icon ? icons?.(l.icon.name) : undefined;
@@ -981,7 +989,15 @@ export function* placing(
         // The labels of a layer with `symbol-sort-key` are placed in the order of the key over all tiles, as in MapLibre:
         // a label does not win only because its tile comes first.
         let runs: {it: typeof items[0]; labels: LabelSrc[]; no: number}[] = [];
-        for (const it of items) { const labels = it.tile.labels?.[L.id]; itemNo++; if (labels && pause?.()) yield; if (labels) runs.push({it, labels: lineLabels(labels, shaper, icons, tr.maxZoom, k => squaresInView(tr, it.id, k, cover), tr.globeness ? Math.floor(tr.zoom) : undefined, tr.globeness ? it.id.y : undefined, it.scale), no: itemNo}); }
+        for (const it of items) {
+            const labels = it.tile.labels?.[L.id]; itemNo++;
+            if (labels && pause?.()) yield;
+            if (!labels) continue;
+            // (The line labels of a tile are shaped in slices too: see `pause` of `lineLabels`.)
+            let along: LabelSrc[] | undefined;
+            while (!(along = lineLabels(labels, shaper, icons, tr.maxZoom, k => squaresInView(tr, it.id, k, cover), tr.globeness ? Math.floor(tr.zoom) : undefined, tr.globeness ? it.id.y : undefined, it.scale, pause))) yield;
+            runs.push({it, labels: along, no: itemNo});
+        }
         if (runs.length > 1 && (L.p.sortKey.dd || L.p.sortKey.eval(tr.zoom) !== 0)) {
             const all: typeof runs = [];
             for (const r of runs) for (const l of r.labels) all.push({it: r.it, labels: [l], no: r.no});

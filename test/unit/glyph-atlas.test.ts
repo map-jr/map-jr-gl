@@ -97,6 +97,23 @@ test('text small on the screen takes glyphs drawn at EM and large text glyphs dr
     assert.deepEqual(res(atlas.shape('ab', '400|x', 2, 0)), [2, 2]);
 });
 
+// A run that the browser shapes waits for its label to be placed (#4504), and most runs of a dense view never are. When it
+// is drawn at EM, it is measured at EM only when it is drawn; until then it has the box at twice EM, halved.
+test('a run of small text that waits for its label is measured at EM only when it is drawn', () => {
+    const atlas = new GlyphAtlas('sans-serif') as any, measured: string[] = [];
+    const fake = (height: number) => ({canvas: {width: 2048, height}, font: '', textBaseline: '', fillStyle: '', direction: '', textAlign: '', clearRect() {}, fillText() {},
+        measureText(this: {font: string}, t: string) { measured.push(this.font); return at(this, {width: 10 * t.length, actualBoundingBoxLeft: 1, actualBoundingBoxRight: 10 * t.length, actualBoundingBoxAscent: 15, actualBoundingBoxDescent: 7}); }});
+    atlas.ctx = fake(128); atlas.newContext = fake; atlas.flush = () => atlas.drawnSent();
+    // (16 px at a pixel ratio of 1: glyphs drawn at EM.)
+    const s = atlas.shape('شارع النيل', '400|x', 20, 0, 1.2, 16, 16), g = s.lines[0].glyphs[0];
+    assert.ok(measured.every(f => f.includes('48px')), `measured at 48 px only: ${measured}`);
+    assert.equal(g.res, 1);
+    const before = measured.length;
+    assert.equal(atlas.commit(s), true);
+    assert.deepEqual(measured.slice(before), ['400 24px "x", sans-serif'], 'measured at 24 px when it is drawn');
+    assert.deepEqual([g.left, Math.round(g.top + 0.88), g.w, g.h], [-1, 15, 1 + 100 + 8, 15 + 7 + 8], 'the box measured at 24 px, with the top of a local glyph');
+});
+
 // MapLibre GL JS draws a glyph from a local font 0.88 units lower than a glyph of a glyph file with the same ascent: every
 // glyph of a style without glyphs (#3960), and in a style with glyphs each glyph that it draws locally, such as CJK or Thai
 // (#4027). It draws Hebrew from the glyph files, so a run of Hebrew that the canvas draws in its place stays.

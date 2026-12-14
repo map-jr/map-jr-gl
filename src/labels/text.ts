@@ -656,7 +656,7 @@ export class GlyphAtlas extends BaseShaper {
      * in the atlas when a label that shows it is placed (`commit`). (Before, every run that a placement shaped took one,
      * and the text of a dense view at Cairo needed about eight atlases, so that a placement emptied the atlas again and again, #4504.)
      */
-    private pending = new Map<Glyph, [string, CanvasDirection, string, number, number]>();
+    private pending = new Map<Glyph, [string, CanvasDirection, string, number, number, boolean]>();
     /** Called when the atlas had to be emptied, invalidating any shaped text held elsewhere. */
     onReset?: () => void;
     private ctx!: Canvas2D;
@@ -911,8 +911,11 @@ export class GlyphAtlas extends BaseShaper {
         const ctx = this.ctx, direction = text[0] === RLM ? 'rtl' : 'ltr';
         // The advance is measured at CANVAS_SCALE for both resolutions, so that text breaks into the same lines and its glyphs
         // have the same places at both. A glyph drawn at EM, and a line of complex text that is too wide for the atlas at
-        // CANVAS_SCALE, has the box that is measured at EM.
-        let r = CANVAS_SCALE, css, m, left, top, gw, gh, w, h, advance = 0;
+        // CANVAS_SCALE, has the box that is measured at EM. A run that the browser shapes and that waits for its label to be
+        // placed (see `pending`) takes the box at CANVAS_SCALE divided by it until it is drawn: most such runs of a dense view
+        // are never drawn, and `draw` measures the box at EM then.
+        const waits = COMPLEX.test(text) && !this.copies;
+        let r = CANVAS_SCALE, css, m, left = 0, top = 0, gw = 0, gh = 0, w = 0, h = 0, advance = 0, rough = false;
         do {
             css = this.css(font, r);
             ctx.font = css;
@@ -921,17 +924,22 @@ export class GlyphAtlas extends BaseShaper {
             m = ctx.measureText(text);
             if (r === CANVAS_SCALE) advance = m.width / r;
             if (this.measuring && COMPLEX.test(text)) return {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance};
-            left = Math.ceil(m.actualBoundingBoxLeft); top = Math.ceil(m.actualBoundingBoxAscent);
-            gw = Math.max(0, left + Math.ceil(m.actualBoundingBoxRight)); gh = Math.max(0, top + Math.ceil(m.actualBoundingBoxDescent));
-            w = gw + 2 * SDF_BUFFER * r; h = gh + 2 * SDF_BUFFER * r;
-        } while ((w >= this.width || r > this.res) && r > 1 && (r = 1));
+            for (const k of [1, 1 / CANVAS_SCALE]) {
+                left = Math.ceil(m.actualBoundingBoxLeft * k); top = Math.ceil(m.actualBoundingBoxAscent * k);
+                gw = Math.max(0, left + Math.ceil(m.actualBoundingBoxRight * k)); gh = Math.max(0, top + Math.ceil(m.actualBoundingBoxDescent * k));
+                w = gw + 2 * SDF_BUFFER * r * k; h = gh + 2 * SDF_BUFFER * r * k;
+                if (k < 1 || r === 1 || !waits || (w < this.width && r <= this.res)) break;
+                rough = true; css = this.css(font, 1);
+            }
+            if (rough) r = 1;
+        } while (!rough && (w >= this.width || r > this.res) && r > 1 && (r = 1));
         // MapLibre GL JS draws a glyph from a local font lower (LOCAL_DROP): each glyph of a style without glyphs, and in a style
         // with glyphs a grapheme that it does not take from a file (CJK, a cluster, a file that failed) and the scripts of
         // LOCAL_SCRIPTS (#4027). A run of Hebrew or Arabic stands in for the glyphs of a file and does not move.
         const local = !this.glyphsURL || !COMPLEX.test(text) || LOCAL_SCRIPTS.test(text);
         g = {x: 0, y: 0, w, h, left: -left / r, top: local ? top / r - LOCAL_DROP : top / r, advance, res: r, local: local || undefined};
         if (gw && gh && w < this.width) {
-            this.pending.set(g, [css, direction, text, left, top]);
+            this.pending.set(g, [css, direction, text, left, top, rough]);
             if (!(COMPLEX.test(text) && !this.copies) && !this.draw(g)) { this.pending.delete(g); return this.full(); }
         } else { g.w = g.h = 0; }
         this.glyphs.set(key, g);
@@ -939,7 +947,17 @@ export class GlyphAtlas extends BaseShaper {
     }
     /** Gives a glyph of `pending` its place in the atlas and draws it on the canvas; false when the full atlas keeps its glyphs. */
     private draw(g: Glyph): boolean {
-        const [css, direction, text, left, top] = this.pending.get(g)!, r = g.res ?? 1, B = SDF_BUFFER * r;
+        const entry = this.pending.get(g)!, [css, direction, text] = entry, r = g.res ?? 1, B = SDF_BUFFER * r;
+        if (entry[5]) {
+            // (The box at EM of a run that was measured at CANVAS_SCALE only: see `glyph`.)
+            const c = this.ctx;
+            c.font = css; c.direction = direction; c.textAlign = 'left';
+            const m = c.measureText(text), left = Math.ceil(m.actualBoundingBoxLeft), top = Math.ceil(m.actualBoundingBoxAscent);
+            g.w = Math.max(0, left + Math.ceil(m.actualBoundingBoxRight)) + 2 * B; g.h = Math.max(0, top + Math.ceil(m.actualBoundingBoxDescent)) + 2 * B;
+            g.left = -left; g.top = g.local ? top - LOCAL_DROP : top;
+            entry[3] = left; entry[4] = top; entry[5] = false;
+        }
+        const left = entry[3], top = entry[4];
         // (The place in the atlas comes first: when the atlas is full, it is emptied, and the canvas with it.)
         if (!this.pack(g, null, g.w, g.h)) return false;
         this.pending.delete(g);
