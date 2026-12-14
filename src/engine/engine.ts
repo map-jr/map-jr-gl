@@ -234,8 +234,8 @@ interface TileState { state: 'loading' | 'ok' | 'error'; gl?: GLTile; /** Featur
  */
 interface LabelState { placed: Placed; opacity: number; target: number; drawn?: Placed; drawnFrom?: Placed; turned?: boolean }
 
-const raf: (cb: (t: number) => void) => unknown = globalThis.requestAnimationFrame
-    ? cb => globalThis.requestAnimationFrame(cb) : cb => setTimeout(() => cb(performance.now()), 16);
+const raf: (cb: () => void) => unknown = globalThis.requestAnimationFrame
+    ? cb => globalThis.requestAnimationFrame(cb) : cb => setTimeout(cb, 16);
 const MAX_TILES = 160;
 /** The keys of feature state whose change a source remembers, for the tiles that are built for them later (see `rebuildState`). */
 const STATE_LOG = 256;
@@ -404,6 +404,8 @@ export class Engine {
     private frameNo = 0;
     /** The layers whose fonts the glyph atlas has looked up (see `GlyphAtlas.warm`). */
     private warmed?: CompiledLayer[];
+    /** The layers and the fonts of their labels at each zoom (see `GlyphAtlas.warmScripts`). */
+    private scriptFonts?: [CompiledLayer[], unknown[]];
     private scheduled = false;
     private nextReq = 1;
     /** The sources and the messages of failures that are final and not from a request, which are reported once (see the tile error). */
@@ -580,7 +582,7 @@ export class Engine {
         this.atlas.onGlyphsError = err => this.emit({type: 'error', message: String(err.message), glyphs: true, ...failed(err)});
         this.tr.width = o.width;
         this.tr.height = o.height;
-        this.dpr = o.dpr;
+        this.dpr = this.atlas.dpr = o.dpr;
         this.renderer.resize(o.width, o.height, o.dpr);
         Object.assign(this.tr, {minZoom: o.minZoom ?? -2, maxZoom: o.maxZoom ?? 22, maxPitch: o.maxPitch ?? 60, worldCopies: o.worldCopies ?? true, symbolScale: o.scale ?? 1});
         // (The projection decides how the camera is kept on the map: a globe is not kept inside the height of the world.)
@@ -1332,14 +1334,14 @@ export class Engine {
                     this.emit({type: 'resized', width: c.width, height: c.height, dpr: c.dpr, buffer: [this.renderer.gl.drawingBufferWidth, this.renderer.gl.drawingBufferHeight]});
                     return;
                 }
-                tr.width = c.width; tr.height = c.height; this.dpr = c.dpr;
+                tr.width = c.width; tr.height = c.height; this.dpr = this.atlas.dpr = c.dpr;
                 this.renderer.resize(c.width, c.height, c.dpr);
                 this.placeDirty = true;
                 // Draw immediately: resizing clears the canvas, and waiting a frame would flash. On the page this runs in
                 // the callback of the ResizeObserver, so `idle` waits for the next frame: code that runs on `idle` (a new
                 // map, for example) must not change the layout in that callback (#751).
                 this.inResize = true;
-                try { this.frame(performance.now()); } finally { this.inResize = false; }
+                try { this.frame(); } finally { this.inResize = false; }
                 this.emit({type: 'resized', width: c.width, height: c.height, dpr: c.dpr, buffer: [this.renderer.gl.drawingBufferWidth, this.renderer.gl.drawingBufferHeight]});
                 return;
             case 'jump': // (A change of the field of view alone keeps a running animation, as in MapLibre GL JS; #1858.)
@@ -1712,7 +1714,7 @@ export class Engine {
         this.scheduled = true;
         // (A resize draws its frame at once. When nothing has asked for a frame since that frame started, the frame
         // that was asked for before it would draw the same picture a second time.)
-        raf(t => { this.scheduled = false; this.idleSend?.(); if (this.wants !== this.served) { if (this.held) this.owed = true; else this.frame(t); } });
+        raf(() => { this.scheduled = false; this.idleSend?.(); if (this.wants !== this.served) { if (this.held) this.owed = true; else this.frame(); } });
     }
     /**
      * True while the page has not answered the last `frame` (see `emit` in worker.ts): a frame drawn then would reach the
@@ -2274,8 +2276,10 @@ export class Engine {
         if ([tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.roll].some((v, i) => v !== d[i])) return;
         tr.set([r[0], r[1]], r[2], r[3], r[4], r[5]);
     }
-    private frame(now: number) {
-        const tr = this.tr, frameNo = ++this.frameNo, began = performance.now(), skipPre = this.skipPreFrame, frozen = this.frozen, clockAt = frozen ?? began;
+    // A frame has one time, the time at its start, as in MapLibre GL JS: the camera of a follow and the live point that it
+    // follows are placed at it (#4512). The time of `requestAnimationFrame` is earlier by the callbacks that ran before this one.
+    private frame() {
+        const tr = this.tr, frameNo = ++this.frameNo, began = performance.now(), now = began, skipPre = this.skipPreFrame, frozen = this.frozen, clockAt = frozen ?? began;
         if (this.terrainPart && !this.terrainCode && this.renderer.linked('terrain')) this.terrainCode = this.terrainPart;
         this.skipPreFrame = false;
         this.served = this.wants;
@@ -2882,6 +2886,18 @@ export class Engine {
         // frame: in WebKit, one that waits runs before the message of the page that came in the same frame, and about one
         // frame in six was lost while the page called `triggerRepaint()` in each of its frames; #3172.)
         if (idle && !this.wasIdle) {
+            // The fallback fonts of the scripts on the map are looked up for every font of the labels, at every zoom, before a
+            // zoom needs them, in tasks after `idle` and only while the map stays idle (#4532).
+            setTimeout(() => {
+                if (!this.wasIdle) return;
+                if (this.scriptFonts?.[0] !== this.layers) this.scriptFonts = [this.layers, this.layers.flatMap(l => {
+                    if (l.type !== 'symbol' || !l.visible || l.p.font.dd) return [];
+                    const fonts = [];
+                    for (let z = Math.max(0, Math.floor(l.minzoom)); z < Math.min(24, l.maxzoom); z++) if (l.p.field.dd || l.p.field.eval(z) !== '') fonts.push(l.p.font.eval(z));
+                    return fonts;
+                })];
+                this.atlas.warmScripts(this.scriptFonts[1], () => this.wasIdle && !this.lost);
+            });
             if (typeof document !== 'undefined' && !this.inResize) this.emit({type: 'idle', seq: this.seq});
             else {
                 const seq = this.seq;
