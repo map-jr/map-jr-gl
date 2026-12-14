@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 
 (globalThis as any).OffscreenCanvas ??= class { getContext() { return {}; } };
 const {GlyphAtlas, EstimateShaper} = await import('../../src/labels/text.ts');
+const {fontKey} = await import('../../src/style/resolve.ts');
 
 test('the glyph atlas starts small and grows, keeping the pixels it has', () => {
     const atlas = new GlyphAtlas('sans-serif') as any;
@@ -167,6 +168,42 @@ test('warm() looks up each font of the style once, in later tasks, and not when 
     atlas.warm(['Roboto Regular']);
     for (let i = 0; i < 5; i++) await turn();
     assert.equal(measured.length, 2, 'glyph files of the style make the lookup unnecessary');
+});
+
+// The first character of a script in a font style makes the browser look for its fallback font, 5 to 15 ms, so at each
+// `idle` the scripts that the canvas draws are looked up in every font of the labels, one font and one script in each task,
+// also in a style with glyph files, whose CJK the canvas draws (#4532).
+test('warmScripts() looks up each script that the canvas drew in each font, once, one in each task', async () => {
+    const atlas = new GlyphAtlas('sans-serif') as any, measured: string[] = [];
+    let inTask = false, sameTask = 0;
+    atlas.setGlyphs('https://example.com/{fontstack}/{range}.pbf');
+    atlas.fetchGlyphs = () => Promise.resolve(new Response(null, {status: 404}));
+    atlas.onGlyphsError = () => {};
+    atlas.ctx = {font: '', canvas: {width: 2048, height: 128}, fillText() {}, clearRect() {}, measureText(text: string) {
+        if (inTask) sameTask++;
+        inTask = true; queueMicrotask(() => { inTask = false; });
+        measured.push(`${this.font.replace(/ 24px.*/, '')}|${text}`);
+        return {width: 24, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 24, actualBoundingBoxAscent: 20, actualBoundingBoxDescent: 4};
+    }};
+    // (The canvas draws what the glyph files do not have: an ideograph of a block that is looked up from the start, and Cyrillic.)
+    const turn = () => new Promise(r => setTimeout(r, 1));
+    const until = async (done: () => boolean) => { for (const end = Date.now() + 5000; !done() && Date.now() < end;) await turn(); };
+    const chars = ['泉', 'Ж'];
+    for (const ch of chars) atlas.glyph(ch, fontKey(['Open Sans Regular']));
+    await until(() => atlas.loading === 0);
+    for (const ch of chars) atlas.glyph(ch, fontKey(['Open Sans Regular']));
+    assert.equal(measured.length, 2, 'the canvas measures the characters that the files do not have');
+    measured.length = 0; sameTask = 0;
+    atlas.warmScripts(['Noto Sans Italic', 'Noto Sans Italic', ['Noto Sans Bold']]);
+    assert.deepEqual(measured, [], 'nothing is looked up in the task that asks');
+    await until(() => measured.length >= 16);
+    for (let i = 0; i < 5; i++) await turn();
+    const scripts = [...'大あ한عאकกЖ'];
+    assert.deepEqual(measured, [...scripts.map(ch => 'italic 400|' + ch), ...scripts.map(ch => '700|' + ch)], 'Han, kana, Hangul, Arabic, Hebrew, Devanagari, Thai, and the Cyrillic that the canvas drew');
+    assert.equal(sameTask, 0, 'each font and script is looked up in a task of its own');
+    atlas.warmScripts(['Noto Sans Italic']);
+    for (let i = 0; i < 5; i++) await turn();
+    assert.equal(measured.length, 16, 'a script is looked up once in each font');
 });
 
 // With glyph files, the file of the first 256 characters of each font stack is requested when the map starts, at the

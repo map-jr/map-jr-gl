@@ -105,6 +105,9 @@ export interface Shaper {
     /** The text in vertical writing (see `Shaped.columns`), or null when it has no character that stands upright in a column. */
     vertical?(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number): Shaped | null }
 
+/** The block of a code point for `GlyphAtlas.scripts`. */
+const scriptBlock = (c: number) => c >= 0x3400 && c < 0xA000 ? 0x3400 : c >= 0xAC00 && c < 0xD7B0 ? 0xAC00 : c >> 7;
+
 const COMPLEX = /[֐-ࣿऀ-႟ក-៿יִ-﷿ﹰ-﻿]/;
 // The scripts of COMPLEX that MapLibre GL JS draws from a local font also in a style with glyphs (Indic, Thai, Myanmar, Khmer;
 // `codePointIsInComplexShapingScript`). It draws Hebrew and Arabic from the glyph files.
@@ -726,6 +729,44 @@ export class GlyphAtlas extends BaseShaper {
         setTimeout(next);
     }
     private warmed = new Set<string>();
+    /**
+     * Looks up, for each font of `fonts`, the fallback fonts of the scripts that the canvas has drawn so far (see `scripts`),
+     * and the font itself for a font that `warm` did not reach. The first character of a script in a font style (weight
+     * and italic) makes the browser look for a font that has it: 5 to 15 ms, and a zoom that brings labels of that style
+     * into view would wait for it in one frame (#4532). The engine calls this at each `idle`. One font and one script are
+     * looked up in each task, and nothing is drawn.
+     */
+    warmScripts(fonts: unknown[]) {
+        for (const css of new Set([...new Set(fonts.map(names => fontKey(names)))].map(key => this.css(key)))) {
+            if (!this.glyphsURL && !this.warmed.has(css)) { this.warmed.add(css); this.lookups.push([css, 'a']); }
+            for (const ch of this.scripts.values()) if (!this.warmed.has(css + '|' + ch)) { this.warmed.add(css + '|' + ch); this.lookups.push([css, ch]); }
+        }
+        if (this.lookups.length && !this.looking) { this.looking = true; setTimeout(this.lookup); }
+    }
+    private lookups: [string, string][] = [];
+    private looking = false;
+    private lookup = () => {
+        const next = this.lookups.shift();
+        if (next) { this.ctx.font = next[0]; this.ctx.measureText(next[1]); }
+        if ((this.looking = this.lookups.length > 0)) setTimeout(this.lookup);
+    };
+    /**
+     * The scripts to look up, each with one character, by block of 128 code points (all of CJK Unified Ideographs is one,
+     * and all of the Hangul syllables): the scripts that the canvas has drawn, and from the start Han, kana, Hangul, Arabic,
+     * Hebrew, Devanagari and Thai, which the canvas draws also in a style with glyph files. A zoom brings a script into view
+     * that the first view did not have (Japanese names at Tokyo appear after zoom 11), and the first Han or Hangul
+     * character of a font style took 10 ms in Chromium on the Mac. Latin, general punctuation and variation selectors are left out.
+     */
+    private scripts = new Map<number, string>([...'大あ한عאकก'].map(ch => [scriptBlock(ch.codePointAt(0)!), ch]));
+    private seen(text: string) {
+        for (const ch of text) {
+            const c = ch.codePointAt(0)!;
+            if (c < 0x370 || (c >= 0x2000 && c < 0x2070) || (c >= 0xFE00 && c < 0xFE10)) continue;
+            const block = scriptBlock(c);
+            if (!this.scripts.has(block)) this.scripts.set(block, ch);
+            return;
+        }
+    }
     /** The number of times that web fonts were loaded (see `css`). */
     private fontsRev = 0;
 
@@ -736,7 +777,7 @@ export class GlyphAtlas extends BaseShaper {
     clear(fontsChanged = false, full = false) {
         // A canvas context remembers which font it resolved for a given font string, so after new fonts load it
         // would keep drawing with the old fallback. A fresh context resolves them again.
-        if (fontsChanged) { this.ctx = this.newContext(); this.warmed.clear(); this.fontsRev++; }
+        if (fontsChanged) { this.ctx = this.newContext(); this.warmed.clear(); this.lookups = []; this.fontsRev++; }
         this.data.fill(0); this.glyphs.clear(); this.pending.clear(); this.reset(!full); this.drawnSent();
         this.penX = this.penY = 1; this.shelf = 0;
         this.version++; this.resets++; this.dirty = []; this.keep = false;
@@ -882,6 +923,7 @@ export class GlyphAtlas extends BaseShaper {
         // (The base direction orders a line that mixes directions; `left` keeps the measured box where it is drawn.)
         ctx.direction = direction; ctx.textAlign = 'left';
         const m = ctx.measureText(text);
+        this.seen(text);
         if (this.measuring && COMPLEX.test(text)) return {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: m.width};
         const left = Math.ceil(m.actualBoundingBoxLeft), top = Math.ceil(m.actualBoundingBoxAscent);
         const gw = Math.max(0, left + Math.ceil(m.actualBoundingBoxRight)), gh = Math.max(0, top + Math.ceil(m.actualBoundingBoxDescent));
