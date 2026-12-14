@@ -303,6 +303,18 @@ async function jumpSettled(map, ids, view) { const armed = nextIdle(map); map.ju
 const dense = (key, label) => cam(key, label).filter(m => !m[0].endsWith('Gap'));
 const TERRAIN_VIEW = {center: [7.70, 45.99], zoom: 12, pitch: 60, bearing: 20}, TERRAIN_END = {center: [7.66, 45.975], zoom: 13.2, bearing: 110, pitch: 60};
 
+/** The live points of the scenario of trails: each one goes on its own heading at about 250 m/s, a step `i` each second. */
+const TRAIL_POINTS = 600, TRAIL_VIEW = {center: [-73.78, 40.64], zoom: 11.5, pitch: 50};
+const planesAt = i => {
+    let s = 7;
+    const rnd = () => (s = (s * 9301 + 49297) % 233280) / 233280;
+    return {type: 'FeatureCollection', features: Array.from({length: TRAIL_POINTS}, (_, id) => {
+        const lng = -73.78 + (rnd() - 0.5) * 3, lat = 40.64 + (rnd() - 0.5) * 2.2, a = rnd() * 2 * Math.PI, turn = (rnd() - 0.5) * 0.02;
+        // (0.0025° of latitude is about 280 m; a slow turn, so that a trail bends.)
+        return {type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [lng + Math.cos(a + turn * i) * 0.0033 * i, lat + Math.sin(a + turn * i) * 0.0025 * i]}};
+    })};
+};
+
 const scenarios = [
     {id: 'load', name: 'Load to idle', note: 'with the start timeline', measures: [['load', 'Load to idle', 'ms', 0], ['firstFrame', 'First frame', 'ms', 0], ['loadEvent', 'load event', 'ms', 0]],
         async run(lib) { const {map, values, steps} = await loadWithTimeline(lib); map.remove(); return {values, steps}; }},
@@ -380,6 +392,33 @@ const scenarios = [
             const t = performance.now(), after = await settle(map, [...ids, 'bench-points'], map.benchIdle) - t;
             map.remove();
             return {values: {add, fps: f.fps, calls: f.calls, worst: f.worst, after}};
+        }},
+    {id: 'trails', name: 'Live trails', libs: ['main', 'worker'], note: `this library only (the main API): ${TRAIL_POINTS} live points that glide over 3° around New York, a new position for each one each second, seen at zoom 11.5 and pitch 50 (#4589, #4590); the same map with and without "trail" (90 positions, 60 of them sent before the measure)`,
+        measures: [['trailCpu', 'With trails: time of a frame (frameMs of the stats event)', 'ms', 1], ['trailWorst', 'With trails: worst frame gap in the 400 ms after a new position', 'ms', 0],
+            ['plainCpu', 'Without trails: time of a frame (frameMs of the stats event)', 'ms', 1], ['plainWorst', 'Without trails: worst frame gap in the 400 ms after a new position', 'ms', 0]],
+        async run(lib) {
+            const style = await loadStyle(), values = {};
+            for (const trail of [true, false]) {
+                const description = {style, renderer: lib, attribution: false, initialView: TRAIL_VIEW,
+                    sources: {planes: {type: 'geojson', live: {glide: 1000, extrapolate: 3000, ...trail ? {trail: {positions: 90}} : {}}}},
+                    layers: [...trail ? [{id: 'bench-trail', type: 'line', source: 'planes', layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-color': '#d1495b', 'line-width': 1.5}}] : [],
+                        {id: 'bench-planes', type: 'circle', source: 'planes', paint: {'circle-radius': 4, 'circle-color': '#2f7fd1'}}],
+                    data: {planes: planesAt(0)}};
+                const m = host.createMap(box(), description);
+                try {
+                    await settleHost(m);
+                    // (A position in each frame for 60 frames, so that each trail has a history, then one each second.)
+                    for (let i = 1; i <= 60; i++) { m.patch({data: {planes: planesAt(i)}}); await frame(); }
+                    await sleep(1500);
+                    // (frameMs: the time of the work of a frame in the thread of the renderer, which a frame rate held to the screen's does not hide.)
+                    const stamps = [], patches = [], cpu = [], off = m.listen('render', () => stamps.push(performance.now())), offStats = m.listen('stats', e => cpu.push(e.frameMs));
+                    for (let i = 61; i < 61 + Math.max(3, SECONDS * 2); i++) { patches.push(performance.now()); m.patch({data: {planes: planesAt(i)}}); await sleep(1000); }
+                    off(); offStats();
+                    const after = Math.max(...patches.map(p => Math.max(0, ...stamps.slice(1).map((t, k) => t > p && stamps[k] < p + 400 ? t - stamps[k] : 0))));
+                    Object.assign(values, trail ? {trailCpu: median(cpu), trailWorst: after} : {plainCpu: median(cpu), plainWorst: after});
+                } finally { m.destroy(); }
+            }
+            return {values};
         }},
     {id: 'edits', name: 'Run-time edits', note: 'setPaintProperty, setFeatureState, a layer reorder through update() (#875)',
         measures: [['paintFrames', '100 × setPaintProperty, one per frame: first call to idle', 'ms', 0], ['paintTask', '100 × setPaintProperty in one task: the calls', 'ms', 1], ['paintTaskIdle', '100 × setPaintProperty in one task: first call to idle', 'ms', 0],
@@ -523,7 +562,7 @@ async function runAll(chosen, kept = null) {
     $('run').disabled = $('runSelected').disabled = true; $('copy').disabled = true;
     tbody.replaceChildren(); $('timeline').replaceChildren(); results.length = 0; delete window.benchResults;
     const runs = kept?.runs ?? Math.max(1, Math.min(20, Math.round(+$('runs').value) || 3));
-    const jobs = chosen.flatMap(s => (s.libs ?? ALL).map(lib => ({s, lib})));
+    const jobs = chosen.flatMap(s => (s.libs?.filter(l => ALL.includes(l)) ?? ALL).map(lib => ({s, lib})));
     const keep = {search: SEARCH, runs, done: [], current: null};
     const save = () => { keep.done = results.map(({measures, ...r}) => r); writeKept(keep); };
     if (kept) {
