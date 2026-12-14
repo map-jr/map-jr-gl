@@ -358,7 +358,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
 
         if (L.type === 'symbol') {
             const labels: LabelSrc[] = [], keys: number[] = [], sorted = p.sortKey.dd || p.sortKey.eval(zl) !== 0;
-            type Piece = {base: any; ring: number[]; type: number; along: boolean | 'center'; spacing: number; key: number; sizeMax: number; /** The larger `text-size` at `zl` and at `zl1` (see `window`). */ wide: number};
+            type Piece = {base: any; /** What the labels have behind them: `base`, or the values of the feature in front of those of the layer (see `alikeBehind`). */ behind: object; ring: number[]; type: number; along: boolean | 'center'; spacing: number; key: number; sizeMax: number; /** The larger `text-size` at `zl` and at `zl1` (see `window`). */ wide: number};
             const pieces: Piece[] = [], starts = new Map<string, Piece>(), ends = new Map<string, Piece>();
             // (The icons of `IconBatch`. The layer gives them one anchor, offset, alignment and color, and no order.)
             // (`symbol-height-offset` and `symbol-height-anchor` at a point: see `LabelSrc.lift`.)
@@ -404,7 +404,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                         const ring = g.coords.slice(start * 2, end * 2);
                         // A ring of a polygon comes without its closing edge. As in MapLibre GL JS, a label along it follows the whole ring (#3091).
                         if (f.type === 3 && along && ring.length > 2 && (ring[0] !== ring[ring.length - 2] || ring[1] !== ring[ring.length - 1])) ring.push(ring[0], ring[1]);
-                        const piece: Piece = {base, ring, type: f.type, along: along && (placement === 'line' || 'center'), spacing, key, sizeMax, wide};
+                        const piece: Piece = {base, behind: base, ring, type: f.type, along: along && (placement === 'line' || 'center'), spacing, key, sizeMax, wide};
                         pieces.push(piece);
                         // A road often comes as several short lines, each too short for its name. As in MapLibre, lines with
                         // the same text that meet end to end are joined to one line before the labels are made.
@@ -431,7 +431,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     }
                 }
             }
-            for (const {base, ring, type, along, spacing, key, sizeMax, wide} of pieces) {
+            if (pieces.length > 1) alikeBehind(pieces);
+            for (const {base, behind, ring, type, along, spacing, key, sizeMax, wide} of pieces) {
                 // (As in MapLibre GL JS, a point has no anchor along a line: `line` and `line-center` place nothing at it.)
                 if (!ring.length || along && type === 1) continue; // (an empty ring is joined to another line)
                 const text = base.text;
@@ -441,7 +442,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 // `line-center` text, which MapLibre GL JS drops where the label does not fit or bends more than
                 // `text-max-angle`; a `line-center` icon alone keeps the middle of the line, as there.)
                 if (along && type !== 1 && (along === true || text)) {
-                    const label: LabelSrc = Object.assign(Object.create(base), {x: ring[0], y: ring[1], angle: 0, len: 0, line: ring, lineSpacing: spacing / ov, tpr: EXTENT / 512 * 2 ** (tz - z) / ov, ov, window: window / ov, tz, cut: maxZoom !== undefined, sizeMax});
+                    const label: LabelSrc = Object.assign(Object.create(behind), {x: ring[0], y: ring[1], angle: 0, len: 0, line: ring, lineSpacing: spacing / ov, tpr: EXTENT / 512 * 2 ** (tz - z) / ov, ov, window: window / ov, tz, cut: maxZoom !== undefined, sizeMax});
                     if (along !== true) label.center = true;
                     labels.push(label);
                     if (sorted) keys.push(label.key = key);
@@ -459,7 +460,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                         iconName.push(n); iconPos.push(a[0], a[1]); iconRotate.push(ic.rotate * Math.PI / 180); iconSize.push(ic.size, ic.size1); iconAlpha.push(ic.opacity);
                         continue;
                     }
-                    const label: LabelSrc = Object.assign(Object.create(base), {x: a[0], y: a[1], angle: along ? a[2] : null, len: a[3]});
+                    const label: LabelSrc = Object.assign(Object.create(behind), {x: a[0], y: a[1], angle: along ? a[2] : null, len: a[3]});
                     if (a.length > 4) { label.pathIndex = a[4]; label.path = a.slice(5); }
                     labels.push(label);
                     if (sorted) keys.push(label.key = key);
@@ -789,20 +790,89 @@ function ringArea(c: ArrayLike<number>, start: number, end: number) {
     return a;
 }
 
-/** Labels as sent between threads: the shared part of each feature's labels once, then each label's own values. */
-export type PackedLabels = Record<string, {shared: object[]; own: [number, object][]}>;
+/**
+ * Puts the values that every feature of a layer has alike on one object behind the values of each feature (`behind` of each
+ * piece of `buildTile`), so that the copy between threads sends them once (see `packLabels`, #4563). It runs before a label
+ * is made: an object behind another is slow to read in V8, and packLabels would read each value of each feature from it.
+ * (`buildTile` reads the values of a feature from `base`: each tile has new objects behind, and the optimized code of
+ * `buildTile` lost its place when it read a value through one, as with the kinds of arrays in #3361.)
+ */
+function alikeBehind(pieces: {base: object; behind: object}[]) {
+    const bases: object[] = [], seen = new Set<object>();
+    for (const q of pieces) if (!seen.has(q.base)) { seen.add(q.base); bases.push(q.base); }
+    const [same, rests] = factor(bases);
+    if (!Object.keys(same).length) return;
+    const behind = new Map<object, object>();
+    for (let i = 0; i < bases.length; i++) behind.set(bases[i], Object.assign(Object.create(same), rests[i]));
+    for (const q of pieces) q.behind = behind.get(q.base)!;
+}
+/**
+ * Labels as sent between threads: for each layer the shared part of each feature's labels once, then each label's own
+ * values. The values that every shared part of the layer has alike, and those that every label has alike, are sent once
+ * (`same`), and each shared part and each label has only its other values (#4563).
+ */
+export type PackedLabels = Record<string, {shared: object[]; own: [number, object][]; same: [object, object]}>;
+/** Whether two values of a label are equal: the same value (NaN too: `text-radial-offset` without a value), or arrays or objects of one kind with equal entries. */
+function equal(a: any, b: any): boolean {
+    if (Object.is(a, b)) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+    if (Array.isArray(a)) {
+        if (!Array.isArray(b) || a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) if (!equal(a[i], b[i])) return false;
+        return true;
+    }
+    if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
+    let n = 0;
+    for (const k in a) { n++; if (!Object.hasOwn(b, k) || !equal(a[k], b[k])) return false; }
+    for (const k in b) n--;
+    return n === 0;
+}
+/**
+ * The values that all of `objects` have alike, and for each object its other values. The copy between threads writes
+ * each value of each object, and the shared part of a label has about 30 values (its color, halo and offset each an
+ * array), of which a layer whose values do not depend on the feature has two or three of its own: the text, the number
+ * of the feature and its image. With the values sent once, reading the labels of a dense tile from the message took 3.8 ms
+ * in place of 8.3 ms (Node on an M4), and 2 to 4 ms in place of up to 14 ms of the page thread in a frame of a pan at Cairo
+ * with the CPU slowed four times (#4563). Objects whose fields are not the same in the same order are sent as they are.
+ */
+function factor(objects: object[]): [object, object[]] {
+    const same: Record<string, unknown> = {}, first = objects[0], keys = first ? Object.keys(first) : [], n = keys.length;
+    if (objects.length < 2) return [same, objects];
+    const rows = objects.map(o => Object.values(o)), head = rows[0];
+    for (const o of objects) {
+        const k = Object.keys(o);
+        if (k.length !== n) return [{}, objects];
+        for (let i = 0; i < n; i++) if (k[i] !== keys[i]) return [{}, objects];
+    }
+    const differ: number[] = [];
+    for (let i = 0; i < n; i++) {
+        const v = head[i];
+        let alike = true;
+        for (const r of rows) if (!equal(r[i], v)) { alike = false; break; }
+        if (alike) same[keys[i]] = v; else differ.push(i);
+    }
+    return [same, rows.map(r => { const rest: Record<string, unknown> = {}; for (const i of differ) rest[keys[i]] = r[i]; return rest; })];
+}
 /** Prepares labels for posting to another thread (which copies only an object's own values, not what is behind it). */
 export function packLabels(labels: Record<string, LabelSrc[]>): PackedLabels {
     const out: PackedLabels = Object.create(null);
     for (const id in labels) {
         const shared: object[] = [], index = new Map<object, number>();
-        out[id] = {shared, own: labels[id].map(l => {
+        let sharedSame: object = {};
+        const own = labels[id].map((l): [number, object] => {
             const behind = Object.getPrototypeOf(l);
             if (behind === Object.prototype) return [-1, l];
             let i = index.get(behind);
-            if (i === undefined) index.set(behind, i = shared.push(behind) - 1);
+            if (i === undefined) {
+                // (The values that the features of the layer have alike: see `buildTile`.)
+                const all = Object.getPrototypeOf(behind);
+                if (all !== Object.prototype) sharedSame = all;
+                index.set(behind, i = shared.push(behind) - 1);
+            }
             return [i, {...l}];
-        })};
+        });
+        const [ownSame, ownRest] = factor(own.map(o => o[1]));
+        out[id] = {shared, own: own.map((o, n) => [o[0], ownRest[n]]), same: [sharedSame, ownSame]};
     }
     return out;
 }
@@ -810,8 +880,13 @@ export function packLabels(labels: Record<string, LabelSrc[]>): PackedLabels {
 export function unpackLabels(packed: PackedLabels): Record<string, LabelSrc[]> {
     const out: Record<string, LabelSrc[]> = Object.create(null);
     for (const id in packed) {
-        const shared = packed[id].shared;
-        out[id] = packed[id].own.map(([i, own]) => labelShape((i < 0 ? own : {...shared[i], ...own}) as LabelSrc));
+        const {shared, own, same: [sharedSame, ownSame]} = packed[id];
+        // Each label is a copy of a label of the values of the layer, made by `labelShape`, with the values of its feature and
+        // its own written over them: a copy keeps the hidden class of its label, and writing a field that it has keeps it too.
+        // (A label of four spreads took three times as long.) Own values come over shared ones, as the prototype of a label
+        // in the worker gives them.
+        const all = labelShape({...sharedSame, ...ownSame} as LabelSrc), alone = labelShape(ownSame as LabelSrc);
+        out[id] = own.map(([i, o]) => i < 0 ? Object.assign({...alone}, o) : Object.assign({...all}, shared[i], ownSame, o));
     }
     return out;
 }
