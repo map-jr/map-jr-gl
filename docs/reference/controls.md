@@ -310,7 +310,7 @@ const map = createMap('map', {
 |---|---|---|
 | `center`, `zoom` | `Position`, `number` | The center and the zoom of the pictures, both together. Without them, the pictures show the area of the shorter side of the map around its center: see "What the pictures show" below. |
 | `style` | `(style: StyleSpecification, entry: StyleEntry) => StyleSpecification \| void` | Changes the style of a picture only. It gets a copy of the style of the entry with absolute URLs, and changes it in place or returns another style. The map keeps the style of the entry. |
-| `ssr` | `boolean` | Applies the overrides of `metadata["map-jr:ssr"]` of each layer to the pictures, before `style`: `hidden`, `filter`, `minzoom`, `maxzoom`, `paint` and `layout`. Default `true`. |
+| `firstView` | `boolean` | Applies the overrides of `metadata["map-jr:first-view"]` of each layer to the pictures, before `style`: `hidden`, `filter`, `minzoom`, `maxzoom`, `paint` and `layout`. Default `true`. |
 
 The pictures request their styles and tiles with the protocols of [`addProtocol`](exports.md#addprotocol) and the
 `transformRequest` of the description. The picture of a `{light, dark}` entry uses `light` for the button "Light"
@@ -329,7 +329,7 @@ A picture that takes more than 20 seconds to draw ends with no warning, and its 
 A `preview` with `center` and no `zoom`, or `zoom` and no `center`, warns, and the pictures show the view of the map.
 
 In the official styles, the overrides hide most labels, the buildings and most roads at zoom 14, and the dark style
-draws as an almost even dark area. The overrides also make the pictures faster to draw. With `ssr: false`, the
+draws as an almost even dark area. The overrides also make the pictures faster to draw. With `firstView: false`, the
 pictures show the full style.
 
 This example hides the labels and the icons of the pictures:

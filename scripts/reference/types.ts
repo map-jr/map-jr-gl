@@ -90,7 +90,8 @@ export type ElementRenderOptions = server.ElementRenderOptions;
 /** The members of `ImageOptions` of `@map-jr/map-jr-gl/server`; the type adds that a view is required (`RenderView`). */
 export type ImageOptions = server.ImageOptionsBase;
 export type ImageResult = server.ImageResult;
-export type SSROverrides = style.SSROverrides;
+export type FirstViewOverrides = style.FirstViewOverrides;
+export type FirstViewSettings = server.FirstViewSettings;
 /** The class `Map` of `@map-jr/map-jr-gl/maplibre-compat`. */
 export type CompatMap = compat.Map;
 export type MarkerOptions = compat.MarkerOptions;

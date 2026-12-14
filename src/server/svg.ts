@@ -490,8 +490,10 @@ export interface SVGScene {
     skipped?: (layerId: string, kind: string) => void;
     /** The `light` of the style, for the atmosphere around the globe. */
     light?: Light;
-    /** A first view (`renderFirstView`): fills and lines get the coarser defaults of `simplify` and `minSize` (#3412). */
+    /** A first view (`renderFirstView`): the text of labels is written for the scale of the page. */
     firstView?: boolean;
+    /** The render applies `map-jr:first-view` (#4577): fills and lines get the coarser defaults of `simplify` and `minSize` (#3412). */
+    coarse?: boolean;
     /** The step in pixels to which the points of fills and lines are rounded (#3668). The default is 0.25, and 0.5 in a tilted view. */
     precision?: number;
     /** For each line layer that joins the pieces of its lines (#3660), the cosine of the sharpest turn at which it joins them. */
@@ -1436,8 +1438,8 @@ export function svgParts(s: SVGScene): SVGParts {
                 box[0] -= pad; box[1] -= pad; box[2] += pad; box[3] += pad;
                 // The defaults of a first view, whose bytes are in the page, drop more than those of `renderToSVG` (the owner's decision
                 // in #3412): fills (and fill-extrusion) 3 and 8 pixels, lines 2 pixels. A value of the layer comes first.
-                const fv = s.firstView, line = L.type === 'line';
-                const minSize = (L.ssr?.minSize ?? (fv && !line ? 8 : 0.8)) * unitsPerPx, tol = (L.ssr?.simplify ?? (fv ? line ? 2 : 3 : 0.6)) * unitsPerPx;
+                const fv = s.firstView, coarse = s.coarse, line = L.type === 'line';
+                const minSize = (L.ssr?.minSize ?? (coarse && !line ? 8 : 0.8)) * unitsPerPx, tol = (L.ssr?.simplify ?? (coarse ? line ? 2 : 3 : 0.6)) * unitsPerPx;
                 const P = tilt ? (pts: number[], close: boolean) => cut(tr, it.id, pts, close, undefined, hide) : undefined;
                 // The pieces of a line with a gradient by their attributes, with the place in the gradient that orders them. The
                 // paths of each line are written (`gp`) before the next line, so that a line is drawn over the lines before it,

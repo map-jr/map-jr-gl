@@ -8,6 +8,8 @@ export interface ImageEntry {
     format: 'jpeg' | 'png' | 'webp';
     quality: number;
     pixelRatios: number[];
+    /** The prop `first-view`, as `firstView` of `renderToImage` (#4577). It is absent when it is `false`, so that it does not change the hash. */
+    firstView?: true | Record<string, unknown>;
 }
 
 /**

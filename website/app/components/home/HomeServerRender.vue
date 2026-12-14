@@ -5,9 +5,9 @@
   page does not have it.
 
   `mapProps` are the props of the live map (utils/home-scenes.ts), `view` is the view of the map (`camera` until the map
-  reports one), and `scheme` its color scheme. Without `tuned`, the render leaves out the settings that the layers of the
-  style carry for the server render (`map-jr:ssr` in their metadata: `overrides: false`), so it draws every layer as the
-  map does. With `tuned`, it applies them, as the first view of a page does.
+  reports one), and `scheme` its color scheme. Without `tuned`, the render leaves out the settings that the style carries
+  for the first view (`map-jr:first-view` in its metadata), so it draws every layer as the map does. With `tuned`, it
+  applies them with `firstView: true`, as the first view of a page does.
 
   The SVG is shown as an image of a blob URL, so its markup does not enter the page, and the render embeds the raster tiles
   (`inlineImages`), which an image cannot load. The render follows a change of each prop, after a pause, and an older
@@ -116,7 +116,7 @@ async function render() {
             width, height,
             label: 'The server render of the map',
             inlineImages: true,
-            ...(tuned ? {} : {overrides: false as const}),
+            firstView: tuned,
         });
         // A newer render has started, or the view was closed.
         if (mine !== asked) return;

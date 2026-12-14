@@ -434,9 +434,13 @@ code E3303 from the server render.
 ## Make the server render smaller
 
 The server render does not need all the detail of the live map, because the map draws over it a moment later. A
-style sets changes for the server render in the metadata of a layer, under the key `map-jr:ssr`. MapLibre GL JS
+style sets changes for the first view in the metadata of a layer, under the key `map-jr:first-view`. MapLibre GL JS
 ignores this key. The styles of `https://styles.map-jr.org/1/` already hide the road labels, the points of interest,
-the buildings and the casings of the roads in the server render.
+the buildings and the casings of the roads in the first view.
+
+`renderFirstView`, `renderElement` and the `ssr` prop apply the key. `renderToSVG`, `renderToImage` and `<MapJrImage>`
+draw the style as the map draws it, because an image takes the place of the map. They apply the key only with the
+option [`firstView`](../reference/server.md#firstview) (the prop `first-view` of `<MapJrImage>`).
 
 `renderFirstView` (and so `renderElement` and the `ssr` prop) also draws coarser shapes than `renderToSVG` for any
 style: fill and fill-extrusion layers get `simplify: 3` and `minSize: 8`, and line layers get `simplify: 2`. On
@@ -444,17 +448,17 @@ OpenFreeMap Liberty at 1024 by 768 pixels, this makes the first view 27% to 44% 
 [Size and speed](size-and-speed.md#download-size)). For more detail in a first view, set `simplify` and `minSize` of
 the layer lower, for example `overrides: {water: {simplify: 0.6, minSize: 0.8}}`.
 
-A style sets `simplify`, `minSize`, `precision` and `tileZoomOffset` for all its layers in `metadata["map-jr:ssr"]` at its root (see
+A style sets `simplify`, `minSize`, `precision` and `tileZoomOffset` for all its layers in `metadata["map-jr:first-view"]` at its root (see
 [Defaults of the style](../reference/server.md#defaults-of-the-style)).
 
 For a style that you do not write yourself, pass the same changes as `overrides`, by the id of the layer. The ids
-and the `map-jr:ssr` entries are in the `layers` of the style JSON, which the URL of the style returns. A value of
-`overrides` overrides the value of `map-jr:ssr` in the style. This render shows the road labels that the style hides:
+and the `map-jr:first-view` entries are in the `layers` of the style JSON, which the URL of the style returns. A value of
+`overrides` overrides the value of `map-jr:first-view` in the style. This first view shows the road labels that the style hides:
 
 ```js
-import {renderToSVG} from '@map-jr/map-jr-gl/server';
+import {renderFirstView} from '@map-jr/map-jr-gl/server';
 
-const {svg} = await renderToSVG({
+const {html} = await renderFirstView({
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   center: [-74.0065, 40.7085],
   zoom: 14.3,
@@ -464,12 +468,12 @@ const {svg} = await renderToSVG({
 });
 ```
 
-`overrides: false` renders the style with no server change, with every layer and label of the live map. See
+`overrides: false` renders the style without its changes for the first view, with every layer and label of the live map. See
 [`overrides`](../reference/server.md#overrides) for each key.
 
 The page [Tune the first view](https://map-jr.org/ssr) of the site renders the first view of a style in your browser
 and gives the bytes of each layer, at several kinds of places and zooms. It suggests changes for the layers of the
-style, and you copy the result as the `ssr` prop of `MapJr`, as the options of `renderFirstView` or as `map-jr:ssr`
+style, and you copy the result as the `ssr` prop of `MapJr`, as the options of `renderFirstView` or as `map-jr:first-view`
 for the layers of the style.
 
 `tileZoomOffset: 2` builds the render from vector tiles of two zoom levels lower. The server then loads fewer tiles,

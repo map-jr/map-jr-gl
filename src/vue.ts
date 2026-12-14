@@ -10,7 +10,7 @@ declare const __DEV__: boolean;
 import {earlyMethod, mistake} from './page/mistakes.ts';
 import type {AttributionOptions, ColorScheme, Renderer, SpriteInput, ControlSpec, FeatureOptions, FeaturePlace, SourceOptions, MapInstance, MapOverlay as Overlay, OverlayOptions, MapEvents, MapPointer, MapDescription, Gestures, MapErrorInfo, MapState, View, ViewInput, InitialView} from './page/host.ts';
 import {FORWARDED, type Forwarded} from './page/map-events.ts';
-import type {SSROverrides} from './style/style.ts';
+import type {FirstViewOverrides} from './style/style.ts';
 import type {ImageDecoder} from './tiles/exact-pixels.ts';
 import type {RenderedFeature} from './page/map.ts';
 import type {QueriedFeature} from './tiles/query.ts';
@@ -273,7 +273,7 @@ export interface MapJrSSROptions {
     /** The height in CSS pixels that the map has on most screens. @default 500 */
     height?: number;
     /** Changes for the server render, for each id of a style layer, as `overrides` of `renderToSVG`. */
-    overrides?: false | Record<string, SSROverrides>;
+    overrides?: false | Record<string, FirstViewOverrides>;
     /** The attribution to show, as HTML. The prop `:attribution="false"` overrides it and shows none. @default the attribution of the sources */
     attribution?: string | string[];
     /** The time in milliseconds that all requests of the render can take together, as `timeout` of `renderToSVG`. `0` sets no limit. @default 30000 */

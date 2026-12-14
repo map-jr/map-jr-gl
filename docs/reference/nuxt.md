@@ -276,6 +276,7 @@ attribution of the sources as HTML under it, and it loads no map code. The compo
 | `format` | `'jpeg' \| 'png' \| 'webp'` | `'jpeg'` | The format of the image. Lossy `'webp'` works only with `@takumi-rs/core`. |
 | `quality` | `number` | `75` | The quality of a `'jpeg'` or `'webp'` image. |
 | `pixel-ratios` | `number[]` | `[1, 2]` | The pixel ratios of the images of `srcset`. The first one is also `src`. |
+| `first-view` | `boolean \| FirstViewSettings` | `false` | Whether the image applies the settings of the style for the first view, as [`firstView`](server.md#firstview) of `renderToImage`. Without it, the image draws the style as the map draws it. |
 | `attribution` | `false \| AttributionOptions` | | `false` shows no attribution. `customAttribution` adds credits after those of the sources. `compact` has no effect. |
 
 The other props are fields of the description, as the props of [`MapJr`](vue.md) with the same names: `map-style`
@@ -286,6 +287,12 @@ The other props are fields of the description, as the props of [`MapJr`](vue.md)
 `sky` and `light` replace the `sky` and the `light` of the style, and `null` removes them. The server draws the
 `projection` types `globe`, `mercator` and `identity`. It draws any other projection as Mercator and writes the
 warning [E13208](messages.md#e13208) once. When the route answers 404 for an image, the map that the browser draws instead uses the projection as set.
+
+The image draws all the layers of the style, as the map does. The prop `first-view` makes it lighter: with `true`, the
+image applies `metadata["map-jr:first-view"]` of the style, which can hide layers and labels, and the coarser
+defaults of `simplify` and `minSize` of [`renderFirstView`](server.md#renderfirstview). An object such as
+`:first-view="{precision: 2}"` applies them too, with its values for all layers. The map that the browser draws when
+the route answers 404 draws the full style.
 
 The component renders this HTML. The class names are for the CSS of the application.
 

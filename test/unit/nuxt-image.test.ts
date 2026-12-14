@@ -42,3 +42,14 @@ test('the props sky, light and projection change the key of the image (#4157)', 
     for (const k of keys) { assert.ok(k); assert.notEqual(k, plain); }
     assert.equal(new Set(keys).size, 4);
 });
+
+test('the prop first-view changes the key of the image, and first-view false keeps the key of an image without it (#4577)', async () => {
+    const base = {mapStyle: 'https://example.com/style.json', initialView: {center: [0, 0], zoom: 1}, alt: 'Map'};
+    const key = async (more: Record<string, unknown>) => /_map-jr\/([0-9a-f]{32})/.exec((await render('../../dist/nuxt-image.js', {...base, ...more})).html)?.[1];
+    const plain = await key({});
+    assert.ok(plain);
+    assert.equal(await key({firstView: false}), plain);
+    const keys = [await key({firstView: true}), await key({firstView: {precision: 2}}), await key({firstView: {precision: 1}})];
+    for (const k of keys) { assert.ok(k); assert.notEqual(k, plain); }
+    assert.equal(new Set(keys).size, 3);
+});

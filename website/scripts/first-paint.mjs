@@ -10,7 +10,7 @@
 // - The controls (and the credits) sit at the corners of the stage, as in the live map, in the light and the dark colors. The
 //   credits are in both forms, and a container query shows the folded one on a stage of 640 px or less, as the map folds them (#3646).
 // The SVG is coarser than the default of a first view, so that the page stays small: points on a grid of 2 px (`precision`), and a
-// larger `simplify` of the fill layers. The layers of the style have their own `map-jr:ssr` values, which these replace.
+// larger `simplify` of the fill layers. The layers of the style have their own `map-jr:first-view` values, which these replace.
 // Run it when the first view of app/utils/home-scenes.ts or the renderer changes: `pnpm --dir website first-paint` (it needs
 // `pnpm build` in the root of the repository, and the network). `--check` renders again and exits with 1 when the file differs.
 import {readFileSync, writeFileSync} from 'node:fs';
@@ -26,7 +26,7 @@ const overrides = {natural_earth: {hidden: true}};
 // A `simplify` of 10 px for the fill layers (the style has 8) and of 8 px for the water (the style has 6). At 12 px the woods turn
 // angular at 2560 px wide, and a larger `minSize` empties the north of the view of its small woods and towns (#3704).
 for (const layer of style.layers) {
-    const own = layer.metadata?.['map-jr:ssr'];
+    const own = layer.metadata?.['map-jr:first-view'];
     if (layer.type === 'fill' && own && !own.hidden) overrides[layer.id] = {simplify: layer.id === 'water' ? 8 : 10};
 }
 const made = await renderFirstView({

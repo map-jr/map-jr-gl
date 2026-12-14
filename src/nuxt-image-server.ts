@@ -32,11 +32,11 @@ const MAX_NEW = 1000, MAX_JSON = 100_000, MAX_RATIOS = 4;
 const added = new Set<string>();
 let warned = false;
 
-/** The options of `renderToImage` for the description of an entry, without the rasterizer and the pixel ratio. */
+/** The options of `renderToImage` for the description of an entry, without the rasterizer and the pixel ratio. `firstView` is the prop `first-view` (#4577). */
 async function imageOptions(entry: Saved) {
     // @ts-ignore: the package refers to itself, which the type check of this project does not resolve
     const server = await import('@map-jr/map-jr-gl/server') as typeof import('./server.ts');
-    const o = server.firstViewOptions(entry.description as unknown as import('./page/host.ts').MapDescription, {width: entry.width, height: entry.height}) as unknown as Record<string, unknown>;
+    const o = server.firstViewOptions(entry.description as unknown as import('./page/host.ts').MapDescription, {width: entry.width, height: entry.height, firstView: entry.firstView ?? false}) as unknown as Record<string, unknown>;
     for (const key of NOT_IMAGE) delete o[key];
     return {server, options: o as unknown as import('./server.ts').RenderOptions};
 }

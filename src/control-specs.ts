@@ -246,13 +246,13 @@ export interface StylesPreview {
     zoom?: number;
     /**
      * Whether a picture applies the overrides that each layer of the style has for the server renderer, in
-     * `metadata["map-jr:ssr"]`: `hidden`, `filter`, `minzoom`, `maxzoom`, `paint` and `layout`. The pictures never
+     * `metadata["map-jr:first-view"]`: `hidden`, `filter`, `minzoom`, `maxzoom`, `paint` and `layout`. The pictures never
      * apply `simplify` or `minSize`. Default `true`. A style without these overrides is drawn as it is.
      */
-    ssr?: boolean;
+    firstView?: boolean;
     /**
      * Changes the style of a picture only, for example to hide the labels. It gets a copy of the style of the entry
-     * (after `ssr`), which it can change, and returns the style to draw or nothing. The map of the control keeps
+     * (after `firstView`), which it can change, and returns the style to draw or nothing. The map of the control keeps
      * the style of the entry as it is. A style of a URL is fetched once more for this.
      */
     style?: (style: StyleSpecification, entry: StyleEntry) => StyleSpecification | void;
