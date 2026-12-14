@@ -31,7 +31,7 @@ on:
   push:
     # package.json is here because the header of the site shows the version of the library.
     branches: [main]
-    paths: ['website/**', 'docs/**', 'examples/**', 'demo/bench.*', 'scripts/site.mjs', 'package.json', '.github/workflows/site.yml']
+    paths: ['website/**', 'docs/**', 'examples/**', 'demo/bench.*', 'scripts/site.mjs', 'scripts/check-wrangler-config.mjs', 'package.json', '.github/workflows/site.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -66,7 +66,7 @@ jobs:
             echo "site=true" >> "$GITHUB_OUTPUT"; echo "The pull request has the label preview." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
           fi
           files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename')
-          if grep -Eq '^(website/|docs/|examples/|demo/bench\.|scripts/site\.mjs$|package\.json$|\.github/workflows/site\.yml$)' <<< "$files"; then
+          if grep -Eq '^(website/|docs/|examples/|demo/bench\.|scripts/site\.mjs$|scripts/check-wrangler-config\.mjs$|package\.json$|\.github/workflows/site\.yml$)' <<< "$files"; then
             echo "site=true" >> "$GITHUB_OUTPUT"
           else
             echo "site=false" >> "$GITHUB_OUTPUT"
@@ -196,12 +196,7 @@ jobs:
         id: deploy-files
         run: |
           node -e "const c = require('./website/node_modules/wrangler/package.json'); console.log('wrangler=' + c.version)" >> "$GITHUB_OUTPUT"
-          for config in website/wrangler.jsonc website/sandbox/wrangler.jsonc; do
-            if grep -Eq '"(main|build)"[[:space:]]*:' "$config"; then
-              echo "::error::$config has \"main\" or \"build\": the jobs deploy and preview do not run code of the commit."
-              exit 1
-            fi
-          done
+          node scripts/check-wrangler-config.mjs website/wrangler.jsonc website/sandbox/wrangler.jsonc
           mkdir -p "$RUNNER_TEMP/deploy/.output" "$RUNNER_TEMP/deploy/sandbox"
           cp website/wrangler.jsonc "$RUNNER_TEMP/deploy/"
           cp -r website/.output/public "$RUNNER_TEMP/deploy/.output/public"
