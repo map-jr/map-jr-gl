@@ -2715,6 +2715,41 @@ for (const renderer of renderers) {
             } finally { window.Worker = W; }
         }, renderer);
         check(`[${renderer}] a live point whose positions reach the engine 500 ms late is within 1 m of its true position (#4473)`, lateLive.frames > 30 && lateLive.most < 1, JSON.stringify(lateLive));
+        // The same point when the engine starts again while the camera follows the point (a lost WebGL context here; a move
+        // from the worker to the main thread does the same): the new engine gets the last position with the time that the page
+        // made it, so the point is not drawn behind by the age of that position (#4492). The context is lost 0.5 s after the
+        // second position, at a time that the check sets. (The main renderer, whose context the page can reach: the watchdog of
+        // a worker moves a map at a time that depends on the runner, and a worker that stalled makes the later maps of the page
+        // start on the main thread, #4196.)
+        if (renderer === 'main') {
+            const restarted = await page.evaluate(async () => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+                const LNG = 10, LAT = 40, SPEED = 5, M = 40075016.686 / 360;
+                let T0 = performance.now();
+                const truth = now => LAT + SPEED * (now - T0) / 1000 / M;
+                const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 0}, geometry: {type: 'Point', coordinates: [LNG, truth(performance.now())]}});
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer: 'main', attribution: false, initialView: {center: [LNG, LAT], zoom: 18},
+                    sources: {car: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}}, layers: [{id: 'car', type: 'circle', source: 'car', paint: {'circle-radius': 8}}],
+                    data: {car: {type: 'FeatureCollection', features: []}}, follow: {source: 'car', id: 'car'}});
+                try {
+                    await t.idle(host);
+                    T0 = performance.now();
+                    host.patch({data: {car: located()}});
+                    const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), errors = [];
+                    let lostAt = null, restoredAt = null;
+                    host._map.once('webglcontextrestored', () => { restoredAt = Math.round(performance.now() - T0); });
+                    const off = host.state.subscribe(s => s.view.center, c => { const at = host._map.cameraAt - Date.now() + performance.now(); if (lostAt !== null && at - T0 > lostAt) errors.push(Math.abs(c[1] - truth(at)) * M); });
+                    await new Promise(r => setTimeout(r, 1500));
+                    lostAt = Math.round(performance.now() - T0);
+                    host._map.getCanvas().getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+                    await new Promise(r => setTimeout(r, 3000));
+                    clearInterval(timer); off();
+                    return {lostAt, restoredAt, after: errors.length, most: +Math.max(...errors).toFixed(2)};
+                } finally { host.destroy(); el.remove(); }
+            });
+            check(`[${renderer}] a live point that the camera follows is within 1 m of its true position after the engine starts again (#4492)`,
+                restarted.restoredAt > restarted.lostAt && restarted.after > 30 && restarted.most < 1, JSON.stringify(restarted));
+        }
         // The geolocate control of the main entry draws its dot and its accuracy circle as a live point (#4364), with the
         // position of the browser's geolocation emulation: a click locks on the position at zoom 15, a new position glides
         // in 1 s while the camera follows the dot, a drag ends the lock and the follow, and a click turns tracking off.
