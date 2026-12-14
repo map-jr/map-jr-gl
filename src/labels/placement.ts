@@ -104,6 +104,8 @@ export interface Placed {
     ax: number; ay: number;
     /** The distance of the anchor from the camera when placed (see `moveLabel`). */
     depth: number;
+    /** For text at a point that `text-translate` moved on a tilted map: the distance of its translated anchor from the camera when placed (see `moveLabel`). */
+    tdepth?: number;
     /** For a label along a line: the direction of the line on the screen at the anchor when placed (see `lineDir`, `moveLabel`). */
     line?: number;
     /** For text that follows its line: its size without the perspective ratio, to lay it along the line again in each frame (see `moveLabel`). */
@@ -265,6 +267,8 @@ const lineDir = (tr: Transform, id: TileID, l: LabelSrc, ax: number, ay: number,
 };
 /** No offset, from `translateAt` and `moved`: a label is drawn in each frame, and most have no translate. Never written. */
 const NO_MOVE: [number, number] = [0, 0];
+/** The point that `moveLabel` projects into, so that a frame makes no array. Each use overwrites it. */
+const AT: [number, number, number] = [0, 0, 0];
 /**
  * How far a translate that changed since the placement (`was`, now `t`) moves the label `p` whose anchor is at (ax, ay).
  * A transition of `text-translate` or `icon-translate` moves what is drawn in each frame, as MapLibre GL JS applies them
@@ -295,8 +299,15 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     // the globe, the turn of the placement or the layers change.)
     if (view !== undefined && p.follow && d.view === view) return turned;
     const grow = perspective(tr, depth) / perspective(tr, p.depth);
-    const far = depth > 0 ? p.depth / depth : 1, k = p.fixedSize ? p.frame || p.ground ? far : 1
-        : p.frame || p.ground ? flatGrow(tr, p.depth, depth) : grow;
+    // (Text that `text-translate` moved takes the perspective at its translated anchor, with the translate of this frame,
+    // as at its placement (see `tdepth`): `td` and `pd` are its distances from the camera now and when placed.)
+    let td = depth, pd = p.depth, tg = grow;
+    if (p.tdepth !== undefined) {
+        const q = translatedTile(tr, p.tile, p.src, now[0] ?? p.tt!);
+        td = q ? tr.projectTile(p.tile, q[0], q[1], liftOf(tr, p.tile, p.src), AT)[2] : depth; pd = p.tdepth; tg = perspective(tr, td) / perspective(tr, pd);
+    }
+    const far = td > 0 ? pd / td : 1, k = p.fixedSize ? p.frame || p.ground ? far : 1
+        : p.frame || p.ground ? flatGrow(tr, pd, td) : tg;
     d.size = p.size * k;
     // (`st`: the turn on the screen, which is the turn of the line for a label along a line. A frame on the ground turns
     // by the turn of the map, `turn`.)
@@ -305,7 +316,7 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     // (The places of the glyphs of text along a line keep the ratio, also where the glyphs are drawn at another size:
     // on the ground, and in a layer with `icon-offset`. Each glyph keeps its start point near its place, a fraction
     // of a pixel off until the next placement.)
-    const kc = p.curve ? p.ground ? far / grow : grow : k;
+    const kc = p.curve ? p.ground ? far / tg : tg : k;
     const rotate = !!(st || turn) && (!p.src.upright || (!p.shaped && !!p.icon && !p.src.icon!.upright));
     const sc = rotate ? Math.cos(st) : 1, ss = rotate ? Math.sin(st) : 0, gc = rotate ? Math.cos(turn) : 1, gs = rotate ? Math.sin(turn) : 0;
     const tc = sc * k, ts = ss * k;
@@ -1074,10 +1085,15 @@ export function* placing(
                 const bturn = line || flat || l.upright ? 0 : north;
                 // `text-padding` and `icon-padding` grow as the symbol does (see `padBy`): `tpad` is in pixels of the ground for
                 // text on the ground, `gpad` is `icon-padding` for a box on the ground, and `ipad` for a box on the screen.
-                const gk = flatSize(tr, depth), tpad = l.padding * (flat ? gk : persp), gpad = l.icon && padBy(l.icon.padding, gk), ipad = l.icon && padBy(l.icon.padding, persp);
+                const gk = flatSize(tr, depth), gpad = l.icon && padBy(l.icon.padding, gk), ipad = l.icon && padBy(l.icon.padding, persp);
+                // As in MapLibre GL JS (`translated_a_pos` in its shaders, `placeCollisionBox`), text at a point that
+                // `text-translate` moves on a tilted map takes the perspective at its translated anchor `tq` (at the distance
+                // `td`): its glyphs, its offsets and its box (#4486). `tk` is the factor of its size, `tgk` on the ground.
+                const tq = !line && textMoves && (tr.pitch || tr.globeness) ? translatedTile(tr, it.id, l, tt) : null, td = tq ? tr.projectTile(it.id, tq[0], tq[1], lift, [0, 0, 0])[2] : depth;
+                const tgk = tq ? flatSize(tr, td) : gk, tk = flat ? tgk : tq ? perspective(tr, td) : persp, tpad = l.padding * tk;
                 // (Text that lies on the ground has its size on the ground: see `flatSize`.)
                 // (`scaleFactor` of the description scales the text and the icon of every layer: `tr.symbolScale`, #4105.)
-                let size = (L.p.size.dd ? l.size0 + (l.size1 - l.size0) * t : L.p.size.eval(tr.zoom)) * (flat ? flatSize(tr, depth) : persp) * tr.symbolScale, s = size / EM;
+                let size = (L.p.size.dd ? l.size0 + (l.size1 - l.size0) * t : L.p.size.eval(tr.zoom)) * tk * tr.symbolScale, s = size / EM;
                 const alpha = L.p.opacity.dd ? 1 : L.p.opacity.eval(tr.zoom);
                 const meta = l.icon ? icons?.(l.icon.name) : undefined;
                 // A point label outside the grown view is skipped before it is shaped when its boxes cannot reach into it. This is
@@ -1104,7 +1120,7 @@ export function* placing(
                 // Where the text could go: along the line, at one of several anchors, or at its fixed anchor. The candidates are
                 // the first `nc` pairs of `cand`, as offsets from the anchor; on the ground, `ground` has them on the ground.
                 let twin: Twin | undefined, twinned = false, twinSize = 0;
-                let flatFrames: number[][] | undefined, fw = 0, fh = 0, textAngle = 0, nc = 0, frame: number[] | undefined, boxFrame: number[] | undefined, bk = 1, grow = 1, m = NO_MOVE;
+                let flatFrames: number[][] | undefined, fw = 0, fh = 0, textAngle = 0, nc = 0, frame: number[] | undefined, boxFrame: number[] | undefined, bk = 1, m = NO_MOVE;
                 /** Text that follows its line (placed already). */
                 let bent: Placed | undefined, bentBoxes: readonly Circle[] = NO_CIRCLES;
                 let anchors = NO_ANCHORS;
@@ -1170,15 +1186,13 @@ export function* placing(
                     // At a point, text that is aligned with the map turns with the map (an arrow keeps its direction on the ground).
                     const turned = l.rotate + (l.upright ? 0 : north);
                     m = textMoves ? translateAt(tr, it.id, l, ax, ay, tt) : NO_MOVE;
-                    // As in MapLibre GL JS (`placeCollisionBox`), the box of text at a point goes through the translated anchor
-                    // `q` and has the perspective there (#4486): `boxFrame` and `bk` on the ground, `grow` on the screen.
-                    const q = line || m === NO_MOVE || !(tr.pitch || tr.globeness) ? null : translatedTile(tr, it.id, l, tt), dq = q ? tr.projectTile(it.id, q[0], q[1], lift, [0, 0, 0])[2] : 0;
                     if (flat) {
                         // Text on the ground: its offsets and its glyphs go through the ground at the anchor. Text that
                         // is aligned with the viewport is turned on the ground so that it reads along the screen's x axis.
                         // On the globe each candidate has the frame at its own center (#2194): its glyphs go through the
                         // sphere from there.
-                        frame = groundFrame(tr, it, l.x, l.y, ax, ay, turned - north, lift);
+                        // (Text that `text-translate` moves has the frame at its translated anchor: see `tq`.)
+                        frame = tq ? groundFrame(tr, it, tq[0], tq[1], ax + m[0], ay + m[1], turned - north, lift) : groundFrame(tr, it, l.x, l.y, ax, ay, turned - north, lift);
                         const a = frame[0], b = frame[1], c = frame[2], d = frame[3];
                         textAngle = Math.atan2(b, a);
                         flatFrames = [];
@@ -1194,11 +1208,8 @@ export function* placing(
                         // (At an anchor of `text-variable-anchor` or `text-variable-anchor-offset`, the box and its shift from the
                         // anchor have the size of the text without `flatSize`, as in MapLibre GL JS (`_projectCollisionBox` with a
                         // shift). The glyphs keep the frame and the size above.)
-                        if (anchors.length || q) {
-                            boxFrame = q ? groundFrame(tr, it, q[0], q[1], ax + m[0], ay + m[1], turned - north, lift) : frame;
-                            bk = (anchors.length ? 1 : flatSize(tr, dq)) / gk;
-                        }
-                    } else if (q) grow = perspective(tr, dq) / persp;
+                        if (anchors.length) { boxFrame = frame; bk = 1 / tgk; }
+                    }
                     if (!flat && !line && turned) {
                         // text-rotate turns the label about its anchor point, so the offset from the anchor turns with it.
                         const c = Math.cos(turned), sn = Math.sin(turned);
@@ -1244,7 +1255,7 @@ export function* placing(
                         if (modes) { w = i < vstart ? hw : vw; h = i < vstart ? hh : vh; }
                         const dx = cand[i * 2], dy = cand[i * 2 + 1], g = boxFrame && frameAt(boxFrame, gcand[i * 2] * bk, gcand[i * 2 + 1] * bk), mx = m[0], my = m[1];
                         const box = g ? quadBox(g[0], ax + mx + g[1], ay + my + g[2], fw * bk, fh * bk, tpad * bk) : flatFrames ? quadBox(flatFrames[i], ax + dx, ay + dy, fw, fh, tpad)
-                            : boxAround(ax + mx + (dx - mx) * grow, ay + my + (dy - my) * grow, w * grow, h * grow, textAngle, tpad * grow, bturn, tbox);
+                            : boxAround(ax + dx, ay + dy, w, h, textAngle, tpad, bturn, tbox);
                         if (rejected) missed ??= [box[0], box[1], box[2], box[3]];
                         if (!inView(box) || !overlap && grid.hitsBox(box)) continue;
                         if (fitted && !overlap) {
@@ -1326,7 +1337,7 @@ export function* placing(
                 let fixed = false;
                 if (L.fixedSize && textBox && !twin) {
                     // (A fitted icon faces the screen, also around text on the ground, so it drops the ratio of the screen.)
-                    const r = flat ? flatSize(tr, depth) : persp;
+                    const r = tk;
                     fixed = true;
                     if (r !== 1) { size /= r; tx = ax + (tx - ax) / r; ty = ay + (ty - ay) / r; }
                     if (persp !== 1 && icon && ic && ic.fit !== 'none') {
@@ -1351,7 +1362,7 @@ export function* placing(
                 // Features with the same text at the same position keep separate keys, in their order in the tile.
                 const same = keys.get(key) ?? 0;
                 keys.set(key, same + 1);
-                out.push({x: tx, y: ty, angle: textAngle, frame, size, shaped: textBox ? shaped : null, src: l, icon, key: same ? key + '#' + same : key, layer: L.id, tile: it.id, ax, ay, depth, line: line ? lineAngle : undefined, opacity: 1, justify, alpha, anchor, fixedSize: fixed || undefined, tt: textBox ? tt : undefined, boxes: textBox ? [textBox] : undefined, iconBox: iconBox ?? undefined});
+                out.push({x: tx, y: ty, angle: textAngle, frame, size, shaped: textBox ? shaped : null, src: l, icon, key: same ? key + '#' + same : key, layer: L.id, tile: it.id, ax, ay, depth, tdepth: tq && textBox ? td : undefined, line: line ? lineAngle : undefined, opacity: 1, justify, alpha, anchor, fixedSize: fixed || undefined, tt: textBox ? tt : undefined, boxes: textBox ? [textBox] : undefined, iconBox: iconBox ?? undefined});
             }
         }
         if (drawByY && out.length - first > 1) {
