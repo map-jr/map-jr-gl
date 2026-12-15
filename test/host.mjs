@@ -2733,14 +2733,20 @@ for (const renderer of renderers) {
             && followMove.flown.way > 190 && followMove.flown.longest < followMove.flown.way / 4 && followMove.flown.end < 50, JSON.stringify(followMove));
         // A follow with `duration` of a point that has no data yet starts a move with no place to aim at. When the point comes
         // into the data during the move, the camera does not jump by the part of the way that the move has made, and it holds
-        // the point at the end (#4586).
+        // the point at the end (#4586). Each frame puts the camera where the time of the frame puts it, as MapLibre GL JS does,
+        // so a late frame makes a longer step: the check measures the speed of each step (km per ms between the times of the
+        // two frames, at least 16 ms) and not its length. The move is at most about 0.45 km/ms fast. Without the fix the
+        // step at the arrival of the point is about 140 km long, which is more than 1 km/ms for frames up to about 200 ms
+        // apart. The frame after that arrival is the slowest of the move: 40 to 90 ms on a loaded machine (#4628).
         const followLate = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
             const empty = {type: 'FeatureCollection', features: []}, cos = Math.cos(40 * Math.PI / 180), km = (a, b) => Math.hypot((a[0] - b[0]) * cos, a[1] - b[1]) * 111.19;
             const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [7.6, 40], zoom: 7},
                 sources: {late: {type: 'geojson', live: {glide: 0}}}, data: {late: empty}, layers: [{id: 'late', type: 'circle', source: 'late'}]});
             await t.idle(host);
-            const seen = [host.state.get().view.center], off = host.state.subscribe(s => s.view.center, c => seen.push(c));
+            // (The time of each report is the time of its frame, by the clock that the page and a worker share; #4492.)
+            const at = () => host._map.cameraAt - Date.now() + performance.now();
+            const seen = [{c: host.state.get().view.center, at: at()}], off = host.state.subscribe(s => s.view.center, c => seen.push({c, at: at()}));
             host.patch({follow: {source: 'late', id: 'late', duration: 2000, zoom: 8}});
             await new Promise(r => setTimeout(r, 800));
             host.patch({data: {late: {type: 'FeatureCollection', features: [{type: 'Feature', id: 'late', properties: {}, geometry: {type: 'Point', coordinates: [10, 40]}}]}}});
@@ -2748,10 +2754,11 @@ for (const renderer of renderers) {
             off();
             const end = host.state.get().view.center;
             host.destroy(); el.remove();
-            return {longest: +Math.max(...seen.slice(1).map((c, i) => km(c, seen[i]))).toFixed(1), end: +(km(end, [10, 40]) * 1000).toFixed(1), frames: seen.length};
+            const steps = seen.slice(1).map((s, i) => ({km: km(s.c, seen[i].c), ms: s.at - seen[i].at})), fastest = steps.reduce((a, s) => s.km / Math.max(16, s.ms) > a.km / Math.max(16, a.ms) ? s : a);
+            return {fastest: +(fastest.km / Math.max(16, fastest.ms)).toFixed(2), step: {km: +fastest.km.toFixed(1), ms: Math.round(fastest.ms)}, longest: +Math.max(...steps.map(s => s.km)).toFixed(1), end: +(km(end, [10, 40]) * 1000).toFixed(1), frames: seen.length};
         }, renderer);
         check(`[${renderer}] a follow of a point that comes into the data during the move reaches it with no jump (#4586)`,
-            followLate.frames > 20 && followLate.longest < 20 && followLate.end < 50, JSON.stringify(followLate));
+            followLate.frames > 20 && followLate.fastest < 1 && followLate.end < 50, JSON.stringify(followLate));
         // `padding` is not an option of `follow`: the development build warns that the padding of the description applies (E21147), and
         // not with the text of a fit that names `fitPadding` (#4586).
         const followPadding = await page.evaluate(async renderer => {
