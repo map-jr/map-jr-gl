@@ -304,10 +304,18 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
   Update a branch only when it conflicts with `main` (`mergeable_state` is `dirty`), with
   `node scripts/agents/merge-main.mjs`.
 - **A green CI of the pull request is weak evidence for a fix of timing.** #745 passed its CI and then failed on
-  `main` in both attempts. Before you merge such a fix, run the job of its check two more times
-  (`gh run rerun <run> --job <job>`) and read that each attempt passed without the retry of the suite. A fix of a
-  check that fails in some runs gets three runs of its CI job before the merge: the first fix of #1369/#1372 passed 20
-  local runs and CI still found the race.
+  `main` in both attempts, and the first fix of #1369/#1372 passed 20 local runs on an idle machine while CI still
+  found the race. A pull request cannot run its browser job more than once on demand (`gh run rerun` does not work
+  for a job that the pull request does not start), so the evidence for a fix of a check that fails in some runs is
+  this:
+  - The pull request body gives the number of local runs and the number of failures before the fix and after it. The
+    runs are of the check alone, as a standalone script or through `node scripts/agents/suite.mjs <suite>`, and they
+    run under load, for example two CPU burners on 4 cores, because a loaded CI runner is slower than this machine.
+    Use the same number of runs and the same load for both sides, and enough runs that the failure rate before the
+    fix is clearly above zero.
+  - The run of the merge queue passes. Read it after the merge, and reopen the issue when the check fails again.
+  - Issue #4417 (the labels `run: interact`, `run: host` and so on) would let a pull request run the browser job on
+    demand. When it lands, this rule changes: ask for three runs of the job of the check on the pull request.
 - **`Fixes #N` closes the issue at the merge, also when a part is left.** After each merge, check the state of the
   issue, and reopen it with a body that says what is left (#532, #555 and #637 on 2026-11-17).
 - **Turn on auto-merge for one pull request in each command.** A loop that merged two pull requests in one command
