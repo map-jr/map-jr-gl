@@ -3413,6 +3413,15 @@ for (const renderer of renderers) {
                 history.longDrawn = await red(long, [-0.0014, 0], [-0.0001, 0]);
                 long.patch({data: {car: {...pt(0, 0, 'x'), trail: [[0, 0], 'north']}, bus: {...pt(0, 0, 'b'), trail: [[0, 0]]}}});
                 await wait(300);
+                // The page cuts a long "trail" to `live.trail.positions` before the post and before it keeps the data for a repost (#4604),
+                // and a source without `live.trail` keeps none. The array of the caller stays as it was.
+                {
+                    const big = Array.from({length: 20000}, (_, i) => [-0.1 + i * 0.00001, 0]), mine = {...pt(0, 0, 'c'), trail: big};
+                    long.patch({data: {car: {type: 'FeatureCollection', features: [mine]}, bus: {...pt(0, 0, 'd'), trail: big}}});
+                    await wait(300);
+                    const kept = long._map.livePoints;
+                    history.cut = {car: kept.car?.data.features[0].trail.length, bus: kept.bus?.data.trail.length, mine: big.length, same: mine.trail === big};
+                }
                 long.destroy();
                 // A `trail` entry that is not a number (null, a string, a boolean) or a longitude of 1e308 is not drawn, and a Point
                 // whose coordinates are not numbers is left out with a message (#4603). The line layer draws only the trails.
@@ -3558,6 +3567,8 @@ for (const renderer of renderers) {
             history.drawn[0] >= history.drawn[1] - 1 && history.kept[0] >= history.kept[1] - 1 && history.other[0] === 0, JSON.stringify(history));
         check(`[${renderer}] 8 new live points with 10,000 past positions each build their trails over several frames, and a malformed "trail" or one without "live.trail" warns (#4587)`,
             history.frames >= 2 && history.longDrawn[0] >= history.longDrawn[1] - 1 && ['E14587', 'E24587'].every(code => trailWarned.some(m => m.includes(`] ${code} `))), JSON.stringify({history, trailWarned}));
+        check(`[${renderer}] the page keeps and posts only the last "live.trail.positions" entries of a "trail", and none without "live.trail" (#4604)`,
+            history.cut.car === 10000 && history.cut.bus === 0 && history.cut.mine === 20000 && history.cut.same, JSON.stringify(history.cut));
         check(`[${renderer}] a "trail" entry with null, a string, a boolean or a longitude of 1e308 draws nothing and warns, a good one draws, and a Point with null coordinates is left out with a message (#4603)`,
             ['null', 'string', 'bool', 'huge', 'point'].every(k => history.bad[k] === 0) && history.bad.ok > 100 && trailWarned.some(m => m.includes('] E24587 ')) && trailWarned.some(m => m.includes('] E14603 ')), JSON.stringify({bad: history.bad, trailWarned}));
         check(`[${renderer}] a frame builds the tails of the live trails in the view and not those far out of it, and a jump to those draws their tails (#4589)`,

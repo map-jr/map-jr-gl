@@ -2019,6 +2019,9 @@ export class Map {
     /** The GeoJSON of a source with the option `live` (#1870), or `null` when the source has tiles again. `trail`: the positions of `live.trail` (#4361). */
     _live(source: string, data: unknown, glide = 0, extrapolate?: number, trail?: number) {
         const at = Date.now();
+        // (A long past trail is cut here, before the structured clone of the post and before the copy that a repost keeps (#4604): the engine reads only the last `trail` entries, and a feature of a source without `live.trail` keeps an empty "trail", which the engine warns about.)
+        const keep = Math.max(0, Math.floor(+trail!) || 0), cut = (f: any) => Array.isArray(f?.trail) && f.trail.length > keep ? {...f, trail: keep ? f.trail.slice(-keep) : []} : f;
+        if (data && typeof data == 'object') data = (data as any).type === 'FeatureCollection' && Array.isArray((data as any).features) ? {...data, features: (data as any).features.map(cut)} : cut(data);
         if (data == null) delete this.livePoints[source]; else this.livePoints[source] = {data, glide, extrapolate, trail, at};
         this.post({type: 'live', source, data, glide, extrapolate, trail, at});
     }
