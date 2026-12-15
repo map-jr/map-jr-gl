@@ -59,6 +59,12 @@ for (const renderer of renderers) {
             // with the current value (#2905), so a wait that only subscribes hangs on a map that is already idle. Call it after
             // the step that makes the map busy (createMap, or update() with a new style: both set idle to false at once). It
             // rejects with a message after `ms`, so that a map that never gets idle fails the check and does not hang the run.
+            // t.gpuDone() returns when the GPU process has done the work that earlier maps sent it. Call it after the destroy of a map
+            // that drew in each frame (a loop of `animations`, a `follow`, an update in each frame). With WebGL in software (SwiftShader
+            // in CI and on this VM), the new WebGL context of the next map waited 3 to 4 s for that work, and the next map with the
+            // worker renderer then drew no frame within the 5 s of the watch and moved to the main thread (#4549). A new context
+            // waits for that work, so one small context here takes the wait outside the next check.
+            t.gpuDone = () => { const c = typeof OffscreenCanvas == 'function' ? new OffscreenCanvas(1, 1) : document.createElement('canvas'); c.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext(); };
             t.idle = (host, ms = 15000) => new Promise((resolve, reject) => {
                 if (host.state.get().idle) return resolve();
                 const timer = setTimeout(() => { off(); reject(new Error(`t.idle(): the map was not idle after ${ms} ms`)); }, ms);
@@ -2455,6 +2461,7 @@ for (const renderer of renderers) {
                 gap = Math.round(Math.max(gap, 1000 - last));
                 const used = host.state.get().renderer;
                 off(); host.destroy(); el.remove();
+                t.gpuDone();
                 return {frames, updates, gap, newest, used, sent, most};
             }, renderer);
             if (stream.used !== 'worker') skip(streamName, 'the map fell back to the main thread');
@@ -2645,6 +2652,7 @@ for (const renderer of renderers) {
             clearInterval(timer);
             const moved = host.state.get().view.center[0] - FROM[0];
             host.destroy(); el.remove();
+            t.gpuDone();
             return {notIdle: samples.filter(v => !v).length, moved};
         }, renderer);
         check(`[${renderer}] a map that follows a live point with a loop stays idle while new positions come (#1870)`, followIdle.notIdle === 0 && followIdle.moved > 0.0005, JSON.stringify(followIdle));
