@@ -226,9 +226,16 @@ const frameAt = (f: number[], u: number, v: number): [number[], number, number] 
  * box before it goes through the frame, as MapLibre GL JS adds it in tile units (#2592). With a second order (on the
  * globe) the bound has the corners and the middles of the sides where they are drawn.
  */
-export function quadBox(f: number[], x: number, y: number, w: number, h: number, pad: number | readonly number[]): Box {
+export function quadBox(f: number[], x: number, y: number, w: number, h: number, pad: number | readonly number[], cut?: Cut): Box {
     const [t, r, b, l] = typeof pad === 'number' ? [pad, pad, pad, pad] : pad;
     const us = [-w / 2 - l, (r - l) / 2, w / 2 + r], vs = [-h / 2 - t, (b - t) / 2, h / 2 + b];
+    // With `cut`, its first two numbers are the center from the anchor on the ground: the sides from the anchor are cut to
+    // whole tile units (see `Cut`).
+    if (cut) {
+        const [gx, gy, u] = cut;
+        us[0] = units(gx + us[0], u) - gx; us[2] = units(gx + us[2], u) - gx; us[1] = (us[0] + us[2]) / 2;
+        vs[0] = units(gy + vs[0], u) - gy; vs[2] = units(gy + vs[2], u) - gy; vs[1] = (vs[0] + vs[2]) / 2;
+    }
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const [u, v] of [[0, 0], [1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1]]) {
         const [, px, py] = frameAt(f, us[u], vs[v]);
@@ -423,21 +430,37 @@ export {CollisionGrid};
 
 
 type Box = [number, number, number, number];
+/**
+ * The anchor of a collision box on the screen (x, y) and the pixels of one tile unit there (for `boxAround`), or the
+ * center of the box from its anchor on the ground and the pixels of one tile unit on the ground (for `quadBox`). MapLibre
+ * GL JS stores the sides of a collision box from its anchor as whole tile units (Int16 in `CollisionBoxArray`, cut
+ * toward 0 from the size in `CollisionFeature`): a tile unit is 1/16 pixel at the size of the layout, times the
+ * over-scaling of the tile, and the box is up to that much smaller on each side (#4579).
+ */
+type Cut = readonly [number, number, number];
+/** `v` pixels cut toward 0 to whole units of `u` pixels (a tiny margin keeps a whole unit that rounding left just below). */
+const units = (v: number, u: number) => Math.trunc(v / u + (v < 0 ? -1e-6 : 1e-6)) * u;
 /** A circle of the grid: its bound and its radius (see `CollisionGrid`). */
 type Circle = [number, number, number, number, number];
 /**
  * `pad` is one number for every side, or [top, right, bottom, left] (`icon-padding`). As in MapLibre GL JS, the padding
  * is added before the box is turned by `angle`. With `out`, the box is written into it and it is returned.
  */
-export function boxAround(x: number, y: number, w: number, h: number, angle: number, pad: number | readonly number[], turn = 0, out?: Box): Box {
+export function boxAround(x: number, y: number, w: number, h: number, angle: number, pad: number | readonly number[], turn = 0, out?: Box, cut?: Cut): Box {
     const one = typeof pad === 'number', t = one ? pad : pad[0], r = one ? pad : pad[1], b = one ? pad : pad[2], l = one ? pad : pad[3];
     const c = Math.cos(angle), s = Math.sin(angle), ox = (r - l) / 2, oy = (b - t) / 2;
     // `turn` is the part of `angle` that comes from the bearing when `text-rotation-alignment` is `map`. As in MapLibre
     // GL JS, the box at the rotation of the symbol (`angle - turn`) is taken first, and that box is turned by the bearing (#2037).
     const c1 = Math.abs(turn ? Math.cos(angle - turn) : c), s1 = Math.abs(turn ? Math.sin(angle - turn) : s), ct = turn ? Math.abs(Math.cos(turn)) : 1, st = turn ? Math.abs(Math.sin(turn)) : 0;
-    const w1 = (w + l + r) * c1 + (h + t + b) * s1, h1 = (w + l + r) * s1 + (h + t + b) * c1;
-    const hw = (w1 * ct + h1 * st) / 2, hh = (w1 * st + h1 * ct) / 2;
+    let w1 = (w + l + r) * c1 + (h + t + b) * s1, h1 = (w + l + r) * s1 + (h + t + b) * c1;
     x += ox * c - oy * s; y += ox * s + oy * c;
+    if (cut) {
+        // The sides of the box before the turn, from the anchor, cut to whole tile units (see `Cut`).
+        const [ax, ay, u] = cut, tc = Math.cos(turn), ts = Math.sin(turn), ex = (x - ax) * tc + (y - ay) * ts, ey = (y - ay) * tc - (x - ax) * ts;
+        const x0 = units(ex - w1 / 2, u), x1 = units(ex + w1 / 2, u), y0 = units(ey - h1 / 2, u), y1 = units(ey + h1 / 2, u), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+        w1 = x1 - x0; h1 = y1 - y0; x = ax + mx * tc - my * ts; y = ay + mx * ts + my * tc;
+    }
+    const hw = (w1 * ct + h1 * st) / 2, hh = (w1 * st + h1 * ct) / 2;
     if (!out) return [x - hw, y - hh, x + hw, y + hh];
     out[0] = x - hw; out[1] = y - hh; out[2] = x + hw; out[3] = y + hh;
     return out;
@@ -827,6 +850,8 @@ class IconInput {
     centered = false;
     /** `icon-padding` for a box on the ground (see `padBy`). */
     gpad: number | readonly number[] | undefined = undefined;
+    /** The pixels of a tile unit at the size of the layout (see `Cut`). */
+    unit = 0;
 }
 /** Where the icon of a label goes and its size (see `iconAt`). */
 interface IconSpot { ix: number; iy: number; iw: number; ih: number; gx?: number[]; gy?: number[] }
@@ -943,7 +968,9 @@ function groundBox(S: IconInput, bw: number, bh: number, dx: number, dy: number)
     const w0 = bw + pl + pr, h0 = bh + pt + pb;
     const ox = dx * c - dy * sn + ((pr - pl) * c - (pb - pt) * sn) / 2, oy = dx * sn + dy * c + ((pr - pl) * sn + (pb - pt) * c) / 2;
     const [f, px, py] = frameAt(groundFrame(S.tr, S.it, l.x, l.y, S.ax, S.ay, l.upright ? -S.north : 0, S.lift), ox, oy);
-    return quadBox(f, S.ax + S.move[0] + px, S.ay + S.move[1] + py, w0 * Math.abs(c) + h0 * Math.abs(sn), w0 * Math.abs(sn) + h0 * Math.abs(c), 0);
+    // (The sides are cut to whole tile units from the anchor, or from the center at an anchor of `text-variable-anchor`: see `Cut`.)
+    const cut: Cut = [S.centered ? 0 : ox, S.centered ? 0 : oy, S.unit * flatSize(S.tr, S.depth)];
+    return quadBox(f, S.ax + S.move[0] + px, S.ay + S.move[1] + py, w0 * Math.abs(c) + h0 * Math.abs(sn), w0 * Math.abs(sn) + h0 * Math.abs(c), 0, cut);
 }
 /**
  * An icon that `icon-text-fit` stretches around text on the ground has its box on the ground too, around the text of
@@ -1046,7 +1073,7 @@ export function* placing(
     const north = -tr.turn * Math.PI / 180; // the angle on the screen of the direction that is up on the map (with the roll)
     // (The lists and the objects that the placement of each label writes into, and keeps for the next label of this run: see
     // the loop of the labels below.)
-    const S = new IconInput(tr, north), lines = new LineLists(), pt: [number, number, number] = [0, 0, 0], tbox: Box = [0, 0, 0, 0];
+    const S = new IconInput(tr, north), lines = new LineLists(), pt: [number, number, number] = [0, 0, 0], tbox: Box = [0, 0, 0, 0], tcut: [number, number, number] = [0, 0, 0];
     const cand: number[] = [], gcand: number[] = [], tries: number[] = [];
     const grids = new Map<string | undefined, CollisionGrid>();
     for (let li = layers.length - 1; li >= 0; li--) {
@@ -1110,6 +1137,9 @@ export function* placing(
         for (const {it, labels, no: itemNo} of runs) {
             // (How far each size for each feature is from the zoom of the tile to the next zoom: see `sizeT`.)
             const tz = it.tile.z ?? it.id.z, t = sizeT(L.p.size, tz, tr.zoom), ti = sizeT(L.p.iconSize, tz, tr.zoom);
+            // The pixels of a tile unit of MapLibre GL JS (8192 a tile) at the size of the layout (see `Cut`): 1/16 times the
+            // over-scaling of the tile, which MapLibre GL JS cuts into tiles 4 levels above the `maxZoom` of the map (see `squares`).
+            const ov = 2 ** Math.max(0, Math.floor(tz) - it.id.z), unit = ov / Math.min(ov, 2 ** Math.max(0, Math.floor(tr.maxZoom) - 4 - it.id.z)) / 16 * tr.symbolScale;
             // A filter that reads `["pitch"]` or `["bearing"]` is evaluated here with the camera, the over-zoomed zoom of the
             // tile (`tz`) and the tile for `within` and `distance`, as MapLibre GL JS does (`_passesCameraFilter`, #3803).
             const camera = L.camera && L.filter ? {zoom: tz, f: null as Feature | null, pitch: tr.pitch, bearing: tr.bearing} : null, cameraTile: [number, number, number] = [it.id.z, it.id.x, it.id.y];
@@ -1302,7 +1332,7 @@ export function* placing(
                 const sz = ic ? (L.p.iconSize.dd ? ic.size + (ic.size1 - ic.size) * ti : L.p.iconSize.eval(tr.zoom)) : 0, isize = sz * (L.fixedSize ? 1 : iflat ? flatSize(tr, depth) : persp) * tr.symbolScale;
                 // Where the icon goes and its size: see `iconAt`, which reads the label from `S`.
                 const move = ic && iconMoves ? translateAt(tr, it.id, l, ax, ay, itt) : NO_MOVE;
-                if (ic) { S.it = it; S.l = l; S.meta = meta!; S.ax = ax; S.ay = ay; S.move = move; S.depth = depth; S.lift = lift; S.isize = isize; S.sz = sz || 1; S.centered = anchors.length > 0; S.gpad = gpad; }
+                if (ic) { S.it = it; S.l = l; S.meta = meta!; S.ax = ax; S.ay = ay; S.move = move; S.depth = depth; S.lift = lift; S.isize = isize; S.sz = sz || 1; S.centered = anchors.length > 0; S.gpad = gpad; S.unit = unit; }
                 let textBox: Box | null = null, tx = ax, ty = ay, missed: Box | undefined;
                 let justify: number | undefined, anchor: string | undefined, chosen = -1;
                 if (twin) { textBox = twin.box; tx = twin.x; ty = twin.y; justify = twin.justify; if (twin.columns && vshaped) { shaped = vshaped; w = vw; h = vh; } }
@@ -1326,8 +1356,13 @@ export function* placing(
                         const k = tries[q], i = k % n, overlap = k >= n;
                         if (modes) { w = i < vstart ? hw : vw; h = i < vstart ? hh : vh; }
                         const dx = cand[i * 2], dy = cand[i * 2 + 1], g = boxFrame && frameAt(boxFrame, gcand[i * 2] * bk, gcand[i * 2 + 1] * bk), mx = m[0], my = m[1];
-                        const box = g ? quadBox(g[0], ax + mx + g[1], ay + my + g[2], fw * bk, fh * bk, tpad * bk) : flatFrames ? quadBox(flatFrames[i], ax + dx, ay + dy, fw, fh, tpad)
-                            : boxAround(ax + dx, ay + dy, w, h, textAngle, tpad, bturn, tbox);
+                        // (The sides of the box are cut to whole tile units from the anchor, or from the center at an anchor of
+                        // `text-variable-anchor`, which MapLibre GL JS moves the box to after the cut: see `Cut`. On the ground,
+                        // `tcut` has the center from the anchor on the ground.)
+                        const cut = tcut, va = anchors.length > 0;
+                        cut[0] = g ? 0 : flatFrames ? gcand[i * 2] : ax + (va ? dx : mx); cut[1] = g ? 0 : flatFrames ? gcand[i * 2 + 1] : ay + (va ? dy : my); cut[2] = unit * tk * (g ? bk : 1);
+                        const box = g ? quadBox(g[0], ax + mx + g[1], ay + my + g[2], fw * bk, fh * bk, tpad * bk, cut) : flatFrames ? quadBox(flatFrames[i], ax + dx, ay + dy, fw, fh, tpad, cut)
+                            : boxAround(ax + dx, ay + dy, w, h, textAngle, tpad, bturn, tbox, cut);
                         if (rejected) missed ??= [box[0], box[1], box[2], box[3]];
                         if (!inView(box) || !overlap && grid.hitsBox(box)) continue;
                         if (fitted && !overlap) {
@@ -1387,7 +1422,8 @@ export function* placing(
                     // MapLibre GL JS, `text-pitch-alignment` decides it, so a box does not change at the switch to Mercator.)
                     // (On the screen the box has the perspective ratio, `e` for each pixel of `iw`, and turns by the bearing with `bt`.)
                     const e = persp / k, a = rot + bt, ca = Math.cos(a) * e, sa = Math.sin(a) * e;
-                    let box = point ? boxAround(cx + dx * ca - dy * sa, cy + dx * sa + dy * ca, iw * e, ih * e, a, ipad!, bt)
+                    if (point) { tcut[0] = cx; tcut[1] = cy; tcut[2] = unit * persp; }
+                    let box = point ? boxAround(cx + dx * ca - dy * sa, cy + dx * sa + dy * ca, iw * e, ih * e, a, ipad!, bt, undefined, tcut)
                         : iflat && (!!tr.pitch || flat) ? boxAround(qx, qy, bw, bh, held.ang, ipad!) : iflat ? boxAround(qx, qy, iw * r, ih * r, rot + bt, ipad!, bt) : boxAround(qx, qy, bw, bh, rot + bt, ipad!, bt);
                     if (!point && !line && flat && chosen >= 0) box = fittedBox(S, fit, L.fixedSize, persp, gcand[chosen * 2], gcand[chosen * 2 + 1], fw, fh);
                     else if (point ? flat : unturned && l.flat) {

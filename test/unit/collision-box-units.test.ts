@@ -1,0 +1,49 @@
+// MapLibre GL JS keeps a GeoJSON point in whole units of a tile 8192 wide, and the sides of a collision box from its
+// anchor in whole units of that tile (Int16 in `CollisionBoxArray`, 1/16 pixel at the size of the layout). Without both,
+// the boxes of the render test `debug/collision-pitched-wrapped` were 1 pixel off in places (#4579).
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile, toGL} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {CollisionGrid, boxAround, placeLabels, quadBox, renderItems} from '../../src/labels/placement.ts';
+import {EstimateShaper} from '../../src/labels/text.ts';
+
+const z = 10, tx = 300, ty = 380, n = 2 ** z;
+// (A point 1/8192 of the tile right of and below the center of the tile: 2048.5 units of this tile, which is 4096 wide.)
+const lng = (tx + 0.5 + 1 / 8192) / n * 360 - 180, lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (ty + 0.5 + 1 / 8192) / n))) * 180 / Math.PI;
+const point = () => sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [lng, lat]}}), z, tx, ty);
+
+test('GeoJSON: a point keeps halves of a tile unit, in the circles and in the labels', () => {
+    const data = point();
+    const circle = compileLayer({id: 'c', type: 'circle', source: 's'})!, symbol = compileLayer({id: 't', type: 'symbol', source: 's', layout: {'text-field': 'A'}})!;
+    const built = buildTile(data, z, [circle, symbol], false), pos = (toGL(built).tile.layers.c as any).pos;
+    assert.ok(pos instanceof Float32Array, 'the vertices of the circles are floats');
+    assert.deepEqual([pos[0], pos[1]], [2048.5, 2048.5]);
+    assert.deepEqual([built.labels.t[0].x, built.labels.t[0].y], [2048.5, 2048.5]);
+});
+
+test('placement: the sides of a text box from its anchor are whole tile units of MapLibre GL JS', () => {
+    const id = {z, x: tx, y: ty, w: 0, key: `${z}/${tx}/${ty}`}, tr = new Transform();
+    tr.width = 800; tr.height = 600;
+    tr.set([lng, lat], z, 0, 0);
+    const layer = compileLayer({id: 't', type: 'symbol', source: 's', layout: {'text-field': 'Label', 'text-size': 16}})!;
+    const labels = buildTile(point(), z, [layer], false).labels;
+    const [placed] = placeLabels(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), new CollisionGrid());
+    const [x0, y0, x1, y1] = placed.boxes![0];
+    // (The half height of one line of 16 pixels with `text-padding` 2 is 9.6 + 2 = 11.6 pixels, 185.6 units: MapLibre GL JS keeps 185.)
+    assert.equal(Math.round((y1 - y0) * 1e9) / 1e9, 2 * 185 / 16);
+    for (const v of [x0 - placed.x, x1 - placed.x, y0 - placed.y, y1 - placed.y]) assert.equal(Math.abs(v * 16 - Math.round(v * 16)) < 1e-6, true, `${v} is a whole unit`);
+});
+
+test('boxAround and quadBox cut the sides toward the anchor, before the turn by the bearing', () => {
+    const u = 1 / 16;
+    // (A box 10.03 wide and 4 high whose center is 3 pixels right of the anchor at (100, 50).)
+    assert.deepEqual(boxAround(103, 50, 10.03, 4, 0, 0, 0, undefined, [100, 50, u]), [103 - 5, 48, 103 + 5, 52]);
+    // (Turned by a quarter, the sides of the box before the turn are cut, and the box turns about the anchor.)
+    const turned = boxAround(100, 53, 10.03, 4, Math.PI / 2, 0, Math.PI / 2, undefined, [100, 50, u]).map(v => Math.round(v * 1e9) / 1e9);
+    assert.deepEqual(turned, [98, 53 - 5, 102, 53 + 5]);
+    // (On the ground: the center 3 units right of the anchor, with the frame of the identity.)
+    assert.deepEqual(quadBox([1, 0, 0, 1], 103, 50, 10.03, 4, 0, [3, 0, u]), [98, 48, 108, 52]);
+});

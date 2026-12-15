@@ -1388,12 +1388,12 @@ export function svgParts(s: SVGScene): SVGParts {
                         const c = [0, 1, 2].map(k => (s0 ? mix(s0[o + k], s1![o + k], sk) / 255 : 1) * lc[k]);
                         return [sw, sw > 0 ? ` stroke="${hex(c)}" stroke-width="${num(sw)}"${alpha('stroke-opacity', (s0 ? mix(s0[o + 3], s1![o + 3], sk) / 255 : 1) * la)}` : ''] as const;
                     };
-                    const {coords, ringEnds, featEnds} = b.geom, mv = screenTranslate(p.translate.eval(zoom), p.translateAnchor.eval(zoom), tr.bearing), onMap = p.pitchAlign.eval(zoom) == 'map', vp = p.pitchScale.eval(zoom) != 'map';
+                    const {coords, ringEnds, featEnds} = b.geom, k = b.geom.half ? 0.5 : 1, mv = screenTranslate(p.translate.eval(zoom), p.translateAnchor.eval(zoom), tr.bearing), onMap = p.pitchAlign.eval(zoom) == 'map', vp = p.pitchScale.eval(zoom) != 'map';
                     for (let f = 0, r = 0; f < n; f++) {
                         const [col, a] = styleOf(f), [sw, stroke] = strokeOf(f), radius = (b.radius ? mix(b.radius[f], b.radius1?.[f], tw) : p.radius.eval(zoom)) + sw / 2;
                         if (a <= 0 && !stroke) { r = featEnds[f]; continue; }
                         for (; r < featEnds[f]; r++) {
-                            const i = ringEnds[r] - 1, tx = coords[i * 2], ty = coords[i * 2 + 1];
+                            const i = ringEnds[r] - 1, tx = coords[i * 2] * k, ty = coords[i * 2 + 1] * k;
                             if (tx < it.clip[0] || ty < it.clip[1] || tx >= it.clip[2] || ty >= it.clip[3]) continue;
                             // In a tilted view a circle is drawn at its point on the screen, larger nearer the camera unless circle-pitch-scale is "viewport".
                             // With circle-pitch-alignment "map" it lies on the ground: an ellipse that the Jacobian of the projection at its

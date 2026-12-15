@@ -35,6 +35,8 @@ function iconBoxes(layout: Record<string, unknown>, bearing = 0, pitch = 0): num
 }
 const size = (b: number[]) => [b[2] - b[0], b[3] - b[1]];
 const near = (a: number[], b: number[]) => assert.ok(a.every((v, i) => Math.abs(v - b[i]) < 1e-6), `${a} is not ${b}`);
+/** `v` pixels from the anchor cut toward 0 to whole tile units of 1/16 pixel, as MapLibre GL JS cuts the sides of a box (#4579). */
+const cut = (v: number) => Math.trunc(v * 16) / 16;
 
 test('the box of an icon along a line is not turned with the line (#1774)', () => {
     // (The icon is drawn along the line at 45 degrees; its box is the one of 20 by 10 pixels and padding 2.)
@@ -61,11 +63,11 @@ test('the box of an icon that icon-text-fit stretches around text along a line i
 });
 
 test('the box of an icon along a line turns with icon-rotate and the bearing, as at a point (#1774)', () => {
-    const side = 38 * Math.SQRT1_2;
-    // `icon-rotate` 45 turns the box of 24 by 14 pixels to a square of 38 / sqrt(2) pixels a side.
+    const side = 2 * cut(38 * Math.SQRT1_2 / 2);
+    // `icon-rotate` 45 turns the box of 24 by 14 pixels to a square of 38 / sqrt(2) pixels a side (less the cut to tile units).
     for (const b of iconBoxes({'icon-rotate': 45})) near(size(b), [side, side]);
     // At bearing 45 that square is turned by the bearing again, as `text-rotation-alignment` is `map` along a line (#2037).
-    for (const b of iconBoxes({'icon-rotate': 45}, 45)) near(size(b), [38, 38]);
+    for (const b of iconBoxes({'icon-rotate': 45}, 45)) near(size(b), [side * Math.SQRT2, side * Math.SQRT2]);
 });
 
 test('the box of an icon along a line lies on the ground at pitch when the text does, as in MapLibre GL JS (#2461)', () => {
@@ -77,7 +79,9 @@ test('the box of an icon along a line lies on the ground at pitch when the text 
     for (const b of iconBoxes({'icon-rotation-alignment': 'viewport', 'text-pitch-alignment': 'viewport'}, 0, 60)) assert.ok(size(b)[1] > 12 && Math.abs(size(b)[0] / size(b)[1] - 24 / 14) < 1e-6, `${size(b)}`);
     // At pitch 0 the box on the ground is the box at a point: 26 by 10 pixels with 6 pixels of padding on the right,
     // turned by `icon-rotate` 30 and then by the bearing 40, as `text-rotation-alignment` is `map` along a line (#2037).
-    const r = Math.PI / 6, t = 40 * Math.PI / 180, w = 26 * Math.cos(r) + 10 * Math.sin(r), h = 26 * Math.sin(r) + 10 * Math.cos(r);
+    // (The sides from the anchor are cut to tile units: the box is 3 pixels right of the anchor.)
+    const r = Math.PI / 6, t = 40 * Math.PI / 180, w0 = 26 * Math.cos(r) + 10 * Math.sin(r), h0 = 26 * Math.sin(r) + 10 * Math.cos(r);
+    const w = cut(3 + w0 / 2) - cut(3 - w0 / 2), h = 2 * cut(h0 / 2);
     const want = [w * Math.cos(t) + h * Math.sin(t), w * Math.sin(t) + h * Math.cos(t)];
     for (const b of iconBoxes({'icon-rotation-alignment': 'viewport', 'icon-rotate': 30, 'icon-padding': [0, 6, 0, 0]}, 40)) {
         assert.ok(size(b).every((v, i) => Math.abs(v - want[i]) < 0.05), `${size(b)} is not ${want}`);
