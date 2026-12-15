@@ -427,6 +427,13 @@ export class Engine {
         return i;
     }
     private lastCamera = '';
+    /**
+     * An `ease` has come since the last report of the camera. The next frame reports the camera also when it is the camera of
+     * the last report. A jump and an ease back to the camera before it can come before one frame, and when that frame comes
+     * after the end of the ease, the camera of the frame is the old one. Without the report, the page kept the camera of the
+     * jump, which it writes in advance, and the movement had no events (#4327).
+     */
+    private easeSent = false;
     /** `lastCamera` without the height of the ground and the exaggeration of the terrain. */
     private lastView = '';
     private wasIdle = false;
@@ -1401,6 +1408,7 @@ export class Engine {
                 if (this.ease.fly) this.route(this.ease);
                 if (c.wait! > 0 && !busy) { this.ease.ahead = this.cover(to); this.ease.hold = this.clock() + c.wait!; }
                 this.centreGiven = !c.around;
+                this.easeSent = true;
                 break;
             }
             case 'pan': {
@@ -2927,8 +2935,8 @@ export class Engine {
             // terrain around a camera in the wrong place; #2589.)
             terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!, noSkirt: this.noSkirt} : undefined});
 
-        if (cameraChanged || animating !== this.moving || proposed) {
-            this.lastCamera = camera;
+        if (cameraChanged || animating !== this.moving || proposed || this.easeSent) {
+            this.lastCamera = camera; this.easeSent = false;
             this.moving = animating;
             this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, follow: this.followOnly || undefined, tiles: complete && !this.spritePending && !this.atlas.loading, seq: this.seq, at: Date.now() - performance.now() + (frozen ?? now),
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
