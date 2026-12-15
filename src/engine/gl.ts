@@ -2350,6 +2350,11 @@ export class GLRenderer {
             const m = this.heatLate ??= new Map();
             m.set(-1 - i, []).set(last, [...m.get(last) ?? [], H]);
         });
+        // The paint values of each symbol layer that are the same for the whole layer, at the zoom of the map in this frame,
+        // so that they transition as in MapLibre GL JS and a change needs no new tiles (#972). A value for each feature is in the tile.
+        const at = (q: Prop) => q.dd ? undefined : q.eval(tr.zoom);
+        if (s.labels.length) this.paint = new Map(s.layers.filter(L => L.type === 'symbol').map(({id, p}) => [id, [at(p.color), at(p.haloColor), at(p.haloWidth), at(p.haloBlur), at(p.opacity),
+            at(p.iconColor), at(p.iconHalo), at(p.iconHaloWidth), at(p.iconHaloBlur), at(p.iconOpacity)]]));
         // The halo of the globe (its atmosphere) is drawn over the layers below the first symbol layer and under the
         // labels and the icons, so that it does not fade the labels near the edge of the globe (#4097). MapLibre GL JS
         // draws it after all layers. (The code of the halo is in the part of the globe, #2596.)
@@ -2360,9 +2365,15 @@ export class GLRenderer {
             drawHalo();
             this.drawLabels(s, s.labels, 0, above);
         } else {
-            // The starts of the parts: each visible layer of another type after the first symbol layer with labels.
+            // Only the first visible layer after a group of symbol layers ends the group. A road drawn in many
+            // layers between labels used to start an empty pass of labels for each layer after the first (#4612).
             const cuts = [0];
-            for (let i = first + 1; i < above; i++) if (s.layers[i].type !== 'symbol' && shown(s.layers[i])) cuts.push(i);
+            let afterSymbols = true;
+            for (let i = first + 1; i < above; i++) {
+                const layer = s.layers[i];
+                if (layer.type === 'symbol') afterSymbols = true;
+                else if (afterSymbols && shown(layer)) { cuts.push(i); afterSymbols = false; }
+            }
             cuts.push(above);
             let part: Map<string, number> | undefined;
             if (cuts.length > 2) {
@@ -2399,11 +2410,7 @@ export class GLRenderer {
      * before the labels of their layer, so that they too cover the labels of earlier layers (#2754).
      */
     private drawLabels(s: Scene, labels: Placed[], start: number, end: number) {
-        const gl = this.gl, use = (name: ProgramName) => this.use(name, s.tr), at = (q: Prop) => q.dd ? undefined : q.eval(s.tr.zoom);
-        // The paint values of each symbol layer that are the same for the whole layer, at the zoom of the map in this frame,
-        // so that they transition as in MapLibre GL JS and a change needs no new tiles (#972). A value for each feature is in the tile.
-        this.paint = new Map(s.layers.filter(L => L.type === 'symbol').map(({id, p}) => [id, [at(p.color), at(p.haloColor), at(p.haloWidth), at(p.haloBlur), at(p.opacity),
-            at(p.iconColor), at(p.iconHalo), at(p.iconHaloWidth), at(p.iconHaloBlur), at(p.iconOpacity)]]));
+        const gl = this.gl, use = (name: ProgramName) => this.use(name, s.tr);
         if (!labels.length) { this.drawIcons(s, s.tr, start, end); return; }
         // The first label of each layer, and the end.
         const cuts = [0];
