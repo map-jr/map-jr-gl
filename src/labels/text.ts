@@ -657,6 +657,9 @@ export class GlyphAtlas extends BaseShaper {
      */
     private deferred?: [Glyph, [string, CanvasDirection, string, number, number]][];
     private glyphs = new Map<string, Glyph>();
+    // Line breaking measures the words of many labels before any of them get a place in the atlas. The same word
+    // can occur in dozens of names. A full atlas also tries a glyph again while it holds the last view (#4615).
+    private metrics = new Map<string, [string, number, number, number, number, number]>();
     /** The pixel ratio of the screen (`devicePixelRatio`), which the map sets. */
     dpr = 1;
     /**
@@ -828,6 +831,7 @@ export class GlyphAtlas extends BaseShaper {
         // would keep drawing with the old fallback. A fresh context resolves them again.
         if (fontsChanged) { this.ctx = this.newContext(); this.warmed.clear(); this.lookups = []; this.fontsRev++; }
         if (this.deferred) this.deferred = [];
+        if (!full || fontsChanged) this.metrics.clear();
         this.data.fill(0); this.glyphs.clear(); this.pending.clear(); this.reset(!full); this.drawnSent();
         this.penX = this.penY = 1; this.shelf = 0;
         this.version++; this.resets++; this.dirty = []; this.keep = false;
@@ -975,18 +979,27 @@ export class GlyphAtlas extends BaseShaper {
         // Linux rounds the width of a run, which then differs from half of it at CANVAS_SCALE by up to about 1 %, and a label is centered on
         // its advance (#4000). Line breaking still measures such text at CANVAS_SCALE (`measuring`). A run that is too wide
         // for the atlas at CANVAS_SCALE is drawn at EM.
-        let r = complex && !this.measuring ? this.res : CANVAS_SCALE, css, m, left, top, gw, gh, w, h, advance = 0;
+        let r = complex && !this.measuring ? this.res : CANVAS_SCALE, css, width, left, top, gw, gh, w, h, advance = 0;
         do {
-            css = this.css(font, r);
-            ctx.font = css;
-            // (The base direction orders a line that mixes directions; `left` keeps the measured box where it is drawn.)
-            ctx.direction = direction; ctx.textAlign = 'left';
-            m = ctx.measureText(text);
-            this.seen(text);
-            if (r === CANVAS_SCALE || complex) advance = m.width / r;
+            // The resolution and font determine the CSS font. The first character of the text sets the direction.
+            const id = r + ':' + font.length + ':' + fileKey, saved = this.metrics.get(id);
+            if (saved) [css, width, left, top, gw, gh] = saved;
+            else {
+                css = this.css(font, r);
+                ctx.font = css;
+                // (The base direction orders a line that mixes directions; `left` keeps the measured box where it is drawn.)
+                ctx.direction = direction; ctx.textAlign = 'left';
+                const m = ctx.measureText(text);
+                this.seen(text);
+                width = m.width / r;
+                left = Math.ceil(m.actualBoundingBoxLeft); top = Math.ceil(m.actualBoundingBoxAscent);
+                gw = Math.max(0, left + Math.ceil(m.actualBoundingBoxRight)); gh = Math.max(0, top + Math.ceil(m.actualBoundingBoxDescent));
+                // Keep only the numbers and font, never the browser's TextMetrics or a place in the atlas.
+                if (this.metrics.size >= 2048) this.metrics.clear();
+                this.metrics.set(id, [css, width, left, top, gw, gh]);
+            }
+            if (r === CANVAS_SCALE || complex) advance = width;
             if (this.measuring && complex) return {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance};
-            left = Math.ceil(m.actualBoundingBoxLeft); top = Math.ceil(m.actualBoundingBoxAscent);
-            gw = Math.max(0, left + Math.ceil(m.actualBoundingBoxRight)); gh = Math.max(0, top + Math.ceil(m.actualBoundingBoxDescent));
             w = gw + 2 * SDF_BUFFER * r; h = gh + 2 * SDF_BUFFER * r;
         } while ((w >= this.width || r > this.res) && r > 1 && (r = 1));
         // MapLibre GL JS draws a glyph from a local font lower (LOCAL_DROP): each glyph of a style without glyphs, and in a style
@@ -996,7 +1009,10 @@ export class GlyphAtlas extends BaseShaper {
         g = {x: 0, y: 0, w, h, left: -left / r, top: local ? top / r - LOCAL_DROP : top / r, advance, res: r, local: local || undefined};
         if (gw && gh && w < this.width) {
             this.pending.set(g, [css, direction, text, left, top]);
-            if (!(complex && !this.copies) && !this.draw(g)) { this.pending.delete(g); return this.full(); }
+            // A dense view of Osaka can fill the atlas with ideographs of labels that lose the collision test (#4645).
+            // Let measured ideographs wait for commit too, up to about one atlas of 32 px glyphs.
+            const wait = complex || this.measuring && IDEOGRAPH.test(text) && this.pending.size <= 4096;
+            if ((!wait || this.copies) && !this.draw(g)) { this.pending.delete(g); return this.full(); }
         } else { g.w = g.h = 0; }
         this.glyphs.set(key, g);
         return g;

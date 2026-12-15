@@ -134,7 +134,7 @@ function setLive(this: any, source: string, points: LivePoint[] | null, duration
         for (const p of points) {
             const was = before?.get(p.id), at = was && liveAt(was, now), x = mercX(p.lngLat[0]), y = mercY(p.lngLat[1]), properties = p.properties;
             // (The short way around the world.)
-            const x0 = at ? at.x : x, x1 = x0 + ((x - x0 + 0.5) % 1 + 1) % 1 - 0.5;
+            const x0 = at ? at.x : x, x1 = x - Math.floor(x - x0 + 0.5);
             // The velocity of `speed` (m/s) and `heading` (degrees clockwise from north) in units of the world per ms: a unit
             // is 40,075,016.686 m times the cosine of the latitude (#4363).
             const speed = properties.speed, heading = properties.heading as number, k = ext && typeof speed == 'number' && Number.isFinite(speed) && Number.isFinite(heading) ? speed / (40075016686 * Math.cos(p.lngLat[1] * Math.PI / 180)) : 0;
@@ -177,7 +177,11 @@ export function followLive(this: any, now: number, tr: Transform): number {
     const fl = this.followed, point: LiveState | undefined = fl && !this.ease && this.live.get(fl[0])?.get(fl[1]);
     if (!point) return 0;
     const at = liveAt(point, now);
-    tr.lng = lngFromMerc(at.x); tr.lat = latFromMerc(at.y); tr.constrain();
+    // Projecting the center back to degrees can change it by a rounding error. The engine would then draw
+    // a stationary follow as moving for 200 ms and repaint it at rest (#4646).
+    if (mercX(tr.lng) !== at.x) tr.lng = lngFromMerc(at.x);
+    if (mercY(tr.lat) !== at.y) tr.lat = latFromMerc(at.y);
+    tr.constrain();
     return now < point.until ? 2 : 1;
 }
 
