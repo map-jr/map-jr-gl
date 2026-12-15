@@ -2880,7 +2880,7 @@ export class Engine {
             st.turned = moveLabel(tr, p, d, q[0], q[1], q[2], turn, !!st.turned, movesOf(p.layer), this.lineLists, viewNo);
             // (The drawn copy has the distance of its anchor in this frame: the edge of text on the ground widens with it, see `textQuads`.)
             d.depth = q[2];
-            if (p.icon?.merc) d.icon!.corners = globeness ? groundCorners(tr, p, q[2]) : undefined;
+            if (p.icon?.merc) d.icon!.corners = globeness ? groundCorners(tr, p, q[2], movesOf(p.layer)[1]) : undefined;
         }
         // Labels are drawn in the order of the layers, as in MapLibre GL JS: placement puts the top layer first, and an
         // icon of a later layer was drawn under one of an earlier layer (#2700). The sort is stable, so the labels of one

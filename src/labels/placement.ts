@@ -44,8 +44,9 @@ export interface PlacedIcon {
     /** An icon that lies on the ground of a tilted map: see `Placed.frame`. Its angle is then the angle of the first pair. */
     frame?: number[];
     /**
-     * An icon on the ground of the globe: the Mercator position of its center and the Mercator steps of one pixel of the
-     * icon across and down (x, y pairs), from which the engine projects its corners (`corners`).
+     * An icon on the ground of the globe: the Mercator position of its center, the Mercator steps of one pixel of the
+     * icon across and down (x, y pairs) and the Mercator position of its anchor (moved by `icon-translate`) when placed,
+     * from which the engine projects its corners (`corners`).
      */
     merc?: number[];
     /** An icon on the ground of the globe in this frame: see `groundCorners`. It takes the place of `frame` in drawing. */
@@ -394,9 +395,13 @@ function stretch(from: number[] | undefined, to: number[] | undefined, k: number
  * puts into clip space (`globeComputeClippingZ`, with its limit of 0.5 radii), and it changes linearly along an edge
  * there, not on the screen: the cut is where it is 0 (#2575). Between placements the icon keeps its size on the ground (`flatSize`).
  */
-export function groundCorners(tr: Transform, p: Placed, depth: number): number[] {
+export function groundCorners(tr: Transform, p: Placed, depth: number, t?: unknown[]): number[] {
     const i = p.icon!, m = i.merc!, n = 2 ** p.tile.z, ax = (p.tile.x + p.src.x / EXTENT) / n, ay = (p.tile.y + p.src.y / EXTENT) / n;
-    const k = i.fixedSize ? 1 : flatSize(tr, depth) / flatSize(tr, p.depth), cx = ax + (m[0] - ax) * k, cy = ay + (m[1] - ay) * k, out: number[] = [];
+    // (As in MapLibre GL JS, `icon-translate` moves the anchor on the ground before the corners are projected: the icon
+    // is at the anchor translated by `t`, the `icon-translate` of this frame, and takes the perspective there (#4653).)
+    const tt = t ?? i.tt, q = tt ? translatedTile(tr, p.tile, p.src, tt) : null, tx = q ? (p.tile.x + q[0] / EXTENT) / n : ax, ty = q ? (p.tile.y + q[1] / EXTENT) / n : ay;
+    const di = q && i.depth !== undefined ? tr.projectTile(p.tile, q[0], q[1], liftOf(tr, p.tile, p.src), AT)[2] : depth, pi = i.depth ?? p.depth;
+    const k = i.fixedSize ? 1 : flatSize(tr, di) / flatSize(tr, pi), cx = tx + (m[0] - m[6]) * k, cy = ty + (m[1] - m[7]) * k, out: number[] = [];
     // (The corners take the height of the anchor, as the points of `groundFrame` do.)
     const h = liftOf(tr, p.tile, p.src) ?? tr.heightAt?.(ax, ay), hz = tr.globe!.frame(tr).horizon, side = tr.globe!.side;
     // (A plain icon has a border of one pixel of the image on each side, as in MapLibre GL JS: see `groundBorder`.)
@@ -1027,8 +1032,10 @@ function turnTo(S: IconInput, ang: number, ga: number, fit: string, ix: number, 
             if (tr.globeness) {
                 // (A pixel of the icon is that many units of the tile along the angle `ga`, as in `groundFrame`.)
                 // (In a flat projection the steps keep the shape of the icon: see `groundSteps`.)
-                const n = 2 ** it.id.z, k = globeStep(tr, it, l.y) / it.scale / EXTENT / n, [ux, uy, vx, vy] = groundSteps(stretchIn(tr, it, l.x, l.y), Math.cos(ga), Math.sin(ga)).map(v => v * k);
-                merc = [(it.id.x + l.x / EXTENT) / n + ox * ux + oy * vx, (it.id.y + l.y / EXTENT) / n + ox * uy + oy * vy, ux, uy, vx, vy];
+                // (The anchor is the one that `icon-translate` moved, `S.q`, as in MapLibre GL JS: #4653.)
+                const lx = S.q ? S.q[0] : l.x, ly = S.q ? S.q[1] : l.y, n = 2 ** it.id.z, k = globeStep(tr, it, ly) / it.scale / EXTENT / n;
+                const [ux, uy, vx, vy] = groundSteps(stretchIn(tr, it, lx, ly), Math.cos(ga), Math.sin(ga)).map(v => v * k), mx = (it.id.x + lx / EXTENT) / n, my = (it.id.y + ly / EXTENT) / n;
+                merc = [mx + ox * ux + oy * vx, my + ox * uy + oy * vy, ux, uy, vx, vy, mx, my];
             }
             iframe = [a, b, c, d] = g;
             ang = Math.atan2(b, a); bw = iw * Math.hypot(a, b); bh = ih * Math.hypot(c, d);
