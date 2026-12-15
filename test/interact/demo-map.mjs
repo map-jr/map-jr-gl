@@ -188,16 +188,17 @@ export default async function demoMap({page, mode, workerCan}) {
     check(`[${mode}] on a page whose render listener is busy for 40 ms, an ease fires no more move events than render events: the canvas is not ahead of the camera (#4457)`,
         pace.move >= 3 && pace.move <= pace.render + 1, JSON.stringify(pace));
 
-    // #4621: when an animation frame of the worker starts before the task that posts the `frame` of the frame before, the
-    // worker posts that `frame` at once and draws the next frame in this animation frame, while the page answers quickly.
-    // Before, it held that frame for the answer and drew only in the animation frame after (#4457), so that a phone whose
-    // frames end late in the vsync lost a vsync now and then. In the page of this check, each timer of 0 ms of a worker runs
-    // only after the next animation frame of the worker, so that each `frame` goes late. The first draw call of each task of
-    // a worker takes 3 ms more, so that a frame takes several ms to draw, as on a phone. (2000 layers did that on a GPU, but
-    // in software, as on the Linux runner, they drew 1 to 6 frames a second.) A light `render` listener then got 30 `render`
-    // events a second without the change (every second vsync). With it, it got 54 to 60 in Chromium, with the GPU and in
-    // software (SwiftShader), 57 in WebKit and 40 in Firefox, where the page answers some reports late and the engine waits. The listener also reads the circle of the canvas near where `project()` puts it: the picture
-    // is that of its own `render`.
+    // #4621: when an animation frame of the worker starts before the task that posts the `frame` of the frame before,
+    // the worker posts that `frame` at once and draws the next frame in this animation frame, while the page answers
+    // quickly. Before, it held that frame for the answer and drew only in the animation frame after (#4457), so that a
+    // phone whose frames end late in the vsync lost a vsync now and then. In the page of this check, each timer of 0 ms
+    // of a worker runs only after the next animation frame of the worker, so that each `frame` goes late. The first
+    // draw call of each task of a worker takes 3 ms more, so that a frame takes several ms to draw, as on a phone.
+    // (2000 layers did that on a GPU, but in software, as on the Linux runner, they drew 1 to 6 frames a second.) A
+    // light `render` listener then got 30 `render` events a second without the change (every second vsync). With it, it
+    // got 54 to 60 in Chromium, with the GPU and in software (SwiftShader), 57 in WebKit and 40 in Firefox, where the
+    // page answers some reports late and the engine waits. The listener also reads the circle of the canvas near where
+    // `project()` puts it: the picture is that of its own `render`.
     const name4621 = `[${mode}] with a light render listener, a frame whose report goes after the next animation frame of the worker does not cost a vsync (#4621)`;
     if (mode !== 'worker') { /* (the main renderer draws and reports in one task) */ }
     else if (!workerCan) skip(name4621, noWorkerRender);
