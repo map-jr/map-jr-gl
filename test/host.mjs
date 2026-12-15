@@ -529,33 +529,26 @@ for (const renderer of renderers) {
         const padKept = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
             // (In a worker the report of the `moveTo` jump can come after the call of `fitBounds`. Before the fix of #4327 that report
-            // ended the move: `moving` was false and the zoom stayed at 3 (`end: 3`, `atFirst: 3`). The check "[worker] the report of
-            // a jump before a fitBounds does not end its move (#4327)" tests that cause. When the first frame of the engine after the
+            // ended the move: `moving` was false and the zoom stayed at 3 (`end: 3`). The check "[worker] the report of a jump
+            // before a fitBounds does not end its move (#4327)" tests that cause. When the first frame of the engine after the
             // `fitBounds` comes after its end, its camera is the one of the end of the `fitBounds` before: the engine sent no report
-            // then, with the same values (#4327, "a jump and an ease back before the next frame"). The engine can also stall for 1 to 5 s on a machine
-            // without a GPU (#2303, sightings of #1418: `first`
-            // 5032 to 5060, `moving: false`), so that the animation is never reported. An attempt in which no move was
-            // seen shows nothing about the padding, and the check makes it again, up to three times. An attempt in which
-            // the move was seen and the update cancelled it fails.)
-            let end, first, atFirst, seen = false;
-            for (let n = 0; n < 3 && !seen; n++) {
-                t.host.update({...t.spec, padding: 0});
-                t.host.moveTo({center: [-74.01, 40.71], zoom: 3});
-                t.host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]], {duration: 800});
-                const began = performance.now();
-                for (let i = 0; i < 250 && !t.host.state.get().moving; i++) await wait(20);
-                first = Math.round(performance.now() - began); atFirst = t.host._map.getZoom();
-                seen = t.host.state.get().moving;
-                t.host.update({...t.spec});
-                for (let i = 0; i < 50 && t.host.state.get().moving; i++) await wait(100);
-                end = t.host._map.getZoom();
-                // (When this check fails, the map is put at the view that the fitBounds should have reached, so that the checks
-                // after it do not run at zoom 3 and fail too: four checks of the worker renderer failed with this one, #1418.)
-                if (end <= 12) t.host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]]);
-            }
-            return {end, first, atFirst, seen, moving: t.host.state.get().moving};
+            // then, with the same values (#4327, "a jump and an ease back before the next frame"). The state says `moving` from the
+            // call of `fitBounds` (`sent`), so the update comes during the move also when the engine has not drawn a frame yet.
+            // The engine can stall for 1 to 5 s on a machine without a GPU (#2303): the end of the move then comes late, and the
+            // check waits up to 15 s for it. An update that cancelled the move leaves the zoom at 3, #4638.)
+            t.host.update({...t.spec, padding: 0});
+            t.host.moveTo({center: [-74.01, 40.71], zoom: 3});
+            t.host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]], {duration: 800});
+            const sent = t.host.state.get().moving;
+            t.host.update({...t.spec});
+            for (let i = 0; i < 150 && t.host.state.get().moving; i++) await wait(100);
+            const end = t.host._map.getZoom();
+            // (When this check fails, the map is put at the view that the fitBounds should have reached, so that the checks
+            // after it do not run at zoom 3 and fail too: four checks of the worker renderer failed with this one, #1418.)
+            if (end <= 12) t.host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]]);
+            return {end, sent, moving: t.host.state.get().moving};
         });
-        check(`[${renderer}] update() with padding from 0 to unset does not cancel a running fitBounds (#1351)`, padKept.end > 12, JSON.stringify(padKept));
+        check(`[${renderer}] update() with padding from 0 to unset does not cancel a running fitBounds (#1351)`, padKept.sent && padKept.end > 12, JSON.stringify(padKept));
 
         // 3. A new style object: a layer is added and found by a query; with the old style again it is gone.
         const style = await page.evaluate(async () => {
