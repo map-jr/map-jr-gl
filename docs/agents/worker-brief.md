@@ -120,7 +120,7 @@ writing); this brief has the steps.
 - A check that navigates uses its own page, so that it does not break the checks after it. A check waits for the
   value that it measures, not for a proxy of it (a label, "non-empty", an earlier state; #1366 took three rounds this
   way). `pnpm test:consistency` warns when a new check compares a measured time with a fixed upper bound
-  (`scripts/timing-lint.mjs`, #1930), because a loaded CI runner takes longer than this machine. For a fix of a check that fails in some runs, ask in the pull request for three runs of its CI job.
+  (`scripts/timing-lint.mjs`, #1930), because a loaded CI runner takes longer than this machine. For a fix of a check that fails in some runs, give in the pull request the local runs of the check alone under load (for example two CPU burners on 4 cores): the number of runs and the failures before and after the fix. A pull request cannot run its CI job on demand until #4417 (the labels `run: interact`, `run: host` and so on) lands; then the rule changes.
 - An error in a run of the script that you changed is not "the network" until it reproduces on `main`.
 - A "Found" line marked "read" is a hypothesis: check its premise with one command before you write it.
 - A worker has no Agent tool. A task that needs an independent agent run (the migration prompt of #1122, a review)
