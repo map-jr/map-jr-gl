@@ -748,10 +748,11 @@ export class Transform {
      */
     private coveringPitched(maxZ: number, exact: number, round: boolean, lod?: number[], minZ = 0): TileID[] {
         // The area to cover: the screen's footprint on the ground (with 3D terrain, the hull of its lowest and highest footprints).
-        const pts = this.footprints().flat().sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+        // (The terms that do not depend on the tile are computed once here, not at each step of the visit: #4613.)
+        const fp = this.footprints(), pts = fp.flat().sort((p, q) => p[0] - q[0] || p[1] - q[1]);
         const cross = (o: number[], p: number[], q: number[]) => (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
         const half = (list: [number, number][]) => { const h: [number, number][] = []; for (const p of list) { while (h.length >= 2 && cross(h[h.length - 2], h[h.length - 1], p) <= 0) h.pop(); h.push(p); } h.pop(); return h; };
-        const quad = pts.length > 4 ? [...half(pts), ...half([...pts].reverse())] : this.footprints()[0];
+        const quad = pts.length > 4 ? [...half(pts), ...half([...pts].reverse())] : fp[0];
         const mid = [quad.reduce((t, q) => t + q[0], 0) / quad.length, quad.reduce((t, q) => t + q[1], 0) / quad.length];
         const d = this.cameraDistance, ws = this.worldSize, cx = this.mx, cy = this.my;
         // (The rule takes the height of the camera above the plane of the center, as MapLibre GL JS does, also when the center
@@ -759,14 +760,27 @@ export class Transform {
         // 90, to which terrain can raise a camera, that height is almost 0, as in MapLibre GL JS: the tile under the camera
         // takes the deepest level and the tiles beside the camera's tiles keep their own level (#4147).)
         const cam = this.cameraPosition(), camZ = Math.abs(Math.cos(this.pitch * Math.PI / 180) * d) / ws;
-        // Separating-axis test between that convex area and a tile's square.
+        // As in MapLibre GL JS, the zoom varies with the distance from the camera with 3D terrain, and above the pitch
+        // where MapLibre GL JS starts to vary it (78.5° less half the field of view, at most 60°); below that pitch
+        // every tile takes the zoom of the center (#1045).
+        const zoomAt = this.mlRule() ? lodZoom(lod ?? [9.314, 3], exact, camZ, d / ws, this.fov) : null, toLevel = round ? Math.round : Math.floor;
+        // Separating-axis test between that convex area and a tile's square: the bounds of the area, and each edge with
+        // the side of the area (an edge whose line passes through the middle separates nothing).
+        let qx0 = Infinity, qx1 = -Infinity, qy0 = Infinity, qy1 = -Infinity;
+        const edges: number[] = [];
+        for (let i = 0; i < quad.length; i++) {
+            const [ax, ay] = quad[i], [bx, by] = quad[(i + 1) % quad.length], nx = by - ay, ny = ax - bx;
+            qx0 = Math.min(qx0, ax); qx1 = Math.max(qx1, ax); qy0 = Math.min(qy0, ay); qy1 = Math.max(qy1, ay);
+            const inside = Math.sign((mid[0] - ax) * nx + (mid[1] - ay) * ny);
+            if (inside) edges.push(ax, ay, nx, ny, inside);
+        }
         const overlaps = (x0: number, y0: number, x1: number, y1: number) => {
-            if (Math.max(...quad.map(q => q[0])) < x0 || Math.min(...quad.map(q => q[0])) > x1 || Math.max(...quad.map(q => q[1])) < y0 || Math.min(...quad.map(q => q[1])) > y1) return false;
-            for (let i = 0; i < quad.length; i++) {
-                const [ax, ay] = quad[i], [bx, by] = quad[(i + 1) % quad.length], nx = by - ay, ny = ax - bx;
-                const side = (x: number, y: number) => (x - ax) * nx + (y - ay) * ny;
-                const inside = Math.sign(side(mid[0], mid[1]));
-                if (inside && [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].every(([x, y]) => Math.sign(side(x, y)) === -inside)) return false;
+            if (qx1 < x0 || qx0 > x1 || qy1 < y0 || qy0 > y1) return false;
+            for (let i = 0; i < edges.length; i += 5) {
+                const ax = edges[i], ay = edges[i + 1], nx = edges[i + 2], ny = edges[i + 3], s = edges[i + 4];
+                // (Each corner strictly on the far side of the edge: the sign of its side is the opposite of the middle's.)
+                if (((x0 - ax) * nx + (y0 - ay) * ny) * s < 0 && ((x1 - ax) * nx + (y0 - ay) * ny) * s < 0
+                    && ((x1 - ax) * nx + (y1 - ay) * ny) * s < 0 && ((x0 - ax) * nx + (y1 - ay) * ny) * s < 0) return false;
             }
             return true;
         };
@@ -774,17 +788,12 @@ export class Transform {
         const visit = (z: number, x: number, y: number, w: number) => {
             const n = 2 ** z, x0 = (x + w * n) / n, y0 = y / n, x1 = x0 + 1 / n, y1 = y0 + 1 / n;
             if (!overlaps(x0, y0, x1, y1)) return;
-            // As in MapLibre GL JS, the zoom varies with the distance from the camera with 3D terrain, and above the pitch
-            // where MapLibre GL JS starts to vary it (78.5° less half the field of view, at most 60°); below that pitch
-            // every tile takes the zoom of the center (#1045).
-            const wanted = !this.mlRule() ? maxZ : Math.min(maxZ, (round ? Math.round : Math.floor)(lodZoom(lod ?? [9.314, 3], exact,
-                Math.hypot(clamp(cam[0], x0, x1) - cam[0], clamp(cam[1], y0, y1) - cam[1]), camZ, d / ws, this.fov)));
+            const wanted = !zoomAt ? maxZ : Math.min(maxZ, toLevel(zoomAt(Math.hypot(clamp(cam[0], x0, x1) - cam[0], clamp(cam[1], y0, y1) - cam[1]))));
             // Far ground that wants a level below the source's minimum zoom has no tile, as in MapLibre (#1480).
             if (z >= maxZ || z >= wanted) { if (z >= minZ) { if (out.length >= this.maxTiles) throw new RangeError('tiles'); out.push({z, x, y, w, key: `${z}/${x}/${y}`}); } return; }
             for (let i = 0; i < 4; i++) visit(z + 1, x * 2 + (i & 1), y * 2 + (i >> 1), w);
         };
-        const w0 = Math.floor(Math.min(...quad.map(q => q[0]))), w1 = Math.floor(Math.max(...quad.map(q => q[0])));
-        for (let w = w0; w <= w1; w++) visit(0, 0, 0, w);
+        for (let w = Math.floor(qx0), w1 = Math.floor(qx1); w <= w1; w++) visit(0, 0, 0, w);
         const dist = (t: TileID) => { const n = 2 ** t.z; return ((t.x + 0.5) / n + t.w - cx) ** 2 + ((t.y + 0.5) / n - cy) ** 2; };
         return out.sort((a, b) => dist(a) - dist(b));
     }
@@ -795,14 +804,16 @@ export class Transform {
  * The zoom that a tile wants in a pitched view, as `createCalculateTileZoomFunction` of MapLibre GL JS computes it:
  * less detail with the distance from the camera to the nearest point of the tile, less again for ground seen at a flat
  * angle (more so with more `levels` on screen), and less everywhere when the view would need more than `ratio` times
- * the tiles of an unpitched view. `d2` is the distance on the ground, `dz` the height of the camera and `d3` the
- * distance to the center, all in the same unit.
+ * the tiles of an unpitched view. `dz` is the height of the camera and `d3` the distance to the center. The terms of
+ * the camera are computed once: the function returned takes the distance `d2` on the ground from the camera to the
+ * tile, in the same unit, and gives the zoom.
  */
-function lodZoom([levels, ratio]: number[], zoom: number, d2: number, dz: number, d3: number, f: number) {
+function lodZoom([levels, ratio]: number[], zoom: number, dz: number, d3: number, f: number) {
     const H = 89.25 * Math.PI / 180, b = 2 * ((levels - 1) / Math.log2(Math.cos(H - f) / Math.cos(H)) - 1);
     const sum = (a: number, c: number) => { let s = 0; for (let i = 0; i < 10; i++) s += Math.cos(a + (i + 0.5) / 10 * (c - a)) ** (b - 1); return s * (c - a) / 10; };
-    const pitch = Math.acos(dz / d3), hi = Math.min(H, pitch + f / 2), lo = Math.min(hi, pitch - f / 2), d = Math.hypot(d2, dz);
-    return zoom + Math.log2(d3 / d / Math.max(0.5, Math.cos(f / 2))) + b * Math.log2(dz / d) / 2 - Math.log2(Math.max(1, sum(lo, hi) / sum(-f / 2, f / 2) / ratio)) / 2;
+    const pitch = Math.acos(dz / d3), hi = Math.min(H, pitch + f / 2), lo = Math.min(hi, pitch - f / 2);
+    const fov = Math.max(0.5, Math.cos(f / 2)), more = Math.log2(Math.max(1, sum(lo, hi) / sum(-f / 2, f / 2) / ratio)) / 2;
+    return (d2: number) => { const d = Math.hypot(d2, dz); return zoom + Math.log2(d3 / d / fov) + b * Math.log2(dz / d) / 2 - more; };
 }
 
 /** The globeness at a zoom from stops [zoom, value, ...]: linear between stops, and the nearest stop outside them. */
