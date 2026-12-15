@@ -3991,6 +3991,38 @@ data: the source "<id>" has the type "<type>", and only a GeoJSON source takes d
 Vite's dependency cache does not contain the worker file. Add optimizeDeps: {exclude: ['@map-jr/map-jr-gl', 'maplibre-gl']} to vite.config and restart the dev server.
 ```
 
+## E14587
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E14587 https://map-jr.org/e/14587 source=…
+```
+
+`Development build`
+
+```text
+data: a feature of the source "<source>" has "trail", which a source reads only with "live.trail". Give the source live: {trail: {positions: …}}, or leave out "trail".
+```
+
+## E24587
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E24587 https://map-jr.org/e/24587 id=… source=…
+```
+
+`Development build`
+
+```text
+data: the feature "<id>" of the source "<source>" has a "trail" that is not a list of positions [lng, lat], so its trail starts empty. Write for example trail: [[-74.01, 40.70], [-74.0, 40.71]].
+```
+
 ## E1189
 
 `Warning` `Main API` `Development build only`

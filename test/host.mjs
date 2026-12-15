@@ -3304,7 +3304,7 @@ for (const renderer of renderers) {
         // new position builds the last block of 256 positions and not the whole history (the builds that `_tileReport` sends),
         // a finished block has fewer vertices at a low zoom, and more than 10,000 positions, a `line-gradient` and positions
         // that are not a whole number give their messages.
-        const trailWarned = [], onTrailWarn = m => { if (/E\d*4361\b/.test(m.text())) trailWarned.push(m.text()); };
+        const trailWarned = [], onTrailWarn = m => { if (/E\d*(4361|4587)\b/.test(m.text())) trailWarned.push(m.text()); };
         page.on('console', onTrailWarn);
         const trail = await page.evaluate(async renderer => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), frame = () => new Promise(r => requestAnimationFrame(r));
@@ -3380,6 +3380,42 @@ for (const renderer of renderers) {
                 host._map._tileReport(false); host._map.off('tile', on);
                 return list;
             };
+            // A new point with 50 past positions in the feature member `trail` (#4587) draws them at once, joined to the point,
+            // and a later patch with another `trail` does not replace them. 8 points with 10,000 past positions each are built
+            // over several frames, and a `trail` that is not a list of positions and one in a source without `live.trail` warn.
+            {
+                const red = async (host, a, b) => {
+                    const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d', {willReadFrequently: true});
+                    c.drawImage(i, 0, 0);
+                    const k = i.width / 400, d = c.getImageData(0, 0, i.width, i.height).data, A = host.project(a), B = host.project(b), len = Math.hypot(B.x - A.x, B.y - A.y);
+                    let n = 0, all = 0;
+                    for (let u = 0; u <= len; u += 1.5, all++) { const o = (Math.round((A.y + (B.y - A.y) * u / len) * k) * i.width + Math.round((A.x + (B.x - A.x) * u / len) * k)) * 4; if (d[o] > 200 && d[o + 1] < 100) n++; }
+                    return [n, all];
+                };
+                const past = Array.from({length: 50}, (_, i) => [-0.0015 + i * 0.00003, 0]);
+                const host = make(100, 16, [0, 0], {data: {car: {...pt(0, 0), trail: past}}});
+                await t.idle(host);
+                const history = {drawn: await red(host, [-0.0014, 0], [-0.0001, 0])};
+                host.patch({data: {car: {...pt(0.0002, 0), trail: [[-0.0015, 0.0005], [-0.0001, 0.0005]]}}});
+                await wait(500);
+                history.kept = await red(host, [-0.0014, 0], [0.00015, 0]);
+                history.other = await red(host, [-0.0014, 0.0005], [-0.0002, 0.0005]);
+                host.destroy();
+                // (The frames that build the 80,000 past positions, in 40 blocks of 256 for each point.)
+                const many = {type: 'FeatureCollection', features: Array.from({length: 8}, (_, k) => ({...pt(0, k * 0.0001, k), trail: Array.from({length: 10000}, (_, i) => [-0.1 + i * 0.00001, k * 0.0001 + Math.sin(i / 9) * 0.000003])}))};
+                const long = make(10000, 16, [0, 0], {sources: {car: {type: 'geojson', live: {glide: 0, trail: {positions: 10000}}}, bus: {type: 'geojson', live: {}}}, data: {car: {type: 'FeatureCollection', features: []}}});
+                await t.idle(long);
+                let frameNo = 0;
+                const perFrame = new Map(), offR = long.listen('render', () => frameNo++);
+                history.long = (await builds(long, async () => { long._map.on('tile', e => { if (e.kind === 'trail') perFrame.set(frameNo, (perFrame.get(frameNo) ?? 0) + 1); }); long.patch({data: {car: many}}); await wait(1500); })).length;
+                offR();
+                history.frames = perFrame.size;
+                history.longDrawn = await red(long, [-0.0014, 0], [-0.0001, 0]);
+                long.patch({data: {car: {...pt(0, 0, 'x'), trail: [[0, 0], 'north']}, bus: {...pt(0, 0, 'b'), trail: [[0, 0]]}}});
+                await wait(300);
+                long.destroy();
+                out.history = history;
+            }
             // 200 gliding points with trails, one in the view and 199 of them about 5 km east of it (#4589): a frame builds the
             // tail of the point in view and not the tails of the others. After the glides, a jump to the others draws their tails.
             {
@@ -3501,6 +3537,11 @@ for (const renderer of renderers) {
         check(`[${renderer}] two maps with a live trail each draw their own trail, a dashed one too, and a new "positions" shortens a trail at once (#4361)`,
             two.left.own.every(n => n > 5) && sum(two.left.other) === 0 && two.right.own.every(n => n > 3) && sum(two.right.own) < sum(two.left.own) && sum(two.right.other) === 0
             && two.shorter.own[0] === 0 && two.shorter.own[2] > 5, JSON.stringify(two));
+        const history = trail.history;
+        check(`[${renderer}] a new live point with 50 past positions in "trail" draws them at once, joined to the point, and a later "trail" does not replace them (#4587)`,
+            history.drawn[0] >= history.drawn[1] - 1 && history.kept[0] >= history.kept[1] - 1 && history.other[0] === 0, JSON.stringify(history));
+        check(`[${renderer}] 8 new live points with 10,000 past positions each build their trails over several frames, and a malformed "trail" or one without "live.trail" warns (#4587)`,
+            history.frames >= 2 && history.longDrawn[0] >= history.longDrawn[1] - 1 && ['E14587', 'E24587'].every(code => trailWarned.some(m => m.includes(`] ${code} `))), JSON.stringify({history, trailWarned}));
         check(`[${renderer}] a frame builds the tails of the live trails in the view and not those far out of it, and a jump to those draws their tails (#4589)`,
             trail.far.builds > 3 && trail.far.largest < 100 && trail.far.red, JSON.stringify(trail.far));
         check(`[${renderer}] new positions of 600 live points with trails build their groups over several frames, and a trail that waits has no gap (#4590)`,
