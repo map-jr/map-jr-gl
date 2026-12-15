@@ -1681,7 +1681,7 @@ its sources in the bottom right corner.
 | `{compact: true}` | A button that opens and closes the text. |
 | `{compact: false}` | The text, always. |
 | No `compact` | Compact when the map is at most 640 CSS pixels wide. |
-| `{customAttribution}` | The attribution of the sources and this text, or each text of a list. |
+| `{customAttribution}` | The attribution of the sources and then this text, or each text of a list. |
 | `false` | None. |
 
 > [!WARNING]
@@ -1693,7 +1693,7 @@ its sources in the bottom right corner.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `compact` | `boolean` | true when the map is 640 CSS pixels wide or narrower, else false | Whether the attribution is a button that opens the credits. |
-| `customAttribution` | `string \| string[]` | | Credits that the attribution shows with the credits of the sources of the style. The attribution shows the credits from the shortest to the longest and leaves out a credit that a longer one contains, as MapLibre GL JS does. |
+| `customAttribution` | `string \| string[]` | | Credits that the attribution shows with the credits of the sources of the style. |
 <!-- ref:AttributionOptions:end -->
 
 ## `hash`
