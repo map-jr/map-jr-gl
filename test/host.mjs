@@ -529,33 +529,26 @@ for (const renderer of renderers) {
         const padKept = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
             // (In a worker the report of the `moveTo` jump can come after the call of `fitBounds`. Before the fix of #4327 that report
-            // ended the move: `moving` was false and the zoom stayed at 3 (`end: 3`, `atFirst: 3`). The check "[worker] the report of
-            // a jump before a fitBounds does not end its move (#4327)" tests that cause. When the first frame of the engine after the
+            // ended the move: `moving` was false and the zoom stayed at 3 (`end: 3`). The check "[worker] the report of a jump
+            // before a fitBounds does not end its move (#4327)" tests that cause. When the first frame of the engine after the
             // `fitBounds` comes after its end, its camera is the one of the end of the `fitBounds` before: the engine sent no report
-            // then, with the same values (#4327, "a jump and an ease back before the next frame"). The engine can also stall for 1 to 5 s on a machine
-            // without a GPU (#2303, sightings of #1418: `first`
-            // 5032 to 5060, `moving: false`), so that the animation is never reported. An attempt in which no move was
-            // seen shows nothing about the padding, and the check makes it again, up to three times. An attempt in which
-            // the move was seen and the update cancelled it fails.)
-            let end, first, atFirst, seen = false;
-            for (let n = 0; n < 3 && !seen; n++) {
-                t.host.update({...t.spec, padding: 0});
-                t.host.moveTo({center: [-74.01, 40.71], zoom: 3});
-                t.host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]], {duration: 800});
-                const began = performance.now();
-                for (let i = 0; i < 250 && !t.host.state.get().moving; i++) await wait(20);
-                first = Math.round(performance.now() - began); atFirst = t.host._map.getZoom();
-                seen = t.host.state.get().moving;
-                t.host.update({...t.spec});
-                for (let i = 0; i < 50 && t.host.state.get().moving; i++) await wait(100);
-                end = t.host._map.getZoom();
-                // (When this check fails, the map is put at the view that the fitBounds should have reached, so that the checks
-                // after it do not run at zoom 3 and fail too: four checks of the worker renderer failed with this one, #1418.)
-                if (end <= 12) t.host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]]);
-            }
-            return {end, first, atFirst, seen, moving: t.host.state.get().moving};
+            // then, with the same values (#4327, "a jump and an ease back before the next frame"). The state says `moving` from the
+            // call of `fitBounds` (`sent`), so the update comes during the move also when the engine has not drawn a frame yet.
+            // The engine can stall for 1 to 5 s on a machine without a GPU (#2303): the end of the move then comes late, and the
+            // check waits up to 15 s for it. An update that cancelled the move leaves the zoom at 3, #4638.)
+            t.host.update({...t.spec, padding: 0});
+            t.host.moveTo({center: [-74.01, 40.71], zoom: 3});
+            t.host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]], {duration: 800});
+            const sent = t.host.state.get().moving;
+            t.host.update({...t.spec});
+            for (let i = 0; i < 150 && t.host.state.get().moving; i++) await wait(100);
+            const end = t.host._map.getZoom();
+            // (When this check fails, the map is put at the view that the fitBounds should have reached, so that the checks
+            // after it do not run at zoom 3 and fail too: four checks of the worker renderer failed with this one, #1418.)
+            if (end <= 12) t.host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]]);
+            return {end, sent, moving: t.host.state.get().moving};
         });
-        check(`[${renderer}] update() with padding from 0 to unset does not cancel a running fitBounds (#1351)`, padKept.end > 12, JSON.stringify(padKept));
+        check(`[${renderer}] update() with padding from 0 to unset does not cancel a running fitBounds (#1351)`, padKept.sent && padKept.end > 12, JSON.stringify(padKept));
 
         // 3. A new style object: a layer is added and found by a query; with the old style again it is gone.
         const style = await page.evaluate(async () => {
@@ -2733,14 +2726,20 @@ for (const renderer of renderers) {
             && followMove.flown.way > 190 && followMove.flown.longest < followMove.flown.way / 4 && followMove.flown.end < 50, JSON.stringify(followMove));
         // A follow with `duration` of a point that has no data yet starts a move with no place to aim at. When the point comes
         // into the data during the move, the camera does not jump by the part of the way that the move has made, and it holds
-        // the point at the end (#4586).
+        // the point at the end (#4586). Each frame puts the camera where the time of the frame puts it, as MapLibre GL JS does,
+        // so a late frame makes a longer step: the check measures the speed of each step (km per ms between the times of the
+        // two frames, at least 16 ms) and not its length. The move is at most about 0.45 km/ms fast. Without the fix the
+        // step at the arrival of the point is about 140 km long, which is more than 1 km/ms for frames up to about 200 ms
+        // apart. The frame after that arrival is the slowest of the move: 40 to 90 ms on a loaded machine (#4628).
         const followLate = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
             const empty = {type: 'FeatureCollection', features: []}, cos = Math.cos(40 * Math.PI / 180), km = (a, b) => Math.hypot((a[0] - b[0]) * cos, a[1] - b[1]) * 111.19;
             const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [7.6, 40], zoom: 7},
                 sources: {late: {type: 'geojson', live: {glide: 0}}}, data: {late: empty}, layers: [{id: 'late', type: 'circle', source: 'late'}]});
             await t.idle(host);
-            const seen = [host.state.get().view.center], off = host.state.subscribe(s => s.view.center, c => seen.push(c));
+            // (The time of each report is the time of its frame, by the clock that the page and a worker share; #4492.)
+            const at = () => host._map.cameraAt - Date.now() + performance.now();
+            const seen = [{c: host.state.get().view.center, at: at()}], off = host.state.subscribe(s => s.view.center, c => seen.push({c, at: at()}));
             host.patch({follow: {source: 'late', id: 'late', duration: 2000, zoom: 8}});
             await new Promise(r => setTimeout(r, 800));
             host.patch({data: {late: {type: 'FeatureCollection', features: [{type: 'Feature', id: 'late', properties: {}, geometry: {type: 'Point', coordinates: [10, 40]}}]}}});
@@ -2748,10 +2747,11 @@ for (const renderer of renderers) {
             off();
             const end = host.state.get().view.center;
             host.destroy(); el.remove();
-            return {longest: +Math.max(...seen.slice(1).map((c, i) => km(c, seen[i]))).toFixed(1), end: +(km(end, [10, 40]) * 1000).toFixed(1), frames: seen.length};
+            const steps = seen.slice(1).map((s, i) => ({km: km(s.c, seen[i].c), ms: s.at - seen[i].at})), fastest = steps.reduce((a, s) => s.km / Math.max(16, s.ms) > a.km / Math.max(16, a.ms) ? s : a);
+            return {fastest: +(fastest.km / Math.max(16, fastest.ms)).toFixed(2), step: {km: +fastest.km.toFixed(1), ms: Math.round(fastest.ms)}, longest: +Math.max(...steps.map(s => s.km)).toFixed(1), end: +(km(end, [10, 40]) * 1000).toFixed(1), frames: seen.length};
         }, renderer);
         check(`[${renderer}] a follow of a point that comes into the data during the move reaches it with no jump (#4586)`,
-            followLate.frames > 20 && followLate.longest < 20 && followLate.end < 50, JSON.stringify(followLate));
+            followLate.frames > 20 && followLate.fastest < 1 && followLate.end < 50, JSON.stringify(followLate));
         // `padding` is not an option of `follow`: the development build warns that the padding of the description applies (E21147), and
         // not with the text of a fit that names `fitPadding` (#4586).
         const followPadding = await page.evaluate(async renderer => {
