@@ -202,7 +202,7 @@ export function liveFrame(this: any, clockAt: number, tr: Transform, items?: Map
             const lines: RenderItem<GLTile>[] = [], boxes: number[][] = [];
             if (trailFrame.call(this, source, trails, points, list, moving, tr, lines, boxes)) playing = true;
             items.set(source, lines);
-            if (ground) drape(source, lines, boxes, ground);
+            if (ground) drape(source, lines, boxes, ground, translated.call(this, source, this.pictureZoom || tr.zoom));
         }
     }
     return [live, playing];
@@ -657,20 +657,31 @@ function place(pieces: Piece[], tr: Transform, view: Box, out: RenderItem<GLTile
     }
 }
 
+/** The greatest line-translate in pixels of a layer of the source at the zoom `zt`: a trail with it reaches that far beyond its points. */
+function translated(this: any, source: string, zt: number): number {
+    let r = 0;
+    for (const l of this.layers as CompiledLayer[]) {
+        const t = l.source === source && l.type === 'line' && l.visible && zt >= l.minzoom && zt < l.maxzoom ? l.p.translate.eval(zt) : 0;
+        if (Array.isArray(t)) r = Math.max(r, Math.hypot(t[0], t[1]));
+    }
+    return r;
+}
+
 /**
  * 3D terrain (#4451): the pieces of the trails of a live source replace the tiles of the source in the picture of each ground
  * tile, as the line of a tile is draped on the ground, so that the trail lies on the terrain under the point. A ground tile
  * takes the pieces whose box (`boxes`, see `place`), with a margin of a quarter of a tile of their zoom for the width of the
  * line, reaches into it, and its picture is made again when the key of one of them changes. So a gliding point makes again
  * the pictures under its tail, and not those of the whole trail, and at most each `TAIL_DRAPE` ms (see `trailFrame`). The
- * items of a ground tile are shared with the cache of `groundSources`, so it gets a copy.
+ * items of a ground tile are shared with the cache of `groundSources`, so it gets a copy. A layer of the source with
+ * line-translate moves its line by `moved` pixels at most (see `translated`), so the margin grows by that much (#4496).
  */
-function drape(source: string, lines: RenderItem<GLTile>[], boxes: number[][], ground: TerrainTile[]) {
+function drape(source: string, lines: RenderItem<GLTile>[], boxes: number[][], ground: TerrainTile[], moved: number) {
     for (const g of ground) {
         const n = 2 ** g.id.z, x0 = g.id.w + g.id.x / n, y0 = g.id.y / n, x1 = x0 + 1 / n, y1 = y0 + 1 / n, list: RenderItem<GLTile>[] = [];
         let signature = '|' + source;
         for (let k = 0; k < lines.length; k++) {
-            const it = lines[k], [bx0, by0, bx1, by1, m, key] = boxes[k], r = 0.25 / m;
+            const it = lines[k], [bx0, by0, bx1, by1, m, key] = boxes[k], r = 0.25 / m + moved / 512 / m;
             if (bx0 - r > x1 || bx1 + r < x0 || by0 - r > y1 || by1 + r < y0) continue;
             // (The view of the picture is in the world of wrap 0, see `groundSources`.)
             const id = {...it.id, w: it.id.w - g.id.w};
@@ -678,6 +689,8 @@ function drape(source: string, lines: RenderItem<GLTile>[], boxes: number[][], g
             signature += ',' + key;
         }
         g.items = new Map(g.items).set(source, list);
+        // (A translated layer draws the items of `around` in the picture, so that a piece next to the tile moves into it, see `drawLayers`.)
+        if (moved) g.around = new Map(g.around).set(source, list);
         g.signature += signature;
     }
 }
