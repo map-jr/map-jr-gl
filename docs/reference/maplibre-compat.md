@@ -138,7 +138,8 @@ library" names a member that MapLibre GL JS does not have.
 | `setTransformConstrain` | `(fn?: ((lngLat: LngLat, zoom: number) => {center: LngLatLike; zoom: number}) \| null \| undefined) => Map` | As in MapLibre GL JS, `fn(lngLat, zoom)` returns `{center, zoom}` and replaces the constraint of the camera; null restores it. |
 | `setZoomSnap` | `(snap: number) => Map` | Sets the step of the zoom, as in MapLibre GL JS: above 0, a camera method ends at the nearest multiple of it. |
 | `getZoomSnap` | `() => number` | Returns the step of the zoom that the option `zoomSnap` or `setZoomSnap` set, or 0 when the zoom does not snap. |
-| `cameraForBounds` | `(bounds: LngLatBoundsInput, o?: {padding?: PaddingInput; maxZoom?: number; bearing?: number; offset?: PointLike} \| undefined) => {center: {lng: number; lat: number}; zoom: number; bearing: number}` | The center and zoom that fit `bounds` ([west, south, east, north] or [[west, south], [east, north]]) in view at `bearing` (degrees, default 0), as in MapLibre GL JS. |
+| `cameraForBounds` | `(bounds: LngLatBoundsInput, o?: {padding?: PaddingInput; maxZoom?: number; bearing?: number; offset?: PointLike} \| undefined) => {zoom: number; center: LngLat; bearing: number}` | The center and zoom that fit `bounds` ([west, south, east, north] or [[west, south], [east, north]]) in view at `bearing` (degrees, default 0), as in MapLibre GL JS. |
+| `getMaxBounds` | `() => LngLatBounds \| null` | The box that the center stays in, as a `LngLatBounds`, or `null`. |
 | `setEventedParent` | `(parent?: {fire(e: object): unknown; listens?(type: string): boolean} \| null \| undefined, data?: object \| (() => object) \| undefined) => Map` | As in MapLibre GL JS: each event of the map also goes to `parent.fire`, as one object with the fields of `data` (or of what the function `data` returns), while `parent.listens(type)` is true. |
 | `fire` | `(type: string \| {type: string}, data?: Record<string, unknown>) => void \| PromiseLike<unknown>` | Calls the listeners of the event `type` with `data` as the event, as in MapLibre GL JS. |
 | `setMissingStyleImageResolver` | `(resolver: ((id: string) => void \| Promise<void>) \| null) => Map` | Sets a function that supplies images on demand, as in MapLibre GL JS. |
@@ -246,7 +247,6 @@ library" names a member that MapLibre GL JS does not have.
 | `getMinPitch` | `() => number` | Returns the smallest pitch that the user can reach, in degrees. |
 | `setMinPitch` | `(p?: number \| null \| undefined) => Map` | Sets the smallest pitch that the user can reach, in degrees, from 0 to the largest pitch. |
 | `setMaxBounds` | `(bounds?: LngLatBoundsInput \| null \| undefined) => Map` | Keeps the map center inside a box (`[[west, south], [east, north]]`), or lifts the restriction with `null`. |
-| `getMaxBounds` | `() => {getWest: () => number; getSouth: () => number; getEast: () => number; getNorth: () => number; toArray: () => number[][]} \| null` | Returns the box that the map center stays in, or `null` when there is none. |
 | `getPixelRatio` | `() => number` | Returns the ratio of device pixels to CSS pixels that the canvas uses. |
 | `queryTerrainElevation` | `(lngLat: LngLatLike) => number \| null` | Returns the elevation of the ground at a position in meters, multiplied by the exaggeration as in MapLibre GL JS, or `null` without 3D terrain. |
 | `isSourceLoaded` | `(id: string) => boolean` | Whether the data of one source is loaded for the current view. |

@@ -92,7 +92,7 @@ if (only !== 'worker') {
 
 // (Chromium on 2026-11-19 printed 218 results with RENDERER=main and 160 with RENDERER=worker. A run of some areas
 // with --area or --except has no floor.)
-tally(Number(option('--floor=')?.[0]) || (chosen || except ? 0 : (renderers.includes('main') ? 197 : 0) + (renderers.includes('worker') ? 146 : 0)));
+tally(Number(option('--floor=')?.[0]) || (chosen || except ? 0 : (renderers.includes('main') ? 199 : 0) + (renderers.includes('worker') ? 147 : 0)));
 await browser.close();
 // The last line for the CI rerun: the areas with a failure, or "all" when a failure belongs to no area.
 if (shared.failed) console.log(`AREAS-FAILED: ${shared.failed > owned ? 'all' : [...failedAreas].join(',')}`);

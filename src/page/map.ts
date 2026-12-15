@@ -1376,6 +1376,7 @@ export class Map {
                 });
                 this.triggerRepaint();
             };
+            if (this.removed) return gone();
             this.once('remove', gone);
             // (A video or canvas source that plays keeps the map from `idle`: the image then shows the frame of the moment,
             // also when the source starts to play while the image waits.)
@@ -2213,6 +2214,9 @@ export class Map {
      */
     private updateGeoJSON(id: string, diff: GeoJSONDiff): Promise<void> {
         const raw = this.rawStyle.sources[id], data = raw.data, call = this.dataCalls.get(id) ?? 0;
+        // (Without an id, a feature cannot be told from the others: the diff would remove every feature that has no id too.)
+        const key = typeof raw.promoteId === 'string' ? raw.promoteId : raw.promoteId?._geojsonTileLayer, bad = diff.add?.findIndex((f: any) => (key ? f?.properties?.[key] : f?.id) == null);
+        if (bad !== undefined && bad >= 0) return Promise.reject(new Error(`[map-jr-gl] E4263 updateData("${id}"): the added feature ${bad} has no id, so nothing was changed. Give each added feature an "id", or the property that the promoteId of the source names.`));
         if (typeof data !== 'string') return this.setGeoJSON(id, applyDiff(data, diff, raw.promoteId));
         // (A URL: the diffs that arrive while it loads are applied in order to the one answer. A newer `setData`, or
         // the removal of the source, drops them.)
@@ -2716,7 +2720,7 @@ export class Map {
     /** The features that the style layers draw in the geometry that `rendered` takes, from the top layer down. */
     private queryLayers(geometry?: PointLike | [PointLike, PointLike], options?: RenderedQueryOptions): Promise<RenderedFeature[]> {
         const {box, sets, features} = this.rendered(geometry, options);
-        return sets.length ? this.ask(id => ({type: 'queryRendered', id, box, sets, geometry: true}), features) : Promise.resolve([]);
+        return sets.length || this.removed ? this.ask(id => ({type: 'queryRendered', id, box, sets, geometry: true}), features) : Promise.resolve([]);
     }
 
 

@@ -3053,6 +3053,22 @@ the request for the <resource> <url> failed: <reason>
 Popup.setHTML(): this page requires Trusted Types, and the HTML is a string. Pass a TrustedHTML from a policy of the page, or call setTrustedTypesPolicy() of @map-jr/map-jr-gl/maplibre-compat with that policy first.
 ```
 
+## E4263
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E4263 https://map-jr.org/e/4263 id=… bad=…
+```
+
+`Development build`
+
+```text
+updateData("<id>"): the added feature <bad> has no id, so nothing was changed. Give each added feature an "id", or the property that the promoteId of the source names.
+```
+
 ## E4363
 
 `Warning` `Main API` `Development build only`
