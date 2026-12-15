@@ -32,7 +32,7 @@ export it. In `@map-jr/map-jr-gl/maplibre-compat`, each option is also an option
 |---|---|---|---|
 | `workerUrl` | `string \| URL` | The worker file next to the page script | The URL of `map-jr-gl-worker.js`. The parts of the worker (`map-jr-gl-worker-*.js`) must be in the same folder. |
 | `createWorker` | `() => Worker` | | A function that starts the worker, for the worker syntax of a bundler. It overrides `workerUrl`. |
-| `tileWorkers` | `number` | Two fewer than the processor cores, from 1 to 4 | The number of tile workers. While a map with the same worker file exists, a new value is ignored. |
+| `tileWorkers` | `number` | 1 on a phone; on other devices two fewer than the processor cores, from 1 to 4 | The number of tile workers. While a map with the same worker file exists, a new value is ignored. |
 | `renderer` | `'auto' \| 'worker' \| 'main'` | `'auto'` | The thread that draws the map. See [What each renderer needs](browser-support.md#what-each-renderer-needs). |
 
 To change `tileWorkers`, destroy every map of the page (`destroy()` in `@map-jr/map-jr-gl`, `remove()` in
