@@ -4,6 +4,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {workerExportNames} from '../../scripts/worker-exports.mjs';
 
 const dist = (f: string) => readFileSync(new URL(`../../dist/${f}`, import.meta.url), 'utf8');
 
@@ -15,7 +16,8 @@ test('a worker file and a part that a bundler wraps in a function still set MapJ
     sandbox.globalThis = sandbox;
     const wrapped = (code: string) => `(function () {\n${code.replace(/\n\/\/# sourceMappingURL=[^\n]*\n?$/, "")}\n})();`;
     vm.runInContext(wrapped(dist('map-jr-gl-worker.js')), sandbox);
-    assert.equal(typeof (sandbox.MapJrWorker as {Transform?: unknown} | undefined)?.Transform, 'function', 'the worker file sets no global MapJrWorker');
+    // (The worker file exports `Transform` under a short name: scripts/worker-exports.mjs, #4686.)
+    assert.equal(typeof (sandbox.MapJrWorker as Record<string, unknown> | undefined)?.[workerExportNames().get('Transform')!], 'function', 'the worker file sets no global MapJrWorker');
     vm.runInContext(wrapped(dist('map-jr-gl-worker-geojson.js')), sandbox);
     assert.equal(typeof (sandbox.MapJrPart as {prepareGeoJSON?: unknown} | undefined)?.prepareGeoJSON, 'function', 'the part file sets no global MapJrPart');
 });

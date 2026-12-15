@@ -610,6 +610,13 @@ because they read few such members. The build
 stops when a file of the worker reads `Math.floor` and also has the name `Math_floor`, and when a file assigns to a
 member of `Math`. Do not give a variable a name that starts with `Math_` or `Array_`.
 
+The plugins `worker-export-names` of `build.mjs` give each export of `src/worker.ts` a short name of one or two letters,
+which the worker file sets on `MapJrWorker` and each part of the worker reads (`scripts/worker-exports.mjs`, #4686).
+A test that reads a module of the worker file from `MapJrWorker` takes the short name from `workerExportNames()` of that
+script. `src/worker.ts` exports only in the form `export {name} from './file.ts'`, and a part imports each name from a
+module of the worker file (`import {name} from`): the build stops at `import * as` or at `export {name} from` of such a
+module in a part.
+
 The plugin `server-browser-only` of `build.mjs` leaves out of `server.js` the methods of the classes that the map and
 the server renderer share and that only the map calls, such as `project` of `Transform` and `query` of `TileBuilder`
 (the list `serverDrops`), and the decoding of images by a browser in `src/tiles/exact-pixels.ts` (#2041). The minifier keeps
