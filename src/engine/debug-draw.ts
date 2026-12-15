@@ -69,7 +69,7 @@ export function end(this: any, s: Scene) {
     };
     if (d.showCollisionBoxes) {
         // The colors of MapLibre GL JS: blue for what is placed and red for what a collision rejected.
-        const blue = [0, 0, 0.25, 0.25], red = [0.5, 0, 0, 0.5], ring = [0, 0, 0.5, 0.25];
+        const blue = [0, 0, 0.5, 0.25], red = [0.5, 0, 0, 0.5], ring = [0, 0, 0.5, 0.25];
         for (const p of s.labels) {
             // (Text along a line has circles also when it is one glyph, which placement keeps as a box of the glyph: the circle
             // has the height of the box.)
