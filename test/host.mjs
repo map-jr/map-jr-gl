@@ -530,7 +530,9 @@ for (const renderer of renderers) {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
             // (In a worker the report of the `moveTo` jump can come after the call of `fitBounds`. Before the fix of #4327 that report
             // ended the move: `moving` was false and the zoom stayed at 3 (`end: 3`, `atFirst: 3`). The check "[worker] the report of
-            // a jump before a fitBounds does not end its move (#4327)" tests that cause. The engine can also stall for 1 to 5 s on a machine
+            // a jump before a fitBounds does not end its move (#4327)" tests that cause. When the first frame of the engine after the
+            // `fitBounds` comes after its end, its camera is the one of the end of the `fitBounds` before: the engine sent no report
+            // then, with the same values (#4327, "a jump and an ease back before the next frame"). The engine can also stall for 1 to 5 s on a machine
             // without a GPU (#2303, sightings of #1418: `first`
             // 5032 to 5060, `moving: false`), so that the animation is never reported. An attempt in which no move was
             // seen shows nothing about the padding, and the check makes it again, up to three times. An attempt in which
@@ -8559,6 +8561,38 @@ if (renderers.includes('worker')) {
         });
         check('[worker] the report of a jump before a fitBounds does not end its move (#4327)', flight.early.every(Boolean) && flight.end > 12, JSON.stringify(flight));
     } catch (e) { check('[worker] a jump before a fitBounds: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
+// #4327: a jump and an ease back to the camera before it, which the engine gets before its next frame. With 1 ms, that frame
+// comes after the end of the ease, as a frame 1 to 2 s late does on a loaded machine without a GPU: the camera of the frame is
+// the one that the engine reported last. The engine reports it all the same, so that the page has the end of the ease and its
+// `moveend`. Before, the page kept the zoom of the jump (3) while the map showed the old view, and `moving` was true until `idle`.
+for (const renderer of renderers) {
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        const back = await page.evaluate(async renderer => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const lib = await import('/dist/map-jr-gl.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:600px;z-index:99'}));
+            const host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer, attribution: false, initialView: {center: [-74, 40.7], zoom: 14}});
+            await new Promise(r => host.state.subscribe(s => s.idle, v => v && r()));
+            let ends = 0;
+            host.listen('moveend', () => ends++);
+            const runs = [];
+            for (let n = 0; n < 3; n++) {
+                const before = ends;
+                host.moveTo({center: [-74.01, 40.71], zoom: 3});
+                host.moveTo({center: [-74, 40.7], zoom: 14, duration: 1});
+                for (let i = 0; i < 50 && (ends === before || host.state.get().moving); i++) await wait(100);
+                runs.push({zoom: +host._map.getZoom().toFixed(2), view: +host.state.get().view.zoom.toFixed(2), ended: ends > before, moving: host.state.get().moving});
+            }
+            host.destroy(); el.remove();
+            return runs;
+        }, renderer);
+        check(`[${renderer}] a jump and an ease back before the next frame end at the camera of the ease, with moveend (#4327)`,
+            back.every(r => r.zoom === 14 && r.view === 14 && r.ended && !r.moving), JSON.stringify(back));
+    } catch (e) { check(`[${renderer}] a jump and an ease back: the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 
