@@ -773,9 +773,12 @@ export default async function labelQueries({page, mode}) {
             Object.values(globeTop).every(r => r.all.join() === '45,60' && r.atPoint === 1 && r.corner < 60), JSON.stringify(globeTop));
         // On the globe each corner of an icon on the ground goes through the sphere at its own place, as in MapLibre GL JS
         // 6.17 (served at /ml/): a red icon of 40 pixels off the center has the width and the height of MapLibre's within
-        // 1.5 pixels (2 and 3 pixels more with one frame at the anchor, #2194). With `icon-offset` neither has the
+        // 1 pixel (2 and 3 pixels more with one frame at the anchor, #2194). With `icon-offset` neither has the
         // perspective ratio (MapLibre's `u_is_offset`). Without it the icon is larger on the ground by the ratio, also at
-        // pitch 0 (it was 4 to 6 pixels smaller without the ratio, #2012).
+        // pitch 0 (it was 4 to 6 pixels smaller without the ratio, #2012). (The width and the height are those of a
+        // rectangle with the spread of the red, which each pixel adds by how much of it is red: the bound of the pixels
+        // above a threshold of red grew by 2 pixels when one pixel of the antialiased edge crossed the threshold, with the
+        // icon within 0.06 pixel of MapLibre's, #4579.)
         const globeIcon = await page.evaluate(async () => {
             const out = {};
             for (const lib of ['ml', 'mjr']) for (const at of [[60, 45], [-50, 50]]) for (const offset of [true, false]) {
@@ -791,18 +794,20 @@ export default async function labelQueries({page, mode}) {
                 await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
                 const bmp = await createImageBitmap(await new Promise(r => m.getCanvas().toBlob(r))), k = bmp.width / 512, c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d');
                 c.drawImage(bmp, 0, 0);
-                const d = c.getImageData(0, 0, bmp.width, bmp.height).data, box = [Infinity, Infinity, -Infinity, -Infinity];
+                const d = c.getImageData(0, 0, bmp.width, bmp.height).data;
+                let n = 0, sx = 0, sy = 0, sxx = 0, syy = 0;
                 for (let y = 0; y < bmp.height; y++) for (let x = 0; x < bmp.width; x++) {
-                    const i = (y * bmp.width + x) * 4;
-                    if (d[i] > 200 && d[i + 1] < 100 && d[i + 2] < 100) box.splice(0, 4, Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x + 1), Math.max(box[3], y + 1));
+                    const i = (y * bmp.width + x) * 4, a = Math.min(1, Math.max(0, (d[i] - d[i + 1]) / 255));
+                    n += a; sx += a * x; sy += a * y; sxx += a * x * x; syy += a * y * y;
                 }
-                out[`${lib} ${at}${offset ? ' offset' : ''}`] = [(box[2] - box[0]) / k, (box[3] - box[1]) / k];
+                // (A rectangle of width w has the variance w² / 12 across it.)
+                out[`${lib} ${at}${offset ? ' offset' : ''}`] = [Math.sqrt(12 * (sxx / n - (sx / n) ** 2)) / k, Math.sqrt(12 * (syy / n - (sy / n) ** 2)) / k].map(v => Math.round(v * 100) / 100);
                 m.remove(); el.remove();
             }
             return out;
         });
-        check('[main] on the globe an icon on the ground off the center has the width and the height of MapLibre GL JS within 1.5 pixels, with and without icon-offset (#2194, #2012)',
-            ['60,45', '-50,50', '60,45 offset', '-50,50 offset'].every(at => globeIcon['ml ' + at].every((v, i) => v > 10 && Math.abs(v - globeIcon['mjr ' + at][i]) <= 1.5)), JSON.stringify(globeIcon));
+        check('[main] on the globe an icon on the ground off the center has the width and the height of MapLibre GL JS within 1 pixel, with and without icon-offset (#2194, #2012)',
+            ['60,45', '-50,50', '60,45 offset', '-50,50 offset'].every(at => globeIcon['ml ' + at].every((v, i) => v > 10 && Math.abs(v - globeIcon['mjr ' + at][i]) <= 1)), JSON.stringify(globeIcon));
         // On the globe at pitch 0 an icon that faces the viewer far from the center is smaller by the perspective ratio, as in
         // MapLibre GL JS 6.17: a red icon of 40 pixels 55 degrees from the center is 37 × 36 pixels there. Without the ratio it
         // was 40 × 40 (#2201). It is so with both renderers and for an icon that needs no place among the labels

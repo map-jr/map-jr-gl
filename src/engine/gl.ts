@@ -1199,9 +1199,10 @@ export class GLRenderer {
                 index(b.idx);
                 count = b.idx.length;
             } else {
+                const f32 = b.pos instanceof Float32Array, at = f32 ? gl.FLOAT : gl.SHORT, st = f32 ? 16 : 8;
                 vertices = b.pos.length / 4;
-                attr(2, b.pos, 2, gl.SHORT, false, 8, 0);
-                attr(0, b.pos, 2, gl.SHORT, false, 8, 4, false, true);
+                attr(2, b.pos, 2, at, false, st, 0);
+                attr(0, b.pos, 2, at, false, st, st / 2, false, true);
                 colors(b);
                 if (b.radius) { attr(3, b.radius, 1, gl.FLOAT); scalar = true; if (b.radius1) attr(5, b.radius1, 1, gl.FLOAT); else attr(5, b.radius, 1, gl.FLOAT, false, 0, 0, false, true); }
                 // The stroke at the next zoom is the same buffer when it does not change.

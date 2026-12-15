@@ -69,8 +69,8 @@ test('identity: a GeoJSON source is cut in the identity grid, and a point east o
     const options = (style.sources.g as any).options;
     assert.equal(options?.projection, 'identity');
     const points = (o: object) => Object.values(sliceGeoJSON(prepareSource(data, o), 0, 0, 0)).flatMap(l => l.features).map(f => { const c: number[] = []; f.geometry(4096, c, []); return c; });
-    // (-30, -30) is a third of the way from the west edge and two thirds of the way down.
-    assert.deepEqual(points(options), [[4096 / 3, 4096 * 2 / 3].map(Math.round)]);
+    // (-30, -30) is a third of the way from the west edge and two thirds of the way down, in halves of a tile unit (#4579).
+    assert.deepEqual(points(options), [[4096 / 3, 4096 * 2 / 3].map(t => Math.round(t * 2) / 2)]);
     assert.equal(points({}).length, 2, 'in Mercator both points are in the world tile');
 });
 
