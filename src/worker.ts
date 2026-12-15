@@ -169,6 +169,16 @@ scope.onmessage = e => {
         // (#4457, #4480). The `frame` of the new frame waits for the answer as usual (`frames`), so that the page never has
         // more than one `frame` without an answer. The messages that wait (`wait`) start with a `frame`, and a timer whose
         // list `ahead` has already posted posts nothing.
+        // In Chromium, `ahead` also lets the engine draw when the `frame` has gone but its answer has not come, under the
+        // same conditions, when more time than `lag` has passed since the `frame` went and no other `frame` waits
+        // (`frames` < 2), so that the picture is at most one frame ahead of the answers. Chromium on the Galaxy S21 ran the
+        // animation frame of the worker before the task of an answer that the page had sent 0 to 3 ms after the report,
+        // and the engine skipped about one animation frame of four (#4683). WebKit and Firefox draw such a frame when the
+        // answer comes (`release` in engine.ts, #4661), but in Chromium the picture of a frame drawn outside an animation
+        // frame reaches the page only at the end of the next one, so that its `frame` would wait for that, and a page whose
+        // answers come after the animation frame would still get every second vsync. When the page is in fact busy at
+        // that time (a long task after quick answers), the picture can reach it before `render` of the frame before; the
+        // next answer then has a larger `lag`, and the engine holds again.
         let engine: Engine, frames = 0, drawn = 0, wait: object[] = [], sent = 0, lag: number;
         const flush = (q = wait) => q == wait && (wait = [], sent = Date.now(), q.map(ev => scope.postMessage(ev)));
         const emit = (ev: {type: string}) => {
@@ -180,7 +190,7 @@ scope.onmessage = e => {
             if (ev.type == 'frame' && engine) engine.held = true;
         };
         const seen = () => { if (frames > 1) { frames = 0; emit({type: 'frame'}); } };
-        const ahead = (took: number) => lag < 4 && lag < took && Date.now() - sent < 100 && wait[0] && flush();
+        const ahead = (took: number) => lag < 4 && lag < took && Date.now() - sent < 100 && (wait[0] ? flush() : frames < 2 && Date.now() - sent > lag && /Chrome\//.test(navigator.userAgent));
         // (The code of a part that the page fetched still comes after the engine has started: #1849.)
         scope.onmessage = ev => {
             if (ev.data > 0) { lag = ev.data - sent; if (frames > 1) seen(); else { frames = 0; engine?.release(); } }

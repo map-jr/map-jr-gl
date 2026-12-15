@@ -203,8 +203,9 @@ export default async function demoMap({page, mode, workerCan}) {
     // every second vsync. Now it draws the frame when the answer comes, early in the interval. In the page of this check,
     // each answer reaches the worker in a task after the next animation frame of the worker. A light `render` listener got
     // 28 `render` events a second in WebKit and 26 in Firefox without the change, and 60 with it, on an M4.
-    // (Chromium draws such a frame in the next animation frame: a frame drawn in the task of the answer reached its canvas
-    // after the `frame`, and each `render` read the frame before, up to 1.5 px away. The check there is that of the picture.)
+    // #4683: Chromium draws such a frame in the animation frame, while the page answered its last reports quickly (a frame
+    // drawn in the task of the answer reaches the page only after the next animation frame of the worker). It got 30
+    // `render` events a second without the change and 60 with it, on an M4.
     // The listener also reads the circle of the canvas near where `project()` puts it: the picture is that of its own
     // `render`.
     const late = {
@@ -216,9 +217,8 @@ export default async function demoMap({page, mode, workerCan}) {
                 raf.call(self, () => st.call(self, () => { const ev = new MessageEvent('message', {data: e.data}); ours.add(ev); self.dispatchEvent(ev); }, 0)); });`,
     };
     for (const [issue, body] of Object.entries(late)) {
-        const fast = issue === '4621' || browserName !== 'chromium';
         const name = issue === '4621' ? `[${mode}] with a light render listener, a frame whose report goes after the next animation frame of the worker does not cost a vsync (#4621)`
-            : `[${mode}] with a light render listener, a frame whose answer reaches the worker after its next animation frame ${fast ? 'does not cost a vsync' : 'shows the picture of its own render'} (#4661)`;
+            : `[${mode}] with a light render listener, a frame whose answer reaches the worker after its next animation frame does not cost a vsync (#4661, #4683)`;
         if (mode !== 'worker') { /* (the main renderer draws and reports in one task) */ }
         else if (!workerCan) skip(name, noWorkerRender);
         else {
@@ -263,7 +263,7 @@ export default async function demoMap({page, mode, workerCan}) {
                 });
             })().catch(e => ({error: String(e)}));
             await own.close();
-            check(name, rate.renderer === 'worker' && (!fast || rate.perSecond > 35) && rate[issue === '4621' ? 'over2px' : 'over05'] <= rate.renders / 10, JSON.stringify(rate));
+            check(name, rate.renderer === 'worker' && rate.perSecond > 35 && rate[issue === '4621' ? 'over2px' : 'over05'] <= rate.renders / 10, JSON.stringify(rate));
         }
     }
 

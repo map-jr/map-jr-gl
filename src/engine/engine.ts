@@ -1796,8 +1796,9 @@ export class Engine {
      * (Only a frame that runs past the next animation frame can be followed at once by the next frame, by `ahead` or by this
      * rule. Each frame draws the camera of its own time.) `gap` is the shortest time between two animation frames of late:
      * it grows by 1 ms in each animation frame. The `frame` of that frame goes in a task after it (see `emit` in worker.ts),
-     * and in WebKit and Firefox `render` reads its picture. In Chromium it read the frame before, so that there, as after a
-     * later answer, the frame waits for the next animation frame.
+     * and in WebKit and Firefox `render` reads its picture. In Chromium it read the frame before (the picture of a frame drawn
+     * outside an animation frame reaches the page at the end of the next one), so that there, as after a later answer, the
+     * frame waits for the next animation frame, and `ahead` draws it at an animation frame when the page answers quickly (#4683).
      */
     held = false;
     ahead?: (took: number) => unknown;
