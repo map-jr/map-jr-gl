@@ -10444,8 +10444,10 @@ for (const renderer of renderers) {
             Object.values(gain).every(g => g.ok), JSON.stringify(gain));
         // destroy() before the map has loaded: toBlob() and queryFeatures() reject, as after the load (#4263).
         const early = await page.evaluate(async renderer => {
-            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
-            const h = t.lib.createMap(el, {style: t.style, renderer, attribution: false});
+            // (This page has no window.t: it is the one of the text-font checks.)
+            const lib = await import('/dist/map-jr-gl.dev.js'), style = await (await fetch('/style.json')).json();
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const h = lib.createMap(el, {style, renderer, attribution: false});
             h.destroy(); el.remove();
             const limit = new Promise(r => setTimeout(r, 3000, 'pending'));
             const settle = p => Promise.race([p.then(() => 'resolved', e => String(e.message).slice(0, 40)), limit]);
