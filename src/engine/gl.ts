@@ -777,6 +777,8 @@ export interface GLTile {
     icons?: Record<string, IconBuffers>;
     /** The zoom that the sizes of the tile were found at (see `TileIR`). */
     z?: number;
+    /** See `TileIR.cut`. */
+    cut?: true;
     /** Raster tiles: the image. Elevation tiles: slopes derived from it. */
     tex?: WebGLTexture;
     /** Raster tiles of a tile source: `tex` has mipmaps, and is filtered anisotropically on a pitched map (see `Transform.aniso`). */
@@ -1235,7 +1237,7 @@ export class GLRenderer {
             this.fillIcons(icons[id]);
         }
         gl.bindVertexArray(null);
-        return {uid: ++this.uids, labels: t.labels, batches, icons, z: t.z};
+        return {uid: ++this.uids, labels: t.labels, batches, icons, z: t.z, cut: t.cut};
     }
 
     /** Finds an image by name when the icons of a tile are made. The engine sets it. */

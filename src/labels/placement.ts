@@ -1055,7 +1055,7 @@ export function placeLabels(...args: Parameters<typeof placing>): Placed[] {
  * (#2982). The arguments, `tr` included, must not change until it ends.
  */
 export function* placing(
-    tr: Transform, items: RenderItem<{labels: Record<string, LabelSrc[]>; z?: number}>[], layers: CompiledLayer[], shaper: Shaper, shared: CollisionGrid,
+    tr: Transform, items: RenderItem<{labels: Record<string, LabelSrc[]>; z?: number; cut?: true}>[], layers: CompiledLayer[], shaper: Shaper, shared: CollisionGrid,
     icons?: IconLookup,
     /** Called when the placement comes to a symbol layer, before its labels: for what takes space with that layer and is not placed here, in `grid`. */
     before?: (layer: CompiledLayer, grid: CollisionGrid) => void,
@@ -1165,8 +1165,9 @@ export function* placing(
             // (How far each size for each feature is from the zoom of the tile to the next zoom: see `sizeT`.)
             const tz = it.tile.z ?? it.id.z, t = sizeT(L.p.size, tz, tr.zoom), ti = sizeT(L.p.iconSize, tz, tr.zoom);
             // The pixels of a tile unit of MapLibre GL JS (8192 a tile) at the size of the layout (see `Cut`): 1/16 times the
-            // over-scaling of the tile, which MapLibre GL JS cuts into tiles 4 levels above the `maxZoom` of the map (see `squares`).
-            const ov = 2 ** Math.max(0, Math.floor(tz) - it.id.z), unit = ov / Math.min(ov, 2 ** Math.max(0, Math.floor(tr.maxZoom) - 4 - it.id.z)) / 16 * tr.symbolScale;
+            // over-scaling of the tile, which MapLibre GL JS cuts into tiles 4 levels above the `maxZoom` of the map for a vector
+            // source only (`TileIR.cut`, see `squares`): a GeoJSON tile keeps its whole over-scaling (#4639).
+            const ov = 2 ** Math.max(0, Math.floor(tz) - it.id.z), unit = ov / (it.tile.cut ? Math.min(ov, 2 ** Math.max(0, Math.floor(tr.maxZoom) - 4 - it.id.z)) : 1) / 16 * tr.symbolScale;
             // A filter that reads `["pitch"]` or `["bearing"]` is evaluated here with the camera, the over-zoomed zoom of the
             // tile (`tz`) and the tile for `within` and `distance`, as MapLibre GL JS does (`_passesCameraFilter`, #3803).
             const camera = L.camera && L.filter ? {zoom: tz, f: null as Feature | null, pitch: tr.pitch, bearing: tr.bearing} : null, cameraTile: [number, number, number] = [it.id.z, it.id.x, it.id.y];

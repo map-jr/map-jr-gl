@@ -37,6 +37,27 @@ test('placement: the sides of a text box from its anchor are whole tile units of
     for (const v of [x0 - placed.x, x1 - placed.x, y0 - placed.y, y1 - placed.y]) assert.equal(Math.abs(v * 16 - Math.round(v * 16)) < 1e-6, true, `${v} is a whole unit`);
 });
 
+test('placement: a GeoJSON tile above its maxzoom cuts the sides with the whole over-scaling, a vector tile with its slices', () => {
+    // (MapLibre GL JS slices an over-zoomed tile only for a source of type "vector" (#4639). A tile of zoom 14 shown at 20
+    // has the over-scaling 64: a unit of 64 / 16 = 4 pixels. A vector tile is cut into tiles of 22 - 4 = 18, 16 a side: 0.25 pixels.)
+    const gz = 14, gx = Math.floor(tx * 2 ** (gz - z)), gy = Math.floor(ty * 2 ** (gz - z)), id = {z: gz, x: gx, y: gy, w: 0, key: `${gz}/${gx}/${gy}`};
+    const m = 2 ** gz, plng = (gx + 0.5) / m * 360 - 180, plat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (gy + 0.5) / m))) * 180 / Math.PI;
+    const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [plng, plat]}}), gz, gx, gy);
+    const tr = new Transform();
+    tr.width = 800; tr.height = 600;
+    tr.set([plng, plat], 20, 0, 0);
+    const layer = compileLayer({id: 't', type: 'symbol', source: 's', layout: {'text-field': 'Label', 'text-size': 16}})!;
+    const height = (maxZoom?: number) => {
+        const tile = buildTile(data, gz, [layer], 20, undefined, undefined, undefined, maxZoom);
+        const [placed] = placeLabels(tr, renderItems(tr, [id], () => tile), [layer], new EstimateShaper(), new CollisionGrid());
+        const [, y0, , y1] = placed.boxes![0];
+        return Math.round((y1 - y0) * 1e9) / 1e9;
+    };
+    // (The half height is 11.6 pixels: 2 units of 4 pixels for GeoJSON, 46 units of 0.25 pixels for a vector source.)
+    assert.equal(height(), 2 * 8);
+    assert.equal(height(tr.maxZoom), 2 * 11.5);
+});
+
 test('boxAround and quadBox cut the sides toward the anchor, before the turn by the bearing', () => {
     const u = 1 / 16;
     // (A box 10.03 wide and 4 high whose center is 3 pixels right of the anchor at (100, 50).)
