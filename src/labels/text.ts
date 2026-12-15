@@ -996,7 +996,10 @@ export class GlyphAtlas extends BaseShaper {
         g = {x: 0, y: 0, w, h, left: -left / r, top: local ? top / r - LOCAL_DROP : top / r, advance, res: r, local: local || undefined};
         if (gw && gh && w < this.width) {
             this.pending.set(g, [css, direction, text, left, top]);
-            if (!(complex && !this.copies) && !this.draw(g)) { this.pending.delete(g); return this.full(); }
+            // A dense view of Osaka can fill the atlas with ideographs of labels that lose the collision test (#4645).
+            // Let measured ideographs wait for commit too, up to about one atlas of 32 px glyphs.
+            const wait = complex || this.measuring && IDEOGRAPH.test(text) && this.pending.size <= 4096;
+            if ((!wait || this.copies) && !this.draw(g)) { this.pending.delete(g); return this.full(); }
         } else { g.w = g.h = 0; }
         this.glyphs.set(key, g);
         return g;

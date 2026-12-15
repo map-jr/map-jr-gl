@@ -216,6 +216,26 @@ test('a full atlas that holds keeps its glyphs: the next glyph waits, and the at
     assert.equal(atlas.keep, false);
 });
 
+test('local ideographs wait for a placed label and a styled copy gets the same atlas position (#4645)', () => {
+    const atlas = new GlyphAtlas('sans-serif') as any, drawn: string[] = [];
+    atlas.ctx = {canvas: {width: 2048, height: 256}, clearRect() {}, fillText(t: string) { drawn.push(t); },
+        measureText() { return {width: 46, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 46, actualBoundingBoxAscent: 40, actualBoundingBoxDescent: 6}; }};
+    const shape = (text: string) => atlas.shape(text, '400|x', 10, 0);
+    const rejected = shape('大阪府'), placed = shape('大阪駅');
+    assert.deepEqual(drawn, [], 'measuring and shaping use no atlas space');
+    assert.equal(atlas.commit(placed), true);
+    assert.deepEqual(drawn, [...'大阪駅']);
+    const styled = shape('\uE0022|||\uE003府').lines[0].glyphs[0], shared = rejected.lines[0].glyphs[2];
+    assert.deepEqual(drawn, [...'大阪駅府'], 'the pending character draws before the copy');
+    assert.notEqual(styled, shared);
+    assert.deepEqual([styled.x, styled.y], [shared.x, shared.y]);
+    assert.equal(atlas.commit(rejected), true);
+    assert.equal(drawn.length, 4, 'each shared character draws once');
+    for (let i = 0; i < 4100; i++) shape(String.fromCodePoint(0x4e00 + i));
+    assert.equal(atlas.pending.size, 4096, 'a stream of rejected ideographs cannot grow the waiting list without bound');
+    assert.ok(drawn.length > 4, 'the next glyphs take their places at once');
+});
+
 // Complex text is one glyph for each line (#3044), and it takes its place in the atlas when a label that shows it is
 // placed (`commit`, #4504). When the glyph of a later line empties the full atlas, the glyph of an earlier line points to a
 // place of the emptied atlas, and `resets` says so: the map places the labels again, and the text shaped again gets
