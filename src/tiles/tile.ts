@@ -815,29 +815,30 @@ function alikeBehind(pieces: {base: object; behind: object}[]) {
 export type PackedLabels = Record<string, {shared: Columns; own: Columns; index: Int32Array; same: [object, object, object]}>;
 /**
  * The values of a list of objects by field: for each field that an object has, its value in each object (a hole where the
- * object does not have it), and a `Float64Array` for a field whose values are all numbers. An image of a label (`icon`) is
- * `true` there, and its fields are the columns `icon.<field>`. The copy between threads makes an object for each object
- * and each array that it reads: the labels of a dense tile as one object for each label and each image took up to 21 ms of
- * the thread that received them with the CPU slowed four times, and the same values as columns take about 1 ms (#4625).
+ * object does not have it), and a `Float64Array` for a field whose values are all numbers (an `Int32Array` when they are
+ * whole; see `packLabels`). An image of a label (`icon`) is `true` there, and its fields are the columns `icon.<field>`.
+ * The copy between threads makes an object for each object and each array that it reads: the labels of a dense tile as one
+ * object for each label and each image took 21 ms of the thread that received them with the CPU slowed four times, and the
+ * same values as columns take 3 ms (#4625).
  */
-type Columns = Record<string, unknown[] | Float64Array>;
-function columns(rows: Record<string, unknown>[], transfer?: ArrayBuffer[]): Columns {
+type Columns = Record<string, unknown[] | Float64Array | Int32Array>;
+/** Columns of numbers that `packLabels` puts into one buffer: whole numbers, and the others. */
+type Numbers = [[Record<string, unknown>, string, number[]][], [Record<string, unknown>, string, number[]][]];
+function columns(rows: Record<string, unknown>[], nums: Numbers, /** The image of a row in place of its own (see `factor`). */ icons: Map<object, object>): Columns {
     const out: Columns = Object.create(null), n = rows.length;
     const put = (k: string, r: number, v: unknown) => { (out[k] ??= new Array(n))[r] = v; };
     for (let r = 0; r < n; r++) {
         const row = rows[r];
         for (const k of Object.keys(row)) {
             const v = row[k];
-            if (k === 'icon' && v) { put(k, r, true); for (const j of Object.keys(v)) put('icon.' + j, r, (v as Record<string, unknown>)[j]); } else put(k, r, v);
+            if (k === 'icon' && v) { put(k, r, true); const i = icons.get(row) as Record<string, unknown>; for (const j of Object.keys(i)) put('icon.' + j, r, i[j]); } else put(k, r, v);
         }
     }
     for (const k in out) {
         const c = out[k] as unknown[];
-        let num = true;
-        for (let r = 0; r < n && num; r++) num = typeof c[r] === 'number';
-        if (!num) continue;
-        const f = out[k] = Float64Array.from(c);
-        transfer?.push(f.buffer);
+        let num = true, whole = true;
+        for (let r = 0; r < n && num; r++) { const v = c[r]; num = typeof v === 'number'; whole &&= Object.is(v, (v as number) | 0); }
+        if (num) nums[whole ? 0 : 1].push([out, k, c as number[]]);
     }
     return out;
 }
@@ -900,7 +901,7 @@ function factor(objects: object[]): [object, object[]] {
 // Labels that come back from a tile worker have their values as their own, with no shared object behind them, because
 // engines read an object whose prototype was set afterwards much slower (#332). All of them have one shape (#3400).
 export function packLabels(labels: Record<string, LabelSrc[]>, transfer?: ArrayBuffer[]): PackedLabels {
-    const out: PackedLabels = Object.create(null);
+    const out: PackedLabels = Object.create(null), nums: Numbers = [[], []];
     for (const id in labels) {
         const shared: Record<string, unknown>[] = [], index = new Map<object, number>(), at: number[] = [];
         let sharedSame: object = {};
@@ -912,19 +913,29 @@ export function packLabels(labels: Record<string, LabelSrc[]>, transfer?: ArrayB
                 // (The values that the features of the layer have alike: see `buildTile`.)
                 const all = Object.getPrototypeOf(behind);
                 if (all !== Object.prototype) sharedSame = all;
-                index.set(behind, i = shared.push({...behind}) - 1);
+                index.set(behind, i = shared.push(behind) - 1);
             }
             at.push(i);
             return {...l};
         });
         const [ownSame, ownRest] = factor(own) as [object, Record<string, unknown>[]];
         // (The images of the labels have about 20 values each, of which most are the same in a layer: see `factor`.)
-        const rows = [...shared, ...ownRest].filter(r => r.icon), [iconSame, icons] = factor(rows.map(r => r.icon as object));
-        rows.forEach((r, k) => r.icon = icons[k]);
-        const index32 = Int32Array.from(at);
-        transfer?.push(index32.buffer);
-        out[id] = {shared: columns(shared, transfer), own: columns(ownRest, transfer), index: index32, same: [sharedSame, ownSame, iconSame]};
+        // (A shared part is the object behind the labels of a feature in the worker, and stays as it is.)
+        const rows = [...shared, ...ownRest].filter(r => r.icon), [iconSame, rests] = factor(rows.map(r => r.icon as object)), icons = new Map(rows.map((r, k) => [r, rests[k]]));
+        const layer = out[id] = {shared: columns(shared, nums, icons), own: columns(ownRest, nums, icons), index: at as unknown as Int32Array, same: [sharedSame, ownSame, iconSame]};
+        nums[0].push([layer, 'index', at]);
     }
+    // The columns of numbers are views of two buffers, one of whole numbers and one of the others, so that a tile sends two
+    // buffers and not one for each column. (Whole numbers go apart because a value read from a Float64Array is a number on
+    // the heap, and `at` and `x` of a label are read often.)
+    nums.forEach((list, f) => {
+        let n = 0;
+        for (const e of list) n += e[2].length;
+        const all = f ? new Float64Array(n) : new Int32Array(n);
+        n = 0;
+        for (const [o, k, c] of list) { all.set(c, n); o[k] = all.subarray(n, n += c.length); }
+        transfer?.push(all.buffer);
+    });
     return out;
 }
 /** Rebuilds each label as one object of one shape (see `labelShape`), because engines read an object whose prototype was set afterwards many times slower (#332). */
