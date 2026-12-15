@@ -1218,6 +1218,8 @@ export class Map {
         // As in MapLibre GL JS: the first listener with the same ids (in any order) and function goes, and only that one.
         if (layers) { const i = this.layerListeners.findIndex(l => l.type === type && l.fn === b && l.layers.length === layers.length && l.layers.every(id => layers.includes(id))); if (i >= 0) this.layerListeners.splice(i, 1); }
         else this.listeners[type] = (this.listeners[type] ?? []).filter(f => f !== a);
+        // (Without a listener the engine stops reporting frames, and the page stops answering each one, #4617.)
+        if (type === 'render' && this.wantsFrames && !this.listeners.render?.length) { this.wantsFrames = false; this.post({type: 'frames', on: false}); }
         return this;
     }
     /** The layer ids of `on(type, layerIds, listener)` (one id or an array, as in MapLibre GL JS), or null for `on(type, listener)`. */
@@ -1369,8 +1371,6 @@ export class Map {
                 // (The engine in a worker takes the image itself: WebKit gives blank pixels for the canvas of the page; #965.)
                 if (this.renderer === 'worker') { this.off('remove', gone); return void this.ask<Blob>(id => ({type: 'snapshot', id, mime: type, quality})).then(resolve, e => this.removed ? gone() : reject(e)); }
                 this.once('render', () => {
-                    // (The engine reports frames only while a page listens to `render`.)
-                    if (!this.listeners.render?.length) { this.wantsFrames = false; this.post({type: 'frames', on: false}); }
                     this.off('remove', gone);
                     this.canvas.toBlob(b => b ? resolve(b) : reject(new Error('[map-jr-gl] E20044 toBlob(): the browser could not encode the image as ' + type + '.')), type, quality);
                 });
@@ -1383,7 +1383,6 @@ export class Map {
             if (this.loaded() || playing()) return shoot();
             const done = () => {
                 this.off('idle', done); this.off('render', check);
-                if (!this.listeners.render?.length) { this.wantsFrames = false; this.post({type: 'frames', on: false}); }
                 // (After the other listeners of this `idle`: the repaint of `shoot` makes `loaded()` false; #1454.)
                 queueMicrotask(shoot);
             }, check = () => { if (playing()) done(); };

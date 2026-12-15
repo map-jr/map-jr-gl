@@ -118,6 +118,33 @@ export default async function events({page, mode}) {
         return {renders, resizes, idle, same: cv.width === size[0] && cv.height === size[1]};
     });
     check(`[${mode}] five calls of resize() for an unchanged size do not draw a frame each`, sameSize.idle && sameSize.resizes === 5 && sameSize.same && sameSize.renders >= 1 && sameSize.renders <= 3, JSON.stringify(sameSize));
+    // #4617: the engine worker reports each frame, and waits for the page's answer, only while a `render` listener
+    // remains. The page answers a report with `postMessage(0)`; this counts the answers over a few repaints after each
+    // way of adding and removing a listener.
+    if (mode === 'worker') {
+        await idle(page);
+        const answers = await page.evaluate(async () => {
+            const m = window.map, post = Worker.prototype.postMessage, wait = ms => new Promise(r => setTimeout(r, ms));
+            let n = 0;
+            Worker.prototype.postMessage = function (msg, ...rest) { if (msg === 0) n++; return post.call(this, msg, ...rest); };
+            const count = async () => { await wait(100); n = 0; for (let i = 0; i < 8; i++) { m.triggerRepaint(); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); } await wait(100); return n; };
+            const out = {};
+            try {
+                out.none = await count();
+                const a = () => {}, b = () => {};
+                m.on('render', a); m.on('render', b); out.two = await count();
+                m.off('render', a); out.one = await count();
+                m.off('render', b); out.off = await count();
+                m.once('render', () => {}); out.onceFired = await count();
+                const sub = m.on('render', () => {}); out.sub = await count();
+                sub.unsubscribe(); out.unsubscribed = await count();
+                await m.toBlob(); out.toBlob = await count();
+            } finally { Worker.prototype.postMessage = post; }
+            return out;
+        });
+        check(`[${mode}] the engine stops reporting frames after the last render listener goes by off, once or unsubscribe (#4617)`,
+            answers.two > 0 && answers.one > 0 && answers.sub > 0 && answers.none === 0 && answers.off === 0 && answers.onceFired === 0 && answers.unsubscribed === 0 && answers.toBlob === 0, JSON.stringify(answers));
+    }
     // Padding: with a panel over the left 300px, the map centre is drawn in the middle of what remains.
     const padded = await page.evaluate(async () => {
         const m = window.map;
