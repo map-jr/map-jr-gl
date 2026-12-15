@@ -10538,10 +10538,23 @@ for (const renderer of renderers) {
         }
         check(`[${renderer}] text-letter-spacing spaces the graphemes of Thai, Devanagari and Hebrew, as in MapLibre GL JS (#4322, #4379)`,
             Object.values(gain).every(g => g.ok), JSON.stringify(gain));
+        // destroy() before the map has loaded: toBlob() and queryFeatures() reject, as after the load (#4263).
+        const early = await page.evaluate(async renderer => {
+            // (This page has no window.t: it is the one of the text-font checks.)
+            const lib = await import('/dist/map-jr-gl.dev.js'), style = await (await fetch('/style.json')).json();
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const h = lib.createMap(el, {style, renderer, attribution: false});
+            h.destroy(); el.remove();
+            const limit = new Promise(r => setTimeout(r, 3000, 'pending'));
+            const settle = p => Promise.race([p.then(() => 'resolved', e => String(e.message).slice(0, 40)), limit]);
+            return {blob: await settle(h.toBlob()), query: await settle(h.queryFeatures())};
+        }, renderer);
+        check(`[${renderer}] toBlob() and queryFeatures() after destroy() before load reject (#4263)`,
+            early.blob.startsWith('[map-jr-gl] E10044') && early.query.startsWith('[map-jr-gl] E10022'), JSON.stringify(early));
     } catch (e) { check(`[${renderer}] the text-font stack was checked`, false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
 // (Chromium on 2026-11-19 printed 158 results with RENDERER=main and 94 with RENDERER=worker.)
-tally((renderers.includes('main') ? 149 : 0) + (renderers.includes('worker') ? 88 : 0));
+tally((renderers.includes('main') ? 150 : 0) + (renderers.includes('worker') ? 89 : 0));
 await browser.close();
 process.exit(failed ? 1 : 0);

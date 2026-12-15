@@ -1552,5 +1552,17 @@ export default async function compatCamera({page, mode}) {
             return {sync, got};
         }, mode);
         check(`[${mode}] maplibre-compat: loaded() is false after a jumpTo and true at a render event (#4431)`, r.sync === false && r.got === true, JSON.stringify(r));
+        // #4263: getMaxBounds() is a LngLatBounds and cameraForBounds().center is a LngLat, as in MapLibre GL JS.
+        const types = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer: 'main', maxBounds: [[-50, -50], [50, 50]], style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            try {
+                const b = m.getMaxBounds(), c = m.cameraForBounds([[-10, -10], [10, 10]]).center;
+                return {bounds: b instanceof mod.LngLatBounds, center: b.getCenter().toArray(), has: b.contains([0, 0]), lngLat: c instanceof mod.LngLat, arr: c.toArray()};
+            } catch (e) { return {error: e.message}; } finally { m.remove(); el.remove(); }
+        });
+        check(`[${mode}] maplibre-compat: getMaxBounds() is a LngLatBounds and cameraForBounds().center is a LngLat (#4263)`,
+            types.bounds && types.lngLat && types.has && types.center[0] === 0 && types.arr[0] === 0, JSON.stringify(types));
     }
 }

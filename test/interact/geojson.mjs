@@ -97,6 +97,14 @@ export default async function geojson({page, mode, canWorker}) {
         return {names: data.features.map(f => f.properties.name).join(), at: data.features[0].geometry.coordinates[0], drawn};
     });
     check(`[${mode}] GeoJSON source: updateData adds, changes and removes features by id`, diff.names === 'changed,three' && diff.at === -74.007 && diff.drawn[0] === 'changed', JSON.stringify(diff));
+    // #4263: an added feature without an id is refused with a message, and no feature is removed.
+    const noId = await page.evaluate(async () => {
+        const m = window.map, source = m.getSource('zones'), point = (id, lng) => ({type: 'Feature', ...id === undefined ? {} : {id}, properties: {}, geometry: {type: 'Point', coordinates: [lng, 40.7085]}});
+        await source.setData({type: 'FeatureCollection', features: [point(undefined, -74.008), point(7, -74.006)]});
+        const error = await source.updateData({add: [point(undefined, -74.004)]}).then(() => '', e => e.message);
+        return {error, count: (await m.getSource('zones').getData()).features.length};
+    });
+    check(`[${mode}] GeoJSON source: updateData with an added feature without an id rejects with a message and removes nothing (#4263)`, noId.error.startsWith('[map-jr-gl] E4263 ') && noId.count === 2, JSON.stringify(noId));
     // After setData, each tile of the view fires one `sourcedata` with `tile`, as in MapLibre GL JS 6.17 (#2051). (The check
     // reads the tiles of the zoom of the view; #2135 checks that the overview tile fires none.)
     if (mode === 'main') {
