@@ -193,7 +193,8 @@ export default async function demoMap({page, mode, workerCan}) {
     // Before, it held that frame for the answer and drew only in the animation frame after (#4457), so that a phone whose
     // frames end late in the vsync lost a vsync now and then. In the page of this check, each timer of 0 ms of a worker runs
     // only after the next animation frame of the worker, so that each `frame` goes late. A light `render` listener then
-    // got 30 `render` events a second without the change (every second vsync) and 60 with it, in Chromium on an M4.
+    // got 30 `render` events a second without the change (every second vsync) and 49 to 60 with it, in Chromium on an M4.
+    // The listener also reads the circle of the canvas near where `project()` puts it: the picture is that of its own `render`.
     const name4621 = `[${mode}] with a light render listener, a frame whose report goes after the next animation frame of the worker does not cost a vsync (#4621)`;
     if (mode !== 'worker') { /* (the main renderer draws and reports in one task) */ }
     else if (!workerCan) skip(name4621, noWorkerRender);
@@ -212,21 +213,35 @@ export default async function demoMap({page, mode, workerCan}) {
             });
             await own.goto(`${origin}/style.json`);
             return own.evaluate(async () => {
-                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:500px;z-index:10'}));
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:10'}));
                 const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
-                const m = new mod.Map({container: el, renderer: 'worker', attributionControl: false, center: [10, 50], zoom: 11, fadeDuration: 0,
-                    style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+                // (The layers make the worker take a few ms to draw a frame, as a phone does, on a canvas small enough to draw at 60 Hz.)
+                const fill = Array.from({length: 2000}, (_, i) => ({id: 'f' + i, type: 'background', paint: {'background-color': '#fff', 'background-opacity': 0.01}}));
+                const P = [10.01, 50.005], m = new mod.Map({container: el, renderer: 'worker', attributionControl: false, center: [10, 50], zoom: 11, fadeDuration: 0,
+                    style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: P}}},
+                        layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, ...fill, {id: 'c', type: 'circle', source: 'p', paint: {'circle-color': '#f00', 'circle-radius': 6}}]}});
                 await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
-                const times = [];
-                m.on('render', () => times.push(performance.now()));
-                await new Promise(r => { m.once('moveend', r); m.easeTo({center: [10.2, 50.1], duration: 2000}); setTimeout(r, 30000); });
+                const cv = m.getCanvas(), g = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(cv.width, cv.height) : Object.assign(document.createElement('canvas'), {width: cv.width, height: cv.height})).getContext('2d', {willReadFrequently: true}), r = cv.width / el.clientWidth;
+                const times = [], offs = [];
+                // (Each `render` also reads the circle near where `project()` puts it: the canvas shows the frame of this `render`.)
+                m.on('render', () => {
+                    times.push(performance.now());
+                    const p = m.project(P), R = Math.ceil(24 * r), x0 = Math.round(p.x * r) - R, y0 = Math.round(p.y * r) - R;
+                    g.clearRect(0, 0, cv.width, cv.height); g.drawImage(cv, 0, 0);
+                    const d = g.getImageData(x0, y0, 2 * R + 1, 2 * R + 1).data;
+                    let sw = 0, sx = 0, sy = 0;
+                    for (let i = 0; i < d.length; i += 4) { const w = Math.max(0, d[i] - d[i + 1]) / 255; if (w > 0.1) { const k = i / 4; sw += w; sx += w * (x0 + k % (2 * R + 1) + 0.5); sy += w * (y0 + Math.floor(k / (2 * R + 1)) + 0.5); } }
+                    offs.push(sw < 5 ? Infinity : Math.hypot(sx / sw / r - p.x, sy / sw / r - p.y));
+                });
+                await new Promise(r => { m.once('moveend', r); m.easeTo({center: [10.02, 50.01], duration: 2000}); setTimeout(r, 30000); });
                 const renderer = m.renderer;
                 m.remove();
-                return {renderer, renders: times.length, perSecond: +((times.length - 1) * 1000 / (times.at(-1) - times[0])).toFixed(1)};
+                return {renderer, renders: times.length, perSecond: +((times.length - 1) * 1000 / (times.at(-1) - times[0])).toFixed(1),
+                    over2px: offs.filter(v => v > 2).length, worst: +Math.max(0, ...offs).toFixed(2)};
             });
         })().catch(e => ({error: String(e)}));
         await own.close();
-        check(name4621, rate.renderer === 'worker' && rate.perSecond > 45, JSON.stringify(rate));
+        check(name4621, rate.renderer === 'worker' && rate.perSecond > 40 && rate.over2px <= rate.renders / 10, JSON.stringify(rate));
     }
 
     // Queries read tile data directly: no layer needs to draw the feature, and the place need not be on screen.
