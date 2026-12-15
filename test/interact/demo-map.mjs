@@ -1,8 +1,8 @@
 // The checks of the demo map: the CSS of the controls, marker hover and click, easeTo, frames while the page is
 // blocked, querySource, attribution, addImage. test/interact.mjs runs them in each renderer, on the page of the
 // demo (see docs/development.md).
-import {out, check, settle, shared} from './setup.mjs';
-import {browserName} from '../launch.mjs';
+import {out, check, skip, settle, shared, browser, origin} from './setup.mjs';
+import {browserName, noWorkerRender} from '../launch.mjs';
 
 export default async function demoMap({page, mode, workerCan}) {
     // As in MapLibre's CSS, the controls take the font of the map's container, and an interactive map shows `grab` (#211).
@@ -187,6 +187,66 @@ export default async function demoMap({page, mode, workerCan}) {
     }, mode).catch(e => ({error: String(e)}));
     check(`[${mode}] on a page whose render listener is busy for 40 ms, an ease fires no more move events than render events: the canvas is not ahead of the camera (#4457)`,
         pace.move >= 3 && pace.move <= pace.render + 1, JSON.stringify(pace));
+
+    // #4621: when an animation frame of the worker starts before the task that posts the `frame` of the frame before,
+    // the worker posts that `frame` at once and draws the next frame in this animation frame, while the page answers
+    // quickly. Before, it held that frame for the answer and drew only in the animation frame after (#4457), so that a
+    // phone whose frames end late in the vsync lost a vsync now and then. In the page of this check, each timer of 0 ms
+    // of a worker runs only after the next animation frame of the worker, so that each `frame` goes late. The first
+    // draw call of each task of a worker takes 3 ms more, so that a frame takes several ms to draw, as on a phone.
+    // (2000 layers did that on a GPU, but in software, as on the Linux runner, they drew 1 to 6 frames a second.) A
+    // light `render` listener then got 30 `render` events a second without the change (every second vsync). With it, it
+    // got 54 to 60 in Chromium, with the GPU and in software (SwiftShader), 57 in WebKit and 40 in Firefox, where the
+    // page answers some reports late and the engine waits. The listener also reads the circle of the canvas near where
+    // `project()` puts it: the picture is that of its own `render`.
+    const name4621 = `[${mode}] with a light render listener, a frame whose report goes after the next animation frame of the worker does not cost a vsync (#4621)`;
+    if (mode !== 'worker') { /* (the main renderer draws and reports in one task) */ }
+    else if (!workerCan) skip(name4621, noWorkerRender);
+    else {
+        const own = await browser.newPage({viewport: {width: 1000, height: 700}});
+        const rate = await (async () => {
+            await own.addInitScript(() => {
+                const patch = `(() => { const raf = self.requestAnimationFrame, st = self.setTimeout, ct = self.clearTimeout; if (!raf) return; const live = new Set(); let n = 1e6;
+                    self.setTimeout = function (cb, ms, ...a) { if (ms) return st.call(self, cb, ms, ...a); const id = ++n; live.add(id); raf.call(self, () => st.call(self, () => { if (live.delete(id)) cb(...a); }, 0)); return id; };
+                    self.clearTimeout = id => live.has(id) ? live.delete(id) : ct.call(self, id);
+                    let busy = 0; const slow = (G, k) => { const f = G?.prototype[k]; if (f) G.prototype[k] = function (...a) { if (!busy) { busy = 1; const t = performance.now(); while (performance.now() - t < 3) { /* a slow frame */ } queueMicrotask(() => { busy = 0; }); } return f.apply(this, a); }; };
+                    for (const k of ['drawArrays', 'drawElements']) slow(self.WebGL2RenderingContext, k); })();`;
+                const Real = window.Worker;
+                window.Worker = function (url, opts) {
+                    const u = JSON.stringify(String(new URL(url, location.href)));
+                    return new Real(URL.createObjectURL(new Blob([opts?.type === 'module' ? `${patch}\nawait import(${u});` : `${patch}\nimportScripts(${u});`], {type: 'text/javascript'})), opts);
+                };
+            });
+            await own.goto(`${origin}/style.json`);
+            return own.evaluate(async () => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:10'}));
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const P = [10.01, 50.005], m = new mod.Map({container: el, renderer: 'worker', attributionControl: false, center: [10, 50], zoom: 11, fadeDuration: 0,
+                    style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: P}}},
+                        layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'c', type: 'circle', source: 'p', paint: {'circle-color': '#f00', 'circle-radius': 6}}]}});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+                const cv = m.getCanvas(), g = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(cv.width, cv.height) : Object.assign(document.createElement('canvas'), {width: cv.width, height: cv.height})).getContext('2d', {willReadFrequently: true}), r = cv.width / el.clientWidth;
+                const times = [], offs = [];
+                // (Each `render` also reads the circle near where `project()` puts it: the canvas shows the frame of this `render`.)
+                m.on('render', () => {
+                    times.push(performance.now());
+                    const p = m.project(P), R = Math.ceil(24 * r), x0 = Math.round(p.x * r) - R, y0 = Math.round(p.y * r) - R;
+                    g.clearRect(0, 0, cv.width, cv.height); g.drawImage(cv, 0, 0);
+                    const d = g.getImageData(x0, y0, 2 * R + 1, 2 * R + 1).data;
+                    let sw = 0, sx = 0, sy = 0;
+                    for (let i = 0; i < d.length; i += 4) { const w = Math.max(0, d[i] - d[i + 1]) / 255; if (w > 0.1) { const k = i / 4; sw += w; sx += w * (x0 + k % (2 * R + 1) + 0.5); sy += w * (y0 + Math.floor(k / (2 * R + 1)) + 0.5); } }
+                    offs.push(sw < 5 ? Infinity : Math.hypot(sx / sw / r - p.x, sy / sw / r - p.y));
+                });
+                await new Promise(r => { m.once('moveend', r); m.easeTo({center: [10.02, 50.01], duration: 2000}); setTimeout(r, 30000); });
+                const renderer = m.renderer;
+                m.remove();
+                return {renderer, renders: times.length, perSecond: +((times.length - 1) * 1000 / (times.at(-1) - times[0])).toFixed(1),
+                    over2px: offs.filter(v => v > 2).length, worst: +Math.max(0, ...offs).toFixed(2)};
+            });
+        })().catch(e => ({error: String(e)}));
+        await own.close();
+        check(name4621, rate.renderer === 'worker' && rate.perSecond > 35 && rate.over2px <= rate.renders / 10, JSON.stringify(rate));
+    }
 
     // Queries read tile data directly: no layer needs to draw the feature, and the place need not be on screen.
     await settle(page);

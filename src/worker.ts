@@ -157,22 +157,36 @@ scope.onmessage = e => {
         // got the frame before. WebKit did so in each frame (#4192), and Chromium on a busy page in about one frame of
         // forty (#4480). The first `frame` goes at once: the first read of the canvas in WebKit is blank anyway, and the
         // page reads it as early as it can for the reads at `idle` (`firstRead` in map.ts, #965).
-        let engine: Engine, frames = 0, late = 0, drawn = 0;
+        // An animation frame of the engine can start before the task that posts the `frame` of the frame before (#4621). The
+        // picture of that frame has gone to the page at the end of its task, so `ahead` posts the waiting messages at once,
+        // and the engine draws the next frame in this animation frame: its picture reaches the page at the end of this task,
+        // after the page has fired `render` for the one before. It does so only while the last `frame` went less than 100 ms
+        // ago, and the page answered it within 4 ms and in less time than the engine took to draw the last frame (`lag`, in
+        // ms of `Date.now()`, which the answer carries): then the `render` listeners of the page have ended before the next
+        // picture can reach it. (A page with a light `render` listener answered in 1.2 ms on the Galaxy S21, the median, and
+        // in at most 3.5 ms in Chromium with the CPU of the page slowed eight times.) A busy page, or one whose listeners
+        // take longer, could still be in a task when the next picture arrives, and then the engine holds the frame as before
+        // (#4457, #4480). The `frame` of the new frame waits for the answer as usual (`frames`), so that the page never has
+        // more than one `frame` without an answer. The messages that wait (`wait`) start with a `frame`, and a timer whose
+        // list `ahead` has already posted posts nothing.
+        let engine: Engine, frames = 0, drawn = 0, wait: object[] = [], sent = 0, lag: number;
+        const flush = (q = wait) => q == wait && (wait = [], sent = Date.now(), q.map(ev => scope.postMessage(ev)));
         const emit = (ev: {type: string}) => {
             if (ev.type == 'idle') seen();
             if (ev.type == 'frame' && frames++) frames = 2;
-            else if (late || ev.type == 'frame' && drawn++) { late++; setTimeout(() => { late--; scope.postMessage(ev); }); }
-            else scope.postMessage(ev);
+            else if (wait.length || ev.type == 'frame' && drawn++) { if (wait.push(ev) < 2) setTimeout(flush, 0, wait); }
+            else { if (ev.type == 'frame') sent = Date.now(); scope.postMessage(ev); }
             // (The engine draws no frame until the page has answered this one, #4457.)
             if (ev.type == 'frame' && engine) engine.held = true;
         };
         const seen = () => { if (frames > 1) { frames = 0; emit({type: 'frame'}); } };
+        const ahead = (took: number) => lag < 4 && lag < took && Date.now() - sent < 100 && wait[0] && flush();
         // (The code of a part that the page fetched still comes after the engine has started: #1849.)
         scope.onmessage = ev => {
-            if (ev.data === 0) { if (frames > 1) seen(); else { frames = 0; engine?.release(); } }
+            if (ev.data > 0) { lag = ev.data - sent; if (frames > 1) seen(); else { frames = 0; engine?.release(); } }
             else if (ev.data.role === 'part') given(ev.data.name).done(ev.data.code); else after(ev.data.style, () => engine.command(ev.data));
         };
-        after(m.options.style, () => { try { engine = new Engine(m.canvas, m.options, m.ports.map((p: MessagePort) => new PortBackend(p)), emit); } catch (err) { fatal(err as Error); } });
+        after(m.options.style, () => { try { engine = new Engine(m.canvas, m.options, m.ports.map((p: MessagePort) => new PortBackend(p)), emit); engine.ahead = ahead; } catch (err) { fatal(err as Error); } });
     }
 };
 

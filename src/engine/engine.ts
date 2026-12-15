@@ -1776,16 +1776,20 @@ export class Engine {
         this.scheduled = true;
         // (A resize draws its frame at once. When nothing has asked for a frame since that frame started, the frame
         // that was asked for before it would draw the same picture a second time.)
-        raf(() => { this.scheduled = false; this.idleSend?.(); if (this.wants !== this.served) { if (this.held) this.owed = true; else this.frame(); } });
+        raf(() => { this.scheduled = false; this.idleSend?.(); if (this.wants !== this.served) { if (this.held && !this.ahead?.(this.took)) this.owed = true; else this.frame(); } });
     }
     /**
      * True while the page has not answered the last `frame` (see `emit` in worker.ts): a frame drawn then would reach the
      * canvas before the page has fired `render` with the camera of the frame before, and the picture ran up to three frames
      * ahead of `project()` on a busy page (#4457). The frame waits, and `release` asks for it again when the answer comes.
      * (In the next animation frame: in Chromium a frame drawn in the task of the answer reached the canvas after its `frame`
-     * report, and the page read the picture before.)
+     * report, and the page read the picture before.) When the `frame` of the frame before still waits for its task, `ahead`
+     * posts it at once and returns a true value when the frame may be drawn now (see `ahead` in worker.ts, #4621). It gets
+     * the time in ms that the last frame took to draw (`took`).
      */
     held = false;
+    ahead?: (took: number) => unknown;
+    private took = 0;
     private owed = false;
     release() {
         this.held = false;
@@ -3009,7 +3013,7 @@ export class Engine {
         const st = this.stats, end = performance.now();
         // (The code of the queries also starts to load after the second frame, so that the first query of a busy main thread does not wait for the three requests in a row; #2342.)
         if (++st.frames === 2 && !this.partsSent.has('query')) this.needQueries().catch(() => {});
-        st.cpu += end - began;
+        st.cpu += this.took = end - began;
         if (!st.since) st.since = began;
         else if (end - st.since >= 1000) {
             this.emit({type: 'stats', fps: st.frames / ((end - st.since) / 1000), frameMs: st.cpu / st.frames, labels: labels.length});

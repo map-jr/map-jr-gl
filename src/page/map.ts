@@ -1097,8 +1097,9 @@ export class Map {
             if (!this.drew) this.firstRead();
             this.drew = true; // (an engine reports its first frame also when the page did not ask for frames)
             this.fire('render');
-            // (The engine worker sends the next `frame` after this answer, #4063: see `emit` in worker.ts.)
-            this.workers[0]?.postMessage(0);
+            // (The engine worker sends the next `frame` after this answer, #4063: see `emit` in worker.ts. The answer is the time
+            // of the page, so that the worker knows how fast the page answers, #4621.)
+            this.workers[0]?.postMessage(Date.now());
         } else if (e.type === 'source') {
             if (!e.loaded) this.loadedSources.delete(e.source);
             else if (e.v === this.sourceRules.get(e.source)?.v) {
