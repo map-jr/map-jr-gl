@@ -255,7 +255,7 @@ export class Map {
      * loaded show at once until its `raster-fade-duration` is set again. A source whose fade is not above 0 is in `noFade`.
      */
     private sourceFade?: Record<string, unknown>;
-    private dpr = 1;
+    protected dpr = 1;
     private isLoaded = false;
     private moving = false;
     protected ready = false;
@@ -307,7 +307,7 @@ export class Map {
     /** A count for each image name. It goes up when the image is added or removed, so that an image that was still loading knows that it is too late. */
     private imageTurns = new globalThis.Map<string, number>();
     /** The images that are SVG templates, by name. `count` is the number of variants that the engine asked for. */
-    private templates = new globalThis.Map<string, {svg: string; options: ImageOptions; slots: string[]; count: number; failed?: boolean}>();
+    protected templates = new globalThis.Map<string, {svg: string; options: ImageOptions; slots: string[]; count: number; failed?: boolean}>();
     private sendTemplates(changed: string, rebuild: boolean) {
         this.post({type: 'templates', slots: Object.fromEntries([...this.templates].map(([name, t]) => [name, t.slots])), changed: [changed], rebuild});
     }
@@ -367,7 +367,7 @@ export class Map {
     }
     private imageTurn(name: string) { const turn = (this.imageTurns.get(name) ?? 0) + 1; this.imageTurns.set(name, turn); return turn; }
     private imageResolver: ((id: string, later?: boolean) => void | Promise<void>) | null = null;
-    private tilesLoaded = false;
+    protected tilesLoaded = false;
     /** Only jumps and new data of GeoJSON sources have been sent since the last `idle`: the camera reports then say whether tiles are missing (#4431). */
     private onlyJumps = false;
     /** From a jump to the next frame of the page, as in MapLibre GL JS, where `_update` marks the sources dirty until the next render (#4431). The timer ends it in a hidden page. */
@@ -402,7 +402,7 @@ export class Map {
      */
     private awaitingRest = false;
     /** The sources whose tiles for the view are all loaded, as the engine tells it. */
-    private loadedSources = new Set<string>();
+    protected loadedSources = new Set<string>();
     private sourceRules = new globalThis.Map<string, {text: string; data: unknown; v: number}>();
     private sourceVersion = 0;
     /** Global state values set at runtime, on top of the style's defaults. (No prototype: "__proto__" is a name like any other, #3577.) */
@@ -1575,7 +1575,7 @@ export class Map {
         return Promise.race([answer, new Promise<boolean>(r => setTimeout(r, timeout, false))]);
     }
 
-    private limits(keep?: boolean) { this.post({type: 'limits', keep, minZoom: this.tr.minZoom, maxZoom: this.tr.maxZoom, maxPitch: this.tr.maxPitch, minPitch: this.tr.minPitch, maxBounds: this.tr.maxBounds, worldCopies: this.tr.worldCopies, aniso: this.tr.aniso}); return this; }
+    protected limits(keep?: boolean) { this.post({type: 'limits', keep, minZoom: this.tr.minZoom, maxZoom: this.tr.maxZoom, maxPitch: this.tr.maxPitch, minPitch: this.tr.minPitch, maxBounds: this.tr.maxBounds, worldCopies: this.tr.worldCopies, aniso: this.tr.aniso}); return this; }
     /**
      * Sets whether copies of the world are drawn beside it, as in MapLibre GL JS. With `false`, the view stays inside
      * -180 to 180 degrees of longitude, no tiles of other copies are loaded or drawn, and markers and popups stay at the
@@ -1596,8 +1596,6 @@ export class Map {
         this.post({type: 'scale', scale: scaleOf(scale)});
         return this;
     }
-    /** Returns whether copies of the world are drawn beside it. */
-    getRenderWorldCopies() { return this.tr.worldCopies; }
     /**
      * Only in this library: sets the faint grid where the map has no tile to draw yet (the
      * option `loadingGrid`). `true` takes the color from the background of the style, a CSS color sets it, and `false` turns it off.
@@ -1659,16 +1657,6 @@ export class Map {
     getMaxPitch() { return this.tr.maxPitch; }
     /** Returns the smallest pitch that the user can reach, in degrees. */
     getMinPitch() { return this.tr.minPitch; }
-    /**
-     * Sets the smallest pitch that the user can reach, in degrees, from 0 to the largest pitch.
-     * @param p The pitch. `undefined` or `null` restores the default, 0.
-     */
-    setMinPitch(p?: number | null) {
-        p ??= 0;
-        if (!(p >= 0 && p <= this.tr.maxPitch)) throw new Error(`[map-jr-gl] E1245 setMinPitch(${p}): the pitch must be between 0 and the largest pitch, ${this.tr.maxPitch}. Pass a value in that range, or raise the largest pitch with setMaxPitch first.`);
-        this.tr.minPitch = p;
-        return this.limits();
-    }
     /** Keeps the map center inside a box (`[[west, south], [east, north]]`), or lifts the restriction with `null`. */
     setMaxBounds(bounds?: LngLatBoundsInput | null) {
         // The corners are kept as given (as MapLibre keeps them): a west edge east of the east edge crosses the antimeridian.
@@ -1681,26 +1669,9 @@ export class Map {
     }
     /** Returns the box that the map center stays in, or `null` when there is none. */
     getMaxBounds() { const b = this.tr.maxBounds; return b && {getWest: () => b[0], getSouth: () => b[1], getEast: () => b[2], getNorth: () => b[3], toArray: () => [[b[0], b[1]], [b[2], b[3]]]}; }
-    /** Returns the ratio of device pixels to CSS pixels that the canvas uses. */
-    getPixelRatio() { return this.dpr; }
-    /** Returns the elevation of the ground at a position in meters, multiplied by the exaggeration as in MapLibre GL JS, or `null` without 3D terrain. */
-    queryTerrainElevation(lngLat: LngLatLike): number | null {
-        const [lng, lat] = toLngLat(lngLat);
-        return this.tr.heightAt ? this.tr.heightAt(this.tr.proj.x(lng, lat), this.tr.proj.y(lng, lat)) : null;
-    }
-    /**
-     * Whether the data of one source is loaded for the current view. As in MapLibre, an id that the style does not have
-     * fires `error`, and the result is `undefined` then.
-     */
-    isSourceLoaded(id: string): boolean {
-        if (!this.rawStyle?.sources[id]) { this.fire('error', {error: new Error(`There is no source with ID "${id}"`)}); return undefined!; }
-        return !!this.resolved?.sources[id] && (this.tilesLoaded || this.loadedSources.has(id));
-    }
-    /** Loads the tiles of a source again, for example after the data behind its URL changed. */
-    refreshTiles(sourceId: string) { this.unloaded(sourceId); this.post({type: 'refresh', source: sourceId}); return this; }
     /** The data of a source changed: the source is not loaded until the engine says so. */
     /** `data`: new data of a GeoJSON source, which keeps what `onlyJumps` says until the data is sent (the camera reports wait for it). */
-    private unloaded(id: string, data?: boolean) { this.loadedSources.delete(id); this.tilesLoaded = false; if (data) this.dataSeq = Infinity; else this.onlyJumps = false; }
+    protected unloaded(id: string, data?: boolean) { this.loadedSources.delete(id); this.tilesLoaded = false; if (data) this.dataSeq = Infinity; else this.onlyJumps = false; }
     /** Whether the style has loaded. (A move to this thread for a custom layer keeps the style: no `style.load` follows it; #1992.) */
     isStyleLoaded() { return this.ready || this.restarting && this.movingToMain; }
     /** Whether the tiles of the current view have loaded. */
@@ -2099,19 +2070,8 @@ export class Map {
     setSprite(url: string | SpriteInput[] | null) { return this.editStyle(s => { if (url) s.sprite = url; else delete s.sprite; }); }
     /** Returns the `terrain` of the style, or `null` when the map has no 3D terrain. */
     getTerrain(): {source: string; exaggeration?: number} | null { return this.rawStyle?.terrain ?? null; }
-    /** Sets the light on buildings: its anchor, position (distance, azimuth, polar angle), color and intensity. */
-    setLight(light: {anchor?: 'map' | 'viewport'; position?: [number, number, number]; color?: string; intensity?: number}) {
-        return this.editStyle(s => { s.light = {...s.light, ...light}; });
-    }
-    /** Sets the sky above the horizon and the fog on 3D terrain (the `sky` of the style); `null` removes them. */
-    setSky(sky?: Record<string, unknown> | null) {
-        // As in MapLibre GL JS, removing a sky leaves `sky: null` in the style, and removing none changes nothing.
-        return this.editStyle(s => { if (sky) s.sky = {...sky}; else if (s.sky !== undefined) s.sky = null; });
-    }
     /** @internal Replaces the `sky`, `light` or `transition` of the style, or removes it with `null` or `undefined`: the fields of the description of the same names (#4136). */
     setStyleRoot(key: 'sky' | 'light' | 'transition', value: unknown) { return this.editStyle(s => { if (value == null) delete s[key]; else s[key] = value; }); }
-    /** The `sky` of the style: `undefined` when the style has none, and `null` after `setSky(null)` removed it. */
-    getSky(): Record<string, unknown> | null | undefined { return this.rawStyle?.sky; }
     /** A source or a style that cannot be used: the map reports it, and draws the rest of the style or keeps its style. */
     private sourceFailed = (error: unknown) => { const sourceId = (error as {sourceId?: string})?.sourceId; this.fire('error', {error, ...sourceId && {sourceId}}); };
     /**
@@ -2404,7 +2364,7 @@ export class Map {
 
     // ---- controls ----
     private corners: Partial<Record<ControlPosition, HTMLElement>> = {};
-    private controls = new globalThis.Map<Control, HTMLElement>();
+    protected controls = new globalThis.Map<Control, HTMLElement>();
     addControl(control: Control, position?: ControlPosition) {
         const pos = position ?? control.getDefaultPosition?.() ?? 'top-right';
         const corner = this.corners[pos];
@@ -2420,8 +2380,6 @@ export class Map {
         if (this.controls.delete(control)) control.onRemove(this);
         return this;
     }
-    /** Whether the map has this control. */
-    hasControl(control: Control) { return this.controls.has(control); }
 
     // ---- fonts and images ----
     /** Only in this library: loads more web fonts for labels after the map is created. See the option `fonts`. */
@@ -2450,7 +2408,7 @@ export class Map {
      * `variant`: the image is one variant of a template, and the function says whether its template is still the one
      * that the map has. A variant is not an image that the page added, and it is not looked at for slots.
      */
-    private async putImage(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: () => boolean, update?: boolean): Promise<this> {
+    protected async putImage(name: string, source: Parameters<Map['addImage']>[1], options: ImageOptions, variant?: () => boolean, update?: boolean): Promise<this> {
         if (!update) this.sendUpdates();
         this.checkPixels(name, source);
         let drawable: CanvasImageSource | undefined, width = options.width, height = options.height, sourceWidth = 0, w = 0, h = 0;
@@ -2557,28 +2515,11 @@ export class Map {
         this.post({type: 'removeImage', name});
         return this;
     }
-    /**
-     * Replaces the pixels of an image added earlier, keeps its options (stretch, content, sdf) and returns a promise of the map; MapLibre GL JS returns the map. As MapLibre GL JS
-     * does. When the new pixels have the size of the old ones, they are copied into the texture in place and the map
-     * redraws without placing its icons again. Another size replaces the image as `addImage` would. (#949)
-     * Pixels and drawables go to the map at the end of the task: of several calls in one task, only the last is sent (#979).
-     */
-    updateImage(name: string, source: Parameters<Map['addImage']>[1]) {
-        if (!this.imageNames.has(name)) throw new Error(`There is no image with ID "${name}"`);
-        this.checkPixels(name, source, 'updateImage');
-        if (this.templates.has(name) || typeof source === 'string' && source.trimStart().startsWith('<') && templateSlots(source).length) return this.removeImage(name).addImage(name, source, this.imageInputs.get(name)?.[1]);
-        // Pixels and drawables wait for the end of the task: of several calls in one task, only the last is scaled,
-        // premultiplied and sent (#979). Any other command sends them first, so the order stays.
-        if (typeof source === 'string' || 'data' in source && typeof (source.data as {length?: unknown})?.length !== 'number') return this.putImage(name, source, this.imageInputs.get(name)?.[1] ?? {}, undefined, true);
-        if (!this.updates.size) queueMicrotask(() => this.sendUpdates());
-        this.updates.set(name, source);
-        return Promise.resolve(this);
-    }
     /** The sources that `updateImage` got in this task, by image name (see `updateImage`). */
-    private updates = new globalThis.Map<string, Parameters<Map['addImage']>[1]>();
+    protected updates = new globalThis.Map<string, Parameters<Map['addImage']>[1]>();
     /** Two canvases that scale images: one holds raw pixels, and the other draws at the stored size. */
     private scratch: HTMLCanvasElement[] = [];
-    private sendUpdates() {
+    protected sendUpdates() {
         if (!this.updates.size) return;
         const list = [...this.updates];
         this.updates.clear();
