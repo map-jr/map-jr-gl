@@ -1,8 +1,8 @@
 // The checks of the demo map: the CSS of the controls, marker hover and click, easeTo, frames while the page is
 // blocked, querySource, attribution, addImage. test/interact.mjs runs them in each renderer, on the page of the
 // demo (see docs/development.md).
-import {out, check, settle, shared} from './setup.mjs';
-import {browserName} from '../launch.mjs';
+import {out, check, skip, settle, shared, browser, origin} from './setup.mjs';
+import {browserName, noWorkerRender} from '../launch.mjs';
 
 export default async function demoMap({page, mode, workerCan}) {
     // As in MapLibre's CSS, the controls take the font of the map's container, and an interactive map shows `grab` (#211).
@@ -187,6 +187,47 @@ export default async function demoMap({page, mode, workerCan}) {
     }, mode).catch(e => ({error: String(e)}));
     check(`[${mode}] on a page whose render listener is busy for 40 ms, an ease fires no more move events than render events: the canvas is not ahead of the camera (#4457)`,
         pace.move >= 3 && pace.move <= pace.render + 1, JSON.stringify(pace));
+
+    // #4621: when an animation frame of the worker starts before the task that posts the `frame` of the frame before, the
+    // worker posts that `frame` at once and draws the next frame in this animation frame, while the page answers quickly.
+    // Before, it held that frame for the answer and drew only in the animation frame after (#4457), so that a phone whose
+    // frames end late in the vsync lost a vsync now and then. In the page of this check, each timer of 0 ms of a worker runs
+    // only after the next animation frame of the worker, so that each `frame` goes late. A light `render` listener then
+    // got 30 `render` events a second without the change (every second vsync) and 60 with it, in Chromium on an M4.
+    const name4621 = `[${mode}] with a light render listener, a frame whose report goes after the next animation frame of the worker does not cost a vsync (#4621)`;
+    if (mode !== 'worker') { /* (the main renderer draws and reports in one task) */ }
+    else if (!workerCan) skip(name4621, noWorkerRender);
+    else {
+        const own = await browser.newPage({viewport: {width: 1000, height: 700}});
+        const rate = await (async () => {
+            await own.addInitScript(() => {
+                const patch = `(() => { const raf = self.requestAnimationFrame, st = self.setTimeout, ct = self.clearTimeout; if (!raf) return; const live = new Set(); let n = 1e6;
+                    self.setTimeout = function (cb, ms, ...a) { if (ms) return st.call(self, cb, ms, ...a); const id = ++n; live.add(id); raf.call(self, () => st.call(self, () => { if (live.delete(id)) cb(...a); }, 0)); return id; };
+                    self.clearTimeout = id => live.has(id) ? live.delete(id) : ct.call(self, id); })();`;
+                const Real = window.Worker;
+                window.Worker = function (url, opts) {
+                    const u = JSON.stringify(String(new URL(url, location.href)));
+                    return new Real(URL.createObjectURL(new Blob([opts?.type === 'module' ? `${patch}\nawait import(${u});` : `${patch}\nimportScripts(${u});`], {type: 'text/javascript'})), opts);
+                };
+            });
+            await own.goto(`${origin}/style.json`);
+            return own.evaluate(async () => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:500px;z-index:10'}));
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const m = new mod.Map({container: el, renderer: 'worker', attributionControl: false, center: [10, 50], zoom: 11, fadeDuration: 0,
+                    style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+                const times = [];
+                m.on('render', () => times.push(performance.now()));
+                await new Promise(r => { m.once('moveend', r); m.easeTo({center: [10.2, 50.1], duration: 2000}); setTimeout(r, 30000); });
+                const renderer = m.renderer;
+                m.remove();
+                return {renderer, renders: times.length, perSecond: +((times.length - 1) * 1000 / (times.at(-1) - times[0])).toFixed(1)};
+            });
+        })().catch(e => ({error: String(e)}));
+        await own.close();
+        check(name4621, rate.renderer === 'worker' && rate.perSecond > 45, JSON.stringify(rate));
+    }
 
     // Queries read tile data directly: no layer needs to draw the feature, and the place need not be on screen.
     await settle(page);
