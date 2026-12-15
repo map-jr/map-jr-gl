@@ -88,3 +88,19 @@ test('a line of a GeoJSON tile of z1 shown at z4 has its anchors from the offset
         assert.ok(Math.abs(n - Math.round(n)) < 1e-3, `the anchor at ${x} is not a whole number of spacings from ${100 + offset}`);
     }
 });
+
+test('lines of an over-zoomed tile are joined in each square, and a joined line keeps the place of its first feature in the square, as in MapLibre GL JS (#4583)', () => {
+    // A z14 tile shown at z16 is cut into 4 squares a side. Two roads "main" cross the square x 2, y 3: the lower one is the
+    // second feature, and the upper one is the third. The upper one meets the first feature end to end, but the first lies
+    // outside the square and its buffer. MapLibre GL JS cuts the features to the square before it joins them, so the upper
+    // road keeps the place of the third feature, and the anchors of the lower road come first and win where the two collide.
+    const z = 14, tx = 8802, ty = 5374, n = 2 ** z;
+    const lngOf = (x: number) => x / n * 360 - 180, latOf = (y: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI;
+    const road = (...points: number[][]) => ({type: 'Feature', properties: {class: 'main'}, geometry: {type: 'LineString', coordinates: points.map(([x, y]) => [lngOf(tx + x), latOf(ty + y)])}});
+    const features = [road([0.49, 0.8], [0.05, 0.8]), road([0.49, 0.85], [0.74, 0.85]), road([0.74, 0.8], [0.49, 0.8])];
+    const layer = compileLayer({id: 'c', type: 'symbol', source: 'g', layout: {'symbol-placement': 'line', 'symbol-spacing': 60, 'text-field': '{class}', 'text-size': 16}} as any)!;
+    const data = sliceGeoJSON(prepareGeoJSON({type: 'FeatureCollection', features} as any), z, tx, ty);
+    const out = lineLabels(buildTile(data, z, [layer], 16, undefined, undefined, undefined, 22).labels.c, new EstimateShaper() as any, undefined, 22, () => [2 * 4 + 3]);
+    assert.ok(out.some(l => Math.abs(l.y - 0.8 * 4096) < 2) && out.some(l => Math.abs(l.y - 0.85 * 4096) < 2), `anchors on both roads: ${out.map(l => l.y).join()}`);
+    assert.ok(Math.abs(out[0].y - 0.85 * 4096) < 2, `the first anchor is on the upper road, at y ${out[0].y}`);
+});

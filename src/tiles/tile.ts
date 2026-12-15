@@ -359,7 +359,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         if (L.type === 'symbol') {
             const labels: LabelSrc[] = [], keys: number[] = [], sorted = p.sortKey.dd || p.sortKey.eval(zl) !== 0;
             type Piece = {base: any; /** What the labels have behind them: `base`, or the values of the feature in front of those of the layer (see `alikeBehind`). */ behind: object; ring: number[]; type: number; along: boolean | 'center'; spacing: number; key: number; sizeMax: number; /** The larger `text-size` at `zl` and at `zl1` (see `window`). */ wide: number};
-            const pieces: Piece[] = [], starts = new Map<string, Piece>(), ends = new Map<string, Piece>();
+            const pieces: Piece[] = [];
             // (The icons of `IconBatch`. The layer gives them one anchor, offset, alignment and color, and no order.)
             // (`symbol-height-offset` and `symbol-height-anchor` at a point: see `LabelSrc.lift`.)
             const liftAbs = p.liftFrom.eval(zl) === 'absolute' || undefined, lifts = liftAbs || p.lift.dd || !!p.lift.eval(zl);
@@ -406,27 +406,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                         if (f.type === 3 && along && ring.length > 2 && (ring[0] !== ring[ring.length - 2] || ring[1] !== ring[ring.length - 1])) ring.push(ring[0], ring[1]);
                         const piece: Piece = {base, behind: base, ring, type: f.type, along: along && (placement === 'line' || 'center'), spacing, key, sizeMax, wide};
                         pieces.push(piece);
-                        // A road often comes as several short lines, each too short for its name. As in MapLibre, lines with
-                        // the same text that meet end to end are joined to one line before the labels are made.
-                        if (placement === 'line' && text && f.type === 2 && piece.ring.length > 3) {
-                            const r = piece.ring, n = r.length, from = `${text}|${r[0]},${r[1]}`, to = `${text}|${r[n - 2]},${r[n - 1]}`;
-                            const before = ends.get(from), after = starts.get(to);
-                            if (before && after && before !== after) {
-                                before.ring = before.ring.concat(r.slice(2), after.ring.slice(2));
-                                ends.delete(from); starts.delete(to);
-                                const an = after.ring.length;
-                                ends.set(`${text}|${after.ring[an - 2]},${after.ring[an - 1]}`, before);
-                                piece.ring = after.ring = [];
-                            } else if (before) {
-                                before.ring = before.ring.concat(r.slice(2));
-                                ends.delete(from); ends.set(to, before);
-                                piece.ring = [];
-                            } else if (after) {
-                                after.ring = r.concat(after.ring.slice(2));
-                                starts.delete(to); starts.set(from, after);
-                                piece.ring = [];
-                            } else { starts.set(from, piece); ends.set(to, piece); }
-                        }
+                        // (Lines with the same text that meet end to end are joined when the labels are placed: see `squareLines`.)
                         start = end;
                     }
                 }
@@ -434,7 +414,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (pieces.length > 1) alikeBehind(pieces);
             for (const {base, behind, ring, type, along, spacing, key, sizeMax, wide} of pieces) {
                 // (As in MapLibre GL JS, a point has no anchor along a line: `line` and `line-center` place nothing at it.)
-                if (!ring.length || along && type === 1) continue; // (an empty ring is joined to another line)
+                if (!ring.length || along && type === 1) continue;
                 const text = base.text;
                 // Enough line either side of the anchor to lay the text along it at this tile's own zoom (8 tile units per pixel).
                 const window = along && text && !base.upright ? text.length * wide * 0.7 * 8 * 0.6 + 200 : 0;
