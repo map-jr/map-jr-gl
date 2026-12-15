@@ -6,6 +6,9 @@
   the page of the site that shows it in a frame sends the document of the frame with postMessage, and this page
   replaces itself with that document as a blob: URL. The document keeps the origin of this page, so the code in it is
   not at the origin of the site and cannot reach the page, its storage or its cookies.
+  The document carries a <base href> of the site (app/utils/map-frame.ts), because a blob: URL has no base of its own: a
+  relative URL in the code resolves to the site, at another origin than this page, so the browser lets the code read
+  only what the site sends CORS headers for (/lib/).
   The page answers only its parent, and only in a frame. Who can be the parent is limited by frame-ancestors (_headers).
 -->
 <script>
