@@ -188,6 +188,28 @@ export default async function demoMap({page, mode, workerCan}) {
     check(`[${mode}] on a page whose render listener is busy for 40 ms, an ease fires no more move events than render events: the canvas is not ahead of the camera (#4457)`,
         pace.move >= 3 && pace.move <= pace.render + 1, JSON.stringify(pace));
 
+    // #4621: the worker draws a frame that waited for the page's answer as soon as the answer comes. A `render` listener
+    // busy for 20 ms answers after the next animation frame of the worker has started, and a frame that then waited for
+    // the animation frame after it came every second vsync at best: at most 30 `render` events a second at 60 Hz.
+    if (mode === 'worker') {
+        const rate = await page.evaluate(async () => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'rate-4621', style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:10000'}));
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const m = new mod.Map({container: el, renderer: 'worker', attributionControl: false, center: [10, 50], zoom: 11, fadeDuration: 0,
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+            try {
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+                const times = [];
+                m.on('render', () => { times.push(performance.now()); const t = performance.now(); while (performance.now() - t < 20) { /* a slow page */ } });
+                await new Promise(r => { m.once('moveend', r); m.easeTo({center: [10.2, 50.1], duration: 2000}); setTimeout(r, 30000); });
+                const span = times.at(-1) - times[0];
+                return {renders: times.length, perSecond: +((times.length - 1) * 1000 / span).toFixed(1)};
+            } finally { m.remove(); el.remove(); }
+        }).catch(e => ({error: String(e)}));
+        // (Measured on the M4 in Chromium: 49.2 a second with the fix and 30.0 without, two runs each.)
+        check(`[${mode}] with a render listener busy for 20 ms, the worker draws more than one frame for every two vsyncs (#4621)`, rate.perSecond > 34, JSON.stringify(rate));
+    }
+
     // Queries read tile data directly: no layer needs to draw the feature, and the place need not be on screen.
     await settle(page);
     const q = await page.evaluate(async () => {
