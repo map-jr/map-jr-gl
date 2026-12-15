@@ -332,29 +332,57 @@ export function covering(tr: Transform, minzoom: number, maxzoom: number, tileSi
     const seen: number[][] = [];
     for (const sx of [0, 0.5, 1]) for (const sy of [0, 0.5, 1]) seen.push(toMerc(tr, sx * tr.width, sy * tr.height));
     const has = (x: number, y: number, n: number, p: number[]) => { const px = (p[0] - Math.floor(p[0])) * n, py = p[1] * n; return px >= x && px <= x + 1 && py >= y && py <= y + 1; };
+    // The points of a tile, x, y and z after each other (5 x 5 samples, up to two poles and a row past the edge), and its
+    // clip coordinates for a point and a lift. They are filled anew for each tile before its children are visited.
+    const pt = new Float64Array(32 * 3), sa = new Float64Array(5), ca = new Float64Array(5), m = f.m, h = f.horizon;
+    let c0 = 0, c1 = 0, c2 = 0;
+    const clip = (o: number, lift: number) => {
+        const k = 1 + lift, x = pt[o] * k, y = pt[o + 1] * k, z = pt[o + 2] * k;
+        c0 = m[0] * x + m[4] * y + m[8] * z + m[12]; c1 = m[1] * x + m[5] * y + m[9] * z + m[13]; c2 = m[3] * x + m[7] * y + m[11] * z + m[15];
+    };
+    // A row of five points of the tile at Mercator y `my`, from the sines and cosines of the longitudes in sa and ca (as `sphere`).
+    const row = (my: number, at: number, step: number) => {
+        const e = Math.exp(PI - my * 2 * PI), c = 2 * e / (e * e + 1), py = (e * e - 1) / (e * e + 1);
+        for (let i = 0; i <= 4; i++, at += step) { pt[at] = sa[i] * c; pt[at + 1] = py; pt[at + 2] = ca[i] * c; }
+    };
     const visit = (z: number, x: number, y: number) => {
-        const n = 2 ** z, pts: number[][] = [];
+        const n = 2 ** z;
         // Sample points of the tile (5 x 5, and the pole for a tile at the edge of the world). A tile is in view when one
         // of them is on the near side of the horizon and on the screen, or when it has a place under the screen.
-        for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) pts.push(sphere((x + i / 4) / n, (y + j / 4) / n));
-        if (y === 0) pts.push([0, 1, 0]);
-        if (y === n - 1) pts.push([0, -1, 0]);
-        const inView = seen.some(p => has(x, y, n, p)) || pts.some(p => {
-            if (dot(p, f.horizon) + f.horizon[3] < -1e-3) return false;
-            const c = clipOf(f, p);
-            return c[2] > 1e-6 && Math.abs(c[0] / c[2]) <= 1 + margin && Math.abs(c[1] / c[2]) <= 1 + margin;
-        });
+        for (let i = 0; i <= 4; i++) { const a = ((x + i / 4) / n - 0.5) * 2 * PI; sa[i] = Math.sin(a); ca[i] = Math.cos(a); }
+        for (let j = 0; j <= 4; j++) row((y + j / 4) / n, j * 3, 15);
+        let np = 25;
+        if (y === 0) { pt[np * 3] = 0; pt[np * 3 + 1] = 1; pt[np * 3 + 2] = 0; np++; }
+        if (y === n - 1) { pt[np * 3] = 0; pt[np * 3 + 1] = -1; pt[np * 3 + 2] = 0; np++; }
+        let inView = seen.some(p => has(x, y, n, p));
+        for (let o = 0; !inView && o < np * 3; o += 3) {
+            if (pt[o] * h[0] + pt[o + 1] * h[1] + pt[o + 2] * h[2] + h[3] < -1e-3) continue;
+            clip(o, 0);
+            inView = c2 > 1e-6 && Math.abs(c0 / c2) <= 1 + margin && Math.abs(c1 / c2) <= 1 + margin;
+        }
+        if (!inView) return;
         // The tile is also left out when all of a hull around it is more than 60 pixels outside one edge of the view (#1922),
         // so that a label of a tile at the edge can still reach the screen. The hull has the sample points and a row 1/16 of
         // a tile past the edge toward the equator (where the parallel bows out of the hull), at the lowest ground of 3D
-        // terrain, and these points at the highest ground, lifted above the bulge of the sphere between them.
-        const lifts = [lo / EARTH, (1 + hi / EARTH) / Math.cos(PI / 2 ** (z + 1)) - 1], hull = [...pts, ...[0, 1, 2, 3, 4].map(i => sphere((x + i / 4) / n, (y < n / 2 ? y + 1 + 1 / 16 : y - 1 / 16) / n))];
-        if (!inView || z > 1 && [0, 1, 2, 3].some(k => hull.every(p => lifts.every(l => { const c = clipOf(f, p, l); return (k & 2 ? c[k & 1] : -c[k & 1]) > c[2] * edge[k & 1]; })))) return;
+        // terrain, and these points at the highest ground, lifted above the bulge of the sphere between them. Each point
+        // and lift is projected once: `outside` keeps the edges (left, top, right, bottom) that all points so far are outside.
+        if (z > 1) {
+            const l0 = lo / EARTH, l1 = (1 + hi / EARTH) / Math.cos(PI / 2 ** (z + 1)) - 1;
+            row((y < n / 2 ? y + 1 + 1 / 16 : y - 1 / 16) / n, np * 3, 3);
+            let outside = 15;
+            for (let o = 0; outside && o < (np + 5) * 3; o += 3) for (let t = 0; outside && t < 2; t++) {
+                clip(o, t ? l1 : l0);
+                const ex = c2 * edge[0], ey = c2 * edge[1];
+                outside &= (-c0 > ex ? 1 : 0) | (-c1 > ey ? 2 : 0) | (c0 > ex ? 4 : 0) | (c1 > ey ? 8 : 0);
+            }
+            if (outside) return;
+        }
         const ux = under[0] - Math.floor(under[0] - x / n + 0.5 - 0.5 / n), nearest = sphere(clamp(ux, x / n, (x + 1) / n), clamp(under[1], y / n, (y + 1) / n));
-        const near = Math.min(...[...pts, nearest].map(p => Math.hypot(p[0] - f.cam[0], p[1] - f.cam[1], p[2] - f.cam[2])));
+        let near = Math.hypot(nearest[0] - f.cam[0], nearest[1] - f.cam[1], nearest[2] - f.cam[2]);
+        for (let o = 0; o < np * 3; o += 3) near = Math.min(near, Math.hypot(pt[o] - f.cam[0], pt[o + 1] - f.cam[1], pt[o + 2] - f.cam[2]));
         // A tile far from the latitude of the center has other pixels on the sphere: Mercator tiles get smaller toward
-        // the poles, by the cosine of the latitude (pts[12] is the middle of the tile).
-        const cos = Math.max(1e-3, Math.sqrt(1 - pts[12][1] ** 2)) / Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * RAD);
+        // the poles, by the cosine of the latitude (the point 12 is the middle of the tile).
+        const cos = Math.max(1e-3, Math.sqrt(1 - pt[12 * 3 + 1] ** 2)) / Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * RAD);
         const wanted = Math.min(maxzoom, (round ? Math.round : Math.floor)(exact + Math.log2(unit / Math.max(near, 1e-9) * cos)));
         if (z >= maxzoom || z >= wanted) { if (z >= minzoom) out.push({z, x, y, w: 0, key: `${z}/${x}/${y}`, near}); return; }
         for (let i = 0; i < 4; i++) visit(z + 1, x * 2 + (i & 1), y * 2 + (i >> 1));
