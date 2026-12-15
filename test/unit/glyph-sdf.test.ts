@@ -17,3 +17,10 @@ test('the distance field of canvas glyphs searches a row in one pass and a colum
     // No pass searches rings of pixels: the first reads 2R + 1 pixels of a row, the second 2R + 1 of a column.
     assert.doesNotMatch(sdfFs, /8 \* r/);
 });
+
+test('the row pass keeps all 32 bits of the distance on GPUs with 16-bit mediump integers (#4607)', () => {
+    const row = SHADERS.glyphRow[1];
+    const output = /\bout highp uint (\w+);/.exec(row);
+    assert.ok(output, 'the row texture needs a high precision integer output');
+    assert.ok(row.includes(`${output[1]} = floatBitsToUint(best)`));
+});

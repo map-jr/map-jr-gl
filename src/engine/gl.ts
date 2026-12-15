@@ -416,7 +416,8 @@ void main() {
 void main() { v_src = a_v.zw; v_box = a_box; v_res = int(a_res); gl_Position = vec4(a_v.xy / u_size * 2.0 - 1.0, 0.0, 1.0); }`, `
 uniform sampler2D u_cov; uniform vec2 u_cover; in vec2 v_src; flat in vec4 v_box; flat in int v_res;
 #ifdef ROW
-out uint h; vec4 o;
+// The bits of a float need 32 bits. With the default mediump, the Adreno 660 lost the high bits and every label had a gray box (#4607).
+out highp uint h; vec4 o;
 #else
 uniform highp usampler2D u_row; out vec4 o;
 #endif
