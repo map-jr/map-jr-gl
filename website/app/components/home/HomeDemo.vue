@@ -25,6 +25,7 @@ import type {FlightCard, FlightController, FlightLive} from '~/utils/home-flight
 type Feature = {properties: Record<string, unknown>; layer: {id: string; type: string}; sourceLayer?: string};
 type MapLike = {
     moveTo: (to: Record<string, unknown>) => void;
+    preload?: (view: Record<string, unknown>) => Promise<boolean>;
     queryFeatures: (at: {x: number; y: number}) => Promise<Feature[]>;
     queryElevation: (at: [number, number]) => Promise<number | null>;
     toBlob: (type?: string) => Promise<Blob>;
@@ -132,6 +133,18 @@ function fly(place: typeof flightPlaces[number]) {
         state.contours = true;
     }
     goTo(place.id);
+}
+// A hover over a place of "Fly to", or a focus from the keyboard, requests the tiles of its view, so that the first frame at the
+// place after the click has them (`map.preload`). A newer call replaces the older one in the library, so a pointer that crosses
+// several chips loads only the last. A place that first changes the scene (`needs`) is preloaded only when the scene is
+// there already: its tiles are those of another style, and the change comes with the click. A touch screen has no hover,
+// and there the flight waits for its tiles (`preload: true` in HomeMap.vue).
+const sceneHas = (needs?: string) => needs === 'local-names' ? state.language === '' : needs === 'contours' ? state.style === 'elevation' && state.relief && state.contours : true;
+function preview(place: typeof flightPlaces[number]) {
+    const needs = 'needs' in place ? place.needs : undefined;
+    if (!sceneHas(needs) || reducedMotion() || stageView.value !== 'live') return;
+    const {center, zoom, bearing, pitch} = homePlaces[place.id] as Camera;
+    void props.map()?.preload?.({center, zoom, bearing: bearing ?? 0, pitch: pitch ?? 0});
 }
 watch(() => props.view, view => {
     const place = placeId.value ? homePlaces[placeId.value as keyof typeof homePlaces] : undefined;
@@ -415,7 +428,7 @@ const note = 'text-xs text-pretty text-muted';
           </div>
           <div class="space-y-2.5 pt-1">
             <div :class="rowLabel">Fly to</div>
-            <PlaceChips :places="flightPlaces" :model-value="placeId" size="xs" class="flex-wrap" @pick="fly" />
+            <PlaceChips :places="flightPlaces" :model-value="placeId" size="xs" class="flex-wrap" @pick="fly" @preview="preview" />
           </div>
           <p class="figure-text text-muted" data-home-view>state.view.center: [{{ view ? `${degrees(view.center[0])}, ${degrees(view.center[1])}` : '…' }}]</p>
         </template>
