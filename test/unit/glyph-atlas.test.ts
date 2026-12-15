@@ -347,3 +347,50 @@ test('warm() skips the first glyph file only for a stack whose face covers all o
     atlas.warm(['Letters', 'Latin']);
     assert.deepEqual(urls, ['https://example.com/Letters/0-255.pbf']);
 });
+
+// Line breaking measures each paragraph and each word. The same word can occur in many names (#4615).
+test('labels share the measures of a word only at the same font and resolution, and a new font measures again', () => {
+    const atlas = new GlyphAtlas('sans-serif') as any, calls: string[] = [];
+    let width = 12;
+    const fake = (height = 128) => ({canvas: {width: 2048, height}, font: '', clearRect() {}, fillText() {},
+        measureText(text: string) {
+            calls.push(text);
+            return at(this, {width: width * text.length, actualBoundingBoxLeft: 0, actualBoundingBoxRight: width * text.length,
+                actualBoundingBoxAscent: 20, actualBoundingBoxDescent: 4});
+        }});
+    atlas.ctx = fake(); atlas.newContext = fake;
+    const name = (text: string, font = '400|x', px = 48) => atlas.shape(text, font, 20, 0, 1.2, 16, px).lines[0].width;
+    const words = () => calls.filter(t => t === 'سوق').length;
+    assert.equal(name('سوق القاهرة'), 12 * 'سوق القاهرة'.length);
+    name('سوق دمشق');
+    assert.equal(words(), 1, 'the second label reuses the width of the first word');
+    name('سوق عمان', '700|x');
+    assert.equal(words(), 2, 'another font has its own width');
+    assert.equal(name('سوق', '400|x', 8), 36);
+    assert.equal(words(), 3, 'the actual line at the smaller resolution has its own measure');
+    width = 14;
+    atlas.clear(true);
+    assert.equal(name('سوق القاهرة'), 14 * 'سوق القاهرة'.length);
+    assert.equal(words(), 4, 'the loaded face replaces the fallback');
+    for (let i = 0; i < 2100; i++) atlas.measure('سوق' + i, '400|x', 0);
+    assert.ok(atlas.metrics.size <= 2048, 'the cache of measures is bounded');
+});
+
+test('a glyph that waits for room in the atlas keeps its measures and gets its place only when it fits (#4615)', () => {
+    const atlas = new GlyphAtlas('sans-serif') as any;
+    let calls = 0;
+    atlas.ctx = {canvas: {width: 2048, height: 128}, clearRect() {}, fillText() {}, measureText() {
+        calls++;
+        return {width: 48, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 46, actualBoundingBoxAscent: 38, actualBoundingBoxDescent: 8};
+    }};
+    atlas.height = atlas.penY = 2048;
+    atlas.hold = true;
+    for (let i = 0; i < 4; i++) assert.equal(atlas.glyph('東', '400|x').w, 0);
+    assert.equal(atlas.drawn.length, 0);
+    assert.equal(calls, 1);
+    atlas.hold = false;
+    atlas.clear(false, true);
+    const g = atlas.glyph('東', '400|x');
+    assert.equal(calls, 1);
+    assert.deepEqual([g.x, g.y, g.advance, atlas.drawn.length], [1, 1, 24, 1]);
+});
