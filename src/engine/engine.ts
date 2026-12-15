@@ -1776,24 +1776,42 @@ export class Engine {
         this.scheduled = true;
         // (A resize draws its frame at once. When nothing has asked for a frame since that frame started, the frame
         // that was asked for before it would draw the same picture a second time.)
-        raf(() => { this.scheduled = false; this.idleSend?.(); if (this.wants !== this.served) { if (this.held && !this.ahead?.(this.took)) this.owed = true; else this.frame(); } });
+        raf(() => {
+            const t = performance.now();
+            this.gap = Math.min(t - this.rafAt, this.gap + 1); this.rafAt = t;
+            this.scheduled = false; this.idleSend?.(); if (this.wants !== this.served) { if (this.held && !this.ahead?.(this.took)) this.owed = t; else this.frame(); }
+        });
     }
     /**
      * True while the page has not answered the last `frame` (see `emit` in worker.ts): a frame drawn then would reach the
      * canvas before the page has fired `render` with the camera of the frame before, and the picture ran up to three frames
-     * ahead of `project()` on a busy page (#4457). The frame waits, and `release` asks for it again when the answer comes.
-     * (In the next animation frame: in Chromium a frame drawn in the task of the answer reached the canvas after its `frame`
-     * report, and the page read the picture before.) When the `frame` of the frame before still waits for its task, `ahead`
-     * posts it at once and returns a true value when the frame may be drawn now (see `ahead` in worker.ts, #4621). It gets
-     * the time in ms that the last frame took to draw (`took`).
+     * ahead of `project()` on a busy page (#4457). The frame waits for the answer, and `release` draws it.
+     * When the `frame` of the frame before still waits for its task, `ahead` posts it at once and returns a true value when
+     * the frame may be drawn now (see `ahead` in worker.ts, #4621). It gets the time in ms that the last frame took to draw
+     * (`took`).
+     * An answer that comes in the first half of the frame interval (`gap`) after the animation frame that the hold skipped
+     * (`owed`, its time) draws the frame at once, in the task of the answer: Safari on the iPhone runs the animation frame of
+     * the worker before the task of an answer that the page sent 2 ms after the report, and the map lost every second vsync
+     * (#4661). The next animation frame then comes at least half an interval later, so that two frames do not share a vsync.
+     * (Only a frame that runs past the next animation frame can be followed at once by the next frame, by `ahead` or by this
+     * rule. Each frame draws the camera of its own time.) `gap` is the shortest time between two animation frames of late:
+     * it grows by 1 ms in each animation frame. The `frame` of that frame goes in a task after it (see `emit` in worker.ts),
+     * and in WebKit and Firefox `render` reads its picture. In Chromium it read the frame before, so that there, as after a
+     * later answer, the frame waits for the next animation frame.
      */
     held = false;
     ahead?: (took: number) => unknown;
     private took = 0;
-    private owed = false;
+    private owed = 0;
+    private rafAt = 0;
+    private gap = 16;
     release() {
         this.held = false;
-        if (this.owed) { const skip = this.skipPreFrame; this.owed = false; this.repaint(); this.skipPreFrame = skip; }
+        if (this.owed) {
+            const skip = this.skipPreFrame, soon = performance.now() - this.owed < this.gap / 2 && !/Chrome\//.test(navigator.userAgent);
+            this.owed = 0;
+            if (soon) { if (this.wants !== this.served) this.frame(); } else { this.repaint(); this.skipPreFrame = skip; }
+        }
     }
     /** The `idle` of the last frame, waiting for the task after the frame (see `frame`). */
     private idleSend?: () => void;
