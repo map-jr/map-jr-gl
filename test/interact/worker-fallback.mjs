@@ -363,13 +363,15 @@ export default async function workerFallback({page, mode, workerCan}) {
                 if (!fell.slowStart) break;
                 console.log(`INFO  [worker] ${kind}: the first worker did not draw within 5 seconds (toMain ${fell.toMain} ms), run ${attempt} of 3`);
             }
-            // (E798 names the cause: a context that the browser reported lost, or a watch of 5 seconds that ran out, #3541.)
+            // (E798 names the cause: a context that the browser reported lost, or a watch of 5 seconds that ran out, #3541. A worker
+            // that stops after its first frame has 5 seconds from that frame, not from its start (#4549): the move comes 5 to 6
+            // seconds after the first frame, and a first frame that takes a few seconds on a loaded runner moves it later.)
             const cause = kind === 'now' ? 'the WebGL context was lost' : 'the worker did not draw or answer within 5 seconds';
             const ok = fell.why === cause && fell.renderer === 'main' && fell.seen.includes('load') && fell.seen.includes('idle') && !fell.seen.includes('error') && fell.warnings === 1 && fell.loaded && fell.layer > 0;
             if (kind === 'now') check('[worker] a worker that loses its WebGL context at once: the map goes to the main thread after one or two losses, warns once, and load and idle fire', ok && fell.lost <= 2, JSON.stringify(fell));
-            else if (kind === 'quiet' || kind === 'hang') check(`[worker] one loss, one restore, then a worker that ${kind === 'quiet' ? 'cannot draw' : 'stops after its first frame'}: the map goes to the main thread after 5 seconds, warns once, and load and idle fire`, ok && fell.lost === 2 && fell.waited >= 5000 && fell.waited < 9000, JSON.stringify(fell));
+            else if (kind === 'quiet' || kind === 'hang') check(`[worker] one loss, one restore, then a worker that ${kind === 'quiet' ? 'cannot draw' : 'stops after its first frame'}: the map goes to the main thread after 5 seconds, warns once, and load and idle fire`, ok && fell.lost === 2 && fell.waited >= 5000 && fell.waited < 12000, JSON.stringify(fell));
             else if (kind === 'late') check('[worker] a worker that stops 3 seconds after its first frame, on a map at rest: the map goes to the main thread, warns once, and load and idle fire (#4393)', ok && fell.lost === 1 && fell.toMain >= 8000 && fell.toMain < 30000, JSON.stringify(fell));
-            else if (kind === 'first') check('[worker] a worker that stops after its first frame at its first start, with no lost context: the map goes to the main thread after 5 seconds, warns once, and load and idle fire', ok && fell.lost === 1 && fell.toMain >= 5000 && fell.toMain < 10000, JSON.stringify(fell));
+            else if (kind === 'first') check('[worker] a worker that stops after its first frame at its first start, with no lost context: the map goes to the main thread after 5 seconds, warns once, and load and idle fire', ok && fell.lost === 1 && fell.toMain >= 5000 && fell.toMain < 12000, JSON.stringify(fell));
             else check('[worker] the same while the page is hidden for 8 seconds: the map stays with the worker for that time, and goes to the main thread 5 seconds later', ok && fell.lost === 2 && fell.whileHidden === 'worker' && fell.waited >= 13000, JSON.stringify(fell));
         }
         // Safari 27.2 on the macOS runner hangs each engine worker, and it ended the page after a few of them (#4196). After
