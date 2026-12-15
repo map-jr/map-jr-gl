@@ -132,6 +132,12 @@ export function sanitizeAttribution(html: string, into: HTMLElement) {
     copy(body, into);
 }
 
+/** The credits in the order of MapLibre GL JS: shortest first, without a credit that a longer one contains (#4573). */
+export function orderCredits(credits: string[]): string[] {
+    const sorted = [...new Set(credits)].sort((a, b) => a.length - b.length);
+    return sorted.filter((credit, i) => !sorted.slice(i + 1).some(other => other.includes(credit)));
+}
+
 /**
  * Credits for the map's data. On narrow maps (phones) it collapses to a small "i" button that expands on tap, so the
  * credits stay available without covering the map; `compact` forces either form.
@@ -154,7 +160,7 @@ export class AttributionControl implements Control {
         let shown: string | undefined;
         const collapse = () => { interacted = true; toggleClass(el, 'compact-show', false); toggle.setAttribute('aria-expanded', 'false'); };
         this.update = () => {
-            const all = [...new Set([...map.getAttributions(), ...[this.options.customAttribution ?? []].flat().map(a => a.trim()).filter(Boolean)])];
+            const all = orderCredits([...map.getAttributions(), ...[this.options.customAttribution ?? []].flat().map(a => a.trim()).filter(Boolean)]);
             // An attribution longer than MAX_ATTRIBUTION characters is left out (#4068): it comes from a style or a TileJSON file.
             const long = all.find(a => a.length > MAX_ATTRIBUTION), html = all.filter(a => a.length <= MAX_ATTRIBUTION).join(' | ');
             if (long && !this.warned) { this.warned = true; console.warn(`[map-jr-gl] E14068 An attribution of ${long.length} characters is left out, because it is longer than ${MAX_ATTRIBUTION}. Give the source a shorter "attribution".`); }

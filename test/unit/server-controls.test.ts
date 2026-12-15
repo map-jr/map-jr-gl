@@ -62,7 +62,7 @@ test('the attribution is the lowest control of the bottom right corner, and is e
     assert.ok(right.indexOf('ctrl-attrib') < right.indexOf('ctrl-fullscreen') || !right.includes('ctrl-fullscreen'));
     assert.match(right, /<a href="https:\/\/example.com\/c\?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">Example<\/a>/);
     assert.doesNotMatch(html, /<script|onclick|javascript:/);
-    assert.match(right, /\| Mine</);
+    assert.match(right, />Mine \| /); // (the shortest credit comes first, #4573)
     assert.doesNotMatch(layer(controlsMarkup(base({credits: false, controls: [navigation()]}))), /ctrl-attrib/);
     assert.ok(corner(html, 'bottom-right').includes('ctrl-attrib'));
 });
