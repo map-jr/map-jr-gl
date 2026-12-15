@@ -915,7 +915,7 @@ The guide [Server rendering](../guide/server-rendering.md#show-the-first-view-be
 |---|---|---|---|
 | `attribution` | `string \| string[] \| false` | the attribution of the sources that a visible layer uses | The attribution as HTML. `false` shows none, also with `controls`. |
 | `colorScheme` | `'auto' \| 'light' \| 'dark'` | `'light'` | The colors of the attribution and the controls, and the scheme of the picture. With `'auto'`, the picture has both schemes (see [`colorScheme: 'auto'`](#colorscheme-auto)). |
-| `controls` | `ControlSpec[]` | | The controls of the description, for example `[navigation(), scale()]`. With the option (also `[]`), the HTML has these controls and the attribution as markup. `custom()` controls are left out. |
+| `controls` | `ControlSpec[]` | | The controls of the description, for example `[navigation(), scale()]`. With the option (also `[]`), the HTML has these controls and the attribution as markup. See [Controls in the first view](#controls-in-the-first-view). |
 | `locale` | `Record<string, string>` | | The texts of the controls, as `locale` of the description. It has an effect with `controls`. |
 | `nonce` | `string` | | The nonce of a Content Security Policy with `style-src 'nonce-…'`. The position and size of the first view are rules of a style sheet that has it, not `style` attributes. |
 | `minZoom`, `maxZoom` | `number` | `-2`, `22` | The limits of the zoom of the description. At a limit, the zoom button is disabled with `controls`. Without `fitMaxZoom`, `maxZoom` is the highest zoom of the fit to `bounds`. |
@@ -932,6 +932,12 @@ A `darkModeSelector` that is not a string, that is longer than 200 characters, o
 `@`, `\`, a comment, or a quote or a bracket that is not closed matches nothing, with a warning, so the first view is
 light, as the map is. A selector that only the browser cannot read, such as `'..dark'`, matches nothing in the first
 view and on the map, with no warning on the server.
+
+### Controls in the first view
+
+The first view writes each built-in control of `controls` as markup in the corner where the map puts it. For `styles()`,
+it writes the closed button, so the controls keep their places when the map takes over. The list of styles opens only in
+the map. The first view leaves out `custom()` controls.
 
 ### `colorScheme: 'auto'`
 

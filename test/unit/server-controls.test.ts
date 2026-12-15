@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {controlsMarkup, controlsParts, type FirstViewControls} from '../../src/server/server-controls.ts';
-import {navigation, scale, fullscreen, geolocate, terrain, globe, colorScheme} from '../../src/control-specs.ts';
+import {navigation, scale, fullscreen, geolocate, terrain, globe, colorScheme, styles} from '../../src/control-specs.ts';
 import {renderFirstView, renderElement} from '../../src/server.ts';
 
 const base = (o: Partial<FirstViewControls> = {}): FirstViewControls => ({controls: [], lat: 0, zoom: 10, bearing: 0, colorScheme: 'light', credits: false, ...o});
@@ -182,4 +182,10 @@ test('a controls item without a key is left out with a warning (#3241)', () => {
     } finally { console.warn = warn; }
     assert.equal(seen.length, 1);
     assert.match(seen[0], /^\[map-jr-gl\] E3241 first view: an item of "controls" has no "key"/);
+});
+
+test('styles() has its closed button in its corner, before the navigation that follows it (#4332)', () => {
+    const html = controlsMarkup(base({controls: [styles({entries: [{label: 'Streets', style: 'https://example.com/s.json'}]}), navigation()], locale: {'StylesControl.Open': 'Choisir'}}));
+    assert.match(corner(html, 'top-right'), /<div class="map-jr-ctrl map-jr-styles"><div class="map-jr-ctrl map-jr-ctrl-group"><button class="map-jr-ctrl-styles" type="button" title="Choisir" aria-label="Choisir" aria-expanded="false">.*?<div class="map-jr-ctrl map-jr-ssr-nav">/s);
+    assert.doesNotMatch(layer(html), /map-jr-styles-list/);
 });
