@@ -86,18 +86,19 @@ function points(source: string, data: any, n: number): LivePoint[] {
         const g = f?.geometry, at = g?.coordinates;
         const geometryType = g?.type ?? 'feature without geometry';
         if (geometryType !== 'Point' || !Array.isArray(at)) { warnOnce(`E21870 data: the source "${source}" has the option "live", which draws Point features only, and a ${geometryType} is left out. Put lines and polygons in a source without "live".`); continue; }
+        if (![0, 1].every(i => typeof at[i] == 'number' && Number.isFinite(at[i]))) { warnOnce(`E14603 data: the feature "${f.id}" of the source "${source}" has Point coordinates that are not two finite numbers [lng, lat], and it is left out. Write for example coordinates: [-74.01, 40.70].`); continue; }
         if (f.id == null) { warnOnce(`E31870 data: a feature of the source "${source}" has no "id", and the option "live" needs one to move the point. Give each feature an "id" at the top level of the feature.`); continue; }
         // (The data comes from other parties: only the last `n` entries are read, and a trail with an entry that is not a
         // position is left out with a message.)
         let h: number[] | undefined, past = f.trail;
         if (past != null) {
             if (!n) warnOnce(`E14587 data: a feature of the source "${source}" has "trail", which a source reads only with "live.trail". Give the source live: {trail: {positions: …}}, or leave out "trail".`);
-            else if (!Array.isArray(past) || (h = past.slice(-n).flatMap(q => [+q?.[0], +q?.[1]])).some((v, i) => !Number.isFinite(v) || i % 2 && Math.abs(v) > 90)) {
+            else if (!Array.isArray(past) || (h = past.slice(-n).flatMap(q => [q?.[0], q?.[1]])).some((v, i) => typeof v != 'number' || !Number.isFinite(v) || Math.abs(v) > (i % 2 ? 90 : 360))) {
                 warnOnce(`E24587 data: the feature "${f.id}" of the source "${source}" has a "trail" that is not a list of positions [lng, lat], so its trail starts empty. Write for example trail: [[-74.01, 40.70], [-74.0, 40.71]].`);
                 h = undefined;
             }
         }
-        out.push({id: f.id, lngLat: [+at[0], +at[1]], properties: f.properties ?? {}, h});
+        out.push({id: f.id, lngLat: [at[0], at[1]], properties: f.properties ?? {}, h});
     }
     return out;
 }

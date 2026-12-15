@@ -712,7 +712,7 @@ setTimeout(
   id appears at its position, and an id that is gone disappears.
 - A live source draws `Point` features only. A feature without an `id` gets the message
   [E31870](messages.md#e31870), and a feature that is not a point gets [E21870](messages.md#e21870); the map leaves
-  both out.
+  both out. A Point whose coordinates are not two finite numbers gets [E14603](messages.md#e14603) and is left out.
 - `circle` and `symbol` layers draw a live source, and `line` layers draw the trails of a source with `trail`. A layer
   of another type, or a `line` layer of a source without `trail`, gets the message [E51870](messages.md#e51870).
 - A symbol layer draws the icon and the text of each point at its position in each frame, without collision: the
@@ -924,9 +924,9 @@ setInterval(() => map.patch({data: {car: located(nextPosition())}}), 1000);
   gets `trail`. Later patches send only the position. A `trail` in them is ignored and does not replace the positions
   that the map keeps.
 - The map reads the last `positions` entries of `trail` and adds the position of the point after them, so the line
-  joins the point as if the positions had arrived one by one. A `trail` that is not a list of `[lng, lat]` positions
-  with a latitude from -90 to 90 is left out with the message [E24587](messages.md#e24587). A `trail` in a source
-  without `live.trail` gets the message [E14587](messages.md#e14587).
+  joins the point as if the positions had arrived one by one. A `trail` that is not a list of `[lng, lat]`
+  positions of numbers, with a longitude from -360 to 360 and a latitude from -90 to 90, is left out with the message
+  [E24587](messages.md#e24587). A `trail` in a source without `live.trail` gets the message [E14587](messages.md#e14587).
 - A long `trail` is built over several frames from the point back. The newest block of up to 256 positions is drawn in
   the first frame, and the tiles of 8 older blocks each are built while the builds of the frame take less than 4 ms.
 - The trail of a point is a `LineString` with the `id` and the properties of the point, so a filter and a value such as
