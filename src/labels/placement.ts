@@ -1094,7 +1094,7 @@ export function* placing(
     const north = -tr.turn * Math.PI / 180; // the angle on the screen of the direction that is up on the map (with the roll)
     // (The lists and the objects that the placement of each label writes into, and keeps for the next label of this run: see
     // the loop of the labels below.)
-    const S = new IconInput(tr, north), lines = new LineLists(), pt: [number, number, number] = [0, 0, 0], tbox: Box = [0, 0, 0, 0], tcut: [number, number, number] = [0, 0, 0];
+    const S = new IconInput(tr, north), lines = new LineLists(), pt: [number, number, number] = [0, 0, 0], tbox: Box = [0, 0, 0, 0], tcut: [number, number, number] = [0, 0, 0], icut: [number, number, number] = [0, 0, 0];
     const cand: number[] = [], gcand: number[] = [], tries: number[] = [];
     const grids = new Map<string | undefined, CollisionGrid>();
     for (let li = layers.length - 1; li >= 0; li--) {
@@ -1401,7 +1401,9 @@ export function* placing(
                         if (!inView(box) || !overlap && grid.hitsBox(box)) continue;
                         if (fitted && !overlap) {
                             const up = i >= vstart, f = fitAt(S, ic.fit, ax + dx, ay + dy, up, w, h);
-                            if (grid.hitsBox(flat ? fittedBox(S, ic.fit, L.fixedSize, persp, gcand[i * 2], gcand[i * 2 + 1], fw, fh) : boxAround(f.ix, f.iy, f.iw, f.ih, ic.rotate * Math.PI / 180 + bturn + (up ? Math.PI / 2 : 0), ipad!, bturn))) continue;
+                            // (Cut as the box of the placed icon below: from the anchor, or from its center with `text-variable-anchor`.)
+                            icut[0] = va ? f.ix : ax + S.move[0]; icut[1] = va ? f.iy : ay + S.move[1]; icut[2] = unit * ip;
+                            if (grid.hitsBox(flat ? fittedBox(S, ic.fit, L.fixedSize, persp, gcand[i * 2], gcand[i * 2 + 1], fw, fh) : boxAround(f.ix, f.iy, f.iw, f.ih, ic.rotate * Math.PI / 180 + bturn + (up ? Math.PI / 2 : 0), ipad!, bturn, undefined, icut))) continue;
                         }
                         textBox = box === tbox ? [box[0], box[1], box[2], box[3]] : box; tx = ax + dx; ty = ay + dy; chosen = i;
                         if (i >= vstart) shaped = vshaped!;
@@ -1456,9 +1458,12 @@ export function* placing(
                     // MapLibre GL JS, `text-pitch-alignment` decides it, so a box does not change at the switch to Mercator.)
                     // (On the screen the box has the perspective ratio, `e` for each pixel of `iw`, and turns by the bearing with `bt`.)
                     const e = ip / k, a = rot + bt, ca = Math.cos(a) * e, sa = Math.sin(a) * e;
-                    if (point) { tcut[0] = cx; tcut[1] = cy; tcut[2] = unit * ip; }
-                    let box = point ? boxAround(cx + dx * ca - dy * sa, cy + dx * sa + dy * ca, iw * e, ih * e, a, ipad!, bt, undefined, tcut)
-                        : iflat && (!!tr.pitch || flat) ? boxAround(qx, qy, bw, bh, held.ang, ipad!) : iflat ? boxAround(qx, qy, iw * r, ih * r, rot + bt, ipad!, bt) : boxAround(qx, qy, bw, bh, rot + bt, ipad!, bt);
+                    // (The sides are cut to whole tile units from the anchor, or from the center of an icon that is fitted to text at an
+                    // anchor of `text-variable-anchor`, as the box of that text: see `Cut`.)
+                    const mid = S.centered && fit !== 'none';
+                    icut[0] = mid ? qx : cx; icut[1] = mid ? qy : cy; icut[2] = unit * ip;
+                    let box = point ? boxAround(cx + dx * ca - dy * sa, cy + dx * sa + dy * ca, iw * e, ih * e, a, ipad!, bt, undefined, icut)
+                        : iflat && (!!tr.pitch || flat) ? boxAround(qx, qy, bw, bh, held.ang, ipad!, 0, undefined, icut) : boxAround(qx, qy, iflat ? iw * r : bw, iflat ? ih * r : bh, rot + bt, ipad!, bt, undefined, icut);
                     if (!point && !line && flat && chosen >= 0) box = fittedBox(S, fit, L.fixedSize, persp, gcand[chosen * 2], gcand[chosen * 2 + 1], fw, fh);
                     else if (point ? flat : unturned && l.flat) {
                         // The box lies on the ground also for an icon that `icon-pitch-alignment` stands up (#2461): the box at the
