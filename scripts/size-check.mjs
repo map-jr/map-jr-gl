@@ -46,8 +46,10 @@ const unknownChunks = onDemandChunks.filter(f => !KNOWN_CHUNKS.has(chunkName(f))
 const worker = gz(['map-jr-gl-worker.js']), line = maplibre * 0.4;
 // The limit of the compat download is the limit of the main entry plus 9.5 KB (the owner, 2026-12-10, #4130), the
 // compat-only page script as #3171 measured it (9,500 bytes gzip, rounded up to the next 0.5 KB). #3171 found no part
-// of it that can load on demand without breaking a synchronous API of MapLibre GL JS.
-const COMPAT_ALLOWANCE = 9.5, compatLine = line + COMPAT_ALLOWANCE;
+// of it that can load on demand without breaking a synchronous API of MapLibre GL JS. 11 KB: the owner's decision of
+// 2026-12-15 in #4656, when the compat page script was about 10.2 KB larger than the main one and its download 100 bytes
+// under the limit.
+const COMPAT_ALLOWANCE = 11, compatLine = line + COMPAT_ALLOWANCE;
 const row = (name, kb) => console.log(`info  ${name}: ${Math.round(kb * 1024)} bytes gzip, ${kb.toFixed(1)} KB`);
 row('page script, up front (' + [...page].length + ' files)', gz(page));
 row('page script of maplibre-compat, up front (' + [...compat].length + ' files)', gz(compat));
@@ -66,8 +68,10 @@ const sizes = [
     // for the animations of #4172, which were 50 bytes over 114 KB. 118 KB: the owner's decision of 2026-12-12 in #4424,
     // for the methods of the camera that only the engine calls, which moved here from the page script: 1,659 bytes more
     // for this file, and 1,265 bytes less for the page script of each entry. 120 KB: the owner's decision of 2026-12-14 in
-    // #4114, for `preload` of every move, which was 336 bytes over 118 KB with the pull requests queued before it.)
-    ['engine on the main thread, on demand', gz(engine), 120],
+    // #4114, for `preload` of every move, which was 336 bytes over 118 KB with the pull requests queued before it. 124 KB:
+    // the owner's decision of 2026-12-15 in #4656, when the placement fixes of that day (#4627, #4636, #4644, #4652) left
+    // 18 bytes.)
+    ['engine on the main thread, on demand', gz(engine), 124],
     // The control functions (`@map-jr/map-jr-gl/controls`). They load the control classes, and with them the map,
     // only when the map adds a control, so a page can import them before it makes the map (#160).
     ['controls.js, up front (' + [...withStaticImports('controls.js')].length + ' files)', gz(withStaticImports('controls.js')), 4],
