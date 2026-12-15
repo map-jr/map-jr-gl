@@ -68,3 +68,38 @@ test('boxAround and quadBox cut the sides toward the anchor, before the turn by 
     // (On the ground: the center 3 units right of the anchor, with the frame of the identity.)
     assert.deepEqual(quadBox([1, 0, 0, 1], 103, 50, 10.03, 4, 0, [3, 0, u]), [98, 48, 108, 52]);
 });
+
+/** Whether each side of `b` is a whole tile unit of 1/16 pixel from (x, y), or from the center of `b`. */
+const wholeFrom = (b: readonly number[], x: number, y: number) => [b[0] - x, b[2] - x, b[1] - y, b[3] - y].every(v => Math.abs(v * 16 - Math.round(v * 16)) < 1e-6);
+
+test('placement: the screen boxes of an icon that icon-text-fit fits to text are cut to tile units, the test before it too (#4640)', () => {
+    const id = {z, x: tx, y: ty, w: 0, key: `${z}/${tx}/${ty}`}, tr = new Transform();
+    tr.width = 800; tr.height = 600;
+    tr.set([lng, lat], z, 0, 0);
+    // (`icon-padding` 1.03 makes each side 1.03 pixels longer than the text: not a whole unit of 1/16 pixel.)
+    const layer = compileLayer({id: 't', type: 'symbol', source: 's', layout: {'text-field': 'Label', 'text-size': 16, 'icon-image': 'a', 'icon-text-fit': 'both', 'icon-padding': 1.03}})!;
+    const labels = buildTile(point(), z, [layer], false).labels;
+    const tested: number[][] = [], grid = new CollisionGrid(), hits = grid.hitsBox.bind(grid);
+    grid.hitsBox = (b: readonly number[]) => { tested.push([...b]); return hits(b); };
+    const [placed] = (placeLabels as any)(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), grid,
+        () => ({x: 0, y: 0, width: 20, height: 10, pixelRatio: 1}));
+    assert.ok(placed?.icon && placed.iconBox, 'the icon is placed');
+    assert.ok(wholeFrom(placed.iconBox, placed.x, placed.y), `${placed.iconBox} has whole units from (${placed.x}, ${placed.y})`);
+    // (The test of the fitted icon with the text: the second box that the placement tests, after the box of the text.)
+    assert.ok(tested.length >= 2 && wholeFrom(tested[1], placed.x, placed.y), `${tested[1]} has whole units from (${placed.x}, ${placed.y})`);
+});
+
+test('placement: the screen box of an icon along a line is cut to tile units from its anchor (#4640)', () => {
+    const id = {z, x: tx, y: ty, w: 0, key: `${z}/${tx}/${ty}`}, tr = new Transform();
+    tr.width = 800; tr.height = 600;
+    tr.set([lng, lat], z, 0, 0);
+    const lineOf = (x: number, y: number) => [(tx + x) / n * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * (ty + y) / n))) * 180 / Math.PI];
+    const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [lineOf(0.1, 0.5), lineOf(0.9, 0.5)]}}), z, tx, ty);
+    // (`text-pitch-alignment: viewport` keeps the box on the screen; on the ground `groundBox` cuts it already.)
+    const layer = compileLayer({id: 'r', type: 'symbol', source: 's', layout: {'icon-image': 'a', 'icon-padding': 1.03, 'symbol-placement': 'line', 'symbol-spacing': 1000, 'text-pitch-alignment': 'viewport'}})!;
+    const labels = buildTile(data, z, [layer], false).labels;
+    const placed = (placeLabels as any)(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), new CollisionGrid(),
+        () => ({x: 0, y: 0, width: 20, height: 10, pixelRatio: 1}));
+    assert.ok(placed.length > 0);
+    for (const p of placed) assert.ok(p.iconBox && wholeFrom(p.iconBox, p.x, p.y), `${p.iconBox} has whole units from (${p.x}, ${p.y})`);
+});
