@@ -54,6 +54,8 @@ export interface PlacedIcon {
     fixedSize?: boolean;
     /** The `icon-translate` and `icon-translate-anchor` of the placement (see `moveLabel`). */
     tt?: unknown[];
+    /** For an icon at a point that `icon-translate` moved on a tilted map: the distance of its translated anchor from the camera when placed (see `moveLabel`). */
+    depth?: number;
     /** Set for distance-field icons, which are drawn in this color. */
     color?: number[];
     /** True for images added at runtime (drawn from the dynamic atlas) rather than the style's sprite sheet. */
@@ -362,8 +364,15 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     if (p.frame && d.frame && (rotate || turned)) turnFrame(p.frame, d.frame, gc, gs);
     if (p.icon && d.icon) {
         // (The icon's offset from the anchor grows as the icon does, which is not as its text does: see `fixedSize`.)
+        // (An icon that `icon-translate` moved takes the perspective at its translated anchor, as text does above: `di` and
+        // `pi` are its distances from the camera now and when placed.)
         const ix = p.icon.x - p.ax, iy = p.icon.y - p.ay;
-        const ig = p.icon.fixedSize ? p.icon.frame ? (depth > 0 ? p.depth / depth : 1) : 1 : p.icon.frame ? flatGrow(tr, p.depth, depth) : grow;
+        let di = depth, pi = p.depth, ir = grow;
+        if (p.icon.depth !== undefined) {
+            const q = translatedTile(tr, p.tile, p.src, now[1] ?? p.icon.tt!);
+            di = q ? tr.projectTile(p.tile, q[0], q[1], liftOf(tr, p.tile, p.src), AT)[2] : depth; pi = p.icon.depth; ir = perspective(tr, di) / perspective(tr, pi);
+        }
+        const ig = p.icon.fixedSize ? p.icon.frame ? (di > 0 ? pi / di : 1) : 1 : p.icon.frame ? flatGrow(tr, pi, di) : ir;
         const m = moved(tr, p, ax, ay, p.icon.tt, now[1]);
         d.icon.x = ax + (ix * sc - iy * ss) * ig + m[0]; d.icon.y = ay + (ix * ss + iy * sc) * ig + m[1]; d.icon.angle = p.icon.angle + (rotate ? st : 0);
         d.icon.w = p.icon.w * ig; d.icon.h = p.icon.h * ig;
@@ -848,8 +857,11 @@ class IconInput {
     it!: RenderItem<unknown>;
     l!: LabelSrc;
     meta!: SpriteIcon;
-    /** The anchor on the screen, the offset of `icon-translate`, and the distance of the anchor from the camera. */
-    ax = 0; ay = 0; move = NO_MOVE; depth = 0;
+    /**
+     * The anchor on the screen, the offset of `icon-translate`, and the distance of the anchor from the camera. For an icon
+     * at a point that `icon-translate` moves on a tilted map, `depth` is that of its translated anchor `q` in the tile.
+     */
+    ax = 0; ay = 0; move = NO_MOVE; depth = 0; q: [number, number] | null = null;
     /** See `liftOf`. */
     lift: number | undefined = undefined;
     /** The size of the icon, and the `icon-size` of the style alone, which `icon-text-fit-padding` does not follow (see `iconAt`). */
@@ -975,7 +987,7 @@ function groundBox(S: IconInput, bw: number, bh: number, dx: number, dy: number)
     const l = S.l, [pt, pr, pb, pl] = S.gpad as number[], rot = l.icon!.rotate * Math.PI / 180, c = Math.cos(rot), sn = Math.sin(rot);
     const w0 = bw + pl + pr, h0 = bh + pt + pb;
     const ox = dx * c - dy * sn + ((pr - pl) * c - (pb - pt) * sn) / 2, oy = dx * sn + dy * c + ((pr - pl) * sn + (pb - pt) * c) / 2;
-    const [f, px, py] = frameAt(groundFrame(S.tr, S.it, l.x, l.y, S.ax, S.ay, l.upright ? -S.north : 0, S.lift), ox, oy);
+    const [f, px, py] = frameAt(frameOf(S, l.upright ? -S.north : 0), ox, oy);
     // (The sides are cut to whole tile units from the anchor, or from the center at an anchor of `text-variable-anchor`: see `Cut`.)
     const cut: Cut = [S.centered ? 0 : ox, S.centered ? 0 : oy, S.unit * flatSize(S.tr, S.depth)];
     return quadBox(f, S.ax + S.move[0] + px, S.ay + S.move[1] + py, w0 * Math.abs(c) + h0 * Math.abs(sn), w0 * Math.abs(sn) + h0 * Math.abs(c), 0, cut);
@@ -989,6 +1001,11 @@ function fittedBox(S: IconInput, fit: string, fixedSize: boolean | undefined, pe
     const g = flatSize(S.tr, S.depth) / (fixedSize ? 1 : persp);
     const f = iconAt(S, fit, S.ax + dx, S.ay + dy, fw, fh, S.isize * g);
     return groundBox(S, f.iw, f.ih, f.ix - S.move[0] - S.ax, f.iy - S.move[1] - S.ay);
+}
+/** The frame on the ground (see `groundFrame`) of the icon of `S` turned to `angle`: at its translated anchor `S.q` when it has one. */
+function frameOf(S: IconInput, angle: number): number[] {
+    const l = S.l, q = S.q;
+    return q ? groundFrame(S.tr, S.it, q[0], q[1], S.ax + S.move[0], S.ay + S.move[1], angle, S.lift) : groundFrame(S.tr, S.it, l.x, l.y, S.ax, S.ay, angle, S.lift);
 }
 /**
  * The icon of `S` at (ix, iy) of `iw` by `ih` pixels (from `fitAt`) turned to `ang` on the screen, which is `ga` from the
@@ -1006,7 +1023,7 @@ function turnTo(S: IconInput, ang: number, ga: number, fit: string, ix: number, 
         if (iflat) {
             // (On the globe the frame is the one at the center of the icon: see `frameAt`. The icon is drawn
             // between its corners, which `groundCorners` projects in each frame from `merc`.)
-            const [g, px, py] = frameAt(groundFrame(tr, it, l.x, l.y, ax, ay, ga, S.lift), ox, oy);
+            const [g, px, py] = frameAt(frameOf(S, ga), ox, oy);
             if (tr.globeness) {
                 // (A pixel of the icon is that many units of the tile along the angle `ga`, as in `groundFrame`.)
                 // (In a flat projection the steps keep the shape of the icon: see `groundSteps`.)
@@ -1191,8 +1208,8 @@ export function* placing(
                 // is turned by the bearing (#2037).
                 const bturn = line || flat || l.upright ? 0 : north;
                 // `text-padding` and `icon-padding` grow as the symbol does (see `padBy`): `tpad` is in pixels of the ground for
-                // text on the ground, `gpad` is `icon-padding` for a box on the ground, and `ipad` for a box on the screen.
-                const gk = flatSize(tr, depth), gpad = l.icon && padBy(l.icon.padding, gk), ipad = l.icon && padBy(l.icon.padding, persp);
+                // text on the ground, `gpad` (below) is `icon-padding` for a box on the ground, and `ipad` for a box on the screen.
+                const gk = flatSize(tr, depth);
                 // As in MapLibre GL JS (`translated_a_pos` in its shaders, `placeCollisionBox`), text at a point that
                 // `text-translate` moves on a tilted map takes the perspective at its translated anchor `tq` (at the distance
                 // `td`): its glyphs, its offsets and its box (#4486). `tk` is the factor of its size, `tgk` on the ground.
@@ -1339,10 +1356,16 @@ export function* placing(
                 }
                 const key = labelKey(L.id, l, it.id, false);
                 const ic = meta && l.icon, iflat = (!!tr.pitch || tr.globeness > 0) && !!ic && ic.flat && ic.fit === 'none';
-                const sz = ic ? (L.p.iconSize.dd ? ic.size + (ic.size1 - ic.size) * ti : L.p.iconSize.eval(tr.zoom)) : 0, isize = sz * (L.fixedSize ? 1 : iflat ? flatSize(tr, depth) : persp) * tr.symbolScale;
+                // As in MapLibre GL JS (`translated_a_pos` in its symbolIcon shader, `placeCollisionBox`), an icon at a point
+                // that `icon-translate` moves on a tilted map takes the perspective at its translated anchor `iq` (at the
+                // distance `idep`): its size, its box and, on the ground, its frame (#4545). `ip` is its perspective ratio, and
+                // `igk` its size on the ground. (An icon that `icon-text-fit` fits to text takes its size from the text.)
+                const iq = ic && !line && ic.fit === 'none' && iconMoves && (tr.pitch || tr.globeness) ? translatedTile(tr, it.id, l, itt) : null, idep = iq ? tr.projectTile(it.id, iq[0], iq[1], lift, [0, 0, 0])[2] : depth;
+                const ip = iq ? perspective(tr, idep) : persp, igk = iq ? flatSize(tr, idep) : gk, gpad = l.icon && padBy(l.icon.padding, igk), ipad = l.icon && padBy(l.icon.padding, ip);
+                const sz = ic ? (L.p.iconSize.dd ? ic.size + (ic.size1 - ic.size) * ti : L.p.iconSize.eval(tr.zoom)) : 0, isize = sz * (L.fixedSize ? 1 : iflat ? igk : ip) * tr.symbolScale;
                 // Where the icon goes and its size: see `iconAt`, which reads the label from `S`.
                 const move = ic && iconMoves ? translateAt(tr, it.id, l, ax, ay, itt) : NO_MOVE;
-                if (ic) { S.it = it; S.l = l; S.meta = meta!; S.ax = ax; S.ay = ay; S.move = move; S.depth = depth; S.lift = lift; S.isize = isize; S.sz = sz || 1; S.centered = anchors.length > 0; S.gpad = gpad; S.unit = unit; }
+                if (ic) { S.it = it; S.l = l; S.meta = meta!; S.ax = ax; S.ay = ay; S.move = move; S.depth = idep; S.q = iq; S.lift = lift; S.isize = isize; S.sz = sz || 1; S.centered = anchors.length > 0; S.gpad = gpad; S.unit = unit; }
                 let textBox: Box | null = null, tx = ax, ty = ay, missed: Box | undefined;
                 let justify: number | undefined, anchor: string | undefined, chosen = -1;
                 if (twin) { textBox = twin.box; tx = twin.x; ty = twin.y; justify = twin.justify; if (twin.columns && vshaped) { shaped = vshaped; w = vw; h = vh; } }
@@ -1419,20 +1442,20 @@ export function* placing(
                     // As in MapLibre GL JS, the collision box keeps the perspective ratio where the drawn icon has none
                     // (`L.fixedSize`, a layer with `icon-offset`): the box and its offset from the anchor grow with it. An icon
                     // that `icon-text-fit` stretches has its size from the text, which has the ratio already.
-                    const r = L.fixedSize && fit === 'none' ? iflat ? flatSize(tr, depth) : persp : 1, cx = ax + move[0], cy = ay + move[1];
+                    const r = L.fixedSize && fit === 'none' ? iflat ? igk : ip : 1, cx = ax + move[0], cy = ay + move[1];
                     const qx = cx + (held.bx - cx) * r, qy = cy + (held.by - cy) * r;
                     bw *= r; bh *= r;
                     // As in MapLibre GL JS, `text-pitch-alignment` and `text-rotation-alignment` decide the collision box of the icon
                     // too, whatever `icon-pitch-alignment` and `icon-rotation-alignment` are (#2202). An icon at a point that is not
                     // fitted to text has the box of its picture, turned by `icon-rotate` with its offset from the anchor. (`k`: the size
                     // of the box for each pixel of `iw`, which has the size of the drawn icon.)
-                    const point = !line && fit === 'none', k = L.fixedSize ? 1 : iflat ? flatSize(tr, depth) : persp;
+                    const point = !line && fit === 'none', k = L.fixedSize ? 1 : iflat ? igk : ip;
                     const dx = ix - move[0] - ax, dy = iy - move[1] - ay;
                     // (On the globe without pitch, the box lies on the ground only with text on the ground (`flat`): as in
                     // MapLibre GL JS, `text-pitch-alignment` decides it, so a box does not change at the switch to Mercator.)
                     // (On the screen the box has the perspective ratio, `e` for each pixel of `iw`, and turns by the bearing with `bt`.)
-                    const e = persp / k, a = rot + bt, ca = Math.cos(a) * e, sa = Math.sin(a) * e;
-                    if (point) { tcut[0] = cx; tcut[1] = cy; tcut[2] = unit * persp; }
+                    const e = ip / k, a = rot + bt, ca = Math.cos(a) * e, sa = Math.sin(a) * e;
+                    if (point) { tcut[0] = cx; tcut[1] = cy; tcut[2] = unit * ip; }
                     let box = point ? boxAround(cx + dx * ca - dy * sa, cy + dx * sa + dy * ca, iw * e, ih * e, a, ipad!, bt, undefined, tcut)
                         : iflat && (!!tr.pitch || flat) ? boxAround(qx, qy, bw, bh, held.ang, ipad!) : iflat ? boxAround(qx, qy, iw * r, ih * r, rot + bt, ipad!, bt) : boxAround(qx, qy, bw, bh, rot + bt, ipad!, bt);
                     if (!point && !line && flat && chosen >= 0) box = fittedBox(S, fit, L.fixedSize, persp, gcand[chosen * 2], gcand[chosen * 2 + 1], fw, fh);
@@ -1440,13 +1463,13 @@ export function* placing(
                         // The box lies on the ground also for an icon that `icon-pitch-alignment` stands up (#2461): the box at the
                         // point has its size on the ground (`flatSize`), so it is lower on a tilted map (see `groundBox`).
                         // (Along a line the offset of `held` is turned by `base` and `icon-rotate`, and is turned back here.)
-                        const g = flatSize(tr, depth) / k, ux = held.bx - cx, uy = held.by - cy, bc = Math.cos(base + rot), bs = Math.sin(base + rot);
+                        const g = igk / k, ux = held.bx - cx, uy = held.by - cy, bc = Math.cos(base + rot), bs = Math.sin(base + rot);
                         box = groundBox(S, iw * g, ih * g, (point ? dx : ux * bc + uy * bs) * g, (point ? dy : uy * bc - ux * bs) * g);
                     }
                     if (dropped) { reject(box, 0, it.id, true); continue; }
                     if (inView(box) && (ic.overlap || !grid.hitsBox(box))) {
                         iconBox = box;
-                        icon = {x: bx, y: by, w: iw, h: ih, angle, frame: iframe, merc, fixedSize: L.fixedSize, img: meta, custom: meta.custom, name: ic.name, gx, gy, tt: itt, opacity: ic.opacity, color: meta.sdf ? ic.color : undefined, k: isize / meta.pixelRatio};
+                        icon = {x: bx, y: by, w: iw, h: ih, angle, frame: iframe, merc, fixedSize: L.fixedSize, img: meta, custom: meta.custom, name: ic.name, gx, gy, tt: itt, depth: iq ? idep : undefined, opacity: ic.opacity, color: meta.sdf ? ic.color : undefined, k: isize / meta.pixelRatio};
                     } else {
                         if (rejected) reject(box, 0, it.id, true);
                         // (A required icon that is not placed drops its text too, as in MapLibre.)
