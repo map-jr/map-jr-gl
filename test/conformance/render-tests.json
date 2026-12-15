@@ -550,7 +550,7 @@
 "icon-overlap/default": "match",
 "icon-overlap/never": "match",
 "icon-padding/databind": "near",
-"icon-padding/default": "near",
+"icon-padding/default": "match",
 "icon-pitch-alignment/auto-rotation-alignment-map": "match",
 "icon-pitch-alignment/auto-rotation-alignment-viewport": "match",
 "icon-pitch-alignment/map-rotation-alignment-viewport": "match",
