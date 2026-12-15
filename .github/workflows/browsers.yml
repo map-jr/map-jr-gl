@@ -119,7 +119,8 @@ jobs:
     runs-on: ${{ (matrix.os == 'ubuntu-latest' && vars.LINUX_RUNNER) || (matrix.os == 'macos-latest' && vars.MACOS_RUNNER) || (matrix.os == 'windows-latest' && vars.WINDOWS_RUNNER) || matrix.os }}
     # The macOS Firefox jobs ran 38 to 45 minutes and were cancelled at 45 (#4301): they get 60.
     # The Windows Chromium jobs ran 43 to 45 minutes (interact 42) and the rest job was cancelled at 45 in two of the last six runs (#4550): they get 60 too.
-    timeout-minutes: ${{ ((matrix.os == 'macos-latest' && matrix.browser == 'firefox') || (matrix.os == 'windows-latest' && matrix.browser == 'chromium')) && 60 || 45 }}
+    # The Linux Chromium rest job ran 43 to 45 minutes and was cancelled at 45 with 762 of about 930 checks done (#4675): it gets 60 too.
+    timeout-minutes: ${{ ((matrix.os == 'macos-latest' && matrix.browser == 'firefox') || (matrix.browser == 'chromium' && (matrix.os == 'windows-latest' || matrix.os == 'ubuntu-latest'))) && 60 || 45 }}
     defaults:
       run:
         shell: bash
