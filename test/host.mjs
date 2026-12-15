@@ -10063,6 +10063,52 @@ for (const renderer of ['worker', 'main']) {
     } catch (e) { check('a worker map whose engine answers late after its first frame was watched', false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
+// A worker whose first frame reaches the page in the last second of the watch of 5 seconds, as on a loaded runner, drew
+// and keeps its map (#4549). The time to answer a question after the first frame counts from that frame: before the fix
+// the watch failed at 5 s, because no question that went out after the frame could have been answered yet. Here the page
+// holds the messages of the worker from its first frame until just after the fifth question has gone out (at 4 s).
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 300}});
+    try {
+        await page.goto(`${origin}/bench`);
+        const name = 'a worker map whose first frame comes in the last second of the watch stays with the worker (#4549)';
+        if (!await workerRenders(page)) skip(name, noWorkerRender);
+        else {
+        const out = await page.evaluate(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms)), warnings = [], warn = console.warn;
+            console.warn = (...a) => { warnings.push(a.join(' ')); warn(...a); };
+            const Real = Worker, held = [];
+            let holding = false, released = false, deliver;
+            window.Worker = function (...a) {
+                const w = new Real(...a), post = w.postMessage.bind(w);
+                w.postMessage = (m, ...rest) => {
+                    post(m, ...rest);
+                    if (m?.type === 'ping' && m.n === 5 && holding) setTimeout(() => { holding = false; released = true; for (const e of held.splice(0)) deliver(e); }, 200);
+                };
+                Object.defineProperty(w, 'onmessage', {set(fn) {
+                    deliver = fn;
+                    w.addEventListener('message', e => {
+                        if (e.data?.type === 'frame' && !released) holding = true;
+                        if (holding) held.push(e); else fn(e);
+                    });
+                }});
+                return w;
+            };
+            const lib = await import('/dist/map-jr-gl.dev.js');
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ff0000'}}]};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px'}));
+            const map = lib.createMap(el, {style, renderer: 'worker', attribution: false}), seen = [];
+            map.state.subscribe(s => s.renderer, r => seen.push(r));
+            await wait(13000);
+            const out = {renderer: map.state.get().renderer, seen, released, fellBack: warnings.filter(w => /E798/.test(w))};
+            map.destroy(); console.warn = warn; window.Worker = Real;
+            return out;
+        });
+        check(name, out.renderer === 'worker' && out.released && !out.seen.includes('main') && out.fellBack.length === 0, JSON.stringify(out));
+        }
+    } catch (e) { check('a worker map whose first frame comes in the last second of the watch was watched', false, String(e.message).split('\n')[0]); }
+    finally { await page.close(); }
+}
 // The style sheet goes into the root node of the container (#47): a map in a shadow root has styled controls, also when
 // its container is attached to the shadow root after the map is made. A page with `style-src 'nonce-x'` and the option
 // `nonce: 'x'` has styled controls, with a constructed style sheet and with a `<style>` element (no adoptedStyleSheets).

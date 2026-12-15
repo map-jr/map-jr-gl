@@ -1721,8 +1721,8 @@ new function as a change, so a framework can pass a new function in each render.
 | `'worker'` | As `'auto'`, and the map warns once when it draws on the main thread instead. |
 | `'main'` | On the main thread. |
 
-A map that draws in a worker moves to the main thread when the worker does not draw or answer within 5 seconds while
-the page is visible. It also moves later, when the worker leaves a question of the map unanswered for more than 10
+A map that draws in a worker moves to the main thread when the worker draws no frame within 5 seconds of its start, or
+answers no question of the map within 5 seconds of its first frame, while the page is visible. It also moves later, when the worker leaves a question of the map unanswered for more than 10
 seconds in which the page is visible.
 
 In Safari 27.2 on a macOS CI runner, every map that draws in a worker moves in this way. After a move, each new map of the page that makes

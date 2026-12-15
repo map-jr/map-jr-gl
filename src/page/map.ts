@@ -806,8 +806,11 @@ export class Map {
      * Watches a new engine. With `limit`, the engine must show for that many seconds that it draws: it reports its first
      * frame, and it answers the question of each second (`ping`) in an animation frame, which draws nothing when the
      * map is at rest (#2562). At the end, an engine that has no first frame counts as an engine without a WebGL context.
-     * So does an engine that has answered no question that it got after its first frame. (Safari on a machine without a
-     * GPU: a worker draws one frame and then takes no messages and draws nothing, and no event says so.)
+     * So does an engine that has answered no question that it got after its first frame, `limit` seconds after that frame.
+     * (Safari on a machine without a GPU: a worker draws one frame and then takes no messages and draws nothing, and no
+     * event says so.) The time counts from the first frame and not from the start, because a loaded machine can take
+     * most of the `limit` seconds for the first frame: a frame seen in the last second left no time to answer a question
+     * after it, and the map of a busy worker that drew went to this thread (#4549).
      *
      * An engine that has answered such a question but not yet the question of 2 seconds before is busy, not lost: the
      * watch goes on until it answers that question, and fails when a question waits for more than `2 * limit` seconds. It
@@ -833,7 +836,7 @@ export class Map {
             if (turn !== this.watchTurn || this.removed) return;
             if (!document.hidden && this.tr.width && this.tr.height) {
                 if (this.drew) atFrame ||= n;
-                if (n >= limit && (!this.drew || this.pong <= atFrame || n - this.pong > 2 * limit)) { this.contextLost(true); return; }
+                if (n >= limit && (!this.drew || (this.pong <= atFrame ? n - atFrame >= limit : n - this.pong > 2 * limit))) { this.contextLost(true); return; }
                 this.send(++n >= 3 * limit ? {type: 'ping', n, now: true} : {type: 'ping', n});
             }
             setTimeout(tick, 1000);
