@@ -229,10 +229,11 @@ export default async function globe({page, mode, workerCan}) {
             ddOpacity.faint[0] > 200 && ddOpacity.faint[1] > 130 && ddOpacity.faint[1] < 240 && ddOpacity.solid[0] > 150 && ddOpacity.solid[1] < 60, JSON.stringify(ddOpacity));
         // On the globe at a pitch, queryRenderedFeatures finds an icon moved by `icon-translate` where it is drawn: the point
         // moved in tile units, as in MapLibre GL JS (#1822). The place of a move in screen pixels is 27 pixels further down.
-        const moved = await page.evaluate(async renderer => {
+        // An icon on the ground (`icon-pitch-alignment: map`) is drawn at the same moved anchor; it stayed at the anchor (#4653).
+        const iconMoved = align => page.evaluate(async ([renderer, align]) => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:60'}));
             const style = {version: 8, projection: {type: 'globe'}, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [10, 45]}}},
-                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'i', type: 'symbol', source: 'p', layout: {'icon-image': 'sq', 'icon-allow-overlap': true}, paint: {'icon-translate': [0, 60]}}]};
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'i', type: 'symbol', source: 'p', layout: {'icon-image': 'sq', 'icon-allow-overlap': true, 'icon-pitch-alignment': align}, paint: {'icon-translate': [0, 60]}}]};
             const map = new mod.Map({container: el, style, center: [10, 45], zoom: 5, pitch: 60, renderer, attributionControl: false});
             map.addImage('sq', {width: 16, height: 16, data: new Uint8Array(16 * 16 * 4).map((_, i) => i % 4 === 0 ? 0 : 255)});
             await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
@@ -245,8 +246,10 @@ export default async function globe({page, mode, workerCan}) {
             const result = {drawn: [Math.round(x), Math.round(y)], atDrawn: await found(x, y), atScreen: await found(200, 260)};
             map.remove(); el.remove();
             return result;
-        }, mode);
+        }, [mode, align]);
+        const moved = await iconMoved('auto'), ground = await iconMoved('map');
         check(`[${mode}] the globe: queryRenderedFeatures finds an icon moved by icon-translate where it is drawn (#1822)`, moved.drawn[1] > 220 && moved.drawn[1] < 245 && moved.atDrawn === 1 && moved.atScreen === 0, JSON.stringify(moved));
+        check(`[${mode}] the globe: an icon on the ground is drawn at its anchor moved by icon-translate (#4653)`, ground.drawn[1] > 220 && ground.drawn[1] < 245 && Math.abs(ground.drawn[0] - 200) < 3, JSON.stringify(ground));
         // A line at 88° N or S is clamped to the edge of the world at 85.05°, and on the globe the tile of the first or the
         // last row also draws the half of its width that lies in the cap of the pole, as MapLibre GL JS 6.17 does (#2307).
         // The line was half as wide before (396 pixels of ink, and 797 in MapLibre). On Mercator the edge of the world
