@@ -2,17 +2,21 @@
 import {launch, browserName, noWorkerWebGLOn, workerRenders, inWorker, noWorkerRender} from './launch.mjs';
 import {watchdog} from './watchdog.mjs';
 import {guard} from './suite-guard.mjs';
+import {trackMoves} from './worker-moves.mjs';
 import {readdirSync, existsSync} from 'node:fs';
 import {PNG} from 'pngjs';
 import pixelmatch from 'pixelmatch';
 import {halvesPNG, sdfSheetPNG, solidPNG} from './png.mjs';
 
 const browser = await launch();
+// (A check named [worker] during which the watch moved a map to the main thread fails and says so: #4549.)
+const moves = trackMoves(browser);
 const origin = `http://localhost:${process.env.PORT || 8080}`; // (the demo server; PORT lets two runs use two servers)
 let failed = 0;
 // TIMINGS=1 prints, before each check, the seconds since the previous check (to find the slow ones).
 let lastCheck = performance.now();
 const check = (name, ok, detail = '') => {
+    [ok, detail] = moves.result(name, ok, detail);
     const s = process.env.TIMINGS ? `[${((performance.now() - lastCheck) / 1000).toFixed(1)} s] ` : '';
     lastCheck = performance.now();
     console.log(`${ok ? 'PASS' : 'FAIL'}  ${s}${name} ${detail}`); if (!ok) failed++;
@@ -21,7 +25,7 @@ const check = (name, ok, detail = '') => {
 const finished = watchdog(browser, message => { console.log(`FAIL  ${message}`); failed++; });
 const {counted, tally} = guard(message => { console.log(`FAIL  ${message}`); failed++; });
 // A check that cannot run in this browser prints SKIP with the reason; it is neither passed nor failed.
-const skip = (name, reason) => { console.log(`SKIP  ${name} (${reason})`); counted(); finished(name); };
+const skip = (name, reason) => { moves.skip(); console.log(`SKIP  ${name} (${reason})`); counted(); finished(name); };
 // Touch events through a CDP session (newCDPSession) exist in Chromium only.
 // Elevation tiles are decoded in the tile workers with OffscreenCanvas (#778): without it in a worker, a check of raster-dem
 // tiles prints SKIP (#3118).
@@ -81,6 +85,7 @@ for (const renderer of renderers) {
         if (renderer === 'worker') {
             const moved = await (async () => {
                 const p = await browser.newPage({viewport: {width: 600, height: 400}});
+                moves.expect(p); // (the move of this check is on purpose)
                 try {
                     await p.goto(`${origin}/bench`);
                     return await p.evaluate(async () => {
