@@ -37,6 +37,7 @@ const ICONS: Record<string, string> = {
     fullscreen: icon('<path d="M3 7V3h4M11 3h4v4M15 11v4h-4M7 15H3v-4"/>'),
     terrain: icon('<path d="M1.500 14.500l5-8 3 4.500 2-3 5 6.500z"/>'),
     globe: icon('<circle cx="9" cy="9" r="6.500"/><ellipse cx="9" cy="9" rx="2.750" ry="6.500"/><path d="M2.500 9h13"/>'),
+    styles: icon('<path d="M9 2 2 5.800 9 9.600l7-3.800zM2 9.200 9 13l7-3.800M2 12.600 9 16.400l7-3.800"/>'),
     geolocate: icon('<circle cx="9" cy="9" r="4"/><path d="M9 1.500v3M9 13.500v3M1.500 9h3M13.500 9h3"/>'),
 };
 const SUN = icon('<circle cx="9" cy="9" r="3.200"/><path d="M9 1.800v1.200M9 15v1.200M1.800 9H3M15 9h1.200M3.900 3.900l.850.850M13.250 13.250l.850.850M3.900 14.100l.850-.850M13.250 4.750l.850-.850"/>');
@@ -160,6 +161,9 @@ export function controlsParts(o: FirstViewControls): {css: string; markup: strin
             html = group(button('globe', ui(on ? 'GlobeControl.Disable' : 'GlobeControl.Enable', on ? 'Disable globe' : 'Enable globe'), ICONS.globe, ` aria-pressed="${on}"`, cls(null, on ? 'ctrl-globe-enabled' : 'ctrl-globe')));
         } else if (m[1] === 'geolocate') {
             html = group(button('geolocate', ui('GeolocateControl.FindMyLocation', 'Find my location'), ICONS.geolocate, options.trackUserLocation ? ' aria-pressed="false"' : ''));
+        } else if (m[1] === 'styles') {
+            // The closed button of `styles()`: the list of styles opens only in the map, which keeps the button where it is.
+            html = `<div class="${cls(null, 'ctrl')} map-jr-styles">${group(button('styles', ui('StylesControl.Open', 'Choose a style'), ICONS.styles, ' aria-expanded="false"'))}</div>`;
         } else if (m[1] === 'colorScheme') {
             // `'auto'` has both icons: the style sheet shows the one that the scheme of the browser, or `darkModeSelector`, selects.
             const dark = o.colorScheme === 'dark', both = o.colorScheme === 'auto';
