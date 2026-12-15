@@ -1380,6 +1380,18 @@ try {
             // flight, and then the view changes once, at the end (#4018); the map is "moving" for the time of the flight all
             // the same, and a jump or an ease of 500 ms is not. So the flight shows in a view between the places, or in
             // 4.5 s of `moving` when the samples show fewer than 3 places (rounded to degrees).
+            // A hover over a place requests the tiles of its view before the click (`map.preload`, #4582). Crossing the chip of
+            // Cairo, which first changes the names to their own script, requests nothing of Cairo: its tiles come with that change.
+            const hovered = [];
+            const listen = request => hovered.push(request.url());
+            page.on('request', listen);
+            await page.locator('[data-home-demo] [data-place="Cairo"]').hover();
+            await page.locator('[data-home-demo] [data-place="Tokyo"]').hover();
+            const requested = async pattern => { for (let waited = 0; waited < 30000; waited += 250) { if (hovered.some(url => pattern.test(url))) return true; await page.waitForTimeout(250); } return false; };
+            const tokyoTiles = await requested(/\/14\/1455[0-6]\/645[0-3]\.pbf/);
+            page.off('request', listen);
+            check('home page: a hover over a place of "Fly to" requests the tiles of its view before the click', tokyoTiles, `${hovered.length} requests`);
+            check('home page: a hover over a place that first changes the scene requests no tile of that place', !hovered.some(url => /\/1[0-4]\/240[0-9]\/16[45][0-9]\.pbf/.test(url)), `${hovered.length} requests`);
             await page.locator('[data-home-demo] [data-place="Tokyo"]').click();
             const flying = await page.evaluate(() => new Promise(done => {
                 const map = document.querySelector('[data-home-map]').__homeMap;
