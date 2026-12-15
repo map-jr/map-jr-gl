@@ -60,6 +60,14 @@ export interface PlacedIcon {
     custom?: boolean;
     name: string;
 }
+/**
+ * A box that a collision rejected, for `showCollisionBoxes` of the compat entry (#3075). `kind` is 1 for a circle of text
+ * along a line (`box` is the box around the circle), 2 for the first box of text with several anchors (which MapLibre GL JS
+ * draws faintly), and 0 for another box. `icon` is set for the box of an icon. The debug drawing groups the boxes by layer
+ * and tile, as MapLibre GL JS draws them (#4609): `after` is the key of the label of the same layer and tile that the
+ * placement placed last before this box, and is not set when there is none.
+ */
+export interface Rejected { box: number[]; kind: number; icon?: boolean; layer: string; tile: TileID; after?: string }
 export interface Placed {
     /** Center of the text block in screen pixels. */
     x: number; y: number;
@@ -1048,12 +1056,8 @@ export function* placing(
      * the tiles of level 15, so it shows at 15.5, as in MapLibre GL JS.)
      */
     low?: number,
-    /**
-     * For `showCollisionBoxes` of the compat entry (#3075): the boxes that a collision rejected, each with a fifth number
-     * that is 1 for a circle of text along a line (the box around the circle), 2 for the first box of text with several
-     * anchors (which MapLibre GL JS draws faintly), and 0 for another box.
-     */
-    rejected?: number[][],
+    /** For `showCollisionBoxes` of the compat entry (#3075): the boxes that a collision rejected (see `Rejected`). */
+    rejected?: Rejected[],
 ): Generator<void, Placed[]> {
     const out: Placed[] = [], seen = new SameText(), far = tr.depthRange()[1];
     // (`pause` is asked every PAUSE_EVERY labels, and not after each: a call of the clock costs less than a label, but not
@@ -1096,6 +1100,12 @@ export function* placing(
         // repeats). Two layers can show the same text at one point, as in MapLibre.
         seen.clear();
         const first = out.length;
+        // (For `rejected`: a box of the tile `tile`, after the label of that tile that was placed last.)
+        const reject = (b: ArrayLike<number>, kind: number, tile: TileID, icon?: boolean) => {
+            let i = out.length;
+            while (--i >= first && out[i].tile !== tile);
+            rejected!.push({box: [b[0], b[1], b[2], b[3]], kind, icon, layer: L.id, tile, after: i >= first ? out[i].key : undefined});
+        };
         // The labels of a layer with `symbol-sort-key` are placed in the order of the key over all tiles, as in MapLibre:
         // a label does not win only because its tile comes first.
         let runs: {it: typeof items[0]; labels: LabelSrc[]; no: number}[] = [];
@@ -1240,7 +1250,7 @@ export function* placing(
                         // (`text-translate` moves the whole text and its boxes, as MapLibre GL JS moves each point of the line by it.)
                         const tm = textMoves ? translateAt(tr, it.id, l, ax, ay, tt) : NO_MOVE, mx = tm[0], my = tm[1];
                         if (mx || my) for (const b of curved.boxes) { b[0] += mx; b[1] += my; b[2] += mx; b[3] += my; }
-                        if (!l.overlap && hitsAny(grid, curved.boxes)) { for (const b of curved.boxes) rejected?.push([...b.slice(0, 4), 1]); continue; }
+                        if (!l.overlap && hitsAny(grid, curved.boxes)) { if (rejected) for (const b of curved.boxes) reject(b, 1, it.id); continue; }
                         // (Its boxes go into the grid after its icon is placed: as in MapLibre, an icon is not blocked by its own text.)
                         bentBoxes = l.ignore ? NO_CIRCLES : curved.boxes;
                         const key = labelKey(L.id, l, it.id, true);
@@ -1377,7 +1387,7 @@ export function* placing(
                         break;
                     }
                 }
-                if (hasText && !textBox && !bent && missed) rejected?.push([...missed, anchors.length > 1 ? 2 : line && !l.upright ? 1 : 0]);
+                if (hasText && !textBox && !bent && missed) reject(missed, anchors.length > 1 ? 2 : line && !l.upright ? 1 : 0, it.id);
                 // (For `showCollisionBoxes`, a label whose text is rejected shows the box of its icon in red too, as in MapLibre GL JS,
                 // which draws the boxes of every symbol. An icon that `icon-text-fit` fits to that text has no box here.)
                 const dropped = hasText && !textBox && !bent && !(meta && l.textOptional);
@@ -1433,14 +1443,14 @@ export function* placing(
                         const g = flatSize(tr, depth) / k, ux = held.bx - cx, uy = held.by - cy, bc = Math.cos(base + rot), bs = Math.sin(base + rot);
                         box = groundBox(S, iw * g, ih * g, (point ? dx : ux * bc + uy * bs) * g, (point ? dy : uy * bc - ux * bs) * g);
                     }
-                    if (dropped) { rejected!.push([...box, 0]); continue; }
+                    if (dropped) { reject(box, 0, it.id, true); continue; }
                     if (inView(box) && (ic.overlap || !grid.hitsBox(box))) {
                         iconBox = box;
                         icon = {x: bx, y: by, w: iw, h: ih, angle, frame: iframe, merc, fixedSize: L.fixedSize, img: meta, custom: meta.custom, name: ic.name, gx, gy, tt: itt, opacity: ic.opacity, color: meta.sdf ? ic.color : undefined, k: isize / meta.pixelRatio};
                     } else {
-                        rejected?.push([...box, 0]);
+                        if (rejected) reject(box, 0, it.id, true);
                         // (A required icon that is not placed drops its text too, as in MapLibre.)
-                        if (!(hasText && (textBox || bent) && ic.optional)) { if (textBox) rejected?.push([...textBox, 0]); continue; }
+                        if (!(hasText && (textBox || bent) && ic.optional)) { if (textBox && rejected) reject(textBox, 0, it.id); continue; }
                     }
                 }
                 // As in MapLibre GL JS (`u_is_offset`), the text of a layer with `icon-offset` is drawn without the perspective
