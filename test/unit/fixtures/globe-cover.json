@@ -1,0 +1,257 @@
+{
+ "zoom move 0": {
+  "count": 4,
+  "first": "1/1/1 1/0/1 1/1/0",
+  "hash": "dc81baa58d5ac38a"
+ },
+ "zoom move 1": {
+  "count": 7,
+  "first": "3/4/3 3/3/3 3/5/3",
+  "hash": "cec2663b8ebbf77d"
+ },
+ "zoom move 2": {
+  "count": 11,
+  "first": "4/8/7 4/7/7 4/9/7",
+  "hash": "8ddc584a046a722b"
+ },
+ "zoom move 3": {
+  "count": 9,
+  "first": "5/16/14 5/17/14 4/8/6",
+  "hash": "6eccd5901eeb152c"
+ },
+ "zoom move 4": {
+  "count": 11,
+  "first": "5/16/13 5/17/13 5/15/13",
+  "hash": "73ff8b3c778bf60a"
+ },
+ "zoom move 5": {
+  "count": 15,
+  "first": "6/33/26 6/34/26 6/32/26",
+  "hash": "81c876e836e5e652"
+ },
+ "zoom move 6": {
+  "count": 16,
+  "first": "6/34/25 7/67/50 7/66/50",
+  "hash": "aa91e187a3278945"
+ },
+ "zoom move 7": {
+  "count": 20,
+  "first": "7/67/49 7/68/49 7/66/49",
+  "hash": "218262137fb270fd"
+ },
+ "z0.5 p0": {
+  "count": 1,
+  "first": "0/0/0",
+  "hash": "54b54709d08c3814"
+ },
+ "z0.5 p45": {
+  "count": 1,
+  "first": "0/0/0",
+  "hash": "54b54709d08c3814"
+ },
+ "z0.5 p70": {
+  "count": 1,
+  "first": "0/0/0",
+  "hash": "54b54709d08c3814"
+ },
+ "z0.5 p85": {
+  "count": 1,
+  "first": "0/0/0",
+  "hash": "54b54709d08c3814"
+ },
+ "z1.5 p0": {
+  "count": 4,
+  "first": "1/0/0 1/0/1 1/1/0",
+  "hash": "37dd96326f36c7b3"
+ },
+ "z1.5 p45": {
+  "count": 4,
+  "first": "1/0/1 1/0/0 1/1/1",
+  "hash": "fcb66978cb2ecede"
+ },
+ "z1.5 p70": {
+  "count": 2,
+  "first": "1/0/0 1/0/1",
+  "hash": "3e370d91e929b21a"
+ },
+ "z1.5 p85": {
+  "count": 3,
+  "first": "1/0/0 1/0/1 1/1/0",
+  "hash": "2a9c0eefd0b54a63"
+ },
+ "z3 p0": {
+  "count": 4,
+  "first": "1/0/0 1/0/1 1/1/0",
+  "hash": "37dd96326f36c7b3"
+ },
+ "z3 p45": {
+  "count": 4,
+  "first": "1/0/1 1/0/0 1/1/1",
+  "hash": "fcb66978cb2ecede"
+ },
+ "z3 p70": {
+  "count": 10,
+  "first": "3/2/3 3/1/3 3/2/4",
+  "hash": "1ebf9162b610f867"
+ },
+ "z3 p85": {
+  "count": 9,
+  "first": "3/1/3 3/2/3 3/1/2",
+  "hash": "2767cd91d5a34d47"
+ },
+ "z5 p0": {
+  "count": 7,
+  "first": "5/12/14 4/6/6 5/11/14",
+  "hash": "de9be2c5ec1e0684"
+ },
+ "z5 p45": {
+  "count": 11,
+  "first": "5/12/15 5/11/14 5/12/14",
+  "hash": "fb4d91f8218a8a90"
+ },
+ "z5 p70": {
+  "count": 11,
+  "first": "5/11/14 5/11/15 5/11/13",
+  "hash": "7cd3ee66afd77988"
+ },
+ "z5 p85": {
+  "count": 15,
+  "first": "6/21/27 6/21/28 6/22/27",
+  "hash": "e6670bd012aff2e5"
+ },
+ "z7 p0": {
+  "count": 9,
+  "first": "7/49/56 6/25/28 7/49/57",
+  "hash": "5bdad1e4b4ec3842"
+ },
+ "z7 p45": {
+  "count": 13,
+  "first": "7/49/57 7/48/57 7/50/57",
+  "hash": "3d1efd2c186c501a"
+ },
+ "z7 p70": {
+  "count": 14,
+  "first": "8/97/114 8/97/113 8/97/115",
+  "hash": "fcbfd145a7d512a8"
+ },
+ "z7 p85": {
+  "count": 18,
+  "first": "9/192/224 9/192/223 9/192/225",
+  "hash": "de0b306103318289"
+ },
+ "z9 p0": {
+  "count": 8,
+  "first": "9/199/226 9/199/227 9/198/226",
+  "hash": "bf209c15beba4ce9"
+ },
+ "z9 p45": {
+  "count": 8,
+  "first": "9/198/227 9/199/228 9/199/227",
+  "hash": "301b7cbad2dc812c"
+ },
+ "z9 p70": {
+  "count": 23,
+  "first": "10/395/454 10/395/455 10/395/453",
+  "hash": "7923778d816a1b42"
+ },
+ "z9 p85": {
+  "count": 31,
+  "first": "11/789/904 11/789/905 11/789/906",
+  "hash": "b487f5865761499f"
+ },
+ "terrain alps": {
+  "count": 25,
+  "first": "9/264/184 9/265/184 9/264/183",
+  "hash": "f20dcb00c1ab57aa"
+ },
+ "terrain low": {
+  "count": 12,
+  "first": "5/5/13 5/6/13 5/5/12",
+  "hash": "8c83895ca4088ae9"
+ },
+ "terrain sea": {
+  "count": 4,
+  "first": "1/1/1 1/1/0 1/0/1",
+  "hash": "063e02872f522900"
+ },
+ "elevation": {
+  "count": 11,
+  "first": "6/47/27 6/46/27 6/48/27",
+  "hash": "a7ee9513a1114db4"
+ },
+ "north pole": {
+  "count": 14,
+  "first": "3/0/0 3/1/0 3/2/0",
+  "hash": "001ce67466bf2b2c"
+ },
+ "north pole pitched": {
+  "count": 12,
+  "first": "4/8/0 4/9/0 4/10/0",
+  "hash": "f8a9edc4ace88eef"
+ },
+ "south pole": {
+  "count": 10,
+  "first": "3/1/7 3/0/7 3/2/7",
+  "hash": "806602a4ce91a70b"
+ },
+ "antimeridian": {
+  "count": 9,
+  "first": "4/14/7 4/15/7 4/15/8",
+  "hash": "aa49ab229accc8e3"
+ },
+ "antimeridian west": {
+  "count": 15,
+  "first": "8/6/142 8/6/141 8/6/143",
+  "hash": "316cc5ec4f359b70"
+ },
+ "tall": {
+  "count": 2,
+  "first": "4/8/6 3/4/2",
+  "hash": "efcdf8da1b1037d2"
+ },
+ "wide": {
+  "count": 9,
+  "first": "4/8/6 4/9/6 4/7/6",
+  "hash": "5b55e2e03e819775"
+ },
+ "tiny": {
+  "count": 2,
+  "first": "1/1/0 1/0/0",
+  "hash": "b4ed57007e1b7648"
+ },
+ "roll": {
+  "count": 12,
+  "first": "6/32/26 6/33/26 5/16/12",
+  "hash": "4b29a7b3aa64919d"
+ },
+ "round 512": {
+  "count": 21,
+  "first": "6/33/25 6/34/25 6/32/25",
+  "hash": "6ac14a3a62e681a6"
+ },
+ "floor 512": {
+  "count": 18,
+  "first": "6/33/25 6/34/25 6/32/25",
+  "hash": "73358ce2a40a9433"
+ },
+ "round 256": {
+  "count": 49,
+  "first": "7/67/51 7/68/51 7/66/51",
+  "hash": "a63c442d56ef009b"
+ },
+ "minzoom maxzoom": {
+  "count": 8,
+  "first": "6/33/25 6/34/25 6/33/24",
+  "hash": "dc510f5ccd2dc4c7"
+ },
+ "cap 20": {
+  "count": 12,
+  "first": "7/67/51 7/68/51 7/66/51",
+  "hash": "7d5c8aa1bb9e8ad6"
+ },
+ "cap 1000": {
+  "count": 18,
+  "first": "9/270/200 9/269/200 9/271/200",
+  "hash": "98e33be3be702c70"
+ }
+}
