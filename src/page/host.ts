@@ -540,7 +540,7 @@ export interface AttributionOptions {
      * @default true when the map is 640 CSS pixels wide or narrower, else false
      */
     compact?: boolean;
-    /** Credits that the attribution shows after the credits of the sources of the style. */
+    /** Credits that the attribution shows with the credits of the sources of the style. It shows the credits from the shortest to the longest and leaves out a credit that a longer one contains, as MapLibre GL JS does. */
     customAttribution?: string | string[];
 }
 /** The fields of the description that the map reads only when it is created. To change one, destroy the map and create a new one. */

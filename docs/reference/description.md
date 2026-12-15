@@ -1756,7 +1756,7 @@ its sources in the bottom right corner.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `compact` | `boolean` | true when the map is 640 CSS pixels wide or narrower, else false | Whether the attribution is a button that opens the credits. |
-| `customAttribution` | `string \| string[]` | | Credits that the attribution shows after the credits of the sources of the style. |
+| `customAttribution` | `string \| string[]` | | Credits that the attribution shows with the credits of the sources of the style. |
 <!-- ref:AttributionOptions:end -->
 
 ## `hash`

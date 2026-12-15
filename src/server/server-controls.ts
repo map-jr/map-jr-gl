@@ -3,7 +3,7 @@
 // (in a map of the main API, which sets `map-jr-glass`), and the style sheet of the controls. This file belongs to the
 // server entry only, so the page script does not carry it. test/unit/server-controls.test.ts and test/element.mjs check that
 // the markup and the look stay the same as those of the controls.
-import {CONTROL_CSS, LAST_CSS, cls, type ControlPosition} from '../controls/controls.ts';
+import {CONTROL_CSS, LAST_CSS, cls, orderCredits, type ControlPosition} from '../controls/controls.ts';
 import {GLASS_CSS} from '../controls/glass-css.ts';
 import type {AttributionOptions, ColorScheme, ControlSpec} from '../page/host.ts';
 import {cleanCredits} from './svg.ts';
@@ -173,7 +173,7 @@ export function controlsParts(o: FirstViewControls): {css: string; markup: strin
     // The credits are the lowest control of the bottom right corner (the map prepends them there). On a map of 640 pixels or less the map
     // folds them to a button that starts open (AttributionControl). The server does not know the width of the element, so without
     // `compact` it writes both forms, and a container query on the layer shows the one that the map shows at that width (#3646).
-    const credits = o.credits ? [...new Set([...o.credits, ...[o.attribution?.customAttribution ?? []].flat().map(a => a.trim()).filter(Boolean)])].map(cleanCredits).filter(Boolean).join(' | ') : '';
+    const credits = o.credits ? orderCredits([...o.credits, ...[o.attribution?.customAttribution ?? []].flat().map(a => a.trim()).filter(Boolean)]).map(cleanCredits).filter(Boolean).join(' | ') : '';
     if (credits) {
         const forced = o.attribution?.compact, inner = credits.replace(/<a href="([^"]*)">/g, '<a href="$1" target="_blank" rel="noopener noreferrer">');
         const form = (compact: boolean, mark = '') => `<div class="${cls(null, 'ctrl', 'ctrl-attrib')}${compact ? ' ' + cls(null, 'compact', 'compact-show') : ''}${mark}"><button class="${cls(null, 'ctrl-attrib-button')}" type="button" title="${ui('AttributionControl.ToggleAttribution', 'Map data credits')}" aria-label="${ui('AttributionControl.ToggleAttribution', 'Toggle map data credits')}"${compact ? ' aria-expanded="true"' : ''}>i</button><div class="${cls(null, 'ctrl-attrib-inner')}">${inner}</div></div>`;
