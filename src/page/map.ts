@@ -1099,7 +1099,7 @@ export class Map {
             this.fire('render');
             // (The engine worker sends the next `frame` after this answer, #4063: see `emit` in worker.ts. The answer is the time
             // of the page, so that the worker knows how fast the page answers, #4621.)
-            this.workers[0]?.postMessage(performance.timeOrigin + performance.now());
+            this.workers[0]?.postMessage(Date.now());
         } else if (e.type === 'source') {
             if (!e.loaded) this.loadedSources.delete(e.source);
             else if (e.v === this.sourceRules.get(e.source)?.v) {

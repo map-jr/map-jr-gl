@@ -82,13 +82,6 @@ let names: Promise<unknown> | undefined, nameTries = 0, namesLoaded = false, nam
  * page reloads (#2449). (The tiles of one burst of needs share one try.)
  */
 const NAME_TRIES = 3, NAME_WAIT = 2000, NAME_HANG = 5000;
-/**
- * In ms: while the page answers a `frame` this fast, the engine can draw a frame without waiting for the answer (see
- * `ahead` below, #4621). A page with a light `render` listener answered in 1.2 ms on the Galaxy S21 (median), and in at
- * most 3.5 ms in Chromium with the CPU of the page slowed eight times. A page that answers later is busy, and the engine
- * waits for it as before.
- */
-const QUICK = 4;
 const loadNames = () => names ??= (nameTries++, part('colors')).then(p => { useColorNames(p.NAMED); namesLoaded = true; }, (err: Error) => {
     nameFailed = Date.now(); names = undefined; // (the next need tries again, until the limit)
     warnOnce(err.message.slice(12));
@@ -167,29 +160,30 @@ scope.onmessage = e => {
         // An animation frame of the engine can start before the task that posts the `frame` of the frame before (#4621). The
         // picture of that frame has gone to the page at the end of its task, so `ahead` posts the waiting messages at once,
         // and the engine draws the next frame in this animation frame: its picture reaches the page at the end of this task,
-        // after the page has fired `render` for the one before. It does so only while the page answered the last `frame`
-        // less than 100 ms ago, within `QUICK` ms and in less time than the engine took to draw the last frame (`lag`, in the
-        // time of the page, which the answer carries): then the `render` listeners of the page have ended before the next
-        // picture can reach it. A busy page, or one whose listeners take longer, could still be in a task when the next
-        // picture arrives, and then the engine holds the frame as before (#4457, #4480). The `frame` of the new frame waits for the answer as usual (`frames`), so that the page never has more than
-        // one `frame` without an answer.
-        let engine: Engine, frames = 0, drawn = 0, wait: {type: string}[] = [], timer: ReturnType<typeof setTimeout>, sent = 0, lag = Infinity, answered = 0;
-        const now = () => performance.timeOrigin + performance.now();
-        const post = (ev: {type: string}) => { if (ev.type == 'frame') sent = now(); scope.postMessage(ev); };
-        const flush = () => { clearTimeout(timer); const q = wait; wait = []; q.forEach(post); };
+        // after the page has fired `render` for the one before. It does so only while the last `frame` went less than 100 ms
+        // ago, and the page answered it within 4 ms and in less time than the engine took to draw the last frame (`lag`, in
+        // ms of `Date.now()`, which the answer carries): then the `render` listeners of the page have ended before the next
+        // picture can reach it. (A page with a light `render` listener answered in 1.2 ms on the Galaxy S21, the median, and
+        // in at most 3.5 ms in Chromium with the CPU of the page slowed eight times.) A busy page, or one whose listeners
+        // take longer, could still be in a task when the next picture arrives, and then the engine holds the frame as before
+        // (#4457, #4480). The `frame` of the new frame waits for the answer as usual (`frames`), so that the page never has
+        // more than one `frame` without an answer. The messages that wait (`wait`) start with a `frame`, and a timer whose
+        // list `ahead` has already posted posts nothing.
+        let engine: Engine, frames = 0, drawn = 0, wait: object[] = [], sent = 0, lag: number;
+        const flush = (q = wait) => q == wait && (wait = [], sent = Date.now(), q.map(ev => scope.postMessage(ev)));
         const emit = (ev: {type: string}) => {
             if (ev.type == 'idle') seen();
             if (ev.type == 'frame' && frames++) frames = 2;
-            else if (wait.length || ev.type == 'frame' && drawn++) { if (!wait.length) timer = setTimeout(flush); wait.push(ev); }
-            else post(ev);
+            else if (wait.length || ev.type == 'frame' && drawn++) { if (wait.push(ev) < 2) setTimeout(flush, 0, wait); }
+            else { if (ev.type == 'frame') sent = Date.now(); scope.postMessage(ev); }
             // (The engine draws no frame until the page has answered this one, #4457.)
             if (ev.type == 'frame' && engine) engine.held = true;
         };
         const seen = () => { if (frames > 1) { frames = 0; emit({type: 'frame'}); } };
-        const ahead = (took: number) => { const go = lag < Math.min(QUICK, took) && now() - answered < 100 && wait.some(ev => ev.type == 'frame'); if (go) flush(); return go; };
+        const ahead = (took: number) => lag < 4 && lag < took && Date.now() - sent < 100 && wait[0] && flush();
         // (The code of a part that the page fetched still comes after the engine has started: #1849.)
         scope.onmessage = ev => {
-            if (typeof ev.data == 'number') { lag = (answered = ev.data) - sent; if (frames > 1) seen(); else { frames = 0; engine?.release(); } }
+            if (ev.data > 0) { lag = ev.data - sent; if (frames > 1) seen(); else { frames = 0; engine?.release(); } }
             else if (ev.data.role === 'part') given(ev.data.name).done(ev.data.code); else after(ev.data.style, () => engine.command(ev.data));
         };
         after(m.options.style, () => { try { engine = new Engine(m.canvas, m.options, m.ports.map((p: MessagePort) => new PortBackend(p)), emit); engine.ahead = ahead; } catch (err) { fatal(err as Error); } });
