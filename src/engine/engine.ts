@@ -1781,15 +1781,18 @@ export class Engine {
     /**
      * True while the page has not answered the last `frame` (see `emit` in worker.ts): a frame drawn then would reach the
      * canvas before the page has fired `render` with the camera of the frame before, and the picture ran up to three frames
-     * ahead of `project()` on a busy page (#4457). The frame waits, and `release` asks for it again when the answer comes.
-     * (In the next animation frame: in Chromium a frame drawn in the task of the answer reached the canvas after its `frame`
-     * report, and the page read the picture before.)
+     * ahead of `project()` on a busy page (#4457). The frame waits, and `release` draws it when the answer comes, in the
+     * task of the answer: a wait for the next animation frame showed a phone that needs most of a frame to draw only every
+     * second vsync (#4621). (Its `frame` report goes in a later task, so the page cannot read the canvas before it: #4480.)
      */
     held = false;
     private owed = false;
     release() {
         this.held = false;
-        if (this.owed) { const skip = this.skipPreFrame; this.owed = false; this.repaint(); this.skipPreFrame = skip; }
+        if (!this.owed) return;
+        this.owed = false;
+        if (this.wants !== this.served && !this.scheduled) this.frame();
+        else { const skip = this.skipPreFrame; this.repaint(); this.skipPreFrame = skip; }
     }
     /** The `idle` of the last frame, waiting for the task after the frame (see `frame`). */
     private idleSend?: () => void;
