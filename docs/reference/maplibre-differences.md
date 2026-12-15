@@ -193,6 +193,11 @@ each layer, are not supported.
 - **MapLibre GL JS:** Without the map option `attributionControl`, the attribution is compact at every width: a button "i" and the credits, which are open at the start and close at the first drag of the map. With `attributionControl: {}`, `true` or a `new AttributionControl()` without `compact`, the attribution is compact only while the map is at most 640 CSS pixels wide (MapLibre GL JS 6.21).
 - **This library:** The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) does the same. The main API (`@map-jr/map-jr-gl`) has no default of its own: without [`attribution`](description.md#attribution), or without its `compact`, the attribution is compact only while the map is at most 640 CSS pixels wide.
 
+### The look of the attribution button
+
+- **MapLibre GL JS:** The button of the compact attribution is 24 by 24 CSS pixels and shows an SVG icon (a ring with an "i") as a background image.
+- **This library:** The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) shows a ring with an "i" of its own drawing, so the shape differs a little. The icon takes the `color` of the control. The button is 28 by 28 CSS pixels (36 on a touch screen). The text of the attribution is 12px, as in MapLibre GL JS.
+
 ### Text
 
 - **MapLibre GL JS:** Text uses the glyph files of the style (`glyphs`), Arabic included.
