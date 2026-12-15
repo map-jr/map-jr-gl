@@ -588,6 +588,66 @@ function anchorDistances(c: number[], spacing: number, length: number, glyph: nu
     return ds.length || continued ? ds : resample(total / 2);
 }
 
+/** The box around the points of a line: the least x and y, then the greatest. */
+function bounds(c: number[]): number[] {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let i = 0; i < c.length; i += 2) minX = Math.min(minX, c[i]), maxX = Math.max(maxX, c[i]), minY = Math.min(minY, c[i + 1]), maxY = Math.max(maxY, c[i + 1]);
+    return [minX, minY, maxX, maxY];
+}
+/** Whether the box around the line `c` reaches into the tile. */
+const touchesTile = (c: number[]) => { const [minX, minY, maxX, maxY] = bounds(c); return maxX >= 0 && minX <= EXTENT && maxY >= 0 && minY <= EXTENT; };
+
+/**
+ * The lines of the line labels (`symbol-placement: line`) of a tile in each square of `inView` (see `squaresInView`; `k`
+ * squares a side), as MapLibre GL JS has them when it lays out its anchors, with the number of their square, for each label.
+ * MapLibre GL JS makes each square a tile of its own and cuts the lines of each feature to it with a buffer of 1/32 of its side
+ * (`sliceVectorTileLayer`). Then it joins the lines with the same text that meet end to end (`mergeLines`). A joined line
+ * belongs to the first feature in the square that has a part of it, and keeps the place of that feature in the order of the
+ * placement (#4583). A tile that is not cut (`k` 1) keeps its lines whole, and they are joined over the whole tile.
+ */
+function squareLines(labels: LabelSrc[], k: number, inView: Iterable<number>): Map<LabelSrc, [number, number[]][]> {
+    const out = new Map<LabelSrc, [number, number[]][]>(), size = EXTENT / k, pad = k > 1 ? size / 32 : 0;
+    const lines = labels.filter(l => l.line && !l.center), box = k > 1 ? lines.map(l => bounds(l.line!)) : [];
+    for (const sq of inView) {
+        const x0 = Math.floor(sq / k) * size - pad, y0 = sq % k * size - pad, side = size + 2 * pad;
+        const runs: {l: LabelSrc; c: number[]}[] = [], starts = new Map<string, typeof runs[0]>(), ends = new Map<string, typeof runs[0]>();
+        lines.forEach((l, i) => {
+            const [minX, minY, maxX, maxY] = box[i] ?? [];
+            // (A tile that is not cut keeps the lines in its buffer: they are joined too.)
+            if (k > 1 && (maxX < x0 || minX > x0 + side || maxY < y0 || minY > y0 + side)) return;
+            for (const c of k > 1 ? clipLine(l.line!, x0, y0, side, k) : [l.line!]) {
+                const run = {l, c};
+                runs.push(run);
+                if (!l.text || c.length < 4) continue;
+                // (A line is joined to the line that ends where it starts and to the line that starts where it ends: the one
+                // that came first keeps its place.)
+                const n = c.length, from = `${l.text}|${c[0]},${c[1]}`, to = `${l.text}|${c[n - 2]},${c[n - 1]}`;
+                const before = ends.get(from), after = starts.get(to);
+                if (before && after && before !== after) {
+                    before.c = before.c.concat(c.slice(2), after.c.slice(2));
+                    ends.delete(from); starts.delete(to);
+                    const an = after.c.length;
+                    ends.set(`${l.text}|${after.c[an - 2]},${after.c[an - 1]}`, before);
+                    run.c = after.c = [];
+                } else if (before) {
+                    before.c = before.c.concat(c.slice(2));
+                    ends.delete(from); ends.set(to, before);
+                    run.c = [];
+                } else if (after) {
+                    after.c = c.concat(after.c.slice(2));
+                    starts.delete(to); starts.set(from, after);
+                    run.c = [];
+                } else { starts.set(from, run); ends.set(to, run); }
+            }
+        });
+        for (const {l, c} of runs) if (c.length) {
+            const list = out.get(l);
+            if (list) list.push([sq, c]); else out.set(l, [[sq, c]]);
+        }
+    }
+    return out;
+}
+
 /**
  * The keys of each label (see `labelKey`), for the layer and the tile that it was last placed in. (The cache holds no state
  * of a map: its key is a label of a tile, which belongs to one map.)
@@ -610,7 +670,7 @@ function labelKey(layer: string, l: LabelSrc, id: TileID, line: boolean): string
  */
 const alongLine = new WeakMap<LabelSrc[], {shaper: Shaper; generation: number; maxZoom: number; level?: number; inView: string; reach: number; final: boolean; out: LabelSrc[];
     /** A run that `pause` stopped: the index of the next label, and what the run had found before it. */
-    next?: number; seen?: Map<string, Map<number, number[]>>; made?: number}>();
+    next?: number; seen?: Map<string, Map<number, number[]>>; made?: number; joined?: Map<LabelSrc, [number, number[]][]>}>();
 /**
  * The labels of a tile with each line label (`LabelSrc.line`) made into one label at each of its anchors. The anchors
  * need the width of the label, which is known only here: a label whose glyph file is on its way has none yet, and is
@@ -641,10 +701,11 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
     const go = same && done!.next !== undefined ? done! : undefined, from = go?.next ?? 0;
     const out: LabelSrc[] = go?.out ?? [], seen = go?.seen ?? new Map<string, Map<number, number[]>>();
     let final = go?.final ?? true, made = go?.made ?? 0;
+    const joined = go?.joined ?? squareLines(labels, k0, shown ?? Array.from({length: k0 * k0}, (_, i) => i));
     for (let n = from; n < labels.length; n++) {
         const l = labels[n];
         if (!l.line) { out.push(l); continue; }
-        if (pause && n > from && pause()) { alongLine.set(labels, {shaper, generation, maxZoom, level, inView, reach, final, out, next: n, seen, made}); return undefined; }
+        if (pause && n > from && pause()) { alongLine.set(labels, {shaper, generation, maxZoom, level, inView, reach, final, out, next: n, seen, made, joined}); return undefined; }
         const shaped = l.text ? shaper.shape(l.text, l.font, 1e3, l.spacing, l.lineHeight, l.size0, l.size0) : null;
         if (shaped?.wait) { final = false; continue; }
         const meta = l.icon ? icons?.(l.icon.name) : undefined;
@@ -656,12 +717,12 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
         const f = lift(l, level), spacing = l.lineSpacing! / f, scale = l.tpr! / f * l.sizeMax! / EM, length = Math.max(shaped?.width ?? 0, meta ? meta.width / meta.pixelRatio : 0) * scale;
         // An over-zoomed tile is cut into squares as in MapLibre GL JS: `k` a side, each with the over-scaling `ov / k`.
         // (A `line-center` label has one anchor on the whole line of the tile, as in MapLibre GL JS: no squares.)
-        const center = !!l.center, ov = l.ov! * f, k = center ? 1 : squares(l, maxZoom, f), size = EXTENT / k, c = l.line;
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-        for (let i = 0; i < c.length; i += 2) minX = Math.min(minX, c[i]), maxX = Math.max(maxX, c[i]), minY = Math.min(minY, c[i + 1]), maxY = Math.max(maxY, c[i + 1]);
-        for (const sq of center ? [0] : shown ?? Array.from({length: k * k}, (_, i) => i)) {
+        // (The lines of a `line` label in each square: see `squareLines`. The squares of every label of the tile are the same.)
+        const center = !!l.center, ov = l.ov! * f, k = center ? 1 : k0, size = EXTENT / k;
+        // (A `line-center` label whose line does not reach into the tile has no anchor.)
+        if (center && !touchesTile(l.line)) continue;
+        for (const [sq, c] of center ? [[0, l.line] as [number, number[]]] : joined.get(l) ?? []) {
             const x0 = Math.floor(sq / k) * size, y0 = sq % k * size;
-            if (maxX < x0 || minX > x0 + size || maxY < y0 || minY > y0 + size) continue;
             // As in MapLibre GL JS, the same text is not repeated within half of `symbol-spacing` in the square (looked up in a grid of that size).
             // (MapLibre GL JS does not test `line-center` labels in this way.)
             const repeat = Math.max(1, spacing / 2), tk = center ? '' : l.text && l.text + '\0' + sq, cells = tk ? seen.get(tk) ?? new Map<number, number[]>() : null;
@@ -700,6 +761,12 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
                 }
             }
         }
+    }
+    // MapLibre GL JS places each square as a tile of its own, in the order of the squares, and the features in each (#4583):
+    // the labels go in that order, and not feature by feature over all squares. (The sort keeps the order in a square.)
+    if (k0 > 1) {
+        const sq = (l: LabelSrc) => Math.min(k0 - 1, Math.max(0, Math.floor(l.x * k0 / EXTENT))) * k0 + Math.min(k0 - 1, Math.max(0, Math.floor(l.y * k0 / EXTENT)));
+        out.sort((a, b) => sq(a) - sq(b));
     }
     alongLine.set(labels, {shaper, generation, maxZoom, level, inView, reach, final, out});
     return out;
