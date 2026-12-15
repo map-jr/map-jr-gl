@@ -37,6 +37,20 @@ test('unpackLabels: every label source has one hidden class', () => {
     assert.equal(anchored.filter(l => !sameMap(l, first)).length, 0, 'a label at an anchor of a line has the hidden class of the others');
 });
 
+test('unpackLabels: the images of the labels of several layers have one hidden class (#4625)', () => {
+    // (The images are made from the values that the images of a layer have alike and the values of each image: an image
+    // made by adding the fields that differ would get a class for each layer.)
+    const layers = [
+        compileLayer({id: 'poi', type: 'symbol', source: 'v', 'source-layer': 'poi', layout: {'text-field': ['get', 'name'], 'icon-image': ['get', 'class'], 'icon-size': ['match', ['get', 'class'], 'park', 1.5, 1]}})!,
+        compileLayer({id: 'shield', type: 'symbol', source: 'v', 'source-layer': 'transportation_name', layout: {'icon-image': ['concat', 'shield-', ['get', 'class']], 'icon-rotate': ['match', ['get', 'class'], 'primary', 45, 0]}})!,
+        compileLayer({id: 'arrow', type: 'symbol', source: 'v', 'source-layer': 'transportation', layout: {'icon-image': 'arrow', 'symbol-placement': 'line'}, paint: {'icon-halo-width': 0.5}})!,
+    ];
+    const labels = unpackLabels(structuredClone(packLabels(buildTile(bytes, 14, layers, 14.5).labels)));
+    for (const id of ['poi', 'shield', 'arrow']) assert.ok(labels[id]?.some(l => l.icon), `the tile has images of the layer ${id}`);
+    const icons = Object.values(labels).flat().flatMap(l => l.icon ? [l.icon] : []);
+    assert.equal(icons.filter(i => !sameMap(i, icons[0])).length, 0, 'the images share one hidden class');
+});
+
 test('LocalBackend.load (renderer: "main"): every label source has one hidden class and own fields (#3409)', async () => {
     const {LocalBackend} = await import('../../src/tiles/tiles.ts');
     const layers = [

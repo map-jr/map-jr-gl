@@ -10,7 +10,7 @@ import {decodeVectorTile} from './mvt.ts';
 import {GEOJSON_LAYER} from './geojson.ts';
 import type {CompiledLayer} from '../style/style.ts';
 import {geo, warnOnce, type Feature, type MapStates, type Prop, type RGBA} from '../style/expr.ts';
-import {labelShape} from '../labels/label-shape.ts';
+import {iconShape, labelShape} from '../labels/label-shape.ts';
 import {symbolSrc} from '../labels/symbol-src.ts';
 
 /**
@@ -808,10 +808,50 @@ function alikeBehind(pieces: {base: object; behind: object}[]) {
 }
 /**
  * Labels as sent between threads: for each layer the shared part of each feature's labels once, then each label's own
- * values. The values that every shared part of the layer has alike, and those that every label has alike, are sent once
- * (`same`), and each shared part and each label has only its other values (#4563).
+ * values. The values that every shared part of the layer has alike, those that every label has alike, and those that
+ * every image of a label has alike, are sent once (`same`), and each shared part and each label has only its other values
+ * (#4563). These are sent as columns (see `columns`), and `index` gives the shared part of each label (-1: none).
  */
-export type PackedLabels = Record<string, {shared: object[]; own: [number, object][]; same: [object, object]}>;
+export type PackedLabels = Record<string, {shared: Columns; own: Columns; index: Int32Array; same: [object, object, object]}>;
+/**
+ * The values of a list of objects by field: for each field that an object has, its value in each object (a hole where the
+ * object does not have it), and a `Float64Array` for a field whose values are all numbers. An image of a label (`icon`) is
+ * `true` there, and its fields are the columns `icon.<field>`. The copy between threads makes an object for each object
+ * and each array that it reads: the labels of a dense tile as one object for each label and each image took up to 21 ms of
+ * the thread that received them with the CPU slowed four times, and the same values as columns take about 1 ms (#4625).
+ */
+type Columns = Record<string, unknown[] | Float64Array>;
+function columns(rows: Record<string, unknown>[], transfer?: ArrayBuffer[]): Columns {
+    const out: Columns = Object.create(null), n = rows.length;
+    const put = (k: string, r: number, v: unknown) => { (out[k] ??= new Array(n))[r] = v; };
+    for (let r = 0; r < n; r++) {
+        const row = rows[r];
+        for (const k of Object.keys(row)) {
+            const v = row[k];
+            if (k === 'icon' && v) { put(k, r, true); for (const j of Object.keys(v)) put('icon.' + j, r, (v as Record<string, unknown>)[j]); } else put(k, r, v);
+        }
+    }
+    for (const k in out) {
+        const c = out[k] as unknown[];
+        let num = true;
+        for (let r = 0; r < n && num; r++) num = typeof c[r] === 'number';
+        if (!num) continue;
+        const f = out[k] = Float64Array.from(c);
+        transfer?.push(f.buffer);
+    }
+    return out;
+}
+/** The columns of `c` as pairs of a field and its values, with the images of the labels made from their fields (see `columns`), and without the fields of `skip`. */
+function fields(c: Columns, icon: NonNullable<LabelSrc['icon']>, skip: object): [string, ArrayLike<unknown>][] {
+    const parts = Object.keys(c).filter(k => k.startsWith('icon.')), icons = c.icon as unknown[] | undefined;
+    if (icons) c.icon = Array.from(icons, (has, r) => {
+        if (has !== true) return has;
+        const i: Record<string, unknown> = {...icon};
+        for (const k of parts) if (r in c[k]) i[k.slice(5)] = c[k][r];
+        return i;
+    });
+    return Object.keys(c).filter(k => !k.startsWith('icon.') && !(k in skip)).map(k => [k, c[k]]);
+}
 /** Whether two values of a label are equal: the same value (NaN too: `text-radial-offset` without a value), or arrays or objects of one kind with equal entries. */
 function equal(a: any, b: any): boolean {
     if (Object.is(a, b)) return true;
@@ -853,26 +893,37 @@ function factor(objects: object[]): [object, object[]] {
     }
     return [same, rows.map(r => { const rest: Record<string, unknown> = {}; for (const i of differ) rest[keys[i]] = r[i]; return rest; })];
 }
-/** Prepares labels for posting to another thread (which copies only an object's own values, not what is behind it). */
-export function packLabels(labels: Record<string, LabelSrc[]>): PackedLabels {
+/**
+ * Prepares labels for posting to another thread (which copies only an object's own values, not what is behind it). The
+ * buffers of the columns are added to `transfer`.
+ */
+// Labels that come back from a tile worker have their values as their own, with no shared object behind them, because
+// engines read an object whose prototype was set afterwards much slower (#332). All of them have one shape (#3400).
+export function packLabels(labels: Record<string, LabelSrc[]>, transfer?: ArrayBuffer[]): PackedLabels {
     const out: PackedLabels = Object.create(null);
     for (const id in labels) {
-        const shared: object[] = [], index = new Map<object, number>();
+        const shared: Record<string, unknown>[] = [], index = new Map<object, number>(), at: number[] = [];
         let sharedSame: object = {};
-        const own = labels[id].map((l): [number, object] => {
+        const own = labels[id].map(l => {
             const behind = Object.getPrototypeOf(l);
-            if (behind === Object.prototype) return [-1, l];
+            if (behind === Object.prototype) return at.push(-1), {...l};
             let i = index.get(behind);
             if (i === undefined) {
                 // (The values that the features of the layer have alike: see `buildTile`.)
                 const all = Object.getPrototypeOf(behind);
                 if (all !== Object.prototype) sharedSame = all;
-                index.set(behind, i = shared.push(behind) - 1);
+                index.set(behind, i = shared.push({...behind}) - 1);
             }
-            return [i, {...l}];
+            at.push(i);
+            return {...l};
         });
-        const [ownSame, ownRest] = factor(own.map(o => o[1]));
-        out[id] = {shared, own: own.map((o, n) => [o[0], ownRest[n]]), same: [sharedSame, ownSame]};
+        const [ownSame, ownRest] = factor(own) as [object, Record<string, unknown>[]];
+        // (The images of the labels have about 20 values each, of which most are the same in a layer: see `factor`.)
+        const rows = [...shared, ...ownRest].filter(r => r.icon), [iconSame, icons] = factor(rows.map(r => r.icon as object));
+        rows.forEach((r, k) => r.icon = icons[k]);
+        const index32 = Int32Array.from(at);
+        transfer?.push(index32.buffer);
+        out[id] = {shared: columns(shared, transfer), own: columns(ownRest, transfer), index: index32, same: [sharedSame, ownSame, iconSame]};
     }
     return out;
 }
@@ -880,13 +931,21 @@ export function packLabels(labels: Record<string, LabelSrc[]>): PackedLabels {
 export function unpackLabels(packed: PackedLabels): Record<string, LabelSrc[]> {
     const out: Record<string, LabelSrc[]> = Object.create(null);
     for (const id in packed) {
-        const {shared, own, same: [sharedSame, ownSame]} = packed[id];
+        const {shared, own, index, same: [sharedSame, ownSame, iconSame]} = packed[id];
         // Each label is a copy of a label of the values of the layer, made by `labelShape`, with the values of its feature and
         // its own written over them: a copy keeps the hidden class of its label, and writing a field that it has keeps it too.
         // (A label of four spreads took three times as long.) Own values come over shared ones, as the prototype of a label
-        // in the worker gives them.
-        const all = labelShape({...sharedSame, ...ownSame} as LabelSrc), alone = labelShape(ownSame as LabelSrc);
-        out[id] = own.map(([i, o]) => i < 0 ? Object.assign({...alone}, o) : Object.assign({...all}, shared[i], ownSame, o));
+        // in the worker gives them: a field that every label has alike is not read from the shared part.
+        const all = labelShape({...sharedSame, ...ownSame} as LabelSrc), alone = labelShape(ownSame as LabelSrc), icon = iconShape(iconSame);
+        for (const l of [all, alone]) if (l.icon) l.icon = iconShape(l.icon);
+        const s = fields(shared, icon, ownSame), o = fields(own, icon, {}), list: LabelSrc[] = new Array(index.length);
+        for (let j = 0; j < index.length; j++) {
+            const i = index[j], l = {...(i < 0 ? alone : all)} as Record<string, unknown>;
+            if (i >= 0) for (const [k, c] of s) if (c[i] !== undefined || i in c) l[k] = c[i];
+            for (const [k, c] of o) if (c[j] !== undefined || j in c) l[k] = c[j];
+            list[j] = l as unknown as LabelSrc;
+        }
+        out[id] = list;
     }
     return out;
 }

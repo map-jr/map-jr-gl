@@ -26,3 +26,15 @@ export const labelShape = (l: LabelSrc): LabelSrc => ({
 // of the others when its field holds a fraction where theirs held a small integer (`x` of a label at an anchor of a line,
 // written by `lineLabels`). A field that started as a small integer would change its kind there (#3400).
 labelShape({} as LabelSrc);
+/**
+ * A copy of the image `i` of a label with every field, in one order, made by one object literal, for the same reason as
+ * `labelShape`: the images of the labels that come from a tile worker are made from the values that the images of a layer
+ * have alike and the values of each image (see `unpackLabels`), and they get one hidden class.
+ */
+export const iconShape = (i: Partial<NonNullable<LabelSrc['icon']>>) => ({
+    name: i.name, size: i.size, size1: i.size1, opacity: i.opacity, anchor: i.anchor, color: i.color, halo: i.halo,
+    haloWidth: i.haloWidth, haloBlur: i.haloBlur, offset: i.offset, rotate: i.rotate, fit: i.fit, fitPad: i.fitPad,
+    overlap: i.overlap, ignore: i.ignore, padding: i.padding, optional: i.optional, upright: i.upright, flat: i.flat,
+    keepUpright: i.keepUpright, area: i.area
+} satisfies Record<keyof NonNullable<LabelSrc['icon']>, unknown>) as NonNullable<LabelSrc['icon']>;
+iconShape({});

@@ -48,10 +48,11 @@ test('packLabels sends the values that the labels of a layer have alike once (#4
         compileLayer({id: 'road', type: 'symbol', source: 'v', 'source-layer': 'transportation_name', layout: {'text-field': ['get', 'name'], 'symbol-placement': 'line'}})!,
     ];
     const labels = buildTile(bytes, 14, layers, 14.5).labels, packed = packLabels(labels);
-    for (const id of ['poi', 'road']) assert.ok(packed[id]?.shared.length > 10, `the tile has features of the layer ${id}`);
-    const most = (id: string) => Math.max(...packed[id].shared.map(s => Object.keys(s).length));
+    for (const id of ['poi', 'road']) assert.ok(Math.max(...packed[id].index) > 10, `the tile has features of the layer ${id}`);
+    // (A feature sends a value for each column of `shared`: see `columns`.)
+    const most = (id: string) => Object.keys(packed[id].shared).length;
     assert.ok(most('road') <= 2, `a feature of the layer road sends ${most('road')} values`);
-    assert.ok(most('poi') <= 3, `a feature of the layer poi sends ${most('poi')} values (its icon too)`);
+    assert.ok(most('poi') <= 4, `a feature of the layer poi sends ${most('poi')} values (its icon and the name of the icon too)`);
     // (The labels that come back are the labels that were sent.)
     const back = unpackLabels(structuredClone(packed));
     for (const id in labels) assert.deepEqual(back[id], labels[id].map(labelShape));
@@ -71,4 +72,34 @@ test('packLabels and unpackLabels keep a value that only some features or labels
         {x: 5, y: 6, text: 'B', len: 0, tz: 14, size0: 16, color: [0, 0, 0, 1]},
         {x: 9, y: 9, text: 'Alone', len: 0, tz: 14},
     ]);
+});
+
+test('packLabels sends the labels of a layer as a few columns, and unpackLabels gives back the labels of a real tile (#4625)', async () => {
+    // (The copy between threads makes an object for each object and each array of a message. The labels of a dense tile
+    // at Paris, one object for each label and each image, took 21 ms of the thread that received them with the CPU slowed
+    // four times. Here the labels of points and their images are a few columns, whatever their number.)
+    const {readFileSync} = await import('node:fs');
+    const {compileLayer} = await import('../../src/style/style.ts');
+    const {buildTile} = await import('../../src/tiles/tile.ts');
+    const bytes = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));
+    const layers = [
+        // (Images of a size for each feature, and features with no image: `coalesce` gives an empty name.)
+        compileLayer({id: 'poi', type: 'symbol', source: 'v', 'source-layer': 'poi', layout: {'text-field': ['get', 'name'], 'icon-image': ['match', ['get', 'class'], 'shop', '', ['get', 'class']], 'icon-size': ['match', ['get', 'class'], 'park', 1.5, 1], 'text-variable-anchor': ['top', 'bottom']}, paint: {'text-halo-width': 1.5, 'icon-opacity': ['match', ['get', 'class'], 'cafe', 0.5, 1]}})!,
+        compileLayer({id: 'road', type: 'symbol', source: 'v', 'source-layer': 'transportation_name', layout: {'text-field': ['get', 'name'], 'symbol-placement': 'line'}})!,
+        compileLayer({id: 'arrow', type: 'symbol', source: 'v', 'source-layer': 'transportation', layout: {'icon-image': 'arrow', 'symbol-placement': 'line'}})!,
+        compileLayer({id: 'place', type: 'symbol', source: 'v', 'source-layer': 'place', layout: {'text-field': ['get', 'name'], 'text-size': ['get', 'rank']}})!,
+    ];
+    for (const band of [14, 16]) {
+        const labels = buildTile(bytes, 14, layers, band + 0.5).labels, transfer: ArrayBuffer[] = [], packed = packLabels(labels, transfer);
+        const poi = labels.poi ?? [];
+        assert.ok(poi.length > 100 && poi.some(l => l.icon) && poi.some(l => !l.icon), `the tile has ${poi.length} labels of the layer poi, with and without images`);
+        let objects = 0;
+        const count = (v: unknown) => { if (!v || typeof v !== 'object' || ArrayBuffer.isView(v)) return; objects++; for (const k in v) count((v as Record<string, unknown>)[k]); };
+        count(packed.poi);
+        assert.ok(objects < 40, `the labels of the layer poi are ${objects} objects and arrays in the message`);
+        assert.ok(transfer.length > 0 && transfer.every(b => b instanceof ArrayBuffer), 'the columns of numbers are given to transfer');
+        const back = unpackLabels(structuredClone(packed, {transfer}));
+        for (const id of ['poi', 'road', 'arrow', 'place']) assert.ok(labels[id]?.length, `the tile has labels of the layer ${id}`);
+        for (const id in labels) assert.deepEqual(back[id], labels[id].map(labelShape), `the labels of the layer ${id} at zoom ${band}`);
+    }
 });
