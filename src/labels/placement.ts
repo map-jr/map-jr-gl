@@ -607,13 +607,14 @@ const touchesTile = (c: number[]) => { const [minX, minY, maxX, maxY] = bounds(c
  */
 function squareLines(labels: LabelSrc[], k: number, inView: Iterable<number>): Map<LabelSrc, [number, number[]][]> {
     const out = new Map<LabelSrc, [number, number[]][]>(), size = EXTENT / k, pad = k > 1 ? size / 32 : 0;
-    const lines = labels.filter(l => l.line && !l.center), box = lines.map(l => bounds(l.line!));
+    const lines = labels.filter(l => l.line && !l.center), box = k > 1 ? lines.map(l => bounds(l.line!)) : [];
     for (const sq of inView) {
         const x0 = Math.floor(sq / k) * size - pad, y0 = sq % k * size - pad, side = size + 2 * pad;
         const runs: {l: LabelSrc; c: number[]}[] = [], starts = new Map<string, typeof runs[0]>(), ends = new Map<string, typeof runs[0]>();
         lines.forEach((l, i) => {
-            const [minX, minY, maxX, maxY] = box[i];
-            if (maxX < x0 || minX > x0 + side || maxY < y0 || minY > y0 + side) return;
+            const [minX, minY, maxX, maxY] = box[i] ?? [];
+            // (A tile that is not cut keeps the lines in its buffer: they are joined too.)
+            if (k > 1 && (maxX < x0 || minX > x0 + side || maxY < y0 || minY > y0 + side)) return;
             for (const c of k > 1 ? clipLine(l.line!, x0, y0, side, k) : [l.line!]) {
                 const run = {l, c};
                 runs.push(run);
