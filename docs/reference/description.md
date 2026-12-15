@@ -884,9 +884,10 @@ setInterval(() => map.patch({data: {car: located(nextPosition())}}), 1000);
 - While a point glides, the map builds the last pieces of the trails again in each frame, for the points in the view and
   within a tile of its edge only. So the cost of a frame grows with the points in view and not with all the points of the
   source.
-- A new style or new properties of a point build its whole trail again before the next frame. A new zoom
-  level builds the trails again over the next frames, with about 4 ms of building in each frame, and the map draws the
-  build of the previous zoom until then.
+- A new style builds the trails again before the next frame. New positions, new properties of a point and a new zoom
+  level build the trails over the next frames, with about 4 ms of building in each frame, so that new positions for
+  hundreds of points do not stop the map. Until a trail is built, the map draws its previous build, and the last piece
+  of the line starts where that build ends, so the line has no gap.
 - A segment longer than 4 tiles of the zoom is built only in and around the view, so a jump of the point across a
   continent at zoom 22 builds a few vertices and not one for each tile of the way. At a steep pitch the far part of such
   a segment can be missing. The line of a point has at most 131,072 vertices.

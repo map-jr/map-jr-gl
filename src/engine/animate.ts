@@ -367,15 +367,16 @@ interface Sheet { blocks: Set<Block>; pieces: Piece[]; changed?: boolean; z?: nu
  */
 interface Group { hot: Sheet; cold: Sheet[]; size: number }
 /** The trails of a live source: their groups, and the sheet of the tails, which is built again when `v` (a change of the trails) or the frame changes them. */
-interface Trails { groups: Group[]; v: number; tail: Sheet & {v?: number; moved?: boolean; /** The key of the tails in the pictures of 3D terrain, and when it changed (see `drape`). */ dv?: number; at?: number} }
+interface Trails { groups: Group[]; v: number; /** The group that the next frame builds first (see `trailFrame`). */ next?: number; tail: Sheet & {v?: number; moved?: boolean; /** The key of the tails in the pictures of 3D terrain, and when it changed (see `drape`). */ dv?: number; at?: number} }
 /**
  * The line of one live point (`live.trail`, #4361). `xy` has its last positions in Mercator units of the world, unwrapped
  * as the point moves (see `setLive`), and `s` is the sequence number of the first. The last position is where the glide
  * of the point starts; the tail goes from the middle of the segment before it, through it, to where the point is drawn in
  * the frame, so the line ends at the point in every frame. `f` is its feature, made from the properties `props` of the
- * point, and `g` its group.
+ * point, and `g` its group. The drawn line of its blocks ends at the middle of the segment after the position `end`, where
+ * its dashes are at `len` (world units), as their last build left them: the tail starts there (see `trailFrame`).
  */
-interface Trail { xy: number[]; s: number; blocks: Block[]; f: Feature; g: Group; props?: string }
+interface Trail { xy: number[]; s: number; blocks: Block[]; f: Feature; g: Group; props?: string; end?: number; len?: number }
 
 /** Frees the tiles of the GPU of a list of pieces. */
 function free(this: any, pieces?: Piece[]) { for (const p of pieces ?? []) this.renderer.destroyTile(p.tile); }
@@ -606,6 +607,7 @@ function build(this: any, source: string, sh: Sheet, z: number, box: Box, P: Pro
         const [count, cutByBox] = cut(t.f, line, z, B.a === t.s, false, 0, cuts, box, MAX_TRAIL - used);
         B.n = count;
         clipped ||= cutByBox;
+        if (B.b >= (t.end ?? -1)) { t.end = B.b; t.len = B.done ? 0 : B.len; }
     }
     sh.pieces = [];
     const built = upload.call(this, source, z, cuts, sh.pieces);
@@ -656,22 +658,34 @@ function drape(source: string, lines: RenderItem<GLTile>[], boxes: number[][], g
 
 /**
  * The render items of the trails of a live source in a frame (`points`, where they are drawn: `at`; `moving`: one of them
- * glides). A sheet whose blocks or style changed is built at the zoom of the frame before the frame is drawn. A sheet of
- * another zoom is drawn as it is, and is built at the zoom of the frame while the builds of the frame take less than 4 ms,
- * so that a new zoom level does not build a long history in one frame: then it returns true, for the next frame. The tails,
- * the lines from the last block of each point to `at`, are built together in each frame that changes one of them, for the
- * points in the view (see `inView`), and only the pieces in the view are drawn.
+ * glides). A group whose style changed is built at the zoom of the frame before the frame is drawn. A group with new blocks
+ * or of another zoom is drawn as it is, and is built at the zoom of the frame while the builds of the frame take less than
+ * 4 ms, so that a new zoom level or new positions of many points do not build in one frame: then it returns true, for the
+ * next frame. The tails, the lines from the end of the drawn blocks of each point to `at`, are built together in each frame
+ * that changes one of them, for the points in the view (see `inView`), and only the pieces in the view are drawn.
  */
 function trailFrame(this: any, source: string, S: Trails, points: Map<string | number, LiveState>, at: LiveAt[], moving: boolean, tr: Transform, out: RenderItem<GLTile>[], boxes: number[][]): boolean {
     const z = Math.max(0, Math.floor(tr.zoom)), box = viewBox(tr, z), until = performance.now() + 4, P = tr.proj;
-    const view = inView(tr);
+    const view = inView(tr), groups = S.groups, ng = groups.length, start = (S.next ?? 0) % (ng || 1);
+    const urgent = (sh: Sheet) => sh.layers !== this.layers || sh.P !== P || !!sh.box && sh.box !== box.key, due = (sh: Sheet) => sh.changed || sh.z !== z || urgent(sh);
     let later = false;
-    for (const G of S.groups) for (let k = -1; k < G.cold.length; k++) {
-        const sh = k < 0 ? G.hot : G.cold[k];
-        if (sh.changed || sh.layers !== this.layers || sh.P !== P || sh.box && sh.box !== box.key) build.call(this, source, sh, z, box, P);
-        else if (sh.z !== z) { if (performance.now() < until) build.call(this, source, sh, z, box, P); else later = true; }
-        place(sh.pieces, tr, view, out, boxes);
+    // (The sheets of a group are built in the same frame, so that the line of each point ends at one place, `Trail.end`.
+    // A group whose style changed is built at once. The others wait for the budget, and the groups take turns: a frame
+    // starts at the first group that the frame before left, so that new positions each second for hundreds of points do not
+    // build every group in one frame (#4590), and a group waits no longer than the others.)
+    for (let i = 0; i < ng; i++) {
+        const G = groups[(start + i) % ng], sheets = [G.hot, ...G.cold];
+        if (!sheets.some(due)) continue;
+        if (!sheets.some(urgent) && performance.now() >= until) {
+            if (!later) S.next = (start + i) % ng;
+            later = true;
+            continue;
+        }
+        for (const sh of sheets) if (due(sh)) build.call(this, source, sh, z, box, P);
+        // (The tails start where the new lines end.)
+        S.v++;
     }
+    for (const G of groups) for (const sh of [G.hot, ...G.cold]) place(sh.pieces, tr, view, out, boxes);
     const T = S.tail, trails: Map<string | number, Trail> = this.trails.get(source), key = box.key + '|' + view.key;
     if (moving || T.moved || T.v !== S.v || T.z !== z || T.P !== P || T.layers !== this.layers || T.box && T.box !== key) {
         free.call(this, T.pieces);
@@ -681,16 +695,18 @@ function trailFrame(this: any, source: string, S: Trails, points: Map<string | n
         for (const p of points.values()) {
             const t = trails.get(p.id), here = at[k++], xy = t?.xy ?? [], count = xy.length / 2, l = count - 1;
             if (!count) continue;
-            // (The tail continues the dashes of the last block, which is not simplified.)
-            const g = t!.blocks[t!.blocks.length - 1], tail = count > 1 ? [(xy[l * 2 - 2] + xy[l * 2]) / 2, (xy[l * 2 - 1] + xy[l * 2 + 1]) / 2] : [];
-            const line = inWorld([...tail, xy[l * 2], xy[l * 2 + 1], here.x, here.y], P);
+            // (The tail starts where the drawn line of the blocks ends, at the middle of the segment after the position `end`, and
+            // continues its dashes. A block that waits for its build leaves more of the line to the tail.)
+            const e = t!.end ?? -1, from = Math.max(e + 1, t!.s), tail = e >= t!.s ? [(xy[(e - t!.s) * 2] + xy[(e - t!.s) * 2 + 2]) / 2, (xy[(e - t!.s) * 2 + 1] + xy[(e - t!.s) * 2 + 3]) / 2] : [];
+            for (let q = from; q <= l + t!.s; q++) tail.push(xy[(q - t!.s) * 2], xy[(q - t!.s) * 2 + 1]);
+            const line = inWorld([...tail, here.x, here.y], P);
             // (A tail out of `view`, in the copy of the world that is nearest to it, is not built: with hundreds of points, the
             // tails out of view were most of the time of a frame, #4589.)
             let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
             for (let i = 0; i < line.length; i += 2) { const x = line[i] * n, y = line[i + 1] * n; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
             const s = n * Math.round(((x0 + x1) / 2 - bx) / n);
             if (x1 - s < view.x0 || x0 - s > view.x1 || y1 < view.y0 || y0 > view.y1) { clipped = true; continue; }
-            clipped = cut(t!.f, line, z, count < 2, true, g && !g.done && g.a <= g.b ? g.len! * 2 ** z * EXTENT : 0, cuts, box, MAX_TRAIL)[1] || clipped;
+            clipped = cut(t!.f, line, z, e < t!.s, true, e >= t!.s ? (t!.len ?? 0) * 2 ** z * EXTENT : 0, cuts, box, MAX_TRAIL)[1] || clipped;
         }
         T.pieces = [];
         const built = upload.call(this, source, z, cuts, T.pieces);
