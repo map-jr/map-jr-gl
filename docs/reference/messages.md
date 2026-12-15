@@ -137,6 +137,22 @@ server render: the image source "<source>" is not drawn, because the request for
 <fn>(): the server render has no option "<field>", so it has no effect. The map adds overlays, markers, popups and controls in the browser, after the first view. Remove "<field>" from the options.
 ```
 
+## E14603
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E14603 https://map-jr.org/e/14603 id=… source=…
+```
+
+`Development build`
+
+```text
+data: the feature "<id>" of the source "<source>" has Point coordinates that are not two finite numbers [lng, lat], and it is left out. Write for example coordinates: [-74.01, 40.70].
+```
+
 ## E4
 
 `Warning` `Main API` `Development build only`

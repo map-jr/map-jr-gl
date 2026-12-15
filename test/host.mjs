@@ -3304,7 +3304,7 @@ for (const renderer of renderers) {
         // new position builds the last block of 256 positions and not the whole history (the builds that `_tileReport` sends),
         // a finished block has fewer vertices at a low zoom, and more than 10,000 positions, a `line-gradient` and positions
         // that are not a whole number give their messages.
-        const trailWarned = [], onTrailWarn = m => { if (/E\d*(4361|4587)\b/.test(m.text())) trailWarned.push(m.text()); };
+        const trailWarned = [], onTrailWarn = m => { if (/E\d*(4361|4587|4603)\b/.test(m.text())) trailWarned.push(m.text()); };
         page.on('console', onTrailWarn);
         const trail = await page.evaluate(async renderer => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), frame = () => new Promise(r => requestAnimationFrame(r));
@@ -3414,6 +3414,22 @@ for (const renderer of renderers) {
                 long.patch({data: {car: {...pt(0, 0, 'x'), trail: [[0, 0], 'north']}, bus: {...pt(0, 0, 'b'), trail: [[0, 0]]}}});
                 await wait(300);
                 long.destroy();
+                // A `trail` entry that is not a number (null, a string, a boolean) or a longitude of 1e308 is not drawn, and a Point
+                // whose coordinates are not numbers is left out with a message (#4603). The line layer draws only the trails.
+                history.bad = {};
+                const redAll = async host => {
+                    const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d', {willReadFrequently: true});
+                    c.drawImage(i, 0, 0);
+                    const d = c.getImageData(0, 0, i.width, i.height).data; let n = 0;
+                    for (let o = 0; o < d.length; o += 4) if (d[o] > 200 && d[o + 1] < 100) n++;
+                    return n;
+                };
+                for (const [name, trail, coordinates] of [['null', [[null, null]], [4, 4]], ['string', [['2', '2']], [4, 4]], ['bool', [[true, true]], [4, 4]], ['huge', [[1e308, 3]], [4, 4]], ['ok', [[2, 2]], [4, 4]], ['point', [[2, 2]], [null, null]]]) {
+                    const host = make(100, 5, [3, 3], {data: {car: {...pt(0, 0), geometry: {type: 'Point', coordinates}, trail}}});
+                    await t.idle(host); await wait(300);
+                    history.bad[name] = await redAll(host);
+                    host.destroy();
+                }
                 out.history = history;
             }
             // 200 gliding points with trails, one in the view and 199 of them about 5 km east of it (#4589): a frame builds the
@@ -3542,6 +3558,8 @@ for (const renderer of renderers) {
             history.drawn[0] >= history.drawn[1] - 1 && history.kept[0] >= history.kept[1] - 1 && history.other[0] === 0, JSON.stringify(history));
         check(`[${renderer}] 8 new live points with 10,000 past positions each build their trails over several frames, and a malformed "trail" or one without "live.trail" warns (#4587)`,
             history.frames >= 2 && history.longDrawn[0] >= history.longDrawn[1] - 1 && ['E14587', 'E24587'].every(code => trailWarned.some(m => m.includes(`] ${code} `))), JSON.stringify({history, trailWarned}));
+        check(`[${renderer}] a "trail" entry with null, a string, a boolean or a longitude of 1e308 draws nothing and warns, a good one draws, and a Point with null coordinates is left out with a message (#4603)`,
+            ['null', 'string', 'bool', 'huge', 'point'].every(k => history.bad[k] === 0) && history.bad.ok > 100 && trailWarned.some(m => m.includes('] E24587 ')) && trailWarned.some(m => m.includes('] E14603 ')), JSON.stringify({bad: history.bad, trailWarned}));
         check(`[${renderer}] a frame builds the tails of the live trails in the view and not those far out of it, and a jump to those draws their tails (#4589)`,
             trail.far.builds > 3 && trail.far.largest < 100 && trail.far.red, JSON.stringify(trail.far));
         check(`[${renderer}] new positions of 600 live points with trails build their groups over several frames, and a trail that waits has no gap (#4590)`,
