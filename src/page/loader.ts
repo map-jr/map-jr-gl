@@ -46,7 +46,7 @@ export interface LoadOptions {
      * The number of workers that parse tiles, shared by all maps of the page. A change has no effect while a map of the
      * page uses workers of the same `workerUrl` or `createWorker`. A value that is not a positive integer warns in the
      * development build, and the map uses the default.
-     * @default the number of CPU cores less 2, from 1 to 4
+     * @default 1 on a phone; on other devices the number of CPU cores less 2, from 1 to 4
      */
     tileWorkers?: number;
     /**
@@ -323,10 +323,23 @@ function endPool(p: Pool) {
     if (pool === p) pool = null;
     for (const w of p.ws ?? []) w.terminate();
 }
+/**
+ * The number of tile workers when neither the map nor `configure` gives one. A phone gets 1: on a Galaxy S21 and an
+ * iPhone 12 mini, 4 tile workers took the CPU from drawing and cost 4 to 11 frames per second while the camera moved,
+ * and 1 worker was idle as soon (#4654). Other devices get the cores less 2, from 1 to 4. A phone is what the browser
+ * says synchronously: `navigator.userAgentData.mobile` in Chromium (false on an Android tablet), and elsewhere `Mobi`
+ * in the user agent (Safari and other browsers of iOS, Firefox for Android) without `iPad`. An iPad is not a phone here:
+ * it has more cores and a larger battery, and it was not measured. (Safari of iPadOS 13 and later gives the user agent of
+ * a Mac anyway.) The page reads nothing that needs a promise, so the first map starts its workers at once.
+ */
+const defaultTileWorkers = () => {
+    const n = navigator as Navigator & {userAgentData?: {mobile?: boolean}}, ua = n.userAgent || '';
+    return (n.userAgentData ? n.userAgentData.mobile : /Mobi/.test(ua) && !/iPad/.test(ua)) ? 1 : Math.max(1, Math.min(4, (n.hardwareConcurrency || 4) - 2));
+};
 export async function acquireTileWorkers(o: LoadOptions): Promise<{connect(): MessagePort[]; wake(): void; parts(): void; release(): void}> {
     const asked = o.tileWorkers ?? defaults.tileWorkers;
     if (asked !== undefined && !validCount(asked) && o.tileWorkers !== undefined) badCount(asked, 'createMap()');
-    const key = poolKey(o), count = validCount(asked) ? asked! : Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2));
+    const key = poolKey(o), count = validCount(asked) ? asked! : defaultTileWorkers();
     // A pool that no map uses waits to end (`end`): a map with another worker URL or count ends it at once.
     if (pool?.end && (pool.key !== key || pool.count !== count)) endPool(pool);
     if (!pool || pool.key !== key) {

@@ -110,3 +110,37 @@ test('a map that waits for the pool while the last other map is removed keeps th
         assert.deepEqual(ended(), [true, true, true, true]);
     } finally { mock.timers.reset(); }
 });
+
+test('the default number of tile workers is 1 on a phone and the cores less 2 elsewhere (#4654)', async () => {
+    const real = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const count = async (nav: object, tileWorkers?: number) => {
+        Object.defineProperty(globalThis, 'navigator', {value: nav, configurable: true, writable: true});
+        const made: {terminated: boolean}[] = [];
+        const user = await acquireTileWorkers({createWorker: () => fakeWorker(made), tileWorkers});
+        user.release();
+        mock.timers.tick(3000);
+        return made.length;
+    };
+    const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15';
+    mock.timers.enable({apis: ['setTimeout']});
+    try {
+        // Galaxy S21, Chrome: userAgentData says mobile.
+        assert.equal(await count({hardwareConcurrency: 8, userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36', userAgentData: {mobile: true}}), 1);
+        // iPhone 12 mini, Safari: no userAgentData.
+        assert.equal(await count({hardwareConcurrency: 6, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 27_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1'}), 1);
+        // Firefox for Android.
+        assert.equal(await count({hardwareConcurrency: 8, userAgent: 'Mozilla/5.0 (Android 14; Mobile; rv:146.0) Gecko/146.0 Firefox/146.0'}), 1);
+        // An explicit count wins on a phone.
+        assert.equal(await count({hardwareConcurrency: 8, userAgent: '', userAgentData: {mobile: true}}, 3), 3);
+        // Desktops: Chromium on a Mac, Safari on a Mac (and an iPad of iPadOS 13 or later), Firefox on Linux, an old iPad.
+        assert.equal(await count({hardwareConcurrency: 10, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36', userAgentData: {mobile: false}}), 4);
+        assert.equal(await count({hardwareConcurrency: 10, userAgent: mac}), 4);
+        assert.equal(await count({hardwareConcurrency: 4, userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0'}), 2);
+        assert.equal(await count({hardwareConcurrency: 8, userAgent: 'Mozilla/5.0 (iPad; CPU OS 12_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/12.1 Mobile/15E148 Safari/604.1'}), 4);
+        // An Android tablet in Chrome: userAgentData says not mobile.
+        assert.equal(await count({hardwareConcurrency: 8, userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36', userAgentData: {mobile: false}}), 4);
+    } finally {
+        mock.timers.reset();
+        if (real) Object.defineProperty(globalThis, 'navigator', real);
+    }
+});
