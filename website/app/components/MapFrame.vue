@@ -47,7 +47,7 @@ function run() {
     state.value = 'loading';
     origin ||= sandboxOrigin(location);
     src.value = origin + '/';
-    html.value = frameDocument({form: props.form, code: described.value ? '' : props.code, library: new URL('/lib/', location.href).href, scheme: scheme(), view: props.view});
+    html.value = frameDocument({form: props.form, code: described.value ? '' : props.code, library: new URL('/lib/', location.href).href, base: new URL('/', location.href).href, scheme: scheme(), view: props.view});
 }
 const send = (data: Record<string, unknown>) => frame.value?.contentWindow?.postMessage(data, origin);
 

@@ -979,6 +979,15 @@ try {
                 });
                 check(`${engine}: /play: the frame has an origin of its own, not opaque and not the origin of the site`, /^https?:\/\//.test(reach.origin) && reach.origin !== new URL(base).origin, reach.origin);
                 check(`${engine}: /play: the code of the frame cannot read the page, its globals, its cookies or its storage`, reach.parent === 'SecurityError' && reach.top === 'SecurityError' && reach.global === 'SecurityError' && !reach.cookie.includes('site_secret') && reach.storage === null, JSON.stringify(reach));
+                // The document of the frame is a blob: URL, so it carries a <base href> of the site (#4465): a relative URL in
+                // the code resolves to the site, and /lib/ sends CORS headers for the frame origin.
+                const relative = await frame.locator('html').evaluate(async () => {
+                    try {
+                        const response = await fetch('/lib/map-jr-gl.dev.js');
+                        return {base: document.baseURI, status: response.status, resolved: new URL('/x', document.baseURI).href, text: (await response.text()).slice(0, 20)};
+                    } catch (error) { return {base: document.baseURI, error: String(error)}; }
+                });
+                check(`${engine}: /play: a relative URL in the frame code resolves to the site, not to the blob: document`, relative.base === base + '/' && relative.status === 200 && relative.resolved === base + '/x' && relative.text.length > 0, JSON.stringify(relative));
                 await sitePage.locator('.cm-content').click();
                 await sitePage.keyboard.press('ControlOrMeta+a');
                 await sitePage.keyboard.insertText("import {geolocate} from '@map-jr/map-jr-gl/controls';\n\nexport default {\n  style: {version: 8, sources: {}, layers: [{id: 'b', type: 'background', paint: {'background-color': '#ccc'}}]},\n  initialView: {center: [0, 0], zoom: 1},\n  controls: [geolocate({trackUserLocation: true})],\n};");
