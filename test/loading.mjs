@@ -352,6 +352,9 @@ for (const how of ['default URLs', 'plain workerUrl', 'blob: workerUrl', '<map-j
         await page.goto(`http://localhost:${port}/example-page/`);
         const {ok, detail} = await waitIdle(page, requests, () => (window.map ?? document.querySelector('map-jr')?.map)?.state.get().idle, null);
         // The line of text below the map, where the example has one, says what the map does.
+        // The line can be written by a query that answers after idle (route-profile reads the elevation of tiles), so the
+        // check waits up to 30 s for text where the example has a <p> (#4658).
+        if (await page.evaluate(() => !!document.querySelector('p'))) await page.waitForFunction(() => document.querySelector('p')?.textContent?.trim(), null, {timeout: 30000, polling: 100}).catch(() => {});
         const text = await page.evaluate(() => document.querySelector('p')?.textContent ?? 'none');
         check(`example ${file} runs as written and reaches idle`, ok && !errors.length && text.trim() !== '', `idle=${ok} text="${text}" errors=${errors.join(' | ')} ${detail}`);
         if (file === 'color-scheme.html') {
