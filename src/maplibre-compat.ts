@@ -14,7 +14,7 @@ export {AttributionControl, type Control, type ControlPosition} from './controls
 // with `new` and MapLibre GL JS calls `onAdd` and their methods synchronously, and 11 of 65 packages use them; #3166.)
 export {NavigationControl, ScaleControl, GeolocateControl, TerrainControl, LogoControl} from './controls/controls-more.ts';
 export type {MarkerOptions, PopupOptions} from './page/overlays.ts';
-import {pin, xy, Marker as CoreMarker, Popup as CorePopup, type MarkerOptions, type PopupOptions} from './page/overlays.ts';
+import {pin, xy, Marker as CoreMarker, Popup as CorePopup, type MarkerOptions, type PopupOffset, type PopupOptions} from './page/overlays.ts';
 import {setPageHTML} from './page/trusted.ts';
 /** Options of MapLibre GL JS that `Marker` and `Popup` accept with no effect: each warns once per page. */
 const noEffect: Record<string, 1> = {};
@@ -102,6 +102,7 @@ export class Popup extends CorePopup {
     /** Sets HTML content. As in MapLibre, the caller is responsible for it being safe. */
     setHTML(html: string) { setPageHTML(this.content, html); this.fill(); return this.focused(); }
     getAnchor() { return this.anchor; }
+    setOffset(offset?: PopupOffset) { this.options.offset = offset; this.applyAnchor(this.anchor); this.update(); return this; }
     setMaxWidth(maxWidth: string) { this.options.maxWidth = this.box.style.maxWidth = maxWidth; return this; }
     /** The CSS max-width of the box while the popup is on the page (default `'240px'`), and `undefined` otherwise, as in MapLibre GL JS. */
     getMaxWidth() { return this.isOpen() && this.el.parentNode ? this.box.style.maxWidth : undefined; }
@@ -150,7 +151,20 @@ export class Marker extends CoreMarker {
     }
     /** Sets whether the marker can be dragged. The class `maplibregl-marker-draggable` follows it. */
     setDraggable(on: boolean) { super.setDraggable(on); this.el.classList.toggle('maplibregl-marker-draggable', on); return this.access(); }
-    setPopup(popup?: CorePopup | null) { super.setPopup(popup); return this.access(); }
+    // (A marker with a popup is a button for the keyboard and for assistive technology. An element that has a role or a
+    // tab position of its own keeps it.)
+    setPopup(popup?: Popup | null) {
+        this.popup?.remove(); this.popup = popup;
+        if (popup) {
+            // A popup with no offset of its own clears the marker, as in MapLibre GL JS: the default pin gets an offset for each
+            // anchor, and another element gets the offset of the marker (#4309).
+            if (!('offset' in popup.options)) popup.setOffset(this.ownPin ? {top: [0, 0], 'top-left': [0, 0], 'top-right': [0, 0], bottom: [0, -38.1], 'bottom-left': [9.55, -34.15], 'bottom-right': [-9.55, -34.15], left: [13.5, -24.6], right: [-13.5, -24.6]} : [this.offset[0], this.offset[1]]);
+            popup.opener = this.el;
+            if (!this.el.hasAttribute('role')) this.el.setAttribute('role', 'button');
+        }
+        this.focusable();
+        return this.access();
+    }
     /**
      * The default pin has the role `button` while it is draggable or has a popup, and the role `img` otherwise, as in MapLibre GL JS.
      * An element of your own keeps its role.

@@ -177,7 +177,7 @@ export class Popup extends Overlay {
     }
 
     /** The pointer goes on the side facing the map position, and the offset for that side takes effect. */
-    private applyAnchor(anchor: Anchor) {
+    protected applyAnchor(anchor: Anchor) {
         this.anchor = anchor;
         const o = this.options.offset ?? 0;
         const [x, y] = part(anchor), side = anchor.split('-')[0];
@@ -214,7 +214,6 @@ export class Popup extends Overlay {
             if (root.activeElement === c) break;
         }
     }
-    setOffset(offset?: PopupOffset) { this.options.offset = offset; this.applyAnchor(this.anchor); this.update(); return this; }
 
     protected filled = false;
     setDOMContent(node: Node) { this.content.replaceChildren(node); return this.fill(); }
@@ -327,7 +326,7 @@ export class Marker extends Overlay {
     private ownTab = false;
     private endKeyDrag() { if (this.keyDrag) { this.keyDrag = false; this.fire('dragend'); } }
     // (The element takes the focus while the marker is draggable or has a popup. A tabindex of the element's own stays.)
-    private focusable() {
+    protected focusable() {
         const live = this.draggable || !!this.popup, el = this.el;
         if (live && !el.hasAttribute('tabindex')) { el.tabIndex = 0; this.ownTab = true; }
         else if (!live && this.ownTab) { el.removeAttribute('tabindex'); this.ownTab = false; }
@@ -417,20 +416,6 @@ export class Marker extends Overlay {
     // (A marker that is on a map leaves it first, and its open popup closes, as in MapLibre GL JS.)
     addTo(map: Map) { this.remove(); this.attach(map); return this; }
     remove() { this.keyDrag = false; this.popup?.remove(); this.detach(); return this; }
-    // (A marker with a popup is a button for the keyboard and for assistive technology. An element that has a role or a
-    // tab position of its own keeps it.)
-    setPopup(popup?: Popup | null) {
-        this.popup?.remove(); this.popup = popup;
-        if (popup) {
-            // A popup with no offset of its own clears the marker, as in MapLibre GL JS: the default pin gets an offset for each
-            // anchor, and another element gets the offset of the marker (#4309).
-            if (!('offset' in popup.options)) popup.setOffset(this.ownPin ? {top: [0, 0], 'top-left': [0, 0], 'top-right': [0, 0], bottom: [0, -38.1], 'bottom-left': [9.55, -34.15], 'bottom-right': [-9.55, -34.15], left: [13.5, -24.6], right: [-13.5, -24.6]} : [this.offset[0], this.offset[1]]);
-            popup.opener = this.el;
-            if (!this.el.hasAttribute('role')) this.el.setAttribute('role', 'button');
-        }
-        this.focusable();
-        return this;
-    }
     togglePopup() {
         if (!this.popup || !this.map || !this.lngLat) return this;
         if (this.popup.isOpen()) this.popup.remove(); else this.popup.setLngLat(this.lngLat).addTo(this.map);
