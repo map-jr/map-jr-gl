@@ -2,17 +2,21 @@
 import {launch, browserName, noWorkerWebGLOn, workerRenders, inWorker, noWorkerRender} from './launch.mjs';
 import {watchdog} from './watchdog.mjs';
 import {guard} from './suite-guard.mjs';
+import {trackMoves} from './worker-moves.mjs';
 import {readdirSync, existsSync} from 'node:fs';
 import {PNG} from 'pngjs';
 import pixelmatch from 'pixelmatch';
 import {halvesPNG, sdfSheetPNG, solidPNG} from './png.mjs';
 
 const browser = await launch();
+// (A check named [worker] during which the watch moved a map to the main thread fails and says so: #4549.)
+const moves = trackMoves(browser);
 const origin = `http://localhost:${process.env.PORT || 8080}`; // (the demo server; PORT lets two runs use two servers)
 let failed = 0;
 // TIMINGS=1 prints, before each check, the seconds since the previous check (to find the slow ones).
 let lastCheck = performance.now();
 const check = (name, ok, detail = '') => {
+    [ok, detail] = moves.result(name, ok, detail);
     const s = process.env.TIMINGS ? `[${((performance.now() - lastCheck) / 1000).toFixed(1)} s] ` : '';
     lastCheck = performance.now();
     console.log(`${ok ? 'PASS' : 'FAIL'}  ${s}${name} ${detail}`); if (!ok) failed++;
@@ -21,7 +25,7 @@ const check = (name, ok, detail = '') => {
 const finished = watchdog(browser, message => { console.log(`FAIL  ${message}`); failed++; });
 const {counted, tally} = guard(message => { console.log(`FAIL  ${message}`); failed++; });
 // A check that cannot run in this browser prints SKIP with the reason; it is neither passed nor failed.
-const skip = (name, reason) => { console.log(`SKIP  ${name} (${reason})`); counted(); finished(name); };
+const skip = (name, reason) => { moves.skip(); console.log(`SKIP  ${name} (${reason})`); counted(); finished(name); };
 // Touch events through a CDP session (newCDPSession) exist in Chromium only.
 // Elevation tiles are decoded in the tile workers with OffscreenCanvas (#778): without it in a worker, a check of raster-dem
 // tiles prints SKIP (#3118).
@@ -55,6 +59,12 @@ for (const renderer of renderers) {
             // with the current value (#2905), so a wait that only subscribes hangs on a map that is already idle. Call it after
             // the step that makes the map busy (createMap, or update() with a new style: both set idle to false at once). It
             // rejects with a message after `ms`, so that a map that never gets idle fails the check and does not hang the run.
+            // t.gpuDone() returns when the GPU process has done the work that earlier maps sent it. Call it after the destroy of a map
+            // that drew in each frame (a loop of `animations`, a `follow`, an update in each frame). With WebGL in software (SwiftShader
+            // in CI and on this VM), the new WebGL context of the next map waited 3 to 4 s for that work, and the next map with the
+            // worker renderer then drew no frame within the 5 s of the watch and moved to the main thread (#4549). A new context
+            // waits for that work, so one small context here takes the wait outside the next check.
+            t.gpuDone = () => { const c = typeof OffscreenCanvas == 'function' ? new OffscreenCanvas(1, 1) : document.createElement('canvas'); c.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext(); };
             t.idle = (host, ms = 15000) => new Promise((resolve, reject) => {
                 if (host.state.get().idle) return resolve();
                 const timer = setTimeout(() => { off(); reject(new Error(`t.idle(): the map was not idle after ${ms} ms`)); }, ms);
@@ -81,6 +91,7 @@ for (const renderer of renderers) {
         if (renderer === 'worker') {
             const moved = await (async () => {
                 const p = await browser.newPage({viewport: {width: 600, height: 400}});
+                moves.expect(p); // (the move of this check is on purpose)
                 try {
                     await p.goto(`${origin}/bench`);
                     return await p.evaluate(async () => {
@@ -2450,6 +2461,7 @@ for (const renderer of renderers) {
                 gap = Math.round(Math.max(gap, 1000 - last));
                 const used = host.state.get().renderer;
                 off(); host.destroy(); el.remove();
+                t.gpuDone();
                 return {frames, updates, gap, newest, used, sent, most};
             }, renderer);
             if (stream.used !== 'worker') skip(streamName, 'the map fell back to the main thread');
@@ -2640,6 +2652,7 @@ for (const renderer of renderers) {
             clearInterval(timer);
             const moved = host.state.get().view.center[0] - FROM[0];
             host.destroy(); el.remove();
+            t.gpuDone();
             return {notIdle: samples.filter(v => !v).length, moved};
         }, renderer);
         check(`[${renderer}] a map that follows a live point with a loop stays idle while new positions come (#1870)`, followIdle.notIdle === 0 && followIdle.moved > 0.0005, JSON.stringify(followIdle));

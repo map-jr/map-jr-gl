@@ -749,6 +749,12 @@ with `--area` has no floor of results. A run that fails ends with the line `AREA
 FAIL, or `all` when a failure belongs to no area, such as the floor). The second run of the CI job (#3053) runs only
 those areas; with `all`, or with no such line (a crash), it runs the whole suite again.
 
+On a loaded runner, the watch of a map can move a slow but working engine worker to the main thread (E798, #4549), and
+each later map of that page then starts on the main thread (#4196). In `test/interact.mjs` and `test/host.mjs`, a check
+named `[worker]` during which such a move came fails, and its detail names the move (`test/worker-moves.mjs`). A check
+that moves a map on purpose on a page of its own calls `moves.expect(page)`. In `test/interact.mjs`, the next area then
+runs on a new page.
+
 A new check goes into the file of its feature, next to the checks of the same feature. An area does not depend on
 what another area did on its page, because `--area` and the page after a failure start it on a new page: a check that
 needs a camera, a layer or a route sets it up. A new area is a new file

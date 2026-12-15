@@ -1,7 +1,7 @@
 // The checks of the requests of the first style, raster sources (setTiles, decoding, fade, GPU upload, anisotropic
 // filtering), the members of map.style, overview tiles. test/interact.mjs runs them in each renderer, on the page
 // of the demo (see docs/development.md).
-import {check as report, skip} from './setup.mjs';
+import {check as report, skip, moves as watched} from './setup.mjs';
 import {solidPNG} from '../png.mjs';
 
 export default async function raster({page, mode}) {
@@ -19,6 +19,7 @@ export default async function raster({page, mode}) {
         for (let run = 1; ; run++) {
             const before = moved;
             pending = [];
+            watched.skip(); // (the moves of an earlier run of the block do not count against this run)
             let error;
             try { await block(); } catch (e) { error = e; }
             const results = pending;
