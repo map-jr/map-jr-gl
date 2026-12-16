@@ -138,8 +138,9 @@ writing); this brief has the steps.
     a press. Repeat the gesture when the precondition is not met, and show that a real fault still fails the check
     (#4415, #4726).
   - Before the pull request, run the new check about 5 times with `CPU_THROTTLE=6 SWIFTSHADER=1`, on both renderers.
-- Measure the size of `main` and of your branch on the same machine, with the same build: builds on two machines
-  differed by 183 bytes for the same worker file (#4720).
+- Measure the size of `main` and of your branch on the same machine, with the same build. Two workers' numbers for
+  the worker file of `main` differed by 183 bytes on one day, and only numbers from one build on one machine can be
+  compared (#4720).
 - Run the cause before you report it, and log the value that explains the failure. A cause that you only read is
   marked "read" (#4724).
 - Test a change of `src/labels/` on Mercator, on the globe and on a flat projection that is not conformal, each at
