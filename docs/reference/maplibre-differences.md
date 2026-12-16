@@ -82,6 +82,11 @@ Unlike maplibre-contour, it leaves out a tile whose lines would cross the cells 
 - **MapLibre GL JS:** A paint value comes from the id and the properties of a feature, so all polygons of one feature look the same. Tiles that merge many buildings into one feature draw them in one color.
 - **This library (both entries):** `geometrySeed: true` on a `vector` source gives each polygon, line and point of a feature a number of its own as the property `$seed`, which the paint properties of a layer and the layout properties of a `symbol` layer read. MapLibre GL JS accepts the option and does not read it. See [`geometrySeed`](description.md#geometryseed).
 
+### The GeoJSON option `heightMode`
+
+- **MapLibre GL JS:** Lines and circles of a GeoJSON source lie on the ground. `heightMode` is a draft of the style specification ([maplibre/maplibre-style-spec#1993](https://github.com/maplibre/maplibre-style-spec/issues/1993)).
+- **This library (both entries):** `heightMode: 'ground'` or `'absolute'` draws the `line` and `circle` layers of the source at the third coordinate of each point, in meters above the terrain or above sea level, also for the points and the trails of a `live` source. Symbols, fills and heatmaps stay on the ground, and a query finds a raised feature where it would be on the ground. See [`heightMode`](description.md#heightmode).
+
 ### PMTiles
 
 A source URL that ends in `.pmtiles` reads a PMTiles archive. You do not need a plugin. The form `pmtiles://https://example.com/world.pmtiles` still works, and it is the only form that MapLibre GL JS with the `pmtiles` protocol reads, so a style that must also run there keeps the prefix. The zoom range and the bounds in the header of the archive limit the tile requests; `minzoom`, `maxzoom` and `bounds` in the style take precedence over them.
