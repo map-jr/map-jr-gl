@@ -1124,7 +1124,8 @@ map.update(
 | `source` | `string` | The id of a GeoJSON source with the option `live`. |
 | `id` | `string \| number` | The `id` of the feature in the data of the source. |
 | `duration` | `number` | The duration of the move to the point in milliseconds, as in `moveTo`. Default `0`: the center jumps to the point. |
-| `fly` | `boolean \| MoveFlyOptions` | Whether the camera zooms out and back in on the way, as in `moveTo`. Default `false`. |
+| `fly` | `boolean \| `[`FlyOptions`](map.md#flyoptions) | Whether the camera zooms out and back in on the way, as in `moveTo`. Default `false`. |
+| `preload` | `number \| boolean` | How long the camera waits at the start, in milliseconds, for the tiles of the end view, as in [`moveTo`](map.md#preload-of-a-move); `true` waits up to 1000 ms. Default `false`. |
 | `zoom`, `bearing`, `pitch`, `roll` | `number` | The view at the end of the move, as in `moveTo`. The current value when it is missing. |
 
 ## `images`
@@ -1799,7 +1800,7 @@ its sources in the bottom right corner.
 | `{compact: true}` | A button that opens and closes the text. |
 | `{compact: false}` | The text, always. |
 | No `compact` | Compact when the map is at most 640 CSS pixels wide. |
-| `{customAttribution}` | The attribution of the sources and then this text, or each text of a list. |
+| `{customAttribution}` | The credits of the sources and this text, or each text of a list, from the shortest to the longest. A credit that a longer one contains is left out. |
 | `false` | None. |
 
 > [!WARNING]

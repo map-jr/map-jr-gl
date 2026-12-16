@@ -139,7 +139,7 @@ server render: the image source "<source>" is not drawn, because the request for
 
 ## E14603
 
-`Warning` `Both entries`
+`Warning` `Main API`
 
 `Production build`
 
@@ -3071,7 +3071,7 @@ Popup.setHTML(): this page requires Trusted Types, and the HTML is a string. Pas
 
 ## E4263
 
-`Error` `Both entries`
+`Error` `Compat entry`
 
 `Production build`
 
@@ -4041,7 +4041,7 @@ data: a feature of the source "<source>" has "trail", which a source reads only 
 
 ## E24587
 
-`Warning` `Both entries`
+`Warning` `Main API`
 
 `Production build`
 
