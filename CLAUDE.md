@@ -12,6 +12,8 @@ to protect those qualities.
   same change, unless the fix is a line or two. Nothing should live only in a chat or a notes file.
 - **A working document has one place by its kind** (a design, a triage table, a handoff, scratch): see "Where a
   document goes" in `docs/development.md`. Do not add a markdown file at the root of `docs/` or to `docs/agents/`.
+- **A design goes into its issue, never into a file.** The body of the issue has the design. A design with several
+  parts goes into a tracking issue, with one issue for each part. Do not add a design document to `docs/`.
 - **The owner's messages can arrive late in a long turn.** Read notifications often. When a message arrives,
   answer it and do what it asks before other work.
 - Every few tool calls, give the user a one-line update on where things stand.
@@ -45,8 +47,8 @@ to protect those qualities.
   - **From:** the issue or pull request where it was found.
 - **The body is the current state.** When the state changes, edit the body. A comment is for a decision of the
   owner or for new evidence, with the date, in one paragraph.
-- **A table of measurements or a design goes into the pull request or a file of `docs/`.** The issue has the result
-  in one line and the link.
+- **A table of measurements goes into the pull request or a file of `docs/`.** The issue has the result in one line
+  and the link. A design goes into the body of its issue (see above).
 - **A check that fails in some runs has one issue.** A new sighting adds one line (date, job) to the body.
 - **A tracking issue is a list of links to issues.** It has no fault of its own, and it is the only kind of issue
   that a pull request names with `Part of`.
@@ -176,6 +178,9 @@ before you write or change a page of the docs or a TSDoc comment on a public typ
   Do not replace a standard term with a plainer synonym, and do not use two words for one concept. "The
   description" is `MapDescription`; say so once and keep to it. Use US spelling ("color", "behavior", "gray",
   "center", "license", "initialize"); names of code, CSS and the style specification stay as they are.
+- **Describe what this library does, not what MapLibre GL JS lacks.** The user docs, the recipes and the comments of
+  the examples do not say that a property or an option has no effect or fails in MapLibre GL JS. The one place that
+  compares the two is `docs/reference/maplibre-differences.md`, in a short entry.
 - **Say which entry** an example or a statement belongs to (`@map-jr/map-jr-gl` or `@map-jr/map-jr-gl/maplibre-compat`).
 - **Be exact.** State the default, the unit, what happens on failure and what is not supported. If you did not
   verify a claim, do not write it as a fact.
