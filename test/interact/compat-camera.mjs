@@ -614,6 +614,8 @@ export default async function compatCamera({page, mode}) {
                     await new Promise((resolve, reject) => { const t = setTimeout(() => reject(new Error('no idle within 20 s')), 20000), off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(t); off(); resolve(); } }); if (host.state.get().idle) { clearTimeout(t); resolve(); } });
                     host.patch({data: {car: pt(40.01)}});
                     res.offsets = []; res.lats = [];
+                    // (The latitudes are read on timers from the patch, not after toBlob: the busy rAF delays the Blob past the glide, #4707.)
+                    for (const at of [500, 1200, 1900]) setTimeout(() => res.lats.push(+host.state.get().view.center[1].toFixed(5)), at);
                     for (const wait of [500, 300, 300]) {
                         await new Promise(r => setTimeout(r, wait));
                         const b = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d');
@@ -622,8 +624,8 @@ export default async function compatCamera({page, mode}) {
                         let n = 0, sx = 0, sy = 0;
                         for (let i = 0; i < d.length; i += 4) if (d[i + 1] > 120 && d[i] < 100) { n++; sx += i / 4 % b.width; sy += Math.floor(i / 4 / b.width); }
                         res.offsets.push(n ? +Math.hypot(sx / n + 0.5 - b.width / 2, sy / n + 0.5 - b.height / 2).toFixed(1) : null);
-                        res.lats.push(+host.state.get().view.center[1].toFixed(5));
                     }
+                    await new Promise(r => setTimeout(r, 2000));
                     res.renderer = host.state.get().renderer;
                     host.destroy();
                 } catch (e) { res.error = String(e); } finally { window.Worker = RealWorker; el.remove(); }
