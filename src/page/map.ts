@@ -392,7 +392,8 @@ export class Map {
     /** Whether a report of the camera fires the events of a move. The compat entry fires those of its jumps during the call instead (#2340). */
     protected loud(e: Extract<EngineEvent, {type: 'camera'}>) {
         if (this.awaitingRest && !e.moving) { this.awaitingRest = false; return false; }
-        return (e.seq ?? Infinity) > this.silenced;
+        // (A frame that only follows a live point moves the camera after the release of a pinch that kept the follow, with no newer command, #4697.)
+        return (e.seq ?? Infinity) > this.silenced || !!e.follow;
     }
     /** The reports of the engine up to this command fire no events: the release of a pinch ended the ease that they belong to (#2605). */
     private silenced = 0;
