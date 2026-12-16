@@ -328,6 +328,9 @@ export function liveLabels(this: any, tr: Transform, live: Map<string, LiveAt[]>
         }
         if (ic) { ic.overlap = ic.ignore = true; if (a.ends) ic.rotate = turned(L.p.iconRotate, zoom, a); }
         if (a.ends) l.rotate = turned(L.p.rotate, zoom, a) * Math.PI / 180;
+        // (`symbol-height-offset` and `symbol-height-anchor`, as for a symbol of a tile: see `LabelSrc.lift`.)
+        const liftAbs = L.p.liftFrom.eval(zoom) === 'absolute' || undefined;
+        if (liftAbs || L.p.lift.dd || L.p.lift.eval(zoom)) { l.lift = +L.p.lift.eval(zoom, a.f) || 0; l.liftAbs = liftAbs; }
         // (The place of the point in the world of the map's projection, as in `drawLive`, in the copy of the world that is nearest to the center.)
         const lng = lngFromMerc(a.x), lat = latFromMerc(a.y), px = tr.proj.x(lng, lat), x = px * n, y = tr.proj.y(lng, lat) * n, w = Math.round(tr.mx - px), tx = Math.floor(x), ty = Math.floor(y), key = `${z}/${tx}/${ty}`;
         let it = items.get(key + '/' + w);
