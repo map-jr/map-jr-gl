@@ -3111,6 +3111,40 @@ for (const renderer of renderers) {
         check(`[${renderer}] with 3D terrain the trail of a live point is drawn on the ground up to the point, as a line of a tile is (#4451)`,
             trailGround.green[0] > trailGround.red[0] * 0.8 && Math.abs(trailGround.green[2] - trailGround.red[2]) <= 2 && trailGround.green[1] >= trailGround.blue[1] && trailGround.green[1] <= trailGround.blue[2] + 2,
             JSON.stringify(trailGround));
+        // A live source with `heightMode: 'absolute'` draws its trail at the third coordinate of each position (#4694): at pitch
+        // 60, a red trail at 400 m and a green trail with the same positions in a source without heightMode start at the
+        // same latitude, and the rows of the red one are far above those of the green one, from the past positions of the
+        // member `trail` to the last position.
+        const trailHeight = await page.evaluate(async renderer => {
+            const t = window.t;
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+            const pt = (lng, lat, past) => ({type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [lng, lat, 400]}, ...past && {trail: [[lng, -0.006, 400], [lng, -0.005, 400]]}});
+            const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 14, pitch: 60},
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                sources: {flat: {type: 'geojson', live: {glide: 0, trail: {positions: 20}}}, high: {type: 'geojson', heightMode: 'absolute', live: {glide: 0, trail: {positions: 20}}}},
+                data: {flat: pt(-0.002, -0.004, true), high: pt(0.002, -0.004, true)},
+                layers: [{id: 'flat', type: 'line', source: 'flat', paint: {'line-width': 4, 'line-color': '#0f0'}}, {id: 'high', type: 'line', source: 'high', paint: {'line-width': 4, 'line-color': '#f00'}}]});
+            await t.idle(host).catch(() => {});
+            for (let k = 1; k <= 4; k++) { host.patch({data: {flat: pt(-0.002, -0.004 + k * 0.001), high: pt(0.002, -0.004 + k * 0.001)}}); await new Promise(r => setTimeout(r, 100)); }
+            await t.idle(host).catch(() => {});
+            let rows;
+            for (const end = performance.now() + 5000; performance.now() < end; await new Promise(r => setTimeout(r, 100))) {
+                const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                cx.drawImage(i, 0, 0);
+                const d = cx.getImageData(0, 0, i.width, i.height).data, sum = {r: [0, 1e9, -1], g: [0, 1e9, -1]};
+                for (let p = 0; p < d.length; p += 4) {
+                    const k = d[p] > 200 && d[p + 1] < 80 && d[p + 2] < 80 ? 'r' : d[p + 1] > 200 && d[p] < 80 && d[p + 2] < 80 ? 'g' : '';
+                    if (k) { const y = Math.floor(p / 4 / i.width) * 400 / i.height; sum[k][0]++; sum[k][1] = Math.min(sum[k][1], y); sum[k][2] = Math.max(sum[k][2], y); }
+                }
+                rows = {red: sum.r, green: sum.g};
+                if (sum.g[0] && sum.r[0]) break;
+            }
+            host.destroy(); el.remove();
+            return rows;
+        }, renderer);
+        check(`[${renderer}] a live source with heightMode draws its trail at the third coordinate of its positions (#4694)`,
+            trailHeight.red[0] > 0 && trailHeight.green[0] > 0 && trailHeight.green[2] - trailHeight.red[2] > 30 && trailHeight.green[1] - trailHeight.red[1] > 30,
+            JSON.stringify(trailHeight));
         // With line-translate larger than a quarter of a tile, the trail is drawn where the translated line reaches (#4496): a green trail
         // and a red tiled line, both moved 250 px west across the border of the ground tiles (at longitude 0), have about the same pixels. The trail starts
         // about 140 px east of the border, beyond the quarter of a tile (128 px) that a trail is draped past its points.
