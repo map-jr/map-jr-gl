@@ -700,7 +700,7 @@ export class Map {
         let seen = false; // (each observer, also that of a restart, starts with a call for the size that the map has)
         this.observer = new ResizeObserver(() => { this.styles(); this.observed(!seen); seen = true; });
         this.observer.observe(this.container);
-        this.bindInput();
+        if (!this.restarting) this.bindInput();
         if (o.attributionControl !== false && !this.restarted) {
             // The attribution is the lowest control of its corner, as in MapLibre GL JS, also when the app added controls there before this point (#202).
             const a = new AttributionControl(o.attributionControl || {});
@@ -748,6 +748,8 @@ export class Map {
             const fresh = this.canvas.cloneNode() as HTMLCanvasElement, tr = this.tr;
             this.canvas.replaceWith(fresh);
             this.canvas = fresh;
+            // (The input listens again at once: a click while the new engine starts is not lost. `start` binds it only for a first start; #4721.)
+            this.bindInput();
             this.options = {...this.options, style: this.rawStyle, center: [tr.lng, tr.lat], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, ...(main && {renderer: 'main' as const})};
             await this.start();
             this.resend();
