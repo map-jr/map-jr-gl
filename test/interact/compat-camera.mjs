@@ -616,15 +616,13 @@ export default async function compatCamera({page, mode}) {
                     res.offsets = []; res.lats = [];
                     for (const wait of [500, 300, 300]) {
                         await new Promise(r => setTimeout(r, wait));
-                        // (The center is read before the image: the busy frames delay the Blob of the main renderer by about 1 s,
-                        // which on a slow runner ends after the glide, #4707.)
-                        res.lats.push(+host.state.get().view.center[1].toFixed(5));
                         const b = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d');
                         c.drawImage(b, 0, 0);
                         const d = c.getImageData(0, 0, b.width, b.height).data;
                         let n = 0, sx = 0, sy = 0;
                         for (let i = 0; i < d.length; i += 4) if (d[i + 1] > 120 && d[i] < 100) { n++; sx += i / 4 % b.width; sy += Math.floor(i / 4 / b.width); }
                         res.offsets.push(n ? +Math.hypot(sx / n + 0.5 - b.width / 2, sy / n + 0.5 - b.height / 2).toFixed(1) : null);
+                        res.lats.push(+host.state.get().view.center[1].toFixed(5));
                     }
                     res.renderer = host.state.get().renderer;
                     host.destroy();
