@@ -184,7 +184,7 @@ export default async function gestures({page, mode}) {
                 host.patch({data: {car: located()}});
                 // (The blend of `glide` to the path of the point ends after 1 s.)
                 await wait(1500);
-                const errors = [], off = host.state.subscribe(s => s.view.center, c => { const at = host._map.cameraAt - Date.now() + performance.now(); errors.push(+(Math.abs(c[0] - truth(at)) * M).toFixed(1)); });
+                const errors = [], times = [], off = host.state.subscribe(s => s.view.center, c => { const at = host._map.cameraAt - Date.now() + performance.now(); times.push(at); errors.push(+(Math.abs(c[0] - truth(at)) * M).toFixed(1)); });
                 const c = host._map.getCanvas(), zoom = host.state.get().view.zoom;
                 const send = (type, i) => at(i).forEach(([x, y], k) => c.dispatchEvent(new PointerEvent(type, {pointerId: 70 + k, pointerType: 'touch', isPrimary: !k, clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true})));
                 send('pointerdown', 0);
@@ -192,23 +192,24 @@ export default async function gestures({page, mode}) {
                 await frame();
                 if (pause) await wait(300);
                 step = 'up'; send('pointerup', 12);
-                const reports = errors.length;
-                await wait(1500);
+                const reports = errors.length, upAt = performance.now();
+                // (Waits for a report whose frame is at least 1 s after the release: a follow that stopped never sends one. A loaded
+                // runner delivers a report up to about 1.6 s after its frame, so the check does not read the camera at the time of reading.)
+                for (let i = 0; i < 400 && !(times.length && times[times.length - 1] >= upAt + 1000); i++) await wait(50);
                 off();
-                // (Where the camera is now against where the point is now: a camera that stopped following is about 150 m behind.)
-                const now = Math.abs(host.state.get().view.center[0] - truth(performance.now())) * M;
+                const late = times.length && times[times.length - 1] >= upAt + 1000 ? errors[errors.length - 1] : null;
                 // (The place under the fingers when the follow ends stays under them: the pinch then zooms around the fingers.)
                 const v = host.state.get().view, slip = under && host._map.project(under);
-                const out = {errors: errors.length, afterUp: errors.length - reports, now: +now.toFixed(1), most: Math.max(...errors), last: errors[errors.length - 1], zoomed: +(v.zoom - zoom).toFixed(2), ended, endedAt, slip: slip && +Math.hypot(slip.x - mx, slip.y - my).toFixed(1), renderer: host.state.get().renderer};
+                const out = {errors: errors.length, afterUp: errors.length - reports, late, most: Math.max(...errors), last: errors[errors.length - 1], zoomed: +(v.zoom - zoom).toFixed(2), ended, endedAt, slip: slip && +Math.hypot(slip.x - mx, slip.y - my).toFixed(1), renderer: host.state.get().renderer};
                 host.destroy(); el.remove();
                 return out;
             }, [near, mode, pause]);
         } catch (e) { return {error: String(e)}; } finally { await p.close(); }
     };
     const nearPinch = await followPinch(true), farPinch = await followPinch(false), pausedPinch = await followPinch(true, true);
-    // (`now`: the camera 1.5 s after the release against the point at that time. A follow that stops is about 150 m behind; a
-    // follow whose reports the page drops leaves `state.view` there too. The checks do not count frames, which a loaded runner draws fewer of.)
-    const keeps = r => r.errors > 0 && r.afterUp > 0 && r.most < 3 && r.now < 3 && r.zoomed > 1 && r.ended === 0;
+    // (`late`: the error of the last report, whose frame is at least 1 s after the release, against the point at the time of
+    // that frame; null when the follow sent none. The checks do not count frames, which a loaded runner draws fewer of.)
+    const keeps = r => r.errors > 0 && r.afterUp > 0 && r.most < 3 && r.late !== null && r.late < 3 && r.zoomed > 1 && r.ended === 0;
     check(`[${mode}] follow: a pinch near the followed point zooms around it, keeps it at the center in each frame and through its zoom inertia, and calls no onFollowEnd (#4697)`,
         keeps(nearPinch), JSON.stringify(nearPinch));
     // A pinch that rests before the release has no zoom inertia. The follow goes on after it, and the page reports each of its
