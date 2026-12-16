@@ -162,6 +162,7 @@ export function sessionId(body) {
 
 /** The action of an open pull request. */
 export function prAction(pr) {
+    if (pr.branch?.startsWith('draft/')) return 'parked draft: do not merge';
     if (pr.mergeable_state === 'dirty') return 'merge main';
     if (pr.ci.startsWith('failed')) return 'send the failure to its author';
     if (pr.queued) return 'in the merge queue';
