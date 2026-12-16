@@ -4283,6 +4283,24 @@ fonts: the font "<font>" did not load from <src> (<m>). The labels use the next 
 server render: the server render draws a fill-extrusion layer as its flat footprint, without walls and a roof, and the map draws them in the browser. This warning is written once. Give the layer a "fill-extrusion-height" of 0 or hide it to write no warning.
 ```
 
+## E4694
+
+`Warning` `Both entries`
+
+A raised line is drawn on the screen in the place of its points in the air, and not into a picture of its own layer, which line-layer-opacity and line-layer-blend need.
+
+`Production build`
+
+```text
+[map-jr-gl] E4694 https://map-jr.org/e/4694 id=… source=…
+```
+
+`Development build`
+
+```text
+layers: the layer "<id>" has "line-layer-opacity" or "line-layer-blend", which a line of the source "<source>" with "heightMode" does not draw. Use "line-opacity", or a source without "heightMode" for this layer.
+```
+
 ## E10494
 
 `Error` `Both entries`

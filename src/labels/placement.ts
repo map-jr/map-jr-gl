@@ -343,12 +343,14 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     d.x = ax + ox * tc - oy * ts + t[0]; d.y = ay + ox * ts + oy * tc + t[1]; d.angle = p.angle + (rotate ? st : 0);
     const curve = p.curve, ground = p.ground, dc = d.curve, dg = d.ground, sh = p.shaped;
     // (Text that follows its line: its size and the shape of its glyphs as at a placement in this frame. Where the text
-    // does not fit its line in this frame, it keeps its shape of the placement, turned and scaled.)
+    // does not fit its line in this frame, or a glyph is behind the horizon, the copy has no text in this frame, as MapLibre
+    // GL JS hides the glyphs (`updateLineLabels`, `notEnoughRoom`; #3994). Its icon stays.)
     const persp = perspective(tr, depth), l = p.src, flat = !!(tr.pitch || tr.globeness) && l.flat, fit = flat ? persp * (p.fixedSize ? 1 : flatSize(tr, depth)) : p.fixedSize ? 1 / persp : 1;
     const size = (p.follow ?? 0) * persp, s = size / EM;
     const it = F?.it;
     if (it) { it.id = p.tile; it.scale = tr.tileScale(p.tile.z); }
     const c = p.follow && F && sh ? followLine(tr, it as RenderItem<unknown>, l, sh.lines[0], s, ax, ay, Math.max(0, sh.width * s), sh.height * s, flat ? s / persp / persp : 0, fit, !!p.glyphsUp, F, false) : null;
+    if (p.follow && F && sh) d.shaped = c && sh;
     if (c) {
         // (Into the arrays of the copy, so that a frame makes none.)
         const nc = c.nc!, dcv = d.curve && d.curve.length === nc ? d.curve : (d.curve = new Array(nc));

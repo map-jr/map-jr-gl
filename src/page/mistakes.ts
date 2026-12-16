@@ -263,6 +263,8 @@ export function validateStyle(style: {sources?: Record<string, any>; layers?: an
     const types = layerTypes.split(' '), sourceTypes = ['vector', 'raster', 'raster-dem', 'geojson', 'video', 'image'];
     const sourceCodes: Record<string, string> = {};
     for (const e of sourceValues.split('|')) { const [type, k, c] = e.split(' '); sourceCodes[`${type} ${k}`] = c; }
+    // (`heightMode` of a GeoJSON source is a draft of maplibre/maplibre-style-spec#1993, which the specification does not have yet.)
+    sourceCodes['geojson heightMode'] = '!enone,ground,absolute';
     // (A `contour` source is an extension of this library, so the specification has no codes for it: see `SourceInfo` in src/style/resolve.ts.)
     for (const e of 'source !S|thresholds -|multiplier !n,|overzoom !n,|maxzoom !n,|contourLayer !S|elevationKey !S|levelKey !S'.split('|')) { const [k, c] = e.split(' '); sourceCodes['contour ' + k] = c; }
     for (const [id, s] of Object.entries(style?.sources ?? {})) {
