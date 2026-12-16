@@ -21,7 +21,7 @@ const types = {
 };
 
 // A server of the files of `root` on 127.0.0.1. It resolves with the server, or rejects when the port is taken.
-function staticServer(root, port) {
+function staticServer(root, port, extra = {}) {
     const rules = [];
     for (const line of existsSync(join(root, '_headers')) ? readFileSync(join(root, '_headers'), 'utf8').split('\n') : []) {
         if (!line.trim() || line.trimStart().startsWith('#')) continue;
@@ -48,7 +48,7 @@ function staticServer(root, port) {
         const found = [file, join(file, 'index.html'), file + '.html'].find(isFile);
         const target = found ?? join(root, '404.html');
         if (!isFile(target)) { response.writeHead(404, {'content-type': 'text/plain; charset=utf-8'}); return response.end('Not found'); }
-        const headers = Object.assign({}, ...rules.filter(rule => rule.path.test(path)).map(rule => rule.headers));
+        const headers = Object.assign({}, ...rules.filter(rule => rule.path.test(path)).map(rule => rule.headers), extra);
         const type = types[extname(target)] ?? 'application/octet-stream';
         // Text is sent with gzip, as the published site does, so that the sizes that a page measures are those of a visit.
         const zip = /\bgzip\b/.test(request.headers['accept-encoding'] ?? '') && /^(text\/|application\/json|image\/svg)/.test(type);
@@ -63,7 +63,10 @@ function staticServer(root, port) {
 }
 
 /** The server of the frame page on `port`. `pnpm dev` starts it too (nuxt.config.ts). */
-export const serveSandbox = port => staticServer(sandboxRoot, port);
+export const serveSandbox = port => staticServer(sandboxRoot, port, {
+    // The published page lists no local origin in frame-ancestors (sandbox/public/_headers); the local server adds them.
+    'content-security-policy': "frame-ancestors http://localhost:* http://127.0.0.1:*",
+});
 
 /**
  * The server of the site on `port` (0: a free port) and the server of the frame page on the next port. Closing the
