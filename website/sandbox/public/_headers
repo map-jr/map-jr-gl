@@ -1,10 +1,9 @@
 # The headers of the frame page at https://sandbox.map-jr.org/ (website/sandbox/wrangler.jsonc). scripts/serve.mjs
-# sends them too.
-# frame-ancestors: only the docs site, the previews of its pull requests (site.yml) and a local server can show the
-# page in a frame. The page sends no Permissions-Policy, so the frame can use geolocation when the page of the site
+# sends them too, with a frame-ancestors of its own for the local server (the local origins must not frame the published page).
+# frame-ancestors: only the docs site and the previews of its pull requests (site.yml) can show the page in a frame. The page sends no Permissions-Policy, so the frame can use geolocation when the page of the site
 # allows it (allow="geolocation" of the iframe).
 /*
-  Content-Security-Policy: frame-ancestors https://map-jr.org https://*.belabor.workers.dev http://localhost:* http://127.0.0.1:*
+  Content-Security-Policy: frame-ancestors https://map-jr.org https://*.belabor.workers.dev
   X-Content-Type-Options: nosniff
   X-Robots-Tag: noindex
   Referrer-Policy: no-referrer
