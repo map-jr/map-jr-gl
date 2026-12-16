@@ -41,12 +41,13 @@ try { local = execFileSync('scutil', ['--get', 'LocalHostName'], {encoding: 'utf
 const ips = ['127.0.0.1', ...lanAddresses()], dns = ['localhost', `${local}.local`];
 const names = [...dns.map(d => `DNS:${d}`), ...ips.map(ip => `IP:${ip}`)];
 
-// The authority: a CA certificate (basicConstraints CA:TRUE) of 825 days, the longest that iOS accepts.
+// The authority: a CA certificate (basicConstraints CA:TRUE) of 824 days. iOS accepts at most 825 days, and openssl reads the clock
+// once for notBefore and once for notAfter, so a second can pass between them and `-days 825` can give 825 days and 1 second.
 const freshCa = !existsSync(file('ca.key')) || !existsSync(file('ca.crt')) || args.includes('--force-ca');
 if (freshCa) {
     openssl('genrsa', '-out', file('ca.key'), '2048');
     chmodSync(file('ca.key'), 0o600);
-    openssl('req', '-x509', '-new', '-key', file('ca.key'), '-sha256', '-days', '825', '-out', file('ca.crt'),
+    openssl('req', '-x509', '-new', '-key', file('ca.key'), '-sha256', '-days', '824', '-out', file('ca.crt'),
         '-subj', `/O=Map Jr. GL development/CN=Map Jr. GL development CA (${local})`,
         '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign', '-addext', 'subjectKeyIdentifier=hash');
     rmSync(file('server.crt'), {force: true});
@@ -91,9 +92,9 @@ if (renewed) {
     writeFileSync(file('server.ext'), [
         'basicConstraints=critical,CA:FALSE', 'keyUsage=critical,digitalSignature,keyEncipherment', 'extendedKeyUsage=serverAuth',
         'subjectKeyIdentifier=hash', 'authorityKeyIdentifier=keyid', `subjectAltName=${names.join(',')}`, ''].join('\n'));
-    // 825 days at most: iOS rejects a server certificate that is valid for longer.
+    // 824 days, not 825: iOS rejects more than 825 days, and the clock can tick between notBefore and notAfter (see above).
     openssl('x509', '-req', '-in', file('server.csr'), '-CA', file('ca.crt'), '-CAkey', file('ca.key'), '-CAcreateserial',
-        '-sha256', '-days', '825', '-extfile', file('server.ext'), '-out', file('server.crt'));
+        '-sha256', '-days', '824', '-extfile', file('server.ext'), '-out', file('server.crt'));
     rmSync(file('server.csr'), {force: true});
     rmSync(file('server.ext'), {force: true});
 }

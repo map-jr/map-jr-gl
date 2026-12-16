@@ -612,10 +612,11 @@ export default async function compatCamera({page, mode}) {
                     const host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [10, 40], zoom: 18},
                         sources: {car: {type: 'geojson', live: {glide: 3000}}}, layers: [{id: 'car', type: 'circle', source: 'car', paint: {'circle-radius': 8, 'circle-color': '#0c0'}}], data: {car: pt(40)}, follow: {source: 'car', id: 'car'}});
                     await new Promise((resolve, reject) => { const t = setTimeout(() => reject(new Error('no idle within 20 s')), 20000), off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(t); off(); resolve(); } }); if (host.state.get().idle) { clearTimeout(t); resolve(); } });
+                    const T0 = performance.now(), reports = [{at: 0, lat: host.state.get().view.center[1]}];
+                    // (Each report is placed at the time of its frame (`cameraAt`), as in the checks of #4523. A timer can read the same late report twice when the page is busy, #4707.)
+                    const off = host.state.subscribe(s => s.view.center, c => reports.push({at: host._map.cameraAt - Date.now() + performance.now() - T0, lat: c[1]}));
                     host.patch({data: {car: pt(40.01)}});
-                    res.offsets = []; res.lats = [];
-                    // (The latitudes are read on timers from the patch, not after toBlob: the busy rAF delays the Blob past the glide, #4707.)
-                    for (const at of [500, 1200, 1900]) setTimeout(() => res.lats.push(+host.state.get().view.center[1].toFixed(5)), at);
+                    res.offsets = [];
                     for (const wait of [500, 300, 300]) {
                         await new Promise(r => setTimeout(r, wait));
                         const b = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d');
@@ -626,6 +627,9 @@ export default async function compatCamera({page, mode}) {
                         res.offsets.push(n ? +Math.hypot(sx / n + 0.5 - b.width / 2, sy / n + 0.5 - b.height / 2).toFixed(1) : null);
                     }
                     await new Promise(r => setTimeout(r, 2000));
+                    off();
+                    // (The latitude of the last report of a frame at or before 500, 1200 and 1900 ms after the patch.)
+                    res.lats = [500, 1200, 1900].map(t => { const r = reports.filter(r => r.at <= t).pop(); return r ? +r.lat.toFixed(5) : null; });
                     res.renderer = host.state.get().renderer;
                     host.destroy();
                 } catch (e) { res.error = String(e); } finally { window.Worker = RealWorker; el.remove(); }
@@ -635,7 +639,7 @@ export default async function compatCamera({page, mode}) {
         }
         // (The images are in device pixels; the page of the demo has a device pixel ratio of 1.)
         check('[main] a camera that follows a live point and the point are placed at one time in each frame: the dot is within 2 px of the center when the frame runs 40 ms after its time, on both renderers (#4512)',
-            ['main', 'worker'].every(k => follow4512[k] === noWorkerRender || follow4512[k]?.renderer === k && follow4512[k].offsets.length === 3 && follow4512[k].offsets.every(o => o !== null && o <= 2) && follow4512[k].lats[1] > follow4512[k].lats[0]), JSON.stringify(follow4512));
+            ['main', 'worker'].every(k => follow4512[k] === noWorkerRender || follow4512[k]?.renderer === k && follow4512[k].offsets.length === 3 && follow4512[k].offsets.every(o => o !== null && o <= 2) && follow4512[k].lats[0] !== null && follow4512[k].lats[1] > follow4512[k].lats[0]), JSON.stringify(follow4512));
         // #3513: the fade-in of raster tiles (`raster-fade-duration`) runs on the time of setNow. A red tile that arrives while
         // the time is frozen shows at once and stays, as in MapLibre GL JS (served at /ml/): its fade of 0 at the frozen time
         // ends there. A tile that fades in when setNow freezes the time keeps its opacity until the time moves, and then
