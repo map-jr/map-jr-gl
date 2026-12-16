@@ -11,6 +11,8 @@ import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 import {CollisionGrid, placeLabels, renderItems} from '../../src/labels/placement.ts';
 import {BASELINE, EM, EstimateShaper} from '../../src/labels/text.ts';
 import * as globe from '../../src/geo/globe.ts';
+import {globeStops} from '../../src/geo/geo.ts';
+import {of} from '../../src/geo/reproject.ts';
 
 const z = 14, tx = 8000, ty = 5000, n = 2 ** z;
 const lngOf = (x: number) => x / n * 360 - 180, latOf = (y: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI;
@@ -84,5 +86,31 @@ test('text on the ground of a tilted map or of the globe with text-offset is spa
         const flat = turn(place(offset)), p = place(offset, 0, true);
         assert.ok(p.ground, 'the text lies on the globe');
         assert.ok(Math.abs(turn(p) - flat) < 0.5, `text-offset [0, ${offset}]: the text turns by ${turn(p).toFixed(2)} degrees on the globe, and by ${flat.toFixed(2)} on the map`);
+    }
+});
+
+// In a flat projection that is not conformal, a unit of the tile across the line is longer or shorter on the ground than
+// along it: the moved line takes the shape of the plane, so that text-offset [0, 2] moves 16 px text by 2 em, 32 px, as on
+// Mercator. (Moved by a fixed number of units of the tile, it was 40 px on a north–south line at 60° N in equirectangular,
+// and 30.2 to 34.4 px in equal-earth, #4006.)
+test('text on the ground of a flat projection is moved by text-offset on the ground (#4006)', () => {
+    const tile = {z: 0, x: 0, y: 0, w: 0, key: '0/0/0'};
+    const across = (name: string, lat: number, vertical: boolean, offset: number) => {
+        const layer = compileLayer({id: 't', type: 'symbol', source: 'g', layout: {'symbol-placement': 'line-center', 'text-field': 'AAAAAAAA', 'text-size': 16, 'text-offset': [0, offset], 'text-pitch-alignment': 'map'}})!;
+        const coordinates = vertical ? [[0, lat - 0.6], [0, lat + 0.6]] : [[-0.6, lat], [0.6, lat]];
+        const labels = buildTile(sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates}} as any), 0, 0, 0), 0, [layer], false).labels;
+        const tr = new Transform();
+        tr.width = 800; tr.height = 800;
+        tr.globe = {...globe, ...of(name)} as any; tr.globeStops = globeStops(name);
+        tr.set([0, lat], 7, 0, 0);
+        const p = (placeLabels as any)(tr, renderItems(tr, [tile], () => ({labels})), [layer], new EstimateShaper(), new CollisionGrid())[0];
+        assert.ok(p?.ground, `${name}: the text lies on the ground`);
+        // (The circle in the middle of the text, across the line on the screen.)
+        const b = p.boxes[p.boxes.length >> 1];
+        return vertical ? (b[0] + b[2]) / 2 : (b[1] + b[3]) / 2;
+    };
+    for (const name of ['equirectangular', 'equal-earth']) for (const lat of [0, 60]) for (const vertical of [true, false]) {
+        const d = Math.abs(across(name, lat, vertical, 2) - across(name, lat, vertical, 0));
+        assert.ok(Math.abs(d - 32) < 0.1, `${name}, a ${vertical ? 'north–south' : 'east–west'} line at ${lat}°: the text moves ${d.toFixed(2)} px, not 32`);
     }
 });

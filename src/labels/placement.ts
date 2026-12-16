@@ -1621,17 +1621,20 @@ function xAt(xs: readonly number[], cum: readonly number[], n: number, d: number
  * Writes into (`px`, `py`) the first `n` points of the line (`xs`, `ys`) moved across it by `shift`, to the right of its
  * direction for a positive `shift` (see `followLine`). Each piece of the line moves across itself, and at a point of the
  * line two moved pieces meet where they cross. As in MapLibre GL JS (`findOffsetIntersectionPoint`), a point where the
- * line turns straight back takes the move of the piece before it. (`ax`, `ay` is the unit normal of the piece before the
+ * line turns straight back takes the move of the piece before it. (`ax`, `ay` is the normal of the piece before the
  * point, and `bx`, `by` that of the piece after it. A piece shorter than a millionth of a unit, as where the anchor is
  * also a point of the line, has no direction: both of its ends take the meeting point of the pieces around it.)
+ * With `shape`, the points are in the tile, and the normal of a piece is the step across it of `groundSteps`, with the
+ * shape of the plane at the middle of the piece: in a flat projection that is not conformal, a unit of the tile across
+ * the line is longer or shorter on the ground than along it (#4006).
  */
-function offsetLine(xs: readonly number[], ys: readonly number[], px: number[], py: number[], n: number, shift: number) {
+function offsetLine(xs: readonly number[], ys: readonly number[], px: number[], py: number[], n: number, shift: number, shape?: (u: number, v: number) => number[] | undefined) {
     for (let i = 0, ax = 0, ay = 0; i < n; i++) {
         let bx = ax, by = ay, j = i, d = 0;
         while (j < n - 1 && (d = Math.hypot(xs[j + 1] - xs[j], ys[j + 1] - ys[j])) <= 1e-6) j++;
-        if (j < n - 1) { bx = (ys[j] - ys[j + 1]) / d; by = (xs[j + 1] - xs[j]) / d; }
+        if (j < n - 1) [, , bx, by] = groundSteps(shape?.((xs[j] + xs[j + 1]) / 2, (ys[j] + ys[j + 1]) / 2), (xs[j + 1] - xs[j]) / d, (ys[j + 1] - ys[j]) / d);
         if (!i) { ax = bx; ay = by; }
-        const c = 1 + ax * bx + ay * by, f = c > 1e-6 ? shift / c : 0;
+        const c = 1 + (ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by) || 1), f = c > 1e-6 ? shift / c : 0;
         px[i] = xs[i] + (f ? (ax + bx) * f : ax * shift); py[i] = ys[i] + (f ? (ay + by) * f : ay * shift);
         if (j === i) { ax = bx; ay = by; }
     }
@@ -1736,7 +1739,7 @@ function followLine(
         px = F.ox; py = F.oy;
         if (k) {
             mu = F.ou; mv = F.ov;
-            offsetLine(us, vs, mu, mv, n, shift / k);
+            offsetLine(us, vs, mu, mv, n, shift / k, sm && ((u, v) => stretchIn(tr, it, u, v)));
             for (let i = 0; i < n; i++) { const p = tr.projectTile(it.id, mu[i], mv[i], undefined, F.pt); px[i] = p[0]; py[i] = p[1]; }
         } else offsetLine(xs, ys, px, py, n, shift);
         measure(px, py, mu, mv);
