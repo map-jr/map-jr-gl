@@ -55,8 +55,8 @@ const map = createMap(container, {
   animations,
   data: {me: located(start), route},
   follow: FOLLOW,
-  // A drag, or `moveTo` with a center, ends the follow. The map does not follow the dot again while `follow` stays the
-  // same, so the page removes it here.
+  // A drag, or `moveTo` with `center` or `bounds`, ends the follow. The map does not follow the dot again while
+  // `follow` stays the same, so the page removes it here.
   onFollowEnd: () => {
     map.patch({follow: null});
     followButton.hidden = false;

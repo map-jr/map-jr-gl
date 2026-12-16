@@ -77,7 +77,7 @@ export const MapJrImage = defineComponent({
         maxBounds: [Array, Object] as unknown as PropType<MapDescription['maxBounds']>,
         /** As `centerElevation` of the description. */
         centerElevation: Number as PropType<number | null>,
-        /** `false` shows no attribution. `customAttribution` adds credits after those of the sources. */
+        /** `false` shows no attribution. `customAttribution` adds credits, which the attribution shows with those of the sources from the shortest to the longest, leaving out a credit that a longer one contains. */
         attribution: {type: [Boolean, Object] as PropType<false | AttributionOptions | null>, default: undefined},
         /** The width of the image in CSS pixels. @default 800 */
         width: {type: Number, default: 800},

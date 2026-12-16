@@ -113,8 +113,9 @@ const map = createMap(container, {
   animations,
   data: {me: located(start), route},
   follow: FOLLOW,
-  // A drag, or `moveTo` with a center, ends the follow. The map does not follow
-  // the dot again while `follow` stays the same, so the page removes it here.
+  // A drag, or `moveTo` with `center` or `bounds`, ends the follow. The map
+  // does not follow the dot again while `follow` stays the same, so the page
+  // removes it here.
   onFollowEnd: () => {
     map.patch({follow: null});
     followButton.hidden = false;
@@ -365,9 +366,9 @@ onUnmounted(() => clearInterval(timer));
 
 <template>
   <!--
-    A drag, or `moveTo` with a center, ends the follow and emits `followend`.
-    The map does not follow the dot again while `follow` stays the same, so the
-    page sets it to null there.
+    A drag, or `moveTo` with `center` or `bounds`, ends the follow and emits
+    `followend`. The map does not follow the dot again while `follow` stays the
+    same, so the page sets it to null there.
   -->
   <MapJr
     :map-style="style"
@@ -482,9 +483,9 @@ export default function Animation() {
     const timer = setInterval(() => setHere(located(nextPosition())), 1000);
     return () => clearInterval(timer);
   }, []);
-  // A drag, or `moveTo` with a center, ends the follow and calls `onFollowEnd`.
-  // The map does not follow the dot again while `follow` stays the same, so the
-  // page sets it to null there.
+  // A drag, or `moveTo` with `center` or `bounds`, ends the follow and calls
+  // `onFollowEnd`. The map does not follow the dot again while `follow` stays
+  // the same, so the page sets it to null there.
   return (
     <>
       <MapJr
@@ -612,9 +613,9 @@ export default function Animation() {
     animations,
     data: {me: here, route},
     follow: following ? FOLLOW : null,
-    // A drag, or `moveTo` with a center, ends the follow. The map does not
-    // follow the dot again while `follow` stays the same, so the page sets it
-    // to null here.
+    // A drag, or `moveTo` with `center` or `bounds`, ends the follow. The map
+    // does not follow the dot again while `follow` stays the same, so the page
+    // sets it to null here.
     onFollowEnd: () => (following = false),
   });
 </script>
@@ -759,13 +760,14 @@ export default function Animation() {
   map.data = {me: located(nextPosition()), route};
   map.follow = FOLLOW;
 
-  // A drag, or `moveTo` with a
-  // center, ends the follow and
-  // dispatches `map-followend`.
-  // The map does not follow the
-  // dot again while `follow`
-  // stays the same, so the page
-  // sets it to null here.
+  // A drag, or `moveTo` with
+  // `center` or `bounds`, ends
+  // the follow and dispatches
+  // `map-followend`. The map does
+  // not follow the dot again
+  // while `follow` stays the
+  // same, so the page sets it to
+  // null here.
   map.addEventListener('map-followend', () => {
     map.follow = null;
     followButton.hidden = false;
@@ -797,14 +799,13 @@ export default function Animation() {
   moves the dashes by one period in each pass, and the loop has no jump. A value that grows moves the dashes toward the
   end of the line, and `[7, 0]` moves them toward its start. Both entries draw `line-dash-offset`, and MapLibre GL JS
   rejects it; see [MapLibre differences](../reference/maplibre-differences.md#the-paint-property-line-dash-offset).
-- [`follow`](../reference/description.md#follow-and-onfollowend) keeps the center of the map on the point with the
-  `id` `me` of the source `me`, in each frame. The user can still zoom, rotate and tilt the map, and the map does it
-  around the dot.
+- [`follow`](../reference/description.md#follow-and-onfollowend) keeps the center of the map on the point with the `id`
+  `me` of the source `me`, in each frame. The user can still zoom, rotate and tilt the map, and the map does it around
+  the dot.
 - A drag, or a call of [`moveTo`](../reference/map.md#moveto) with `center` or `bounds`, ends the follow and calls
-  `onFollowEnd`. The map does not
-  follow the same point again while `follow` stays the same, so the code sets `follow` to `null` there and shows the
-  button. The button sets `follow` again. In Vue the callback is the event `followend`, and `<map-jr>` dispatches the
-  event `map-followend`.
+  `onFollowEnd`. The map does not follow the same point again while `follow` stays the same, so the code sets `follow`
+  to `null` there and shows the button. The button sets `follow` again. In Vue the callback is the event `followend`,
+  and `<map-jr>` dispatches the event `map-followend`.
 - A map with animations still reports `idle` once its style and tiles have loaded. The code of the animations loads on
   demand, with one request.
 

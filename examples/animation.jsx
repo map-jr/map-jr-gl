@@ -48,8 +48,8 @@ export default function Animation() {
     const timer = setInterval(() => setHere(located(nextPosition())), 1000);
     return () => clearInterval(timer);
   }, []);
-  // A drag, or `moveTo` with a center, ends the follow and calls `onFollowEnd`. The map does not follow the dot again
-  // while `follow` stays the same, so the page sets it to null there.
+  // A drag, or `moveTo` with `center` or `bounds`, ends the follow and calls `onFollowEnd`. The map does not follow the
+  // dot again while `follow` stays the same, so the page sets it to null there.
   return <>
     <MapJr mapStyle={style} initialView={{center: start, zoom: 16}} sources={sources} layers={layers} animations={animations}
       data={{me: here, route}} follow={following ? FOLLOW : null} attribution={{compact: true}} onFollowEnd={() => setFollowing(false)} />
