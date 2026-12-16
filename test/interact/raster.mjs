@@ -1,39 +1,21 @@
 // The checks of the requests of the first style, raster sources (setTiles, decoding, fade, GPU upload, anisotropic
 // filtering), the members of map.style, overview tiles. test/interact.mjs runs them in each renderer, on the page
 // of the demo (see docs/development.md).
-import {check as report, skip, moves as watched} from './setup.mjs';
+import {check as report, skip, moves, openDemo} from './setup.mjs';
+import {freshRuns} from '../worker-moves.mjs';
 import {solidPNG} from '../png.mjs';
 
-export default async function raster({page, mode}) {
+export default async function raster({page: start, mode, errors}) {
     // A worker map that has not drawn within 5 seconds goes to the main thread (the watchdog of #119) and warns with E798.
     // Under load that can happen to a map of this area: on this machine with CPU_THROTTLE=4, the worker engine of the next
     // map started 10 to 20 seconds late after the removal of the rotating map of #326, below. A check would then test the
     // main renderer under the name [worker], or fail when the move rejects a query that waits (E10022). So in the worker
     // renderer, each block of checks runs in `fresh`: a block in which a map moved to the main thread runs again with new
-    // maps, up to three times, and its checks are skipped with the reason when the maps of each run moved (#3612).
-    let moved = 0, pending = null;
-    page.on('console', m => { if (m.text().includes('] E798 ')) moved++; });
-    const check = (...result) => pending ? pending.push(result) : report(...result);
-    const fresh = async block => {
-        if (mode !== 'worker') return block();
-        for (let run = 1; ; run++) {
-            const before = moved;
-            pending = [];
-            watched.skip(); // (the moves of an earlier run of the block do not count against this run)
-            let error;
-            try { await block(); } catch (e) { error = e; }
-            const results = pending;
-            pending = null;
-            if (moved === before) { for (const result of results) report(...result); if (error) throw error; return; }
-            console.log(`INFO  [worker] a map went to the main thread (E798) in run ${run} of 3 of the block of "${results[0]?.[0] ?? '(no result)'}"${error ? ', which threw: ' + error.message : ''}`);
-            if (run < 3) continue;
-            if (error && !results.length) throw error;
-            for (const [name] of results) skip(name, 'in each of 3 runs a map went to the main thread under load, #3612');
-            return;
-        }
-    };
+    // maps on a new page (#4679), up to three times, and its checks are skipped with the reason when the maps of each run
+    // moved (#3612). Each block takes its page as the argument.
+    const {check, fresh, close} = freshRuns({page: start, mode, open: () => openDemo(mode, errors), report, skip, moves});
     // The sources of the first style go through transformRequest and addProtocol, as those of a later addSource do.
-    await fresh(async () => {
+    await fresh(async page => {
         await page.route('**/test-first-tiles.json*', route => route.fulfill({contentType: 'application/json', body: JSON.stringify({tilejson: '2.2.0', tiles: [new URL('/test-first/{z}/{x}/{y}.pbf', page.url()).href], minzoom: 0, maxzoom: 14})}));
         // (The URLs that the route answered: WebKit gives no resource-timing entry for a request that a route answers.)
         const routed = [];
@@ -59,7 +41,7 @@ export default async function raster({page, mode}) {
             kind('/test-first-tiles.json') === 'Source' && kind('first://point') === 'Source' && first.tileJson && first.from === 'first://point?seen=1' && !first.errors.length, JSON.stringify(first));
     });
     // setTiles and setUrl on a raster source replace its tiles, and the map loads the new ones (#255).
-    await fresh(async () => {
+    await fresh(async page => {
         await page.route('**/test-255.json', route => route.fulfill({contentType: 'application/json', body: JSON.stringify({tilejson: '2.2.0', tiles: [new URL('/t255c/{z}/{x}/{y}.png', page.url()).href], minzoom: 0, maxzoom: 14})}));
         const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
         await page.route(/\/t255[abc]\//, route => route.fulfill({contentType: 'image/png', body: png}));
@@ -95,7 +77,7 @@ export default async function raster({page, mode}) {
     // GPU (#2068). In WebKit a decode runs on the thread that asks for it, and decodes on the thread that draws held its
     // frames for up to 230 ms in a fast zoom. The page and each worker count their calls of `createImageBitmap` with a
     // Blob and of `texImage2D` with an image while a map loads the raster tiles of a new zoom.
-    await fresh(async () => {
+    await fresh(async page => {
         const png = solidPNG(256, [0, 0, 255]);
         await page.route(/\/t2068\//, route => route.fulfill({contentType: 'image/png', body: png}));
         const made = await page.evaluate(async mode => {
@@ -128,7 +110,7 @@ export default async function raster({page, mode}) {
     // The children are held until the map has asked for one, and the check reads at `idle` how many children had
     // arrived, the time since the last one, and the frames since they were let go. (With 0, `idle` can come within
     // half a millisecond of the release on a loaded runner, so a time above 0 is no proof of the wait; #2020.)
-    await fresh(async () => {
+    await fresh(async page => {
         const r = await page.evaluate(async mode => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
             const middle = async m => { const blob = await Promise.race([m.toBlob(), new Promise(r => setTimeout(r, 8000))]); if (!blob) return ['no image']; const bmp = await createImageBitmap(blob), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d'); g.drawImage(bmp, 0, 0); return [...g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data]; };
@@ -176,6 +158,7 @@ export default async function raster({page, mode}) {
     // two animation frames. A frame sends up to 24 ms of them (4 ms while the camera moves) and at least one, so no frame
     // has more than 6. (The hook is on the page's WebGL, so the check runs with the main renderer; the worker runs the same engine.)
     if (mode === 'main') {
+        const page = start; // (the main renderer has one page)
         const r = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), name = 'burst2068';
             let release, held = new Promise(r => release = r), asked = 0;
@@ -264,7 +247,7 @@ export default async function raster({page, mode}) {
     // GL JS (#1713). The tiles have vertical stripes 4 px wide. At a pitch of 75 the far ground is squeezed from top to
     // bottom: anisotropic filtering keeps the stripes there, and filtering with mipmaps alone (a pitch of 80 set) blurs
     // them to gray. The check compares the contrast across rows of the far ground; the browsers of the tests have the extension.
-    await fresh(async () => {
+    await fresh(async page => {
         const r = await page.evaluate(async mode => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
             const name = 'aniso1713' + mode;
@@ -307,7 +290,7 @@ export default async function raster({page, mode}) {
     // With 3D terrain, the picture of the ground (the drape) is filtered anisotropically at any pitch, as in MapLibre GL
     // JS (#2017). The stripes of the check above lie on flat terrain at a pitch of 75: the far ground keeps its contrast,
     // where the same tiles with mipmaps alone (no terrain, setAnisotropicFilterPitch(80)) blur to gray.
-    await fresh(async () => {
+    await fresh(async page => {
         const r = await page.evaluate(async mode => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
             const name = 'aniso2017' + mode;
@@ -355,7 +338,7 @@ export default async function raster({page, mode}) {
     // centered on the antimeridian has the world of wrap 0 on the left and the copy of wrap 1 on the right: both are red.
     // (The tiles of the copy fell a world beside its pictures, which stayed empty: the relief of Natural Earth showed on
     // one side of the antimeridian only.)
-    await fresh(async () => {
+    await fresh(async page => {
         const r = await page.evaluate(async mode => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const name = 'copies' + mode;
@@ -386,7 +369,7 @@ export default async function raster({page, mode}) {
     });
     // Maputnik reads the source layers of each vector source from `map.style.tileManagers[id]._source.vectorLayerIds`
     // (`sourceCaches` in MapLibre GL JS 5), which come from `vector_layers` of the TileJSON (#766).
-    await fresh(async () => {
+    await fresh(async page => {
         await page.route('**/test-766.json', route => route.fulfill({contentType: 'application/json', body: JSON.stringify({tilejson: '2.2.0', tiles: [new URL('/t766/{z}/{x}/{y}.pbf', page.url()).href], vector_layers: [{id: 'roads', fields: {}}, {id: 'water', fields: {}}]})}));
         await page.route(/\/t766\//, route => route.fulfill({status: 404}));
         const r = await page.evaluate(async mode => {
@@ -411,7 +394,7 @@ export default async function raster({page, mode}) {
     });
     // svelte-maplibre-gl reads `map.style._loaded` before the style has loaded, and the camera in `map.transform` (and
     // `getTransformForUpdate()`) on each `move` (#1375).
-    await fresh(async () => {
+    await fresh(async page => {
         const r = await page.evaluate(async mode => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
@@ -431,7 +414,7 @@ export default async function raster({page, mode}) {
     });
     // The other members of a source of the compat entry: the cluster options and the bounds of a GeoJSON source, and
     // `reload` and the values of the TileJSON of a tile source (#566).
-    await fresh(async () => {
+    await fresh(async page => {
         await page.route('**/test-566.json', route => route.fulfill({contentType: 'application/json', body: JSON.stringify({tilejson: '2.2.0', tiles: [new URL('/t566/{z}/{x}/{y}.png', page.url()).href], minzoom: 1, maxzoom: 9})}));
         const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
         await page.route(/\/t566\//, route => route.fulfill({contentType: 'image/png', body: png}));
@@ -479,7 +462,7 @@ export default async function raster({page, mode}) {
     // The coarse overview tiles (zoom 11 for a view at zoom 14.3) are not drawn while the tiles of the view are there.
     // Their arrival does not place the labels again: the map fires no second `idle`, and before the first `idle` it
     // does not wait for another placement. They are requested only after the first `idle` (#326).
-    await fresh(async () => {
+    await fresh(async page => {
         let late = 0, first = 0;
         const slow = async r => { first ||= Date.now(); await new Promise(res => setTimeout(res, 2000)); late++; r.continue(); };
         await page.route('**/tiles/11/**', slow);
@@ -503,7 +486,7 @@ export default async function raster({page, mode}) {
             `idle events=${idles}, late tiles=${late}, first request ${first - at} ms after the first idle`);
     });
     // A map that never becomes idle (here one that keeps rotating from the start) still requests its overview tiles (#326).
-    await fresh(async () => {
+    await fresh(async page => {
         let asked = 0;
         const count = r => { asked++; r.continue(); };
         await page.route('**/tiles/11/**', count);
@@ -516,13 +499,21 @@ export default async function raster({page, mode}) {
             m.on('idle', () => window.spinning.idles++);
         }, mode);
         for (let i = 0; i < 150 && !asked; i++) await page.waitForTimeout(100);
-        const idles = await page.evaluate(() => { const {m, el, idles} = window.spinning; m.remove(); el.remove(); return idles; });
+        // (With WebGL in software, the first context after the removal of a map that drew in each frame waits seconds for the
+        // GPU process, and the worker map of the next block then moved to the main thread in 2 of 2 runs here. One small
+        // context takes that wait, as `t.gpuDone()` of test/host.mjs does; #4549.)
+        const idles = await page.evaluate(() => {
+            const {m, el, idles} = window.spinning;
+            m.remove(); el.remove();
+            document.createElement('canvas').getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
+            return idles;
+        });
         await page.unroute('**/tiles/11/**', count);
         check(`[${mode}] a map that keeps moving from the start still requests its overview tiles`, asked > 0 && idles === 0, `requests=${asked}, idle events=${idles}`);
     });
     // After the first idle, a move to another overview tile requests that tile while the tiles of the view are still on
     // their way, so that the new area shows blurry map and not the background (#360).
-    await fresh(async () => {
+    await fresh(async page => {
         const held = [], hold = r => { held.push(r); };
         let asked = 0;
         const count = r => { asked++; r.continue(); };
@@ -548,4 +539,5 @@ export default async function raster({page, mode}) {
         await page.evaluate(() => { const {m, el} = window.moved; m.remove(); el.remove(); });
         check(`[${mode}] after the first idle, a move requests the new overview tile before the tiles of the view arrive`, idle !== null && asked > 0 && held.length > 0, `first idle after ${idle} ms, overview requests=${asked}, held tiles=${held.length}`);
     });
+    await close();
 }
