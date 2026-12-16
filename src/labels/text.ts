@@ -89,8 +89,10 @@ export interface ShapedLine {
      * of the line has a distance.
      */
     drops?: number[];
-    /** Text along a line in a column: the glyphs that stand upright because they are the vertical form of punctuation (see `Shaper.column`). */
+    /** Text along a line in a column: the glyphs that stand upright because they are the vertical form of punctuation (see `column` in vertical.ts). */
     up?: number[];
+    /** Text along a line: the line as it stands in a column (see `Shaped.column`). */
+    column?: ShapedLine;
 }
 /** All measurements are in pixels at a font size of EM. */
 export interface Shaped { lines: ShapedLine[]; width: number; height: number; lineHeight: number; /** A glyph file of the text is on its way: the text is not drawn yet. */ wait?: boolean; /** The names of the images inside the text, by placeholder character from U+E100. */ images?: string[];
@@ -101,7 +103,7 @@ export interface Shaped { lines: ShapedLine[]; width: number; height: number; li
      * `width` and `height` are those of the columns on the screen.
      */
     columns?: {at: number[]; up: boolean[]; mid: number}[];
-    /** Text along a line: the text as it stands in a column, once `Shaper.column` has shaped it. */
+    /** Text along a line: the text as it stands in a column, once it is shaped (see `column` in vertical.ts). */
     column?: Shaped }
 /** The middle of line `i`, from the middle of the text. Lines of rich text can have different heights. */
 export function lineMiddle(shaped: Shaped, i: number): number {
@@ -123,17 +125,11 @@ export interface Shaper {
      * shapes takes its place only then (see `GlyphAtlas.commit`). False when they do not fit, and the label is not placed.
      */
     commit?(shaped: Shaped): boolean;
-    /** The text in vertical writing (see `Shaped.columns`), or null when it has no character that stands upright in a column. */
-    vertical?(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number, screenPx?: number): Shaped | null;
     /**
-     * Text along a line in a column: `shaped` of the label `l` with the vertical form of its punctuation, and with the length
-     * of the column as its width (see `column` in vertical.ts), which is also kept as `shaped.column`. `steps` writes into
-     * `F.vu` the glyphs of a line that stand upright (`columnSteps`). Undefined for text that does not stand in a column,
-     * and until the part of vertical text is there.
+     * The text in vertical writing (see `Shaped.columns`), or null when it has no character that stands upright in a column.
+     * With `maxWidthEm` -1, the text of a label along a line as it stands in a column (see `column` in vertical.ts).
      */
-    column?(shaped: Shaped, l: ColumnOf, screenPx: number, steps: (line: ShapedLine, va: number[], vu: number[]) => boolean, F: {va: number[]; vu: number[]}): Shaped | undefined }
-/** What `Shaper.column` reads of a label. */
-export interface ColumnOf { font: string; spacing: number; lineHeight: number; size0: number; keepUpright: boolean; upright: boolean }
+    vertical?(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number, screenPx?: number): Shaped | null }
 
 /** The block of a code point for `GlyphAtlas.scripts`. */
 const scriptBlock = (c: number) => c >= 0x3400 && c < 0xA000 ? 0x3400 : c >= 0xAC00 && c < 0xD7B0 ? 0xAC00 : c >> 7;
@@ -447,15 +443,10 @@ abstract class BaseShaper implements Shaper {
         text = capText(text);
         if (!verticalText(text)) return null;
         // (The code of the columns is a part that loads on demand, the first time that a label needs it. Until it is
-        // there the label waits, as for a glyph file; when it fails, the text is horizontal.)
-        if (!columnsCode) return this.noColumns ? null : (this.loadColumns(), {lines: [], width: 0, height: 0, lineHeight: 0, wait: true});
+        // there the label waits, as for a glyph file; when it fails, the text is horizontal. Text along a line needs it only
+        // for its punctuation.)
+        if (!columnsCode) return this.noColumns || maxWidthEm < 0 && !/[\p{P}\p{S}]/u.test(text) ? null : (this.loadColumns(), {lines: [], width: 0, height: 0, lineHeight: 0, wait: true});
         return columnsCode.vertical.call(this, text, font, maxWidthEm, spacingEm, lineHeightEm, sizePx, screenPx);
-    }
-    column(...a: Parameters<Required<Shaper>['column']>): Shaped | undefined {
-        // (The part loads only for text with punctuation. Until it is there the text keeps the horizontal form, and it is
-        // placed again when the part has arrived.)
-        if (columnsCode) return columnsCode.column.apply(this, a);
-        if (!this.noColumns && /[\p{P}\p{S}]/u.test(a[0].lines[0].text)) this.loadColumns();
     }
     /**
      * Loads the part of vertical text for this shaper once, and calls `onGlyphs` when it is there or has failed. After a

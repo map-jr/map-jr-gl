@@ -701,7 +701,6 @@ export class Engine {
             get measures() { return atlas.measures; },
             shape: (...a) => call(() => atlas.shape(...a)),
             vertical: (...a) => call(() => atlas.vertical(...a)),
-            column: (...a) => call(() => atlas.column(...a)),
             // (Drawing the glyphs of a label that is placed can empty the atlas too, so it counts as a call.)
             commit: s => { let ok = false; call(() => { ok = atlas.commit(s); return null; }); return ok; },
         };

@@ -349,7 +349,7 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     const size = (p.follow ?? 0) * persp, s = size / EM;
     const it = F?.it;
     if (it) { it.id = p.tile; it.scale = tr.tileScale(p.tile.z); }
-    const c = p.follow && F && sh ? followLine(tr, it as RenderItem<unknown>, l, sh.lines[0], s, ax, ay, Math.max(0, sh.width * s), sh.height * s, flat ? s / persp / persp : 0, fit, !!p.glyphsUp, F, false, sh.column?.lines[0]) : null;
+    const c = p.follow && F && sh ? followLine(tr, it as RenderItem<unknown>, l, sh.lines[0], s, ax, ay, Math.max(0, sh.width * s), sh.height * s, flat ? s / persp / persp : 0, fit, !!p.glyphsUp, F, false) : null;
     if (p.follow && F && sh) d.shaped = c && (c.col && sh.column || sh);
     if (c) {
         // (Into the arrays of the copy, so that a frame makes none.)
@@ -748,7 +748,7 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
     const go = same && done!.next !== undefined ? done! : undefined, from = go?.next ?? 0;
     const out: LabelSrc[] = go?.out ?? [], seen = go?.seen ?? new Map<string, Map<number, number[]>>();
     let final = go?.final ?? true, made = go?.made ?? 0;
-    const joined = go?.joined ?? squareLines(labels, k0, shown ?? Array.from({length: k0 * k0}, (_, i) => i)), F = new LineLists();
+    const joined = go?.joined ?? squareLines(labels, k0, shown ?? Array.from({length: k0 * k0}, (_, i) => i));
     for (let n = from; n < labels.length; n++) {
         const l = labels[n];
         if (!l.line) { out.push(l); continue; }
@@ -761,7 +761,7 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
         if (shaped?.images && icons && shaped.images.some(name => !icons(name))) final = false;
         // Text that can stand in a column has the length of the column, as MapLibre GL JS takes its vertical shaping for the
         // anchors (`getAnchors`).
-        const column = columnOf(shaper, l, shaped, F, l.size0);
+        const column = l.keepUpright ? shaper.vertical?.(l.text, l.font, -1, l.spacing, l.lineHeight, l.size0, l.size0) : null;
         if (column?.wait) { final = false; continue; }
         // As in MapLibre GL JS, the wider of text and icon, scaled as text of `text-size` at zoom 18 (`sizeMax`). (A tile of a
         // lower level on the globe has `f` times as many pixels in a tile unit: see `lift`.)
@@ -1242,7 +1242,7 @@ export function* placing(
                 // `text-writing-mode` with `vertical`: the text in columns too, as in MapLibre GL JS (see `Shaped.columns`). Text
                 // that lies on the ground of a tilted map stays horizontal.
                 const vshaped = l.writing && !flat && shaped ? shaper.vertical?.(l.text, l.font, l.maxWidth, l.spacing, l.lineHeight, l.size0, size) : null;
-                if (shaped?.wait || vshaped?.wait || line && columnOf(shaper, l, shaped, lines, size)?.wait) continue; // its glyph file is on its way
+                if (shaped?.wait || vshaped?.wait || line && l.keepUpright && shaper.vertical?.(l.text, l.font, -1, l.spacing, l.lineHeight, l.size0, size)?.wait) continue; // its glyph file is on its way
                 // A negative `text-letter-spacing` can take the width below 0: it is clamped there and the text is still drawn, as in MapLibre (#2694).
                 let w = shaped ? Math.max(0, shaped.width * s) : 0, h = shaped ? shaped.height * s : 0;
                 // The size of the horizontal text (`hw`, `hh`) and of the columns (`vw`, `vh`), and the first candidate of the columns (see below).
@@ -1276,7 +1276,7 @@ export function* placing(
                         // (`u_is_offset`), and keeps its place on the line, which has the ratio (#2188). On the ground the
                         // glyph has the size of the text then, and else the size of the text without the ratio.)
                         const ground = !!(tr.pitch || tr.globeness) && l.flat, up = glyphsUp, fit = ground ? persp * (L.fixedSize ? 1 : gk) : L.fixedSize ? 1 / persp : 1;
-                        const curved = followLine(tr, it, l, shaped!.lines[0], s, ax, ay, w, h, ground ? s / persp / persp : 0, fit, up, lines, true, shaped!.column?.lines[0]);
+                        const curved = followLine(tr, it, l, shaped!.lines[0], s, ax, ay, w, h, ground ? s / persp / persp : 0, fit, up, lines);
                         if (!curved) continue;
                         // (`text-translate` moves the whole text and its boxes, as MapLibre GL JS moves each point of the line by it.)
                         const tm = textMoves ? translateAt(tr, it.id, l, ax, ay, tt) : NO_MOVE, mx = tm[0], my = tm[1];
@@ -1596,7 +1596,7 @@ function onGround(tr: Transform, it: RenderItem<unknown>, sm: number[] | undefin
  * (times its "font-scale"), and a glyph on its side its advance. The vertical form of punctuation (`ShapedLine.up`) stands
  * upright too. Returns false when no glyph stands upright.
  */
-function columnSteps(line: ShapedLine, va: number[], vu: number[]): boolean {
+export function columnSteps(line: ShapedLine, va: number[], vu: number[]): boolean {
     const cs = line.chars, n = cs.length;
     let any = false;
     for (let i = 0; i < n; i++) { vu[i] = UPRIGHT.test(cs[i]) || line.up?.includes(i) ? 1 : 0; if (vu[i]) any = true; }
@@ -1615,13 +1615,6 @@ function columnSteps(line: ShapedLine, va: number[], vu: number[]): boolean {
     for (let i = 0; i < n; i++) va[i] = vu[i] ? EM * (line.glyphs?.[i]?.scale ?? 1) : line.advances[i];
     return true;
 }
-/**
- * Text along a line that can stand in a column (see `columnSteps`), as MapLibre GL JS shapes it for a column: the vertical
- * form of its punctuation, and the length of the column as its width (see `Shaper.column`; #4021). Undefined for other text,
- * and for text without punctuation until the part of vertical text is there.
- */
-const columnOf = (shaper: Shaper, l: LabelSrc, shaped: Shaped | null, F: LineLists, size: number) =>
-    shaped && UPRIGHT.test(l.text) ? shaper.column?.(shaped, l, size, columnSteps, F) : undefined;
 /** The x on the screen of the point at the distance `d` along the first `n` points of the line (`xs`, with the distances `cum`; also the y with `ys`). */
 function xAt(xs: readonly number[], cum: readonly number[], n: number, d: number) {
     let i = 1;
@@ -1663,11 +1656,11 @@ const hiddenAt = (tr: Transform, id: TileID, u: number, v: number) => {
  * anchors are found (`anchorDistances`), and not here (#1017). `fit` scales each glyph about its place on the line, for a
  * glyph drawn at another size than the one that places it. `F` has the lists that it writes into (see `LineLists`).
  * Without `circles` the result has no circles (a frame between placements, see `moveLabel`). Where the text stands in a
- * column, it is `cl` when given (the text with the vertical form of its punctuation, `Shaped.column`), and `col` is true.
+ * column, it is `line.column` when there is one (the text with the vertical form of its punctuation), and `col` is true.
  */
 function followLine(
     tr: Transform, it: RenderItem<unknown>, l: LabelSrc, line: ShapedLine, s: number, ax: number, ay: number, w: number, h: number, flat = 0, fit = 1, up = false,
-    F = new LineLists(), circles = true, cl?: ShapedLine,
+    F = new LineLists(), circles = true,
 ): {curve: number[]; ground?: number[]; boxes: Circle[]; nc?: number; ng?: number; col: boolean} | null {
     const path = l.path!, n = path.length / 2;
     // On the globe the ground has the scale of the sphere at the anchor (MapLibre GL JS's `getPitchedTextCorrection`):
@@ -1724,8 +1717,8 @@ function followLine(
         const one = ad.length === 1;
         let first = cum[anchorIndex] - lead + ad[0] * size / 2, dir = xs, p0 = one ? cum[anchorIndex] : first, p1 = one ? cum[Math.min(anchorIndex + 1, n - 1)] : first + span;
         const x0 = xAt(xs, cum, n, p0), x1 = xAt(xs, cum, n, p1);
-        if (!up && Math.abs(xAt(ys, cum, n, p1) - xAt(ys, cum, n, p0)) > Math.abs(x1 - x0) && columnSteps(cl ??= line, F.va, F.vu)) {
-            col = true; line = cl; ad = F.va; dir = ys;
+        if (!up && Math.abs(xAt(ys, cum, n, p1) - xAt(ys, cum, n, p0)) > Math.abs(x1 - x0) && columnSteps(line = line.column ?? line, F.va, F.vu)) {
+            col = true; ad = F.va; dir = ys;
             let len = 0;
             for (let i = 0; i < ad.length; i++) len += ad[i] * size + (i ? spacing : 0);
             span = len - (ad[0] + ad[ad.length - 1]) * size / 2; lead = len * at0; first = cum[anchorIndex] - lead + ad[0] * size / 2;
