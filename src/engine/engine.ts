@@ -1692,7 +1692,28 @@ export class Engine {
     /** Ends the hold of the tiles of the last `preload`: its answer is `false` when they had not all arrived. */
     private unpreload() { const p = this.preloaded; if (p && !p.done) this.emit({type: 'result', id: p.id, value: false}); this.preloaded = null; }
     /** Ends the follow of a live point, and tells the page (`onFollowEnd`, #1870). */
-    private unfollow() { const f = this.followed as [string, string | number] | null | undefined; if (f) { this.followed = null; this.emit({type: 'followEnd', source: f[0], id: f[1]}); } }
+    private unfollow() { const f = this.followed as [string, string | number] | null | undefined; if (f) { this.followed = null; this.land(); this.emit({type: 'followEnd', source: f[0], id: f[1]}); } }
+    /** The height of the center while it follows a point of a source with `heightMode`, set by `followLive` and `chase` of animate.ts (#4694). `k` is the progress of the move of `follow` to the point. */
+    private followLift?: {z: number; ground: boolean; from: number; k: number};
+    /**
+     * The end of a follow of a point in the air: the center goes down to the ground under the middle of the screen, and the
+     * camera stays where it is, so that nothing moves on the screen.
+     */
+    private land() {
+        if (!this.followLift) return;
+        this.followLift = undefined;
+        const tr = this.tr, terrain = this.exaggeration > 0, had = tr.heightAt;
+        // (On the globe the center is on the ground or within a pixel or two of it: see the height of the center in `frame`.)
+        if (tr.globeness) { tr.elevation = terrain ? this.heightAt(tr.mx - Math.floor(tr.mx), tr.my) : 0; return; }
+        // (Without terrain the ground is flat at sea level, and its range is set for the walk of `screenToGround`.)
+        const range = tr.groundRange;
+        tr.heightAt = terrain ? this.heightAt : () => 0;
+        if (!terrain) tr.groundRange = [0, 0];
+        if (!tr.recenterOnGround()) tr.elevation = tr.heightAt(tr.mx, tr.my);
+        tr.heightAt = had; tr.groundRange = range;
+        if (terrain) this.rawElevation = tr.elevation / this.exaggeration;
+        this.lastPose = `${tr.lng},${tr.lat},${tr.zoom}`;
+    }
     private stop() { this.ease = null; this.wheel = null; this.fling = null; this.grab = null; this.target = null; }
 
     /** Sets the view whose tiles are requested early. A newer movement replaces the view of an older one. */
@@ -1837,6 +1858,7 @@ export class Engine {
             // (A point that comes into the data during the move does not move the camera by a jump: the camera keeps its distance
             // from the place that the ease then gives it, and the distance goes to 0 at the end of the ease.)
             const k = eased(e, t), found = e.chase && this.anim?.chase.call(this, e, now, tr);
+            if (found && this.followLift) this.followLift.k = k;
             if (found && e.bare) {
                 e.bare = false;
                 const lng = tr.lng, lat = tr.lat;
@@ -2437,7 +2459,15 @@ export class Engine {
         // The relief is drawn at every pitch, as in MapLibre GL JS (#2718).
         this.exaggeration = this.style.terrain?.exaggeration ?? 0;
         const globeness = tr.globeness;
-        const terrain = this.exaggeration > 0 ? this.style.terrain : undefined, held = this.heldElevation;
+        const terrain = this.exaggeration > 0 ? this.style.terrain : undefined, up = this.followLift;
+        // A follow of a point in the air puts the center at the height of the point (see `followLift`). On the globe the
+        // height goes to that of the ground as the globe appears, where a flight is a pixel or two above the ground: the
+        // center of the globe is on the ground, and the end of a follow there needs no landing.
+        let held = this.heldElevation;
+        if (up) {
+            const ground = terrain ? this.heightAt(tr.mx - Math.floor(tr.mx), tr.my) : 0, high = (up.ground ? ground : 0) + up.z;
+            held = up.from + (ground + (high - ground) * (1 - globeness) - up.from) * up.k;
+        }
         if (terrain && globeness) {
             // On the globe the camera looks at the ground under the center (see `frame` in globe.ts), and screen positions
             // follow the ground as in Mercator (#1430). The camera does not ease or keep its height while it moves.
@@ -2466,7 +2496,10 @@ export class Engine {
             const under = this.demTile(tr.mx - Math.floor(tr.mx), tr.my, Math.floor(tr.zoom))?.t.dem;
             tr.lowUnder = under ? under.lo * this.exaggeration : undefined;
             // A center with a height of its own keeps it: it does not follow the ground, and the camera may go below it.
-            if (held !== null) tr.elevation = held;
+            // (The center of a follow in the air rises instead, so that the camera stays above the ground: a point below the
+            // ground, such as a plane with a height above sea level that is lower than the terrain, does not put the camera
+            // into a hill, #4710.)
+            if (held !== null) { tr.elevation = held; if (up) { const lift = this.terrainAboveCamera(tr); if (lift > 0) tr.elevation += lift; } }
             else {
                 // While the map is being moved the center keeps its height: the camera goes where it is sent rather than
                 // bobbing over every ridge. At rest the center is put back on the ground the camera is looking at, with
