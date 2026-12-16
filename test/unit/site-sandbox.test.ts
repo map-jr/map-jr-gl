@@ -3,7 +3,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
 import {forbiddenKeys} from '../../scripts/check-wrangler-config.mjs';
+import {serveSandbox} from '../../website/scripts/serve.mjs';
 import {sandboxHost, sandboxOrigin} from '../../website/app/utils/sandbox.ts';
 
 const file = (path: string) => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
@@ -16,13 +18,47 @@ test('site: the map frames use sandbox.map-jr.org on the site and on a preview, 
     assert.equal(sandboxOrigin({hostname: '127.0.0.1', port: '4173', protocol: 'http:'}), 'http://localhost:4174');
 });
 
-test('site: the frame page can be shown only by the site, its previews and a local server, and allows geolocation (#4459)', () => {
+test('site: the frame page can be shown only by the site and its previews, and allows geolocation (#4459)', () => {
     const headers = file('website/sandbox/public/_headers');
     const policy = /Content-Security-Policy:\s*(.+)/.exec(headers)?.[1] ?? '';
-    assert.deepEqual(policy.trim().split(/\s+/), ['frame-ancestors', 'https://map-jr.org', 'https://*.belabor.workers.dev', 'http://localhost:*', 'http://127.0.0.1:*']);
+    assert.deepEqual(policy.trim().split(/\s+/), ['frame-ancestors', 'https://map-jr.org', 'https://*.belabor.workers.dev']);
     assert.doesNotMatch(headers, /^\s+Permissions-Policy:/im);
     // The account of the previews is the one that the tools of the agents link to.
     assert.match(file('scripts/agents/play-link.mjs'), /map-jr-site\.belabor\.workers\.dev/);
+});
+
+test('site: the local server of the frame page adds the local origins to frame-ancestors, and sends the other headers of _headers (#4466)', async () => {
+    const server = await serveSandbox(0);
+    try {
+        const response = await fetch(`http://127.0.0.1:${(server.address() as {port: number}).port}/`);
+        assert.equal(response.headers.get('content-security-policy'), 'frame-ancestors http://localhost:* http://127.0.0.1:*');
+        assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+        await response.arrayBuffer();
+    } finally { server.close(); }
+});
+
+// Runs the script of index.html as a page at `hostname` in a frame, sends it the document message from `origin`, and says whether it went to the blob: URL.
+function frameReplaces(hostname: string, origin: string): boolean {
+    const script = /<script>([\s\S]*)<\/script>/.exec(file('website/sandbox/public/index.html'))![1];
+    let listener: ((event: unknown) => void) | undefined, replaced = false;
+    const parent = {postMessage() {}};
+    const context: Record<string, unknown> = {
+        parent, location: {hostname, replace: () => { replaced = true; }}, Blob: class {}, URL: {createObjectURL: () => 'blob:x'},
+        addEventListener: (_: string, fn: (event: unknown) => void) => { listener = fn; }, removeEventListener() {},
+    };
+    context.window = context;
+    vm.runInNewContext(script, context);
+    listener!({source: parent, origin, data: {mapFrame: 'document', html: '<p>'}});
+    return replaced;
+}
+
+test('site: the frame page takes the document only from the site, its previews, and a local parent when it is local itself (#4466)', () => {
+    for (const origin of ['https://map-jr.org', 'https://pr-12-map-jr-site.belabor.workers.dev']) assert.equal(frameReplaces('sandbox.map-jr.org', origin), true, origin);
+    for (const origin of ['http://localhost:3000', 'http://127.0.0.1:4173', 'https://evil.example', 'https://map-jr.org.evil.example', 'https://x.belabor.workers.dev.evil.example', 'http://map-jr.org', 'null'])
+        assert.equal(frameReplaces('sandbox.map-jr.org', origin), false, origin);
+    assert.equal(frameReplaces('127.0.0.1', 'http://localhost:3000'), true);
+    assert.equal(frameReplaces('localhost', 'http://127.0.0.1:4173'), true);
+    assert.equal(frameReplaces('127.0.0.1', 'https://evil.example'), false);
 });
 
 test('site: the configuration of map-jr-sandbox names no script and no build, and only sandbox.map-jr.org (#4459)', () => {
