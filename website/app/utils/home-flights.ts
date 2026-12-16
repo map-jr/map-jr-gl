@@ -5,9 +5,14 @@
 // The map does the motion: the live source `planes` glides each plane to its new position and moves it on at its speed
 // and heading (`extrapolate`), and `follow` keeps the camera on the plane that the visitor clicked. The model is the local
 // demo of the flights (#4592).
+//
+// The planes fly at their altitude: each track is a line whose points have the altitude as a third coordinate, in a source
+// with `heightMode: 'absolute'`, and each plane is lifted as high by `symbol-height-offset` (#4694, a draft of maplibre/maplibre-style-spec#1993).
 import {flightAttribution} from './home-scenes';
 
 const M_PER_DEG = 111320;
+/** The height of an altitude of ADS-B (feet above sea level, below 0 on the ground) in meters above sea level. */
+const metersOf = (alt: number) => alt < 0 ? 0 : alt * 0.3048;
 export const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -194,10 +199,10 @@ export function replayFeed(DATA: FlightData, speedUp = 4) {
       this.t = 0; this.loop++;
       return true;
     },
-    /** The positions so far, as [time, lon, lat]. */
+    /** The positions so far, as [time, lon, lat, height in meters]. */
     history(hex: string) {
-      const f = this.t / STEP, out: [number, number, number][] = [];
-      for (const p of tracks.get(hex) ?? []) { if (p[0]! > f) break; out.push([DATA.start + p[0]! * STEP, p[1]!, p[2]!]); }
+      const f = this.t / STEP, out: [number, number, number, number][] = [];
+      for (const p of tracks.get(hex) ?? []) { if (p[0]! > f) break; out.push([DATA.start + p[0]! * STEP, p[1]!, p[2]!, metersOf(p[3]!)]); }
       return out;
     },
     predict(hex: string, seconds: number) { return this.sample(hex, Math.min(LENGTH, this.t + seconds * this.speedUp)); },
@@ -219,8 +224,10 @@ function makeParts(dark: boolean) {
   return {
     sources: {
       planes: {type: 'geojson', attribution: flightAttribution, live: {glide, extrapolate}},
-      // (Enough positions for a long follow: the line of the history stops where this trail starts.)
-      focus: {type: 'geojson', live: {glide, extrapolate, trail: {positions: 3600}}},
+      focus: {type: 'geojson', live: {glide, extrapolate}},
+      // The tracks and the path of the followed flight are drawn at the altitude of each point.
+      tracks: {type: 'geojson', heightMode: 'absolute'},
+      path: {type: 'geojson', heightMode: 'absolute'},
     },
     layers: [
       // (The tracks end where each plane was at the poll before, so they fade out where the gap to the plane would show.)
@@ -230,20 +237,19 @@ function makeParts(dark: boolean) {
       {id: 'flight-path-glow', type: 'line', source: 'path', layout: {'line-cap': 'round', 'line-join': 'round'},
         paint: {'line-color': ['get', 'color'], 'line-width': 12, 'line-blur': 9, 'line-opacity': 0.4}},
       {id: 'flight-path', type: 'line', source: 'path', layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-color': ['get', 'color'], 'line-width': 3.2}},
-      {id: 'flight-focus-trail', type: 'line', source: 'focus', layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-color': ['get', 'color'], 'line-width': 3.2}},
       {id: 'flight-glow', type: 'circle', source: 'planes',
         paint: {'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 4, 8, 9, 12, 16], 'circle-color': ['get', 'color'], 'circle-blur': 1, 'circle-opacity': ['case', SHOWN, dark ? 0.3 : 0.18, 0]}},
       {id: 'flight-ring', type: 'circle', source: 'focus',
         paint: {'circle-radius': 16, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': ['get', 'color'], 'circle-stroke-width': 2.5}},
       {id: 'flight-planes', type: 'symbol', source: 'planes',
-        layout: {'icon-image': ['get', 'icon'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 4, ['*', 0.5, ['get', 'size']], 8, ['*', 0.8, ['get', 'size']], 12, ['*', 1.25, ['get', 'size']]],
+        layout: {'symbol-height-offset': ['get', 'h'], 'symbol-height-anchor': 'absolute', 'icon-image': ['get', 'icon'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 4, ['*', 0.5, ['get', 'size']], 8, ['*', 0.8, ['get', 'size']], 12, ['*', 1.25, ['get', 'size']]],
           'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true},
         paint: {'icon-opacity': ['case', SHOWN, 1, 0]}},
       {id: 'flight-focus', type: 'symbol', source: 'focus',
-        layout: {'icon-image': ['get', 'icon'], 'icon-size': ['*', 1.5, ['get', 'size']], 'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': 'map',
+        layout: {'symbol-height-offset': ['get', 'h'], 'symbol-height-anchor': 'absolute', 'icon-image': ['get', 'icon'], 'icon-size': ['*', 1.5, ['get', 'size']], 'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': 'map',
           'icon-pitch-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true}},
       {id: 'flight-callsigns', type: 'symbol', source: 'planes', minzoom: 9.5,
-        layout: {'text-field': ['get', 'label'], 'text-font': TEXT, 'text-size': 10.5, 'text-anchor': 'top', 'text-offset': [0, 1.3], 'text-allow-overlap': true, 'text-ignore-placement': true},
+        layout: {'symbol-height-offset': ['get', 'h'], 'symbol-height-anchor': 'absolute', 'text-field': ['get', 'label'], 'text-font': TEXT, 'text-size': 10.5, 'text-anchor': 'top', 'text-offset': [0, 1.3], 'text-allow-overlap': true, 'text-ignore-placement': true},
         paint: {'text-color': dark ? '#dfe7fa' : '#1d2740', 'text-halo-color': dark ? '#070a12' : '#fff', 'text-halo-width': 1.3, 'text-opacity': ['case', SHOWN, 0.8, 0]}},
     ],
     animations: [{layer: 'flight-ring', paint: {'circle-radius': [12, 40], 'circle-stroke-opacity': [0.95, 0]}, duration: 1700, easing: 'ease-out'}],
@@ -284,13 +290,13 @@ export function flightController(feed: Feed, {map, set, settled, onCard, trail =
     map: () => MapLike | null; set: (live: FlightLive) => void; settled: () => Promise<unknown>; onCard: (card: FlightCard | null) => void; trail?: number;
 }) {
   let latest = new Map<string, State>(), prev = new Map<string, State>(), selected: string | null = null, following = false, time = 0;
-  let moveToken = 0, timer: ReturnType<typeof setTimeout> | undefined, since = {time: 0, lon: 0, lat: 0}, running = false;
+  let moveToken = 0, timer: ReturnType<typeof setTimeout> | undefined, running = false;
   let live: FlightLive = {data: {planes: empty, focus: empty, path: empty, tracks: empty}, follow: null};
   const put = (data: Record<string, unknown>, follow: FlightLive['follow'] = live.follow) => set(live = {data: {...live.data, ...data}, follow});
 
   function feature(a: Aircraft, s: State) {
     return {type: 'Feature', id: feed.id(a.hex), geometry: {type: 'Point', coordinates: [s.lon, s.lat]},
-      properties: {color: colorOf(s.alt), icon: `${classOf(a)}-${band(s.alt)}`, size: sizeOf(a), label: nameOf(a), focus: a.hex === selected ? 'yes' : 'no',
+      properties: {h: metersOf(s.alt), color: colorOf(s.alt), icon: `${classOf(a)}-${band(s.alt)}`, size: sizeOf(a), label: nameOf(a), focus: a.hex === selected ? 'yes' : 'no',
         rot: s.speed > 15 * feed.speedUp ? s.heading : s.trk, speed: running ? s.speed : 0, heading: s.heading}};
   }
   // The tracks of the last `trail` seconds, each up to where its plane was at the poll before: the plane glides on from
@@ -299,18 +305,18 @@ export function flightController(feed: Feed, {map, set, settled, onCard, trail =
     const features = [];
     for (const [hex, s] of latest) {
       const coords = [];
-      for (const p of feed.history(hex)) if (p[0] >= time - trail) coords.push([p[1], p[2]]);
+      for (const p of feed.history(hex)) if (p[0] >= time - trail) coords.push([p[1], p[2], p[3]]);
       const before = prev.get(hex);
-      if (before) coords.push([before.lon, before.lat]);
+      if (before) coords.push([before.lon, before.lat, metersOf(before.alt)]);
       if (coords.length > 1) features.push({type: 'Feature', properties: {color: colorOf(s.alt)}, geometry: {type: 'LineString', coordinates: coords}});
     }
     return {type: 'FeatureCollection', features};
   }
-  // The track of the followed flight before it was selected, up to its position then (`since`). The live trail of `focus`
-  // starts there and goes on to the plane.
+  // The whole track of the followed flight, up to where it was at the poll before, as each line of `tracks`. (The live
+  // trail of a point has no heights, so the path is made again at each poll.)
   function path(hex: string) {
-    const coords = feed.history(hex).filter(p => p[0] < since.time).map(p => [p[1], p[2]]);
-    coords.push([since.lon, since.lat]);
+    const coords: number[][] = feed.history(hex).map(p => [p[1], p[2], p[3]]), before = prev.get(hex) ?? latest.get(hex);
+    if (before) coords.push([before.lon, before.lat, metersOf(before.alt)]);
     return coords.length < 2 ? empty : {type: 'Feature', properties: {color: colorOf(latest.get(hex)?.alt ?? 0)}, geometry: {type: 'LineString', coordinates: coords}};
   }
   const planes = () => ({type: 'FeatureCollection', features: [...latest.values()].map(s => feature(feed.info.get(s.hex)!, s))});
@@ -332,7 +338,7 @@ export function flightController(feed: Feed, {map, set, settled, onCard, trail =
     latest = new Map(answer.states.map(s => [s.hex, s]));
     time = answer.time;
     const data: Record<string, unknown> = {planes: planes(), tracks: tracks()};
-    if (selected) data.focus = focusData(selected);
+    if (selected) { data.focus = focusData(selected); data.path = path(selected); }
     put(data);
     if (selected) changed();
   }
@@ -350,7 +356,6 @@ export function flightController(feed: Feed, {map, set, settled, onCard, trail =
     const s = latest.get(hex), instance = map();
     if (!s || !instance) return;
     selected = hex; following = false;
-    since = {time, lon: s.lon, lat: s.lat};
     put({planes: planes(), focus: focusData(hex), path: path(hex)}, null);
     const token = ++moveToken;
     // The card first: on a narrow screen it sets `padding`, and a change of padding stops a move, so the move waits until
