@@ -75,6 +75,8 @@ export function animate(this: any, c: Extract<Command, {type: 'animations' | 'li
 
 /** A point of a live source: its id, its place and its properties. */
 interface LivePoint { id: string | number; lngLat: [number, number]; properties: Record<string, unknown>; h?: number[]; hz?: number[]; /** The third coordinate (0 without one), which a source with `heightMode` draws as the height of a circle. It glides as the position does. */ z: number }
+/** The third coordinate of a position as a height in meters: 0 when it is not a number, and at most 1,000,000 m either way (as `prepareGeoJSON`). */
+const height = (h: unknown) => typeof h == 'number' && Number.isFinite(h) ? Math.max(-1e6, Math.min(1e6, h)) : 0;
 /**
  * The points of the GeoJSON of a live source. A feature with no `id`, or one that is not a point, is left out with a message.
  * With a trail of `n` positions, the feature member `trail` gives the last `n` past positions of a point (#4587).
@@ -97,9 +99,9 @@ function points(source: string, data: any, n: number): LivePoint[] {
                 warnOnce(`E24587 data: the feature "${f.id}" of the source "${source}" has a "trail" that is not a list of positions [lng, lat], so its trail starts empty. Write for example trail: [[-74.01, 40.70], [-74.0, 40.71]].`);
                 h = undefined;
             }
-            if (h) hz = past.slice(-n).map((q: number[]) => Number.isFinite(+q[2]) ? +q[2] : 0);
+            if (h) hz = past.slice(-n).map((q: number[]) => height(q[2]));
         }
-        out.push({id: f.id, lngLat: [at[0], at[1]], properties: f.properties ?? {}, h, hz, z: Number.isFinite(+at[2]) ? +at[2] : 0});
+        out.push({id: f.id, lngLat: [at[0], at[1]], properties: f.properties ?? {}, h, hz, z: height(at[2])});
     }
     return out;
 }
@@ -619,14 +621,16 @@ function inWorld(line: number[], P: Proj): number[] {
  * The line of the block `B` of a trail in the world of the projection `P`, simplified for the zoom `z` when the block is finished
  * (see "The trail of a live point" in docs/reference/description.md), and the height of each of its points.
  */
-function blockLine(t: Trail, B: Block, z: number, P: Proj): [number[], number[]] {
+function blockLine(t: Trail, B: Block, z: number, P: Proj, raised?: boolean): [number[], number[]] {
     const xy = t.xy, at = (q: number) => (q - t.s) * 2, line: number[] = [], hs: number[] = [];
     const mid = (q: number) => { line.push((xy[at(q)] + xy[at(q + 1)]) / 2, (xy[at(q) + 1] + xy[at(q + 1) + 1]) / 2); hs.push((t.z[q - t.s] + t.z[q + 1 - t.s]) / 2); };
     if (B.a > t.s) mid(B.a - 1);
     for (let q = B.a; q <= B.b; q++) { line.push(xy[at(q)], xy[at(q) + 1]); hs.push(t.z[q - t.s]); }
     mid(B.b);
     const w = inWorld(line, P);
-    if (!B.done || z >= 18) return [w, hs];
+    // (A trail with heights keeps every position, as a line of a GeoJSON source with `heightMode` does: the simplification
+    // measures the line on the ground and would drop a climb that goes straight on, #4694.)
+    if (!B.done || z >= 18 || raised) return [w, hs];
     // (A vertex that moves the line by less than 0.375 px of a tile 512 px wide at this zoom is left out, as in a GeoJSON source.)
     if (B.ip !== P) { B.imp = importance(w); B.ip = P; }
     const imp = B.imp!, tol = (0.375 / 512 / 2 ** z) ** 2;
@@ -647,7 +651,7 @@ function build(this: any, source: string, sh: Sheet, z: number, box: Box, P: Pro
     for (const B of sh.blocks) {
         B.n = 0;
         if (B.a > B.b) continue;
-        const t = B.t, [line, hs] = blockLine(t, B, z, P);
+        const t = B.t, [line, hs] = blockLine(t, B, z, P, raised);
         let used = 0;
         for (const o of t.blocks) used += o.n ?? 0;
         if (!B.done) { B.len = 0; for (let i = 2; i < line.length; i += 2) B.len += Math.hypot(line[i] - line[i - 2], line[i + 1] - line[i - 1]); }

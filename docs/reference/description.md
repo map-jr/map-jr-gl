@@ -300,8 +300,9 @@ change.
 
 See [Draw a flight track in the air](../recipes/flight-track.md) for an example in each form.
 
-- **The height.** A point without a third coordinate, or with one that is not a finite number, has the height 0. A
-  line keeps its width in pixels at any height.
+- **The height.** A point without a third coordinate, or with one that is not a finite number (a string included),
+  has the height 0. A height beyond 1,000,000 m either way counts as 1,000,000 m. A line keeps its width in pixels at
+  any height.
 - **Layers that stay on the ground.** `symbol`, `fill`, `fill-extrusion` and `heatmap` layers of the source ignore the
   third coordinate. To lift a symbol to the same height, give the feature its height as a property and set
   `'symbol-height-offset': ['get', 'h']` and `'symbol-height-anchor': 'absolute'`.
@@ -309,15 +310,18 @@ See [Draw a flight track in the air](../recipes/flight-track.md) for an example 
   between two updates as the position does. Its [trail](#the-trail-of-a-live-point) is drawn at the third coordinate
   of each position, also of the positions of the feature member `trail` (`[lng, lat, z]`).
 - **Terrain.** With 3D terrain, a hill in front of a raised line or circle hides the part behind it. A raised trail is
-  not draped on the terrain.
+  not draped on the terrain. The exaggeration of the terrain does not scale the height: with `'absolute'` a point
+  stays at its height above sea level, and with `'ground'` it stands its height above the exaggerated terrain.
 - **Clusters.** A point of a source with `cluster` keeps its own height, and a cluster has the height 0.
 - **What it does not do.** A query (`queryFeatures`, `interactiveLayers`) finds a raised line or circle where it would
   be on the ground. On the globe, a raised line is straight between its points. The server render (`renderToSVG`,
-  `renderToImage`) draws it on the ground. Vector tiles have no third coordinate. No layer property sets a height
-  yet.
+  `renderToImage`) draws it on the ground. `line-layer-opacity` and `line-layer-blend` are not drawn on a raised
+  line, which gives the warning [E4694](messages.md#e4694). Vector tiles have no third coordinate. No layer property
+  sets a height yet.
 - **Mistakes.** The development build reports another value of `heightMode` with the values it takes.
-- **In MapLibre GL JS.** MapLibre GL JS accepts the option and ignores it, so the same style draws the lines and
-  circles on the ground there.
+- **In MapLibre GL JS.** MapLibre GL JS 6 does not know the option: it reports `unknown property "heightMode"` as an
+  error and does not load a style that has it, and its `addSource` does not add such a source. Leave the option out
+  of a style that must also load there.
 
 ## `layers`
 

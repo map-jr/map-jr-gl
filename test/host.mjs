@@ -3145,6 +3145,38 @@ for (const renderer of renderers) {
         check(`[${renderer}] a live source with heightMode draws its trail at the third coordinate of its positions (#4694)`,
             trailHeight.red[0] > 0 && trailHeight.green[0] > 0 && trailHeight.green[2] - trailHeight.red[2] > 30 && trailHeight.green[1] - trailHeight.red[1] > 30,
             JSON.stringify(trailHeight));
+        // A finished block of a trail with heights keeps the top of a straight climb (#4694): at zoom 9 and pitch 60, a red trail
+        // whose 600 past positions go east in a straight line up to 20,000 m and down again reaches far above a green line on
+        // the ground at the same latitude. The top is the middle of the second block of 256 positions, whose ends are at about
+        // 13,000 m: the simplification of a finished block measures it on the ground and kept only its ends.
+        const trailPeak = await page.evaluate(async renderer => {
+            const t = window.t;
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+            const coords = Array.from({length: 600}, (_, i) => [-0.6 + i * 0.002, 0.05, i <= 384 ? 20000 * i / 384 : 20000 * (599 - i) / 215]);
+            const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 9, pitch: 60},
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                sources: {line: {type: 'geojson'}, live: {type: 'geojson', heightMode: 'absolute', live: {glide: 0, trail: {positions: 1000}}}},
+                data: {line: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[0.2, 0.05], [0.35, 0.05]]}},
+                    live: {type: 'Feature', id: 1, properties: {}, trail: coords.slice(0, -1), geometry: {type: 'Point', coordinates: coords.at(-1)}}},
+                layers: [{id: 'line', type: 'line', source: 'line', paint: {'line-width': 3, 'line-color': '#0f0'}}, {id: 'live', type: 'line', source: 'live', paint: {'line-width': 3, 'line-color': '#f00'}}]});
+            await t.idle(host).catch(() => {});
+            let rows;
+            for (const end = performance.now() + 5000; performance.now() < end; await new Promise(r => setTimeout(r, 200))) {
+                const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                cx.drawImage(i, 0, 0);
+                const d = cx.getImageData(0, 0, i.width, i.height).data, top = {r: 1e9, g: 1e9};
+                for (let p = 0; p < d.length; p += 4) {
+                    const k = d[p] > 200 && d[p + 1] < 80 && d[p + 2] < 80 ? 'r' : d[p + 1] > 200 && d[p] < 80 && d[p + 2] < 80 ? 'g' : '';
+                    if (k) top[k] = Math.min(top[k], Math.floor(p / 4 / i.width) * 400 / i.height);
+                }
+                rows = top;
+                if (top.r < 1e9 && top.g < 1e9 && top.g - top.r > 100) break;
+            }
+            host.destroy(); el.remove();
+            return rows;
+        }, renderer);
+        check(`[${renderer}] a finished block of a trail with heights keeps the top of a straight climb (#4694)`,
+            trailPeak.r < 1e9 && trailPeak.g < 1e9 && trailPeak.g - trailPeak.r > 100, JSON.stringify(trailPeak));
         // A symbol of a live source is lifted by symbol-height-offset (#4694): at pitch 60, a red square lifted by 400 m is far
         // above a green one on the ground at the same latitude. In the compat entry, addSource with heightMode draws a red
         // line at 400 m far above a green one with the same coordinates in a source without it.

@@ -246,7 +246,8 @@ export function prepareGeoJSON(data: any, promoteId?: string, generateId?: boole
         return r;
     };
     // (The heights of a line, in meters: a third coordinate that is not a finite number is 0.)
-    const zs = (pts: number[][]) => Float64Array.from(pts, q => { const h = +q[2]; return isFinite(h) ? h : 0; });
+    // (A height that is not a number is 0, and one beyond 1,000,000 m is bounded there: a Float32 of 1e39 is Infinity, and the line would vanish.)
+    const zs = (pts: number[][]) => Float64Array.from(pts, q => { const h = q[2]; return typeof h == 'number' && isFinite(h) ? Math.max(-1e6, Math.min(1e6, h)) : 0; });
     const add = (f: any, type: 1 | 2 | 3, rings: Float64Array[], z?: Float64Array[]) => {
         const bbox: Prepared['bbox'] = [Infinity, Infinity, -Infinity, -Infinity];
         for (const r of rings) for (let i = 0; i < r.length; i += 2) {
@@ -464,7 +465,9 @@ export function sliceGeoJSON(source: Prepared[] | PreparedSource, z: number, x: 
                         if (s < e) { to = e; i = s * 2; }
                     }
                 }
-                const drop = !!keep && keep[i / 2] <= sqTol;
+                // (A line with heights is not simplified: the simplification measures it on the ground and would drop the top of a
+                // climb that goes straight on, #4694.)
+                const drop = !!keep && !f.z && keep[i / 2] <= sqTol;
                 if (drop && !d) continue;
                 // (The vertices are rounded to halves of a tile unit, as geojson-vt rounds them to whole units of a tile 8192
                 // wide; see tessellateLine, tessellateExtrusion and the circles of `tessellate`.)

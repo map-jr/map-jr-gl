@@ -18,7 +18,8 @@ const map = new Map({
 
 map.on('load', () => {
   // With heightMode 'absolute' (a draft of the MapLibre style specification), the line and circle layers of the source
-  // draw each point at its third coordinate above sea level. MapLibre GL JS ignores the option and draws the track flat.
+  // draw each point at its third coordinate above sea level. MapLibre GL JS 6 does not know the option and does not add
+  // this source.
   map.addSource('flight', {type: 'geojson', heightMode: 'absolute', data: {type: 'FeatureCollection', features: [track, plane]}});
   map.addSource('shadow', {type: 'geojson', data: track});
   map.addLayer({id: 'shadow', type: 'line', source: 'shadow', paint: {'line-color': '#000', 'line-opacity': 0.3, 'line-width': 3}});

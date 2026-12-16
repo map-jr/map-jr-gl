@@ -73,3 +73,17 @@ test('GeoJSON heightMode: a point keeps its height, and the vertices of its circ
     const clustered = sliceGeoJSON(prepareSource(points, {heightMode: 'absolute', cluster: true, clusterMaxZoom: 0}, 18), 1, 0, 0);
     assert.deepEqual(Object.values(clustered)[0].features.map(f => f.heights).sort(), [[0], [2500], [700]]);
 });
+
+test('GeoJSON heightMode: a height that is not a number is 0, and one beyond 1,000,000 m is bounded there', () => {
+    // (Untrusted data: a string is not read as a number, and 1e39 would be Infinity as a float of 32 bits.)
+    const s = prepareSource({type: 'LineString', coordinates: [[-170, 10, '500' as unknown as number], [-150, 10, 1e39], [-130, 10, -1e30], [-110, 10, NaN], [-90, 10, 250]]}, {heightMode: 'absolute'}, 18);
+    const f = Object.values(sliceGeoJSON(s, 1, 0, 0))[0].features[0];
+    assert.deepEqual(f.heights, [0, 1e6, -1e6, 0, 250]);
+});
+
+test('GeoJSON heightMode: a straight line that climbs and comes down keeps its top at a low zoom', () => {
+    // (The simplification measures a line on the ground, where the middle point of a straight line counts for nothing.)
+    const s = prepareSource({type: 'LineString', coordinates: [[-170, 10, 0], [-90, 10, 5000], [-10, 10, 0]]}, {heightMode: 'absolute'}, 18);
+    const f = Object.values(sliceGeoJSON(s, 1, 0, 0))[0].features[0];
+    assert.deepEqual(f.heights, [0, 5000, 0]);
+});

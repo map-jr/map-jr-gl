@@ -1,7 +1,7 @@
 import {heightsChanged} from '../geo/geo.ts';
 import {EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {aboveSeaLevel, EXTENT, MIN_TILE_SIZE, TILE_SIZE, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, projectionOf, type LngLatLike, type TileID} from '../geo/geo.ts';
-import {compileFor, geo, IMAGE_OR, mergeFeatureState, parseColor, pickImage, sizeT, type Feature, type MapStates} from '../style/expr.ts';
+import {compileFor, geo, IMAGE_OR, mergeFeatureState, parseColor, pickImage, sizeT, warnOnce, type Feature, type MapStates} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 import {layerRules} from './rules.ts';
 import {compileLayer, transition, type LayerAnimation, isGeometrySource, screenTranslate, mapTranslate, loadSprite, tileURL, promoteIds, geometrySeeds, mltSources, type CompiledLayer, type FontSource, type ResolvedStyle, type Sprite, type SpriteIcon} from '../style/style.ts';
@@ -1060,7 +1060,12 @@ export class Engine {
         const olds = new Map(this.layers.map(l => [l.id, l])), at = this.clock();
         // (`rasterFade`: the `raster-fade-duration` of a raster layer that gives none, 300 ms in the compat entry and 0 in the main entry.)
         this.layers = style.layers.map(l => compileLayer(style.rasterFade && l.type === 'raster' && l.paint?.['raster-fade-duration'] === undefined ? {...l, paint: {...l.paint, 'raster-fade-duration': style.rasterFade}} : l)).filter((l): l is CompiledLayer => !!l);
-        for (const l of this.layers) { const mode = l.type === 'line' || l.type === 'circle' ? (style.sources[l.source!] as {options?: {heightMode?: string}} | undefined)?.options?.heightMode : undefined; if (mode === 'ground' || mode === 'absolute') l.raised = mode; }
+        for (const l of this.layers) { const mode = l.type === 'line' || l.type === 'circle' ? (style.sources[l.source!] as {options?: {heightMode?: string}} | undefined)?.options?.heightMode : undefined; if (mode === 'ground' || mode === 'absolute') {
+            l.raised = mode;
+            // E4694: A raised line is drawn on the screen in the place of its points in the air, and not into a picture of its
+            // own layer, which line-layer-opacity and line-layer-blend need.
+            if (l.paint['line-layer-opacity'] !== undefined || l.paint['line-layer-blend'] !== undefined) warnOnce(`E4694 layers: the layer "${l.id}" has "line-layer-opacity" or "line-layer-blend", which a line of the source "${l.source}" with "heightMode" does not draw. Use "line-opacity", or a source without "heightMode" for this layer.`);
+        } }
         // The code of `within` and `distance` for the filter of a symbol layer that reads the pitch or the bearing: the placement evaluates it here (#3803).
         if (!geo.code && this.layers.some(l => l.cameraGeometry)) part('within').then(m => { geo.code = m; if (!this.lost) this.invalidate(); }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
         // (The page names in the attribution only the sources that a visible layer uses, #1032.)
