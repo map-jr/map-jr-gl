@@ -231,7 +231,11 @@ void main() { v_tile = a_pos; v_color = mix(vec4(1.0), mix(a_color, a_color1, u_
 uniform vec4 u_color; uniform vec4 u_clip; uniform mat3 u_screen; in vec4 v_color; in vec2 v_tile; in vec2 v_px; out vec4 o;
 void main() { ${FS_CLIP_SCREEN} vec4 c = v_color * u_color; float a = c.a * (1.0 - smoothstep(0.0, 1.0, length(v_px - gl_FragCoord.xy))); o = vec4(c.rgb * a, a); }`],
 
-    line: [`${VS_COMMON}
+    line: [`${VS_COMMON}${TERRAIN_GLSL}
+layout(location=13) in float a_height; uniform float u_raise;
+// A line of a GeoJSON source with heightMode (u_raise 1: "absolute", 2: "ground") is drawn at the height of each vertex in meters.
+float hm = 0.0;
+vec4 at(vec2 t) { return u_raise > 0.0 ? toClip3D(t, hm) : toClip(t); }
 layout(location=0) in vec4 a_packed; layout(location=1) in vec4 a_color; layout(location=2) in float a_side; layout(location=3) in float a_width; layout(location=4) in float a_dist; layout(location=5) in float a_width1; layout(location=6) in float a_offset; layout(location=7) in float a_blur; layout(location=8) in float a_gap;
 layout(location=9) in float a_offset1; layout(location=10) in float a_blur1; layout(location=11) in float a_gap1; layout(location=12) in vec4 a_color1; uniform vec2 u_ct;
 uniform float u_width; uniform float u_scale; uniform float u_gap; uniform float u_offset; uniform vec4 u_zt; uniform float u_floorWidth;
@@ -260,13 +264,16 @@ void main() {
   if (sa > 15360.5 && sa < 16383.5) { float u = sa - 15872.0; k = (abs(u) - 1.0) / 510.0; c = sign(u) * (1.0 - k) * 2.0 / length(a_v.zw); }
   vec2 e = sa > 16383.5 ? vec2(cos(t), sin(t)) : a_v.zw * abs(side); float ls = lineScale(a_v.xy, sa > 16383.5 ? e : a_v.zw) / u_scale;
   vec2 o = a_v.xy + (a_v.zw * (side == 0.0 ? k : side * k) + c * vec2(a_v.w, -a_v.z)) * off * ls;
+  // A raised vertex is nearer to the camera or farther from it than the ground under it: its width in tile units
+  // scales by the ratio of the depths, so that the line keeps its width in pixels.
+  if (u_raise > 0.0) { hm = a_height + (u_raise > 1.5 ? ground(a_v.xy / ${EXTENT}.0) : 0.0); float w0 = toClip(o).w, w1 = toClip3D(o, hm).w; ls *= w0 > 0.0 && w1 > 0.0 ? w1 / w0 : 1.0; }
   v_tile = o + e * v_hw * ls;
-  gl_Position = toClip(v_tile);
+  gl_Position = at(v_tile);
   // As v_gamma_scale of MapLibre GL JS: the pixels of the width that one pixel of the screen spans across the line here,
   // so that the soft edge stays one screen pixel wide where a tilted view draws the line thinner (far, or seen edge on)
   // or wider. (The middle of a fan measures along its normal.)
-  e = (side == 0.0 ? a_v.zw : e) * v_hw; vec4 q = toClip(o + e * ls);
-  v_persp = length(e) / length((q.xy - toClip(o).xy) / q.w * u_view * 0.5);
+  e = (side == 0.0 ? a_v.zw : e) * v_hw; vec4 q = at(o + e * ls);
+  v_persp = length(e) / length((q.xy - at(o).xy) / q.w * u_view * 0.5);
 }`, `
 uniform vec4 u_color; uniform vec4 u_clip; uniform vec4 u_dash; uniform float u_dashScale; uniform float u_dashOffset; uniform float u_blur; uniform mat3 u_screen;
 in float v_blur; in float v_gap; in float v_aa;
@@ -1192,6 +1199,7 @@ export class GLRenderer {
                 attr(2, b.v, 1, gl.SHORT, false, LINE_VERTEX, 8, false, true);
                 attr(4, b.v, 1, gl.FLOAT, false, LINE_VERTEX, 12, false, true);
                 attr(6, b.v, 1, gl.SHORT, false, LINE_VERTEX, 10, false, true);
+                if (b.h) attr(13, b.h, 1, gl.FLOAT);
                 vertices = b.v.length / LINE_VERTEX;
                 colors(b);
                 if (b.width) { attr(3, b.width, 1, gl.FLOAT); scalar = true; if (b.width1) attr(5, b.width1, 1, gl.FLOAT); else attr(5, b.width, 1, gl.FLOAT, false, 0, 0, false, true); }
@@ -1615,10 +1623,13 @@ export class GLRenderer {
         // a function made in the loop of the layers, or of the batches, kept the values of each layer and each batch in an
         // object that was made in each frame, #3380.)
         let screen: Float32Array | number[] | undefined, screenOf: unknown;
-        const clipTo = (u: Record<string, WebGLUniformLocation>, it: RenderItem<GLTile>, first: RenderItem<GLTile>, dx: number, dy: number, again?: boolean) => {
+        // (A raised line clips by its tile units, as on the globe: a pixel of it is not above the tile of the ground under it.)
+        const clipTo = (u: Record<string, WebGLUniformLocation>, it: RenderItem<GLTile>, first: RenderItem<GLTile>, dx: number, dy: number, again?: boolean, air?: boolean) => {
+            if (air) { gl.uniformMatrix3fv(u.u_screen, false, NO_SCREEN); screenOf = undefined; } else
             if (again || screenOf !== u) { gl.uniformMatrix3fv(u.u_screen, false, screen ??= this.globe ? NO_SCREEN : screenToTile(first.matrix4, target)); screenOf = u; }
             const c = this.clip;
-            if (this.globe) { const [x0, y0, x1, y1] = it.clip, {y, z} = it.id; c[0] = x0; c[1] = y || y0 ? y0 : -1e6; c[2] = x1; c[3] = y < 2 ** z - 1 || y1 < EXTENT ? y1 : 1e6; }
+            if (air && !this.globe) c.set(it.clip);
+            else if (this.globe) { const [x0, y0, x1, y1] = it.clip, {y, z} = it.id; c[0] = x0; c[1] = y || y0 ? y0 : -1e6; c[2] = x1; c[3] = y < 2 ** z - 1 || y1 < EXTENT ? y1 : 1e6; }
             else clipIn(first.id, it.id, it.clip, c, dx / first.scale, dy / first.scale);
             gl.uniform4fv(u.u_clip, c);
         };
@@ -1650,7 +1661,7 @@ export class GLRenderer {
             // (With 3D terrain a heatmap is drawn on the screen with the buildings, and not into the ground pictures, as in
             // MapLibre GL JS: see drawHeatmap.)
             if (L.type === 'heatmap') { if (pass !== 'ground') s.layerCode?.drawHeatmap.call(this, L, tr, bySource.get(L.source!) ?? [], target, s); continue; }
-            if (!only && (L.type === 'fill' || L.type === 'line' || L.type === 'raster') && pass !== 'buildings') {
+            if (!only && (L.type === 'fill' || L.type === 'line' && !L.raised || L.type === 'raster') && pass !== 'buildings') {
                 // Layer-wide opacity and blending: the layer is drawn on its own first, so that overlapping features
                 // form one surface, and that surface is then put onto the map once.
                 const opacity = L.p.layerOpacity?.eval(zoom) ?? 1, blend = L.p.layerBlend.eval(zoom) as string;
@@ -1659,7 +1670,9 @@ export class GLRenderer {
                     continue;
                 }
             }
-            if ((L.type === 'fill-extrusion' || L.type === 'circle' && !!s.terrain) !== (pass === 'buildings') && pass !== 'all') continue;
+            // (A line of a source with `heightMode` is drawn in the air, with the buildings, and not into the ground pictures.)
+            const raised = L.type === 'line' && L.raised ? L.raised : undefined;
+            if ((L.type === 'fill-extrusion' || L.type === 'circle' && !!s.terrain || !!raised && !!s.terrain) !== (pass === 'buildings') && pass !== 'all') continue;
             const live = L.type === 'circle' ? s.live?.get(L.source!) : undefined;
             if (live) { s.anim!.drawLive.call(this, L, live, s); continue; }
             if (L.type === 'background' && this.globe && pass === 'all') {
@@ -1847,6 +1860,8 @@ export class GLRenderer {
                 // (see tessellateExtrusion), so the faces that WebGL calls front faces are the ones left out.
                 gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT);
             }
+            // A raised line on 3D terrain is hidden where a hill is in front of it. It writes no depth, as a flat line does not.
+            if (raised && s.terrain) { gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false); }
             // (The batches of this layer that are outside the view, by the item that places them: the edge pass of a fill
             // leaves them out too. Two copies of the world place the batches of one tile, and one copy can be in the view.)
             let outside: Map<RenderItem<GLTile>, Set<GLBuffers>> | undefined;
@@ -1862,7 +1877,7 @@ export class GLRenderer {
                 const m = moveTile(it, tx, ty), sh = shiftBy(it, tx, ty), ranges = inView(b, m, b.type === 'line' ? reachOf(L, b) / it.scale : 0, b.lift ? Math.max(hb[0], hb[1]) : undefined);
                 if (ranges && !ranges.length) { const of = (outside ??= new Map()).get(it); if (of) of.add(b); else outside.set(it, new Set([b])); continue; }
                 const u = use(b.type !== 'line' ? b.type : L.steps ? 'lineStep' : L.p.pattern.dd || L.p.pattern.eval(zoom) ? 'linePattern' : 'line');
-                if (extrude || b.type === 'circle' && s.terrain) this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
+                if (extrude || b.type === 'circle' && s.terrain || raised === 'ground') this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
                 if (first) {
                     first = false;
                     gl.uniform4fv(u.u_color, color(L));
@@ -1906,6 +1921,7 @@ export class GLRenderer {
                         gl.uniform1f(u.u_floorWidth, L.p.width.dd ? 1 : L.p.width.eval(Math.floor(zoom)));
                         gl.uniform1f(u.u_gap, L.p.gap.dd ? 0 : L.p.gap.eval(zoom));
                         gl.uniform1f(u.u_offset, L.p.offset.dd ? 0 : L.p.offset.eval(zoom));
+                        gl.uniform1f(u.u_raise, raised === 'ground' ? 2 : raised ? 1 : 0);
                         gl.uniform1f(u.u_blur, L.p.blur.dd ? 0 : L.p.blur.eval(zoom));
                         gl.uniform4f(u.u_dash, dash?.[0] ?? 0, dash?.[1] ?? 0, dash?.[2] ?? 0, dash?.[3] ?? 0);
                         gl.uniform1f(u.u_dashOffset, L.p.dashOffset.dd ? 0 : L.p.dashOffset.eval(zoom));
@@ -1951,7 +1967,7 @@ export class GLRenderer {
                 // The dasharray of a batch of a line-dasharray with a value for each feature (#1807).
                 if (b.dash) gl.uniform4f(u.u_dash, b.dash[0] ?? 0, b.dash[1] ?? 0, b.dash[2] ?? 0, b.dash[3] ?? 0);
                 this.placeTile(u, it.id, m, sh);
-                if (b.type === 'fill' || b.type === 'line') clipTo(u, it, items[0], clipX, clipY); else gl.uniform4fv(u.u_clip, it.clip);
+                if (b.type === 'fill' || b.type === 'line') clipTo(u, it, items[0], clipX, clipY, false, !!raised); else gl.uniform4fv(u.u_clip, it.clip);
                 gl.bindVertexArray(b.vao);
                 if (u !== lastU) { lastU = u; zt = scale = dash = NaN; cam = false; }
                 // Attributes without a buffer read these constants, so shaders need no variants. (A constant stays as it
@@ -2031,6 +2047,7 @@ export class GLRenderer {
                 gl.disable(gl.DEPTH_TEST);
                 gl.disable(gl.CULL_FACE);
             }
+            if (raised && s.terrain) { gl.depthMask(true); gl.disable(gl.DEPTH_TEST); }
         }
         if (!only) flush(to - 1);
 
