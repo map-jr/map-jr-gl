@@ -228,9 +228,10 @@ function makeParts(dark: boolean) {
       focus: {type: 'geojson', heightMode: 'absolute', live: {glide, extrapolate, trail: {positions: 3600}}},
     },
     layers: [
-      {id: 'flight-tracks', type: 'line', source: 'planes', maxzoom: 11.5, layout: {'line-cap': 'round', 'line-join': 'round'},
-        paint: {'line-color': ['get', 'color'], 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.7, 9, 1.4, 11, 1.8],
-          'line-opacity': ['interpolate', ['linear'], ['zoom'], 9.5, dark ? 0.42 : 0.6, 11.5, 0]}},
+      // (The trail of a live point ends at the point in each frame, so it shows at every zoom.)
+      {id: 'flight-tracks', type: 'line', source: 'planes', layout: {'line-cap': 'round', 'line-join': 'round'},
+        paint: {'line-color': ['get', 'color'], 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.7, 9, 1.4, 11, 1.8, 14, 2.4],
+          'line-opacity': dark ? 0.42 : 0.6}},
       {id: 'flight-path-glow', type: 'line', source: 'focus', layout: {'line-cap': 'round', 'line-join': 'round'},
         paint: {'line-color': ['get', 'color'], 'line-width': 12, 'line-blur': 9, 'line-opacity': 0.4}},
       {id: 'flight-path', type: 'line', source: 'focus', layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-color': ['get', 'color'], 'line-width': 3.2}},
