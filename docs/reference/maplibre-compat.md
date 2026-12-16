@@ -115,6 +115,15 @@ library" names a member that MapLibre GL JS does not have.
 | [`setStyle`](#setstyle) | `(style: unknown, options?: StyleSwapOptions) => Promise<void>` | Replaces the style with a style URL or a style object, and returns a promise that settles when the new style has loaded. |
 | `getStyle` | `() => StyleSpecification` | The style, as in MapLibre GL JS. |
 | `cooperativeGestures` (read only) | `{enable(): void; disable: () => void; isEnabled: () => boolean; isActive: () => boolean; isBypassed: (event: MouseEvent \| PointerEvent \| WheelEvent) => boolean}` | As in MapLibre GL JS: with it on, the wheel zooms only with Ctrl (⌘ on a Mac), and one finger scrolls the page. |
+| `getRenderWorldCopies` | `() => boolean` | Returns whether copies of the world are drawn beside it. |
+| `setMinPitch` | `(p?: number \| null \| undefined) => Map` | Sets the smallest pitch that the user can reach, in degrees, from 0 to the largest pitch. |
+| `getPixelRatio` | `() => number` | Returns the ratio of device pixels to CSS pixels that the canvas uses. |
+| `queryTerrainElevation` | `(lngLat: LngLatLike) => number \| null` | Returns the elevation of the ground at a position in meters, multiplied by the exaggeration as in MapLibre GL JS, or `null` without 3D terrain. |
+| `isSourceLoaded` | `(id: string) => boolean` | Whether the data of one source is loaded for the current view. |
+| `setLight` | `(light: {anchor?: 'map' \| 'viewport'; position?: [number, number, number]; color?: string; intensity?: number}) => Map` | Sets the light on buildings: its anchor, position (distance, azimuth, polar angle), color and intensity. |
+| `setSky` | `(sky?: Record<string, unknown> \| null \| undefined) => Map` | Sets the sky above the horizon and the fog on 3D terrain (the `sky` of the style); `null` removes them. |
+| `getSky` | `() => Record<string, unknown> \| null \| undefined` | The `sky` of the style: `undefined` when the style has none, and `null` after `setSky(null)` removed it. |
+| `hasControl` | `(control: Control) => boolean` | Whether the map has this control. |
 | `project` | `(lngLat: LngLatLike) => Point` | As in MapLibre, a `Point` with methods (`dist`, `sub`, …), not a plain object. |
 | `version` (read only) | `string` | The version of this library, as the member `version` of a map of MapLibre GL JS. |
 | `getTransformRequest` | `() => RequestTransform \| null` | The function that `setTransformRequest` or the option `transformRequest` set, or null, as in MapLibre GL JS 6.19. |
@@ -237,7 +246,6 @@ library" names a member that MapLibre GL JS does not have.
 | `getBounds` | `() => LngLatBounds` | Returns the smallest box that contains the visible map. |
 | `setRenderWorldCopies` | `(copies?: boolean \| null \| undefined) => Map` | Sets whether copies of the world are drawn beside it, as in MapLibre GL JS. |
 | `setScaleFactor` | `(scale: number) => Map` | Only in this library, after Mapbox GL JS: draws the text and the icons of every symbol layer this many times larger and places the labels again (the option `scaleFactor`). |
-| `getRenderWorldCopies` | `() => boolean` | Returns whether copies of the world are drawn beside it. |
 | `setLoadingGrid` | `(grid: string \| boolean) => Map` | Only in this library: sets the faint grid where the map has no tile to draw yet (the option `loadingGrid`). |
 | `setMinZoom` | `(z?: number \| null \| undefined) => Map` | Sets the smallest zoom level that the user can reach. |
 | `setMaxZoom` | `(z?: number \| null \| undefined) => Map` | Sets the largest zoom level that the user can reach. |
@@ -245,11 +253,7 @@ library" names a member that MapLibre GL JS does not have.
 | `getCenterElevation` | `() => number` | Returns the height of the map center in meters: the height that `setCenterElevation` gave, or else the height of the ground there, multiplied by the exaggeration of 3D terrain (0 without 3D terrain). |
 | `getMaxPitch` | `() => number` | Returns the largest pitch that the user can reach, in degrees. |
 | `getMinPitch` | `() => number` | Returns the smallest pitch that the user can reach, in degrees. |
-| `setMinPitch` | `(p?: number \| null \| undefined) => Map` | Sets the smallest pitch that the user can reach, in degrees, from 0 to the largest pitch. |
 | `setMaxBounds` | `(bounds?: LngLatBoundsInput \| null \| undefined) => Map` | Keeps the map center inside a box (`[[west, south], [east, north]]`), or lifts the restriction with `null`. |
-| `getPixelRatio` | `() => number` | Returns the ratio of device pixels to CSS pixels that the canvas uses. |
-| `queryTerrainElevation` | `(lngLat: LngLatLike) => number \| null` | Returns the elevation of the ground at a position in meters, multiplied by the exaggeration as in MapLibre GL JS, or `null` without 3D terrain. |
-| `isSourceLoaded` | `(id: string) => boolean` | Whether the data of one source is loaded for the current view. |
 | `isStyleLoaded` | `() => boolean` | Whether the style has loaded. |
 | `areTilesLoaded` | `() => boolean` | Whether the tiles of the current view have loaded. |
 | `triggerRepaint` | `() => void` | Draws the map again in the next frame. |
@@ -261,16 +265,12 @@ library" names a member that MapLibre GL JS does not have.
 | `setTerrain` | `(terrain: {source: string; exaggeration?: number} \| null) => Map` | Turns 3D terrain on (`{source, exaggeration}`, naming a raster-dem source) or off (`null`). |
 | `setSprite` | `(url: string \| `[`SpriteInput`](description.md#spriteinput)`[] \| null) => Map` | Replaces the sprites of the style, or removes them with `null`. |
 | `getTerrain` | `() => {source: string; exaggeration?: number} \| null` | Returns the `terrain` of the style, or `null` when the map has no 3D terrain. |
-| `setLight` | `(light: {anchor?: 'map' \| 'viewport'; position?: [number, number, number]; color?: string; intensity?: number}) => Map` | Sets the light on buildings: its anchor, position (distance, azimuth, polar angle), color and intensity. |
-| `setSky` | `(sky?: Record<string, unknown> \| null \| undefined) => Map` | Sets the sky above the horizon and the fog on 3D terrain (the `sky` of the style); `null` removes them. |
-| `getSky` | `() => Record<string, unknown> \| null \| undefined` | The `sky` of the style: `undefined` when the style has none, and `null` after `setSky(null)` removed it. |
 | `getLayer` | `(id: string) => any` | Returns the style layer with this id as an object of the style specification (`id`, `type`, `paint`, `layout` and the others), or `undefined`. |
 | `setLayerZoomRange` | `(id: string, minzoom?: number \| null \| undefined, maxzoom?: number \| null \| undefined) => Map` | Changes the zooms at which a layer is drawn, without a new style. |
 | `setPaintProperty` | `(layerId: string, name: string, value: unknown) => Map` | Sets the value of a paint property of a style layer. |
 | `setLayoutProperty` | `(layerId: string, name: string, value: unknown) => Map` | Sets the value of a layout property of a style layer. |
 | `setFilter` | `(layerId: string, filter: unknown) => Map` | Sets the filter of a style layer. |
 | `removeControl` | `(control: Control) => Map` | Removes a control that `addControl` added. |
-| `hasControl` | `(control: Control) => boolean` | Whether the map has this control. |
 | `addFonts` | `(faces: FontFaces) => Map` | Only in this library: loads more web fonts for labels after the map is created. |
 | `hasImage` | `(name: string) => boolean` | Whether the map has an image with this name: an image that `addImage` added or an icon of a sprite of the style (`<id>:name` for a sprite that is not `default`). |
 | `queryFeatures` | `(at?: FeaturePlace \| LngLatLike \| `[`FeatureOptions`](map.md#featureoptions)`, o?: `[`FeatureOptions`](map.md#featureoptions)`) => Promise<`[`RenderedFeature`](types.md#renderedfeature)`[]>` | Only in this library: returns a promise of the features that the style layers draw, the top one first. |

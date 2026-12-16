@@ -14,7 +14,8 @@ export {AttributionControl, type Control, type ControlPosition} from './controls
 // with `new` and MapLibre GL JS calls `onAdd` and their methods synchronously, and 11 of 65 packages use them; #3166.)
 export {NavigationControl, ScaleControl, GeolocateControl, TerrainControl, LogoControl} from './controls/controls-more.ts';
 export type {MarkerOptions, PopupOptions} from './page/overlays.ts';
-import {pin, Marker as CoreMarker, Popup as CorePopup, type MarkerOptions, type PopupOptions} from './page/overlays.ts';
+import {pin, xy, Marker as CoreMarker, Popup as CorePopup, type MarkerOptions, type PopupOffset, type PopupOptions} from './page/overlays.ts';
+import {setPageHTML} from './page/trusted.ts';
 /** Options of MapLibre GL JS that `Marker` and `Popup` accept with no effect: each warns once per page. */
 const noEffect: Record<string, 1> = {};
 const accepted = (type: string, options: Record<string, unknown>, names: string[]) => {
@@ -24,7 +25,7 @@ const accepted = (type: string, options: Record<string, unknown>, names: string[
     }
 };
 import {toLngLat, type LngLatLike as Where} from './geo/geo.ts';
-import type {Map as CoreMap} from './page/map.ts';
+import type {Map as CoreMap, PointLike} from './page/map.ts';
 /** The position on the copy of the world that the map draws the overlay at, as in MapLibre GL JS (see `shownLng`; #4311). */
 const shown = (map?: CoreMap, at?: [number, number]): [number, number] | undefined => {
     const lng = map && at && (map as CompatMap).shownLng(at[0]);
@@ -95,8 +96,27 @@ export class Popup extends CorePopup {
         for (const [type, fn] of [['mousemove', this.follow], ['mouseout', this.hide]] as const) { map.off(type, fn); if (on) map.on(type, fn); }
     }
     private focused() { if (this.isOpen() && this.options.focusAfterOpen !== false) this.focusFirst(); return this; }
-    setText(text: string) { super.setText(text); return this.focused(); }
-    setHTML(html: string) { super.setHTML(html); return this.focused(); }
+    // (The members below are those of MapLibre GL JS that the main API does not use: they are here and not in the
+    // popup of the core, so that the page script of the main entry does not have them, #4686.)
+    setText(text: string) { this.content.textContent = text; this.fill(); return this.focused(); }
+    /** Sets HTML content. As in MapLibre, the caller is responsible for it being safe. */
+    setHTML(html: string) { setPageHTML(this.content, html); this.fill(); return this.focused(); }
+    getAnchor() { return this.anchor; }
+    setOffset(offset?: PopupOffset) { this.options.offset = offset; this.applyAnchor(this.anchor); this.update(); return this; }
+    setMaxWidth(maxWidth: string) { this.options.maxWidth = this.box.style.maxWidth = maxWidth; return this; }
+    /** The CSS max-width of the box while the popup is on the page (default `'240px'`), and `undefined` otherwise, as in MapLibre GL JS. */
+    getMaxWidth() { return this.isOpen() && this.el.parentNode ? this.box.style.maxWidth : undefined; }
+    /** The popup's box relative to the map position it points at, in pixels: [left, top, right, bottom]. */
+    getBox(): [number, number, number, number] | null {
+        if (!this.map || !this.lngLat) return null;
+        const el = this.map.getContainer(), r = this.box.getBoundingClientRect(), c = el.getBoundingClientRect(), p = this.map.project(this.lngLat);
+        const sx = c.width / el.offsetWidth || 1, sy = c.height / el.offsetHeight || 1;
+        return [(r.left - c.left) / sx - p.x, (r.top - c.top) / sy - p.y, (r.right - c.left) / sx - p.x, (r.bottom - c.top) / sy - p.y];
+    }
+    getElement() { return this.el; }
+    addClassName(name: string) { this.el.classList.add(name); }
+    removeClassName(name: string) { this.el.classList.remove(name); }
+    toggleClassName(name: string) { return this.el.classList.toggle(name); }
     setDOMContent(node: Node) { super.setDOMContent(node); return this.focused(); }
     addTo(map: CoreMap) {
         super.addTo(map);
@@ -131,7 +151,20 @@ export class Marker extends CoreMarker {
     }
     /** Sets whether the marker can be dragged. The class `maplibregl-marker-draggable` follows it. */
     setDraggable(on: boolean) { super.setDraggable(on); this.el.classList.toggle('maplibregl-marker-draggable', on); return this.access(); }
-    setPopup(popup?: CorePopup | null) { super.setPopup(popup); return this.access(); }
+    // (A marker with a popup is a button for the keyboard and for assistive technology. An element that has a role or a
+    // tab position of its own keeps it.)
+    setPopup(popup?: Popup | null) {
+        this.popup?.remove(); this.popup = popup;
+        if (popup) {
+            // A popup with no offset of its own clears the marker, as in MapLibre GL JS: the default pin gets an offset for each
+            // anchor, and another element gets the offset of the marker (#4309).
+            if (!('offset' in popup.options)) popup.setOffset(this.ownPin ? {top: [0, 0], 'top-left': [0, 0], 'top-right': [0, 0], bottom: [0, -38.1], 'bottom-left': [9.55, -34.15], 'bottom-right': [-9.55, -34.15], left: [13.5, -24.6], right: [-13.5, -24.6]} : [this.offset[0], this.offset[1]]);
+            popup.opener = this.el;
+            if (!this.el.hasAttribute('role')) this.el.setAttribute('role', 'button');
+        }
+        this.focusable();
+        return this.access();
+    }
     /**
      * The default pin has the role `button` while it is draggable or has a popup, and the role `img` otherwise, as in MapLibre GL JS.
      * An element of your own keeps its role.
@@ -153,8 +186,24 @@ export class Marker extends CoreMarker {
     protected detach() { this.map?.off('moveend', this.update); super.detach(); }
     get _map() { return this.map; }
     get _lngLat() { return this.getLngLat(); }
+    // (The members below are those of MapLibre GL JS that the main API does not use: they are here and not in the
+    // marker of the core, so that the page script of the main entry does not have them, #4686.)
     /** The offset as a `Point`, as in MapLibre GL JS. */
-    getOffset() { const o = super.getOffset(); return new Point(o.x, o.y); }
+    getOffset() { return new Point(this.offset[0], this.offset[1]); }
+    setOffset(offset: PointLike) { this.offset = xy(offset); this.update(); return this; }
+    getPopup() { return this.popup; }
+    isDraggable() { return this.draggable; }
+    getRotation() { return this.rotation; }
+    setRotation(degrees = 0) { this.rotation = degrees; this.update(); return this; }
+    getRotationAlignment() { return this.rotationAlignment; }
+    setRotationAlignment(alignment = 'auto') { this.rotationAlignment = alignment; this.update(); return this; }
+    /** With `map`, the marker lies on the ground of a map with pitch. `auto` takes the value of `rotationAlignment`, and `getPitchAlignment` returns that value. */
+    getPitchAlignment() { return this.pitchAlignment; }
+    setPitchAlignment(alignment?: string) { this.pitchAlignment = alignment && alignment !== 'auto' ? alignment : this.rotationAlignment; this.update(); return this; }
+    getElement() { return this.el; }
+    addClassName(name: string) { this.el.classList.add(name); }
+    removeClassName(name: string) { this.el.classList.remove(name); }
+    toggleClassName(name: string) { return this.el.classList.toggle(name); }
 }
 /** The control of the core with `on`, `off` and `once`. It fires `fullscreenstart` and `fullscreenend` on itself, as in MapLibre GL JS. */
 export class FullscreenControl extends CoreFullscreen {

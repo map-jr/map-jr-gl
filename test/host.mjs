@@ -7,6 +7,7 @@ import {readdirSync, existsSync} from 'node:fs';
 import {PNG} from 'pngjs';
 import pixelmatch from 'pixelmatch';
 import {halvesPNG, sdfSheetPNG, solidPNG} from './png.mjs';
+import {workerExportNames} from '../scripts/worker-exports.mjs';
 
 const browser = await launch();
 // (A check named [worker] during which the watch moved a map to the main thread fails and says so: #4549.)
@@ -6842,16 +6843,17 @@ for (const renderer of ['worker', 'main']) {
         const parts = [];
         page.context().on('request', r => { const m = /map-jr-gl-worker-(\w+)\.js/.exec(r.url()); if (m) parts.push(m[1]); });
         await page.goto(origin + '/bench');
-        const names = await page.evaluate(() => new Promise(resolve => {
+        // (The worker file exports `parseColor` under a short name: scripts/worker-exports.mjs, #4686.)
+        const names = await page.evaluate(parseColor => new Promise(resolve => {
             const files = ['map-jr-gl-worker.js', 'map-jr-gl-worker-colors.js'].map(f => JSON.stringify(`${location.origin}/dist/${f}`));
-            const code = `importScripts(${files.join()}); const table = MapJrPart.NAMED, p = MapJrWorker.parseColor, wrong = [], refused = [];
+            const code = `importScripts(${files.join()}); const table = MapJrPart.NAMED, p = MapJrWorker.${parseColor}, wrong = [], refused = [];
                 for (const name in table) if (JSON.stringify(p(name)) !== JSON.stringify(p(table[name])) || JSON.stringify(p(name.toUpperCase())) !== JSON.stringify(p(table[name]))) wrong.push(name + '=' + JSON.stringify(p(name)));
                 for (const name of ['canvas', 'buttontext', 'highlight', 'currentcolor', 'window', 'menu', 'redd']) if (p(name) !== null) refused.push(name);
                 postMessage({count: Object.keys(table).length, wrong, refused, canvas: typeof OffscreenCanvas});`;
             const w = new Worker(URL.createObjectURL(new Blob([code], {type: 'text/javascript'})));
             w.onmessage = e => { if (e.data.count !== undefined) { resolve(e.data); w.terminate(); } };
             w.onerror = e => { e.preventDefault(); resolve({error: e.message}); };
-        }));
+        }), workerExportNames().get('parseColor'));
         const colorsName = '[worker] each of the 148 CSS color names gives the value of the table in a worker that asks the browser, and system colors are not colors (#72)';
         // (A worker without OffscreenCanvas cannot ask the browser; the fallback below checks that case, #2875.)
         if (names.canvas === 'undefined') skip(colorsName, 'no OffscreenCanvas in workers');

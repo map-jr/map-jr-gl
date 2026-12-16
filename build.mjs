@@ -15,6 +15,7 @@ import {removedReads} from './scripts/server-reads.mjs';
 import {aliasGlobals, globalsModule, GLOBALS_MODULE} from './scripts/global-names.mjs';
 import {messageCodes, workerMessageCodes, errorCodes} from './scripts/message-codes.mjs';
 import {srcBase, srcPath} from './scripts/src-files.mjs';
+import {partImportEdits, shortenWorkerExports, workerExportNames} from './scripts/worker-exports.mjs';
 
 // The public members of the classes of MapLibre GL JS, read from its type declarations. The development build of the
 // entry maplibre-compat warns when code reads one of them that the class of this library does not have (see
@@ -280,7 +281,23 @@ const global = name => ({...plain, footer: `globalThis.${name}=${name};`});
 await run({lib: workerLib, outDir: '.cache/worker-all-in-one', sourcemap: false, rollupOptions: {output: plain}}, undefined, [allInOne, globalNames]);
 const workerSrc = readFileSync('.cache/worker-all-in-one/map-jr-gl-worker.js', 'utf8');
 const workerExports = new Set();
-await run({lib: workerLib, rollupOptions: {output: global('MapJrWorker')}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes, {name: 'worker-exports', generateBundle(_, bundle) { for (const c of Object.values(bundle)) if (c.type === 'chunk') for (const n of c.exports) workerExports.add(n); }}]);
+// The exports of the worker file get short names, which each part reads (scripts/worker-exports.mjs, #4686).
+const exportNames = workerExportNames();
+const shortExports = {name: 'worker-export-names', enforce: 'pre', transform(code, id) {
+    if (srcBase(id) !== 'worker.ts') return null;
+    const edited = new MagicString(code);
+    for (const [start, end, text] of shortenWorkerExports(code, exportNames)) edited.overwrite(start, end, text);
+    return withMap(edited, id);
+}};
+await run({lib: workerLib, rollupOptions: {output: global('MapJrWorker')}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes, shortExports, {name: 'worker-exports', generateBundle(_, bundle) { for (const c of Object.values(bundle)) if (c.type === 'chunk') for (const n of c.exports) workerExports.add(n); }}]);
+const shortImports = {name: 'worker-export-names', enforce: 'pre', transform(code, id) {
+    if (!/^[\w-]+\.ts$/.test(srcBase(id))) return null;
+    const edits = partImportEdits(code, id.replace(/.*\/src\//, 'src/'), source => /^\.\.?\/|\/src\/(?:[\w-]+\/)*[\w-]+\.ts$/.test(source) && !partOwn.test(source), exportNames);
+    if (!edits.length) return null;
+    const edited = new MagicString(code);
+    for (const [start, end, text] of edits) edited.overwrite(start, end, text);
+    return withMap(edited, id);
+}};
 // A part reads each name that it imports from the worker file (`MapJrWorker`). A name that the worker file does not export
 // would be undefined there when the part runs, so the build stops (#2596).
 const partImports = part => {
@@ -299,7 +316,7 @@ const partImports = part => {
 };
 for (const {name, entry} of workerParts) {
     await run({lib: {entry, formats: ['iife'], name: 'MapJrPart', fileName: () => `map-jr-gl-worker-${name}.js`},
-        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart')}}}, undefined, [messageCodes, partImports(name)]);
+        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart')}}}, undefined, [messageCodes, shortImports, partImports(name)]);
 }
 
 // The default build. The page loads map-jr-gl.js, which is small; it finds map-jr-gl-worker.js beside itself, and the

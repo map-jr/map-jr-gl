@@ -3,7 +3,7 @@ import {LngLat, lngLat} from '../geo/lnglat.ts';
 import type {Map, PointLike} from './map.ts';
 import {cls, maplibreNames, ui} from '../controls/controls.ts';
 import {Evented} from './evented.ts';
-import {setPageHTML, trustedHTML} from './trusted.ts';
+import {trustedHTML} from './trusted.ts';
 import type {Anchor} from '../style/markers.ts';
 
 /**
@@ -53,10 +53,6 @@ abstract class Overlay extends Evented {
     setLngLat(lngLat: LngLatLike) { this.lngLat = toLngLat(lngLat); this.update(); return this; }
     /** The map position. Before `setLngLat`, it is `undefined`, although the type says `LngLat`, as in MapLibre GL JS. */
     getLngLat(): LngLat { return (this.lngLat ? lngLat(this.lngLat[0], this.lngLat[1]) : undefined) as LngLat; }
-    getElement() { return this.el; }
-    addClassName(name: string) { this.el.classList.add(name); }
-    removeClassName(name: string) { this.el.classList.remove(name); }
-    toggleClassName(name: string) { return this.el.classList.toggle(name); }
     /** Applies the map's `locale` to the labels that the overlay made itself (the elements exist before the map does). */
     protected localize(_map: Map) {}
     abstract remove(): this;
@@ -125,7 +121,7 @@ export interface PopupOptions {
     locationOccludedOpacity?: number | string;
 }
 
-export {part};
+export {part, xy};
 
 export class Popup extends Overlay {
     protected el = document.createElement('div');
@@ -134,7 +130,7 @@ export class Popup extends Overlay {
     /** The pointer-events of the box while it is open: `none` while a popup of maplibre-compat follows the pointer. */
     protected clicks = 'auto';
     private tip = document.createElement('div');
-    private content = document.createElement('div');
+    protected content = document.createElement('div');
     private closeOnMapClick = () => this.remove();
     private closeButton?: HTMLButtonElement;
     /** The main API: the layer of the shadow behind the box, in the shape of the box and its tip (see `outline`). */
@@ -181,7 +177,7 @@ export class Popup extends Overlay {
     }
 
     /** The pointer goes on the side facing the map position, and the offset for that side takes effect. */
-    private applyAnchor(anchor: Anchor) {
+    protected applyAnchor(anchor: Anchor) {
         this.anchor = anchor;
         const o = this.options.offset ?? 0;
         const [x, y] = part(anchor), side = anchor.split('-')[0];
@@ -209,7 +205,6 @@ export class Popup extends Overlay {
         const horizontal = p.x < w / 2 + left ? 'left' : p.x > c.clientWidth - w / 2 - right ? 'right' : '';
         return ([vertical, horizontal].filter(Boolean).join('-') || 'bottom') as Anchor;
     }
-    getAnchor() { return this.anchor; }
     /** Moves the focus to the first element that takes it. A candidate can refuse it (a disabled button, a hidden link). */
     focusFirst() {
         // (In a shadow root, `document.activeElement` is the shadow host: the root of the popup knows the element.)
@@ -219,26 +214,12 @@ export class Popup extends Overlay {
             if (root.activeElement === c) break;
         }
     }
-    setOffset(offset?: PopupOffset) { this.options.offset = offset; this.applyAnchor(this.anchor); this.update(); return this; }
-    setMaxWidth(maxWidth: string) { this.options.maxWidth = this.box.style.maxWidth = maxWidth; return this; }
-    /** The CSS max-width of the box while the popup is on the page (default `'240px'`), and `undefined` otherwise, as in MapLibre GL JS. */
-    getMaxWidth() { return this.isOpen() && this.el.parentNode ? this.box.style.maxWidth : undefined; }
 
     protected filled = false;
-    setText(text: string) { this.content.textContent = text; return this.fill(); }
-    /** Sets HTML content. As in MapLibre, the caller is responsible for it being safe. */
-    setHTML(html: string) { setPageHTML(this.content, html); return this.fill(); }
     setDOMContent(node: Node) { this.content.replaceChildren(node); return this.fill(); }
     /** The popup has content: an open popup with a position comes on the page. */
-    private fill() { this.filled = true; this.update(); return this; }
+    protected fill() { this.filled = true; this.update(); return this; }
     isOpen() { return !!this.map && !this.closing; }
-    /** The popup's box relative to the map position it points at, in pixels: [left, top, right, bottom]. */
-    getBox(): [number, number, number, number] | null {
-        if (!this.map || !this.lngLat) return null;
-        const el = this.map.getContainer(), r = this.box.getBoundingClientRect(), c = el.getBoundingClientRect(), p = this.map.project(this.lngLat);
-        const sx = c.width / el.offsetWidth || 1, sy = c.height / el.offsetHeight || 1;
-        return [(r.left - c.left) / sx - p.x, (r.top - c.top) / sy - p.y, (r.right - c.left) / sx - p.x, (r.bottom - c.top) / sy - p.y];
-    }
     addTo(map: Map) {
         // (A popup that opens again during its closing animation closes now, so that the animation cannot remove it later.)
         this.closing?.();
@@ -337,15 +318,15 @@ export function pin(options: {color?: string; scale?: number}, tip: number): HTM
 export class Marker extends Overlay {
     protected el: HTMLElement;
     protected anchor: Anchor;
-    private popup?: Popup | null;
-    private draggable = false;
+    protected popup?: Popup | null;
+    protected draggable = false;
     /** True from the first arrow key of a drag with the keyboard to its `dragend`. */
     private keyDrag = false;
     /** Whether the tabindex of the element is the one that the marker set, which it removes again. */
     private ownTab = false;
     private endKeyDrag() { if (this.keyDrag) { this.keyDrag = false; this.fire('dragend'); } }
     // (The element takes the focus while the marker is draggable or has a popup. A tabindex of the element's own stays.)
-    private focusable() {
+    protected focusable() {
         const live = this.draggable || !!this.popup, el = this.el;
         if (live && !el.hasAttribute('tabindex')) { el.tabIndex = 0; this.ownTab = true; }
         else if (!live && this.ownTab) { el.removeAttribute('tabindex'); this.ownTab = false; }
@@ -435,21 +416,6 @@ export class Marker extends Overlay {
     // (A marker that is on a map leaves it first, and its open popup closes, as in MapLibre GL JS.)
     addTo(map: Map) { this.remove(); this.attach(map); return this; }
     remove() { this.keyDrag = false; this.popup?.remove(); this.detach(); return this; }
-    // (A marker with a popup is a button for the keyboard and for assistive technology. An element that has a role or a
-    // tab position of its own keeps it.)
-    setPopup(popup?: Popup | null) {
-        this.popup?.remove(); this.popup = popup;
-        if (popup) {
-            // A popup with no offset of its own clears the marker, as in MapLibre GL JS: the default pin gets an offset for each
-            // anchor, and another element gets the offset of the marker (#4309).
-            if (!('offset' in popup.options)) popup.setOffset(this.ownPin ? {top: [0, 0], 'top-left': [0, 0], 'top-right': [0, 0], bottom: [0, -38.1], 'bottom-left': [9.55, -34.15], 'bottom-right': [-9.55, -34.15], left: [13.5, -24.6], right: [-13.5, -24.6]} : [this.offset[0], this.offset[1]]);
-            popup.opener = this.el;
-            if (!this.el.hasAttribute('role')) this.el.setAttribute('role', 'button');
-        }
-        this.focusable();
-        return this;
-    }
-    getPopup() { return this.popup; }
     togglePopup() {
         if (!this.popup || !this.map || !this.lngLat) return this;
         if (this.popup.isOpen()) this.popup.remove(); else this.popup.setLngLat(this.lngLat).addTo(this.map);
@@ -461,11 +427,6 @@ export class Marker extends Overlay {
         this.focusable();
         return this;
     }
-    isDraggable() { return this.draggable; }
-    getOffset() { return {x: this.offset[0], y: this.offset[1]}; }
-    setOffset(offset: PointLike) { this.offset = xy(offset); this.update(); return this; }
-    getRotation() { return this.rotation; }
-    setRotation(degrees = 0) { this.rotation = degrees; this.update(); return this; }
     private opacityShown = '1';
     private opacityCovered = '0.2';
     private opacityGiven = false;
@@ -478,11 +439,6 @@ export class Marker extends Overlay {
         this.update();
         return this;
     }
-    getRotationAlignment() { return this.rotationAlignment; }
-    setRotationAlignment(alignment = 'auto') { this.rotationAlignment = alignment; this.update(); return this; }
-    /** With `map`, the marker lies on the ground of a map with pitch. `auto` takes the value of `rotationAlignment`, and `getPitchAlignment` returns that value. */
-    getPitchAlignment() { return this.pitchAlignment; }
-    setPitchAlignment(alignment?: string) { this.pitchAlignment = alignment && alignment !== 'auto' ? alignment : this.rotationAlignment; this.update(); return this; }
     // (The popup takes the position also while it is closed, as in MapLibre GL JS.)
     setLngLat(lngLat: LngLatLike) { super.setLngLat(lngLat); this.popup?.setLngLat(lngLat); return this; }
 

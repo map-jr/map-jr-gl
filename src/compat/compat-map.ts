@@ -16,6 +16,8 @@ import {Transform, sides, toLngLat, globenessAt, TILE_SIZE, FOV, EARTH_CIRCUMFER
 import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '../geo/lnglat.ts';
 import {followClock, isTimeFrozen, now} from './clock.ts';
 import type {SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, PreloadOption, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
+import {templateSlots} from '../style/markers.ts';
+import type {Control} from '../controls/controls.ts';
 
 /**
  * The error class of MapLibre GL JS for a failed request, for `new` and `instanceof`. The `error` event, and the promise
@@ -170,6 +172,48 @@ export class Map extends CoreMap {
      * not have it returns undefined, and the control uses its own English text.
      * The controls and the hint of `cooperativeGestures` call it.
      */
+    // (The members below are those of MapLibre GL JS that the main API does not use: they are here and not in the map of
+    // the core, so that the page script of the main entry does not have them, #4686.)
+    /** Returns whether copies of the world are drawn beside it. */
+    getRenderWorldCopies() { return this.tr.worldCopies; }
+    /**
+     * Sets the smallest pitch that the user can reach, in degrees, from 0 to the largest pitch.
+     * @param p The pitch. `undefined` or `null` restores the default, 0.
+     */
+    setMinPitch(p?: number | null) {
+        p ??= 0;
+        if (!(p >= 0 && p <= this.tr.maxPitch)) throw new Error(`[map-jr-gl] E1245 setMinPitch(${p}): the pitch must be between 0 and the largest pitch, ${this.tr.maxPitch}. Pass a value in that range, or raise the largest pitch with setMaxPitch first.`);
+        this.tr.minPitch = p;
+        return this.limits();
+    }
+    /** Returns the ratio of device pixels to CSS pixels that the canvas uses. */
+    getPixelRatio() { return this.dpr; }
+    /** Returns the elevation of the ground at a position in meters, multiplied by the exaggeration as in MapLibre GL JS, or `null` without 3D terrain. */
+    queryTerrainElevation(lngLat: LngLatLike): number | null {
+        const [lng, lat] = toLngLat(lngLat);
+        return this.tr.heightAt ? this.tr.heightAt(this.tr.proj.x(lng, lat), this.tr.proj.y(lng, lat)) : null;
+    }
+    /**
+     * Whether the data of one source is loaded for the current view. As in MapLibre, an id that the style does not have
+     * fires `error`, and the result is `undefined` then.
+     */
+    isSourceLoaded(id: string): boolean {
+        if (!this.rawStyle?.sources[id]) { this.fire('error', {error: new Error(`There is no source with ID "${id}"`)}); return undefined!; }
+        return !!this.resolved?.sources[id] && (this.tilesLoaded || this.loadedSources.has(id));
+    }
+    /** Sets the light on buildings: its anchor, position (distance, azimuth, polar angle), color and intensity. */
+    setLight(light: {anchor?: 'map' | 'viewport'; position?: [number, number, number]; color?: string; intensity?: number}) {
+        return this.editStyle(s => { s.light = {...s.light, ...light}; });
+    }
+    /** Sets the sky above the horizon and the fog on 3D terrain (the `sky` of the style); `null` removes them. */
+    setSky(sky?: Record<string, unknown> | null) {
+        // As in MapLibre GL JS, removing a sky leaves `sky: null` in the style, and removing none changes nothing.
+        return this.editStyle(s => { if (sky) s.sky = {...sky}; else if (s.sky !== undefined) s.sky = null; });
+    }
+    /** The `sky` of the style: `undefined` when the style has none, and `null` after `setSky(null)` removed it. */
+    getSky(): Record<string, unknown> | null | undefined { return this.rawStyle?.sky; }
+    /** Whether the map has this control. */
+    hasControl(control: Control) { return this.controls.has(control); }
     _getUIString(key: string): string | undefined {
         const text = this.uiLocale?.[key];
         return typeof text == 'string' ? text : undefined;
@@ -800,7 +844,19 @@ export class Map extends CoreMap {
         const size = (i?: unknown) => { const {width, height, naturalWidth, naturalHeight} = (i ?? {}) as Record<string, number>; return [naturalWidth ?? width, naturalHeight ?? height]; };
         const [width, height] = size(this.imageInputs.get(name)?.[0]), [newWidth, newHeight] = size(image);
         if (width >= 0 && newWidth >= 0 && (width !== newWidth || height !== newHeight)) { this.fire('error', {error: ((method: string) => new Error(`[map-jr-gl] E2242 ${method}("${name}"): the image is ${width}×${height}, but the new one is ${newWidth}×${newHeight}. Pass an image of the same size, or call removeImage() and then addImage().`))('updateImage')}); return Promise.resolve(this); }
-        return super.updateImage(name, image as Parameters<CoreMap['addImage']>[1]);
+        // (When the new pixels have the size of the old ones, they are copied into the texture in place and the map redraws
+        // without placing its icons again. Another size replaces the image as `addImage` would, #949. Pixels and drawables go
+        // to the map at the end of the task: of several calls in one task, only the last is sent, #979.)
+        const source = image as Parameters<CoreMap['addImage']>[1];
+        if (!this.imageNames.has(name)) throw new Error(`There is no image with ID "${name}"`);
+        this.checkPixels(name, source, 'updateImage');
+        if (this.templates.has(name) || typeof source === 'string' && source.trimStart().startsWith('<') && templateSlots(source).length) return this.removeImage(name).addImage(name, source, this.imageInputs.get(name)?.[1]);
+        // Pixels and drawables wait for the end of the task: of several calls in one task, only the last is scaled,
+        // premultiplied and sent (#979). Any other command sends them first, so the order stays.
+        if (typeof source === 'string' || 'data' in source && typeof (source.data as {length?: unknown})?.length !== 'number') return this.putImage(name, source, this.imageInputs.get(name)?.[1] ?? {}, undefined, true);
+        if (!this.updates.size) queueMicrotask(() => this.sendUpdates());
+        this.updates.set(name, source);
+        return Promise.resolve(this);
     }
     removeImage(name: string) { this.dropAnimated(name); return super.removeImage(name); }
     private animated = new globalThis.Map<string, StyleImageInterface>();
@@ -1479,7 +1535,8 @@ export class Map extends CoreMap {
         this.sourceTurn.set(sourceId, {});
         for (const [key, a] of this.sourceAnswers) if (a.sourceId === sourceId) this.sourceAnswers.delete(key);
     }
-    override refreshTiles(sourceId: string) { this.forget(sourceId); this.forgetSource(sourceId); return super.refreshTiles(sourceId); }
+    /** Loads the tiles of a source again, for example after the data behind its URL changed. */
+    refreshTiles(sourceId: string) { this.forget(sourceId); this.forgetSource(sourceId); this.unloaded(sourceId); this.post({type: 'refresh', source: sourceId}); return this; }
     private keep(key: string, found: QueriedFeature[], turn: number, sets: {source?: string}[]) {
         if (turn !== this.turn) return;
         this.answers.delete(key);

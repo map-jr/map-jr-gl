@@ -2293,7 +2293,7 @@ style: the object is not a style, because it has no "version" and "layers", and 
 
 ## E1245
 
-`Error` `Both entries`
+`Error` `Compat entry`
 
 `Production build`
 
