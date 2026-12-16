@@ -29,7 +29,7 @@ export {VARIANT} from './style/markers.ts';
 export {BASELINE, EM, RTL, RUNS, UPRIGHT, graphemes} from './labels/text.ts';
 
 /** One worker script, two roles: a tile parser, or the host of the whole rendering engine. */
-const scope = self as unknown as {onmessage: ((e: MessageEvent) => void) | null; postMessage(m: unknown): void; importScripts(url: string): void; MapJrPart?: unknown};
+const scope = self as unknown as {onmessage: ((e: MessageEvent) => void) | null; postMessage(m: unknown): void; importScripts(url: string): void; MapJrPart?: {v?: string}};
 
 /**
  * Loads a part from the URL that the page gave (`partUrls` in loader.ts). The file is fetched and run from a blob,
@@ -48,22 +48,27 @@ const given = (name: string) => {
     if (!e) { let done!: (url: string | null) => void; const code = new Promise<string | null>(r => done = r); fromPage.set(name, e = {code, done}); }
     return e;
 };
+/** The part that the file just run set: a part built for another version reads exports that have other names (scripts/worker-exports.mjs), so it is refused (#4691). */
+const current = () => { const p = scope.MapJrPart; scope.MapJrPart = undefined; if (p?.v !== __VERSION__) throw new Error('version'); return p; };
 const fromUrl = async (partName: PartName) => {
     const code = await fromPage.get(partName)?.code;
-    if (code) try { scope.importScripts(trustedScriptURL(code)); return scope.MapJrPart; } catch { /* the fetch below */ }
+    scope.MapJrPart = undefined;
+    if (code) try { scope.importScripts(trustedScriptURL(code)); return current(); } catch { /* the fetch below */ }
     const url = partUrls[partName];
     if (!url) throw new Error(`[map-jr-gl] E21846 The worker could not load map-jr-gl-worker-${partName}.js, the part of the worker for ${partName}: it has no URL. Set workerUrl to an http(s) URL of map-jr-gl-worker.js.`);
     let blob = '';
+    let loaded: unknown;
     try {
         const res = await fetch(url);
         if (res.ok) blob = URL.createObjectURL(new Blob([await res.text(), `\n//# sourceMappingURL=${url.replace(/[?#].*/, '')}.map`], {type: 'text/javascript'}));
     } catch { /* importScripts below */ }
     try {
         try { scope.importScripts(trustedScriptURL(blob || url)); } catch (err) { if (!blob) throw err; scope.importScripts(trustedScriptURL(url)); }
+        loaded = current();
     } catch {
         throw new Error(`[map-jr-gl] E31846 The worker could not load ${url}, the part of the worker for ${partName}. Serve map-jr-gl-worker-${partName}.js from the same folder and version as map-jr-gl-worker.js.`);
     } finally { if (blob) URL.revokeObjectURL(blob); }
-    return scope.MapJrPart;
+    return loaded;
 };
 
 /** The URL and the referrer policy of the page that started this worker (see `ref` below). */

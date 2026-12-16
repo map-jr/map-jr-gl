@@ -277,7 +277,7 @@ const run = (options, define = {__WORKER_SRC__: '""'}, plugins = []) => build({
 // (The globals MapJrWorker and MapJrPart are plain objects: nothing reads their Symbol.toStringTag, so the files do not set it.)
 // (Each file also sets its global on `globalThis`: Parcel wraps a file that it copies in a function, where `var MapJrWorker` is not global, #1868.)
 const workerLib = {entry: 'src/worker.ts', formats: ['iife'], name: 'MapJrWorker', fileName: () => 'map-jr-gl-worker.js'}, plain = {generatedCode: {symbols: false}};
-const global = name => ({...plain, footer: `globalThis.${name}=${name};`});
+const global = (name, extra = '') => ({...plain, footer: `globalThis.${name}=${name};${extra}`});
 await run({lib: workerLib, outDir: '.cache/worker-all-in-one', sourcemap: false, rollupOptions: {output: plain}}, undefined, [allInOne, globalNames]);
 const workerSrc = readFileSync('.cache/worker-all-in-one/map-jr-gl-worker.js', 'utf8');
 const workerExports = new Set();
@@ -316,7 +316,7 @@ const partImports = part => {
 };
 for (const {name, entry} of workerParts) {
     await run({lib: {entry, formats: ['iife'], name: 'MapJrPart', fileName: () => `map-jr-gl-worker-${name}.js`},
-        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart')}}}, undefined, [messageCodes, shortImports, partImports(name)]);
+        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart', `MapJrPart.v=${JSON.stringify(pkg.version)};`)}}}, undefined, [messageCodes, shortImports, partImports(name)]);
 }
 
 // The default build. The page loads map-jr-gl.js, which is small; it finds map-jr-gl-worker.js beside itself, and the
