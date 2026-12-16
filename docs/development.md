@@ -974,10 +974,10 @@ once, and then opens the demo and `/bench` from the Mac over the Wi-Fi, with no 
 
 1. Create the certificates on the Mac: `node scripts/local-ca.mjs`. The script writes into `~/.map-jr-dev-ca/`
    (`--dir` or `MAP_JR_DEV_CA` changes the folder; a folder inside the repository is refused):
-   - `ca.crt` and `ca.key`: the authority, valid for 825 days. A second run keeps it, so that the phones keep trusting
+   - `ca.crt` and `ca.key`: the authority, valid for 824 days. A second run keeps it, so that the phones keep trusting
      it. `--force-ca` makes a new one, which each phone must then install again.
    - `ca.mobileconfig`: `ca.crt` as a configuration profile for iOS.
-   - `server.crt` and `server.key`: the certificate of the server, valid for 825 days (the longest that iOS accepts),
+   - `server.crt` and `server.key`: the certificate of the server, valid for 824 days (iOS accepts at most 825),
      for `localhost`, `127.0.0.1`, the IPv4 addresses of the Mac on its networks and its `.local` name. Run the script
      again when the Mac gets another address on the Wi-Fi: it makes this certificate again and keeps the authority.
 
