@@ -754,8 +754,8 @@ each later map of that page then starts on the main thread (#4196). In `test/int
 named `[worker]` during which such a move came fails, and its detail names the move (`test/worker-moves.mjs`). A check
 that moves a map on purpose on a page of its own calls `moves.expect(page)`. In `test/interact.mjs`, the next area then
 runs on a new page. The area `raster` runs each block of its checks in the worker renderer through `fresh`
-(`freshRuns` in `test/worker-moves.mjs`, #3612): a block in which a map moved runs again, up to three times, and that
-run and the later blocks of the area use a new page of the demo (#4679).
+(`freshRuns` in `test/worker-moves.mjs`, #3612): a block in which a map moved runs again, with three runs at most in
+all, and the next run and the later blocks of the area use a new page of the demo (#4679).
 
 A new check goes into the file of its feature, next to the checks of the same feature. An area does not depend on
 what another area did on its page, because `--area` and the page after a failure start it on a new page: a check that
