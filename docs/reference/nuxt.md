@@ -277,7 +277,7 @@ attribution of the sources as HTML under it, and it loads no map code. The compo
 | `quality` | `number` | `75` | The quality of a `'jpeg'` or `'webp'` image. |
 | `pixel-ratios` | `number[]` | `[1, 2]` | The pixel ratios of the images of `srcset`. The first one is also `src`. |
 | `first-view` | `boolean \| FirstViewSettings` | `false` | Whether the image applies the settings of the style for the first view, as [`firstView`](server.md#firstview) of `renderToImage`. Without it, the image draws the style as the map draws it. |
-| `attribution` | `false \| AttributionOptions` | | `false` shows no attribution. `customAttribution` adds credits after those of the sources. `compact` has no effect. |
+| `attribution` | `false \| AttributionOptions` | | `false` shows no attribution. `customAttribution` adds credits, in the order of [`attribution`](description.md#attribution). `compact` has no effect. |
 
 The other props are fields of the description, as the props of [`MapJr`](vue.md) with the same names: `map-style`
 (required), `initial-view`, `view`, `sources`, `layers`, `terrain`, `sky`, `light`, `projection`, `images`, `sprite`,

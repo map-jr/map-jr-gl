@@ -1136,7 +1136,7 @@
 "text-writing-mode/line_label/chinese-punctuation": 2.3,
 "text-writing-mode/line_label/latin": 1.8,
 "text-writing-mode/line_label/mixed": 2.7,
-"text-writing-mode/line_label/mixed-upright-digits": 2.6,
+"text-writing-mode/line_label/mixed-upright-digits": 2,
 "text-writing-mode/line_label/mixed-upright-edge-cases": 1.2,
 "text-writing-mode/point_label/cjk-arabic-vertical-mode": 13.4,
 "text-writing-mode/point_label/cjk-horizontal-vertical-mode": 8.4,

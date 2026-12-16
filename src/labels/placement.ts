@@ -350,7 +350,7 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     const it = F?.it;
     if (it) { it.id = p.tile; it.scale = tr.tileScale(p.tile.z); }
     const c = p.follow && F && sh ? followLine(tr, it as RenderItem<unknown>, l, sh.lines[0], s, ax, ay, Math.max(0, sh.width * s), sh.height * s, flat ? s / persp / persp : 0, fit, !!p.glyphsUp, F, false) : null;
-    if (p.follow && F && sh) d.shaped = c && sh;
+    if (p.follow && F && sh) d.shaped = c && (c.col && sh.column || sh);
     if (c) {
         // (Into the arrays of the copy, so that a frame makes none.)
         const nc = c.nc!, dcv = d.curve && d.curve.length === nc ? d.curve : (d.curve = new Array(nc));
@@ -759,9 +759,13 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
         if (l.icon && !meta) final = false;
         // An image in the text that the map does not have yet gives the text the width of a placeholder: placed again when it arrives (#3457).
         if (shaped?.images && icons && shaped.images.some(name => !icons(name))) final = false;
+        // Text that can stand in a column has the length of the column, as MapLibre GL JS takes its vertical shaping for the
+        // anchors (`getAnchors`). (While the column waits for the part of vertical text or a glyph file, its label waits in
+        // `placing`, and the anchors are found again when it has arrived, which changes `generation`.)
+        const column = l.keepUpright ? shaper.vertical?.(l.text, l.font, -1, l.spacing, l.lineHeight, l.size0, l.size0) : null;
         // As in MapLibre GL JS, the wider of text and icon, scaled as text of `text-size` at zoom 18 (`sizeMax`). (A tile of a
         // lower level on the globe has `f` times as many pixels in a tile unit: see `lift`.)
-        const f = lift(l, level), spacing = l.lineSpacing! / f, scale = l.tpr! / f * l.sizeMax! / EM, length = Math.max(shaped?.width ?? 0, meta ? meta.width / meta.pixelRatio : 0) * scale;
+        const f = lift(l, level), spacing = l.lineSpacing! / f, scale = l.tpr! / f * l.sizeMax! / EM, length = Math.max((column ?? shaped)?.width ?? 0, meta ? meta.width / meta.pixelRatio : 0) * scale;
         // An over-zoomed tile is cut into squares as in MapLibre GL JS: `k` a side, each with the over-scaling `ov / k`.
         // (A `line-center` label has one anchor on the whole line of the tile, as in MapLibre GL JS: no squares.)
         // (The lines of a `line` label in each square: see `squareLines`. The squares of every label of the tile are the same.)
@@ -1238,7 +1242,7 @@ export function* placing(
                 // `text-writing-mode` with `vertical`: the text in columns too, as in MapLibre GL JS (see `Shaped.columns`). Text
                 // that lies on the ground of a tilted map stays horizontal.
                 const vshaped = l.writing && !flat && shaped ? shaper.vertical?.(l.text, l.font, l.maxWidth, l.spacing, l.lineHeight, l.size0, size) : null;
-                if (shaped?.wait || vshaped?.wait) continue; // its glyph file is on its way
+                if (shaped?.wait || vshaped?.wait || line && l.keepUpright && shaper.vertical?.(l.text, l.font, -1, l.spacing, l.lineHeight, l.size0, size)?.wait) continue; // its glyph file is on its way
                 // A negative `text-letter-spacing` can take the width below 0: it is clamped there and the text is still drawn, as in MapLibre (#2694).
                 let w = shaped ? Math.max(0, shaped.width * s) : 0, h = shaped ? shaped.height * s : 0;
                 // The size of the horizontal text (`hw`, `hh`) and of the columns (`vw`, `vh`), and the first candidate of the columns (see below).
@@ -1589,12 +1593,13 @@ function onGround(tr: Transform, it: RenderItem<unknown>, sm: number[] | undefin
  * writes into `vu` 1 for each glyph of `line` that stands upright, and into `va` the step of each glyph down the column.
  * An ideograph, kana or Hangul stands upright, and so do the digits and the capitals of a run of other characters between
  * them that is a number ("21", "1-2") or a code of up to three capitals and digits ("JR", "A1"). An upright glyph takes one em
- * (times its "font-scale"), and a glyph on its side its advance. Returns false when no glyph stands upright.
+ * (times its "font-scale"), and a glyph on its side its advance. The vertical form of punctuation (`ShapedLine.up`) stands
+ * upright too. Returns false when no glyph stands upright.
  */
-function columnSteps(line: ShapedLine, va: number[], vu: number[]): boolean {
+export function columnSteps(line: ShapedLine, va: number[], vu: number[]): boolean {
     const cs = line.chars, n = cs.length;
     let any = false;
-    for (let i = 0; i < n; i++) { vu[i] = UPRIGHT.test(cs[i]) ? 1 : 0; if (vu[i]) any = true; }
+    for (let i = 0; i < n; i++) { vu[i] = UPRIGHT.test(cs[i]) || line.up?.includes(i) ? 1 : 0; if (vu[i]) any = true; }
     if (!any) return false;
     // (A run ends at an upright character, at whitespace and at an image of the text, which is a private-use character.)
     for (let i = 0, j = 0; i < n; i = Math.max(j, i + 1)) {
@@ -1650,12 +1655,13 @@ const hiddenAt = (tr: Transform, id: TileID, u: number, v: number) => {
  * collision circles, or null when the text does not fit. As in MapLibre GL JS, `text-max-angle` is tested only where the
  * anchors are found (`anchorDistances`), and not here (#1017). `fit` scales each glyph about its place on the line, for a
  * glyph drawn at another size than the one that places it. `F` has the lists that it writes into (see `LineLists`).
- * Without `circles` the result has no circles (a frame between placements, see `moveLabel`).
+ * Without `circles` the result has no circles (a frame between placements, see `moveLabel`). Where the text stands in a
+ * column, it is `line.column` when there is one (the text with the vertical form of its punctuation), and `col` is true.
  */
 function followLine(
     tr: Transform, it: RenderItem<unknown>, l: LabelSrc, line: ShapedLine, s: number, ax: number, ay: number, w: number, h: number, flat = 0, fit = 1, up = false,
     F = new LineLists(), circles = true,
-): {curve: number[]; ground?: number[]; boxes: Circle[]; nc?: number; ng?: number} | null {
+): {curve: number[]; ground?: number[]; boxes: Circle[]; nc?: number; ng?: number; col: boolean} | null {
     const path = l.path!, n = path.length / 2;
     // On the globe the ground has the scale of the sphere at the anchor (MapLibre GL JS's `getPitchedTextCorrection`):
     // the cosine of the latitude of the anchor over that of the center, mixed with Mercator by the globeness.
@@ -1711,7 +1717,7 @@ function followLine(
         const one = ad.length === 1;
         let first = cum[anchorIndex] - lead + ad[0] * size / 2, dir = xs, p0 = one ? cum[anchorIndex] : first, p1 = one ? cum[Math.min(anchorIndex + 1, n - 1)] : first + span;
         const x0 = xAt(xs, cum, n, p0), x1 = xAt(xs, cum, n, p1);
-        if (!up && Math.abs(xAt(ys, cum, n, p1) - xAt(ys, cum, n, p0)) > Math.abs(x1 - x0) && columnSteps(line, F.va, F.vu)) {
+        if (!up && Math.abs(xAt(ys, cum, n, p1) - xAt(ys, cum, n, p0)) > Math.abs(x1 - x0) && columnSteps(line = line.column ?? line, F.va, F.vu)) {
             col = true; ad = F.va; dir = ys;
             let len = 0;
             for (let i = 0; i < ad.length; i++) len += ad[i] * size + (i ? spacing : 0);
@@ -1832,7 +1838,7 @@ function followLine(
     // (Here `text-padding` stays in pixels of the screen, as MapLibre GL JS adds it to the radius of the circles.)
     if (!most) return null;
     // (In a frame between placements the circles are not needed: see `moveLabel`.)
-    if (!circles) return {curve, ground: k ? ground : undefined, boxes: [], nc, ng};
+    if (!circles) return {curve, ground: k ? ground : undefined, boxes: [], nc, ng, col};
     // As in MapLibre GL JS, the circles follow the line itself between the first and the last glyph, through its points,
     // and not the chords between the centers of the glyphs, which cut the corners of a bend (#3091). (With `text-offset`
     // across the line the path is the moved line (`px`, `py`), as MapLibre GL JS applies its line offset to the path, so
@@ -1871,7 +1877,7 @@ function followLine(
         if (most === 1) { P[np++] = P[0]; P[np++] = P[1]; }
     }
     const boxes = lineCircles(P, h / 2 + l.padding, np, F.along);
-    return {curve: curve.slice(0, nc), ground: k ? ground.slice(0, ng) : undefined, boxes};
+    return {curve: curve.slice(0, nc), ground: k ? ground.slice(0, ng) : undefined, boxes, col};
 }
 
 export const FULL_CLIP: [number, number, number, number] = [0, 0, EXTENT, EXTENT];
