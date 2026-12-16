@@ -21,7 +21,7 @@ interface Prepared {
     keep?: Float64Array[];
     /** For a line, made when a tile first needs `line-progress`: the distance along the full line at each vertex, as geojson-vt measures it. */
     dist?: Float64Array[];
-    /** For a line of a source with `heightMode`: the height of each vertex of each ring in meters, from the third coordinate (0 without one). */
+    /** For a line or a point of a source with `heightMode`: the height of each vertex of each ring in meters, from the third coordinate (0 without one). */
     z?: Float64Array[];
     /** Made when a ring is first sliced: the bounding box of each run of `RUN` vertices, so a tile skips the runs outside it. */
     runs?: Float64Array[];
@@ -64,7 +64,7 @@ export interface GeoJSONOptions {
     /** How far a simplified line may stray from the data, in pixels of a tile 512 pixels wide (MapLibre's `tolerance`). */
     tolerance?: number;
     /**
-     * Whether the lines of the source are drawn at the height of their third coordinate, in meters: above the ground
+     * Whether the lines and points of the source (`line` and `circle` layers) are drawn at the height of their third coordinate, in meters: above the ground
      * (`ground`) or above sea level (`absolute`). Without it (`none`), the third coordinate is ignored.
      */
     heightMode?: 'none' | 'ground' | 'absolute';
@@ -186,7 +186,7 @@ export function prepareSource(data: unknown, o: GeoJSONOptions = {}, sourceMaxZo
     if (!o.cluster) return {features: all, buffer, tolerance, maxzoom: sourceMaxZoom, wraps};
     // Clusters are made of single points. Other features stay as they are.
     // Each position of a MultiPoint is a point of its own with the id and properties of its feature, as in MapLibre GL JS.
-    const points = all.filter(f => f.type === 1).flatMap(f => f.rings.map((r): Prepared => ({...f, rings: [r], bbox: [r[0], r[1], r[0], r[1]]}))), rest = all.filter(f => f.type !== 1);
+    const points = all.filter(f => f.type === 1).flatMap(f => f.rings.map((r, i): Prepared => ({...f, rings: [r], z: f.z && [f.z[i]], bbox: [r[0], r[1], r[0], r[1]]}))), rest = all.filter(f => f.type !== 1);
     return {features: rest, points, clusters: new ClusterIndex(points, o, sourceMaxZoom), buffer, tolerance, maxzoom: sourceMaxZoom, wraps};
 }
 
@@ -283,8 +283,8 @@ export function prepareGeoJSON(data: any, promoteId?: string, generateId?: boole
         // A geometry without coordinates is skipped, as in MapLibre GL JS, so that it does not fail the whole source.
         if (g.type !== 'GeometryCollection' && !(Array.isArray(c) && c.length)) return;
         switch (g.type) {
-            case 'Point': add(f, 1, [ring([c])]); break;
-            case 'MultiPoint': add(f, 1, c.map((p: number[]) => ring([p]))); break;
+            case 'Point': add(f, 1, [ring([c])], heights ? [zs([c])] : undefined); break;
+            case 'MultiPoint': add(f, 1, c.map((p: number[]) => ring([p])), heights ? c.map((p: number[]) => zs([p])) : undefined); break;
             case 'LineString': add(f, 2, [ring(c)], heights ? [zs(c)] : undefined); break;
             case 'MultiLineString': add(f, 2, c.map(ring), heights ? c.map(zs) : undefined); break;
             // Closing points are dropped: rings are implicitly closed, as in vector tiles. A ring without a closing
@@ -479,7 +479,7 @@ export function sliceGeoJSON(source: Prepared[] | PreparedSource, z: number, x: 
                 else pieces.forEach((p, i) => { if (p.length >= 4) { rings.push(p); heights!.push(zOut[i]); } });
                 continue;
             }
-            if (f.type === 1) { if (pts[0] >= -BUFFER && pts[0] <= EXTENT + BUFFER && pts[1] >= -BUFFER && pts[1] <= EXTENT + BUFFER) rings.push(pts); } else if (f.type === 2) rings.push(...clipLine(pts, -BUFFER, EXTENT + BUFFER).filter(p => p.length >= 4));
+            if (f.type === 1) { if (pts[0] >= -BUFFER && pts[0] <= EXTENT + BUFFER && pts[1] >= -BUFFER && pts[1] <= EXTENT + BUFFER) { rings.push(pts); heights?.push([f.z![ri][0]]); } } else if (f.type === 2) rings.push(...clipLine(pts, -BUFFER, EXTENT + BUFFER).filter(p => p.length >= 4));
             else { pts = clipRing(pts, -BUFFER, EXTENT + BUFFER); if (pts.length >= 6) rings.push(pts.map(t => Math.round(t * 2) / 2)); }
         }
         if (!rings.length) continue;

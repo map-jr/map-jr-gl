@@ -56,3 +56,20 @@ test('GeoJSON heightMode: the vertices of the line have the heights, and a line 
         assert.equal(Math.max(...b.h!), 1000);
     }
 });
+
+test('GeoJSON heightMode: a point keeps its height, and the vertices of its circle have it', () => {
+    const points = {type: 'FeatureCollection', features: [
+        {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [-100, 10, 2500]}},
+        {type: 'Feature', properties: {}, geometry: {type: 'MultiPoint', coordinates: [[-120, 10], [-140, 10, 700]]}},
+    ]};
+    const data = sliceGeoJSON(prepareSource(points, {heightMode: 'absolute'}, 18), 1, 0, 0);
+    assert.deepEqual(Object.values(data)[0].features.map(f => f.heights), [[2500], [0, 700]]);
+    const layer = compileLayer({id: 'c', type: 'circle', source: 's'} as any) as CompiledLayer;
+    const b = tessellate(buildTile(data as unknown as TileLayers, 1, [{...layer, sourceLayer: '_geojson'}], false).layers.c);
+    assert.ok(b && b.type === 'circle');
+    // Four vertices for each point.
+    assert.deepEqual([...b.h!], [2500, 2500, 2500, 2500, 0, 0, 0, 0, 700, 700, 700, 700]);
+    // A clustered point keeps the height of its own position.
+    const clustered = sliceGeoJSON(prepareSource(points, {heightMode: 'absolute', cluster: true, clusterMaxZoom: 0}, 18), 1, 0, 0);
+    assert.deepEqual(Object.values(clustered)[0].features.map(f => f.heights).sort(), [[0], [2500], [700]]);
+});

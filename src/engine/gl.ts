@@ -345,6 +345,7 @@ void main() {
     // (With 3D terrain circles are drawn on the screen and stand on the ground, as in MapLibre GL JS: they are not in the ground pictures.)
     circle: [`${VS_COMMON}${TERRAIN_GLSL}
 layout(location=0) in vec2 a_corner; layout(location=1) in vec4 a_color; layout(location=2) in vec2 a_pos; layout(location=3) in float a_radius; layout(location=5) in float a_radius1;
+layout(location=13) in float a_height; uniform float u_raise; // as for a line: 1 is "absolute", 2 is "ground"
 layout(location=4) in vec4 a_stroke; layout(location=6) in vec2 a_sb; layout(location=9) in float a_strokeWidth1; layout(location=10) in vec4 a_stroke1; layout(location=11) in float a_blur1; layout(location=12) in vec4 a_color1; uniform vec2 u_ct;
 uniform vec4 u_zt; uniform float u_radius; uniform float u_strokeWidth; uniform float u_blur; uniform vec4 u_stroke; uniform vec4 u_clip; uniform vec2 u_translate;
 uniform float u_scale; uniform float u_cam; uniform vec2 u_pitch; uniform float u_lift; uniform highp sampler2D u_depth;
@@ -362,7 +363,7 @@ void main() {
   // circle-translate (u_translate, in pixels along the axes of the map) moves the center in tile units before the
   // projection, as in MapLibre GL JS: on a pitched map the move lies in the plane of the map for both anchors.
   vec2 at = a_pos + u_translate / u_scale;
-  float h = ground(at / ${EXTENT}.0);
+  float h = (u_raise == 1.0 ? 0.0 : ground(at / ${EXTENT}.0)) + (u_raise > 0.0 ? a_height : 0.0);
   vec4 c = toClip3(at, h);
   // u_pitch.x: circle-pitch-alignment is 'map', and the circle lies on the map: the offset is in tile units.
   // Otherwise the circle faces the viewer, and the offset is in screen pixels after projection.
@@ -827,7 +828,7 @@ export interface TerrainTile {
 
 export interface Scene {
     /** Experimental (#1870): the points that are drawn one by one, by source: the place in Mercator units of the world, and the feature. */
-    live?: Map<string, {x: number; y: number; f: Feature}[]>;
+    live?: Map<string, {x: number; y: number; /** The height in meters, for a source with `heightMode`. */ z: number; f: Feature}[]>;
     /** Experimental (#1870): the code of the animations, which loads on demand (animate.ts), when there are live points. */
     anim?: typeof import('./animate.ts');
     tr: Transform;
@@ -1218,6 +1219,7 @@ export class GLRenderer {
                 // The stroke at the next zoom is the same buffer when it does not change.
                 if (b.stroke) { attr(4, b.stroke, 4, gl.UNSIGNED_BYTE, true); attr(10, b.stroke1 ?? b.stroke, 4, gl.UNSIGNED_BYTE, true, 0, 0, false, !b.stroke1); }
                 if (b.sb) attr(6, b.sb, 2, gl.FLOAT);
+                if (b.h) attr(13, b.h, 1, gl.FLOAT);
                 feat(b.feat, b.featMask, [9, 11]);
                 index(b.idx);
                 count = b.idx.length;
@@ -1671,7 +1673,7 @@ export class GLRenderer {
                 }
             }
             // (A line of a source with `heightMode` is drawn in the air, with the buildings, and not into the ground pictures.)
-            const raised = L.type === 'line' && L.raised ? L.raised : undefined;
+            const raised = (L.type === 'line' || L.type === 'circle') && L.raised ? L.raised : undefined;
             if ((L.type === 'fill-extrusion' || L.type === 'circle' && !!s.terrain || !!raised && !!s.terrain) !== (pass === 'buildings') && pass !== 'all') continue;
             const live = L.type === 'circle' ? s.live?.get(L.source!) : undefined;
             if (live) { s.anim!.drawLive.call(this, L, live, s); continue; }
@@ -1861,7 +1863,7 @@ export class GLRenderer {
                 gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT);
             }
             // A raised line on 3D terrain is hidden where a hill is in front of it. It writes no depth, as a flat line does not.
-            if (raised && s.terrain) { gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false); }
+            if (raised && s.terrain && L.type === 'line') { gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false); }
             // (The batches of this layer that are outside the view, by the item that places them: the edge pass of a fill
             // leaves them out too. Two copies of the world place the batches of one tile, and one copy can be in the view.)
             let outside: Map<RenderItem<GLTile>, Set<GLBuffers>> | undefined;
@@ -1951,6 +1953,7 @@ export class GLRenderer {
                         gl.uniform1f(u.u_strokeWidth, L.p.strokeWidth.dd ? 0 : L.p.strokeWidth.eval(zoom));
                         gl.uniform4f(u.u_stroke, sc[0], sc[1], sc[2], a);
                         gl.uniform2f(u.u_pitch, +(L.p.pitchAlign.eval(zoom) === 'map'), +(L.p.pitchScale.eval(zoom) !== 'viewport'));
+                        gl.uniform1f(u.u_raise, raised === 'ground' ? 2 : raised ? 1 : 0);
                         // (Two cells of the terrain mesh, 64 a side, at this zoom: between its corners the mesh can be well above the ground at the center on a steep slope.)
                         gl.uniform1f(u.u_lift, s.terrain && this.depthTex ? 40075016.686 / 2 ** zoom / 32 * Math.max(1, s.terrain.exaggeration) : 0);
                         gl.uniform1i(u.u_depth, 2);
@@ -2047,7 +2050,7 @@ export class GLRenderer {
                 gl.disable(gl.DEPTH_TEST);
                 gl.disable(gl.CULL_FACE);
             }
-            if (raised && s.terrain) { gl.depthMask(true); gl.disable(gl.DEPTH_TEST); }
+            if (raised && s.terrain && L.type === 'line') { gl.depthMask(true); gl.disable(gl.DEPTH_TEST); }
         }
         if (!only) flush(to - 1);
 

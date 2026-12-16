@@ -26,7 +26,7 @@ export interface Geom {
     ringEnds: Uint32Array;
     /** Cumulative ring count at the end of each feature. */
     featEnds: Uint32Array;
-    /** Lines of a source with `heightMode`: the height of each point in meters (see `TileFeature.heights`). */
+    /** Lines and circles of a source with `heightMode`: the height of each point in meters (see `TileFeature.heights`). */
     heights?: Float32Array;
 }
 export interface Batch {
@@ -231,7 +231,7 @@ export type GLBatch = {/** See `Batch.pat` and `Batch.dash`. */ pat?: string; da
     | {type: 'fill'; /** Whole tile units, or floats where a GeoJSON polygon has halves of a unit. */ pos: Int16Array | Float32Array; idx: Uint32Array; color?: Uint8Array; /** See `Batch.opacity`, for each vertex. */ opacity?: Uint8Array; /** Polygon edges as vertex index pairs, drawn as one-pixel antialiased lines. */ edges?: Uint32Array; /** See `Batch.edge` and `Batch.edge1`: for each vertex. */ edge?: Uint8Array; edge1?: Uint8Array}
     | {type: 'extrusion'; v: Float32Array; idx: Uint32Array; /** fill-extrusion-roof-shape, four numbers a vertex: the part of the roof height at the vertex (0 at the eaves, 1 at the top; below 0 where the vertex keeps its height), the roof height (see `tessellateExtrusion`), and the normal of a roof face at a roof height of 1 m (see `RoofMesh` of roof-shapes.ts). */ rs?: Float32Array; color?: Uint8Array; /** Distance along the ring per vertex, for a pattern. */ ed?: Float32Array; /** See `Batch.lift`. */ lift?: boolean; /** See `Batch.roof`, for each vertex (the walls ignore it). */ roof?: Uint8Array; /** The centroid of each vertex's polygon, in tile units: on 3D terrain the ground under it lifts the polygon. */ c: Int16Array}
     | {type: 'line'; /** Packed vertices, LINE_VERTEX bytes each: see tessellateLine. */ v: Uint8Array; idx: Uint32Array; /** See `Geom.heights`, for each vertex. */ h?: Float32Array; color?: Uint8Array; width?: Float32Array; width1?: Float32Array; /** See `Batch.feat`, for each vertex. */ feat?: Float32Array; featMask?: number; /** See `Batch.most`. */ most?: number[]}
-    | {type: 'circle'; /** x, y, cornerX, cornerY per vertex: floats where a GeoJSON point has halves of a tile unit. */ pos: Int16Array | Float32Array; idx: Uint32Array; color?: Uint8Array; radius?: Float32Array; radius1?: Float32Array; /** Each point is a grid of 4 × 4 corners, in sevenths (see `tessellate`). */ grid?: boolean; /** See `Batch.stroke`, `Batch.sb`, `Batch.feat` and `Batch.stroke1`, for each vertex. */ stroke?: Uint8Array; sb?: Float32Array; feat?: Float32Array; featMask?: number; stroke1?: Uint8Array});
+    | {type: 'circle'; /** x, y, cornerX, cornerY per vertex: floats where a GeoJSON point has halves of a tile unit. */ pos: Int16Array | Float32Array; idx: Uint32Array; /** See `Geom.heights`, for each vertex. */ h?: Float32Array; color?: Uint8Array; radius?: Float32Array; radius1?: Float32Array; /** Each point is a grid of 4 × 4 corners, in sevenths (see `tessellate`). */ grid?: boolean; /** See `Batch.stroke`, `Batch.sb`, `Batch.feat` and `Batch.stroke1`, for each vertex. */ stroke?: Uint8Array; sb?: Float32Array; feat?: Float32Array; featMask?: number; stroke1?: Uint8Array});
 export interface TileGL { layers: Record<string, GLBatch>; labels: Record<string, LabelSrc[]>; icons?: Record<string, IconBatch>; z?: number; expires?: number; etag?: string; /** See `TileIR.unchanged`. */ unchanged?: true; /** See `TileIR.empty`. */ empty?: true; /** See `TileIR.same`. */ same?: boolean; /** See `TileIR.cut`. */ cut?: true;
     /** A part that the tile could not use (the cut for the globe): the message of its failure. */ fault?: string }
 /** A raster tile as the SVG backend sees it: just somewhere to load the image from. */
@@ -254,7 +254,7 @@ export type TileLayers = Record<string, {features: TileFeature[]}>;
 export interface TileFeature extends Feature { /** See `SlicedFeature`. */ index?: number; geometry(extent: number, coords: number[], ringEnds: number[]): number; /** A polygon of a feature of a source with `geometrySeed`: the feature, and the seed of the polygon (see `seedParts` in `buildTile`). */ whole?: TileFeature; seed?: number;
     /** A polygon that the edge of the tile cut: the points of the whole building in the units of this tile, for the frame of its roof shape (see `roof` of roof-shapes.ts), when the tile knows them. */
     outline?: () => number[] | undefined;
-    /** A line of a GeoJSON source with `heightMode`: the height of each point of `geometry` in meters. */
+    /** A line or a point of a GeoJSON source with `heightMode`: the height of each point of `geometry` in meters. */
     heights?: number[] }
 
 /** The code of fill-extrusion-rounded-corner-distance and fill-rounded-corner-distance, a part that the tile builder loads when a style uses it (see `setStyle` in tiles.ts). */
@@ -515,7 +515,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const want = kind === 'fill' ? 3 : kind === 'circle' ? 1 : 0;
             nc = ne = nf = 0;
             const line = L.type === 'line';
-            // (The heights of the points of a line, once a feature has them: see `Geom.heights`.)
+            // (The heights of the points of a line or a circle, once a feature has them: see `Geom.heights`.)
             let hts: number[] | null = null;
             // A line with a gradient takes its color from the ramp, so only the opacity of each feature counts (see `tessellateLine`).
             const ramp = line && !!L.ramp, ddColor = ramp ? p.opacity.dd : p.color.dd || p.opacity.dd;
@@ -566,9 +566,10 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 for (let r = g.r0; r < g.r1; r++) {
                     const end = g.ringEnds[r];
                     if (kind === 'circle') {
-                        for (let i = start; i < end; i++) { xy(c[i * 2], c[i * 2 + 1]); ringEnd(); }
+                        if (circle && f.heights && !hts) hts = new Array(nc / 2).fill(0);
+                        for (let i = start; i < end; i++) { xy(c[i * 2], c[i * 2 + 1]); hts?.push(f.heights?.[i - g.p0] ?? 0); ringEnd(); }
                         // A polygon ring ends where it began, and MapLibre counts that corner twice.
-                        if (f.type === 3) { xy(c[start * 2], c[start * 2 + 1]); ringEnd(); }
+                        if (f.type === 3) { xy(c[start * 2], c[start * 2 + 1]); hts?.push(0); ringEnd(); }
                         start = end;
                         continue;
                     }
@@ -934,18 +935,19 @@ export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of th
         // is 1.3 % off the render test projection/globe/heatmap.)
         const grid = !!globe?.heat && b.heat, g = grid ? 4 : 2, v = g * g, e = grid ? [-7, -3, 3, 7] : [-1, 1];
         // (A point in halves of a tile unit (GeoJSON, see `sliceGeoJSON`) keeps them: its vertices are floats then.)
-        const n = ringEnds.length, k = b.geom.half ? 2 : 1, pos = new (k > 1 ? Float32Array : Int16Array)(n * v * 4), idx = new Uint32Array(n * (g - 1) ** 2 * 6), feats = new Uint32Array(n * v);
+        const n = ringEnds.length, k = b.geom.half ? 2 : 1, pos = new (k > 1 ? Float32Array : Int16Array)(n * v * 4), idx = new Uint32Array(n * (g - 1) ** 2 * 6), feats = new Uint32Array(n * v), hs = b.geom.heights, h = hs && new Float32Array(n * v);
         for (let f = 0, r = 0; f < featEnds.length; f++) {
             for (; r < featEnds[f]; r++) {
                 const i = ringEnds[r] - 1, o = r * v;
                 feats.fill(f, o, o + v);
+                h?.fill(hs![i], o, o + v);
                 for (let c = 0; c < v; c++) pos.set([coords[i * 2] / k, coords[i * 2 + 1] / k, e[c % g], e[c / g | 0]], (o + c) * 4);
                 if (!grid) idx.set([o, o + 1, o + 2, o + 1, o + 3, o + 2], r * 6);
                 else for (let c = 0; c < 9; c++) { const q = o + (c / 3 | 0) * 4 + c % 3; idx.set([q, q + 5, q + 1, q, q + 4, q + 5], (r * 9 + c) * 6); }
             }
         }
         const each = <T extends Uint8Array | Float32Array>(a?: T) => perVertex(a, feats, featEnds.length);
-        return {type: 'circle', pos, idx, color: each(b.color), color1: each(b.color1), radius: each(b.radius), radius1: each(b.radius1), stroke: each(b.stroke), sb: each(b.sb), feat: each(b.feat), featMask: b.featMask, stroke1: each(b.stroke1), ...grid && {grid}};
+        return {type: 'circle', pos, idx, h, color: each(b.color), color1: each(b.color1), radius: each(b.radius), radius1: each(b.radius1), stroke: each(b.stroke), sb: each(b.sb), feat: each(b.feat), featMask: b.featMask, stroke1: each(b.stroke1), ...grid && {grid}};
     }
     if (b.type === 'fill') {
         if (b.height) return tessellateExtrusion(b, globe, groups);

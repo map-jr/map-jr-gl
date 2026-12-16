@@ -26,9 +26,9 @@ type Item = LayerAnimation & {still?: boolean};
  * its new position (`x1`, `y1`), which moves on at the velocity `vx1`, `vy1` of `speed` and `heading`. Each path moves on
  * for at most `ext` ms (`extrapolate`). `until`: the time after which the point stands still.
  */
-interface LiveState { id: string | number; x0: number; y0: number; x1: number; y1: number; vx0: number; vy0: number; vx1: number; vy1: number; p0: Record<string, unknown>; p1: Record<string, unknown>; t0: number; span: number; ext: number; until: number; /** The past positions of the feature member `trail` (lng, lat pairs), which a new trail starts with (#4587). */ h?: number[] }
+interface LiveState { id: string | number; x0: number; y0: number; x1: number; y1: number; vx0: number; vy0: number; vx1: number; vy1: number; p0: Record<string, unknown>; p1: Record<string, unknown>; t0: number; span: number; ext: number; until: number; /** The past positions of the feature member `trail` (lng, lat pairs), which a new trail starts with (#4587). */ h?: number[]; /** The third coordinate before and after (see `LivePoint.z`). */ z0: number; z1: number }
 /** A live point at a time (see `liveAt`). On its way it also has the part of the way `t` and the feature with its properties at the start and at the end (`ends`). */
-type LiveAt = {x: number; y: number; f: Feature; vx?: number; vy?: number; t?: number; ends?: [Feature, Feature]};
+type LiveAt = {x: number; y: number; /** The third coordinate, in meters: see `LivePoint.z`. */ z: number; f: Feature; vx?: number; vy?: number; t?: number; ends?: [Feature, Feature]};
 /**
  * Where a live point is at a time, its velocity then, and its properties: a number is between its two values, and another
  * value is the new one. The position is dead reckoning with projective velocity blending (Curtiss Murphy, "Believable Dead
@@ -41,7 +41,7 @@ function liveAt(p: LiveState, now: number): LiveAt {
     let properties = p.p1;
     if (t < 1) { properties = {...p.p1}; for (const k in properties) { const a = p.p0[k], b = properties[k]; if (typeof a == 'number' && typeof b == 'number') properties[k] = a + (b - a) * t; } }
     const on = dt < p.ext;
-    return {x: ox + (p.x1 + p.vx1 * e - ox) * t, y: oy + (p.y1 + p.vy1 * e - oy) * t, f: feature(properties), vx: on ? vx : 0, vy: on ? vy : 0, ...t < 1 && {t, ends: [feature(p.p0), feature(p.p1)]}};
+    return {x: ox + (p.x1 + p.vx1 * e - ox) * t, y: oy + (p.y1 + p.vy1 * e - oy) * t, z: p.z0 + (p.z1 - p.z0) * t, f: feature(properties), vx: on ? vx : 0, vy: on ? vy : 0, ...t < 1 && {t, ends: [feature(p.p0), feature(p.p1)]}};
 }
 
 /**
@@ -74,7 +74,7 @@ export function animate(this: any, c: Extract<Command, {type: 'animations' | 'li
 }
 
 /** A point of a live source: its id, its place and its properties. */
-interface LivePoint { id: string | number; lngLat: [number, number]; properties: Record<string, unknown>; h?: number[] }
+interface LivePoint { id: string | number; lngLat: [number, number]; properties: Record<string, unknown>; h?: number[]; /** The third coordinate (0 without one), which a source with `heightMode` draws as the height of a circle. It glides as the position does. */ z: number }
 /**
  * The points of the GeoJSON of a live source. A feature with no `id`, or one that is not a point, is left out with a message.
  * With a trail of `n` positions, the feature member `trail` gives the last `n` past positions of a point (#4587).
@@ -98,7 +98,7 @@ function points(source: string, data: any, n: number): LivePoint[] {
                 h = undefined;
             }
         }
-        out.push({id: f.id, lngLat: [at[0], at[1]], properties: f.properties ?? {}, h});
+        out.push({id: f.id, lngLat: [at[0], at[1]], properties: f.properties ?? {}, h, z: Number.isFinite(+at[2]) ? +at[2] : 0});
     }
     return out;
 }
@@ -139,7 +139,7 @@ function setLive(this: any, source: string, points: LivePoint[] | null, duration
             // is 40,075,016.686 m times the cosine of the latitude (#4363).
             const speed = properties.speed, heading = properties.heading as number, k = ext && typeof speed == 'number' && Number.isFinite(speed) && Number.isFinite(heading) ? speed / (40075016686 * Math.cos(p.lngLat[1] * Math.PI / 180)) : 0;
             const vx1 = k && k * Math.sin(heading * Math.PI / 180), vy1 = k && -k * Math.cos(heading * Math.PI / 180), span = at ? duration : 0;
-            next.set(p.id, {id: p.id, x0, y0: at ? at.y : y, x1, y1: y, vx0: at ? at.vx! : 0, vy0: at ? at.vy! : 0, vx1, vy1, p0: at ? at.f.properties! : properties, p1: properties, t0: now, span, ext, until: now + Math.max(span, vx1 || vy1 ? ext : 0), h: p.h});
+            next.set(p.id, {id: p.id, x0, y0: at ? at.y : y, x1, y1: y, vx0: at ? at.vx! : 0, vy0: at ? at.vy! : 0, vx1, vy1, p0: at ? at.f.properties! : properties, p1: properties, t0: now, span, ext, until: now + Math.max(span, vx1 || vy1 ? ext : 0), h: p.h, z0: at ? at.z : p.z, z1: p.z});
         }
         live.set(source, next);
     }
@@ -268,7 +268,9 @@ export function drawLive(this: any, L: CompiledLayer, points: LiveAt[], s: Scene
     gl.uniform1i(u.u_depth, 2);
     if (t && this.depthTex) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.depthTex); gl.activeTexture(gl.TEXTURE0); }
     const ctx = {zoom, f: null as Feature | null};
-    for (const {x: mx, y: my, f} of points) {
+    // A live point of a source with `heightMode` stands at the height of its third coordinate (see `CompiledLayer.raised`).
+    gl.uniform1f(u.u_raise, L.raised === 'ground' ? 2 : L.raised ? 1 : 0);
+    for (const {x: mx, y: my, z: mz, f} of points) {
         // (A live point is kept in Mercator. Its place in the world of the map's projection, which a projection of
         // `addProjection` changes, #4360.)
         const lng = lngFromMerc(mx), lat = latFromMerc(my), x = tr.proj.x(lng, lat), y = tr.proj.y(lng, lat);
@@ -289,8 +291,11 @@ export function drawLive(this: any, L: CompiledLayer, points: LiveAt[], s: Scene
         const cx = Math.floor(id.x), cy = Math.floor(id.y), dem = t?.dem({z, x: ((cx % n) + n) % n, y: cy, w: 0, key: ''}), r = dem?.rect;
         this.bindDem(u, dem && {...dem, rect: [r![0] + (id.x - cx) * r![2], r![1] + (id.y - cy) * r![2], r![2], r![3]]}, t?.exaggeration ?? 0, t ? tr.elevation : 0);
         this.placeTile(u, id, tr.tileMatrix4(id));
+        gl.vertexAttrib1f(13, L.raised ? mz : 0);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
+    // (The batches of the tiles that have no heights read 0.)
+    gl.vertexAttrib1f(13, 0);
 }
 
 /** An angle in degrees on the way from its value at the start of a live point to its value at the end, the short way around (#4357). */

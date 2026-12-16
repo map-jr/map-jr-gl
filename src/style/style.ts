@@ -257,7 +257,7 @@ export interface CompiledLayer {
     cameraGeometry?: boolean;
     /** The paint values as JSON, as they were when the layer was compiled (the page can change the style object in place). */
     paint: Record<string, string>;
-    /** Line layers of a GeoJSON source with `heightMode` "ground" or "absolute": the lines are drawn at the heights of their points (see `GeoJSONOptions.heightMode`). */
+    /** Line and circle layers of a GeoJSON source with `heightMode` "ground" or "absolute": they are drawn at the heights of their points (see `GeoJSONOptions.heightMode`). */
     raised?: 'ground' | 'absolute';
     /** Fill layers: the style sets `fill-outline-color` (also to a transparent color, which draws no edges). Unset, the edges take the fill color. */
     outlined?: boolean;
