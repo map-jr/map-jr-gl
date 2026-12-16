@@ -164,6 +164,9 @@ A drag, a camera move by `moveTo` and any other move of the center end the lock.
 and the next click turns tracking off and removes the dot. With `showUserLocation: false`, the map draws neither the
 dot nor the circle, and the camera still follows the position.
 
+A pinch near the dot keeps the lock and zooms around the dot, as a pinch near the point of
+[`follow`](description.md#follow-and-onfollowend) does.
+
 The control adds the source `map-jr-geolocate` and the circle layers `map-jr-geolocate-accuracy`,
 `map-jr-geolocate-shadow` and `map-jr-geolocate-dot` on top of the layers of the style while tracking is on, and adds
 them again after a new style. A layer of `layers` that the map adds later is drawn above them.

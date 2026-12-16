@@ -49,7 +49,7 @@ export interface FeatureQuery { radius: number; zoom?: number; sources?: string[
 export type Command =
     | {type: 'resize'; width: number; height: number; dpr: number}
     | ({type: 'jump'; /** The vertical field of view in radians. */ fov?: number; /** The jump is a step of a gesture, which keeps the pitch and the zoom that it edits over 3D terrain. */ gesture?: boolean} & CameraOptions)
-    | ({type: 'ease'; duration: number; around?: [number, number]; easing?: number[]; fly?: number[]; /** `preload` of the move, in milliseconds: the camera waits at the start for the tiles of the end view and the coarse tiles of the path of a flight, at most this long (#4114). */ wait?: number; /** The zoom to add to the zoom that the engine has when it starts the ease (the inertia of a pinch, #2812). It replaces `zoom`. */ zoomBy?: number; /** The live point (source and id) that the ease aims at in each frame, for `follow` with the options of `moveTo` (#4586). It does not end the follow. */ chase?: [string, string | number]} & CameraOptions)
+    | ({type: 'ease'; duration: number; around?: [number, number]; easing?: number[]; fly?: number[]; /** `preload` of the move, in milliseconds: the camera waits at the start for the tiles of the end view and the coarse tiles of the path of a flight, at most this long (#4114). */ wait?: number; /** The zoom to add to the zoom that the engine has when it starts the ease (the inertia of a pinch, #2812). It replaces `zoom`. */ zoomBy?: number; /** The live point (source and id) that the ease aims at in each frame, for `follow` with the options of `moveTo` (#4586). It does not end the follow. */ chase?: [string, string | number]; /** The ease does not end the follow of a live point, which places the center in each frame: the zoom inertia of a pinch near the point (#4697). */ keep?: boolean} & CameraOptions)
     /** Moves the map by a screen distance. With `x`, `y` (where the pointer now is) the ground first grabbed stays under the pointer, tilt, terrain and all. */
     | {type: 'pan'; dx: number; dy: number; x?: number; y?: number}
     | {type: 'zoom'; delta: number; x: number; y: number}
@@ -337,7 +337,7 @@ function globeWay([lng0, lat0, dLng, dLat]: number[], t: number): [number, numbe
  * the end view (see `cover`). With `preload` of the move, the camera waits at its start until `hold` (a time of the clock)
  * while one of them loads (#4114).
  */
-type Ease = {from: number[]; to: number[]; start: number; duration: number; around?: [number, number]; anchor?: [number, number]; easing?: number[]; fly?: number[]; globe?: boolean; way?: number[]; route?: [string, TileID, string, number][]; ahead?: string[]; hold?: number; /** See `chase` of the command `ease`. */ chase?: [string, string | number]; /** The ease started with no place to aim at, because its point had no data yet. */ bare?: boolean; /** The distance of the camera from where the ease would put it when its point came, and the progress then (see `animate`). */ lead?: number[]};
+type Ease = {from: number[]; to: number[]; start: number; duration: number; around?: [number, number]; anchor?: [number, number]; easing?: number[]; fly?: number[]; globe?: boolean; way?: number[]; route?: [string, TileID, string, number][]; ahead?: string[]; hold?: number; /** See `chase` of the command `ease`. */ chase?: [string, string | number]; /** See `keep` of the command `ease`. */ keep?: boolean; /** The ease started with no place to aim at, because its point had no data yet. */ bare?: boolean; /** The distance of the camera from where the ease would put it when its point came, and the progress then (see `animate`). */ lead?: number[]};
 /** The progress of the animation `e` at the part `t` of its time (0 to 1), after its easing. */
 const eased = (e: Ease, t: number, q = e.easing, j = t * 64 | 0) => q ? q[j] + ((q[j + 1] ?? q[j]) - q[j]) * (t * 64 - j) : defaultEasing(t);
 /** Puts `tr` where the animation `e` is at the progress `k` (0 to 1, after the easing). */
@@ -1391,7 +1391,7 @@ export class Engine {
                 // (A move that ends a running move or gesture does not wait for its tiles: it starts at once, #4114.)
                 // (The page drops `wait` during a drag, which only it knows; here an animation, inertia or a zoom by the wheel runs.)
                 const w = this.wheel, busy = this.ease || this.fling || w && w.doneAt === undefined;
-                this.stop(); if (!c.chase) this.unfollow();
+                this.stop(); if (!c.chase && !c.keep) this.unfollow();
                 this.unpreload();
                 const to = new Transform();
                 // (The target is constrained as a jump is: it needs the size, the padding and the bounds of the map.)
@@ -1406,7 +1406,7 @@ export class Engine {
                     from: [tr.mx, tr.my, z(tr), tr.bearing, tr.pitch, ...tr.padding, tr.roll], to: [to.mx, to.my, z(to), tr.bearing + db, to.pitch, ...(c.padding ?? tr.padding), tr.roll + short(to.roll - tr.roll)],
                     start: this.clock(), duration: Math.max(1, fly ? fly[5] : c.duration), around: c.around, easing: c.easing, fly: fly && fly[2] ? fly : undefined,
                     anchor: c.around ? tr.unproject(c.around[0], c.around[1]) : undefined, globe,
-                    way: globe ? [tr.lng, tr.lat, ((to.lng - tr.lng) % 360 + 540) % 360 - 180, to.lat - tr.lat] : undefined, chase: c.chase, bare: c.chase && !c.center,
+                    way: globe ? [tr.lng, tr.lat, ((to.lng - tr.lng) % 360 + 540) % 360 - 180, to.lat - tr.lat] : undefined, chase: c.chase, bare: c.chase && !c.center, keep: c.keep,
                 };
                 // (With `around`, the end differs from `to` in its center: the point under `around` stays there.)
                 if (c.around && this.ease.anchor) to.setLocationAt(this.ease.anchor[0], this.ease.anchor[1], c.around[0], c.around[1]);

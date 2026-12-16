@@ -1001,7 +1001,7 @@ setInterval(() => map.patch({data: {car: located(nextPosition())}}), 1000);
 
 `follow` names a point of a [`live`](#live) source. While it is set, the center of the camera is that point in every
 frame, in the same frame as the point is drawn, so the point does not shake on the screen. Zoom, bearing and pitch
-stay free: a pinch or the wheel zooms around the point.
+stay free: the wheel and a pinch near the point zoom around the point.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -1039,7 +1039,12 @@ const map = createMap(
 ```
 
 - A drag, a call of `moveTo` and a new [`view`](#view-and-onviewchange) with another center end the follow. The map
-  then calls `onFollowEnd`. A pinch, the wheel and a tap do not end it.
+  then calls `onFollowEnd`. The wheel, a tap and a pinch near the point do not end it.
+- A pinch is near the point when the distance from the point to the midpoint of the two fingers, where they land,
+  is at most half the distance between the fingers or a quarter of the smaller side of the map, whichever is larger.
+  Such a pinch zooms the map, and turns it when the fingers turn, around the point. It does not pan, and its zoom
+  inertia after the release keeps the point at the center too. A pinch farther from the point zooms around the
+  fingers and pans with their midpoint, so it ends the follow when it starts, as a drag does.
 - Remove `follow` from the description in `onFollowEnd`. The map does not follow the same point again while `follow`
   stays the same; set `follow` again to follow it again.
 - While the camera follows, the map calls `onViewChange` at each frame, as for any other move.

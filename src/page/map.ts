@@ -392,7 +392,8 @@ export class Map {
     /** Whether a report of the camera fires the events of a move. The compat entry fires those of its jumps during the call instead (#2340). */
     protected loud(e: Extract<EngineEvent, {type: 'camera'}>) {
         if (this.awaitingRest && !e.moving) { this.awaitingRest = false; return false; }
-        return (e.seq ?? Infinity) > this.silenced;
+        // (A frame that only follows a live point moves the camera after the release of a pinch that kept the follow, with no newer command, #4697.)
+        return (e.seq ?? Infinity) > this.silenced || !!e.follow;
     }
     /** The reports of the engine up to this command fire no events: the release of a pinch ended the ease that they belong to (#2605). */
     private silenced = 0;
@@ -1452,7 +1453,7 @@ export class Map {
      */
     easeTo(o: CameraInput & {duration?: number; aroundPoint?: [number, number]; offset?: PointLike; easing?: (t: number) => number; /** @internal The zoom to add to the zoom that the engine has when the ease starts (`zoom` is then the page's estimate). */ zoomBy?: number}) {
         // (A move that ends a running move or gesture does not wait for its tiles, #4114; the engine also checks its animation.)
-        const fly = this.flight, chase = this._chase, wait = this.moving || this.dragging ? 0 : this.preloadMs; this.flight = this._chase = this.preloadMs = undefined;
+        const fly = this.flight, chase = this._chase, keep = this.keepFollow || undefined, wait = this.moving || this.dragging ? 0 : this.preloadMs; this.flight = this._chase = this.preloadMs = undefined;
         const {zoom, bearing, pitch, roll, aroundPoint: around} = o;
         let center = o.center;
         const padding = o.padding === undefined ? undefined : paddingOf(o.padding);
@@ -1485,7 +1486,7 @@ export class Map {
         // (A jump of `follow` has no center, which would end the follow: the follow puts the center on the point; #4586.)
         if (duration <= 0) return this.jumpTo({...o, center: chase ? undefined : center, elevation: undefined});
         const easing = o.easing && Array.from({length: 65}, (_, i) => o.easing!(i / 64));
-        const c: Command = {type: 'ease', duration, zoomBy: o.zoomBy, center: center && toLngLat(center), zoom, bearing, pitch, roll, around, padding, easing, fly: jump ? undefined : fly, wait, chase};
+        const c: Command = {type: 'ease', duration, zoomBy: o.zoomBy, center: center && toLngLat(center), zoom, bearing, pitch, roll, around, padding, easing, fly: jump ? undefined : fly, wait, chase, keep};
         this.post(c);
         this.eased = {c, at: performance.now()};
         this.easeStarted(c);
@@ -1999,6 +2000,8 @@ export class Map {
     }
     /** @internal The live point that the next animation of `easeTo` aims at in each frame (`follow` with the options of `moveTo`, #4586). */
     _chase?: [string, string | number];
+    /** The next animation of `easeTo` is the zoom inertia of a pinch that keeps the follow of a live point (#4697). */
+    private keepFollow = false;
     /** @internal Where the last data of a live source puts the point `id`, `[lng, lat]`, or `undefined`. */
     _livePlace(source: string, id: string | number): [number, number] | undefined {
         type F = {type?: string; id?: unknown; features?: F[]; geometry?: {coordinates?: unknown}};
@@ -2828,7 +2831,7 @@ export class Map {
         // A listener that prevents the default of the event that starts a gesture takes the whole gesture for itself.
         let inert = false;
         /** True after the first finger of a pinch has lifted, until the last one has. */
-        let pinched = false, lastMid = {x: 0, y: 0};
+        let pinched = false, lastMid = {x: 0, y: 0}, lastFollow = false;
         /** True after a pinch has ended at the lift of its first finger, while the other finger stays down (#2651). */
         let afterPinch = false;
         /** The frame that ends the zoom, rotate and pitch of a gesture with a drag after its first finger lifts. */
@@ -2857,7 +2860,7 @@ export class Map {
         // Touch gestures, matching MapLibre's set: one-finger pan, pinch to zoom and (past a threshold) rotate,
         // two fingers moving vertically together to tilt, double-tap to zoom in, two-finger tap to zoom out, and
         // double-tap-then-drag to zoom with one hand.
-        let gesture: {mode: 'undecided' | 'pinch' | 'pitch'; dist: number; angle: number; startAngle: number; rotating: boolean; mid: {x: number; y: number}; sum: {x: number; y: number}; panning?: boolean; zooming?: boolean; startDist?: number; minDist?: number; seen?: Set<number>; moveDist?: number; moveAngle?: number; lastDist?: number; lastAngle?: number; tm?: number[]; start: {x: number; y: number}[]; t0: number; travel: number; three?: boolean} | null = null;
+        let gesture: {mode: 'undecided' | 'pinch' | 'pitch'; dist: number; angle: number; startAngle: number; rotating: boolean; mid: {x: number; y: number}; sum: {x: number; y: number}; panning?: boolean; zooming?: boolean; startDist?: number; minDist?: number; seen?: Set<number>; moveDist?: number; moveAngle?: number; lastDist?: number; lastAngle?: number; tm?: number[]; start: {x: number; y: number}[]; t0: number; travel: number; three?: boolean; /** A pinch near the live point that the camera follows: it zooms and turns around the point and keeps the follow (#4697). */ follow?: boolean} | null = null;
         let lastTap = {t: 0, x: 0, y: 0}, tapDrag: {x: number; y: number; zoomed: boolean} | null = null, suppressClick = false, lastPointerType = 'mouse';
         // With `cooperativeGestures`, a touch that stays one finger is blocked and reported (the hint). The report waits
         // 150 ms from the first finger, because a hand puts its two fingers down one after the other (iOS, #1687), and a
@@ -2987,6 +2990,11 @@ export class Map {
                     const together = Math.sign(da) === Math.sign(db) && Math.abs(da) > 4 && Math.abs(db) > 4 && sideways < Math.abs(da) + Math.abs(db);
                     // (With `cooperativeGestures`, two fingers move the map and do not tilt it, and three tilt it, as in MapLibre GL JS; #1687.)
                     g.mode = together && (!this.gated || g.three) && Math.abs(f.a.y - f.b.y) < 120 && Math.abs(f.dist - g.dist) < 12 ? 'pitch' : 'pinch';
+                    // A pinch near the live point that the camera follows (`follow`) zooms and turns around the point and keeps the
+                    // follow (#4697). Near: where the fingers landed, the point (the center of the camera) is within half the distance
+                    // between them, or within a quarter of the smaller side of the map, of their midpoint.
+                    const [a, b] = g.start, tr = this.tr;
+                    g.follow = g.mode === 'pinch' && !!this.followed && Math.hypot(tr.cx - (a.x + b.x) / 2, tr.cy - (a.y + b.y) / 2) <= Math.max(Math.hypot(a.x - b.x, a.y - b.y) / 2, Math.min(tr.width, tr.height) / 4);
                     this.dragging = true;
                 }
                 const drag = () => { if (!this.dragged) this.fire('dragstart', {originalEvent: e}); this.dragged = true; this.fire('drag', {originalEvent: e}); };
@@ -3004,7 +3012,7 @@ export class Map {
                         pinchSamples.push({t, x: pinchZ, y: pinchB}); // (one sample per frame, as the inertia of MapLibre GL JS records)
                         pinchFrom = mid;
                         // (The center of the fingers gives the samples of the pan inertia, as the touch pan of MapLibre GL JS records it.)
-                        if (Math.hypot(g.sum.x, g.sum.y) >= 3) { samples.push({t, ...mid}); if (mid.x !== from.x || mid.y !== from.y) drag(); }
+                        if (!g.follow && Math.hypot(g.sum.x, g.sum.y) >= 3) { samples.push({t, ...mid}); if (mid.x !== from.x || mid.y !== from.y) drag(); }
                     });
                 }
                 if (g.mode === 'pitch') { if (this.touchPitch.isEnabled()) { this.touchPitch.active = true; this.post({type: 'rotate', delta: 0, pitch: -(f.mid.y - g.mid.y) * 0.5}); } }
@@ -3013,7 +3021,7 @@ export class Map {
                     // events while the center of the fingers is 3 px or more from where it began, its `clickTolerance`.) Once the
                     // pan has begun, every move of the center pans: the fingers of one touch move arrive one at a time, and the
                     // move of the second finger brings the center back (#2810).
-                    this.touchZoomRotate.active = true; this.dragPan.active = this.dragPan.isEnabled();
+                    this.touchZoomRotate.active = true; this.dragPan.active = !g.follow && this.dragPan.isEnabled();
                     // (The pan, the zoom and the turn of one pointer event go to the engine in one message: with the worker renderer a
                     // frame of the engine could come between two messages, and its report would fire the `move` of the pan before the
                     // `zoomstart` of the zoom, where MapLibre GL JS fires the start of each axis before the first `move`; #3942.)
@@ -3030,14 +3038,16 @@ export class Map {
                         const t = g.tm!, zoomed = pinchZ;
                         if (g.panning ||= Math.hypot(g.sum.x, g.sum.y) >= 3) { t[4] += f.mid.x - g.mid.x; t[5] += f.mid.y - g.mid.y; }
                         const ax = f.mid.x - t[4], ay = f.mid.y - t[5], dx = f.mid.x - (t[0] * ax - t[1] * ay + t[2]), dy = f.mid.y - (t[1] * ax + t[0] * ay + t[3]);
-                        if (g.panning || Math.abs(dx) + Math.abs(dy) > 1e-6) this.post({type: 'pan', dx, dy, x: f.mid.x, y: f.mid.y});
+                        // (A pinch that keeps a follow does not pan, and it zooms and turns around the center of the camera, #4697.)
+                        const around = g.follow ? {x: this.tr.cx, y: this.tr.cy} : {x: f.mid.x, y: f.mid.y};
+                        if (!g.follow && (g.panning || Math.abs(dx) + Math.abs(dy) > 1e-6)) this.post({type: 'pan', dx, dy, ...around});
                         // (As in MapLibre GL JS, each axis starts once its own threshold is crossed, measured from the start of the
                         // gesture: 0.1 zoom levels for the zoom, and 25 px of arc at the smallest distance of the fingers for the turn.
                         // The move that crosses the threshold applies its own change, and the moves before it apply none; #2679, #2680.)
                         g.startDist ??= g.dist; g.minDist = Math.min(g.minDist ?? g.startDist, f.dist);
                         const zoomFrom = g.zooming ? g.dist : g.moveDist!;
                         if (!g.zooming && f.dist > 0 && g.startDist > 0) g.zooming = Math.abs(Math.log2(f.dist / g.startDist)) >= 0.1;
-                        if (g.zooming && f.dist > 0 && zoomFrom > 0) { const delta = Math.log2(f.dist / zoomFrom); pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta)); this.post({type: 'zoom', delta, x: f.mid.x, y: f.mid.y}); }
+                        if (g.zooming && f.dist > 0 && zoomFrom > 0) { const delta = Math.log2(f.dist / zoomFrom); pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta)); this.post({type: 'zoom', delta, ...around}); }
                         let turn = f.angle - (g.rotating ? g.angle : g.moveAngle!);
                         turn = Math.atan2(Math.sin(turn), Math.cos(turn));
                         if (!g.rotating) {
@@ -3045,7 +3055,7 @@ export class Map {
                             total = Math.atan2(Math.sin(total), Math.cos(total));
                             g.rotating = Math.abs(total) * g.minDist / 2 >= 25;
                         }
-                        if (g.rotating && this.touchZoomRotate.rotation) { const c = {type: 'rotate' as const, delta: -turn * 180 / Math.PI, x: f.mid.x, y: f.mid.y}; pinchB += c.delta; this.post(c); this.turned = (c as {seq?: number}).seq!; } else turn = 0;
+                        if (g.rotating && this.touchZoomRotate.rotation) { const c = {type: 'rotate' as const, delta: -turn * 180 / Math.PI, ...!g.follow && around}; pinchB += c.delta; this.post(c); this.turned = (c as {seq?: number}).seq!; } else turn = 0;
                         // (A' = k·A and B' = mid + k·(B + pan − mid), with k the zoom and the turn of this event as a complex factor.)
                         const s = 2 ** (pinchZ - zoomed), kr = s * Math.cos(turn), ki = s * Math.sin(turn), bx = t[2] + dx - f.mid.x, by = t[3] + dy - f.mid.y;
                         [t[0], t[1], t[2], t[3]] = [kr * t[0] - ki * t[1], ki * t[0] + kr * t[1], f.mid.x + kr * bx - ki * by, f.mid.y + ki * bx + kr * by];
@@ -3153,7 +3163,7 @@ export class Map {
             if (gesture) {
                 // Two fingers down and up again quickly, without moving: zoom out.
                 if (gesture.mode === 'undecided' && !gesture.three && now - gesture.t0 < 300 && gesture.travel < 12 && this.touchZoomRotate.isEnabled()) this.easeTo({zoom: this.tr.zoom - 1, aroundPoint: [gesture.mid.x, gesture.mid.y], duration: 300});
-                lastMid = gesture.mid;
+                lastMid = gesture.mid; lastFollow = !!gesture.follow;
                 gesture = null;
                 pinched = true;
                 suppressClick = true; // the finger still down must not pan-fling or click when it lifts
@@ -3172,7 +3182,7 @@ export class Map {
             // whose `around` then leaves out the pan inertia: a pinch without them goes on with the pan inertia of a drag.
             // (The zoom goes on from the zoom that the engine has when the ease starts, not from the sum of the page, which differs on
             // the globe and in a flat projection, and which the engine may not have reached yet, #2812.)
-            const mid = lastMid, endB = pinchB, inertiaAt = (t: number) => { const flung = pinchInertia(zs, samples, t); return flung && (() => { this.inertial = true; try { this.easeTo({zoom: flung.zoom ? this.tr.zoom + flung.zoom : undefined, zoomBy: flung.zoom || undefined, bearing: flung.bearing ? this.spinBearing(endB + flung.bearing) : undefined, aroundPoint: [mid.x, mid.y], duration: flung.duration, easing: flung.easing ?? bezier(0, 0, 0.3, 1)}); } finally { this.inertial = false; } }); };
+            const mid = lastMid, endB = pinchB, keep = wasPinch && lastFollow, inertiaAt = (t: number) => { const flung = pinchInertia(zs, samples, t); return flung && (() => { this.inertial = true; this.keepFollow = keep; try { this.easeTo({zoom: flung.zoom ? this.tr.zoom + flung.zoom : undefined, zoomBy: flung.zoom || undefined, bearing: flung.bearing ? this.spinBearing(endB + flung.bearing) : undefined, aroundPoint: keep ? undefined : [mid.x, mid.y], duration: flung.duration, easing: flung.easing ?? bezier(0, 0, 0.3, 1)}); } finally { this.inertial = false; this.keepFollow = false; } }); };
             pinched = false;
             this.dragging = false;
             // (A move that the engine has not reported yet gets its `move` here, so that `drag` follows a `move`, #2157.)
