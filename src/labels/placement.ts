@@ -760,9 +760,9 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
         // An image in the text that the map does not have yet gives the text the width of a placeholder: placed again when it arrives (#3457).
         if (shaped?.images && icons && shaped.images.some(name => !icons(name))) final = false;
         // Text that can stand in a column has the length of the column, as MapLibre GL JS takes its vertical shaping for the
-        // anchors (`getAnchors`).
+        // anchors (`getAnchors`). (While the column waits for the part of vertical text or a glyph file, its label waits in
+        // `placing`, and the anchors are found again when it has arrived, which changes `generation`.)
         const column = l.keepUpright ? shaper.vertical?.(l.text, l.font, -1, l.spacing, l.lineHeight, l.size0, l.size0) : null;
-        if (column?.wait) { final = false; continue; }
         // As in MapLibre GL JS, the wider of text and icon, scaled as text of `text-size` at zoom 18 (`sizeMax`). (A tile of a
         // lower level on the globe has `f` times as many pixels in a tile unit: see `lift`.)
         const f = lift(l, level), spacing = l.lineSpacing! / f, scale = l.tpr! / f * l.sizeMax! / EM, length = Math.max((column ?? shaped)?.width ?? 0, meta ? meta.width / meta.pixelRatio : 0) * scale;

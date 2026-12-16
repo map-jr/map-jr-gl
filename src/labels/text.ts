@@ -1054,9 +1054,9 @@ export class GlyphAtlas extends BaseShaper {
         c.fillText(text, x + B + left, y + B + top);
         this.drawn.push([x, y, g.x, g.y, g.w, g.h, r]);
     }
-    /** See `Shaper.commit`; the glyphs of `Shaped.column` too. When a glyph empties the full atlas, the glyphs of the text before it are stale, as in `shape`. */
+    /** See `Shaper.commit`. When a glyph empties the full atlas, the glyphs of the text before it are stale, as in `shape`. */
     commit(shaped: Shaped): boolean {
-        if (this.pending.size) for (const l of shaped.lines.concat(shaped.column?.lines ?? [])) for (const g of l.glyphs ?? []) if (this.pending.has(g) && !this.draw(g)) return false;
+        if (this.pending.size) for (const l of shaped.lines) for (const g of l.glyphs ?? []) if (this.pending.has(g) && !this.draw(g)) return false;
         return true;
     }
 }

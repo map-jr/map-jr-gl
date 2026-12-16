@@ -57,6 +57,9 @@ function column(this: any, text: string, font: string, spacingEm: number, lineHe
     }
     if (up.length && (!(v = shape(cs.join(''))) || v.wait)) return v;
     const line = {...v!.lines[0], up, column: undefined};
+    // (The glyphs of the vertical forms take their places in the atlas now, as `commit` puts those of a label that is placed:
+    // the other glyphs of the column are those of the horizontal text.)
+    this.commit?.({lines: [{glyphs: line.glyphs?.filter((g, i) => g !== h.lines[0].glyphs?.[i])}]});
     return h.column = {...v!, width: line.advances.reduce((w, a, i) => w + (vu[i] ? EM : a), spacingEm * EM * (n - 1)), lines: [h.lines[0].column = line], column: undefined};
 }
 
