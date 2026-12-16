@@ -24,5 +24,7 @@ export const labelShape = (l: LabelSrc): LabelSrc => ({
 } satisfies Record<keyof LabelSrc, unknown>);
 // The first label has no values. V8 then keeps a field of any kind, and a label made later does not deprecate the class
 // of the others when its field holds a fraction where theirs held a small integer (`x` of a label at an anchor of a line,
-// written by `lineLabels`). A field that started as a small integer would change its kind there (#3400).
-labelShape({} as LabelSrc);
+// written by `lineLabels`). A field that started as a small integer would change its kind there (#3400). `labelShape`
+// keeps the first label: V8 13 (Node 24) collects the class of a label that nothing references, and the next label then
+// gets a new class whose fields take the kind of their first values (#4754).
+(labelShape as any).k = labelShape({} as LabelSrc);
