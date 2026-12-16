@@ -83,6 +83,12 @@ writing); this brief has the steps.
 
 ## Rules
 
+- Do not add a design document, or any other working document, to `docs/`. A design goes into the body of its issue,
+  or into a tracking issue with one issue for each part. A worker does not edit issues: put the design into the pull
+  request and write "Design for #N" in the report, and the coordinator moves it into the issue.
+- The user docs, the recipes and the comments of the examples say what this library does. They do not say that a
+  property or an option has no effect or fails in MapLibre GL JS; only `docs/reference/maplibre-differences.md`
+  compares the two.
 - Put a new check of `test/host.mjs` or of `test/interact.mjs` next to the checks of the same feature, not at the end
   of a section: checks that several pull requests add at the same line conflict with each other. The checks of
   `test/interact.mjs` are in the files of `test/interact/`, one for each area; the table in "Where a check of
