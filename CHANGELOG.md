@@ -37,27 +37,19 @@ This entry covers the changes after 0.14.0 (the tag `v0.14.0`).
   waits for the tiles of its end view, and a move that ends a running move or gesture does not wait. The type
   `MoveFlyOptions` is no longer exported; `fly` takes `FlyOptions`. The development warning E3936 is now E4114
   ([#4244]).
-- Both entries: on a phone, the default of `tileWorkers` is 1, where it was the number of CPU cores less 2, from 1 to 4.
-  Other devices keep the earlier default. To keep more tile workers on a phone, pass `tileWorkers` in the options of the
-  map or to `configure` ([#4655]).
 - Both entries: the attribution shows the credits from the shortest to the longest and leaves out a credit that a longer
   one contains, as MapLibre GL JS does. `customAttribution` no longer comes after the credits of the sources ([#4619]).
 - `@map-jr/map-jr-gl/maplibre-compat`: without the option `attributionControl`, the attribution is compact at every
   width and open at the start, as in MapLibre GL JS. Pass `attributionControl: {}` for the earlier rule, which is
   compact only on a map 640 CSS pixels wide or narrower ([#4581]).
-- `@map-jr/map-jr-gl/maplibre-compat`: `Popup.getBox()` is removed, because MapLibre GL JS has no such method. Read the
-  size of `popup.getElement()` instead ([#4692]).
+- `@map-jr/map-jr-gl/maplibre-compat`: `Popup.getBox()` is removed, because MapLibre GL JS has no such method, and a
+  call now throws a `TypeError`. Read the size of `popup.getElement()` instead ([#4692]).
 - `@map-jr/map-jr-gl/maplibre-compat`: `updateData` of a GeoJSON source rejects with E4263, and changes nothing, when a
   feature in `add` has no `id` (or no property that `promoteId` names). It removed every feature without an id before.
   Give each added feature an `id` ([#4610]).
 - `@map-jr/map-jr-gl`, `live` sources: a Point whose coordinates are not two finite numbers is left out with E14603, and
   a `trail` with an entry that is not a finite position is left out with E24587. Numeric strings such as `'2'` and
   `null` were drawn before. Send numbers ([#4626]).
-- Both entries: on a pitched Mercator map, the `background` layer leaves the area beyond the top and bottom edge of the
-  world transparent, as MapLibre GL JS does, where it filled the whole view. With `renderWorldCopies: false`, the same
-  holds past the antimeridian. Give the container a CSS background color to fill that area ([#4580]).
-- Both entries: the worker file refuses a part file (`map-jr-gl-worker-*.js`) of another version with E31846. Serve all
-  the files of `dist/` from the same version ([#4703]).
 
 ### New
 
@@ -79,6 +71,9 @@ This entry covers the changes after 0.14.0 (the tag `v0.14.0`).
 - `@map-jr/map-jr-gl/server`: the first view writes the closed button of `styles()` in its corner ([#4629]).
 - The style specification is 27.3.0. The development build warns once for each `fill-extrusion-ambient-occlusion-*`
   property and for `light.shadow-intensity`, which the map accepts and does not draw ([#4530]).
+- Both entries: on a phone, the default of `tileWorkers` is 1, where it was the number of CPU cores less 2, from 1 to 4.
+  Other devices keep the earlier default, and `tileWorkers` in the options of the map or in `configure` still sets the
+  number ([#4655]).
 
 ### Fixed
 
@@ -102,6 +97,8 @@ This entry covers the changes after 0.14.0 (the tag `v0.14.0`).
   `render` listener goes ([#4620]). A click while the map moves to the main thread, or restarts after a lost WebGL
   context, reaches the map ([#4720], [#4733]). A followed live point is not behind after a move to the main thread
   ([#4548], [#4524]).
+- Both entries: the worker file refuses a part file (`map-jr-gl-worker-*.js`) of another version with E31846, where it
+  ran it. Serve all the files of `dist/` from the same version ([#4703]).
 - `@map-jr/map-jr-gl`, `live` sources and `follow`: icons and text no longer step by a pixel against the map during a
   follow ([#4567]), the camera and the point are placed at one time in each frame ([#4540]), and a follow that starts at
   the point keeps the camera at rest ([#4650]). An SVG template draws in the icons of a live source ([#4593]). A long
@@ -113,6 +110,9 @@ This entry covers the changes after 0.14.0 (the tag `v0.14.0`).
 - Both entries: a position at a pole projects to a finite point, and a latitude past 90° is placed at the pole
   ([#4521]). With 3D terrain, a ground tile gets a picture of 2048 pixels where MapLibre GL JS draws the same tile at
   2048 pixels ([#4568]).
+- Both entries: on a pitched Mercator map, the `background` layer leaves the area beyond the top and bottom edge of the
+  world transparent, as MapLibre GL JS does, where it filled the whole view. With `renderWorldCopies: false`, the same
+  holds past the antimeridian. Give the container a CSS background color to fill that area ([#4580]).
 - `@map-jr/map-jr-gl/maplibre-compat`: `getCanvas().clientWidth` and `clientHeight` are the size of the container
   ([#4693]). `getMaxBounds()` returns a `LngLatBounds` and `cameraForBounds().center` is a `LngLat` ([#4610]). The
   attribution has 12px text and an icon on its button, as in MapLibre GL JS ([#4630]).
