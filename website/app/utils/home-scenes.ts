@@ -168,7 +168,7 @@ export const homePlaces = {
     Tokyo: {center: [139.7671, 35.6812], zoom: 14.5, pitch: 55, bearing: -20},
     'Rio de Janeiro': {center: [-43.1729, -22.9519], zoom: 13.2, pitch: 60, bearing: 150},
     // The air traffic of New York, for the section Flights.
-    Flights: {center: [-73.95, 40.72], zoom: 7.6, pitch: 35, bearing: -14},
+    Flights: {center: [-73.95, 40.72], zoom: 7.6, pitch: 55, bearing: -14},
     // The Nile through Cairo: names in Arabic script with the language "Local".
     Cairo: {center: [31.2243, 30.0459], zoom: 12.2, pitch: 40, bearing: -15},
 } satisfies Record<string, Camera>;
@@ -372,9 +372,9 @@ export function sceneCode(state: SceneState, scheme: 'light' | 'dark', view: Cam
     }
     if (state.flights) {
         add('sources: {');
-        add(`  planes: {type: 'geojson', attribution: '${flightAttribution}', live: {glide: 1000, extrapolate: 3000}},`);
-        add("  focus: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}},  // the followed plane");
-        add("  tracks: {type: 'geojson', heightMode: 'absolute'}, path: {type: 'geojson', heightMode: 'absolute'},  // [lon, lat, meters]");
+        add(`  planes: {type: 'geojson', attribution: '${flightAttribution}', heightMode: 'absolute', live: {glide: 1000, extrapolate: 3000}},  // [lon, lat, meters]`);
+        add("  focus: {type: 'geojson', heightMode: 'absolute', live: {glide: 1000, extrapolate: 3000}},  // the followed plane");
+        add("  tracks: {type: 'geojson', heightMode: 'absolute'}, path: {type: 'geojson', heightMode: 'absolute'},");
         add('},');
     }
     if (count && state.flights) add(`data: {places, planes, focus, path, tracks},  // ${count.toLocaleString('en')} points of places, new planes each second`);

@@ -6,8 +6,10 @@
 // and heading (`extrapolate`), and `follow` keeps the camera on the plane that the visitor clicked. The model is the local
 // demo of the flights (#4592).
 //
-// The planes fly at their altitude: each track is a line whose points have the altitude as a third coordinate, in a source
-// with `heightMode: 'absolute'`, and each plane is lifted as high by `symbol-height-offset` (#4694, a draft of maplibre/maplibre-style-spec#1993).
+// The planes fly at their altitude (#4694, a draft of maplibre/maplibre-style-spec#1993). Each source has
+// `heightMode: 'absolute'`, and each point and each point of a track has the altitude in meters as its third coordinate:
+// the tracks and the circles stand at that height. A symbol does not read the third coordinate, so the icons and the
+// callsigns are lifted as high by `symbol-height-offset`.
 import {flightAttribution} from './home-scenes';
 
 const M_PER_DEG = 111320;
@@ -223,9 +225,8 @@ const glide = 1000, extrapolate = 3000;
 function makeParts(dark: boolean) {
   return {
     sources: {
-      planes: {type: 'geojson', attribution: flightAttribution, live: {glide, extrapolate}},
-      focus: {type: 'geojson', live: {glide, extrapolate}},
-      // The tracks and the path of the followed flight are drawn at the altitude of each point.
+      planes: {type: 'geojson', attribution: flightAttribution, heightMode: 'absolute', live: {glide, extrapolate}},
+      focus: {type: 'geojson', heightMode: 'absolute', live: {glide, extrapolate}},
       tracks: {type: 'geojson', heightMode: 'absolute'},
       path: {type: 'geojson', heightMode: 'absolute'},
     },
@@ -295,7 +296,7 @@ export function flightController(feed: Feed, {map, set, settled, onCard, trail =
   const put = (data: Record<string, unknown>, follow: FlightLive['follow'] = live.follow) => set(live = {data: {...live.data, ...data}, follow});
 
   function feature(a: Aircraft, s: State) {
-    return {type: 'Feature', id: feed.id(a.hex), geometry: {type: 'Point', coordinates: [s.lon, s.lat]},
+    return {type: 'Feature', id: feed.id(a.hex), geometry: {type: 'Point', coordinates: [s.lon, s.lat, metersOf(s.alt)]},
       properties: {h: metersOf(s.alt), color: colorOf(s.alt), icon: `${classOf(a)}-${band(s.alt)}`, size: sizeOf(a), label: nameOf(a), focus: a.hex === selected ? 'yes' : 'no',
         rot: s.speed > 15 * feed.speedUp ? s.heading : s.trk, speed: running ? s.speed : 0, heading: s.heading}};
   }
