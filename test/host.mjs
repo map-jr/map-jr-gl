@@ -3145,6 +3145,49 @@ for (const renderer of renderers) {
         check(`[${renderer}] a live source with heightMode draws its trail at the third coordinate of its positions (#4694)`,
             trailHeight.red[0] > 0 && trailHeight.green[0] > 0 && trailHeight.green[2] - trailHeight.red[2] > 30 && trailHeight.green[1] - trailHeight.red[1] > 30,
             JSON.stringify(trailHeight));
+        // A symbol of a live source is lifted by symbol-height-offset (#4694): at pitch 60, a red square lifted by 400 m is far
+        // above a green one on the ground at the same latitude. In the compat entry, addSource with heightMode draws a red
+        // line at 400 m far above a green one with the same coordinates in a source without it.
+        const liftAndCompat = await page.evaluate(async renderer => {
+            const t = window.t, mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+            const rowsOf = async blob => {
+                const i = await createImageBitmap(blob), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                cx.drawImage(i, 0, 0);
+                const d = cx.getImageData(0, 0, i.width, i.height).data, sum = {r: [0, 1e9, -1], g: [0, 1e9, -1]};
+                for (let p = 0; p < d.length; p += 4) {
+                    const k = d[p] > 200 && d[p + 1] < 80 && d[p + 2] < 80 ? 'r' : d[p + 1] > 200 && d[p] < 80 && d[p + 2] < 80 ? 'g' : '';
+                    if (k) { const y = Math.floor(p / 4 / i.width) * 400 / i.height; sum[k][0]++; sum[k][1] = Math.min(sum[k][1], y); sum[k][2] = Math.max(sum[k][2], y); }
+                }
+                return {red: sum.r, green: sum.g};
+            };
+            const until = async (blob, ok) => { let r; for (const end = performance.now() + 5000; performance.now() < end; await new Promise(q => setTimeout(q, 100))) { r = await rowsOf(await blob()); if (ok(r)) break; } return r; };
+            const square = c => `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="${c}"/></svg>`;
+            const pt = (lng, h) => ({type: 'Feature', id: 1, properties: {h}, geometry: {type: 'Point', coordinates: [lng, 0]}});
+            const sym = (id, img) => ({id, type: 'symbol', source: id, layout: {'icon-image': img, 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-height-offset': ['get', 'h'], 'symbol-height-anchor': 'absolute'}});
+            const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 14, pitch: 60},
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                images: {red: square('#f00'), green: square('#0f0')},
+                sources: {up: {type: 'geojson', live: {glide: 0}}, down: {type: 'geojson', live: {glide: 0}}},
+                data: {up: pt(0.002, 400), down: pt(-0.002, 0)}, layers: [sym('up', 'red'), sym('down', 'green')]});
+            await t.idle(host).catch(() => {});
+            const lift = await until(() => host.toBlob(), r => r.red[0] && r.green[0]);
+            host.destroy();
+            const line = (lng, z) => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[lng, -0.004, z], [lng, 0.002, z]]}});
+            const map = new mod.Map({container: el, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, center: [0, 0], zoom: 14, pitch: 60, attributionControl: false, preserveDrawingBuffer: true});
+            await new Promise(r => map.on('load', r));
+            map.addSource('high', {type: 'geojson', heightMode: 'absolute', data: line(0.002, 400)});
+            map.addSource('flat', {type: 'geojson', data: line(-0.002, 400)});
+            map.addLayer({id: 'high', type: 'line', source: 'high', paint: {'line-width': 4, 'line-color': '#f00'}});
+            map.addLayer({id: 'flat', type: 'line', source: 'flat', paint: {'line-width': 4, 'line-color': '#0f0'}});
+            const compat = await until(() => new Promise(r => map.getCanvas().toBlob(r)), r => r.red[0] && r.green[0]);
+            map.remove(); el.remove();
+            return {lift, compat};
+        }, renderer);
+        check(`[${renderer}] a symbol of a live source is lifted by symbol-height-offset (#4694)`,
+            liftAndCompat.lift.red[0] > 0 && liftAndCompat.lift.green[0] > 0 && liftAndCompat.lift.green[1] - liftAndCompat.lift.red[1] > 30, JSON.stringify(liftAndCompat.lift));
+        check(`[${renderer}] addSource of the compat entry with heightMode draws the line at its third coordinate (#4694)`,
+            liftAndCompat.compat.red[0] > 0 && liftAndCompat.compat.green[0] > 0 && liftAndCompat.compat.green[2] - liftAndCompat.compat.red[2] > 30, JSON.stringify(liftAndCompat.compat));
         // With line-translate larger than a quarter of a tile, the trail is drawn where the translated line reaches (#4496): a green trail
         // and a red tiled line, both moved 250 px west across the border of the ground tiles (at longitude 0), have about the same pixels. The trail starts
         // about 140 px east of the border, beyond the quarter of a tile (128 px) that a trail is draped past its points.

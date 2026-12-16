@@ -161,8 +161,8 @@ A `url` of a `vector`, `raster` or `raster-dem` source that ends in `.pmtiles` (
 
 To change the features of a GeoJSON source, set them in [`data`](#data). A changed source in `sources` [loads the style again](#style).
 
-A GeoJSON source in `sources` takes one option that the style specification does not have: [`live`](#live), for
-points that move.
+A GeoJSON source in `sources` takes two options that the style specification does not have: [`live`](#live), for
+points that move, and [`heightMode`](#heightmode), for lines and circles in the air.
 
 ### `sparse`
 
@@ -284,6 +284,40 @@ createMap('map', {
 - **In MapLibre GL JS.** MapLibre GL JS accepts the option on a `vector` source and does not read it. With
   `['coalesce', ['get', '$seed'], ['id'], 0]`, as in the example, the same style draws there by the id of the
   feature.
+
+### `heightMode`
+
+`heightMode` is an option of a `geojson` source that draws its lines and circles at the height of their third
+coordinate, such as a flight track or a power line. It follows a draft of the MapLibre style specification
+([maplibre/maplibre-style-spec#1993](https://github.com/maplibre/maplibre-style-spec/issues/1993)), which can still
+change.
+
+| Value | Where a `line` or `circle` layer of the source draws the point `[lng, lat, z]` |
+|---|---|
+| `'none'` or not set | On the ground. The third coordinate is ignored. This is the default. |
+| `'ground'` | `z` meters above the terrain under the point, or `z` meters above 0 without terrain. |
+| `'absolute'` | `z` meters above sea level. With terrain, a hill can rise through the line. |
+
+See [Draw a flight track in the air](../recipes/flight-track.md) for an example in each form.
+
+- **The height.** A point without a third coordinate, or with one that is not a finite number, has the height 0. A
+  line keeps its width in pixels at any height.
+- **Layers that stay on the ground.** `symbol`, `fill`, `fill-extrusion` and `heatmap` layers of the source ignore the
+  third coordinate. To lift a symbol to the same height, give the feature its height as a property and set
+  `'symbol-height-offset': ['get', 'h']` and `'symbol-height-anchor': 'absolute'`.
+- **Live sources.** A [`live`](#live) source with `heightMode` draws each point at its third coordinate, which glides
+  between two updates as the position does. Its [trail](#the-trail-of-a-live-point) is drawn at the third coordinate
+  of each position, also of the positions of the feature member `trail` (`[lng, lat, z]`).
+- **Terrain.** With 3D terrain, a hill in front of a raised line or circle hides the part behind it. A raised trail is
+  not draped on the terrain.
+- **Clusters.** A point of a source with `cluster` keeps its own height, and a cluster has the height 0.
+- **What it does not do.** A query (`queryFeatures`, `interactiveLayers`) finds a raised line or circle where it would
+  be on the ground. On the globe, a raised line is straight between its points. The server render (`renderToSVG`,
+  `renderToImage`) draws it on the ground. Vector tiles have no third coordinate. No layer property sets a height
+  yet.
+- **Mistakes.** The development build reports another value of `heightMode` with the values it takes.
+- **In MapLibre GL JS.** MapLibre GL JS accepts the option and ignores it, so the same style draws the lines and
+  circles on the ground there.
 
 ## `layers`
 
