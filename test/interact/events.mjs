@@ -138,7 +138,10 @@ export default async function events({page, mode, workerCan}) {
                 m.on('render', a); m.on('render', b); out.two = await count();
                 m.off('render', a); out.one = await count();
                 m.off('render', b); out.off = await count();
-                m.once('render', () => {}); out.onceFired = await count();
+                // (The first frame after `once` fires the listener, and the page must answer that frame: the worker holds the engine until it does.
+                // The check counts the answers after that frame.)
+                await new Promise(r => { m.once('render', r); m.triggerRepaint(); });
+                out.onceFired = await count();
                 const sub = m.on('render', () => {}); out.sub = await count();
                 sub.unsubscribe(); out.unsubscribed = await count();
                 await m.toBlob(); out.toBlob = await count();
