@@ -99,7 +99,7 @@ priority label and a field `**Fault:**`, is not named in the field `**Symptoms:*
 the labels `parked`, `needs: owner`, `unverified` and `in progress`, names no device, system or browser other than
 Chromium in its title (a worker cannot check those on the cloud machine), and shares no file with an open pull
 request, a ready cluster or a better issue. The share of CI is the number of pull requests in CI that #2255 gives
-(eight when it gives none), minus the open pull requests.
+(eight when it gives none), minus the open pull requests. The draft pull requests of `parked` proposals (branch `draft/…`) do not count against the share (the owner, 2026-12-16, #2255).
 
 ## Before a batch
 

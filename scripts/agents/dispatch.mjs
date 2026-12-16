@@ -170,6 +170,9 @@ export function prAction(pr) {
     return 'wait for CI';
 }
 
+// A draft pull request of a parked proposal (branch `draft/…`) does not count against the share of CI (#4708).
+export const freeSlots = (share, prs) => Math.max(0, share - prs.filter(p => !p.branch.startsWith('draft/')).length);
+
 function plan(repo) {
     const gh = path => JSON.parse(execFileSync('gh', ['api', path], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20}));
     const api = path => gh(`repos/${repo}/${path}`);
@@ -193,7 +196,7 @@ function plan(repo) {
     const ranked = readyClusters(clusters, prs);
     const singles = readyIssues(issues.map(i => ({number: i.number, title: i.title, body: i.body ?? '', labels: labels(i), created: i.created_at})), ranked, prs);
     const share = ciShare(issues.find(i => i.number === 2255)?.body);
-    const free = Math.max(0, share - prs.length);
+    const free = freeSlots(share, prs);
     const claimed = issues.filter(i => labels(i).includes(CLAIM)).map(i => {
         const events = api(`issues/${i.number}/events?per_page=100`).filter(e => e.event === 'labeled' && e.label?.name === CLAIM);
         return {number: i.number, title: i.title, labeledAt: events.at(-1)?.created_at ?? i.updated_at};
