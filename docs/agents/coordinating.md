@@ -93,6 +93,9 @@ merged in the last day that have no issue yet. Then do these steps in order:
    issue of each worker when it starts.
 4. File each "Found" line that the script lists, after a search of its own (see "Issues" in `CLAUDE.md`).
 
+Before you take an issue, check its label `in progress` and the open pull requests that name it or change its files:
+#4722 duplicated #4719 on 2026-12-16 because a second session took an issue that had a pull request in the queue.
+
 A cluster is ready when no open pull request names it, no open pull request changes a file of its `**Where:**`, it
 has no label `in progress`, and no older ready cluster has one of its files. A single issue is ready when it has a
 priority label and a field `**Fault:**`, is not named in the field `**Symptoms:**` of an open cluster, has none of
@@ -216,7 +219,9 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
   ends after 30 minutes; start it again. It also reports a pull request that is green with auto-merge on and has
   stayed out of the merge queue for 30 minutes: turn auto-merge off (`gh api -X DELETE …/ccr/auto_merge`) and on
   again, which adds it to the queue. It also reports a green pull request that the queue removed and left with
-  auto-merge off (#3377): turn auto-merge on again.
+  auto-merge off (#3377): turn auto-merge on again. Before you do, read the timeline of the pull request
+  (`removed_from_merge_queue`) and the failed queue run, and add a sighting to the issue of the check that failed
+  (#4709).
 - **Send a CI failure, a review finding or a decision of the owner to the worker that opened the pull request**
   (`SendMessage`): the failure and the check run, not the task again. A follow-up costs 10,000 to 20,000 tokens and a
   new worker about 100,000. A worker that ended with no change has lost its worktree (it is removed when nothing
@@ -400,7 +405,7 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
 reads the changed pages against `docs/style-guide.md` and the "Writing" rules of `CLAUDE.md`, and checks each claim
 against the source, the changelog or a run. A small change of wording can share one reviewer with others.
 
-Ask for a review when a pull request changes how every map starts or draws, rewrites code that it did not need to
+Ask for an independent review of a change of about 100 lines or more of `src/` before you turn on auto-merge (#4714). Ask for a review when a pull request changes how every map starts or draws, rewrites code that it did not need to
 touch, or leaves less than a few hundred bytes of a budget. The reviewer is a new worker that gets the branch and a
 list of questions, not the report of the author. It reproduces a fault before it reports it, and it reports only to
 you. A review costs 115,000 to 160,000 tokens and found faults that the tests of the author did not each time

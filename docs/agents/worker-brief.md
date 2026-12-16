@@ -127,6 +127,25 @@ writing); this brief has the steps.
   value that it measures, not for a proxy of it (a label, "non-empty", an earlier state; #1366 took three rounds this
   way). `pnpm test:consistency` warns when a new check compares a measured time with a fixed upper bound
   (`scripts/timing-lint.mjs`, #1930), because a loaded CI runner takes longer than this machine. For a fix of a check that fails in some runs, give in the pull request the local runs of the check alone under load (for example two CPU burners on 4 cores): the number of runs and the failures before and after the fix. A pull request cannot run its CI job on demand until #4417 (the labels `run: interact`, `run: host` and so on) lands; then the rule changes.
+- A new check that runs in a browser must survive a loaded runner:
+  - Judge each report of the worker renderer at the time of its own frame (`cameraAt`, or a `render` listener), not at
+    the time of reading. A loaded runner delivers a report up to about 1.6 s after its frame (#4713, #4707).
+  - Do not read state after `await toBlob()` and assume that it belongs to the image: a busy `requestAnimationFrame`
+    delays the Blob by more than a second (#4707).
+  - A timeout is no reading. Read again, or fail with a message that says the read timed out, and never compare a
+    placeholder value such as "none" (#4717).
+  - Check the precondition of a synthetic gesture apart from its result, such as the speed of a throw or the time of
+    a press. Repeat the gesture when the precondition is not met, and show that a real fault still fails the check
+    (#4415, #4726).
+  - Before the pull request, run the new check about 5 times with `CPU_THROTTLE=6 SWIFTSHADER=1`, on both renderers.
+- Measure the size of `main` and of your branch on the same machine, with the same build. Two workers' numbers for
+  the worker file of `main` differed by 183 bytes on one day, and only numbers from one build on one machine can be
+  compared (#4720).
+- Run the cause before you report it, and log the value that explains the failure. A cause that you only read is
+  marked "read" (#4724).
+- Test a change of `src/labels/` on Mercator, on the globe and on a flat projection that is not conformal, each at
+  pitch 0 and at a high pitch (#4714).
+- A change to the fallback from the worker or to a restart has a check that clicks during the switch (#4720, #4721).
 - An error in a run of the script that you changed is not "the network" until it reproduces on `main`.
 - A "Found" line marked "read" is a hypothesis: check its premise with one command before you write it.
 - A worker has no Agent tool. A task that needs an independent agent run (the migration prompt of #1122, a review)
