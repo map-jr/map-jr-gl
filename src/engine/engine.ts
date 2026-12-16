@@ -1703,6 +1703,7 @@ export class Engine {
         if (!this.followLift) return;
         this.followLift = undefined;
         const tr = this.tr, terrain = this.exaggeration > 0, had = tr.heightAt;
+        // (On the globe the center is on the ground or within a pixel or two of it: see the height of the center in `frame`.)
         if (tr.globeness) { tr.elevation = terrain ? this.heightAt(tr.mx - Math.floor(tr.mx), tr.my) : 0; return; }
         // (Without terrain the ground is flat at sea level, and its range is set for the walk of `screenToGround`.)
         const range = tr.groundRange;
@@ -2459,8 +2460,14 @@ export class Engine {
         this.exaggeration = this.style.terrain?.exaggeration ?? 0;
         const globeness = tr.globeness;
         const terrain = this.exaggeration > 0 ? this.style.terrain : undefined, up = this.followLift;
-        // (A follow of a point in the air puts the center at the height of the point: see `followLift`.)
-        const held = up ? up.from + ((up.ground && terrain ? this.heightAt(tr.mx - Math.floor(tr.mx), tr.my) : 0) + up.z - up.from) * up.k : this.heldElevation;
+        // A follow of a point in the air puts the center at the height of the point (see `followLift`). On the globe the
+        // height goes to that of the ground as the globe appears, where a flight is a pixel or two above the ground: the
+        // center of the globe is on the ground, and the end of a follow there needs no landing.
+        let held = this.heldElevation;
+        if (up) {
+            const ground = terrain ? this.heightAt(tr.mx - Math.floor(tr.mx), tr.my) : 0, high = (up.ground ? ground : 0) + up.z;
+            held = up.from + (ground + (high - ground) * (1 - globeness) - up.from) * up.k;
+        }
         if (terrain && globeness) {
             // On the globe the camera looks at the ground under the center (see `frame` in globe.ts), and screen positions
             // follow the ground as in Mercator (#1430). The camera does not ease or keep its height while it moves.
@@ -2489,7 +2496,10 @@ export class Engine {
             const under = this.demTile(tr.mx - Math.floor(tr.mx), tr.my, Math.floor(tr.zoom))?.t.dem;
             tr.lowUnder = under ? under.lo * this.exaggeration : undefined;
             // A center with a height of its own keeps it: it does not follow the ground, and the camera may go below it.
-            if (held !== null) tr.elevation = held;
+            // (The center of a follow in the air rises instead, so that the camera stays above the ground: a point below the
+            // ground, such as a plane with a height above sea level that is lower than the terrain, does not put the camera
+            // into a hill, #4710.)
+            if (held !== null) { tr.elevation = held; if (up) { const lift = this.terrainAboveCamera(tr); if (lift > 0) tr.elevation += lift; } }
             else {
                 // While the map is being moved the center keeps its height: the camera goes where it is sent rather than
                 // bobbing over every ridge. At rest the center is put back on the ground the camera is looking at, with

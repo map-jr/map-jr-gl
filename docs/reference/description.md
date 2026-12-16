@@ -1050,9 +1050,13 @@ const map = createMap(
   stays the same; set `follow` again to follow it again.
 - While the camera follows, the map calls `onViewChange` at each frame, as for any other move.
 - The point of a source with [`heightMode`](#heightmode) is followed at its height: the center of the camera is the
-  point in the air, and a move of `follow` to the point rises to that height. When the follow ends, the center goes
-  down to the ground under the middle of the screen and the camera stays where it is, so nothing moves on the screen.
-  `state.view.zoom` then becomes lower, because the ground is farther from the camera than the point was.
+  point in the air, and a move of `follow` to the point rises to that height.
+  - When the follow ends, the center goes down to the ground under the middle of the screen and the camera stays
+    where it is, so nothing moves on the screen. `state.view.zoom` then becomes lower, because the ground is farther
+    from the camera than the point was.
+  - With 3D terrain, the camera stays above the ground: for a point below the ground, the center rises above the
+    point.
+  - On the globe the center goes down to the ground as the globe appears, where a height of 10 km is a pixel or two.
 - A move that only follows the point does not keep the map from `idle`: `state.idle` stays `true` once the tiles of
   the view have loaded, and `toBlob()` does not wait for the end of a glide.
 - Before the point has a position in `data`, the camera does not move.

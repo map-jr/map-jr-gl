@@ -3177,6 +3177,52 @@ for (const renderer of renderers) {
         check(`[${renderer}] follow puts a point of a source with heightMode at the center of the screen, and its end moves nothing (#4694)`,
             !!followHigh.followed && !!followHigh.after && Math.hypot(followHigh.followed[0] - 300, followHigh.followed[1] - 200) < 3
             && Math.hypot(followHigh.after[0] - followHigh.followed[0], followHigh.after[1] - followHigh.followed[1]) < 2, JSON.stringify(followHigh));
+        // The same over 3D terrain (#4710): a plateau at 1000 m. A point at 1400 m (`absolute`) and at 400 m above the ground
+        // (`ground`) is within 3 px of the center, and the end of the follow moves nothing, also once the map is idle again.
+        // A point at 200 m, below the ground, does not put the camera into it: the center rises above the point.
+        const followTerrainName = `[${renderer}] follow over 3D terrain puts a point of a source with heightMode at the center, its end moves nothing, and a point below the ground does not put the camera into it (#4710)`;
+        if (!decodes || !drawsInWorker) skip(followTerrainName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
+        else {
+            const followTerrain = await page.evaluate(async renderer => {
+                const t = window.t, c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+                g.fillStyle = 'rgb(131,232,0)'; g.fillRect(0, 0, 256, 256); // 1000 m in the terrarium encoding
+                const dem = c.toDataURL('image/png'), out = {};
+                for (const [name, mode, z, pitch, zoom] of [['absolute', 'absolute', 1400, 60, 14], ['ground', 'ground', 400, 60, 14], ['below', 'absolute', 200, 80, 18]]) {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                    const desc = {renderer, attribution: false, initialView: {center: [0, 0], zoom, pitch}, maxPitch: 85,
+                        style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [dem], encoding: 'terrarium', tileSize: 256, maxzoom: 6}}, terrain: {source: 'dem', exaggeration: 1}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                        sources: {high: {type: 'geojson', heightMode: mode, live: {glide: 0}}},
+                        data: {high: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0.0003, 0.0002, z]}}},
+                        layers: [{id: 'high', type: 'circle', source: 'high', paint: {'circle-radius': 6, 'circle-color': '#f00'}}]};
+                    const host = t.lib.createMap(el, {...desc, follow: {source: 'high', id: 1}});
+                    const dot = async () => {
+                        await t.idle(host).catch(() => {});
+                        const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                        cx.drawImage(i, 0, 0);
+                        const d = cx.getImageData(0, 0, i.width, i.height).data;
+                        let n = 0, sx = 0, sy = 0;
+                        for (let p = 0; p < d.length; p += 4) if (d[p] > 200 && d[p + 1] < 80 && d[p + 2] < 80) { n++; sx += p / 4 % i.width; sy += Math.floor(p / 4 / i.width); }
+                        return n ? [+(sx / n * 600 / i.width).toFixed(1), +(sy / n * 400 / i.height).toFixed(1)] : null;
+                    };
+                    // (The center takes its height when the elevation tile has arrived.)
+                    for (let i = 0; i < 30 && Math.abs(host._map.getCenterElevation() - (mode === 'ground' ? 1000 + z : z)) > 1 && name !== 'below'; i++) await new Promise(r => setTimeout(r, 100));
+                    await new Promise(r => setTimeout(r, 300));
+                    const followed = await dot(), height = Math.round(host._map.getCenterElevation());
+                    host.update(desc);
+                    await new Promise(r => setTimeout(r, 300));
+                    const after = await dot();
+                    await new Promise(r => setTimeout(r, 1000));
+                    const later = await dot();
+                    out[name] = {followed, after, later, height, landed: Math.round(host._map.getCenterElevation())};
+                    host.destroy(); el.remove();
+                }
+                return out;
+            }, renderer);
+            const still = r => !!r.followed && !!r.after && !!r.later && Math.hypot(r.after[0] - r.followed[0], r.after[1] - r.followed[1]) < 2 && Math.hypot(r.later[0] - r.followed[0], r.later[1] - r.followed[1]) < 2;
+            const centered = r => !!r.followed && Math.hypot(r.followed[0] - 300, r.followed[1] - 200) < 3;
+            check(followTerrainName, centered(followTerrain.absolute) && still(followTerrain.absolute) && centered(followTerrain.ground) && still(followTerrain.ground)
+                && followTerrain.absolute.landed === 1000 && followTerrain.below.height > 900, JSON.stringify(followTerrain));
+        }
         // A finished block of a trail with heights keeps the top of a straight climb (#4694): at zoom 9 and pitch 60, a red trail
         // whose 600 past positions go east in a straight line up to 20,000 m and down again reaches far above a green line on
         // the ground at the same latitude. The top is the middle of the second block of 256 positions, whose ends are at about
