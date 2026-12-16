@@ -640,6 +640,8 @@ export class Map {
                 this.canvas.replaceWith(fresh);
                 for (const fn of this.inputCleanup.splice(0)) fn();
                 this.canvas = fresh;
+                // (The input listens again at once: a click while the engine chunk loads is not lost. The commands that it sends wait in the queue.)
+                this.bindInput();
                 // The commands that the page sent so far went to the worker, which does not answer them. Until the new
                 // engine runs, commands wait. It then gets the style as it is now, and what `resend` sends.
                 this.ready = false;
@@ -665,7 +667,6 @@ export class Map {
                     for (const [name, [source, options]] of this.imageInputs) this.putImage(name, source, options);
                     // (The worker drew nothing, so an animation that the page started went nowhere; #777.)
                     this.resumeEase();
-                    this.bindInput();
                 }, error => this.fire('error', {error}));
             };
             if (__DEV__) {
@@ -1453,7 +1454,7 @@ export class Map {
      */
     easeTo(o: CameraInput & {duration?: number; aroundPoint?: [number, number]; offset?: PointLike; easing?: (t: number) => number; /** @internal The zoom to add to the zoom that the engine has when the ease starts (`zoom` is then the page's estimate). */ zoomBy?: number}) {
         // (A move that ends a running move or gesture does not wait for its tiles, #4114; the engine also checks its animation.)
-        const fly = this.flight, chase = this._chase, keep = this.keepFollow || undefined, wait = this.moving || this.dragging ? 0 : this.preloadMs; this.flight = this._chase = this.preloadMs = undefined;
+        const fly = this.flight, chase = this._chase, wait = this.moving || this.dragging ? 0 : this.preloadMs; this.flight = this._chase = this.preloadMs = undefined;
         const {zoom, bearing, pitch, roll, aroundPoint: around} = o;
         let center = o.center;
         const padding = o.padding === undefined ? undefined : paddingOf(o.padding);
@@ -1486,6 +1487,9 @@ export class Map {
         // (A jump of `follow` has no center, which would end the follow: the follow puts the center on the point; #4586.)
         if (duration <= 0) return this.jumpTo({...o, center: chase ? undefined : center, elevation: undefined});
         const easing = o.easing && Array.from({length: 65}, (_, i) => o.easing!(i / 64));
+        // An ease that sets no center (a zoom, a turn or a tilt by a button, a key, a double click or the inertia of a pinch near
+        // the point) keeps the follow of a live point, which places the center in each frame (#4697, #4698).
+        const keep = !chase && !!this.followed && !center && !around || undefined;
         const c: Command = {type: 'ease', duration, zoomBy: o.zoomBy, center: center && toLngLat(center), zoom, bearing, pitch, roll, around, padding, easing, fly: jump ? undefined : fly, wait, chase, keep};
         this.post(c);
         this.eased = {c, at: performance.now()};
@@ -2000,8 +2004,8 @@ export class Map {
     }
     /** @internal The live point that the next animation of `easeTo` aims at in each frame (`follow` with the options of `moveTo`, #4586). */
     _chase?: [string, string | number];
-    /** The next animation of `easeTo` is the zoom inertia of a pinch that keeps the follow of a live point (#4697). */
-    private keepFollow = false;
+    /** The place `[x, y]` that a zoom by a double click or a tap keeps under the pointer, or none while the camera follows a live point: the zoom is then around the point, and keeps the follow (#4698). */
+    private aroundTap(x: number, y: number): [number, number] | undefined { return this.followed ? undefined : [x, y]; }
     /** @internal Where the last data of a live source puts the point `id`, `[lng, lat]`, or `undefined`. */
     _livePlace(source: string, id: string | number): [number, number] | undefined {
         type F = {type?: string; id?: unknown; features?: F[]; geometry?: {coordinates?: unknown}};
@@ -3162,7 +3166,7 @@ export class Map {
             if (gesture && gesture.mode !== 'undecided' && pointers.size === 1 && this.dragged) axesFrame = requestAnimationFrame(() => { axesFrame = 0; if (pointers.size === 1 && this.dragging && !this.removed) this.endAxes(); });
             if (gesture) {
                 // Two fingers down and up again quickly, without moving: zoom out.
-                if (gesture.mode === 'undecided' && !gesture.three && now - gesture.t0 < 300 && gesture.travel < 12 && this.touchZoomRotate.isEnabled()) this.easeTo({zoom: this.tr.zoom - 1, aroundPoint: [gesture.mid.x, gesture.mid.y], duration: 300});
+                if (gesture.mode === 'undecided' && !gesture.three && now - gesture.t0 < 300 && gesture.travel < 12 && this.touchZoomRotate.isEnabled()) this.easeTo({zoom: this.tr.zoom - 1, aroundPoint: this.aroundTap(gesture.mid.x, gesture.mid.y), duration: 300});
                 lastMid = gesture.mid; lastFollow = !!gesture.follow;
                 gesture = null;
                 pinched = true;
@@ -3182,7 +3186,7 @@ export class Map {
             // whose `around` then leaves out the pan inertia: a pinch without them goes on with the pan inertia of a drag.
             // (The zoom goes on from the zoom that the engine has when the ease starts, not from the sum of the page, which differs on
             // the globe and in a flat projection, and which the engine may not have reached yet, #2812.)
-            const mid = lastMid, endB = pinchB, keep = wasPinch && lastFollow, inertiaAt = (t: number) => { const flung = pinchInertia(zs, samples, t); return flung && (() => { this.inertial = true; this.keepFollow = keep; try { this.easeTo({zoom: flung.zoom ? this.tr.zoom + flung.zoom : undefined, zoomBy: flung.zoom || undefined, bearing: flung.bearing ? this.spinBearing(endB + flung.bearing) : undefined, aroundPoint: keep ? undefined : [mid.x, mid.y], duration: flung.duration, easing: flung.easing ?? bezier(0, 0, 0.3, 1)}); } finally { this.inertial = false; this.keepFollow = false; } }); };
+            const mid = lastMid, endB = pinchB, keep = wasPinch && lastFollow, inertiaAt = (t: number) => { const flung = pinchInertia(zs, samples, t); return flung && (() => { this.inertial = true; try { this.easeTo({zoom: flung.zoom ? this.tr.zoom + flung.zoom : undefined, zoomBy: flung.zoom || undefined, bearing: flung.bearing ? this.spinBearing(endB + flung.bearing) : undefined, aroundPoint: keep ? undefined : [mid.x, mid.y], duration: flung.duration, easing: flung.easing ?? bezier(0, 0, 0.3, 1)}); } finally { this.inertial = false; } }); };
             pinched = false;
             this.dragging = false;
             // (A move that the engine has not reported yet gets its `move` here, so that `drag` follows a `move`, #2157.)
@@ -3193,7 +3197,7 @@ export class Map {
                     // (The zoom waits for the listeners of `dblclick`, which the compat entry calls later: see `mouseEvent`.)
                     // (`doubleClickZoom.isActive()` is true until the next task, as in MapLibre GL JS.)
                     if (this.doubleClickZoom.isEnabled()) { this.doubleClickZoom.active = true; setTimeout(() => { this.doubleClickZoom.active = false; }); }
-                    const {x, y} = tapDrag, zoom = () => { if (this.doubleClickZoom.isEnabled()) this.easeTo({zoom: this.tr.zoom + 1, aroundPoint: [x, y], duration: 300}); };
+                    const {x, y} = tapDrag, zoom = () => { if (this.doubleClickZoom.isEnabled()) this.easeTo({zoom: this.tr.zoom + 1, aroundPoint: this.aroundTap(x, y), duration: 300}); };
                     if (e.type === 'blur') zoom(); else mouseEvent('dblclick', e, {}, zoom);
                 }
                 tapDrag = null;
@@ -3293,7 +3297,7 @@ export class Map {
             if (e.shiftKey) value /= 4;
             if (wheelKind && value) send(value);
         }, {passive: false});
-        listen('dblclick', e => { if (lastPointerType === 'touch') return; /* touch double-taps are handled above, uniformly across browsers */ const p = pos(e); mouseEvent('dblclick', e, {}, () => { if (this.doubleClickZoom.isEnabled()) this.easeTo({zoom: this.tr.zoom + (e.shiftKey ? -1 : 1), aroundPoint: [p.x, p.y], duration: 300}); }); });
+        listen('dblclick', e => { if (lastPointerType === 'touch') return; /* touch double-taps are handled above, uniformly across browsers */ const p = pos(e); mouseEvent('dblclick', e, {}, () => { if (this.doubleClickZoom.isEnabled()) this.easeTo({zoom: this.tr.zoom + (e.shiftKey ? -1 : 1), aroundPoint: this.aroundTap(p.x, p.y), duration: 300}); }); });
         listen('contextmenu', e => { e.preventDefault(); mouseEvent('contextmenu', e); });
         // A marker: it lies in the container above the canvas, so a gesture that starts on it reaches these handlers here,
         // as in MapLibre GL JS, where the handlers listen on the canvas container (#4310). A draggable marker stops its own

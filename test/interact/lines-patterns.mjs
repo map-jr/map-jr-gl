@@ -806,7 +806,9 @@ export default async function linesPatterns({page, mode, decodes, canWorker}) {
             const afterPause = await idleAfter;
             fill('#0f0');
             await new Promise(res => setTimeout(res, 500));
-            const paused = colour(await centre());
+            // (A toBlob() that takes more than 5 s under CPU throttling reads "none", which is no reading: read again, #4717.)
+            let paused = colour(await centre());
+            for (let i = 0; i < 3 && paused === 'none'; i++) paused = colour(await centre());
             // animate: false copies the canvas once.
             m.removeLayer('c'); m.removeSource('c');
             m.addSource('s', {type: 'canvas', canvas: paint, animate: false, coordinates});

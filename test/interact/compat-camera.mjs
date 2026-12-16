@@ -818,10 +818,11 @@ export default async function compatCamera({page, mode}) {
         // outside bearingSnap) and turns on with the friction of MapLibre GL JS 6.21 (#3650) by about 20 degrees toward -2 ends at bearing 0 in one movement (one `moveend`), as MapLibre GL JS sets the
         // bearing of its inertia to 0 (`HandlerManager._onMoveEnd`). The events are synthetic and 10 ms apart in one
         // task, because the moves of Playwright on a loaded machine come hundreds of ms apart and give no inertia here or
-        // in MapLibre GL JS (which also needs frames between the moves, so it is not compared here). A throw that gave no
-        // inertia (the map stays at -22) is thrown again, up to three times.
+        // in MapLibre GL JS (which also needs frames between the moves, so it is not compared here). A throw that was too slow
+        // to turn the map to within bearingSnap (7 degrees) of north (the map stays at -22 or ends outside bearingSnap, as -7.8 did on
+        // a loaded machine, #4415) is thrown again, up to five times: the map snaps only inside bearingSnap, so such a throw does not test the snap.
         let m1834r;
-        for (let i = 0; i < 3 && !(m1834r && Math.abs(m1834r.bearing + 22) > 0.5); i++) m1834r = await page.evaluate(async () => {
+        for (let i = 0; i < 5 && !(m1834r && Math.abs(m1834r.bearing + 22) > 0.5 && Math.abs(m1834r.ends[0]) < 7); i++) m1834r = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:500px;z-index:99'}));
             const m = new mod.Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4, bearing: -30});

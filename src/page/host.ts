@@ -381,7 +381,8 @@ export interface MapDescription extends MapSetup {
      * The live point that the center of the camera follows at each frame, in the same frame as the point is drawn. Zoom,
      * bearing and pitch stay free. With `duration` or `fly`, the camera moves to the point as `moveTo` would, aiming at the
      * point as it moves, and with `zoom`, `bearing`, `pitch` and `roll` it gets that view on the way. A drag or a
-     * camera move by `moveTo` ends the follow and calls `onFollowEnd`.
+     * camera move by `moveTo` with a center ends the follow and calls `onFollowEnd`. A zoom or a turn that sets no center
+     * (the wheel, the buttons of the navigation control, the keys `+` and `-`) keeps it and happens around the point.
      */
     follow?: FollowInput | null;
     /**
