@@ -54,8 +54,8 @@
     animations,
     data: {me: here, route},
     follow: following ? FOLLOW : null,
-    // A drag or `moveTo` ends the follow. The map does not follow the dot again while `follow` stays the same, so the
-    // page sets it to null here.
+    // A drag, or `moveTo` with a center, ends the follow. The map does not follow the dot again while `follow` stays
+    // the same, so the page sets it to null here.
     onFollowEnd: () => following = false,
   });
 </script>

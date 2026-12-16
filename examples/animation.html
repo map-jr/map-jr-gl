@@ -55,8 +55,8 @@
   map.data = {me: located(nextPosition()), route};
   map.follow = FOLLOW;
 
-  // A drag or `moveTo` ends the follow and dispatches `map-followend`. The map does not follow the dot again while
-  // `follow` stays the same, so the page sets it to null here.
+  // A drag, or `moveTo` with a center, ends the follow and dispatches `map-followend`. The map does not follow the dot
+  // again while `follow` stays the same, so the page sets it to null here.
   map.addEventListener('map-followend', () => {
     map.follow = null;
     followButton.hidden = false;

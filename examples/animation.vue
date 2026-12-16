@@ -51,8 +51,8 @@ onUnmounted(() => clearInterval(timer));
 </script>
 
 <template>
-  <!-- A drag or `moveTo` ends the follow and emits `followend`. The map does not follow the dot again while `follow`
-       stays the same, so the page sets it to null there. -->
+  <!-- A drag, or `moveTo` with a center, ends the follow and emits `followend`. The map does not follow the dot again
+       while `follow` stays the same, so the page sets it to null there. -->
   <MapJr :map-style="style" :initial-view="{center: start, zoom: 16}" :sources="sources" :layers="layers" :animations="animations"
     :data="{me: here, route}" :follow="following ? FOLLOW : null" :attribution="{compact: true}" @followend="following = false" />
   <button :hidden="following" @click="following = true">Follow</button>
