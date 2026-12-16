@@ -190,6 +190,7 @@ library" names a member that MapLibre GL JS does not have.
 | `isRotating` | `() => boolean` | Whether the bearing changes now, by the user or by a camera method. |
 | `isRolling` | `() => boolean` | Whether the roll changes now, by a camera method. |
 | `isPitching` | `() => boolean` | Whether the pitch changes now, by the user or by a camera method. |
+| `getCanvas` | `() => HTMLCanvasElement` | Returns the canvas that the map draws on. |
 | `getCanvasContainer` | `() => HTMLElement` | Returns the container of the map. |
 | `remove` | `() => void` | Removes the map and its controls from the page, as in MapLibre GL JS. |
 | `redraw` | `() => Map` | Draws the map again in the next frame. |
@@ -237,7 +238,6 @@ library" names a member that MapLibre GL JS does not have.
 | `getMinZoom` | `() => number` | Returns the smallest zoom level that the user can reach. |
 | `getMaxZoom` | `() => number` | Returns the largest zoom level that the user can reach. |
 | `getContainer` | `() => HTMLElement` | Returns the element that holds the map. |
-| `getCanvas` | `() => HTMLCanvasElement` | Returns the canvas that the map draws on. |
 | `toBlob` | `(type?, quality?: number) => Promise<Blob>` | Only in this library: returns a promise of the map as an image. |
 | `loaded` | `() => boolean` | As in MapLibre: `false` from a call of `setStyle`, a style edit, a source change or a camera move until the next complete frame (the frame that fires `idle`). |
 | `isMoving` | `() => boolean` | Whether the camera moves now, by the user or by a camera method. |

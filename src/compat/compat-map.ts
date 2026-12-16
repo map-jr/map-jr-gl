@@ -700,10 +700,6 @@ export class Map extends CoreMap {
         if (o.transformConstrain) { this.setTransformConstrain(o.transformConstrain); this.jumpTo({center: o.center, zoom: o.zoom}); }
         // (A canvas that replaces this one is a copy of it.)
         this.getCanvas().classList.add('maplibregl-canvas');
-        // The canvas is `pixel ratio` times as large as the container and scaled down (#4062). Wrappers size themselves from
-        // `clientWidth` and `clientHeight`, which are the size of the container in MapLibre GL JS.
-        const cv = this.getCanvas(), box = this.container;
-        Object.defineProperties(cv, {clientWidth: {get: () => box.clientWidth}, clientHeight: {get: () => box.clientHeight}});
         // As in MapLibre GL JS, the element of getCanvasContainer() has `maplibregl-touch-drag-pan` while dragPan is
         // enabled and `maplibregl-touch-zoom-rotate` while touchZoomRotate is enabled. Wrappers read them; the library does not.
         for (const [handler, name] of [[this.dragPan, 'touch-drag-pan'], [this.touchZoomRotate, 'touch-zoom-rotate']] as const) {
@@ -1237,6 +1233,14 @@ export class Map extends CoreMap {
     isRolling() { return this.rolling; }
     /** Whether the pitch changes now, by the user or by a camera method. */
     isPitching() { return this.pitching; }
+    // The canvas is `pixel ratio` times as large as the container and scaled down (#4062). Wrappers size themselves from
+    // `clientWidth` and `clientHeight`, which are the size of the container in MapLibre GL JS. A new canvas (a fallback
+    // to the main renderer replaces it with a clone, which has no own properties) gets the getters at its first read.
+    getCanvas() {
+        const cv = super.getCanvas(), box = this.container;
+        if (!Object.hasOwn(cv, 'clientWidth')) Object.defineProperties(cv, {clientWidth: {get: () => box.clientWidth}, clientHeight: {get: () => box.clientHeight}});
+        return cv;
+    }
     /** Returns the container of the map. MapLibre GL JS returns an element inside the container, which this library does not have. */
     getCanvasContainer() { return this.container; }
     /** Removes the map and its controls from the page, as in MapLibre GL JS. The tile workers of the page end 3 s after the last map was removed, where MapLibre GL JS ends its workers at once: a map that is created in that time uses them. */

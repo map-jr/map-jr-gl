@@ -181,7 +181,7 @@ each layer, are not supported.
 ### The size of the canvas element
 
 - **MapLibre GL JS:** The canvas element is as large as the container in CSS pixels, so `getCanvas().clientWidth` and `clientHeight` are the size of the container.
-- **This library:** The canvas element is the pixel ratio times as large as the container and is scaled down with a CSS transform. In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), `getCanvas().clientWidth` and `clientHeight` return the size of the container, as in MapLibre GL JS. `offsetWidth` and `offsetHeight` of the canvas are still the pixel ratio times the size of the container, and `getBoundingClientRect()` gives the size of the container. The canvas of the main API (`@map-jr/map-jr-gl`) has no such override.
+- **This library:** The canvas element is the pixel ratio times as large as the container and is scaled down with a CSS transform. In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), `getCanvas().clientWidth` and `clientHeight` return the size of the container, as in MapLibre GL JS. `style.width` and `style.height` of the canvas are percentages (the pixel ratio times 100), and `offsetWidth` and `offsetHeight` are still the pixel ratio times the size of the container, and `getBoundingClientRect()` gives the size of the container. The canvas of the main API (`@map-jr/map-jr-gl`) has no such override.
 
 ### The attribution after a change of the global state
 
