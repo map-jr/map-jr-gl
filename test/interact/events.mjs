@@ -1,9 +1,10 @@
 // The checks of DOM marker and popup, PMTiles, resize, padding, feature state, setFilter, map events and handlers,
 // dblclick, taps, the time of a click. test/interact.mjs runs them in each renderer, on the page of the demo (see
 // docs/development.md).
-import {check, settle, idle} from './setup.mjs';
+import {check, skip, settle, idle} from './setup.mjs';
+import {noWorkerRender} from '../launch.mjs';
 
-export default async function events({page, mode}) {
+export default async function events({page, mode, workerCan}) {
     // DOM marker and popup with MapLibre's API.
     const dom = await page.evaluate(async () => {
         const {Marker, Popup, Point} = await import('/dist/map-jr-gl-maplibre-compat.js'), m = window.map;
@@ -121,7 +122,9 @@ export default async function events({page, mode}) {
     // #4617: the engine worker reports each frame, and waits for the page's answer, only while a `render` listener
     // remains. The page answers a report with a number (its time, #4621); this counts the answers over a few repaints after each
     // way of adding and removing a listener.
-    if (mode === 'worker') {
+    // (A browser whose worker cannot draw runs the map on the main thread, where no engine worker reports frames; #4674.)
+    if (mode === 'worker' && !workerCan) skip(`[${mode}] the engine stops reporting frames after the last render listener goes by off, once or unsubscribe (#4617)`, noWorkerRender);
+    else if (mode === 'worker') {
         await idle(page);
         const answers = await page.evaluate(async () => {
             const m = window.map, post = Worker.prototype.postMessage, wait = ms => new Promise(r => setTimeout(r, ms));

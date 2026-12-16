@@ -39,7 +39,9 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
             r.dpr === 2 && r.w === 200 && r.h === 150 && r.bw === 400, JSON.stringify(r));
     }
     // #4062: after the fallback to the main renderer, which replaces the canvas with a clone, clientWidth is still the container's.
-    if (mode === 'worker') {
+    // (Where the worker cannot draw, the map starts on the main renderer and no canvas is swapped; #4674.)
+    if (mode === 'worker' && !canWorker) skip('worker: maplibre-compat getCanvas().clientWidth is the size of the container after the fallback to the main renderer swaps the canvas (#4062)', noWorkerRender);
+    else if (mode === 'worker') {
         const pg = await browser.newPage({viewport: {width: 400, height: 300}, deviceScaleFactor: 2});
         await noWorkerWebGLOn(pg);
         await pg.goto(page.url());
