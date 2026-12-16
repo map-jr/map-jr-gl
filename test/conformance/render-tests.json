@@ -1691,7 +1691,7 @@
 "text-variable-anchor/translate-variants/pitched-and-rotated": "match",
 "text-variable-anchor/translate-variants/rotated": "match",
 "text-writing-mode/line_label/chinese": "match",
-"text-writing-mode/line_label/chinese-punctuation": "near",
+"text-writing-mode/line_label/chinese-punctuation": "match",
 "text-writing-mode/line_label/latin": "match",
 "text-writing-mode/line_label/mixed": "match",
 "text-writing-mode/line_label/mixed-upright-digits": "match",

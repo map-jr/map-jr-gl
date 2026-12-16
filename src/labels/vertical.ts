@@ -1,7 +1,7 @@
 // Vertical text (`text-writing-mode` with "vertical"): the code that only a map with such a layer and upright text needs.
 // It is the part `vertical` of the worker, which loads on demand (see parts.ts and `vertical` in text.ts). `vertical` runs as a
 // method of the shaper (`fn.call(this, ...)`), and the build gives each `this.name` the same short name in every file.
-import {EM, RTL, RUNS, UPRIGHT, graphemes, type Glyph, type Shaped} from './text.ts';
+import {EM, RTL, RUNS, UPRIGHT, graphemes, type ColumnOf, type Glyph, type Shaped, type ShapedLine} from './text.ts';
 
 const NEUTRAL = /[\xA7\xA9\xAE\xB1\xBC-\xBE\xD7\xF7\u2016\u2020\u2021\u2030\u2031\u203B\u203C\u2042\u2047-\u2049\u2051\u2100-\u218F\u221E\u2234\u2235\u2300-\u2307\u230C-\u231F\u2324-\u2328\u232B\u237D-\u239A\u23BE-\u23CD\u23CF\u23D1-\u23DB\u23E2-\u2422\u2424-\u24FF\u25A0-\u2619\u2620-\u2767\u2776-\u2793\u2B12-\u2B2F\u2B50-\u2B59\u2BB8-\u2BEB\u3000-\u303F\u30A0-\u30FF\uE000-\uF8FF\uFE30-\uFE6F\uFF00-\uFFEF\uFFFC\uFFFD]/;
 // The punctuation that has a vertical form, and that form at the same place of the second string (`verticalizedCharacterMap`).
@@ -30,6 +30,35 @@ function verticalize(text: string): string {
     return cs.map((c, i) => { if (c === '\uE002') mark = true; else if (c === '\uE003') mark = false; const k = PUNCT.indexOf(c); return k >= 0 && !mark && !sideways(cs[i - 1]) && !sideways(cs[i + 1]) ? PUNCT_V[k] : c; }).join('');
 }
 
+/**
+ * Text along a line in a column (see `columnSteps` in placement.ts), as MapLibre GL JS shapes it (`determineLineVerticals`):
+ * `h` with its punctuation in the vertical form, as in vertical text (`verticalize`), and then with the vertical form of
+ * each other punctuation character that does not stand upright and whose neighbors do, or that is at an end of the line
+ * next to one (`verticalizeSurroundedPunctuation`). Such a glyph stands upright (`ShapedLine.up`). `steps` writes 1 into
+ * `F.vu` for each glyph of a line that stands upright (`columnSteps`), and gives false when none does. The width of the result is the length
+ * of the column, which MapLibre GL JS takes for the anchors (`getAnchors`), and `h` keeps it (`Shaped.column`). Returns
+ * undefined for text that does not stand in a column (without `text-keep-upright`, with `text-rotation-alignment`
+ * `viewport`, or without an upright glyph), and for text with sections (`format`) or images.
+ */
+export function column(this: any, h: Shaped, l: ColumnOf, screenPx: number, steps: (line: ShapedLine, va: number[], vu: number[]) => boolean, F: {va: number[]; vu: number[]}): Shaped | undefined {
+    const n = h.lines[0].chars.length, up: number[] = [];
+    // (The text keeps its glyphs one for one, so that the steps of the column hold for it.)
+    const shape = (text: string): Shaped | undefined => {
+        const v: Shaped = this.shape(text, l.font, 1e3, l.spacing, l.lineHeight, l.size0, screenPx);
+        return v.wait || v.lines.length === 1 && v.lines[0].chars.length === n ? v : undefined;
+    };
+    let v = !l.keepUpright || l.upright || h.lines.length > 1 || h.lines[0].scale ? undefined : shape(verticalize(h.lines[0].chars.join('')));
+    const vu = v && !v.wait && steps(v.lines[0], F.va, F.vu) && F.vu;
+    if (!vu) return v?.wait ? v : undefined;
+    const cs = v!.lines[0].chars.slice();
+    for (let i = 0; i < n; i++) {
+        const k = vu[i] ? -1 : PUNCT.indexOf(cs[i]);
+        if (k >= 0 && (!i || vu[i - 1]) && (i === n - 1 || vu[i + 1])) { vu[i] = 1; cs[i] = PUNCT_V[k]; up.push(i); }
+    }
+    if (up.length && (!(v = shape(cs.join(''))) || v.wait)) return v;
+    const line = v!.lines[0];
+    return h.column = {...v!, width: line.advances.reduce((w, a, i) => w + (vu[i] ? EM : a), l.spacing * EM * (n - 1)), lines: [{...line, up}], column: undefined};
+}
 
 /** The text in columns (see `Shaped.columns`); `this` is the shaper. */
 export function vertical(this: any, text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm = 1.2, sizePx = 16, screenPx?: number): Shaped | null {
