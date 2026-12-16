@@ -84,6 +84,8 @@ This entry covers the changes after 0.14.0 (the tag `v0.14.0`).
   `text-offset` is spaced along the moved line ([#4714]), as in MapLibre GL JS. Local glyphs are drawn at 48 px
   ([#4000]), and the edge of text on the ground widens with the distance of its anchor ([#4584]). Mobile GPUs no longer
   draw gray rectangles around text ([#4616]).
+- Both entries: in a line label that stands in a column, CJK punctuation takes its vertical form, as in MapLibre GL JS.
+  Such a label waits for the on-demand part of vertical text on its first use ([#4730]).
 - Both entries, labels on a tilted map or the globe: text and icons with `text-translate` or `icon-translate` take the
   perspective of the translated anchor ([#4536], [#4652], [#4684]). The collision box of point text and the shift of a
   `text-variable-anchor` label on the ground have the sizes of MapLibre GL JS ([#4526], [#4569]). Collision boxes are
@@ -203,6 +205,7 @@ This entry covers the changes after 0.14.0 (the tag `v0.14.0`).
 [#4712]: https://github.com/map-jr/map-jr-gl/pull/4712
 [#4714]: https://github.com/map-jr/map-jr-gl/pull/4714
 [#4720]: https://github.com/map-jr/map-jr-gl/pull/4720
+[#4730]: https://github.com/map-jr/map-jr-gl/pull/4730
 [#4733]: https://github.com/map-jr/map-jr-gl/pull/4733
 
 ## 0.14.0 (2026-12-13)
