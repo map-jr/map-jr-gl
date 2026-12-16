@@ -368,18 +368,17 @@ export function sceneCode(state: SceneState, scheme: 'light' | 'dark', view: Cam
         const shape = shapeChoices.find(choice => choice.id === state.shape)!;
         add(`images: {${state.flights ? '...planeIcons, ' : ''}marker: '${shape.svg.length > 90 ? shape.svg.slice(0, 60) + '…' : shape.svg}'},  // slots ${shape.slots}`);
     } else if (state.flights) {
-        add('images: planeIcons,  // an icon for each kind of aircraft and each band of altitude');
+        add('images: planeIcons,  // a template for each kind of aircraft, with the slot {{color}}');
     }
     if (state.flights) {
         add('sources: {');
-        add(`  planes: {type: 'geojson', attribution: '${flightAttribution}', heightMode: 'absolute', live: {glide: 1000, extrapolate: 3000}},  // [lon, lat, meters]`);
-        add("  focus: {type: 'geojson', heightMode: 'absolute', live: {glide: 1000, extrapolate: 3000}},  // the followed plane");
-        add("  tracks: {type: 'geojson', heightMode: 'absolute'}, path: {type: 'geojson', heightMode: 'absolute'},");
+        add(`  planes: {type: 'geojson', attribution: '${flightAttribution}', heightMode: 'absolute', live: {glide: 1000, extrapolate: 3000, trail: {positions: 90}}},  // [lon, lat, meters]`);
+        add("  focus: {type: 'geojson', heightMode: 'absolute', live: {glide: 1000, extrapolate: 3000, trail: {positions: 3600}}},  // the followed plane");
         add('},');
     }
-    if (count && state.flights) add(`data: {places, planes, focus, path, tracks},  // ${count.toLocaleString('en')} points of places, new planes each second`);
+    if (count && state.flights) add(`data: {places, planes, focus},  // ${count.toLocaleString('en')} points of places, new planes each second`);
     else if (count) add(`data: {places},  // ${count.toLocaleString('en')} points`);
-    else if (state.flights) add('data: {planes, focus, path, tracks},  // new positions of the planes each second');
+    else if (state.flights) add('data: {planes, focus},  // new positions of the planes each second');
     const layers: string[] = [];
     if (state.buildings && style.buildings) {
         const parts = [`'fill-extrusion-color': ${state.seedColors ? "['match', ['%', ['get', '$seed'], 5], …]" : `'${buildingColors[4]}'`}`];
@@ -389,10 +388,10 @@ export function sceneCode(state: SceneState, scheme: 'light' | 'dark', view: Cam
     }
     if (count) layers.push("{id: 'places', type: 'symbol', source: 'places', layout: {'icon-image': ['image', 'marker', …]}},");
     if (state.flights) {
-        layers.push("{id: 'flight-tracks', type: 'line', source: 'tracks', …},  // the last 6 minutes of each plane");
-        layers.push("{id: 'flight-path', type: 'line', source: 'path', …},  // tracks and path: sources with heightMode: 'absolute'");
+        layers.push("{id: 'flight-tracks', type: 'line', source: 'planes', …},  // the trail: the last 6 minutes of each plane, at its height");
+        layers.push("{id: 'flight-path', type: 'line', source: 'focus', …},  // the whole track of the followed plane");
         layers.push("{id: 'flight-ring', type: 'circle', source: 'focus', …},");
-        layers.push("{id: 'flight-planes', type: 'symbol', source: 'planes', layout: {'symbol-height-offset': ['get', 'h'], 'symbol-height-anchor': 'absolute', 'icon-image': ['get', 'icon'], …}},");
+        layers.push("{id: 'flight-planes', type: 'symbol', source: 'planes', layout: {'symbol-height-offset': ['get', 'h'], 'symbol-height-anchor': 'absolute', 'icon-image': ['image', ['get', 'shape'], {params: {color: ['get', 'color']}}], …}},");
         layers.push("{id: 'flight-focus', type: 'symbol', source: 'focus', …}, {id: 'flight-callsigns', …},");
     }
     if (layers.length) {
@@ -403,11 +402,11 @@ export function sceneCode(state: SceneState, scheme: 'light' | 'dark', view: Cam
     if (state.flights) {
         add("animations: [{layer: 'flight-ring', paint: {'circle-radius': [12, 40], 'circle-stroke-opacity': [0.95, 0]}, duration: 1700}],");
         add("interactiveLayers: ['flight-planes'],");
-        if (followed) add(`follow: {source: 'planes', id: '${followed}'},  // a drag ends it (onFollowEnd)`);
+        if (followed) add(`follow: {source: 'planes', id: '${followed}', duration: 1600, zoom: …},  // flies to the plane; a drag ends it (onFollowEnd)`);
     }
     if (state.click === 'popup') {
         add(`onClick: async ({point, lngLat${state.flights ? ', features' : ''}}) => {`);
-        if (state.flights) add('  if (features.length) return followPlane(features[0]);  // moveTo, then follow');
+        if (state.flights) add('  if (features.length) return followPlane(features[0]);  // sets follow');
         add('  const features = await map.queryFeatures(point);');
         add('  const height = await map.queryElevation(lngLat);');
         add('  showPopup(lngLat, features, height);');
