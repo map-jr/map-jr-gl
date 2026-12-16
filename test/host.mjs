@@ -3145,6 +3145,38 @@ for (const renderer of renderers) {
         check(`[${renderer}] a live source with heightMode draws its trail at the third coordinate of its positions (#4694)`,
             trailHeight.red[0] > 0 && trailHeight.green[0] > 0 && trailHeight.green[2] - trailHeight.red[2] > 30 && trailHeight.green[1] - trailHeight.red[1] > 30,
             JSON.stringify(trailHeight));
+        // The camera of `follow` puts a point of a source with heightMode at the center of the screen, and not the ground under
+        // it (#4694): at pitch 60, a red circle at 400 m is within 3 px of the center while it is followed (the ground under it
+        // is about 50 px lower). When the follow ends, the center goes down to the ground and nothing moves on the screen.
+        const followHigh = await page.evaluate(async renderer => {
+            const t = window.t;
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+            const desc = {renderer, attribution: false, initialView: {center: [0, 0], zoom: 14, pitch: 60},
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                sources: {high: {type: 'geojson', heightMode: 'absolute', live: {glide: 0}}},
+                data: {high: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0.003, 0.002, 400]}}},
+                layers: [{id: 'high', type: 'circle', source: 'high', paint: {'circle-radius': 6, 'circle-color': '#f00'}}]};
+            const host = t.lib.createMap(el, {...desc, follow: {source: 'high', id: 1}});
+            const dot = async () => {
+                await t.idle(host).catch(() => {});
+                const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                cx.drawImage(i, 0, 0);
+                const d = cx.getImageData(0, 0, i.width, i.height).data;
+                let n = 0, sx = 0, sy = 0;
+                for (let p = 0; p < d.length; p += 4) if (d[p] > 200 && d[p + 1] < 80 && d[p + 2] < 80) { n++; sx += p / 4 % i.width; sy += Math.floor(p / 4 / i.width); }
+                return n ? [+(sx / n * 600 / i.width).toFixed(1), +(sy / n * 400 / i.height).toFixed(1)] : null;
+            };
+            await new Promise(r => setTimeout(r, 300));
+            const followed = await dot();
+            host.update(desc);
+            await new Promise(r => setTimeout(r, 300));
+            const after = await dot(), zoom = +host.state.get().view.zoom.toFixed(2);
+            host.destroy(); el.remove();
+            return {followed, after, zoom};
+        }, renderer);
+        check(`[${renderer}] follow puts a point of a source with heightMode at the center of the screen, and its end moves nothing (#4694)`,
+            !!followHigh.followed && !!followHigh.after && Math.hypot(followHigh.followed[0] - 300, followHigh.followed[1] - 200) < 3
+            && Math.hypot(followHigh.after[0] - followHigh.followed[0], followHigh.after[1] - followHigh.followed[1]) < 2, JSON.stringify(followHigh));
         // A finished block of a trail with heights keeps the top of a straight climb (#4694): at zoom 9 and pitch 60, a red trail
         // whose 600 past positions go east in a straight line up to 20,000 m and down again reaches far above a green line on
         // the ground at the same latitude. The top is the middle of the second block of 256 positions, whose ends are at about

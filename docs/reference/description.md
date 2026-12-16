@@ -308,7 +308,8 @@ See [Draw a flight track in the air](../recipes/flight-track.md) for an example 
   `'symbol-height-offset': ['get', 'h']` and `'symbol-height-anchor': 'absolute'`.
 - **Live sources.** A [`live`](#live) source with `heightMode` draws each point at its third coordinate, which glides
   between two updates as the position does. Its [trail](#the-trail-of-a-live-point) is drawn at the third coordinate
-  of each position, also of the positions of the feature member `trail` (`[lng, lat, z]`).
+  of each position, also of the positions of the feature member `trail` (`[lng, lat, z]`). The camera of
+  [`follow`](#follow-and-onfollowend) puts such a point at the center of the screen at its height.
 - **Terrain.** With 3D terrain, a hill in front of a raised line or circle hides the part behind it. A raised trail is
   not draped on the terrain. The exaggeration of the terrain does not scale the height: with `'absolute'` a point
   stays at its height above sea level, and with `'ground'` it stands its height above the exaggerated terrain.
@@ -1048,6 +1049,10 @@ const map = createMap(
 - Remove `follow` from the description in `onFollowEnd`. The map does not follow the same point again while `follow`
   stays the same; set `follow` again to follow it again.
 - While the camera follows, the map calls `onViewChange` at each frame, as for any other move.
+- The point of a source with [`heightMode`](#heightmode) is followed at its height: the center of the camera is the
+  point in the air, and a move of `follow` to the point rises to that height. When the follow ends, the center goes
+  down to the ground under the middle of the screen and the camera stays where it is, so nothing moves on the screen.
+  `state.view.zoom` then becomes lower, because the ground is farther from the camera than the point was.
 - A move that only follows the point does not keep the map from `idle`: `state.idle` stays `true` once the tiles of
   the view have loaded, and `toBlob()` does not wait for the end of a glide.
 - Before the point has a position in `data`, the camera does not move.
