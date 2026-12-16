@@ -117,7 +117,15 @@ async function open(path, {width = 1440, height = 900, scheme = 'light', reduced
     page.on('response', response => { if (response.status() >= 400 && response.url().startsWith(base)) problems.push(response.status() + ' ' + response.url().slice(base.length)); });
     if (before) await before(page);
     // The map of the home page can load tiles for a long time, so that page does not wait for a quiet network.
-    await page.goto(base + path, {waitUntil: path === '/' ? 'load' : 'networkidle'});
+    // A load that times out on a slow runner is tried once more (#4597); an error that is not a timeout is thrown at once.
+    for (let attempt = 1; ; attempt++) {
+        try {
+            await page.goto(base + path, {waitUntil: path === '/' ? 'load' : 'networkidle'});
+            break;
+        } catch (error) {
+            if (attempt === 2 || error?.name !== 'TimeoutError') throw error;
+        }
+    }
     return {page, problems, close: () => context.close()};
 }
 // The contrast ratio of WCAG 2 between two colors written as #RRGGBB.
