@@ -640,6 +640,8 @@ export class Map {
                 this.canvas.replaceWith(fresh);
                 for (const fn of this.inputCleanup.splice(0)) fn();
                 this.canvas = fresh;
+                // (The input listens again at once: a click while the engine chunk loads is not lost. The commands that it sends wait in the queue.)
+                this.bindInput();
                 // The commands that the page sent so far went to the worker, which does not answer them. Until the new
                 // engine runs, commands wait. It then gets the style as it is now, and what `resend` sends.
                 this.ready = false;
@@ -665,7 +667,6 @@ export class Map {
                     for (const [name, [source, options]] of this.imageInputs) this.putImage(name, source, options);
                     // (The worker drew nothing, so an animation that the page started went nowhere; #777.)
                     this.resumeEase();
-                    this.bindInput();
                 }, error => this.fire('error', {error}));
             };
             if (__DEV__) {

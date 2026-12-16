@@ -450,4 +450,27 @@ export default async function events({page, mode, workerCan}) {
     await page.evaluate(() => document.getElementById('map718')?.remove());
     slow718 = false;
     await settle(page);
+    // A click while a worker map falls back to the main thread (E798) reaches the map: its input listens again on the new canvas
+    // at once, and does not wait for the engine chunk (#4705). A worker that cannot get WebGL also gets no error from the commands that
+    // the page sent before it fell back. The page sends a click each few milliseconds from the start of the map and counts the answers.
+    if (mode === 'worker' && !workerCan) {
+        await page.evaluate(async () => {
+            const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = Object.assign(document.createElement('div'), {id: 'map4705'});
+            el.style.cssText = 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999';
+            document.body.appendChild(el);
+            window.s4705 = {clicks: 0, errors: []};
+            window.addEventListener('error', e => window.s4705.errors.push(e.message));
+            window.m4705 = new Map({container: el, renderer: 'worker', fadeDuration: 0, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            m4705.on('click', () => s4705.clicks++);
+        });
+        // (The clicks before the first one that the map hears come before its input starts, which is not what this checks.)
+        let sent = 0;
+        for (let i = 0; i < 150; i++) { const first = await page.evaluate(() => s4705.clicks > 0); await page.mouse.click(200, 150); if (first) sent++; await page.waitForTimeout(2); }
+        await page.waitForTimeout(500);
+        const fell = await page.evaluate(() => ({...s4705, renderer: m4705.renderer}));
+        check(`[${mode}] click: a click while the map falls back to the main thread reaches the map, and the page gets no error (#4705)`,
+            fell.renderer === 'main' && fell.clicks - 1 === sent && fell.errors.length === 0, JSON.stringify({sent, ...fell}));
+        await page.evaluate(() => { m4705.remove(); document.getElementById('map4705').remove(); });
+    }
 }
