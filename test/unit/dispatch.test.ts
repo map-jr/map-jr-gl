@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error (a plain module of the agent tools, without types)
-import {parseCluster, foundLines, foundTitle, readyClusters, ciShare, prAction, sessionId, readyIssues, staleClaims, branchName, workerModel, CLAIM} from '../../scripts/agents/dispatch.mjs';
+import {parseCluster, foundLines, foundTitle, readyClusters, ciShare, prAction, sessionId, readyIssues, staleClaims, branchName, workerModel, freeSlots, CLAIM} from '../../scripts/agents/dispatch.mjs';
 
 const cluster = `**Fault:** queries test symbols on rebuilt boxes.
 **Where:** \`src/engine/engine-query.ts:159-265\` (\`textBoxes\`); \`src/engine/engine.ts:2070-2078\`; MapLibre GL JS: \`maplibre-gl-dev.mjs:40719\`.
@@ -138,4 +138,10 @@ test('single issues: the files of a cluster or an issue that a worker has are ta
     const clusters = readyClusters([{number: 90, title: 'c', created: '2026-11-01', files: ['src/engine/terrain.ts'], symptoms: [], labels: [CLAIM]}], []);
     const issues = [issue(1, 'terrain jump', '`src/engine/terrain.ts:5`', ['P2']), issue(2, 'claimed', '`src/tiles/tiles.ts:1`', ['P2', CLAIM]), issue(3, 'tiles', '`src/tiles/tiles.ts:9`'), issue(4, 'free', '`src/free.ts:1`')];
     assert.deepEqual(readyIssues(issues, clusters, []).map(i => i.number), [4]);
+});
+
+test('the draft pull requests of parked proposals do not count against the share of CI (#4708)', () => {
+    const prs = [{branch: 'fix/1-a'}, {branch: 'draft/2-b'}, {branch: 'draft/3-c'}, {branch: 'feat/4-d'}];
+    assert.equal(freeSlots(8, prs), 6);
+    assert.equal(freeSlots(1, prs), 0);
 });

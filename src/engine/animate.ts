@@ -168,7 +168,21 @@ export function chase(this: any, e: {to: number[]; way?: number[]; chase?: [stri
     const at = liveAt(point, now), lng = lngFromMerc(at.x), lat = latFromMerc(at.y);
     e.to[0] = tr.proj.x(lng, lat); e.to[1] = tr.proj.y(lng, lat);
     if (e.way) { e.way[2] = ((lng - e.way[0]) % 360 + 540) % 360 - 180; e.way[3] = lat - e.way[1]; }
+    lift.call(this, e.chase![0], at.z, tr, true);
     return true;
+}
+
+/**
+ * The height of the center while the camera follows a point of a source with `heightMode` (#4694): the center is the point
+ * in the air, so that the point is at the center of the screen and not the ground under it. The engine reads `followLift`
+ * where it sets the height of the center (`z` above sea level, or above the ground with `ground`). During the move of
+ * `follow` to the point (`chase`), the height goes from the height of the center at the start to that of the point.
+ */
+function lift(this: any, source: string, z: number, tr: Transform, chasing: boolean) {
+    const mode = this.style?.sources?.[source]?.options?.heightMode;
+    if (mode !== 'ground' && mode !== 'absolute') { this.followLift = undefined; return; }
+    const was = this.followLift;
+    this.followLift = {z, ground: mode === 'ground', from: was ? was.from : tr.elevation, k: chasing ? was?.k ?? 0 : 1};
 }
 
 /**
@@ -178,8 +192,9 @@ export function chase(this: any, e: {to: number[]; way?: number[]; chase?: [stri
  */
 export function followLive(this: any, now: number, tr: Transform): number {
     const fl = this.followed, point: LiveState | undefined = fl && (!this.ease || this.ease.keep) && this.live.get(fl[0])?.get(fl[1]);
-    if (!point) return 0;
+    if (!point) { if (!this.ease?.chase) this.land(); return 0; }
     const at = liveAt(point, now);
+    lift.call(this, fl[0], at.z, tr, false);
     // Projecting the center back to degrees can change it by a rounding error. The engine would then draw
     // a stationary follow as moving for 200 ms and repaint it at rest (#4646).
     if (mercX(tr.lng) !== at.x) tr.lng = lngFromMerc(at.x);
