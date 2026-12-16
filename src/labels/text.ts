@@ -89,6 +89,10 @@ export interface ShapedLine {
      * of the line has a distance.
      */
     drops?: number[];
+    /** Text along a line in a column: the glyphs that stand upright because they are the vertical form of punctuation (see `column` in vertical.ts). */
+    up?: number[];
+    /** Text along a line: the line as it stands in a column (see `Shaped.column`). */
+    column?: ShapedLine;
 }
 /** All measurements are in pixels at a font size of EM. */
 export interface Shaped { lines: ShapedLine[]; width: number; height: number; lineHeight: number; /** A glyph file of the text is on its way: the text is not drawn yet. */ wait?: boolean; /** The names of the images inside the text, by placeholder character from U+E100. */ images?: string[];
@@ -98,7 +102,9 @@ export interface Shaped { lines: ShapedLine[]; width: number; height: number; li
      * or lies on its side (whitespace, Arabic), and the middle of the column across, from the right edge of the text.
      * `width` and `height` are those of the columns on the screen.
      */
-    columns?: {at: number[]; up: boolean[]; mid: number}[] }
+    columns?: {at: number[]; up: boolean[]; mid: number}[];
+    /** Text along a line: the text as it stands in a column, once it is shaped (see `column` in vertical.ts). */
+    column?: Shaped }
 /** The middle of line `i`, from the middle of the text. Lines of rich text can have different heights. */
 export function lineMiddle(shaped: Shaped, i: number): number {
     const line = shaped.lines[i];
@@ -119,7 +125,10 @@ export interface Shaper {
      * shapes takes its place only then (see `GlyphAtlas.commit`). False when they do not fit, and the label is not placed.
      */
     commit?(shaped: Shaped): boolean;
-    /** The text in vertical writing (see `Shaped.columns`), or null when it has no character that stands upright in a column. */
+    /**
+     * The text in vertical writing (see `Shaped.columns`), or null when it has no character that stands upright in a column.
+     * With `maxWidthEm` -1, the text of a label along a line as it stands in a column (see `column` in vertical.ts).
+     */
     vertical?(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number, screenPx?: number): Shaped | null }
 
 /** The block of a code point for `GlyphAtlas.scripts`. */
@@ -434,8 +443,9 @@ abstract class BaseShaper implements Shaper {
         text = capText(text);
         if (!verticalText(text)) return null;
         // (The code of the columns is a part that loads on demand, the first time that a label needs it. Until it is
-        // there the label waits, as for a glyph file; when it fails, the text is horizontal.)
-        if (!columnsCode) return this.noColumns ? null : (this.loadColumns(), {lines: [], width: 0, height: 0, lineHeight: 0, wait: true});
+        // there the label waits, as for a glyph file; when it fails, the text is horizontal. Text along a line needs it only
+        // for its punctuation.)
+        if (!columnsCode) return this.noColumns || maxWidthEm < 0 && !/[\p{P}\p{S}]/u.test(text) ? null : (this.loadColumns(), {lines: [], width: 0, height: 0, lineHeight: 0, wait: true});
         return columnsCode.vertical.call(this, text, font, maxWidthEm, spacingEm, lineHeightEm, sizePx, screenPx);
     }
     /**
