@@ -35,7 +35,7 @@ const plane = {
   geometry: {type: 'Point', coordinates: [-73.83, 40.87, 1600]},
 };
 
-createMap(document.getElementById('map'), {
+const map = createMap(document.getElementById('map'), {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   initialView: {center: [-73.85, 40.82], zoom: 11.5, pitch: 60, bearing: -20},
   // With heightMode 'absolute', the line and circle layers of the source draw

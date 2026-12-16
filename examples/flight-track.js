@@ -6,7 +6,7 @@ import {createMap} from '@map-jr/map-jr-gl';
 const track = {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-73.874, 40.777, 0], [-73.861, 40.785, 150], [-73.846, 40.795, 400], [-73.832, 40.81, 700], [-73.822, 40.83, 1000], [-73.821, 40.85, 1300], [-73.83, 40.87, 1600]]}};
 const plane = {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [-73.83, 40.87, 1600]}};
 
-createMap(document.getElementById('map'), {
+const map = createMap(document.getElementById('map'), {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   initialView: {center: [-73.85, 40.82], zoom: 11.5, pitch: 60, bearing: -20},
   // With heightMode 'absolute', the line and circle layers of the source draw each point at its third coordinate above
