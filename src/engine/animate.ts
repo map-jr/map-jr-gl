@@ -174,7 +174,7 @@ export function chase(this: any, e: {to: number[]; way?: number[]; chase?: [stri
  * follows a point at rest; 2: the point moves.
  */
 export function followLive(this: any, now: number, tr: Transform): number {
-    const fl = this.followed, point: LiveState | undefined = fl && !this.ease && this.live.get(fl[0])?.get(fl[1]);
+    const fl = this.followed, point: LiveState | undefined = fl && (!this.ease || this.ease.keep) && this.live.get(fl[0])?.get(fl[1]);
     if (!point) return 0;
     const at = liveAt(point, now);
     // Projecting the center back to degrees can change it by a rounding error. The engine would then draw
