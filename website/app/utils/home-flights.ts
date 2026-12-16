@@ -245,9 +245,10 @@ function makeParts(dark: boolean) {
       {id: 'flight-focus', type: 'symbol', source: 'focus',
         layout: {'symbol-height-offset': ['get', 'h'], 'symbol-height-anchor': 'absolute', 'icon-image': ICON, 'icon-size': ['*', 1.5, ['get', 'size']], 'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': 'map',
           'icon-pitch-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true}},
+      // (A plane on the ground has its callsign only from zoom 13, where the planes at an airport stand apart.)
       {id: 'flight-callsigns', type: 'symbol', source: 'planes', minzoom: 9.5,
         layout: {'symbol-height-offset': ['get', 'h'], 'symbol-height-anchor': 'absolute', 'text-field': ['get', 'label'], 'text-font': TEXT, 'text-size': 10.5, 'text-anchor': 'top', 'text-offset': [0, 1.3], 'text-allow-overlap': true, 'text-ignore-placement': true},
-        paint: {'text-color': dark ? '#dfe7fa' : '#1d2740', 'text-halo-color': dark ? '#070a12' : '#fff', 'text-halo-width': 1.3, 'text-opacity': ['case', SHOWN, 0.8, 0]}},
+        paint: {'text-color': dark ? '#dfe7fa' : '#1d2740', 'text-halo-color': dark ? '#070a12' : '#fff', 'text-halo-width': 1.3, 'text-opacity': ['step', ['zoom'], ['case', ['all', SHOWN, ['!', ['get', 'ground']]], 0.8, 0], 13, ['case', SHOWN, 0.8, 0]]}},
     ],
     animations: [{layer: 'flight-ring', paint: {'circle-radius': [12, 40], 'circle-stroke-opacity': [0.95, 0]}, duration: 1700, easing: 'ease-out'}],
     interactiveLayers: ['flight-planes'],
@@ -295,7 +296,7 @@ export function flightController(feed: Feed, {map, set, settled, onCard}: {
   function feature(a: Aircraft, s: State, since?: number) {
     const trail = since == null ? undefined : feed.history(a.hex).filter(p => p[0] >= since).map(p => [p[1], p[2], p[3]]);
     return {type: 'Feature', id: feed.id(a.hex), trail, geometry: {type: 'Point', coordinates: [s.lon, s.lat, metersOf(s.alt)]},
-      properties: {h: metersOf(s.alt), color: colorOf(s.alt), shape: classOf(a), size: sizeOf(a), label: nameOf(a), focus: a.hex === selected ? 'yes' : 'no',
+      properties: {h: metersOf(s.alt), ground: s.alt < 0, color: colorOf(s.alt), shape: classOf(a), size: sizeOf(a), label: nameOf(a), focus: a.hex === selected ? 'yes' : 'no',
         rot: s.speed > 15 * feed.speedUp ? s.heading : s.trk, speed: running ? s.speed : 0, heading: s.heading}};
   }
   const planes = () => ({type: 'FeatureCollection', features: [...latest.values()].map(s => feature(feed.info.get(s.hex)!, s, prev.has(s.hex) ? undefined : time - TRACK_SECONDS))});
