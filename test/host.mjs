@@ -3826,7 +3826,10 @@ for (const renderer of renderers) {
             }, {renderer, what});
             const none = await step('none'), noneAsked = asked.splice(0);
             const called = await step('call'), calledAsked = asked.splice(0);
-            check(`[${renderer}] a map without animations does not request the part animate, the first description with them requests it once and draws the live point, reduced motion keeps the first color, and a feature without an id gets a message (#1870)`,
+            const animName = `[${renderer}] a map without animations does not request the part animate, the first description with them requests it once and draws the live point, reduced motion keeps the first color, and a feature without an id gets a message (#1870)`;
+            // (A browser whose worker cannot draw runs the map on the main renderer, so `used` is never `worker`; #4674.)
+            if (renderer === 'worker' && !await workerRenders(page)) skip(animName, noWorkerRender);
+            else check(animName,
                 none.idle && noneAsked.length === 0 && calledAsked.length === 1 && called.centre[1] > 150 && called.centre[0] < 100 && !called.errors.length && called.used === renderer && warned.length === 1, JSON.stringify({none, noneAsked, called, calledAsked, warned}));
         } finally { await animPage.close(); }
 
