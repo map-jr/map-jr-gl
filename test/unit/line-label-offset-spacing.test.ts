@@ -10,6 +10,9 @@ import {buildTile} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 import {CollisionGrid, placeLabels, renderItems} from '../../src/labels/placement.ts';
 import {BASELINE, EM, EstimateShaper} from '../../src/labels/text.ts';
+import * as globe from '../../src/geo/globe.ts';
+import {globeStops} from '../../src/geo/geo.ts';
+import {of} from '../../src/geo/reproject.ts';
 
 const z = 14, tx = 8000, ty = 5000, n = 2 ** z;
 const lngOf = (x: number) => x / n * 360 - 180, latOf = (y: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI;
@@ -19,13 +22,14 @@ const id = {z, x: tx, y: ty, w: 0, key: `${z}/${tx}/${ty}`};
 const R = 0.3, cu = 0.5, cv = 0.5 - R, px = 512 * R;
 const arc = Array.from({length: 41}, (_, i) => (150 - i * 3) * Math.PI / 180).map(t => [lngOf(tx + cu + R * Math.cos(t)), latOf(ty + cv + R * Math.sin(t))]);
 
-function place(offset: number) {
+function place(offset: number, pitch = 0, onGlobe = false) {
     const layer = compileLayer({id: 'r', type: 'symbol', source: 'g', layout: {'symbol-placement': 'line-center', 'text-field': 'Main Street', 'text-size': 16, 'text-offset': [0, offset]}})!;
     const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: arc}} as any), z, tx, ty);
     const labels = buildTile(data, z, [layer], false).labels;
     const tr = new Transform();
     tr.width = 800; tr.height = 600;
-    tr.set([lngOf(tx + 0.5), latOf(ty + 0.5)], z, 0, 0);
+    if (onGlobe) { tr.globe = globe; tr.globeStops = [0, 1]; }
+    tr.set([lngOf(tx + 0.5), latOf(ty + 0.5)], z, 0, pitch);
     const placed = (placeLabels as any)(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), new CollisionGrid());
     assert.equal(placed.length, 1, `text-offset [0, ${offset}]: the text is placed once`);
     return placed[0];
@@ -57,5 +61,56 @@ for (const offset of [-2, 0, 2]) test(`text along a bent line with text-offset [
     for (const b of p.boxes) {
         const d = Math.hypot((b[0] + b[2]) / 2 - ox, (b[1] + b[3]) / 2 - oy);
         assert.ok(Math.abs(d - radius) < 0.5, `a circle is ${d.toFixed(2)} px from the center of the arc, not ${radius}`);
+    }
+});
+
+// The turn of the line between the first and the last glyph, in degrees.
+const turn = (p: any) => (p.curve[p.curve.length - 1] - p.curve[2]) * 180 / Math.PI;
+
+// On a tilted map or the globe the text lies on the ground, and it is spaced along the moved line on the ground, as in MapLibre GL JS,
+// where `placeGlyphAlongLine` works in the plane of the label for any pitch (#4006). Before, it was spaced along the line
+// and moved across it at each glyph, so that it spanned the same piece of the line whatever its offset.
+test('text on the ground of a tilted map or of the globe with text-offset is spaced along the moved line (#4006)', () => {
+    for (const offset of [-2, 0, 2]) {
+        const flat = turn(place(offset)), p = place(offset, 1);
+        assert.ok(p.ground, 'the text lies on the ground');
+        // At a pitch of 1 degree the ground is nearly the screen: the text turns with the line as on the map without tilt.
+        assert.ok(Math.abs(turn(p) - flat) < 0.5, `text-offset [0, ${offset}]: the text turns by ${turn(p).toFixed(2)} degrees at pitch 1, and by ${flat.toFixed(2)} at pitch 0`);
+    }
+    // At a pitch of 50 degrees the text inside the bend spans more of the line than the text outside it (22.7, 17.6 and
+    // 16.3 degrees on the screen; it spanned 17.6 degrees for all three before #4006).
+    const [inside, middle, outside] = [-2, 0, 2].map(o => Math.abs(turn(place(o, 50))));
+    assert.ok(inside > middle + 1 && middle > outside + 0.5, `the text turns by ${inside.toFixed(2)}, ${middle.toFixed(2)} and ${outside.toFixed(2)} degrees at pitch 50`);
+    // On the globe without tilt the text also lies on the ground, and the small arc in the middle of the view is nearly flat.
+    for (const offset of [-2, 0, 2]) {
+        const flat = turn(place(offset)), p = place(offset, 0, true);
+        assert.ok(p.ground, 'the text lies on the globe');
+        assert.ok(Math.abs(turn(p) - flat) < 0.5, `text-offset [0, ${offset}]: the text turns by ${turn(p).toFixed(2)} degrees on the globe, and by ${flat.toFixed(2)} on the map`);
+    }
+});
+
+// In a flat projection that is not conformal, a unit of the tile across the line is longer or shorter on the ground than
+// along it: the moved line takes the shape of the plane, so that text-offset [0, 2] moves 16 px text by 2 em, 32 px, as on
+// Mercator. (Moved by a fixed number of units of the tile, it was 40 px on a north–south line at 60° N in equirectangular,
+// and 30.2 to 34.4 px in equal-earth, #4006.)
+test('text on the ground of a flat projection is moved by text-offset on the ground (#4006)', () => {
+    const tile = {z: 0, x: 0, y: 0, w: 0, key: '0/0/0'};
+    const across = (name: string, lat: number, vertical: boolean, offset: number) => {
+        const layer = compileLayer({id: 't', type: 'symbol', source: 'g', layout: {'symbol-placement': 'line-center', 'text-field': 'AAAAAAAA', 'text-size': 16, 'text-offset': [0, offset], 'text-pitch-alignment': 'map'}})!;
+        const coordinates = vertical ? [[0, lat - 0.6], [0, lat + 0.6]] : [[-0.6, lat], [0.6, lat]];
+        const labels = buildTile(sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates}} as any), 0, 0, 0), 0, [layer], false).labels;
+        const tr = new Transform();
+        tr.width = 800; tr.height = 800;
+        tr.globe = {...globe, ...of(name)} as any; tr.globeStops = globeStops(name);
+        tr.set([0, lat], 7, 0, 0);
+        const p = (placeLabels as any)(tr, renderItems(tr, [tile], () => ({labels})), [layer], new EstimateShaper(), new CollisionGrid())[0];
+        assert.ok(p?.ground, `${name}: the text lies on the ground`);
+        // (The circle in the middle of the text, across the line on the screen.)
+        const b = p.boxes[p.boxes.length >> 1];
+        return vertical ? (b[0] + b[2]) / 2 : (b[1] + b[3]) / 2;
+    };
+    for (const name of ['equirectangular', 'equal-earth']) for (const lat of [0, 60]) for (const vertical of [true, false]) {
+        const d = Math.abs(across(name, lat, vertical, 2) - across(name, lat, vertical, 0));
+        assert.ok(Math.abs(d - 32) < 0.1, `${name}, a ${vertical ? 'north–south' : 'east–west'} line at ${lat}°: the text moves ${d.toFixed(2)} px, not 32`);
     }
 });
