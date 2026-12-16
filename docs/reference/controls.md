@@ -160,10 +160,12 @@ does, and the map stays idle. The first position moves the camera with `zoom` or
 later positions move only the center, so the lock keeps the zoom of that first move. Zoom, bearing and pitch stay free.
 
 A drag, a camera move by `moveTo` and any other move of the center end the lock. The button then shows the state
-"background", and the dot glides to each new position while the camera stays. A pinch near the dot keeps the lock and
-zooms around the dot, as a pinch near the point of [`follow`](description.md#follow-and-onfollowend) does. A click
-locks on the position again, and the next click turns tracking off and removes the dot. With `showUserLocation:
-false`, the map draws neither the dot nor the circle, and the camera still follows the position.
+"background", and the dot glides to each new position while the camera stays. A click locks on the position again,
+and the next click turns tracking off and removes the dot. With `showUserLocation: false`, the map draws neither the
+dot nor the circle, and the camera still follows the position.
+
+A pinch near the dot keeps the lock and zooms around the dot, as a pinch near the point of
+[`follow`](description.md#follow-and-onfollowend) does.
 
 The control adds the source `map-jr-geolocate` and the circle layers `map-jr-geolocate-accuracy`,
 `map-jr-geolocate-shadow` and `map-jr-geolocate-dot` on top of the layers of the style while tracking is on, and adds
