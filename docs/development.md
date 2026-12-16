@@ -872,17 +872,15 @@ A document that is not a page of the user docs has one place, by its kind. `pnpm
 | Kind | Place |
 |---|---|
 | A fault, a decision or a short proposal | Its issue. The body is the current state. |
-| A design that is too long for an issue | `docs/development/design/<issue>-<name>.md`. The pull request that adds it names the issue. |
+| A design | The body of its issue. A design with several parts goes into a tracking issue, with one issue for each part. It is never a file. |
 | Measurements or a triage table | The pull request. A table that a script or a page of `docs/` reads is a file of `docs/development/`. |
 | A note for contributors (a tool, a process, a format) | `docs/development.md`, or a file of `docs/development/` when it is longer than a section. |
 | The state of a coordinator, or a handoff | The coordination issue. It is never a file. |
 | Scratch (a draft, a log, a plan of one session) | The scratchpad of the session or `.cache/agents/`. It is never committed. |
 | A lesson for agents | A section of `docs/agents/coordinating.md` or `docs/agents/worker-brief.md`. `docs/agents/` gets no new file. |
 
-A design is deleted when its feature ships. The pull request that ships the last part moves what stays true into
-`docs/reference/` and `docs/development.md`, and deletes the file; the history is in git and in the issue. A design
-whose issue is closed as not planned is deleted in the pull request that closes it. After a batch, the coordinator
-lists the files of `docs/development/design/` and files an issue for each one whose issue is closed.
+When a feature ships, its pull request moves what stays true from the design into `docs/reference/` and
+`docs/development.md`.
 
 A new markdown file at the root of `docs/`, a new folder of `docs/` and a new file of `docs/agents/` need the owner,
 because each one changes the lists of `scripts/docs-places.mjs`.
