@@ -21,6 +21,23 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
         check('maplibre-compat: map.renderer is undefined before the map has loaded and \'worker\' or \'main\' after (#1222)',
             r.before === 'undefined' && (r.after === 'worker' || r.after === 'main'), JSON.stringify(r));
     }
+    // #4062: getCanvas().clientWidth and clientHeight are the size of the container at a pixel ratio of 2, as in MapLibre GL JS.
+    {
+        const pg = await browser.newPage({viewport: {width: 400, height: 300}, deviceScaleFactor: 2});
+        await pg.goto(page.url());
+        const r = await pg.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 1, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(res => { m.on('load', res); setTimeout(res, 15000); });
+            const c = m.getCanvas(), out = {w: c.clientWidth, h: c.clientHeight, bw: c.width, dpr: devicePixelRatio};
+            m.remove(); el.remove();
+            return out;
+        }, mode);
+        await pg.close();
+        check(`${mode}: maplibre-compat getCanvas().clientWidth and clientHeight are the size of the container at a pixel ratio of 2 (#4062)`,
+            r.dpr === 2 && r.w === 200 && r.h === 150 && r.bw === 400, JSON.stringify(r));
+    }
     // once('idle') inside a `load` listener that adds a source (#247): the idle comes after the source is loaded, and
     // a query then finds its feature, as in MapLibre GL JS.
     {
