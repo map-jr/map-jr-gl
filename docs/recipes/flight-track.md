@@ -119,10 +119,9 @@ const map = new Map({
 });
 
 map.on('load', () => {
-  // With heightMode 'absolute' (a draft of the MapLibre style specification),
-  // the line and circle layers of the source draw each point at its third
-  // coordinate above sea level. MapLibre GL JS 6 does not know the option and
-  // does not add this source.
+  // With heightMode 'absolute', the line and circle layers of the source draw
+  // each point at its third coordinate above sea level. The source "shadow" has
+  // no heightMode, so the same line lies on the ground.
   map.addSource('flight', {
     type: 'geojson',
     heightMode: 'absolute',
@@ -505,8 +504,6 @@ export default function FlightTrack() {
   [`sources`](../reference/description.md#sources), and the key of [`data`](../reference/description.md#data) with the
   same id gives its features. In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), `addSource` takes it.
 - The circle layer has a filter for points: a `circle` layer also draws a circle at each point of a line.
-- `heightMode` is a draft of the MapLibre style specification. MapLibre GL JS 6 does not know it: it does not load a
-  style with it, and its `addSource` does not add the source.
 
 ## Variations
 
@@ -563,5 +560,3 @@ const callsign = {
 - [`heightMode`](../reference/description.md#heightmode) for the values and what stays on the ground.
 - [The trail of a live point](../reference/description.md#the-trail-of-a-live-point) for a track that grows as the
   plane moves.
-- [The GeoJSON option `heightMode`](../reference/maplibre-differences.md#the-geojson-option-heightmode) for how this
-  library differs from MapLibre GL JS.

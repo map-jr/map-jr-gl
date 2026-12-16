@@ -319,9 +319,6 @@ See [Draw a flight track in the air](../recipes/flight-track.md) for an example 
   line, which gives the warning [E4694](messages.md#e4694). Vector tiles have no third coordinate. No layer property
   sets a height yet.
 - **Mistakes.** The development build reports another value of `heightMode` with the values it takes.
-- **In MapLibre GL JS.** MapLibre GL JS 6 does not know the option: it reports `unknown property "heightMode"` as an
-  error and does not load a style that has it, and its `addSource` does not add such a source. Leave the option out
-  of a style that must also load there.
 
 ## `layers`
 
