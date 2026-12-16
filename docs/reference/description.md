@@ -966,7 +966,7 @@ setInterval(() => map.patch({data: {car: located(nextPosition())}}), 1000);
 
 `follow` names a point of a [`live`](#live) source. While it is set, the center of the camera is that point in every
 frame, in the same frame as the point is drawn, so the point does not shake on the screen. Zoom, bearing and pitch
-stay free: the wheel and a pinch near the point zoom around the point.
+stay free, and a move that changes only them happens around the point.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -1003,8 +1003,14 @@ const map = createMap(
 );
 ```
 
-- A drag, a call of `moveTo` and a new [`view`](#view-and-onviewchange) with another center end the follow. The map
-  then calls `onFollowEnd`. The wheel, a tap and a pinch near the point do not end it.
+- A move that sets the center ends the follow, and the map then calls `onFollowEnd`. These moves are a drag, an arrow
+  key without Shift (it pans), a call of `moveTo` with `center` or `bounds`, and a new
+  [`view`](#view-and-onviewchange) with another center.
+- A move that sets no center keeps the follow and zooms, turns or tilts the map around the point. These moves are the
+  wheel, a pinch near the point, the zoom buttons and the compass of [`navigation()`](controls.md#navigation) (a click
+  or a drag), the keys `+` and `-`, Shift with an arrow key, a double click or a double tap, a tap with two fingers, and
+  a call of `moveTo` without `center` and `bounds`. A double click zooms around the point and not around the pointer.
+- During the move of `follow` to the point (see below), each move of the camera ends the follow.
 - A pinch is near the point when the distance from the point to the midpoint of the two fingers, where they land,
   is at most half the distance between the fingers or a quarter of the smaller side of the map, whichever is larger.
   Such a pinch zooms the map, and turns it when the fingers turn, around the point. It does not pan, and its zoom
@@ -1060,7 +1066,7 @@ map.update(
 );
 ```
 
-- A drag or a call of `moveTo` during the move ends the follow, as after it.
+- Any move of the camera during the move ends the follow, also one that sets no center.
 - `follow: null` during the move lets the move finish at the last place that it aimed at, and ends nothing else.
 - `padding` is not an option of `follow`: the `padding` of the description applies, as for `moveTo`.
 - A change of `follow` starts the move again, also when only an option of the move changes.

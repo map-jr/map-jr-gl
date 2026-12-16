@@ -205,6 +205,63 @@ export default async function gestures({page, mode}) {
         nearPinch.errors > 20 && nearPinch.most < 3 && nearPinch.zoomed > 1 && nearPinch.ended === 0, JSON.stringify(nearPinch));
     check(`[${mode}] follow: a pinch far from the followed point zooms around the fingers and ends the follow with onFollowEnd (#4697)`,
         farPinch.zoomed > 1 && farPinch.ended === 1 && typeof farPinch.endedAt === 'number' && farPinch.slip < 3 && farPinch.last > 10, JSON.stringify(farPinch));
+    // #4698: while the camera follows a moving point, a move that sets no center keeps the follow and happens around the
+    // point: the zoom buttons, the compass (a click and a drag), the keys `+`, `-` and Shift with an arrow, and a double click
+    // away from the point. An arrow key without Shift pans, and ends the follow. The point drives east at 100 m/s, as in the
+    // check of #4697, and each step gives the largest distance between the center and the true position of the point
+    // during the step (`most`, meters), the zoom, the bearing and the count of `onFollowEnd`.
+    const followControls = async () => {
+        const p = await browser.newPage({viewport: {width: 600, height: 400}});
+        try {
+            await p.goto(`${origin}/bench`);
+            return await p.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.js'), {navigation} = await import('/dist/controls.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
+                const LNG = 10, SPEED = 100, M = 40075016.686 / 360, wait = ms => new Promise(r => setTimeout(r, ms));
+                let T0 = 0, ended = 0, errors = [];
+                const truth = now => LNG + SPEED * (now - T0) / 1000 / M;
+                const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 90}, geometry: {type: 'Point', coordinates: [truth(performance.now()), 0]}});
+                const host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer, attribution: false, initialView: {center: [LNG, 0], zoom: 16},
+                    sources: {car: {type: 'geojson', live: {glide: 1000, extrapolate: 20000}}}, layers: [{id: 'car', type: 'circle', source: 'car'}], data: {car: {type: 'FeatureCollection', features: []}},
+                    controls: [navigation()], follow: {source: 'car', id: 'car'}, onFollowEnd: () => { ended++; }});
+                await new Promise((resolve, reject) => { const t = setTimeout(() => reject(new Error('no idle within 20 s')), 20000), off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(t); off(); resolve(); } }); if (host.state.get().idle) { clearTimeout(t); resolve(); } });
+                T0 = performance.now();
+                host.patch({data: {car: located()}});
+                // (The blend of `glide` to the path of the point ends after 1 s.)
+                await wait(1500);
+                const off = host.state.subscribe(s => s.view.center, c => { const at = host._map.cameraAt - Date.now() + performance.now(); errors.push(Math.abs(c[0] - truth(at)) * M); });
+                const c = host._map.getCanvas(), button = name => el.querySelector(`.map-jr-ctrl-${name}`), steps = {};
+                const key = (k, shiftKey = false) => c.dispatchEvent(new KeyboardEvent('keydown', {key: k, shiftKey, bubbles: true, cancelable: true}));
+                const pointer = (target, type, x, y) => target.dispatchEvent(new PointerEvent(type, {pointerId: 9, pointerType: 'mouse', isPrimary: true, clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true}));
+                const step = async (name, act) => {
+                    errors = [];
+                    await act();
+                    await wait(800);
+                    const v = host.state.get().view;
+                    steps[name] = {most: +Math.max(...errors).toFixed(1), reports: errors.length, zoom: +v.zoom.toFixed(2), bearing: +v.bearing.toFixed(1), ended};
+                };
+                await step('zoomIn', () => button('zoom-in').click());
+                await step('zoomOut', () => button('zoom-out').click());
+                await step('shiftLeft', () => key('ArrowLeft', true));
+                await step('compass', () => button('compass').click());
+                await step('plus', () => key('+'));
+                await step('minus', () => key('-'));
+                // (A drag of 50 px to the left on the compass turns the map by 20°: 0.4° a pixel.)
+                await step('compassDrag', async () => { const b = button('compass'), r = b.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2; pointer(b, 'pointerdown', x, y); for (let i = 1; i <= 5; i++) { await wait(20); pointer(b, 'pointermove', x - i * 10, y); } pointer(b, 'pointerup', x - 50, y); });
+                // (A double click at (80, 70), far from the point at the center: the zoom is around the point.)
+                await step('dblclick', () => { pointer(c, 'pointerdown', 80, 70); c.dispatchEvent(new MouseEvent('dblclick', {clientX: 80, clientY: 70, bubbles: true, cancelable: true})); pointer(c, 'pointerup', 80, 70); });
+                await step('arrow', () => key('ArrowRight'));
+                off();
+                const out = {steps, renderer: host.state.get().renderer};
+                host.destroy(); el.remove();
+                return out;
+            }, mode);
+        } catch (e) { return {error: String(e)}; } finally { await p.close(); }
+    };
+    const fc = await followControls(), fs = fc.steps ?? {}, kept = (s, zoom, bearing) => !!s && s.most < 3 && s.reports > 5 && Math.abs(s.zoom - zoom) < 0.02 && Math.abs(s.bearing - bearing) < 0.5 && s.ended === 0;
+    check(`[${mode}] follow: the zoom buttons and a click on the compass zoom or turn around the followed point and call no onFollowEnd (#4698)`,
+        kept(fs.zoomIn, 17, 0) && kept(fs.zoomOut, 16, 0) && kept(fs.shiftLeft, 16, -15) && kept(fs.compass, 16, 0), JSON.stringify(fc));
+    check(`[${mode}] follow: the keys + and - and Shift with an arrow, a drag of the compass and a double click keep the follow around the point, and an arrow key pans and ends it (#4698)`,
+        kept(fs.plus, 17, 0) && kept(fs.minus, 16, 0) && kept(fs.compassDrag, 16, 20) && kept(fs.dblclick, 17, 20) && fs.arrow?.ended === 1, JSON.stringify(fc));
     // #3837: a touch that ends with touchend and no pointerup or pointercancel (Safari on iOS) does not stay down: the next
     // touch of one finger drags the map and does not pinch against the lost finger. The touch identifiers are the pointer ids
     // as in WebKit, and then other numbers, as in Chromium.
