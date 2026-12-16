@@ -15,3 +15,7 @@ test('the chunk of the map has no member of Marker or Popup that only the compat
         assert.ok(compat.includes(name + '('), `map-jr-gl-maplibre-compat.js has no ${name}`);
     }
 });
+
+test('the compat Popup has no getBox, which MapLibre GL JS does not have (#4689)', () => {
+    assert.ok(!read('map-jr-gl-maplibre-compat.js').includes('getBox('), 'map-jr-gl-maplibre-compat.js has getBox');
+});

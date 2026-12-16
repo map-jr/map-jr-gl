@@ -106,13 +106,6 @@ export class Popup extends CorePopup {
     setMaxWidth(maxWidth: string) { this.options.maxWidth = this.box.style.maxWidth = maxWidth; return this; }
     /** The CSS max-width of the box while the popup is on the page (default `'240px'`), and `undefined` otherwise, as in MapLibre GL JS. */
     getMaxWidth() { return this.isOpen() && this.el.parentNode ? this.box.style.maxWidth : undefined; }
-    /** The popup's box relative to the map position it points at, in pixels: [left, top, right, bottom]. */
-    getBox(): [number, number, number, number] | null {
-        if (!this.map || !this.lngLat) return null;
-        const el = this.map.getContainer(), r = this.box.getBoundingClientRect(), c = el.getBoundingClientRect(), p = this.map.project(this.lngLat);
-        const sx = c.width / el.offsetWidth || 1, sy = c.height / el.offsetHeight || 1;
-        return [(r.left - c.left) / sx - p.x, (r.top - c.top) / sy - p.y, (r.right - c.left) / sx - p.x, (r.bottom - c.top) / sy - p.y];
-    }
     getElement() { return this.el; }
     addClassName(name: string) { this.el.classList.add(name); }
     removeClassName(name: string) { this.el.classList.remove(name); }
