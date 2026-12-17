@@ -108,3 +108,67 @@ test('a label on the ground of the globe is placed when its anchor is behind the
     assert.deepEqual(place(true, line(82), [0, 0], 0.8, 400, 0, true, {...extra, 'text-pitch-alignment': 'viewport'}), [], 'text on the screen is hidden');
     assert.deepEqual(place(true, line(100), [0, 0], 0.8, 400, 0, true, extra), [], 'the label at 100° E is hidden');
 });
+
+test('a glyph along a line on the ground of the globe has the shape that MapLibre GL JS gives it at each corner (#4790)', () => {
+    // The parallel at 40° S, seen from (0, 0) at zoom 0, with text of 30 pixels. The sphere is 163 pixels across, so a
+    // glyph covers about 15 degrees of latitude. MapLibre GL JS projects each corner of a glyph from the tile, at the
+    // size of the text on the sphere at the glyph (`projectionScaling` of its shader): one pixel of the glyph is
+    // 1 / cos 40° pixels of Mercator at zoom 0 in the tile. The map draws a glyph from its origin, its steps and its second order (`ground`,
+    // `second`). Here each corner of the box of one em by one em on the baseline goes where that projection puts it.
+    const tr = new Transform();
+    tr.width = 256; tr.height = 256; tr.globe = globe; tr.globeStops = [0, 1];
+    tr.set([0, 0], 0, 0, 0);
+    const [p] = place(true, [[-30, -40], [30, -40]], [0, 0], 0, 256, 0, true, {'text-field': 'HH', 'text-size': 30, 'symbol-spacing': 1000});
+    assert.ok(p?.ground, 'the text lies on the sphere');
+    const unit = 1 / tr.tileScale(0) / Math.cos(40 * Math.PI / 180), em = p.size, at = (u: number, v: number) => tr.projectTile(id, u, v);
+    let worst = 0;
+    for (let i = 0; i < p.curve.length / 3; i++) {
+        const ox = p.x + p.curve[i * 3], oy = p.y + p.curve[i * 3 + 1], a = p.curve[i * 3 + 2], g = p.ground.slice(i * 3, i * 3 + 3), q = p.second?.slice(i * 6, i * 6 + 6) ?? [0, 0, 0, 0, 0, 0];
+        // (The origin of the glyph in the tile: the point that the projection puts at the origin, found by Newton's method.)
+        let u = p.src.x, v = p.src.y;
+        for (let k = 0; k < 20; k++) {
+            const [x, y] = at(u, v), [xu, yu] = at(u + 1, v), [xv, yv] = at(u, v + 1), j11 = xu - x, j12 = xv - x, j21 = yu - y, j22 = yv - y, det = j11 * j22 - j12 * j21;
+            u += (j22 * (ox - x) - j12 * (oy - y)) / det; v += (j11 * (oy - y) - j21 * (ox - x)) / det;
+        }
+        // (The text reads from west to east here: x of the glyph runs east in the tile, and y runs south.)
+        for (const [cx, cy] of [[0, -em], [em, -em], [0, 0], [em, 0]]) {
+            const x = ox + cx * Math.cos(a) * g[0] + cy * g[1] + q[0] * cx * cx + q[2] * cx * cy + q[4] * cy * cy;
+            const y = oy + cx * Math.sin(a) * g[0] + cy * g[2] + q[1] * cx * cx + q[3] * cx * cy + q[5] * cy * cy;
+            const [ex, ey] = at(u + cx * unit, v + cy * unit);
+            worst = Math.max(worst, Math.hypot(x - ex, y - ey));
+        }
+    }
+    assert.ok(worst < 1, `each corner is within a pixel of where MapLibre GL JS puts it: ${worst.toFixed(2)} pixels at most`);
+});
+
+test('text that text-offset moves inside a corner of a line on the globe follows the line divided as in MapLibre GL JS (#4790)', () => {
+    // A line with two corners at 20° S and 20° N, seen from (0, 0) at zoom 0 and turned by 20 degrees, with text moved one
+    // em into the corners (the render test text-keep-upright/line-placement-true-offset on the globe). MapLibre GL JS
+    // divides the line of a symbol on the globe where it crosses a side of a cell, 512 cells across a tile of zoom 0
+    // (`subdivideVertexLine`), and the line that `text-offset` moves bends at each point, so the glyphs near a corner lie
+    // elsewhere than along the line without the points. The labels of the line are placed as on the line with those points.
+    const line = [[-20, -20], [20, -20], [20, 20], [-20, 20]], extra = {'symbol-spacing': 3, 'text-field': 'AB', 'text-keep-upright': true, 'text-offset': [0.2, -1], 'text-allow-overlap': true, 'text-ignore-placement': true};
+    const layer = compileLayer({id: 't', type: 'symbol', source: 'g', layout: {'symbol-placement': 'line', 'text-size': 16, ...extra}})!;
+    const labels = buildTile(sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: line}} as any), 0, 0, 0), 0, [layer], false).labels;
+    // (The same line with the points where it crosses a side of a cell, which has 4096 / 512 = 8 units of the tile here.)
+    const divided = labels.t.map((l: any) => {
+        const line = l.line, out = [line[0], line[1]];
+        for (let i = 2; i < line.length; i += 2) {
+            const [x0, y0, x1, y1] = line.slice(i - 2, i + 2), at: number[][] = [];
+            for (let c = 8 * (Math.floor(Math.min(x0, x1) / 8) + 1); c < Math.max(x0, x1); c += 8) at.push([(c - x0) / (x1 - x0), c, y0 + (y1 - y0) * (c - x0) / (x1 - x0)]);
+            for (let c = 8 * (Math.floor(Math.min(y0, y1) / 8) + 1); c < Math.max(y0, y1); c += 8) at.push([(c - y0) / (y1 - y0), x0 + (x1 - x0) * (c - y0) / (y1 - y0), c]);
+            for (const [, x, y] of at.sort((a, b) => a[0] - b[0])) out.push(x, y);
+            out.push(x1, y1);
+        }
+        return Object.assign(Object.create(Object.getPrototypeOf(l)), l, {line: out});
+    });
+    const run = (list: unknown[]) => {
+        const tr = new Transform();
+        tr.width = 256; tr.height = 256; tr.globe = globe; tr.globeStops = [0, 1];
+        tr.set([0, 0], 0, 20, 0);
+        return (placeLabels as any)(tr, renderItems(tr, [id], () => ({labels: {t: list}})), [layer], new EstimateShaper(), new CollisionGrid()).map((p: any) => p.curve.map((c: number) => +c.toFixed(3)));
+    };
+    const plain = run(labels.t), cells = run(divided);
+    assert.ok(cells.length > 2, `the labels are placed: ${cells.length}`);
+    assert.deepEqual(plain, cells);
+});

@@ -91,6 +91,11 @@ export interface Placed {
      * scale is 0 for a glyph behind the horizon of the globe, which is not drawn.
      */
     ground?: number[];
+    /**
+     * With `ground`, for each glyph: the second order of the ground in pixels of the glyph from its origin, as x, y pairs
+     * on the screen for x², x times y and y² (six numbers; see `glyphSecond`).
+     */
+    second?: number[];
     /** Text on the ground along a line whose anchor was behind the horizon of the globe at placement (#2686). */
     behind?: boolean;
     /**
@@ -356,12 +361,15 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
         const nc = c.nc!, dcv = d.curve && d.curve.length === nc ? d.curve : (d.curve = new Array(nc));
         for (let i = 0; i < nc; i++) dcv[i] = c.curve[i];
         if (c.ground) { const ng = c.ng!, dgr = d.ground && d.ground.length === ng ? d.ground : (d.ground = new Array(ng)); for (let i = 0; i < ng; i++) dgr[i] = c.ground[i]; } else d.ground = undefined;
+        if (c.second) { const ns = c.ng! * 2, dsc = d.second && d.second.length === ns ? d.second : (d.second = new Array(ns)); for (let i = 0; i < ns; i++) dsc[i] = c.second[i]; } else d.second = undefined;
         d.size = (flat ? size / persp / persp : size) * fit; }
     else {
         // (Ground text: the size above gives the length of the glyphs, and the triples of `ground` only their direction.)
         const cc = sc * kc, cs = ss * kc;
         if (curve && dc) for (let i = 0; i < curve.length; i += 3) { const cx = curve[i], cy = curve[i + 1]; dc[i] = cx * cc - cy * cs; dc[i + 1] = cx * cs + cy * cc; dc[i + 2] = curve[i + 2] + (rotate && !p.glyphsUp ? st : 0); }
         if (ground && dg && (rotate || turned)) for (let i = 0; i < ground.length; i += 3) { const cx = ground[i + 1], cy = ground[i + 2], tg = p.glyphsUp ? 0 : ss, cg = p.glyphsUp ? 1 : sc; dg[i] = ground[i]; dg[i + 1] = cx * cg - cy * tg; dg[i + 2] = cx * tg + cy * cg; }
+        // (The second order of the ground turns as the steps do.)
+        if (p.second && d.second && (rotate || turned)) for (let i = 0; i < p.second.length; i += 2) { const cx = p.second[i], cy = p.second[i + 1]; d.second[i] = cx * sc - cy * ss; d.second[i + 1] = cx * ss + cy * sc; }
     }
     if (view !== undefined && p.follow) d.view = view;
     if (p.frame && d.frame && (rotate || turned)) turnFrame(p.frame, d.frame, gc, gs);
@@ -809,7 +817,7 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
                         if (list) list.push(a[0], a[1]); else cells.set(key, [a[0], a[1]]);
                     }
                     const one = labelShape(l);
-                    one.x = a[0]; one.y = a[1]; one.angle = a[2]; one.len = a[3]; one.line = undefined;
+                    one.x = a[0]; one.y = a[1]; one.angle = a[2]; one.len = a[3]; one.line = undefined; one.globePath = undefined;
                     if (a.length > 4) { one.pathIndex = a[4]; one.path = a.slice(5); }
                     out.push(one);
                     made++;
@@ -1289,7 +1297,7 @@ export function* placing(
                         // (Its boxes go into the grid after its icon is placed: as in MapLibre, an icon is not blocked by its own text.)
                         bentBoxes = l.ignore ? NO_CIRCLES : curved.boxes;
                         const key = labelKey(L.id, l, it.id, true);
-                        bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up || undefined, ground: curved.ground, behind: behind || undefined, key, layer: L.id, tile: it.id, ax, ay, depth, line: lineAngle, follow: size / persp, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, boxes: curved.boxes};
+                        bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up || undefined, ground: curved.ground, second: curved.second, behind: behind || undefined, key, layer: L.id, tile: it.id, ax, ay, depth, line: lineAngle, follow: size / persp, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, boxes: curved.boxes};
                         // (No icon: the text is all. With an icon, the icon is found below, as for other text.)
                         if (!meta) { if (shaper.commit?.(shaped!) === false) continue; for (let i = 0; i < bentBoxes.length; i++) grid.insertBox(bentBoxes[i]); out.push(bent); continue; }
                     } else if (behind) continue;
@@ -1573,7 +1581,9 @@ export class LineLists {
     xs: number[] = []; ys: number[] = []; us: number[] = []; vs: number[] = []; cum: number[] = [];
     /** The points of the line on the screen moved across it by `text-offset`, and in the tile for text on the ground (see `followLine`). */
     ox: number[] = []; oy: number[] = []; ou: number[] = []; ov: number[] = [];
-    curve: number[] = []; ground: number[] = []; mids: number[] = []; at: number[] = []; path: number[] = []; along: number[] = [];
+    curve: number[] = []; ground: number[] = []; second: number[] = []; mids: number[] = []; at: number[] = []; path: number[] = []; along: number[] = [];
+    /** The second order of the ground at the glyph in work, and the frame of the glyph from it (see `glyphSecond`). */
+    q = new Float64Array(6); sg = new Float64Array(12);
     /** Text in a column (see `columnSteps`): the step of each glyph down the column, and 1 for a glyph that stands upright. */
     va: number[] = []; vu: number[] = [];
     pt: [number, number, number] = [0, 0, 0];
@@ -1674,6 +1684,44 @@ const hiddenAt = (tr: Transform, id: TileID, u: number, v: number) => {
 };
 
 /**
+ * The path of the label `l` of a tile of the zoom `z`, divided as MapLibre GL JS divides the line of a symbol on the
+ * globe (`subdivideVertexLine` with the granularity of lines of the globe, 512 cells across a tile of zoom 0 and half as
+ * many for each further zoom level): a point is added where the line crosses a side of a cell. And the index of the
+ * anchor in it. Text that `text-offset` moves follows the moved line, which bends at each point, so near a corner of
+ * the line MapLibre GL JS places the glyphs along the moved pieces of the divided line (#4790). Kept on the label.
+ */
+function globePath(l: LabelSrc, z: number): [number[], number] {
+    if (l.globePath) return l.globePath;
+    const path = l.path!, n = path.length / 2, cell = EXTENT / Math.max(Math.floor(512 / 2 ** z), 1), out = [path[0], path[1]];
+    let index = 0;
+    for (let i = 1; i < n; i++) {
+        const x0 = path[i * 2 - 2], y0 = path[i * 2 - 1], x1 = path[i * 2], y1 = path[i * 2 + 1], at: number[][] = [];
+        // (A point on a side of a cell has the coordinate of that side, as in MapLibre GL JS.)
+        for (let g = Math.floor(Math.min(x0, x1) / cell) + 1; g * cell < Math.max(x0, x1); g++) { const t = (g * cell - x0) / (x1 - x0); at.push([t, g * cell, y0 + (y1 - y0) * t]); }
+        for (let g = Math.floor(Math.min(y0, y1) / cell) + 1; g * cell < Math.max(y0, y1); g++) { const t = (g * cell - y0) / (y1 - y0); at.push([t, x0 + (x1 - x0) * t, g * cell]); }
+        at.sort((a, b) => a[0] - b[0]);
+        for (const [, x, y] of at) out.push(x, y);
+        out.push(x1, y1);
+        if (i === l.pathIndex) index = out.length / 2 - 1;
+    }
+    return l.globePath = [out, index];
+}
+/**
+ * Puts the second order `q` of the ground at a point of a line (see `followLine`) into the frame of a glyph whose origin
+ * is (oa, ob) pixels along and across the line from that point, where (gx, gy) and (hx, hy) are the steps of one pixel
+ * along and across on the screen. Writes into `out` the move of the origin on the screen, the steps along and across at
+ * the origin, and the second order in the pixels of the glyph (x², xy and y², each for x and y on the screen), as
+ * `second` of gl.ts reads it. The x of a glyph that stands upright in a column (`col`) runs against the step across,
+ * and its y runs along the step along.
+ */
+function glyphSecond(q: Float64Array, oa: number, ob: number, gx: number, gy: number, hx: number, hy: number, col: boolean, out: Float64Array) {
+    out[0] = q[0] * oa * oa + q[2] * oa * ob + q[4] * ob * ob; out[1] = q[1] * oa * oa + q[3] * oa * ob + q[5] * ob * ob;
+    out[2] = gx + 2 * q[0] * oa + q[2] * ob; out[3] = gy + 2 * q[1] * oa + q[3] * ob;
+    out[4] = hx + q[2] * oa + 2 * q[4] * ob; out[5] = hy + q[3] * oa + 2 * q[5] * ob;
+    const a = col ? 4 : 0, c = col ? 0 : 4, t = col ? -1 : 1;
+    out[6] = q[a]; out[7] = q[a + 1]; out[8] = t * q[2]; out[9] = t * q[3]; out[10] = q[c]; out[11] = q[c + 1];
+}
+/**
  * Lays one line of text along a label's path. Returns each glyph's start point (relative to the anchor) and angle, plus
  * collision circles, or null when the text does not fit. As in MapLibre GL JS, `text-max-angle` is tested only where the
  * anchors are found (`anchorDistances`), and not here (#1017). `fit` scales each glyph about its place on the line, for a
@@ -1684,8 +1732,10 @@ const hiddenAt = (tr: Transform, id: TileID, u: number, v: number) => {
 function followLine(
     tr: Transform, it: RenderItem<unknown>, l: LabelSrc, line: ShapedLine, s: number, ax: number, ay: number, w: number, h: number, flat = 0, fit = 1, up = false,
     F = new LineLists(), circles = true,
-): {curve: number[]; ground?: number[]; boxes: Circle[]; nc?: number; ng?: number; col: boolean} | null {
-    const path = l.path!, n = path.length / 2;
+): {curve: number[]; ground?: number[]; second?: number[]; boxes: Circle[]; nc?: number; ng?: number; col: boolean} | null {
+    // (On the globe, and not in a flat projection, the path of text on the ground is divided as in MapLibre GL JS: see
+    // `globePath`. Its glyphs then also have the second order of the sphere: see `glyphSecond`.)
+    const sphere = !!flat && tr.globeness > 0 && !tr.globe!.stretch, [path, pathIndex] = sphere ? globePath(l, it.id.z) : [l.path!, l.pathIndex!], n = path.length / 2;
     // On the globe the ground has the scale of the sphere at the anchor (MapLibre GL JS's `getPitchedTextCorrection`):
     // the cosine of the latitude of the anchor over that of the center, mixed with Mercator by the globeness.
     const round = flat ? tr.globeness : 0, anchorCos = cosLat(it.id, l.y);
@@ -1702,7 +1752,7 @@ function followLine(
     // MapLibre GL JS (`placeGlyphAlongLine`), the line has to reach the center of the first and of the last glyph, not
     // their outer edges (#2662).
     let before = 0, total = 0;
-    for (let i = 1; i < n; i++) { const d = Math.hypot(path[i * 2] - path[i * 2 - 2], path[i * 2 + 1] - path[i * 2 - 1]); total += d; if (i <= l.pathIndex!) before += d; }
+    for (let i = 1; i < n; i++) { const d = Math.hypot(path[i * 2] - path[i * 2 - 2], path[i * 2 + 1] - path[i * 2 - 1]); total += d; if (i <= pathIndex) before += d; }
     let ad = line.advances;
     const edge = Math.min(ad[0], ad[ad.length - 1]) * s;
     // (Text that `text-offset` moves across the line follows the moved line, which is longer than the line outside a
@@ -1710,12 +1760,13 @@ function followLine(
     if (!l.offset[1] && !l.offset[0] && Math.min(before, total - before) * it.scale * g * reach < (w - edge) * (flat || s) / s / 2 - 1e-3) return null;
     // The points of the line: on the screen, and in the tile (for lengths on the ground). (The lists of `F` have the first
     // `n` points; they are written by index and never shortened, so that they keep their room from one label to the next.)
-    const xs = F.xs, ys = F.ys, us = F.us, vs = F.vs, cum = F.cum;
+    const xs = F.xs, ys = F.ys, us = F.us, vs = F.vs, cum = F.cum, Q = F.q, SG = F.sg;
     for (let i = 0; i < n; i++) { const u = path[i * 2], v = path[i * 2 + 1], p = tr.projectTile(it.id, u, v, undefined, F.pt); xs[i] = p[0]; ys[i] = p[1]; us[i] = u; vs[i] = v; }
-    let anchorIndex = l.pathIndex!;
+    let anchorIndex = pathIndex;
     // Distances along the line. Flat text is measured on the ground, in pixels of the map without tilt: each glyph then
     // takes the length on the screen that its piece of ground has.
     const k = flat && it.scale * g, size = flat || s;
+    const bend = sphere && !!k;
     const measure = (X: number[], Y: number[], U: number[], V: number[]) => {
         cum[0] = 0;
         for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + (k ? onGround(tr, it, sm, U[i - 1], V[i - 1], U[i] - U[i - 1], V[i] - V[i - 1]) * k : Math.hypot(X[i] - X[i - 1], Y[i] - Y[i - 1]));
@@ -1803,8 +1854,8 @@ function followLine(
     const lift = line.scale ? line.top! - h / s / 2 + l.lineHeight * EM * line.scale / 2 + BASELINE * EM * (line.scale - 1) : 0;
     const drop = ((BASELINE + v * l.lineHeight) * EM + lift) * size;
     // (The first `nc`, `ng`, `nm` and `ns` numbers of these lists: `mids` has the center of each glyph, and `at` its distance along the line.)
-    const curve = F.curve, ground = F.ground, mids = F.mids, at = F.at;
-    let nc = 0, ng = 0, nm = 0;
+    const curve = F.curve, ground = F.ground, second = F.second, mids = F.mids, at = F.at;
+    let nc = 0, ng = 0, nm = 0, ns = 0;
     // (The first glyph and the length of the longest run of glyphs in front of the horizon, and of the current run.)
     let seg = 1, pen = start, bx = 0, by = 0, from = 0, most = 0, run = 0;
     for (let i = 0; i < ad.length; i++) {
@@ -1834,11 +1885,25 @@ function followLine(
             const r = Math.hypot(mu[seg] - mu[seg - 1], mv[seg] - mv[seg - 1]) / (Math.hypot(us[seg] - us[seg - 1], vs[seg] - vs[seg - 1]) || 1) / len;
             const tu = (us[seg] - us[seg - 1]) * r, tv = (vs[seg] - vs[seg - 1]) * r, e = sm ? 1 : 16, tl = Math.hypot(tu, tv);
             const [ux, uy, vx, vy] = groundSteps(sm && stretchIn(tr, it, pu, pv), tu / (tl || 1), tv / (tl || 1)), j = tl && tl / Math.hypot(ux, uy) * e;
+            // (The steps go to both sides of the glyph, and their mean is the step at the glyph, as in `groundFrame`. A step
+            // of `e` pixels to one side is far from the glyph on the globe at a low zoom: a step across a line at 40 degrees
+            // south toward the pole made the glyphs 20% shorter than MapLibre GL JS draws them, #4790.)
             const m = heightAt(tr, it, pu, pv), [px, py] = tr.projectTile(it.id, pu, pv, m), [fx, fy] = tr.projectTile(it.id, pu + tu * e, pv + tv * e, m), [qx, qy] = tr.projectTile(it.id, pu + vx * j, pv + vy * j, m);
+            const [lx, ly] = tr.projectTile(it.id, pu - tu * e, pv - tv * e, m), [ox, oy] = tr.projectTile(it.id, pu - vx * j, pv - vy * j, m);
             // (On the globe a step in the tile is shorter on the sphere where the latitude is higher. Each glyph keeps the
             // size at the anchor, as in MapLibre GL JS, also when the text spans many degrees of latitude.)
-            const f = round ? (1 + round * (anchorCos / cosLat(it.id, pv) - 1)) / e : 1 / e;
-            cx = px; cy = py; dx = (fx - px) * f; dy = (fy - py) * f; bx = (qx - px) * f; by = (qy - py) * f;
+            const L = round ? 1 + round * (anchorCos / cosLat(it.id, pv) - 1) : 1, f = L / e / 2;
+            cx = px; cy = py; dx = (fx - lx) * f; dy = (fy - ly) * f; bx = (qx - ox) * f; by = (qy - oy) * f;
+            // (The second order of the ground at the glyph, for x and y on the screen: `Q[0..1]` along², `Q[2..3]` along times
+            // across, `Q[4..5]` across², in pixels of the glyph. MapLibre GL JS projects each corner of a glyph on the
+            // ground, so a glyph on the globe is wider and taller on its side toward the center of the globe, and its middle
+            // lies nearer to the center than its point on the line: 3 pixels for text of 30 pixels at 40 degrees south at
+            // zoom 0, #4790. See `glyphSecond`.)
+            if (bend && !up) {
+                const [sx, sy] = tr.projectTile(it.id, pu + tu * e + vx * j, pv + tv * e + vy * j, m), w = round * L * L / e / e;
+                Q[0] = (fx + lx - 2 * px) / 2 * w; Q[1] = (fy + ly - 2 * py) / 2 * w; Q[2] = (sx - fx - qx + px) * w; Q[3] = (sy - fy - qy + py) * w;
+                Q[4] = (qx + ox - 2 * px) / 2 * w; Q[5] = (qy + oy - 2 * py) / 2 * w;
+            }
             if (up) {
                 // (A glyph that stays upright on the ground lies on the ground unturned by the line, with its baseline along
                 // the direction of the ground that is level on the screen, as text at a point with `text-rotation-alignment:
@@ -1853,7 +1918,7 @@ function followLine(
         // (A glyph that stays upright (`up`) has its center on the line, moved across the line by `text-offset`, and its
         // baseline and its half advance on the axes of the screen.)
         // (On the ground its baseline and its half advance are on the axes of `upright`.)
-        const gx = upright ? upright[0] : dx, gy = upright ? upright[1] : dy, hx = upright ? upright[2] : bx, hy = upright ? upright[3] : by;
+        let gx = upright ? upright[0] : dx, gy = upright ? upright[1] : dy, hx = upright ? upright[2] : bx, hy = upright ? upright[3] : by;
         if (up && !k) { curve[nc++] = cx - a / 2 * fit - ax; curve[nc++] = cy + drop * fit - ay; curve[nc++] = 0; }
         else if (col && F.vu[i]) {
             // (A glyph that stands upright in a column is turned a quarter turn back from the line: its baseline runs against
@@ -1862,17 +1927,25 @@ function followLine(
             // is where MapLibre GL JS draws it (`getGlyphQuads`), measured in its images of the render tests of #3967: 0.07 em
             // and 0.12 em gave 35% and 70% more pixels that differ.)
             const half = line.advances[i] * size / 2, dn = drop - EM / 12 * size;
-            curve[nc++] = cx + (gx * dn + hx * half) * fit - ax; curve[nc++] = cy + (gy * dn + hy * half) * fit - ay; curve[nc++] = Math.atan2(-hy, -hx);
+            curve[nc++] = cx + (gx * dn + hx * half) * fit - ax; curve[nc++] = cy + (gy * dn + hy * half) * fit - ay;
+            if (bend) { glyphSecond(Q, dn * fit, half * fit, gx, gy, hx, hy, true, SG); curve[nc - 2] += SG[0]; curve[nc - 1] += SG[1]; gx = SG[2]; gy = SG[3]; hx = SG[4]; hy = SG[5]; }
+            curve[nc++] = Math.atan2(-hy, -hx);
             if (k) { ground[ng++] = hidden ? 0 : Math.hypot(hx, hy); ground[ng++] = gx; ground[ng++] = gy; }
-        } else { curve[nc++] = cx + (hx * drop - gx * a / 2) * fit - ax; curve[nc++] = cy + (hy * drop - gy * a / 2) * fit - ay; curve[nc++] = upright ? Math.atan2(gy, gx) : angle; }
+            if (bend) for (let q = 6; q < 12; q++) second[ns++] = hidden ? 0 : SG[q];
+        } else {
+            curve[nc++] = cx + (hx * drop - gx * a / 2) * fit - ax; curve[nc++] = cy + (hy * drop - gy * a / 2) * fit - ay;
+            if (bend && !upright) { glyphSecond(Q, -a / 2 * fit, drop * fit, gx, gy, hx, hy, false, SG); curve[nc - 2] += SG[0]; curve[nc - 1] += SG[1]; gx = SG[2]; gy = SG[3]; hx = SG[4]; hy = SG[5]; }
+            curve[nc++] = upright || k ? Math.atan2(gy, gx) : angle;
+        }
         if (k && !(col && F.vu[i])) { ground[ng++] = hidden ? 0 : Math.hypot(gx, gy); ground[ng++] = hx; ground[ng++] = hy; }
+        if (bend && !(col && F.vu[i])) for (let q = 6; q < 12; q++) second[ns++] = upright || hidden ? 0 : SG[q];
         mids[nm++] = cx; mids[nm++] = cy; at[i] = mid;
         pen += a + spacing;
     }
     // (Here `text-padding` stays in pixels of the screen, as MapLibre GL JS adds it to the radius of the circles.)
     if (!most) return null;
     // (In a frame between placements the circles are not needed: see `moveLabel`.)
-    if (!circles) return {curve, ground: k ? ground : undefined, boxes: [], nc, ng, col};
+    if (!circles) return {curve, ground: k ? ground : undefined, second: bend ? second : undefined, boxes: [], nc, ng, col};
     // As in MapLibre GL JS, the circles follow the line itself between the first and the last glyph, through its points,
     // and not the chords between the centers of the glyphs, which cut the corners of a bend (#3091). (With `text-offset`
     // across the line the path is the moved line (`px`, `py`), as MapLibre GL JS applies its line offset to the path, so
@@ -1911,7 +1984,7 @@ function followLine(
         if (most === 1) { P[np++] = P[0]; P[np++] = P[1]; }
     }
     const boxes = lineCircles(P, h / 2 + l.padding, np, F.along);
-    return {curve: curve.slice(0, nc), ground: k ? ground.slice(0, ng) : undefined, boxes, col};
+    return {curve: curve.slice(0, nc), ground: k ? ground.slice(0, ng) : undefined, second: bend ? second.slice(0, ns) : undefined, boxes, col};
 }
 
 export const FULL_CLIP: [number, number, number, number] = [0, 0, EXTENT, EXTENT];

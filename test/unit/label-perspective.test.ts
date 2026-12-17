@@ -219,10 +219,11 @@ for (const cy of [ty + 0.2, ty + 1.5]) test(`placeLabels: a glyph of text along 
         const along = (g[i * 3 - 3] + g[i * 3]) / 2, d = Math.hypot(c[i * 2] - c[i * 2 - 2], c[i * 2 + 1] - c[i * 2 - 1]) / along, space = (adv[i - 1] + adv[i]) / 2 * 16 / r / EM;
         assert.ok(Math.abs(d - space) < space * 0.01 + 0.01, `glyphs ${i - 1} and ${i} are ${d.toFixed(2)} px apart on the ground, not ${space.toFixed(2)}`);
     }
-    // `text-offset` [0, 1] moves each glyph across the line by 16 / ratio pixels of the ground.
-    const m = centers(moved);
+    // `text-offset` [0, 1] moves each glyph across the line by 16 / ratio pixels of the ground. (A pixel of the ground across
+    // the line is the mean of the steps across at both places of the glyph: the perspective changes between them.)
+    const m = centers(moved), h = moved.ground;
     for (let i = 0; i < adv.length; i++) {
-        const across = Math.hypot(g[i * 3 + 1], g[i * 3 + 2]), d = Math.hypot(m[i * 2] - c[i * 2], m[i * 2 + 1] - c[i * 2 + 1]) / across;
+        const across = (Math.hypot(g[i * 3 + 1], g[i * 3 + 2]) + Math.hypot(h[i * 3 + 1], h[i * 3 + 2])) / 2, d = Math.hypot(m[i * 2] - c[i * 2], m[i * 2 + 1] - c[i * 2 + 1]) / across;
         assert.ok(Math.abs(d - 16 / r) < 0.05, `text-offset moves glyph ${i} by ${d.toFixed(2)} px of the ground, not ${(16 / r).toFixed(2)}`);
     }
 });

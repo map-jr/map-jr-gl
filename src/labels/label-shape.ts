@@ -13,7 +13,7 @@ import type {LabelSrc} from '../tiles/tile.ts';
 // (The `satisfies` fails the build when a field of `LabelSrc` is missing here: it would be dropped from every label.)
 export const labelShape = (l: LabelSrc): LabelSrc => ({
     x: l.x, y: l.y, text: l.text, at: l.at, key: l.key, lift: l.lift, liftAbs: l.liftAbs, reach: l.reach,
-    angle: l.angle, len: l.len, path: l.path, pathIndex: l.pathIndex, line: l.line, center: l.center,
+    angle: l.angle, len: l.len, path: l.path, pathIndex: l.pathIndex, globePath: l.globePath, line: l.line, center: l.center,
     lineSpacing: l.lineSpacing, tpr: l.tpr, ov: l.ov, window: l.window, tz: l.tz, cut: l.cut, sizeMax: l.sizeMax,
     size0: l.size0, size1: l.size1, color: l.color, halo: l.halo, haloWidth: l.haloWidth, haloBlur: l.haloBlur,
     op: l.op, justify: l.justify, rotate: l.rotate, lineHeight: l.lineHeight, font: l.font, maxWidth: l.maxWidth,

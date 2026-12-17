@@ -2928,7 +2928,7 @@ export class Engine {
             if (p.line !== undefined && !(q[0] > -256 && q[0] < tr.width + 256 && q[1] > -256 && q[1] < tr.height + 256)) continue;
             let d = st.drawn!;
             if (st.drawnFrom !== p) {
-                d = st.drawn = {...p, icon: p.icon && {...p.icon, gx: p.icon.gx?.slice(), gy: p.icon.gy?.slice(), frame: p.icon.frame?.slice()}, curve: p.curve?.slice(), ground: p.ground?.slice(), frame: p.frame?.slice()};
+                d = st.drawn = {...p, icon: p.icon && {...p.icon, gx: p.icon.gx?.slice(), gy: p.icon.gy?.slice(), frame: p.icon.frame?.slice()}, curve: p.curve?.slice(), ground: p.ground?.slice(), second: p.second?.slice(), frame: p.frame?.slice()};
                 st.drawnFrom = p; st.turned = false;
             }
             d.opacity = st.opacity;
