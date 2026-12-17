@@ -1338,7 +1338,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             const found = at && layers?.length ? await map.queryFeatures(at, {layers}).catch(() => []) : [];
             if (!alive) break;
             const before = state.get().hover;
-            if (found.length !== before.length || found.some((f, i) => f.id !== before[i].id || (f.layer as any)?.id !== (before[i].layer as any)?.id || f.source !== before[i].source)) state.set({hover: found});
+            if (found.length !== before.length || found.some((f, i) => f.id !== before[i].id || (f.layer as any)?.id !== (before[i].layer as any)?.id || f.source !== before[i].source || f.id == null && JSON.stringify(f.geometry) !== JSON.stringify(before[i].geometry))) state.set({hover: found});
             if (!now.cursor) map.setCursor(found.length ? 'pointer' : '');
             const top = now.hoverState ? found[0] : undefined;
             if (top && top.id == null) check(9, top.layer.id, top.source);
