@@ -109,3 +109,12 @@ test('a mark on a Latin letter and the Arabic percent sign do not make text righ
     assert.equal(chars('a \u066A\u0663'), 'a \u066A\u0663');
     assert.equal(chars('a שלום \u066A5'), 'a \u066A5 שלום', 'U+066A is a terminator of numbers: it joins the number that follows');
 });
+
+// A mark after a separator is a second character of its own in the algorithm, so the separator is not alone between numbers,
+// and a mark after a bracket does not stop the bracket from pairing (#4822).
+test('a mark on a separator or a bracket keeps the order of the bidirectional algorithm (#4822)', () => {
+    const {a} = atlas(), chars = (t: string) => a.shape(t, font, 1e3, 0).lines[0].chars.map((c: string) => c.replace('\u200F', '')).join('');
+    assert.equal(chars('ع٤٤.\u064E٣'), '٣.\u064E٤٤ع', 'W4 does not join two numbers over a separator and a mark');
+    assert.equal(chars('a ٤.\u064E٣ ب'), 'a ب ٣.\u064E٤');
+    assert.equal(chars('ג (\u05B0b) א'), 'א )b(\u05B0 ג');
+});

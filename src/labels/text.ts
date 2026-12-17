@@ -213,8 +213,8 @@ const B_EN = /[0-9\u06F0-\u06F9]/, B_AN = /[\u0600-\u0605\u0660-\u0669\u066B\u06
  */
 function bidiLevels(gs: string[], rtl: boolean): number[] {
     const e = +rtl, n = gs.length;
-    // (A grapheme has the class of its first character: a mark that follows it must not change it, and a mark with no base is neutral.)
-    const c: number[] = gs.map(f => { const g = String.fromCodePoint(f.codePointAt(0)!); return /\p{M}/u.test(g) ? 7 : B_EN.test(g) ? 2 : B_AN.test(g) ? 3 : B_R.test(g) ? 1 : B_CS.test(g) ? 6 : g === '+' || g === '-' ? 4 : B_ET.test(g) ? 5 : RTL.test(g) ? 8 : LTR_LETTER.test(g) ? 0 : 7; });
+    // (A grapheme has the class of its first character: a mark that follows it must not change it, and a mark with no base is neutral, and a separator with a mark is two characters, so it is neutral.)
+    const c: number[] = gs.map(f => { const g = String.fromCodePoint(f.codePointAt(0)!); return /\p{M}/u.test(g) ? 7 : B_EN.test(g) ? 2 : B_AN.test(g) ? 3 : B_R.test(g) ? 1 : B_CS.test(g) ? (f.length > 1 ? 7 : 6) : g === '+' || g === '-' ? (f.length > 1 ? 7 : 4) : B_ET.test(g) ? 5 : RTL.test(g) ? 8 : LTR_LETTER.test(g) ? 0 : 7; });
     let strong = e;
     for (let i = 0; i < n; i++) if (c[i] === 0 || c[i] === 1 || c[i] === 8) strong = c[i]; else if (c[i] === 2 && strong === 8) c[i] = 3;
     for (let i = 0; i < n; i++) if (c[i] === 8) c[i] = 1;
@@ -231,10 +231,10 @@ function bidiLevels(gs: string[], rtl: boolean): number[] {
     // text of the other direction, that direction if the text before it has it, else the direction of the paragraph.
     const open: number[] = [], pairs: number[][] = [];
     gs.forEach((g, i) => {
-        const k = '([{)]}'.indexOf(g);
+        const k = '([{)]}'.indexOf(g[0]);
         if (c[i] !== 7 || k < 0) return;
         if (k < 3) open.push(i);
-        else { const o = open.map(j => '([{'.indexOf(gs[j])).lastIndexOf(k - 3); if (o >= 0) { pairs.push([open[o], i]); open.length = o; } }
+        else { const o = open.map(j => '([{'.indexOf(gs[j][0])).lastIndexOf(k - 3); if (o >= 0) { pairs.push([open[o], i]); open.length = o; } }
     });
     for (const [o, q] of pairs.sort((a, b) => a[0] - b[0])) {
         const inside = c.slice(o + 1, q).map(side);
