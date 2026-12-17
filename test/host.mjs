@@ -2219,6 +2219,25 @@ for (const renderer of renderers) {
             && textId.digits === 'true' && textId.digitsRemoved === 'none', JSON.stringify(textId));
         check(`[${renderer}] queryFeatures: radius widens a query for drawn features, its default 0 finds a line and a circle where they are drawn (#4745), and querySource of the view gives geometry only with geometry: true (#1150)`,
             radius.on === 1 && radius.edge === 1 && radius.near === 0 && radius.wide === 1 && radius.dot === 1 && radius.pastDot === 0 && radius.nearZero === 0 && radius.viewGeometry === 'false' && radius.viewGeometryOn === 'LineString' && radius.small === 0 && radius.point === 1 && radius.position === 1 && radius.data === 1 && radius.dataDefault === 0 && radius.layer === 'own-line', JSON.stringify(radius));
+        // 3d. A heatmap layer finds a feature within its `heatmap-radius`, here from a property, for queryFeatures and for state.hover (#4770).
+        await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'heat', style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:99'}));
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, onError: () => {},
+                initialView: {center: [0, 0], zoom: 5}, sources: {heat: {type: 'geojson', data: {type: 'Feature', id: 1, properties: {r: 20}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                layers: [{id: 'heat', type: 'heatmap', source: 'heat', paint: {'heatmap-radius': ['get', 'r']}}], interactiveLayers: ['heat']});
+            await new Promise(r => { host.state.subscribe(s => s.idle, v => v && r()); setTimeout(r, 8000); });
+            t.heatHost = host;
+        }, renderer);
+        const heatAt = dx => page.evaluate(async dx => (await window.t.heatHost.queryFeatures({x: 100 + dx, y: 75}, {layers: ['heat']})).map(f => f.layer.id + ':' + f.id).join(), dx);
+        const heatQuery = {at: await heatAt(0), near: await heatAt(15), far: await heatAt(25)};
+        await page.mouse.move(115, 75);
+        const heatHover = await page.waitForFunction(() => window.t.heatHost.state.get().hover.some(f => f.id === 1), null, {timeout: 10000}).then(() => 'hover', () => 'timed out: the hover never had the heatmap feature');
+        await page.mouse.move(125, 75);
+        const heatLeft = await page.waitForFunction(() => !window.t.heatHost.state.get().hover.length, null, {timeout: 10000}).then(() => 'none', () => 'timed out: the hover kept the heatmap feature');
+        await page.evaluate(() => { window.t.heatHost.destroy(); document.getElementById('heat').remove(); });
+        check(`[${renderer}] queryFeatures and state.hover find a heatmap feature within heatmap-radius, from a property (#4770)`,
+            heatQuery.at === 'heat:1' && heatQuery.near === 'heat:1' && heatQuery.far === '' && heatHover === 'hover' && heatLeft === 'none', JSON.stringify({heatQuery, heatHover, heatLeft}));
+
 
         // 3d. A GeoJSON line with longitudes past 180° is drawn on the far side of the antimeridian too, as in MapLibre (#197).
         const pastAntimeridian = await page.evaluate(async renderer => {

@@ -2633,7 +2633,7 @@ export class Map {
         // each feature at the zoom of the map, as in MapLibre GL JS: the worker evaluates it (`QuerySet.size`).
         const size = (l: any): QuerySet['size'] => {
             // (A line with `line-offset` is moved by the worker too: the size carries the offset.)
-            const line = l.type === 'line', o = line ? l.paint?.['line-offset'] : undefined, ab = line ? [l.paint?.['line-width'], l.paint?.['line-gap-width']] : l.type === 'circle' ? [l.paint?.['circle-radius'], l.paint?.['circle-stroke-width']] : [];
+            const line = l.type === 'line', o = line ? l.paint?.['line-offset'] : undefined, ab = line ? [l.paint?.['line-width'], l.paint?.['line-gap-width']] : l.type === 'circle' ? [l.paint?.['circle-radius'], l.paint?.['circle-stroke-width']] : l.type === 'heatmap' ? [l.paint?.['heatmap-radius'] ?? 30, 0] : [];
             return o || ab.some(v => v !== undefined && typeof v !== 'number') ? {line, a: ab[0], b: ab[1], o, zoom: z} : undefined;
         };
         // A circle, fill, line or fill extrusion is drawn moved by its `*-translate` (pixels; with the anchor `map` they turn
@@ -2661,13 +2661,13 @@ export class Map {
         };
         const was = (l: any) => this.queryStale.get(l.id);
         const sets = layers.filter(l => l.source && (!only || only.has(l.id)) && (was(l) ? was(l)!.visibility : l.layout?.visibility) !== 'none' && z >= (l.minzoom ?? 0) && z < (l.maxzoom ?? 24)
-            && this.rawStyle.sources[l.source] && !/raster|image/.test(this.rawStyle.sources[l.source].type) && !/raster|hillshade|heatmap/.test(l.type)).map(l => ({
+            && this.rawStyle.sources[l.source] && !/raster|image/.test(this.rawStyle.sources[l.source].type) && !/raster|hillshade/.test(l.type)).map(l => ({
             layer: l.id as string, source: l.source as string, sourceLayer: l['source-layer'] as string | undefined, filter: was(l) ? was(l)!.filter : l.filter, also: options.filter,
             // How far from its geometry a feature is drawn, in pixels: half the line width, the circle radius, a part of an icon or text.
-            radius: l.type === 'line' ? lineReach(number(l.paint?.['line-width'], 1), number(l.paint?.['line-gap-width'], 0)) : l.type === 'circle' ? number(l.paint?.['circle-radius'], 5) + number(l.paint?.['circle-stroke-width'], 0) : l.type === 'symbol' ? 10 : 0,
+            radius: l.type === 'line' ? lineReach(number(l.paint?.['line-width'], 1), number(l.paint?.['line-gap-width'], 0)) : l.type === 'circle' ? number(l.paint?.['circle-radius'], 5) + number(l.paint?.['circle-stroke-width'], 0) : l.type === 'heatmap' ? number(l.paint?.['heatmap-radius'], 30) : l.type === 'symbol' ? 10 : 0,
             size: size(l),
             ring: l.type === 'line',
-            kind: l.type === 'circle' || l.type === 'fill' ? l.type as 'circle' | 'fill' : undefined,
+            kind: l.type === 'circle' || l.type === 'fill' ? l.type as 'circle' | 'fill' : l.type === 'heatmap' ? 'circle' : undefined,
             // On a tilted map a circle is tested where the shader draws it (see `circleTouches`).
             pitch: l.type === 'circle' ? [l.paint?.['circle-pitch-alignment'] === 'map', l.paint?.['circle-pitch-scale'] !== 'viewport'] as [boolean, boolean] : undefined,
             translate: /^(circle|fill|line|fill-extrusion)$/.test(l.type) ? shift(l.paint?.[`${l.type}-translate`], l.paint?.[`${l.type}-translate-anchor`]) : undefined,
