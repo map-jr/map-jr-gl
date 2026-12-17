@@ -188,7 +188,9 @@ function splitWords(para: string): string[] {
         if (isStyle(k)) continue;
         const c = para[k] + (para[k] >= '\uD800' && para[k] <= '\uDBFF' && para[k + 1] >= '\uDC00' && para[k + 1] <= '\uDFFF' ? para[k + 1] : ''), at = k > 0 && isStyle(k - 1) ? k - 1 : k;
         p++;
-        if (c >= '\uDC00' && c <= '\uDFFF') continue;
+        // (A combining mark stays with the character before it, so a break after that character comes after the mark, as MapLibre
+        // GL JS breaks between graphemes.)
+        if (c >= '\uDC00' && c <= '\uDFFF' || prev && /\p{M}/u.test(c)) continue;
         if (prev && (BREAK_AFTER.test(prev) || IDEO_BREAK.test(prev) || c === '(' && k < para.length - 1 ||
             bounds?.has(p) && WORDLESS.test(prev) && WORDLESS.test(c))) { words.push(para.slice(from, at)); from = at; }
         prev = c;
