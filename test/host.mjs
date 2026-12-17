@@ -3280,7 +3280,9 @@ for (const renderer of renderers) {
             trailPeak.r < 1e9 && trailPeak.g < 1e9 && trailPeak.g - trailPeak.r > 100, JSON.stringify(trailPeak));
         // A symbol of a live source is lifted by symbol-height-offset (#4694): at pitch 60, a red square lifted by 400 m is far
         // above a green one on the ground at the same latitude. In the compat entry, addSource with heightMode draws a red
-        // line at 400 m far above a green one with the same coordinates in a source without it.
+        // line at 400 m far above a green one with the same coordinates in a source without it. The image comes from map.toBlob():
+        // with the main renderer (WebKit on Linux always falls back to it), getCanvas().toBlob() outside a frame reads a cleared
+        // drawing buffer, as maplibre-differences.md says (#4777).
         const liftAndCompat = await page.evaluate(async renderer => {
             const t = window.t, mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
@@ -3307,13 +3309,13 @@ for (const renderer of renderers) {
             const lift = await until(() => host.toBlob(), r => r.red[0] && r.green[0]);
             host.destroy();
             const line = (lng, z) => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[lng, -0.004, z], [lng, 0.002, z]]}});
-            const map = new mod.Map({container: el, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, center: [0, 0], zoom: 14, pitch: 60, attributionControl: false, preserveDrawingBuffer: true});
+            const map = new mod.Map({container: el, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, center: [0, 0], zoom: 14, pitch: 60, attributionControl: false, renderer});
             await new Promise(r => map.on('load', r));
             map.addSource('high', {type: 'geojson', heightMode: 'absolute', data: line(0.002, 400)});
             map.addSource('flat', {type: 'geojson', data: line(-0.002, 400)});
             map.addLayer({id: 'high', type: 'line', source: 'high', paint: {'line-width': 4, 'line-color': '#f00'}});
             map.addLayer({id: 'flat', type: 'line', source: 'flat', paint: {'line-width': 4, 'line-color': '#0f0'}});
-            const compat = await until(() => new Promise(r => map.getCanvas().toBlob(r)), r => r.red[0] && r.green[0]);
+            const compat = await until(() => map.toBlob(), r => r.red[0] && r.green[0]);
             map.remove(); el.remove();
             return {lift, compat};
         }, renderer);
