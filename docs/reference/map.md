@@ -261,9 +261,11 @@ that several tiles hold appears once when it has an id or comes from a GeoJSON s
 in one of the tiles. A feature of a vector source without an id appears once for each tile that holds it.
 
 At a point or a position, the query finds what is drawn at that place. A `fill` layer finds a feature when the place
-is inside it, a `line` layer within half of its width, and a `circle` layer within its radius and its stroke. The
-option `radius` (default `0`) widens this by a number of CSS pixels, so `radius: 8` also finds a feature that is
-drawn up to 8 pixels from the place.
+is inside it, a `line` layer within half of its width, and a `circle` layer within its radius and its stroke.
+
+A `symbol` layer finds a feature when the place is on its icon, and a `fill-extrusion` layer when the place is inside its
+footprint. The option `radius` (default `0`) widens this by a number of CSS pixels, so `radius: 8` also finds a feature
+that is drawn up to 8 pixels from the place.
 
 The query follows MapLibre GL JS for these layers. A `circle` layer finds a feature only where a vertex of its geometry
 is under the circle, so a line or a polygon is not found between its vertices. A `fill` layer never finds a `Point`
