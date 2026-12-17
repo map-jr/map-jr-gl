@@ -598,7 +598,7 @@ export interface MapState {
 
 /** The state of one source, in `sources` of `MapState`. */
 export interface SourceState {
-    /** Whether the tiles of the source for the current view have loaded, or for a GeoJSON source without tiles, its data. It is `false` while the map loads them and after the view moves to tiles that are not there yet. */
+    /** Whether the tiles of the source for the current view have loaded. It is `false` while the map loads them and after the view moves to tiles that are not there yet, and `true` when the loading ended, also when a request failed. */
     loaded: boolean;
 }
 

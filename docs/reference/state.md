@@ -103,11 +103,12 @@ returns it.
 <!-- ref:SourceState:start -->
 | Name | Type | Description |
 |---|---|---|
-| `loaded` | `boolean` | Whether the tiles of the source for the current view have loaded, or for a GeoJSON source without tiles, its data. |
+| `loaded` | `boolean` | Whether the tiles of the source for the current view have loaded. |
 <!-- ref:SourceState:end -->
 
 `loaded` is `true` when the tiles of the source for the current view have loaded. A GeoJSON source is cut into tiles
-too, so `loaded` is `true` when the tiles of its data for the view are built.
+too, so `loaded` is `true` when the tiles of its data for the view are built. A request that fails ends the loading:
+`loaded` is `true` then, and the map reports the failure as an error.
 
 - `loaded` is `false` from the moment that the map knows it needs other tiles or other data. That moment is the next
   report of the map after `moveTo`, a gesture, or a change of the data or of the style of the source, so `loaded` can
