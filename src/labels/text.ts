@@ -350,8 +350,8 @@ function wrap(text: string, maxWidth: number, measure: (s: string) => number, rt
         const para = paras[pi];
         const words = splitWords(para);
         // A paragraph has the direction of its first strong character (a letter, RLM or LRM) outside its isolates, as in the
-        // bidirectional algorithm of MapLibre GL JS (rule P2, #1795, #4825).
-        const dirs = (bidi ? para.split(PS) : [para]).map(p => { for (const ch of outsideIsolates(p)) { const k = bidiClass(ch); if (k < 2 || k > 7) return k > 0; } return false; });
+        // bidirectional algorithm of MapLibre GL JS (rule P2, #1795, #4825). Text with no right-to-left character or RLM is left-to-right.
+        const dirs = (bidi ? para.split(PS) : [para]).map(p => { if (!/[\u0590-\u08FF\u200F\uFB1D-\uFEFF\uD802\uD803\uD83A\uD83B]/.test(p)) return false; for (const ch of outsideIsolates(p)) { const k = bidiClass(ch); if (k < 2 || k > 7) return k > 0; } return false; });
         // (The number of lines comes from the full width, spaces included; the break positions from widths without them.)
         const widths = words.map(w => measure(w.trim()));
         if (!words.length) { lines.push(''); rtl.push(dirs[0]); continue; }
