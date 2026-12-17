@@ -48,6 +48,24 @@ export default async function queries({page, mode}) {
     check(`[${mode}] queryRenderedFeatures: a circle layer finds a polygon at its vertices and not inside it, and a fill layer finds no point`,
         byType.center === '1' && byType.inside === '' && byType.vertex === '2' && byType.fillCenter === '2' && byType.fillInside === '2', JSON.stringify(byType));
 
+    // A heatmap layer finds a feature within its `heatmap-radius` (30 pixels by default), as MapLibre GL JS does (#4770).
+    const heat = await page.evaluate(async () => {
+        const m = window.map, c = m.getCenter(), p = m.project(c);
+        m.addSource('heat', {type: 'geojson', data: {type: 'FeatureCollection', features: [
+            {type: 'Feature', id: 1, properties: {r: 20}, geometry: {type: 'Point', coordinates: [c.lng, c.lat]}}]}});
+        m.addLayer({id: 'heat-default', type: 'heatmap', source: 'heat'});
+        m.addLayer({id: 'heat-data', type: 'heatmap', source: 'heat', paint: {'heatmap-radius': ['get', 'r']}});
+        let ready = [];
+        for (let i = 0; i < 100 && !ready.length; i++) { await new Promise(r => setTimeout(r, 100)); ready = await m.queryRenderedFeatures(p, {layers: ['heat-default']}); }
+        const ids = async (dx, layer) => (await m.queryRenderedFeatures([p.x + dx, p.y], {layers: [layer]})).map(f => f.layer.id + ':' + f.id).join();
+        const out = {at: await ids(0, 'heat-default'), near: await ids(25, 'heat-default'), far: await ids(35, 'heat-default'), dataNear: await ids(15, 'heat-data'), dataFar: await ids(25, 'heat-data')};
+        m.removeLayer('heat-default'); m.removeLayer('heat-data'); m.removeSource('heat');
+        return out;
+    });
+    check(`[${mode}] queryRenderedFeatures: a heatmap layer finds a feature within heatmap-radius, also from a property (#4770)`,
+        heat.at === 'heat-default:1' && heat.near === 'heat-default:1' && heat.far === '' && heat.dataNear === 'heat-data:1' && heat.dataFar === '', JSON.stringify(heat));
+
+
     // A circle whose `circle-radius` is an expression is found within its own radius, as in MapLibre (#1911): a
     // radius of 30 pixels from a property, and one of 30 pixels by zoom, are found at 20 pixels from the center.
     const sized = await page.evaluate(async () => {
