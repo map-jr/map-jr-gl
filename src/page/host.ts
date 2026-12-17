@@ -1384,8 +1384,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     map.on('idle', () => check(1));
 
     // A change of only `sources`, `layers` and `terrain` goes to the map as edits, so that the style is not loaded again and the layers that the
-    // application added through the core map stay. It returns false, with nothing changed, for a change that needs a new
-    // style: a changed source, a source id that the style has, a changed `type`, `source` or
+    // application added through the core map stay. A changed source of any type is replaced in place, and its tiles load
+    // again; a GeoJSON source whose `data` alone changed gets `setData`, as the diff of MapLibre GL JS does (#4741). It
+    // returns false, with nothing changed, for a change that needs a new style: a source id that the style has, a changed `type`, `source` or
     // `source-layer` of a layer. A changed `minzoom` or `maxzoom` goes to `setLayerZoomRange` (#871). A new order of the layers, a new layer before one that stays
     // and another `before` move the layers of `layers` (#859).
     const edit = (next: StyleParts, before: StyleParts, differ: (a: unknown, b: unknown) => boolean) => {
@@ -1395,12 +1396,18 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         // (A new order, a new layer before one that stays, or another `before`: the layers of `layers` are added again
         // in their order, with the rule of `extended()`, as the style would have them (#859).)
         const moved = ids(is, was) !== ids(was, is) || is.some((l, i) => !kept.includes(l) && i < is.indexOf(kept[kept.length - 1])) || kept.some(l => differ(l.before, was.find(x => x.id === l.id)!.before));
-        for (const id in ns) if (Object.hasOwn(os, id) ? differ(ns[id], os[id]) : map.getSource(id)) return false;
+        for (const id in ns) if (!Object.hasOwn(os, id) && map.getSource(id)) return false;
         for (const id in {...ns, ...os}) if (Object.hasOwn(baseSources, id)) return false;
         for (const l of kept) { const w = was.find(x => x.id === l.id)!; if (Object.keys({...l, ...w}).some(k => !keys.includes(k) && differ((l as Record<string, unknown>)[k], (w as Record<string, unknown>)[k]))) return false; }
         for (const w of was) if (!kept.some(l => l.id === w.id)) map.removeLayer(w.id);
         for (const id in os) if (!Object.hasOwn(ns, id)) { sent.delete(id); map.removeSource(id); }
-        for (const id in ns) if (!Object.hasOwn(os, id)) { sent.delete(id); map.addSource(id, ns[id].type === 'geojson' && (ns[id] as {data?: unknown}).data == null && wantedData && Object.hasOwn(wantedData, id) ? {...ns[id], data: {type: 'FeatureCollection', features: []}} : ns[id]); }
+        for (const id in ns) {
+            const n = ns[id] as {type?: string; data?: unknown}, o = os[id] as typeof n | undefined, only = o && n.type === 'geojson' && o.type === 'geojson' && !differ({...n, data: 0}, {...o, data: 0});
+            if (o && !differ(n, o)) continue;
+            // (A source whose data comes from `data` of the description keeps that data: `giveData` sends it.)
+            if (only && n.data != null) { if (!wantedData || !Object.hasOwn(wantedData, id)) (map.getSource(id) as {setData(d: unknown): void}).setData(n.data); }
+            else { sent.delete(id); map.addSource(id, n.type === 'geojson' && n.data == null && wantedData && Object.hasOwn(wantedData, id) ? {...n, data: {type: 'FeatureCollection', features: []}} : n); }
+        }
         if (moved) for (const l of kept) map.removeLayer(l.id);
         else for (const l of kept) {
             const w = was.find(x => x.id === l.id)!;

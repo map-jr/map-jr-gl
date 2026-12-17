@@ -4368,6 +4368,53 @@ for (const renderer of renderers) {
         check(`[${renderer}] data for a source of sources: the source object of the description is unchanged, and an update with an equal description is no new style (#857)`,
             declared.restyled === 0 && declared.unchanged, JSON.stringify(declared));
 
+        // A changed source of `sources` is replaced in place, with no new style (#4741): the `tiles` and the TileJSON `url`
+        // of a vector source, the `multiplier` of a contour source and the `data` of a GeoJSON source. The map loads the new
+        // tiles, and the contours and the points have the new values.
+        {
+            const asked = [], seen = q => asked.push(q.url());
+            await page.route(/\/t4741\/\w+\.json$/, r => r.fulfill({contentType: 'application/json', body: JSON.stringify({tilejson: '3.0.0', tiles: [`${origin}/tiles/{z}/{x}/{y}.pbf?tj=${/(\w+)\.json$/.exec(r.request().url())[1]}`], maxzoom: 14})}));
+            page.on('request', seen);
+            const replaced = await page.evaluate(async ({renderer, origin}) => {
+                const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), box = [{x: 0, y: 0}, {x: 600, y: 400}];
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px'}));
+                // An elevation tile of 4 bands (0, 100, 200 and 300 m) for each tile up to zoom 12: each contour tile has lines.
+                const c = document.createElement('canvas'), g = c.getContext('2d');
+                c.width = c.height = 256;
+                for (let i = 0; i < 4; i++) { const h = i * 100 + 32768; g.fillStyle = `rgb(${h >> 8},${h & 255},0)`; g.fillRect(i * 64, 0, 64, 256); }
+                const point = n => ({type: 'FeatureCollection', features: [{type: 'Feature', properties: {n}, geometry: {type: 'Point', coordinates: [-74.0065, 40.7085]}}]});
+                const contour = multiplier => ({type: 'contour', source: 'dem', thresholds: {0: [50, 100]}, multiplier, maxzoom: 10});
+                let spec = {style: {version: 8, sources: {}, layers: []}, renderer, attribution: false, initialView: {center: [-74.0065, 40.7085], zoom: 13},
+                    sources: {v: {type: 'vector', tiles: [`${origin}/tiles/{z}/{x}/{y}.pbf?t4741=1`], maxzoom: 14}, u: {type: 'vector', url: `${origin}/t4741/one.json`},
+                        dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 12}, c: contour(1), g: {type: 'geojson', data: point(1)}},
+                    layers: [{id: 'v', type: 'fill', source: 'v', 'source-layer': 'water'}, {id: 'u', type: 'fill', source: 'u', 'source-layer': 'water'},
+                        {id: 'c', type: 'line', source: 'c', 'source-layer': 'contours'}, {id: 'g', type: 'circle', source: 'g'}]};
+                const host = t.lib.createMap(el, spec), map = host._map;
+                const settle = async () => { await wait(300); await t.idle(host, 20000).catch(() => {}); };
+                const eles = async () => [...new Set((await host.queryFeatures(box, {layers: ['c']})).map(f => f.properties.ele))].sort((a, b) => a - b).join();
+                const water = async id => (await host.queryFeatures(box, {layers: [id]})).length;
+                await settle();
+                const before = {v: await water('v'), u: await water('u'), eles: await eles()};
+                let loads = 0;
+                map.on('style.load', () => loads++);
+                const change = async sources => { host.update(spec = {...spec, sources: {...spec.sources, ...sources}}); await settle(); };
+                await change({v: {...spec.sources.v, tiles: [`${origin}/tiles/{z}/{x}/{y}.pbf?t4741=2`]}});
+                await change({u: {type: 'vector', url: `${origin}/t4741/two.json`}});
+                await change({c: contour(2)});
+                await change({g: {type: 'geojson', data: point(2)}});
+                const after = {v: await water('v'), u: await water('u'), eles: await eles(), n: (await host.querySource('g')).map(f => f.properties.n).join()};
+                host.destroy(); el.remove(); t.gpuDone();
+                return {before, after, loads};
+            }, {renderer, origin});
+            page.off('request', seen);
+            await page.unroute(/\/t4741\/\w+\.json$/);
+            const count = part => asked.filter(u => u.includes(part)).length;
+            Object.assign(replaced, {tiles2: count('?t4741=2'), url2: count('?tj=two')});
+            check(`[${renderer}] update() with a changed source (tiles, the url of a TileJSON, an option of a contour source, the data of a GeoJSON source) replaces it in place: no style.load, and the map shows the new tiles and values (#4741)`,
+                replaced.loads === 0 && replaced.tiles2 > 0 && replaced.url2 > 0 && replaced.before.v > 0 && replaced.after.v > 0 && replaced.after.u > 0
+                && replaced.before.eles === '250,300' && replaced.after.eles === '450,500,550,600' && replaced.after.n === '2', JSON.stringify(replaced));
+        }
+
         {
         // Images: added, replaced and removed by the description. A symbol layer draws a square of 40 pixels at the centre.
         // (The colour of the square is read from a picture of the page, at two places inside the square.)
