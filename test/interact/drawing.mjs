@@ -252,6 +252,35 @@ export default async function drawing({page, mode}) {
     check(`[${mode}] compat: icons and images in text follow their point within 0.25 px in the frames of a zoom with a turn, and icons are on whole device pixels at rest (#4078)`,
         ['gpu', 'placed', 'text'].every(k => iconGlide[k]?.frames > 5 && iconGlide[k].over <= iconGlide[k].frames / 10 && iconGlide[k].icons >= 10 && (k === 'text' || iconGlide[k].restOff < 0.05)), JSON.stringify(iconGlide));
 
+    // #3998: an image of the sprite in text at a point, turned with the map (`text-rotation-alignment: map` at bearing 30),
+    // samples only its own rectangle of the sheet, as MapLibre GL JS does with the padding of its atlas. The sheet has a
+    // white image "a" with red all around it, and the map has a blue background, so a pixel with more red than green is
+    // the neighbor bleeding in. Without the fix 294 pixels had it (by up to 177 of 255), and with it none.
+    const sheet = new PNG({width: 48, height: 48});
+    for (let y = 0; y < 48; y++) for (let x = 0; x < 48; x++) sheet.data.set(x >= 16 && x < 32 && y >= 16 && y < 32 ? [255, 255, 255, 255] : [255, 0, 0, 255], (y * 48 + x) * 4);
+    const sheetPng = PNG.sync.write(sheet), sheetJson = JSON.stringify({a: {x: 16, y: 16, width: 16, height: 16, pixelRatio: 1}, b: {x: 0, y: 0, width: 48, height: 16, pixelRatio: 1}});
+    await page.route('**/sprite-3998*', r => r.fulfill(r.request().url().endsWith('.json') ? {status: 200, contentType: 'application/json', body: sheetJson} : {status: 200, contentType: 'image/png', body: sheetPng}));
+    const textImageBleed = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json(), font = style.layers.find(l => l.layout?.['text-font'])?.layout['text-font'];
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'})), feats = [];
+        for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) feats.push({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [-15 + i * 10 + j * 0.37, -10 + j * 10 + i * 0.29]}});
+        const m = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 2, bearing: 30, fadeDuration: 0, canvasContextAttributes: {preserveDrawingBuffer: true},
+            style: {version: 8, glyphs: style.glyphs, sprite: location.origin + '/sprite-3998', sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: feats}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#00f'}},
+                    {id: 't', type: 'symbol', source: 'p', layout: {'text-field': ['format', ['image', 'a']], 'text-font': font, 'text-size': 23, 'text-rotation-alignment': 'map', 'text-allow-overlap': true, 'text-ignore-placement': true}}]}});
+        await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+        await new Promise(r => { m.once('render', r); m.triggerRepaint(); setTimeout(r, 2000); });
+        const cv = m.getCanvas(), g = Object.assign(document.createElement('canvas'), {width: cv.width, height: cv.height}).getContext('2d', {willReadFrequently: true});
+        g.drawImage(cv, 0, 0);
+        const d = g.getImageData(0, 0, cv.width, cv.height).data;
+        let white = 0, red = 0, most = 0;
+        for (let i = 0; i < d.length; i += 4) { if (d[i] > 200 && d[i + 1] > 200) white++; if (d[i] - d[i + 1] > 24) { red++; most = Math.max(most, d[i] - d[i + 1]); } }
+        m.remove(); el.remove();
+        return {white, red, most};
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] compat: a turned image of the sprite in text at a point samples only its rectangle of the sheet (#3998)`,
+        textImageBleed.white > 1000 && textImageBleed.red === 0, JSON.stringify(textImageBleed));
+
     // Paint transitions (#960), as in MapLibre GL JS: setPaintProperty and setStyle with `diff` move a colour over the
     // layer's `*-transition` (here 3 s), `idle` waits for the end, and setStyle with `diff: false` changes it at once.
     // (`toBlob` waits for `idle`, so a screenshot of the page reads the colour in the middle.)
