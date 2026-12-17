@@ -2725,10 +2725,12 @@ export class GLRenderer {
                 // round their place to a pixel, so neither does this (#1738).
                 const quad = (img: NonNullable<ReturnType<typeof lookup>>, cx: number, cy: number, w: number, h: number) => {
                     const x0 = flat && !near ? snap(l.x + cx - w / 2) - l.x : cx - w / 2, y0 = flat && !near ? snap(l.y + cy - h / 2) - l.y : cy - h / 2;
+                    // (A filtered image samples only its own rectangle of the atlas, as on a line label below, so that its neighbors do not bleed in at its edges; #3998.)
+                    const tint = near ? still2 : [img.x, img.y, img.width * 4096 + img.height, -3];
                     room(60);
                     for (const [ux, uy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
                         const dx = x0 + ux * w, dy = y0 + uy * h;
-                        vertex(l.x + dx * cos + dy * nx + second(fr, 0, dx, dy), l.y + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, fade, near ? still2 : plain);
+                        vertex(l.x + dx * cos + dy * nx + second(fr, 0, dx, dy), l.y + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, fade, tint);
                     }
                 };
                 if (l.curve) {
