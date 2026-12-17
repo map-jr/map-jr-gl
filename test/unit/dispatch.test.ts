@@ -146,3 +146,11 @@ test('the draft pull requests of parked proposals do not count against the share
     assert.equal(freeSlots(8, prs), 6);
     assert.equal(freeSlots(1, prs), 0);
 });
+
+test('the files of a parked draft pull request are not taken (#4811)', () => {
+    const issues = [issue(1, 'a', '`src/a.ts:1`', ['P2']), issue(2, 'b', '`src/b.ts:1`', ['P2'])];
+    const prs = [{number: 60, title: 'draft', body: '', branch: 'draft/9-x', files: ['src/a.ts']}, {number: 61, title: 'fix', body: '', branch: 'fix/9-y', files: ['src/b.ts']}];
+    assert.deepEqual(readyIssues(issues, [], prs).map(i => i.number), [1]);
+    const c = {number: 90, title: 'c', created: '2026-11-01', files: ['src/a.ts'], symptoms: [], labels: []};
+    assert.equal(readyClusters([c], prs)[0].ready, true);
+});
