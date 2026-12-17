@@ -96,12 +96,12 @@ merged in the last day that have no issue yet. Then do these steps in order:
 Before you take an issue, check its label `in progress` and the open pull requests that name it or change its files:
 #4722 duplicated #4719 on 2026-12-16 because a second session took an issue that had a pull request in the queue.
 
-A cluster is ready when no open pull request names it, no open pull request changes a file of its `**Where:**`, it
+A cluster is ready when no open pull request names it, no open pull request changes a file of its `**Where:**` (a parked draft takes no file), it
 has no label `in progress`, and no older ready cluster has one of its files. A single issue is ready when it has a
 priority label and a field `**Fault:**`, is not named in the field `**Symptoms:**` of an open cluster, has none of
 the labels `parked`, `needs: owner`, `unverified` and `in progress`, names no device, system or browser other than
 Chromium in its title (a worker cannot check those on the cloud machine), and shares no file with an open pull
-request, a ready cluster or a better issue. The share of CI is the number of pull requests in CI that #2255 gives
+request, a ready cluster or a better issue. A parked draft (branch `draft/…`) takes no file: its files do not count as shared. The share of CI is the number of pull requests in CI that #2255 gives
 (eight when it gives none), minus the open pull requests. The draft pull requests of `parked` proposals (branch `draft/…`) do not count against the share (the owner, 2026-12-16, #2255).
 
 ## Before a batch
