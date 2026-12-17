@@ -762,9 +762,9 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
         // Text that can stand in a column has the length of the column, as MapLibre GL JS takes its vertical shaping for the
         // anchors (`getAnchors`). (While the column waits for the part of vertical text or a glyph file, its label waits in
         // `placing`, and the anchors are found again when it has arrived, which changes `generation`.) Text without
-        // punctuation has the glyphs of its horizontal text in the column, and its length needs no part (#4731). So does text
-        // with more than one line, sections (`format`) or images, which `column` does not shape: each line is a column, and
-        // the longest one is the length (#4772).
+        // punctuation has the glyphs of its horizontal text in the column, and its length needs no part (#4731). In text with
+        // more than one line or with sections (`format`), each line is a column, and the longest one is the length (#4772):
+        // `column` measures it with the vertical form of the punctuation (#4795), and `columnsLength` without punctuation.
         const column = l.keepUpright ? shaper.vertical?.(l.text, l.font, -1, l.spacing, l.lineHeight, l.size0, l.size0) : null;
         const width = column ? column.width : l.keepUpright && shaped ? columnsLength(shaped, l.spacing) : shaped?.width;
         // As in MapLibre GL JS, the wider of text and icon, scaled as text of `text-size` at zoom 18 (`sizeMax`). (A tile of a
@@ -1625,7 +1625,8 @@ function columnLength(line: ShapedLine, spacingEm: number): number | undefined {
     return columnSteps(line, va, vu) ? va.reduce((w, a) => w + a, spacingEm * EM * (va.length - 1)) : undefined;
 }
 /**
- * The length of `shaped` in columns, as the vertical shaping of a line label of MapLibre GL JS measures it (`shapeLines`):
+ * The length of `shaped` in columns, as the vertical shaping of a line label of MapLibre GL JS measures it (`shapeLines`),
+ * for text whose punctuation needs no vertical form (else see `columnsLength` in vertical.ts):
  * the longest of its lines, each in a column (see `columnLength`), or with its horizontal width when no glyph of it stands
  * upright. An image lies on its side in the column and takes its width, and a glyph of a section takes its "font-scale".
  */

@@ -25,10 +25,27 @@ export function runs(text: string, rtl: boolean): string[] {
  * (`verticalizePunctuation`): "（" becomes "︵".
  */
 function verticalize(text: string): string {
-    const cs = Array.from(text), sideways = (c?: string) => c !== undefined && !PUNCT.includes(c) && !UPRIGHT.test(c) && !NEUTRAL.test(c);
+    return verticalized(Array.from(text)).join('');
+}
+/** The characters `cs` with the vertical form of their punctuation (see `verticalize`). */
+function verticalized(cs: string[]): string[] {
+    const sideways = (c?: string) => c !== undefined && !PUNCT.includes(c) && !UPRIGHT.test(c) && !NEUTRAL.test(c);
     // (The "|" of a style mark, `\uE002scale|font|color|align\uE003`, stays: it is not text.)
     let mark = false;
-    return cs.map((c, i) => { if (c === '\uE002') mark = true; else if (c === '\uE003') mark = false; const k = PUNCT.indexOf(c); return k >= 0 && !mark && !sideways(cs[i - 1]) && !sideways(cs[i + 1]) ? PUNCT_V[k] : c; }).join('');
+    return cs.map((c, i) => { if (c === '\uE002') mark = true; else if (c === '\uE003') mark = false; const k = PUNCT.indexOf(c); return k >= 0 && !mark && !sideways(cs[i - 1]) && !sideways(cs[i + 1]) ? PUNCT_V[k] : c; });
+}
+/**
+ * Gives the vertical form to each punctuation character of `cs` that does not stand upright (`vu`) and whose neighbors do,
+ * or that is at an end of the line next to one (`verticalizeSurroundedPunctuation`), marks it upright in `vu`, and returns
+ * the indices of those characters.
+ */
+function surrounded(cs: string[], vu: number[]): number[] {
+    const up: number[] = [], n = cs.length;
+    for (let i = 0; i < n; i++) {
+        const k = vu[i] ? -1 : PUNCT.indexOf(cs[i]);
+        if (k >= 0 && (!i || vu[i - 1]) && (i === n - 1 || vu[i + 1])) { vu[i] = 1; cs[i] = PUNCT_V[k]; up.push(i); }
+    }
+    return up;
 }
 
 /**
@@ -37,30 +54,47 @@ function verticalize(text: string): string {
  * vertical form of each other punctuation character that does not stand upright and whose neighbors do, or that is at an
  * end of the line next to one (`verticalizeSurroundedPunctuation`). Such a glyph stands upright (`ShapedLine.up`). The width
  * of the result is the length of the column, which MapLibre GL JS takes for the anchors (`getAnchors`), and the horizontal
- * text keeps it (`Shaped.column`, and its line as `ShapedLine.column`). Returns null for text without an upright glyph, and for text with sections (`format`)
- * or images; the horizontal text while it waits for a glyph file.
+ * text keeps it (`Shaped.column`, and its line as `ShapedLine.column`). Text with more than one line or with sections (`format`)
+ * gets only its length (see `columnsLength`). Returns null for text without an upright glyph, and for text with images; the
+ * horizontal text while it waits for a glyph file.
  */
 function column(this: any, text: string, font: string, spacingEm: number, lineHeightEm: number, sizePx: number, screenPx?: number): Shaped | null {
-    const h: Shaped = this.shape(text, font, 1e3, spacingEm, lineHeightEm, sizePx, screenPx), n = h.lines[0].chars.length, up: number[] = [], va: number[] = [], vu: number[] = [];
+    const h: Shaped = this.shape(text, font, 1e3, spacingEm, lineHeightEm, sizePx, screenPx), n = h.lines[0].chars.length, va: number[] = [], vu: number[] = [];
     if (h.wait || h.column) return h.column ?? h;
     // (The text keeps its glyphs one for one, so that the steps of the column hold for it.)
     const shape = (t: string): Shaped | null => {
         const v: Shaped = this.shape(t, font, 1e3, spacingEm, lineHeightEm, sizePx, screenPx);
         return v.wait || v.lines.length === 1 && v.lines[0].chars.length === n ? v : null;
     };
-    let v = h.lines.length > 1 || h.lines[0].scale ? null : shape(verticalize(h.lines[0].chars.join('')));
+    if (h.lines.length > 1 || h.lines[0].scale) return columnsLength(h, spacingEm);
+    let v = shape(verticalize(h.lines[0].chars.join('')));
     if (!v || v.wait || !columnSteps(v.lines[0], va, vu)) return v;
-    const cs = v.lines[0].chars.slice();
-    for (let i = 0; i < n; i++) {
-        const k = vu[i] ? -1 : PUNCT.indexOf(cs[i]);
-        if (k >= 0 && (!i || vu[i - 1]) && (i === n - 1 || vu[i + 1])) { vu[i] = 1; cs[i] = PUNCT_V[k]; up.push(i); }
-    }
+    const cs = v.lines[0].chars.slice(), up = surrounded(cs, vu);
     if (up.length && (!(v = shape(cs.join(''))) || v.wait)) return v;
     const line = {...v!.lines[0], up, column: undefined};
     // (The glyphs of the vertical forms take their places in the atlas now, as `commit` puts those of a label that is placed:
     // the other glyphs of the column are those of the horizontal text.)
     this.commit?.({lines: [{glyphs: line.glyphs?.filter((g, i) => g !== h.lines[0].glyphs?.[i])}]});
     return h.column = {...v!, width: line.advances.reduce((w, a, i) => w + (vu[i] ? EM : a), spacingEm * EM * (n - 1)), lines: [h.lines[0].column = line], column: undefined};
+}
+
+/**
+ * The length in columns of text along a line with more than one line or with sections (`format`), as MapLibre GL JS
+ * measures its vertical shaping (`shapeLines`): the longest of its lines, each in a column with the vertical form of its
+ * punctuation (see `column`), which stands upright and takes one em times its "font-scale". A line without an upright glyph
+ * takes its horizontal width. The text keeps its horizontal glyphs (`Shaped.column` stays empty), and the result has only
+ * the length as its width. Returns null when no line has an upright glyph.
+ */
+function columnsLength(h: Shaped, spacingEm: number): Shaped | null {
+    let width = 0, any = false;
+    for (const line of h.lines) {
+        const va: number[] = [], vu: number[] = [], cs = verticalized(line.chars);
+        if (!columnSteps({...line, chars: cs}, va, vu)) { width = Math.max(width, line.width); continue; }
+        any = true;
+        surrounded(cs, vu);
+        width = Math.max(width, line.advances.reduce((w, a, i) => w + (vu[i] ? EM * (line.glyphs?.[i]?.scale ?? 1) : a), spacingEm * EM * (cs.length - 1)));
+    }
+    return any ? {...h, width, column: undefined} : null;
 }
 
 /** The text in columns (see `Shaped.columns`), or with `maxWidthEm` -1 the text along a line in a column (see `column`); `this` is the shaper. */
