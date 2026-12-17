@@ -5480,6 +5480,19 @@ for (const renderer of renderers) {
         check(`[${renderer}] a sweep of the pointer for 1 s asks the engine at most once in a frame, and the hover is the feature at the last position (#694)`,
             sweep.queries > 0 && sweep.queries <= sweep.frames + 2 && sweep.top === 2, JSON.stringify(sweep));
         await page.evaluate(() => { window.t.litHost.destroy(); document.getElementById('lit').remove(); });
+        await page.evaluate(() => window.t.gpuDone());
+        // One fill with no id across the edge of two tiles: the pointer moves over the edge, and the hover has the fill all the time. A tile clips the fill, so the hover can be set once more at the edge, and no more than once (#4767).
+        await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'tile-edge', style: 'position:fixed;left:300px;top:0;width:200px;height:150px;z-index:99'}));
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, onError: () => {},
+                initialView: {center: [0, 0], zoom: 5}, sources: {big: {type: 'geojson', data: {type: 'Feature', properties: {name: 'big'}, geometry: {type: 'Polygon', coordinates: [[[-20, -20], [20, -20], [20, 20], [-20, 20], [-20, -20]]]}}}},
+                layers: [{id: 'big', type: 'fill', source: 'big', paint: {'fill-color': '#0a0'}}], interactiveLayers: ['big']});
+            await new Promise(r => { host.state.subscribe(s => s.idle, v => v && r()); setTimeout(r, 8000); });
+            t.edgeHost = host; t.edgeSeen = []; host.state.subscribe(s => s.hover, h => t.edgeSeen.push(h.length));
+        }, renderer);
+        for (const x of [330, 350, 380, 395, 405, 420, 450, 470]) { await page.mouse.move(x, 75); await page.waitForTimeout(250); }
+        const tileEdge = await page.evaluate(() => { const t = window.t, seen = t.edgeSeen.join(); t.edgeHost.destroy(); document.getElementById('tile-edge').remove(); return seen; });
+        check(`[${renderer}] state.hover keeps a fill with no id across a tile edge, and is set at most once more there (#4767)`, /^1(,1)?$/.test(tileEdge), tileEdge);
         check(`[${renderer}] hoverState gives the feature under the pointer the feature state hover, takes it away when the pointer leaves it, and warns once for a feature with no id`,
             onA[1] === true && onA[2] === false && onB[1] === false && onB[2] === true && litGone[1] === false && litGone[2] === false && noId === 1, JSON.stringify({onA, onB, litGone, noId}));
         check(`[${renderer}] state.hover changes when the pointer moves between two fills with no id in one layer (#4767)`, noIdLeft === 'yes' && noIdRight === 'yes', JSON.stringify({noIdLeft, noIdRight}));
