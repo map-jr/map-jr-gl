@@ -310,7 +310,7 @@ See [Draw a flight track in the air](../recipes/flight-track.md) for an example 
 - **Layers that stay on the ground.** `symbol`, `fill`, `fill-extrusion` and `heatmap` layers of the source ignore the
   third coordinate. To lift a symbol to the same height, give the feature its height as a property and set
   `'symbol-height-offset': ['get', 'h']` and `'symbol-height-anchor': 'absolute'`.
-- **Live sources.** A [`live`](#live) source with `heightMode` draws each point at its third coordinate, which glides
+- **Live sources.** In the main entry (`@map-jr/map-jr-gl`), a [`live`](#live) source with `heightMode` draws each point at its third coordinate, which glides
   between two updates as the position does. Its [trail](#the-trail-of-a-live-point) is drawn at the third coordinate
   of each position, also of the positions of the feature member `trail` (`[lng, lat, z]`). The camera of
   [`follow`](#follow-and-onfollowend) puts such a point at the center of the screen at its height.
