@@ -6512,6 +6512,30 @@ for (const renderer of renderers) {
             ['features', 'options', 'at', 'source', 'sourceOptions', 'sourceAt'].every(k => typeof watchForms.n[k] === 'number') && watchForms.n.options === 0 && watchForms.none === 'function'
             && watchForms.errors.length === 1 && watchForms.errors[0].includes('watchFeatures(): the last argument is not the listener function'), JSON.stringify(watchForms));
 
+        // 5a2. `state.sources[id].loaded` is true when the tiles of the view are there, and watchSource calls its listener when it changes (#4740, #4742).
+        const loadedState = await page.evaluate(async () => {
+            const h = window.t.host, wait = ms => new Promise(r => setTimeout(r, ms));
+            const vector = Object.keys(window.t.spec.style.sources).find(id => window.t.spec.style.sources[id].type === 'vector');
+            const until = async (f, end = Date.now() + 15000) => { while (!f() && Date.now() < end) await wait(30); return f(); };
+            const at = () => h.state.get().sources[vector]?.loaded, start = window.t.spec.initialView, out = {};
+            h.moveTo({center: start.center, zoom: start.zoom, bearing: 0, pitch: 0, duration: 0});
+            out.first = await until(() => at() === true && h.state.get().idle);
+            const seen = [], calls = [];
+            const off = h.state.subscribe(s => s.sources[vector], v => seen.push(v.loaded));
+            const stop = h.watchSource(vector, f => calls.push([f.length, at()]));
+            await wait(300);
+            h.moveTo({center: [start.center[0] + 0.3, start.center[1] + 0.2], zoom: start.zoom, duration: 0});
+            out.back = await until(() => seen.length > 0 && at() === true && h.state.get().idle);
+            out.told = await until(() => calls.length > 1 && calls[calls.length - 1][1] === true);
+            stop(); off();
+            h.moveTo({center: start.center, zoom: start.zoom, duration: 0});
+            await until(() => at() === true && h.state.get().idle);
+            // A call of the listener that has `loaded: true` follows each `false`, so that an app sees when a result is final.
+            return {...out, seen: seen.join(), shape: Object.keys(h.state.get().sources).includes(vector)};
+        });
+        check(`[${renderer}] state.sources[id].loaded goes false when the view needs new tiles and true when they are there; watchSource calls its listener again then`,
+            loadedState.first && loadedState.back && loadedState.seen.startsWith('false') && loadedState.seen.endsWith('true') && loadedState.told && loadedState.shape, JSON.stringify(loadedState));
+
         // 5b. A listener that throws stops neither the watch nor the other listeners of the event (#22).
         const thrown = await page.evaluate(async () => {
             const h = window.t.host, wait = ms => new Promise(r => setTimeout(r, ms));
