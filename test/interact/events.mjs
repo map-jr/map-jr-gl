@@ -130,7 +130,12 @@ export default async function events({page, mode, workerCan}) {
             const m = window.map, post = Worker.prototype.postMessage, wait = ms => new Promise(r => setTimeout(r, ms));
             let n = 0;
             Worker.prototype.postMessage = function (msg, ...rest) { if (typeof msg === 'number') n++; return post.call(this, msg, ...rest); };
-            const count = async () => { await wait(100); n = 0; for (let i = 0; i < 8; i++) { m.triggerRepaint(); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); } await wait(100); return n; };
+            // (A report that the engine sent before the listener went away, and that the page answers after it, is not a report after
+            // it. On a loaded machine that answer came later than a fixed wait of 100 ms, #4762. So each count first draws one frame and waits for
+            // its `idle`: the page has then had every report of the frames before it, and has answered them. After the repaints, it waits for
+            // `idle` again, so that a report that the engine sends late is counted too. A map that never goes idle is counted after 10 s.)
+            const quiet = async () => { const idle = new Promise(r => m.once('idle', r)); m.triggerRepaint(); await Promise.race([idle, wait(10000)]); await wait(100); };
+            const count = async () => { await quiet(); n = 0; for (let i = 0; i < 8; i++) { m.triggerRepaint(); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); } await quiet(); return n; };
             const out = {};
             try {
                 out.none = await count();

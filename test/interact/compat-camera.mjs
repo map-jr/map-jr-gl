@@ -1096,8 +1096,12 @@ export default async function compatCamera({page, mode}) {
             await step(false); await step(false); await step(click);
             return page.evaluate(() => { const out = {end: window.m4274.getZoom(), atPress: window.atPress4274}; delete window.atPress4274; window.m4274.remove(); document.getElementById('m4274').remove(); return out; });
         };
+        // (On a loaded machine the press can come when the zoom is near its end, `atPress` less than 0.05 below it, and then the run does not
+        // test the press: it runs again, up to five times. A zoom that the press stops ends at `atPress`, so it never has a run with
+        // room before its end and still fails the check; #4726.)
+        const pressed = async (...args) => { let out; for (let i = 0; i < 5 && (!out || !(out.atPress < out.end - 0.05)); i++) out = await run4274(...args); return out; };
         const m4274 = {ml: await run4274('ml', undefined, true, true)};
-        for (const renderer of ['main', 'worker']) for (const dragPan of [true, false]) m4274[renderer + dragPan] = [await run4274('ours', renderer, dragPan, true), await run4274('ours', renderer, dragPan, false)];
+        for (const renderer of ['main', 'worker']) for (const dragPan of [true, false]) m4274[renderer + dragPan] = [await pressed('ours', renderer, dragPan, true), await run4274('ours', renderer, dragPan, false)];
         // (The press came before the zoom was near its end, `atPress` more than 0.05 below it, and the zoom ended where it ends without it.)
         check('[main] maplibre-compat: a press of the mouse during a wheel zoom leaves the zoom running to its target, with both renderers and with dragPan on and off, as in MapLibre (#4274)',
             ['main', 'worker'].every(r => [true, false].every(d => { const [press, none] = m4274[r + d]; return press.atPress < press.end - 0.05 && Math.abs(press.end - none.end) < 0.05; })) && m4274.ml.end > 2.3, JSON.stringify(m4274));
