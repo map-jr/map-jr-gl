@@ -86,6 +86,7 @@ export class Popup extends CorePopup {
         const on = (this.pointer = pointer) === null;
         this.el.style.visibility = on ? 'hidden' : '';
         this.box.style.pointerEvents = this.clicks = on ? 'none' : 'auto';
+        this.el.classList.toggle('maplibregl-popup-track-pointer', on);
         this.listen();
         return this;
     }
@@ -93,6 +94,8 @@ export class Popup extends CorePopup {
     private listen(on = this.pointer !== undefined) {
         const map = this.map;
         if (!map) return;
+        // The classes of MapLibre GL JS: its CSS hides the popup while a button is down and gives the map the cursor `pointer`.
+        map.getContainer().classList.toggle('maplibregl-track-pointer', on);
         for (const [type, fn] of [['mousemove', this.follow], ['mouseout', this.hide]] as const) { map.off(type, fn); if (on) map.on(type, fn); }
     }
     private focused() { if (this.isOpen() && this.options.focusAfterOpen !== false) this.focusFirst(); return this; }
@@ -119,6 +122,7 @@ export class Popup extends CorePopup {
     }
     remove() {
         if (this.isOpen()) { this.map!.off('move', this.moved); this.listen(false); }
+        this.el.classList.remove('maplibregl-popup-track-pointer');
         return super.remove();
     }
 }
