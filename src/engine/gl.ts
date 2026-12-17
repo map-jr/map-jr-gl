@@ -2732,7 +2732,7 @@ export class GLRenderer {
                     // Text along a line: an image has its own place and angle on the line, as a glyph has (see `textQuads`),
                     // and sits where it sits in horizontal text relative to the baseline (one pixel times its font-scale after its place, see below), as
                     // in MapLibre GL JS (`getGlyphQuads`); #3963.
-                    const glyphs = shaped.lines[0].glyphs!, curve = l.curve, up = EM * BASELINE * (shaped.lines[0].scale ?? 1);
+                    const glyphs = shaped.lines[0].glyphs!, curve = l.curve, up = EM * BASELINE * (shaped.lines[0].scale ?? 1), sec = l.second;
                     for (let i = 0; i < glyphs.length; i++) {
                         const g = glyphs[i], img = g.image ? lookup(g.image) : undefined, along = l.ground?.[i * 3] ?? 1;
                         if (!img || !!img.custom !== custom || !along) continue;
@@ -2740,10 +2740,12 @@ export class GLRenderer {
                         const w = g.advance * k, h = g.imageHeight! * k, y0 = ((g.dy ?? 0) - up) * k - h / 2, ox = l.x + curve[i * 3], oy = l.y + curve[i * 3 + 1];
                         // (A turned image samples only its own rectangle of the atlas, as an icon does, so that its neighbors do not bleed in at its edges.)
                         const tint = [img.x, img.y, img.width * 4096 + img.height, -3];
+                        // (On the ground each image has the second order of the ground at its origin, as a glyph has: `Placed.second`, #4801.)
+                        const fr2 = sec ? [0, 0, 0, 0, ...sec.slice(i * 6, i * 6 + 6)] : undefined;
                         room(60);
                         for (const [ux, uy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
                             const dx = (g.scale ?? 1) + ux * w, dy = y0 + uy * h;
-                            vertex(ox + dx * gcos + dy * px, oy + dx * gsin + dy * py, img.x + ux * img.width, img.y + uy * img.height, fade, tint);
+                            vertex(ox + dx * gcos + dy * px + second(fr2, 0, dx, dy), oy + dx * gsin + dy * py + second(fr2, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, fade, tint);
                         }
                     }
                     continue;

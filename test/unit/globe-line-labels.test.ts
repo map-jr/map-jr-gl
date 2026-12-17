@@ -172,3 +172,44 @@ test('text that text-offset moves inside a corner of a line on the globe follows
     assert.ok(cells.length > 2, `the labels are placed: ${cells.length}`);
     assert.deepEqual(plain, cells);
 });
+
+test('an image inside text along a line on the ground of the globe has the shape that MapLibre GL JS gives it at each corner (#4801)', async () => {
+    const {GLRenderer} = await import('../../src/engine/gl.ts');
+    const {EM, BASELINE} = await import('../../src/labels/text.ts');
+    const layer = compileLayer({id: 't', type: 'symbol', source: 'g', layout: {'symbol-placement': 'line', 'text-field': 'HHH', 'text-size': 30, 'symbol-spacing': 1000, 'text-allow-overlap': true, 'text-ignore-placement': true}})!;
+    const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-30, -40], [30, -40]]}} as any), 0, 0, 0);
+    const labels = buildTile(data, 0, [layer], false).labels;
+    const tr = new Transform();
+    tr.width = 256; tr.height = 256; tr.globe = globe; tr.globeStops = [0, 1];
+    tr.set([0, 0], 0, 0, 0);
+    const p = (placeLabels as any)(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), new CollisionGrid())[0];
+    // The text has three images of one em in the place of its glyphs.
+    const n = p.curve.length / 3, k = p.size / EM, h = 24 * k, up = EM * BASELINE * k;
+    p.shaped = {width: 90, height: 30, lineHeight: 30, lines: [{width: 90, glyphs: Array.from({length: n}, () => ({image: 'a', advance: 24, imageHeight: 24}))}]};
+    const draw = () => (GLRenderer.prototype as any).iconQuads.call({iconData: new Float32Array(0), dpr: 1, paint: new Map()}, [{...p, opacity: 1, layer: 'l', justify: 0}], false, () => ({x: 0, y: 0, width: 20, height: 20}));
+    // Each corner of each image goes where MapLibre GL JS projects it from the tile, found from the origin of its glyph.
+    const worst = () => {
+        const f = draw(), at = (u: number, v: number) => tr.projectTile(id, u, v);
+        let w = 0;
+        for (let i = 0; i < n; i++) {
+            const ox = p.x + p.curve[i * 3], oy = p.y + p.curve[i * 3 + 1];
+            let u = p.src.x, v = p.src.y;
+            for (let m = 0; m < 30; m++) {
+                const [x, y] = at(u, v), [xu, yu] = at(u + 1, v), [xv, yv] = at(u, v + 1), j11 = xu - x, j12 = xv - x, j21 = yu - y, j22 = yv - y, det = j11 * j22 - j12 * j21;
+                u += (j22 * (ox - x) - j12 * (oy - y)) / det; v += (j11 * (oy - y) - j21 * (ox - x)) / det;
+            }
+            const [x, y] = at(u, v), [xu, yu] = at(u + 1, v), unit = p.ground[i * 3] / Math.hypot(xu - x, yu - y);
+            for (let c = 0; c < 6; c++) {
+                const o = (i * 6 + c) * 10, ux = [0, 1, 0, 1, 1, 0][c], uy = [0, 0, 1, 0, 1, 1][c];
+                const cx = 1 + ux * 24 * k, cy = -up - h / 2 + uy * h, [ex, ey] = at(u + cx * unit, v + cy * unit);
+                w = Math.max(w, Math.hypot(f[o] - ex, f[o + 1] - ey));
+            }
+        }
+        return w;
+    };
+    const err = worst();
+    assert.ok(err < 1.5, `a corner of an image is ${err.toFixed(2)} px from its place`);
+    delete p.second;
+    const without = worst();
+    assert.ok(without > 5, `without the second order the corner is ${without.toFixed(2)} px off`);
+});
