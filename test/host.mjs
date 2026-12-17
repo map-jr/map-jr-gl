@@ -5637,7 +5637,7 @@ for (const renderer of renderers) {
             return {first, said: warned.filter(w => w.includes('E4171'))};
         }, renderer);
         check(`[${renderer}] a string projection warns once in createMap and in update, and an object does not (#4171)`,
-            projString.first === 1 && projString.said.length === 2 && projString.said[0].includes('"projection" is the string "globe"') && projString.said[0].includes("Write {type: 'globe'}.") && projString.said[1].includes("{type: 'equal-earth'}"), JSON.stringify(projString));
+            projString.first === 1 && projString.said.length === 2 && projString.said[0].includes('E4171 createMap(): "projection" is the string "globe"') && projString.said[0].includes("Write {type: 'globe'}.") && projString.said[1].includes('E4171 update(): ') && projString.said[1].includes("{type: 'equal-earth'}"), JSON.stringify(projString));
         // `cooperativeGestures` (#41): a plain wheel does not zoom and shows the hint; Ctrl + wheel zooms; update() turns it off.
         const zoomNow = () => page.evaluate(() => window.t.host.state.get().view.zoom);
         // (The library asks for ⌘ instead of Ctrl when the user agent says Mac, as MapLibre GL JS does.)

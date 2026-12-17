@@ -620,7 +620,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         if (before && differ(next.images, before.images) && c.ready()) slots(map.getStyle()?.layers ?? [], [], next.images);
         if (!before && 'glyphs' in next) warn(20);
         if (!before && next.view && (next.initialView as {bounds?: unknown} | undefined)?.bounds) warn(1148, c.name);
-        if (typeof next.projection === 'string') warn(4171, c.name, next.projection);
+        if (typeof next.projection === 'string') warn(4171, before ? 'update()' : c.name, next.projection);
         for (const id in next.sources) {
             const x = next.sources[id] as {type?: string; data?: unknown; live?: {trail?: {positions?: unknown} | null} | null} | null, trail = x?.live?.trail, n = trail?.positions;
             if (x?.type === 'geojson' && x.data == null && !(next.data && id in next.data)) warn(1189, id);
