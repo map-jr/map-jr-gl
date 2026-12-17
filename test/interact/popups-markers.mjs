@@ -103,6 +103,14 @@ export default async function popupsMarkers({page, mode}) {
         });
         check('[main] Popup: addTo() during the closing animation keeps it open, remove() twice fires close once, the focus goes to the map when its marker is removed, and Enter on a child of the marker does not toggle it',
             faults.reopened && faults.closesReopen === 1 && faults.closesTwice === 1 && faults.gone && faults.inPopup && faults.focusMap && !faults.childToggles, JSON.stringify(faults));
+        // addClassName() and removeClassName() return the popup, so that a call chains (#4262).
+        const chain = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), p = new mod.Popup();
+            const added = p.addClassName('a4262'), has = p.getElement().classList.contains('a4262');
+            const removed = p.removeClassName('a4262');
+            return {added: added === p, has, removed: removed === p, gone: !p.getElement().classList.contains('a4262')};
+        });
+        check('[main] Popup: addClassName() and removeClassName() return the popup (#4262)', chain.added && chain.has && chain.removed && chain.gone, JSON.stringify(chain));
         // #709: Escape closes a popup that has a close button and holds the focus, and the focus returns to the marker.
         const escape = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), m = window.a11yMap, wait = t => new Promise(r => setTimeout(r, t));

@@ -107,8 +107,8 @@ export class Popup extends CorePopup {
     /** The CSS max-width of the box while the popup is on the page (default `'240px'`), and `undefined` otherwise, as in MapLibre GL JS. */
     getMaxWidth() { return this.isOpen() && this.el.parentNode ? this.box.style.maxWidth : undefined; }
     getElement() { return this.el; }
-    addClassName(name: string) { this.el.classList.add(name); }
-    removeClassName(name: string) { this.el.classList.remove(name); }
+    addClassName(name: string) { this.el.classList.add(name); return this; }
+    removeClassName(name: string) { this.el.classList.remove(name); return this; }
     toggleClassName(name: string) { return this.el.classList.toggle(name); }
     setDOMContent(node: Node) { super.setDOMContent(node); return this.focused(); }
     addTo(map: CoreMap) {
