@@ -7444,6 +7444,40 @@ for (const renderer of renderers) {
         check(`[${renderer}] a querySource asked right after createMap is answered, also when the engine falls back to the main thread (#3805)`, got === true, String(got));
     } finally { await page.close(); }
 }
+// The engine worker cannot get WebGL (as in WebKit on Linux), and the observer of the container reports a new size to it
+// before it says so: the main engine that takes over starts at that size, with a drawing buffer of it (#4796). The page
+// calls the observer by hand and no other call reaches it, so that only the size at the fall back decides.
+if (!only || only === 'worker') {
+    const page = await browser.newPage({viewport: {width: 800, height: 700}});
+    if (!process.env.NO_WORKER_WEBGL) await noWorkerWebGLOn(page); // (the variable already does it)
+    try {
+        await page.goto(origin + '/bench');
+        const got = await page.evaluate(async () => {
+            const observers = [];
+            window.ResizeObserver = class { constructor(cb) { observers.push(cb); } observe() {} unobserve() {} disconnect() {} };
+            let resized = false, el, stage;
+            const transfer = HTMLCanvasElement.prototype.transferControlToOffscreen;
+            HTMLCanvasElement.prototype.transferControlToOffscreen = function () {
+                setTimeout(() => { el.style.height = '100%'; stage.append(el); for (const cb of observers) cb([]); resized = true; }, 0);
+                return transfer.call(this);
+            };
+            const lib = await import('/dist/map-jr-gl.js');
+            const all = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-179, -85], [179, -85], [179, 85], [-179, 85], [-179, -85]]]}};
+            const style = {version: 8, sources: {s: {type: 'geojson', data: all}}, layers: [{id: 'f', type: 'fill', source: 's', paint: {'fill-color': '#f00'}}]};
+            stage = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:400px;height:520px'}));
+            el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:400px;height:500px'}));
+            const map = lib.createMap(el, {style, renderer: 'worker', attribution: false, initialView: {center: [0, 0], zoom: 3}});
+            for (const end = Date.now() + 20000; !(resized && map.state.get().idle) && Date.now() < end; ) await new Promise(r => setTimeout(r, 50));
+            await new Promise(r => setTimeout(r, 300));
+            const canvas = el.querySelector('canvas'), dpr = devicePixelRatio;
+            const hits = await map.queryFeatures({x: 200, y: 515}, {layers: ['f']}).then(f => f.length, () => -1);
+            const out = {renderer: map.state.get().renderer, resized, width: canvas.width / dpr, height: canvas.height / dpr, hits};
+            map.destroy(); el.remove(); stage.remove();
+            return out;
+        });
+        check('[worker] the engine that takes over from a worker without WebGL starts at the size that the container has now (#4796)', got.resized && got.width === 400 && got.height === 520 && got.hits === 1, JSON.stringify(got));
+    } finally { await page.close(); }
+}
 // The tile workers serve every map of the page. A warning of a live map still comes after another map was removed (#1141).
 for (const renderer of renderers) {
     const page = await browser.newPage({viewport: {width: 600, height: 400}});
