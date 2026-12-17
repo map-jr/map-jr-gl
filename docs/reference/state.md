@@ -66,6 +66,11 @@ before. React reads such a store with `useSyncExternalStore`, Vue with a `shallo
 - `loaded` becomes `true` before `idle` does, in the same task. A listener of `load` and a subscriber of `loaded` see
   `idle: false`, so code there that waits for the first `idle` receives it.
 - `view` changes when the map moves and when the size of the map changes.
+- `hover` has the features drawn at the point of the pointer, as [`queryFeatures`](map.md#queryfeatures) finds them
+  with its default `radius` of 0. A fill is in `hover` when the pointer is inside it, a line when the pointer is within
+  half of its width, and a circle when the pointer is within its radius and its stroke. `hover[0]` is the feature
+  drawn on top. `hover` is set again only when the number of its features changes, or the id, the layer or the
+  source of one of them, and not at each move of the pointer.
 - `hover` and `pointer` can be one frame late.
 - `pointer` is `null` before the first move of the mouse and after the mouse leaves the map. It changes at each move
   of the mouse, also without `interactiveLayers`, and a touch does not set it. A subscriber without a selector is

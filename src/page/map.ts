@@ -160,7 +160,9 @@ export interface FeatureOptions {
     filter?: FilterSpecification;
     /**
      * At a point or a position, the distance in CSS pixels around the place within which a feature is found. It has no effect for a box or the whole map.
-     * @default 3
+     * Each layer adds how far it draws from its geometry: half the width of a line, and the radius and the stroke of a circle.
+     * With the default 0, a fill is found when the place is inside it, and a line or a circle when the place is on what it draws.
+     * @default 0
      */
     radius?: number;
 }
@@ -2573,7 +2575,8 @@ export class Map {
      */
     queryFeatures(at?: FeaturePlace | LngLatLike | FeatureOptions, o: FeatureOptions = {}): Promise<RenderedFeature[]> {
         if (isOptions(at)) { o = at as FeatureOptions; at = undefined; }
-        const corners = Array.isArray(at) && typeof at[0] !== 'number' ? at as {x: number; y: number}[] : undefined, r = o.radius ?? 3;
+        // (At a point the default radius is 0, as in MapLibre GL JS: each layer adds how far it draws from its geometry; #4745.)
+        const corners = Array.isArray(at) && typeof at[0] !== 'number' ? at as {x: number; y: number}[] : undefined, r = o.radius ?? 0;
         const place = at && !corners ? at as LngLatLike | {x: number; y: number} : undefined;
         const p = place ? 'x' in place ? place : this.project(place) : undefined;
         return this.queryLayers(p ? [[p.x - r, p.y - r], [p.x + r, p.y + r]] : corners as [PointLike, PointLike] | undefined, {layers: o.layers, filter: o.filter});
