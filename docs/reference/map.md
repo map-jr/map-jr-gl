@@ -260,6 +260,13 @@ The result has only features that a style layer draws, and it is empty where no 
 that several tiles hold appears once when it has an id or comes from a GeoJSON source, with the part of its geometry
 in one of the tiles. A feature of a vector source without an id appears once for each tile that holds it.
 
+At a point or a position, the query finds what is drawn at that place. A `fill` layer finds a feature when the place
+is inside it, a `line` layer within half of its width, and a `circle` layer within its radius and its stroke.
+
+A `symbol` layer finds a feature when the place is on its icon, and a `fill-extrusion` layer when the place is inside its
+footprint. The option `radius` (default `0`) widens this by a number of CSS pixels, so `radius: 8` also finds a feature
+that is drawn up to 8 pixels from the place.
+
 The query follows MapLibre GL JS for these layers. A `circle` layer finds a feature only where a vertex of its geometry
 is under the circle, so a line or a polygon is not found between its vertices. A `fill` layer never finds a `Point`
 feature. A polygon of a vector tile that has several outer rings is returned as a `MultiPolygon`, and a polygon with one
@@ -290,7 +297,7 @@ rejects.
 |---|---|---|---|
 | `layers` | `string[]` | | The ids of the style layers to look in. |
 | `filter` | `FilterSpecification` | | A filter expression of the MapLibre style specification: the query returns only the features that pass it. |
-| `radius` | `number` | `3` | At a point or a position, the distance in CSS pixels around the place within which a feature is found. |
+| `radius` | `number` | `0` | At a point or a position, the distance in CSS pixels around the place within which a feature is found. |
 <!-- ref:FeatureOptions:end -->
 
 ## `querySource`

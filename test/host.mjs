@@ -2143,16 +2143,20 @@ for (const renderer of renderers) {
         checkDraws(`[${renderer}] a part of the worker that failed to load once loads again, so that a later query finds features (#2950)`,
             (renderer === 'worker' ? queryPartTries.includes(false) : true) && afterFailedPart.at(-1) > 0, JSON.stringify({queryPartTries, afterFailedPart}));
 
-        // 3d. `radius` widens a query for what the style layers draw, as it widens a query of `querySource` (#12).
+        // 3d. `radius` widens a query for what the style layers draw, as it widens a query of `querySource` (#12). Its
+        // default is 0: a line and a circle are found where they are drawn and not beyond, as in MapLibre GL JS (#4745).
         const radius = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
-            // A line of 7 pixels through the centre of the map, from west to east, which is found within 3.5 pixels of its centre line (#2003). The questions are 6 pixels below it: the default radius of 3 finds the line there, and a radius of 2 or 0 does not.
+            // A line of 7 pixels through the centre of the map, from west to east, which is found within 3.5 pixels of its centre line (#2003). The questions are 6 pixels below it: a radius of 3 or more finds the line there, and the default radius of 0 or a radius of 2 does not.
+            // A circle of radius 3 at the centre is found 2 pixels from its center and not 5 pixels from it.
             const line = {type: 'Feature', properties: {name: 'line'}, geometry: {type: 'LineString', coordinates: [[-74.02, 40.7085], [-73.99, 40.7085]]}};
             const host = t.lib.createMap(el, {style: t.style, initialView: {center: [-74.0065, 40.7085], zoom: 14.3}, renderer, attribution: false,
-                sources: {own: {type: 'geojson', data: line}}, layers: [{id: 'own-line', type: 'line', source: 'own', paint: {'line-width': 7}}]});
+                sources: {own: {type: 'geojson', data: line}, dot: {type: 'geojson', data: {type: 'Point', coordinates: [-74.0065, 40.7085]}}},
+                layers: [{id: 'own-line', type: 'line', source: 'own', paint: {'line-width': 7}}, {id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 3}}]});
             await new Promise(r => { let at = host.state.get().idle ? performance.now() : 0; const off = host.state.subscribe(s => s.idle, v => { at = v ? performance.now() : 0; }), done = () => { clearInterval(timer); off(); r(); }, timer = setInterval(() => at && performance.now() - at > 500 && done(), 50); setTimeout(done, 8000); });
             const at = {x: 100, y: 81}, below = host.unproject(at), count = async (place, o) => (await host.queryFeatures(place, o)).length;
-            const out = {on: await count({x: 100, y: 75}, {layers: ['own-line']}), near: await count(at, {layers: ['own-line']}), nearZero: await count(at, {layers: ['own-line'], radius: 0}), small: await count(at, {layers: ['own-line'], radius: 2}), point: await count(at, {layers: ['own-line'], radius: 8}),
+            const out = {on: await count({x: 100, y: 75}, {layers: ['own-line']}), edge: await count({x: 100, y: 78}, {layers: ['own-line']}), near: await count(at, {layers: ['own-line']}), wide: await count(at, {layers: ['own-line'], radius: 3}),
+                dot: await count({x: 102, y: 75}, {layers: ['dot']}), pastDot: await count({x: 105, y: 75}, {layers: ['dot']}), nearZero: await count(at, {layers: ['own-line'], radius: 0}), small: await count(at, {layers: ['own-line'], radius: 2}), point: await count(at, {layers: ['own-line'], radius: 8}),
                 position: await count(below, {layers: ['own-line'], radius: 8}), data: (await host.querySource('own', at, {radius: 8})).length, dataDefault: (await host.querySource('own', at)).length,
                 layer: (await host.queryFeatures(at, {layers: ['own-line'], radius: 8}))[0]?.layer?.id,
                 // A query of the view gives `geometry` only with `geometry: true`, as a query at a place does (#1150).
@@ -2213,8 +2217,8 @@ for (const renderer of renderers) {
         check(`[${renderer}] queryFeatures and querySource give the string id of a GeoJSON feature and the number for a string of digits, and setFeatureState takes a string id (#528)`,
             textId.square.join('|') === '"square-a"|"square-a"|"square-a"|"square-a"' && textId.places.join('|') === '"louvre",12|"louvre",12' && textId.colour === 'red' && textId.state?.on === true
             && textId.digits === 'true' && textId.digitsRemoved === 'none', JSON.stringify(textId));
-        check(`[${renderer}] queryFeatures: radius widens a query for drawn features, its default is 3 as in querySource, and querySource of the view gives geometry only with geometry: true (#1150)`,
-            radius.on === 1 && radius.near === 1 && radius.nearZero === 0 && radius.viewGeometry === 'false' && radius.viewGeometryOn === 'LineString' && radius.small === 0 && radius.point === 1 && radius.position === 1 && radius.data === 1 && radius.dataDefault === 0 && radius.layer === 'own-line', JSON.stringify(radius));
+        check(`[${renderer}] queryFeatures: radius widens a query for drawn features, its default 0 finds a line and a circle where they are drawn (#4745), and querySource of the view gives geometry only with geometry: true (#1150)`,
+            radius.on === 1 && radius.edge === 1 && radius.near === 0 && radius.wide === 1 && radius.dot === 1 && radius.pastDot === 0 && radius.nearZero === 0 && radius.viewGeometry === 'false' && radius.viewGeometryOn === 'LineString' && radius.small === 0 && radius.point === 1 && radius.position === 1 && radius.data === 1 && radius.dataDefault === 0 && radius.layer === 'own-line', JSON.stringify(radius));
 
         // 3d. A GeoJSON line with longitudes past 180° is drawn on the far side of the antimeridian too, as in MapLibre (#197).
         const pastAntimeridian = await page.evaluate(async renderer => {
@@ -5342,6 +5346,10 @@ for (const renderer of renderers) {
         const onA = await states();
         await page.mouse.move(130, 75); await page.waitForTimeout(400);
         const onB = await states();
+        // 1 pixel inside the square 1, next to the square 2, the pointer is over the square 1 only, as a query at the point is (#4745).
+        await page.mouse.move(99, 75);
+        const edgeRead = await page.waitForFunction(() => window.t.litHost.state.get().hover.some(f => f.id === 1), null, {timeout: 10000}).then(() => true, () => false);
+        const edge = await page.evaluate(async read => ({read: read ? 'yes' : 'timed out: the hover never had the square 1', hover: window.t.litHost.state.get().hover.map(f => f.id ?? 'none').join(), query: (await window.t.litHost.queryFeatures({x: 99, y: 75}, {layers: ['sq']})).map(f => f.id ?? 'none').join()}), edgeRead);
         // (A feature with no id gets no state, and the development build warns once for the layer.)
         for (const x of [170, 175, 130, 170]) { await page.mouse.move(x, 75); await page.waitForTimeout(300); }
         const noId = await page.evaluate(() => { const t = window.t; console.warn = t.litLog; return t.litSaid.filter(w => w.startsWith('[map-jr-gl] E30 hoverState: a feature of the layer "sq" has no id')).length; });
@@ -5385,6 +5393,7 @@ for (const renderer of renderers) {
         await page.evaluate(() => { window.t.litHost.destroy(); document.getElementById('lit').remove(); });
         check(`[${renderer}] hoverState gives the feature under the pointer the feature state hover, takes it away when the pointer leaves it, and warns once for a feature with no id`,
             onA[1] === true && onA[2] === false && onB[1] === false && onB[2] === true && litGone[1] === false && litGone[2] === false && noId === 1, JSON.stringify({onA, onB, litGone, noId}));
+        check(`[${renderer}] state.hover and queryFeatures 1 pixel inside a fill next to another fill have the fill under the pointer only (#4745)`, edge.read === 'yes' && edge.hover === '1' && edge.query === '1', JSON.stringify(edge));
         // A click on an overlay does not call onClick (#198).
         await page.evaluate(() => { const t = window.t, el = Object.assign(document.createElement('div'), {style: 'width:20px;height:20px;background:#c00'}); t.ov = t.host.overlay(el, {lngLat: t.host.unproject({x: 200, y: 200})}); t.clicks.length = 0; });
         const ovBox = await page.evaluate(() => { const r = document.querySelector('.map-jr-marker').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; });
