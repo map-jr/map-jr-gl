@@ -247,6 +247,11 @@ A heatmap is drawn over an opaque fill or background layer above it, as in MapLi
 - **MapLibre GL JS:** A label is placed when its box reaches into the view grown by 100 pixels on each side, wherever its anchor is.
 - **This library (both entries):** The same rule applies to a label at a point whose anchor is at most 300 pixels outside the view. A label at a point whose anchor is further out is not placed, even when a large `text-offset` or `icon-offset` would bring its box into the view. A label along a line is placed only when its anchor is at most 100 pixels outside the view.
 
+### Labels along a slanted line on the globe
+
+- **MapLibre GL JS:** On the globe, the line of a label (`symbol-placement: line`) is divided into small cells before `text-max-angle` is tested, and the points are rounded to whole tile units. Where a slanted line crosses a row and a column of cells one unit apart, the rounded line turns by about 25° one way and back, and a label over that place fails the default `text-max-angle` of 45°. A long, straight, slanted line can lose some or all of its labels at low zoom: the line from (-60, 20) to (60, 60) at zoom 1.6 has no label with the text "Slanted line label" (MapLibre GL JS 6.21).
+- **This library (both entries):** `text-max-angle` tests the turns of the line itself, so a straight line gets its labels on the globe as on Mercator.
+
 ### Feature queries
 
 - **MapLibre GL JS:** `queryRenderedFeatures` and `querySourceFeatures` return an array.
