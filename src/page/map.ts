@@ -1528,7 +1528,9 @@ export class Map {
      */
     protected beginDuringDrag() {
         if (!this.dragging || !this.moving) return;
-        // (A second ease ends the first one with its end events, as in MapLibre GL JS, #2529.)
+        // (A second ease ends the first one with its end events, as in MapLibre GL JS, #2529. A report of the first ease that
+        // comes after this call starts no zoom, rotate or pitch again, #3908.)
+        if (this.easedDuringDrag) this.axesEnded = this.seq - 1;
         this.endEase();
         // The ease has its own zoom, rotate and pitch, and the gesture keeps its own until the release (#2530).
         this.gestureAxes = [this.zooming, this.rotating, this.pitching];

@@ -181,7 +181,8 @@ export default async function cameraEvents({page, mode}) {
                 ['stop() during an ease in a drag', l => mouse(l, 'm.stop()')],
                 ['stop() during a drag', l => mouse(l, 'm.stop()', false)],
                 ['jumpTo() during an ease in a drag', l => mouse(l, 'm.jumpTo({center: [0, 0]})')],
-                ['a second easeTo() during an ease in a drag', l => mouse(l, 'm.easeTo({center: [40, 50], duration: 500})')],
+                // (The second ease has no zoom: a late report of the first ease starts no zoom again after the call, #3908.)
+                ['a second easeTo() during an ease in a drag', l => mouse(l, 'm.easeTo({center: [40, 50], duration: 500})'), log => /\|b [^|]*\|ret [^|]*\|up/.test(log) && !/\|b [^|]*\|ret [^|]*\bzoom/.test(log)],
                 ['a pinch whose center stays', l => pinch(l), log => !/\bdrag/.test(log)],
                 // (This library tests the center once a frame, after both fingers moved: where `dragstart` and `drag` fall among
                 // `move` and `zoom` differs, so the comparison leaves them out and the test asks for them in each log.)
