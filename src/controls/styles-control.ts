@@ -62,7 +62,7 @@ const isStyle = (s: any) => !!s && typeof s === 'object' && 'version' in s && !!
  * `server` is false (hidden, filter, minzoom, maxzoom, paint and layout, never simplify or minSize); and then `transform`
  * of `preview.style`. A failure is an error whose message is the reason and what to do.
  */
-async function pictureStyle(given: unknown, server: boolean, transform: ((s: StyleSpecification) => StyleSpecification | void) | undefined, get: typeof fetch, signal: AbortSignal): Promise<unknown> {
+export async function pictureStyle(given: unknown, server: boolean, transform: ((s: StyleSpecification) => StyleSpecification | void) | undefined, get: typeof fetch, signal: AbortSignal): Promise<unknown> {
     if (!server && !transform) return given;
     let s: any = given;
     if (typeof given === 'string') {
@@ -76,7 +76,7 @@ async function pictureStyle(given: unknown, server: boolean, transform: ((s: Sty
         if (!isStyle(s)) throw new Error(`the answer of ${given} is not a style. Give the URL of a style JSON with "version", "sources" and "layers"`);
         s.sprite = Array.isArray(s.sprite) ? s.sprite.map((x: {url: string}) => ({...x, url: abs(x.url, base)})) : abs(s.sprite, base);
         s.glyphs = abs(s.glyphs, base);
-        for (const src of Object.values<any>(s.sources)) { src.url = abs(src.url, base); if (typeof src.data === 'string') src.data = abs(src.data, base); if (Array.isArray(src.tiles)) src.tiles = src.tiles.map((t: string) => abs(t, base)); }
+        for (const src of Object.values<any>(s.sources)) { if (typeof src.url === 'string') src.url = abs(src.url, base); if (typeof src.data === 'string') src.data = abs(src.data, base); if (Array.isArray(src.tiles)) src.tiles = src.tiles.map((t: string) => abs(t, base)); }
         for (const k of Object.keys(s)) if (s[k] === undefined) delete s[k];
     } else s = structuredClone(s);
     if (server && Array.isArray(s?.layers)) s.layers = applySSROverrides(s.layers as LayerJSON[]);
