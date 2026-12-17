@@ -104,8 +104,8 @@ A position in an event is `[lng, lat]`, and a box is `[[west, south], [east, nor
 - When new data of a GeoJSON source starts to load, `sourcedataloading` and `dataloading` have `sourceId`,
   `isSourceLoaded: false` and `source`. When it has loaded, `sourcedata` and `data` have `isSourceLoaded: true`.
 - A `vector` source reports that its tiles for the view have loaded in the ways below, which differ in the two
-  entries. A `raster-dem` source fires the same final events in both entries, but the compat entry fires no event
-  with `tile` for it.
+  entries. A source that no layer and no terrain uses loads no tiles, so the compat entry fires no event with `tile`
+  for it, only the final events.
   - The main entry (`@map-jr/map-jr-gl`) fires `sourcedata` and then `data` once for the source, with `sourceId`,
     `isSourceLoaded: true` and `source`, when its tiles for the view have loaded. It fires no event for a single
     tile, and no `sourcedataloading` for a source that has no new data to load. When the view moves to tiles that
