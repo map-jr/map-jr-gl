@@ -172,3 +172,19 @@ test('text that text-offset moves inside a corner of a line on the globe follows
     assert.ok(cells.length > 2, `the labels are placed: ${cells.length}`);
     assert.deepEqual(plain, cells);
 });
+
+test('an image inside text along a line on the ground of the globe has the second order of the ground, as a glyph has (#4801)', async () => {
+    const {GLRenderer} = await import('../../src/engine/gl.ts');
+    const corners = (second?: number[]) => {
+        const shaped = {width: 30, height: 30, lineHeight: 30, lines: [{width: 30, glyphs: [{image: 'a', advance: 30, imageHeight: 30}]}]};
+        const label = {x: 100, y: 100, angle: 0, size: 24, shaped, src: {}, layer: 'l', opacity: 1, justify: 0, curve: [0, 0, 0], ground: [1, 0, 1], second};
+        const f = (GLRenderer.prototype as any).iconQuads.call({iconData: new Float32Array(0), dpr: 1, paint: new Map()}, [label], false, () => ({x: 0, y: 0, width: 20, height: 20}));
+        // The positions of the six vertices (x, y, u, v, alpha, tint 4, w: 10 floats each).
+        return Array.from({length: 6}, (_, v) => [f[v * 10], f[v * 10 + 1]]);
+    };
+    const flat = corners(), bent = corners([0, 0, 0, 0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06]);
+    // The last vertex is the corner (0, 1) of the box: its x moves by the term of x of the second order at that corner.
+    const [dx, dy] = [bent[5][0] - flat[5][0], bent[5][1] - flat[5][1]];
+    assert.ok(Math.hypot(dx, dy) > 0.1, `the corner of the image moved by ${dx}, ${dy}`);
+    assert.ok(Math.abs(bent[0][0] - flat[0][0]) + Math.abs(bent[0][1] - flat[0][1]) > 0.01, 'also the first corner');
+});
