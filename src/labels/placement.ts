@@ -1885,11 +1885,14 @@ function followLine(
             const r = Math.hypot(mu[seg] - mu[seg - 1], mv[seg] - mv[seg - 1]) / (Math.hypot(us[seg] - us[seg - 1], vs[seg] - vs[seg - 1]) || 1) / len;
             const tu = (us[seg] - us[seg - 1]) * r, tv = (vs[seg] - vs[seg - 1]) * r, e = sm ? 1 : 16, tl = Math.hypot(tu, tv);
             const [ux, uy, vx, vy] = groundSteps(sm && stretchIn(tr, it, pu, pv), tu / (tl || 1), tv / (tl || 1)), j = tl && tl / Math.hypot(ux, uy) * e;
-            // (The steps go to both sides of the glyph, and their mean is the step at the glyph, as in `groundFrame`. A step
-            // of `e` pixels to one side is far from the glyph on the globe at a low zoom: a step across a line at 40 degrees
-            // south toward the pole made the glyphs 20% shorter than MapLibre GL JS draws them, #4790.)
+            // (On the sphere the steps go to both sides of the glyph, and their mean is the step at the glyph, as in
+            // `groundFrame`. A step of `e` pixels to one side is far from the glyph on the globe at a low zoom: a step across a
+            // line at 40 degrees south toward the pole made the glyphs 20% shorter than MapLibre GL JS draws them, #4790.
+            // Elsewhere the steps go to one side, toward the camera across the line: at a high pitch MapLibre GL JS draws the
+            // glyphs lower and taller than the mean step gives, and at pitch 85 the mean step had 24% less ink than MapLibre
+            // GL JS and the one-sided step 0.4% less, #4798.)
             const m = heightAt(tr, it, pu, pv), [px, py] = tr.projectTile(it.id, pu, pv, m), [fx, fy] = tr.projectTile(it.id, pu + tu * e, pv + tv * e, m), [qx, qy] = tr.projectTile(it.id, pu + vx * j, pv + vy * j, m);
-            const [lx, ly] = tr.projectTile(it.id, pu - tu * e, pv - tv * e, m), [ox, oy] = tr.projectTile(it.id, pu - vx * j, pv - vy * j, m);
+            const [lx, ly] = sphere ? tr.projectTile(it.id, pu - tu * e, pv - tv * e, m) : [2 * px - fx, 2 * py - fy], [ox, oy] = sphere ? tr.projectTile(it.id, pu - vx * j, pv - vy * j, m) : [2 * px - qx, 2 * py - qy];
             // (On the globe a step in the tile is shorter on the sphere where the latitude is higher. Each glyph keeps the
             // size at the anchor, as in MapLibre GL JS, also when the text spans many degrees of latitude.)
             const L = round ? 1 + round * (anchorCos / cosLat(it.id, pv) - 1) : 1, f = L / e / 2;
