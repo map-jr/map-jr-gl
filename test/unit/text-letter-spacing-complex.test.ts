@@ -46,3 +46,11 @@ test('Thai, Devanagari and Myanmar with letter spacing have one glyph for each g
     }
     assert.equal(line(atlas(), 'กรุงเทพมหานคร', 0).glyphs.length, 1, 'without spacing, the canvas shapes the line as one glyph');
 });
+
+test('brackets of a right-to-left run with letter spacing are mirrored, and its neutrals reversed, as in MapLibre GL JS (#4823)', () => {
+    // (The order of the screen, from left to right: "(מרכז)" reads with its brackets around the word.)
+    assert.equal(line(atlas(), '(מרכז)', 0.2).chars.join(''), '(זכרמ)');
+    assert.equal(line(atlas(), 'מרכז [א] <ב>', 0.2).chars.join(''), '<ב> [א] זכרמ');
+    assert.equal(line(atlas(), 'שלום!?', 0.2).chars.join(''), '?!םולש', 'two neutrals at the end of a right-to-left line are reversed');
+    assert.equal(line(atlas(), 'Tel Aviv (תל אביב)', 0.2).chars.join(''), 'Tel Aviv (ביבא לת)', 'brackets of a left-to-right line stay');
+});

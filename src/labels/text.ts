@@ -168,6 +168,8 @@ export const verticalText = (text: string) => UPRIGHT.test(text);
 let columnsCode: typeof import('./vertical.ts') | undefined;
 /** Loads the part of vertical text. `part` keeps it once it has loaded, and asks again after a failure (#2950). */
 export const loadColumns = () => part('vertical').then(m => { columnsCode = m; });
+/** The pairs of characters that a right-to-left run draws mirrored (Bidi_Mirroring_Glyph), as "(" for ")". */
+const MIRROR = '()<>[]{}«»‹›';
 export const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, RLM = '\u200F', PS = '\u2029', MIXED = /[^\s\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, RUNS = /([\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]+(?:\s+[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]+)*|\s+)/;
 // Where a line can break, as in MapLibre: after a space, a hyphen or a dash, "/", "&", "+", ")", a soft hyphen, a middle
 // dot, a zero-width space, an image in the text or an ideograph (the set of MapLibre, without Hangul); before "("; and between two
@@ -792,7 +794,9 @@ export class GlyphAtlas extends BaseShaper {
         // MapLibre GL JS puts the letter spacing after each grapheme and turns it off only for a label with a cursive script such as
         // Arabic (`tile.ts`). With letter spacing, a line of complex text is one part for each grapheme, in the order of the screen,
         // so Hebrew, Devanagari, Thai and Myanmar get it too (#4322, #4379).
-        const parts = !COMPLEX.test(text) ? graphemes(text) : spacing && !this.upright ? styleRuns(text, rtl).flatMap(p => { const g = graphemes(p.replace(RLM, '')); return RTL.test(p) ? g.reverse() : g; }) : this.upright ? columnsCode!.runs(text, this.rtl) : wordParts(styleRuns(text, rtl));
+        // A run of level 1 (RLM, or right-to-left letters) is reversed, and its brackets are mirrored, as the canvas draws them
+        // without letter spacing and as MapLibre GL JS does (rule L4 of the bidirectional algorithm, #4823).
+        const parts = !COMPLEX.test(text) ? graphemes(text) : spacing && !this.upright ? styleRuns(text, rtl).flatMap(p => { const g = graphemes(p.replace(RLM, '')); return p[0] === RLM || RTL.test(p) ? g.reverse().map(c => MIRROR[MIRROR.indexOf(c) ^ 1] ?? c) : g; }) : this.upright ? columnsCode!.runs(text, this.rtl) : wordParts(styleRuns(text, rtl));
         const {glyphs, chars} = this.styled(parts, (p, own) => this.imageGlyph(p) ?? this.glyph(p, own ?? font));
         let width = spacing * Math.max(0, glyphs.length - 1);
         for (const g of glyphs) width += g.advance;
