@@ -1,6 +1,7 @@
-// A line of right-to-left text that the browser shapes is drawn with the direction of its paragraph, and a separator of
+// A line of right-to-left text that the browser shapes is laid out in the direction of its paragraph, and a separator of
 // paragraphs ends a line in text with a right-to-left letter, as in the bidirectional algorithm of MapLibre GL JS
-// (#1794, #1795).
+// (#1794, #1795). Each word that the browser shapes is a glyph of its own (#4517), so the order of the glyphs is the order
+// of the screen.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -25,22 +26,18 @@ function atlas() {
 }
 const font = '600|Open Sans|Open Sans';
 
-test('a line of a right-to-left paragraph that starts with a Latin word is drawn from right to left (#1795)', () => {
-    const {a, drawn} = atlas();
+test('a line of a right-to-left paragraph that starts with a Latin word is laid out from right to left (#1795)', () => {
+    const {a} = atlas();
     const s = a.shape('المكتب الرئيسي Main Office شارع النيل', font, 9, 0);
     assert.deepEqual(s.lines.map((l: any) => l.text), ['المكتب الرئيسي Main', 'Office شارع النيل']);
-    const dir = (t: string) => drawn.filter(([d]) => d === t).map(([, k]) => k);
-    assert.deepEqual(dir('المكتب الرئيسي Main'), ['rtl']);
-    assert.deepEqual(dir('Office شارع النيل'), ['rtl'], 'the direction comes from the paragraph, not from the line');
-    // (A line with right-to-left letters and spaces only is drawn as before: its order is the same in both directions.)
-    a.shape('شارع النيل', font, 9, 0);
-    assert.deepEqual(dir('شارع النيل'), ['ltr']);
+    assert.deepEqual(s.lines[0].chars, [...'Main', ' ', 'الرئيسي', ' ', 'المكتب']);
+    assert.deepEqual(s.lines[1].chars, ['النيل', ' ', 'شارع', ' ', ...'Office'], 'the direction comes from the paragraph, not from the line');
+    assert.deepEqual(a.shape('شارع النيل', font, 9, 0).lines[0].chars, ['النيل', ' ', 'شارع']);
 });
 
-test('a line of a left-to-right paragraph with an Arabic word is drawn from left to right (#1795)', () => {
-    const {a, drawn} = atlas();
-    a.shape('Main شارع', font, 20, 0);
-    assert.deepEqual(drawn.filter(([t]) => t === 'Main شارع').map(([, k]) => k), ['ltr']);
+test('a line of a left-to-right paragraph with an Arabic word is laid out from left to right (#1795)', () => {
+    const {a} = atlas();
+    assert.deepEqual(a.shape('Main شارع', font, 20, 0).lines[0].chars, [...'Main', ' ', 'شارع']);
 });
 
 test('a separator of paragraphs ends a line of text with a right-to-left letter, and the next paragraph has its own direction (#1794)', () => {
@@ -50,9 +47,8 @@ test('a separator of paragraphs ends a line of text with a right-to-left letter,
     assert.deepEqual(lines('مكتبة one\x1Dtwo\x1Ethree\x85four\u2029five'), ['مكتبة one', 'two', 'three', 'four', 'five']);
     // (MapLibre GL JS splits the paragraphs only in text that has a right-to-left letter: other text does not break there.)
     assert.deepEqual(lines('Maktabat\x1Cal-Iskandariyah'), ['Maktabatal-Iskandariyah']);
-    const {a, drawn} = atlas();
-    a.shape('Some\x1Cمكتبة Main', font, 20, 0);
-    assert.deepEqual(drawn.filter(([t]) => t === 'مكتبة Main').map(([, k]) => k), ['rtl']);
+    const {a} = atlas();
+    assert.deepEqual(a.shape('Some\x1Cمكتبة Main', font, 20, 0).lines[1].chars, [...'Main', ' ', 'مكتبة']);
 });
 
 test('each section of a formatted line with Arabic is drawn at its own scale, in the order of the bidirectional algorithm (#3466)', () => {
@@ -71,9 +67,8 @@ test('each section of a formatted line with Arabic is drawn at its own scale, in
     assert.ok(drawn.every(([, k]) => k === 'ltr'), 'the paragraph is left-to-right');
     // In a right-to-left paragraph, the runs go from right to left, and a run of Latin letters keeps its own order.
     const r = a.shape(`${sec('1.5')}${ar} ${sec('0.5')}Baghdad${sec('0.5')}Iraq`, font, 20, 0).lines[0];
-    assert.deepEqual(r.chars, [...'BaghdadIraq', '\u200F' + ar + ' ']);
-    assert.deepEqual(r.glyphs.map((g: any) => g.scale ?? 1), [...Array(11).fill(0.5), 1.5]);
-    assert.deepEqual(drawn.filter(([t]) => t === ar + ' ').map(([, k]) => k), ['rtl'], 'the space after the Arabic run is on its left');
+    assert.deepEqual(r.chars, [...'BaghdadIraq', ' ', ar], 'the space after the Arabic run is on its left');
+    assert.deepEqual(r.glyphs.map((g: any) => g.scale ?? 1), [...Array(11).fill(0.5), 1.5, 1.5]);
 });
 
 // A formatted label whose options are all empty for a feature has a style marker and no style: its lines copy their glyphs
@@ -88,8 +83,8 @@ test('a formatted Arabic label whose options are empty is drawn into the atlas, 
     a.commit(a.shape('شارع النيل', font, 20, 0)); a.glyph('x', font);
     const s = a.shape('\uE002|||\uE003سلام عليكم', font, 20, 0);
     assert.equal(a.commit(s), true);
-    const g = s.lines[0].glyphs[0], own = a.glyphs.get(`2${font}|سلام عليكم`);
-    assert.deepEqual(fills.filter(t => t === 'سلام عليكم'), ['سلام عليكم']);
+    const g = s.lines[0].glyphs[0], own = a.glyphs.get(`2${font}|عليكم`);
+    assert.deepEqual(fills.filter(t => t === 'عليكم'), ['عليكم']);
     assert.deepEqual([g.x, g.y, g.w, g.h], [own.x, own.y, own.w, own.h]);
     assert.ok(g.x > 1 || g.y > 1, `the glyph has its own place: ${g.x}, ${g.y}`);
 });

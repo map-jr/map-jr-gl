@@ -98,7 +98,7 @@ test('text small on the screen takes glyphs drawn at EM and large text glyphs dr
     assert.deepEqual(res(atlas.shape('ab', '400|x', 2, 0)), [2, 2]);
 });
 
-// A run that the browser shapes is one glyph for a whole line, and the label is centered on its advance. At 24 px, Chromium
+// A run that the browser shapes is one glyph for a whole word (#4517), and the label is centered on its advance. At 24 px, Chromium
 // on Linux rounds the width of such a run, which then differs from half of its width at 48 px by up to about 1 %
 // (font-faces/complex-scripts moved 1 to 3 px to the left, #4000). A run drawn at EM has the advance of what is drawn, and
 // it is measured at EM only. Line breaking still measures at 48 px, so the text breaks into the same lines at both sizes.
@@ -109,7 +109,7 @@ test('a run of small text that the browser shapes has the advance and the box th
         measureText(this: {font: string}, t: string) { measured.push(this.font); const m = at(this, {width: 10 * t.length, actualBoundingBoxLeft: 1, actualBoundingBoxRight: 10 * t.length, actualBoundingBoxAscent: 15, actualBoundingBoxDescent: 7}); if (/48px/.test(this.font)) m.width += 6; return m; }});
     atlas.ctx = fake(128); atlas.newContext = fake; atlas.flush = () => atlas.drawnSent();
     // (16 px at a pixel ratio of 1: glyphs drawn at EM.)
-    const s = atlas.shape('شارع النيل', '400|x', 20, 0, 1.2, 16, 16), g = s.lines[0].glyphs[0];
+    const s = atlas.shape('الإسكندرية', '400|x', 20, 0, 1.2, 16, 16), g = s.lines[0].glyphs[0];
     assert.equal(g.res, 1);
     assert.deepEqual([g.advance, s.lines[0].width], [100, 100], 'the advance is the width at 24 px, not half of the width at 48 px (103)');
     assert.deepEqual(measured.filter(f => f.includes('24px')), ['400 24px "x", sans-serif'], 'the run is measured once at 24 px');
@@ -118,7 +118,7 @@ test('a run of small text that the browser shapes has the advance and the box th
     assert.equal(measured.length, before, 'it is not measured again when it is drawn');
     assert.deepEqual([g.left, Math.round(g.top + 0.88), g.w, g.h], [-1, 15, 1 + 100 + 8, 15 + 7 + 8], 'the box measured at 24 px, with the top of a local glyph');
     // Large text draws the run at 48 px, with the advance at 48 px, and breaks it into the same lines.
-    const large = atlas.shape('شارع النيل', '400|x', 20, 0, 1.2, 16, 40);
+    const large = atlas.shape('الإسكندرية', '400|x', 20, 0, 1.2, 16, 40);
     assert.deepEqual([large.lines[0].glyphs[0].res, large.lines[0].glyphs[0].advance], [2, 103]);
     assert.deepEqual(large.lines.map((l: any) => l.text), s.lines.map((l: any) => l.text));
 });
@@ -236,14 +236,15 @@ test('local ideographs wait for a placed label and a styled copy gets the same a
     assert.ok(drawn.length > 4, 'the next glyphs take their places at once');
 });
 
-// Complex text is one glyph for each line (#3044), and it takes its place in the atlas when a label that shows it is
-// placed (`commit`, #4504). When the glyph of a later line empties the full atlas, the glyph of an earlier line points to a
+// Complex text is one glyph for each word (#3044, #4517), and it takes its place in the atlas when a label that shows it is
+// placed (`commit`, #4504). When the glyph of a later word empties the full atlas, the glyph of an earlier word points to a
 // place of the emptied atlas, and `resets` says so: the map places the labels again, and the text shaped again gets
 // glyphs of the emptied atlas.
 test('complex text takes its places in the atlas at its commit, and text shaped again after a commit that empties the atlas gets glyphs of the emptied atlas', () => {
     const font = '400|x', text = 'မြန်မာ နိုင်ငံ ရန်ကုန်';
     const fake = (height: number) => ({canvas: {width: 2048, height}, font: '', textBaseline: '', fillStyle: '', clearRect() {}, fillText() {},
-        measureText(t: string) { return at(this, {width: 20 * t.length, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 46, actualBoundingBoxAscent: 54, actualBoundingBoxDescent: 6}); }});
+        // (A space has no ink, and no place in the atlas.)
+        measureText(t: string) { const ink = t.trim() ? 1 : 0; return at(this, {width: 20 * t.length, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 46 * ink, actualBoundingBoxAscent: 54 * ink, actualBoundingBoxDescent: 6 * ink}); }});
     let across = 0;
     for (let fill = 250; fill < 275; fill++) {
         const atlas = new GlyphAtlas('sans-serif') as any;
@@ -262,7 +263,7 @@ test('complex text takes its places in the atlas at its commit, and text shaped 
             assert.equal(atlas.resets, again, 'the text fits in the emptied atlas');
         }
         // A glyph of the current atlas is the one that the atlas keeps for its text, and it has its place.
-        for (const l of s.lines) assert.ok(l.glyphs[0] === atlas.glyphs.get(`2${font}|${l.text}`) && !atlas.pending.has(l.glyphs[0]), `"${l.text}" after ${fill} glyphs is in the atlas`);
+        for (const l of s.lines) l.glyphs.forEach((g: any, i: number) => assert.ok(g === atlas.glyphs.get(`2${font}|${l.chars[i]}`) && !atlas.pending.has(g), `"${l.chars[i]}" after ${fill} glyphs is in the atlas`));
     }
     assert.ok(across > 0, 'the atlas is emptied while the text is committed');
 });

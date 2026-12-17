@@ -3,8 +3,8 @@
  *
  * Glyphs are rasterized from local fonts with Canvas2D and converted to signed distance fields, one grapheme at a
  * time, so layout (advances, wrapping, collision boxes) is computed by our own code and behaves the same in every
- * browser. Scripts that need contextual shaping or bidi reordering (Arabic, Hebrew, Indic, Thai, ...) are rasterized
- * a whole line at a time instead, letting the browser's own shaper do the work.
+ * browser. Scripts that need contextual shaping (Arabic, Hebrew, Indic, Thai, ...) are rasterized a whole word at a
+ * time instead, letting the browser's own shaper do the work; our code orders the words (`styleRuns`).
  */
 /** How far below the middle of a line the baseline is, in ems. The value puts text where MapLibre draws it. */
 export const BASELINE = 0.38;
@@ -206,26 +206,24 @@ function outsideIsolates(para: string): string {
     return para.replace(/[⁦-⁨][^]*/, '');
 }
 /**
- * A line of rich text that the browser shapes, as parts in the order of the screen. Each run of one style is one part
- * after its style character, so that it keeps its own "font-scale" and "text-font", as in MapLibre GL JS (#3466); a run
- * that the browser does not need to shape is one part for each grapheme. The runs are ordered by the levels of the
- * bidirectional algorithm, with a run as the unit: a run with a right-to-left letter (and no letter of the other
- * direction, in a left-to-right paragraph) has level 1, a run with other letters level 0, or 2 in a right-to-left
- * paragraph, and a run without letters takes the direction of the runs about it when both have one, else that of the
- * paragraph. A run of level 1 is drawn from right to left (RLM, see `glyph`) in a right-to-left paragraph, or when it has
- * a character of another direction.
+ * A line of text that the browser shapes, as parts in the order of the screen. Each run of one style and of one kind of
+ * characters (right-to-left letters, whitespace, other characters) is one part after its style character, so that it keeps
+ * its own "font-scale" and "text-font", as in MapLibre GL JS (#3466), and the letters of another script next to Hebrew or
+ * Arabic can be drawn from a local font (#4027); a run that the browser does not need to shape is one part for each
+ * grapheme. The runs are ordered by the levels of the bidirectional algorithm, with a run as the unit: a run with a
+ * right-to-left letter has level 1, a run with other letters level 0, or 2 in a right-to-left paragraph, and a run without
+ * letters (whitespace, digits) takes the direction of the runs about it when both have one, else that of the paragraph. A
+ * run of level 1 is drawn from right to left (RLM, see `glyph`) in a right-to-left paragraph, or when it has a character
+ * of another direction.
  */
-function styleRuns(text: string, rtl: boolean, split = false): string[] {
+function styleRuns(text: string, rtl: boolean): string[] {
     const runs: {mark: string; text: string}[] = [];
-    let mark = '', right: boolean = false;
+    let mark = '', kind = -1;
     for (const g of graphemes(text)) {
         if (g.length === 1 && g >= '' && g <= '') { mark = g; continue; }
-        const last = runs[runs.length - 1];
-        // (`split`: a run of right-to-left letters is a run of its own, so that the letters of another script next to it can be
-        // drawn from a local font; a space stays with the run before it.)
-        const was: boolean = right;
-        if (split && !/^\s/.test(g)) right = RTL.test(g);
-        if (last?.mark === mark && (!split || right === was)) last.text += g; else runs.push({mark, text: g});
+        const last = runs[runs.length - 1], was = kind;
+        kind = /^\s/.test(g) ? 2 : +RTL.test(g);
+        if (last?.mark === mark && kind === was) last.text += g; else runs.push({mark, text: g});
         mark = '';
     }
     // (1: right-to-left, 0: left-to-right, -1: no letter.)
@@ -243,6 +241,21 @@ function styleRuns(text: string, rtl: boolean, split = false): string[] {
     return order.flatMap(i => {
         const {mark, text: t} = runs[i], m = mark ? [mark] : [];
         return levels[i] === 1 ? [...m, (rtl || MIXED.test(t) ? RLM : '') + t] : COMPLEX.test(t) ? [...m, t] : graphemes(t).flatMap(g => [...m, g]);
+    });
+}
+/**
+ * The parts of `styleRuns` with each run that the browser shapes split into its words (`splitWords`), in the order of the
+ * screen: the browser shapes each word whole, and text along a line bends between its words, as MapLibre GL JS bends it
+ * between its glyphs (#4517). A word of a right-to-left run that has a character of another direction is drawn from
+ * right to left (RLM). Each word keeps the style character of its run.
+ */
+function wordParts(parts: string[]): string[] {
+    let mark = '';
+    return parts.flatMap(p => {
+        if (p.length === 1 && p.charCodeAt(0) >= STYLE_CHAR && p.charCodeAt(0) < 0xF000) { mark = p; return []; }
+        const t = p.replace(RLM, ''), m = mark ? [mark] : [], w = COMPLEX.test(t) ? splitWords(t) : [/^\s+$/.test(t) ? t : p];
+        mark = '';
+        return (RTL.test(t) ? w.reverse().map(x => MIXED.test(x) ? RLM + x : x) : w).flatMap(x => [...m, x]);
     });
 }
 
@@ -721,17 +734,14 @@ export class GlyphAtlas extends BaseShaper {
     }
 
     protected line(text: string, font: string, spacing: number, rtl = false): ShapedLine {
-        // One atlas entry per grapheme, or per whole line when the browser must shape it, or per run of one style when
-        // that line has styles (`styleRuns`). (A line of a right-to-left paragraph that has a character of another
-        // direction starts with RLM, which the canvas draws from right to left; see `glyph`.)
-        const whole = text.replace(STYLE_CHARS, ''), mixed = rtl && MIXED.test(whole);
-        // In a style with glyphs, Hebrew and Arabic keep their place and a glyph from a local font drops (`LOCAL_DROP`), so a line that
-        // has both is drawn in runs, each of one kind (#4027).
-        const localMix = !!this.glyphsURL && !this.upright && RTL.test(whole) && (IDEOGRAPH.test(whole) || LOCAL_SCRIPTS.test(whole));
+        // One atlas entry per grapheme, or per word when the browser must shape it (`wordParts`), or per run of one style in
+        // a column. (A word of a right-to-left run starts with RLM, which the canvas draws from right to left; see `glyph`.)
+        // The runs are those of one kind of letters, as in a line that has Hebrew or Arabic and a glyph from a local font,
+        // which drops (`LOCAL_DROP`) where Hebrew and Arabic keep their place in a style with glyphs (#4027).
         // MapLibre GL JS puts the letter spacing after each grapheme and turns it off only for a label with a cursive script such as
         // Arabic (`tile.ts`). With letter spacing, a line of complex text is one part for each grapheme, in the order of the screen,
         // so Hebrew, Devanagari, Thai and Myanmar get it too (#4322, #4379).
-        const parts = !COMPLEX.test(text) ? graphemes(text) : spacing && !this.upright ? styleRuns(text, rtl, true).flatMap(p => { const g = graphemes(p.replace(RLM, '')); return RTL.test(p) ? g.reverse() : g; }) : this.upright ? columnsCode!.runs(text, this.rtl) : text !== whole || localMix ? styleRuns(text, rtl, localMix) : [mixed ? RLM + whole : whole];
+        const parts = !COMPLEX.test(text) ? graphemes(text) : spacing && !this.upright ? styleRuns(text, rtl).flatMap(p => { const g = graphemes(p.replace(RLM, '')); return RTL.test(p) ? g.reverse() : g; }) : this.upright ? columnsCode!.runs(text, this.rtl) : wordParts(styleRuns(text, rtl));
         const {glyphs, chars} = this.styled(parts, (p, own) => this.imageGlyph(p) ?? this.glyph(p, own ?? font));
         let width = spacing * Math.max(0, glyphs.length - 1);
         for (const g of glyphs) width += g.advance;
