@@ -259,8 +259,9 @@ function bidiLevels(gs: string[], rtl: boolean): number[] {
  * its own "font-scale" and "text-font", as in MapLibre GL JS (#3466), and the letters of another script next to Hebrew or
  * Arabic can be drawn from a local font (#4027); a run that the browser does not need to shape is one part for each
  * grapheme. The levels come from `bidiLevels`, and a run also ends where the level changes. The runs are ordered by their
- * levels, and a run of level 1 is drawn from right to left (RLM, see `glyph`) in a right-to-left paragraph, or when it has a
- * character of another direction.
+ * levels, and a run of level 1 starts with RLM, which marks it as right-to-left for `wordParts` and for letter spacing. A
+ * right-to-left character does not make a run right-to-left: a mark on a Latin letter or on a hyphen, or an Arabic digit, keeps
+ * the level of its run (#4824).
  */
 function styleRuns(text: string, rtl: boolean): string[] {
     const gs: [string, string][] = [];
@@ -287,22 +288,22 @@ function styleRuns(text: string, rtl: boolean): string[] {
     }
     return order.flatMap(i => {
         const {mark, text: t} = runs[i], m = mark ? [mark] : [];
-        return levels[i] === 1 ? [...m, (rtl || MIXED.test(t) ? RLM : '') + t] : COMPLEX.test(t) ? [...m, t] : graphemes(t).flatMap(g => [...m, g]);
+        return levels[i] === 1 ? [...m, RLM + t] : COMPLEX.test(t) ? [...m, t] : graphemes(t).flatMap(g => [...m, g]);
     });
 }
 /**
  * The parts of `styleRuns` with each run that the browser shapes split into its words (`splitWords`), in the order of the
  * screen: the browser shapes each word whole, and text along a line bends between its words, as MapLibre GL JS bends it
- * between its glyphs (#4517). A word of a right-to-left run that has a character of another direction is drawn from
- * right to left (RLM). Each word keeps the style character of its run.
+ * between its glyphs (#4517). The words of a right-to-left run (RLM, level 1) are reversed, and a word of it that has a
+ * character of another direction is drawn from right to left (RLM). Each word keeps the style character of its run.
  */
 function wordParts(parts: string[]): string[] {
     let mark = '';
     return parts.flatMap(p => {
         if (p.length === 1 && p.charCodeAt(0) >= STYLE_CHAR && p.charCodeAt(0) < 0xF000) { mark = p; return []; }
-        const t = p.replace(RLM, ''), m = mark ? [mark] : [], w = COMPLEX.test(t) ? splitWords(t) : [/^\s+$/.test(t) ? t : p];
+        const t = p.replace(RLM, ''), m = mark ? [mark] : [], w = COMPLEX.test(t) ? splitWords(t) : [t];
         mark = '';
-        return (RTL.test(t) ? w.reverse().map(x => MIXED.test(x) ? RLM + x : x) : w).flatMap(x => [...m, x]);
+        return (p[0] === RLM ? w.reverse().map(x => MIXED.test(x) ? RLM + x : x) : w).flatMap(x => [...m, x]);
     });
 }
 
@@ -796,9 +797,9 @@ export class GlyphAtlas extends BaseShaper {
         // MapLibre GL JS puts the letter spacing after each grapheme and turns it off only for a label with a cursive script such as
         // Arabic (`tile.ts`). With letter spacing, a line of complex text is one part for each grapheme, in the order of the screen,
         // so Hebrew, Devanagari, Thai and Myanmar get it too (#4322, #4379).
-        // A run of level 1 (RLM, or right-to-left letters) is reversed, and its brackets are mirrored, as the canvas draws them
-        // without letter spacing and as MapLibre GL JS does (rule L4 of the bidirectional algorithm, #4823).
-        const parts = !COMPLEX.test(text) ? graphemes(text) : spacing && !this.upright ? styleRuns(text, rtl).flatMap(p => { const g = graphemes(p.replace(RLM, '')); return p[0] === RLM || RTL.test(p) ? g.reverse().map(c => MIRROR[MIRROR.indexOf(c) ^ 1] ?? c) : g; }) : this.upright ? columnsCode!.runs(text, this.rtl) : wordParts(styleRuns(text, rtl));
+        // A run of level 1 (RLM) is reversed, and its brackets are mirrored, as the canvas draws them without letter spacing
+        // and as MapLibre GL JS does (rule L4 of the bidirectional algorithm, #4823, #4824).
+        const parts = !COMPLEX.test(text) ? graphemes(text) : spacing && !this.upright ? styleRuns(text, rtl).flatMap(p => { const g = graphemes(p.replace(RLM, '')); return p[0] === RLM ? g.reverse().map(c => MIRROR[MIRROR.indexOf(c) ^ 1] ?? c) : g; }) : this.upright ? columnsCode!.runs(text, this.rtl) : wordParts(styleRuns(text, rtl));
         const {glyphs, chars} = this.styled(parts, (p, own) => this.imageGlyph(p) ?? this.glyph(p, own ?? font));
         let width = spacing * Math.max(0, glyphs.length - 1);
         for (const g of glyphs) width += g.advance;

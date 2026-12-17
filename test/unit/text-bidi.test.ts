@@ -118,3 +118,18 @@ test('a mark on a separator or a bracket keeps the order of the bidirectional al
     assert.equal(chars('a ٤.\u064E٣ ب'), 'a ب ٣.\u064E٤');
     assert.equal(chars('ג (\u05B0b) א'), 'א )b(\u05B0 ג');
 });
+
+// The direction of a run comes from its level in the bidirectional algorithm, not from a right-to-left character in it: a
+// mark on a separator of a left-to-right run, and Arabic digits, keep their logical order, also with letter spacing (#4824).
+test('a left-to-right run with an Arabic or Hebrew mark on its separator keeps its words in order, without RLM (#4824)', () => {
+    const {a} = atlas(), chars = (t: string, spacing = 0) => a.shape(t, font, 1e3, spacing).lines[0].chars as string[];
+    for (const rtl of ['', 'ש ']) {
+        const at = rtl && ' in a right-to-left paragraph', end = (t: string, spacing = 0) => chars(rtl + t, spacing).slice(rtl ? 0 : undefined, rtl ? -2 : undefined);
+        assert.deepEqual(end('a\u064E-\u064Eb\u064E'), ['a\u064E-\u064E', 'b\u064E'], `the words in the order of the screen${at}`);
+        for (const t of ['a\u064E-\u064Eb\u064E', 'a/\u05B0b', 'a+\u064Eb', 'a\u05B0-\u05B0b']) for (const spacing of [0, 0.2]) {
+            assert.equal(end(t, spacing).join(''), t, `${t} at ${spacing} em${at}`);
+            assert.ok(!end(t, spacing).some(c => c.includes('\u200F')), `no part of ${t} is drawn from right to left${at}`);
+        }
+    }
+    assert.equal(chars('ع ١٢٣/٤٥', 0.2).slice(0, 6).join(''), '١٢٣/٤٥', 'Arabic digits with letter spacing stay from left to right');
+});
