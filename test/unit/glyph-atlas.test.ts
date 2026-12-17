@@ -172,6 +172,21 @@ test('the estimating shaper marks the local glyphs of a style with glyphs, and n
     assert.equal(hebrew, undefined, 'Hebrew is not');
 });
 
+// The map draws each word of a line of Arabic or Hebrew on its own and takes the Latin letters of that line from the glyph
+// files (`styleRuns`, #4517), so the server measures them by the files too: the label of text-arabic/letter-spacing breaks
+// into three lines in both, as in MapLibre GL JS (#4822).
+test('the estimating shaper measures the Latin run of a line of Arabic by the glyph files', () => {
+    const shaper = new EstimateShaper() as any;
+    shaper.withGlyphs = true;
+    shaper.exact = (ch: string) => /[a-z]/i.test(ch) ? 10 : undefined;
+    const line = shaper.shape('مرتفع Not spaced', '400|x', 100, 0).lines[0], latin = line.chars.map((c: string, i: number) => [c, line.glyphs[i]]).filter(([c]: string[]) => /[a-z]/i.test(c));
+    assert.equal(latin.length, 9);
+    for (const [c, g] of latin) assert.deepEqual([c, g.advance, g.file, g.local], [c, 10, true, undefined], `"${c}"`);
+    // (With letter spacing each grapheme is a run of its own, and a Hebrew letter still has no file.)
+    const spaced = shaper.shape('שלום Not', '400|x', 100, 0.1).lines[0];
+    assert.deepEqual(spaced.glyphs.map((g: any) => !!g.file), [false, false, false, false, false, true, true, true]);
+});
+
 // When the atlas is full, it is emptied, and the canvas with it: the glyph that fills it is drawn after that, at its
 // own place on the emptied canvas, and no other glyph is drawn over it.
 test('a glyph that empties the full atlas is drawn on the emptied canvas, at a place of its own', () => {

@@ -643,6 +643,14 @@ export class EstimateShaper extends BaseShaper {
         let scale = 1, largest = 0, own: TextStyle | undefined, drops: number[] | undefined;
         // In a column of a paragraph that starts with a right-to-left letter, the runs go in the order that the map gives them (`runs`; #3465).
         const source = [...(this.upright && this.rtl ? columnsCode!.runs(text, true).join('') : text)];
+        // In a line that the browser shapes, the map takes the glyphs of a run without a character that the browser must shape
+        // from the glyph files too. A run has one style and one kind of characters (right-to-left letters, whitespace, others;
+        // `styleRuns`), and with letter spacing it is one grapheme (`GlyphAtlas.line`; #4822).
+        const kind = (ch: string) => this.styleOf(ch) ? 3 : /\s/.test(ch) ? 2 : +RTL.test(ch), plain: boolean[] = [];
+        for (let i = 0, j; !simple && !this.upright && i < source.length; i = j) {
+            for (j = i + 1; j < source.length && !spacing && kind(source[j]) === kind(source[i]) && kind(source[i]) < 3; j++);
+            for (const p = !COMPLEX.test(source.slice(i, j).join('')); plain.length < j;) plain.push(p);
+        }
         for (let i = 0; i < source.length; i++) {
             const ch = source[i];
             const style = this.styleOf(ch);
@@ -653,14 +661,14 @@ export class EstimateShaper extends BaseShaper {
             // letter before it (alef, dal, reh, waw and their forms, teh marbuta) or none (hamza) takes 0.3 em, about its width in Noto Sans
             // Arabic (#3463). An Arabic letter that `ARABIC` has takes the width of its form, which its neighbors decide (#3475). Any other
             // character takes 0.54 em.
-            const c = ch.normalize('NFD').charCodeAt(0) - 32, image = this.imageGlyph(ch), file = image || !files ? undefined : this.exact(ch, own?.font ?? font), known = simple && file != null;
+            const c = ch.normalize('NFD').charCodeAt(0) - 32, image = this.imageGlyph(ch), file = image || !files && !plain[i] ? undefined : this.exact(ch, own?.font ?? font), known = (simple || plain[i]) && file != null;
             exact &&= known;
             const drop = known && this.drop(ch, own?.font ?? font);
             if (drop) (drops ??= Array(chars.length).fill(0))[chars.length] = drop;
             const a = scale * (image?.advance ?? (known ? file! : IDEOGRAPH.test(ch) ? EM : /^[\u0300-\u036f\u064b-\u065f\u0670\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(ch) || HEBREW_POINT.test(ch) ? 0 : c >= 0 && c < 95 ? (table.charCodeAt(c) - 60) * EM / 24 * k : EM * (arabicAdvance(source, i) ?? (/[\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2-\u06d5]/.test(ch) ? 0.3 : 0.54))));
             const wide = a && !image && !known ? a + scale * bold : a;
             // A column of vertical text reads the scale of each glyph (`vertical`).
-            glyphs.push(image ?? {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: a, scale, color: own?.color, font: own?.font, file: known, local: this.local || this.withGlyphs && !image && (simple ? !known : !COMPLEX.test(ch) || LOCAL_SCRIPTS.test(ch)) || undefined});
+            glyphs.push(image ?? {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: a, scale, color: own?.color, font: own?.font, file: known, local: this.local || this.withGlyphs && !image && (simple || plain[i] ? !known : !COMPLEX.test(ch) || LOCAL_SCRIPTS.test(ch)) || undefined});
             largest = Math.max(largest, scale); scale = 1; own = undefined;
             w += wide; chars.push(ch); advances.push(wide);
         }
