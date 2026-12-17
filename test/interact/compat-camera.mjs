@@ -550,6 +550,9 @@ export default async function compatCamera({page, mode}) {
                     constructor(url, options) {
                         const code = `const d = Date.now.bind(Date); Date.now = () => d() + 800; const o = performance.timeOrigin; Object.defineProperty(performance, 'timeOrigin', {get: () => o + 800}); importScripts(${JSON.stringify(new URL(url, location.href).href)});`;
                         super(URL.createObjectURL(new Blob([code], {type: 'text/javascript'})), options);
+                        // (The worker handles each command 300 ms after the call, in order, as a busy worker does: an ease still starts at the call, #4765. A message with a canvas or a port goes at once.)
+                        const post = this.postMessage;
+                        this.postMessage = function (m, t) { if (m?.type && !m.role && !t?.length) setTimeout(() => post.call(this, m, t), 300); else post.call(this, m, t); };
                     }
                 };
                 try {
