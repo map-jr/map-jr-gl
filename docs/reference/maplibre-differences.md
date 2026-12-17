@@ -85,7 +85,7 @@ Unlike maplibre-contour, it leaves out a tile whose lines would cross the cells 
 ### The GeoJSON option `heightMode`
 
 - **MapLibre GL JS:** Lines and circles of a GeoJSON source lie on the ground. `heightMode` is a draft of the style specification ([maplibre/maplibre-style-spec#1993](https://github.com/maplibre/maplibre-style-spec/issues/1993)).
-- **This library (both entries):** `heightMode: 'ground'` or `'absolute'` draws the `line` and `circle` layers of the source at the third coordinate of each point, in meters above the terrain or above sea level, also for the points and the trails of a `live` source. Symbols, fills and heatmaps stay on the ground, and a query finds a raised feature where it would be on the ground. See [`heightMode`](description.md#heightmode).
+- **This library (both entries, except where stated):** `heightMode: 'ground'` or `'absolute'` draws the `line` and `circle` layers of the source at the third coordinate of each point, in meters above the terrain or above sea level. In the main entry (`@map-jr/map-jr-gl`) this includes the points and the trails of a `live` source; the compat entry has no `live` source. Symbols, fills and heatmaps stay on the ground, and a query finds a raised feature where it would be on the ground. See [`heightMode`](description.md#heightmode).
 
 ### PMTiles
 
