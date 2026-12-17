@@ -1734,9 +1734,10 @@ function followLine(
     tr: Transform, it: RenderItem<unknown>, l: LabelSrc, line: ShapedLine, s: number, ax: number, ay: number, w: number, h: number, flat = 0, fit = 1, up = false,
     F = new LineLists(), circles = true,
 ): {curve: number[]; ground?: number[]; second?: number[]; boxes: Circle[]; nc?: number; ng?: number; col: boolean} | null {
-    // (On the globe, and not in a flat projection, the path of text on the ground is divided as in MapLibre GL JS: see
-    // `globePath`. Its glyphs then also have the second order of the sphere: see `glyphSecond`.)
-    const sphere = !!flat && tr.globeness > 0 && !tr.globe!.stretch, [path, pathIndex] = sphere ? globePath(l, it.id.z) : [l.path!, l.pathIndex!], n = path.length / 2;
+    // (On the globe, and not in a flat projection, the path of the text is divided as in MapLibre GL JS: see `globePath`.
+    // Text on the screen is then spaced along the curve of the sphere, and not along the chords between the points of the
+    // line (#4799). The glyphs of text on the ground also have the second order of the sphere: see `glyphSecond`.)
+    const sphere = tr.globeness > 0 && !tr.globe!.stretch, [path, pathIndex] = sphere ? globePath(l, it.id.z) : [l.path!, l.pathIndex!], n = path.length / 2;
     // On the globe the ground has the scale of the sphere at the anchor (MapLibre GL JS's `getPitchedTextCorrection`):
     // the cosine of the latitude of the anchor over that of the center, mixed with Mercator by the globeness.
     const round = flat ? tr.globeness : 0, anchorCos = cosLat(it.id, l.y);
@@ -1840,10 +1841,11 @@ function followLine(
     // (Not enough line for the text at this zoom: the center of the first or of the last glyph is beyond an end of the line.)
     if (start + ad[0] * size / 2 < 0 || lastStart + ad[ad.length - 1] * size / 2 > cum[n - 1]) return null;
     // On the globe, text on the screen with a glyph behind the horizon is hidden, as in MapLibre GL JS (#1996). MapLibre
-    // tests the vertices of the label line, which it divides on the globe into steps of 64 tile units, so the test of the
-    // point under each glyph (in the tile, at its place along the piece) gives nearly the same result without the
-    // division. Text on the ground is placed also when some of its glyphs are behind the horizon, as in MapLibre GL JS
-    // (#2669): it takes space only with the longest run of glyphs in front, and the glyphs behind are not drawn.
+    // tests the vertices of the label line, which it divides on the globe (see `globePath`), and the test of the point
+    // under each glyph (in the tile, at its place along the piece of the divided line) gives nearly the same result: both
+    // hide the label of the meridian of the check of #1996 from 22° N. Text on the ground is placed also when some of its
+    // glyphs are behind the horizon, as in MapLibre GL JS (#2669): it takes space only with the longest run of glyphs in
+    // front, and the glyphs behind are not drawn.
     // (The baseline drops so that the text is centered on the line. It is a part of the glyph, which is `fit` times as
     // large; `text-offset` is a part of the spacing, as in MapLibre GL JS.)
     // (The vertical part of `text-anchor` moves the text across the line by half a line height, as `shapeText` of

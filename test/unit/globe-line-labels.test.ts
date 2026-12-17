@@ -54,14 +54,15 @@ test('a label along a meridian on the globe keeps one size, also when it spans m
 test('a label along a line on the globe is hidden when its glyphs are behind the horizon, as in MapLibre GL JS (#1996)', () => {
     // A meridian from 65° S to 30° N, with text on the screen, at zoom 2.5. Its label is at 20° S (the anchors are laid out
     // in squares of zoom 2, as MapLibre GL JS lays them out in tiles of zoom 2: #2078). Seen from the equator, the label
-    // is drawn. Seen from 16° N, the anchor is in front of the horizon, the line under the glyphs is behind it, and the
-    // label is hidden. (Text far from the center is smaller by the perspective ratio (#2201), so with the widths of
-    // `EstimateShaper` the glyphs reach behind the horizon only from about 14° N. Without the test of the glyphs, the
-    // label is drawn from 16° N.)
+    // is drawn. Seen from 22° N, the anchor is in front of the horizon, the line under the glyphs is behind it, and the
+    // label is hidden. In the render harness MapLibre GL JS draws this label from 8° N to 21° N and hides it from 22° N, and
+    // so does the map, with the text spaced along the line divided as in MapLibre GL JS (#4799). Without the test of the
+    // glyphs, the label is drawn from 22° N too.
     const viewport = {'text-pitch-alignment': 'viewport'};
     const front = place(true, [[0, -65], [0, 30]], [0, 0], 2.5, 512, 0, true, viewport);
     assert.equal(front.length, 1, 'seen from the equator, the label is drawn');
-    assert.deepEqual(place(true, [[0, -65], [0, 30]], [0, 16], 2.5, 512, 0, true, viewport), [], 'seen from 16° N, the label is hidden');
+    assert.equal(place(true, [[0, -65], [0, 30]], [0, 21], 2.5, 512, 0, true, viewport).length, 1, 'seen from 21° N, the label is drawn');
+    assert.deepEqual(place(true, [[0, -65], [0, 30]], [0, 22], 2.5, 512, 0, true, viewport), [], 'seen from 22° N, the label is hidden');
 });
 
 test('a label on the globe is drawn when only the far end of the line under it is behind the horizon, as in MapLibre GL JS (#1996)', () => {
@@ -141,16 +142,15 @@ test('a glyph along a line on the ground of the globe has the shape that MapLibr
     assert.ok(worst < 1, `each corner is within a pixel of where MapLibre GL JS puts it: ${worst.toFixed(2)} pixels at most`);
 });
 
-test('text that text-offset moves inside a corner of a line on the globe follows the line divided as in MapLibre GL JS (#4790)', () => {
-    // A line with two corners at 20° S and 20° N, seen from (0, 0) at zoom 0 and turned by 20 degrees, with text moved one
-    // em into the corners (the render test text-keep-upright/line-placement-true-offset on the globe). MapLibre GL JS
-    // divides the line of a symbol on the globe where it crosses a side of a cell, 512 cells across a tile of zoom 0
-    // (`subdivideVertexLine`), and the line that `text-offset` moves bends at each point, so the glyphs near a corner lie
-    // elsewhere than along the line without the points. The labels of the line are placed as on the line with those points.
-    const line = [[-20, -20], [20, -20], [20, 20], [-20, 20]], extra = {'symbol-spacing': 3, 'text-field': 'AB', 'text-keep-upright': true, 'text-offset': [0.2, -1], 'text-allow-overlap': true, 'text-ignore-placement': true};
+/**
+ * The curves of the labels of the line `line` on the globe, seen from `center` at the zoom `zoom` and the bearing
+ * `bearing` on a view of 256 pixels: as the tile has them (`plain`), and with the points where the line crosses a side
+ * of a cell (`cells`). MapLibre GL JS divides the line of a symbol on the globe there, 512 cells across a tile of zoom 0
+ * (`subdivideVertexLine`), whatever the pitch alignment of its text; a cell has 4096 / 512 = 8 units of the tile here.
+ */
+function cellCurves(line: number[][], extra: object, center: [number, number], zoom: number, bearing = 0) {
     const layer = compileLayer({id: 't', type: 'symbol', source: 'g', layout: {'symbol-placement': 'line', 'text-size': 16, ...extra}})!;
     const labels = buildTile(sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: line}} as any), 0, 0, 0), 0, [layer], false).labels;
-    // (The same line with the points where it crosses a side of a cell, which has 4096 / 512 = 8 units of the tile here.)
     const divided = labels.t.map((l: any) => {
         const line = l.line, out = [line[0], line[1]];
         for (let i = 2; i < line.length; i += 2) {
@@ -165,10 +165,19 @@ test('text that text-offset moves inside a corner of a line on the globe follows
     const run = (list: unknown[]) => {
         const tr = new Transform();
         tr.width = 256; tr.height = 256; tr.globe = globe; tr.globeStops = [0, 1];
-        tr.set([0, 0], 0, 20, 0);
+        tr.set(center, zoom, bearing, 0);
         return (placeLabels as any)(tr, renderItems(tr, [id], () => ({labels: {t: list}})), [layer], new EstimateShaper(), new CollisionGrid()).map((p: any) => p.curve.map((c: number) => +c.toFixed(3)));
     };
-    const plain = run(labels.t), cells = run(divided);
+    return {plain: run(labels.t), cells: run(divided)};
+}
+
+test('text that text-offset moves inside a corner of a line on the globe follows the line divided as in MapLibre GL JS (#4790)', () => {
+    // A line with two corners at 20° S and 20° N, seen from (0, 0) at zoom 0 and turned by 20 degrees, with text moved one
+    // em into the corners (the render test text-keep-upright/line-placement-true-offset on the globe). The line that
+    // `text-offset` moves bends at each point of the divided line, so the glyphs near a corner lie elsewhere than along the
+    // line without the points. The labels of the line are placed as on the line with those points.
+    const line = [[-20, -20], [20, -20], [20, 20], [-20, 20]], extra = {'symbol-spacing': 3, 'text-field': 'AB', 'text-keep-upright': true, 'text-offset': [0.2, -1], 'text-allow-overlap': true, 'text-ignore-placement': true};
+    const {plain, cells} = cellCurves(line, extra, [0, 0], 0, 20);
     assert.ok(cells.length > 2, `the labels are placed: ${cells.length}`);
     assert.deepEqual(plain, cells);
 });
@@ -212,4 +221,16 @@ test('an image inside text along a line on the ground of the globe has the shape
     delete p.second;
     const without = worst();
     assert.ok(without > 5, `without the second order the corner is ${without.toFixed(2)} px off`);
+});
+
+test('text on the screen along a line on the globe follows the line divided as in MapLibre GL JS (#4799)', () => {
+    // The parallel at 40° N from 80° W to 80° E, seen from (0, 40) at zoom 1.6, with `text-pitch-alignment: viewport`.
+    // Text on the screen is spaced along the line on the screen. Between two points of the line 20 degrees apart that
+    // is the chord, which cuts the curve of the sphere; along the divided line it is the curve. MapLibre GL JS spaces the
+    // glyphs along the divided line: in the render harness, on a view of 512 pixels, the text along the chords had 1.09% of the pixels different
+    // from MapLibre GL JS, and the text along the divided line 0.29%, as much as the text on the ground.
+    const line = Array.from({length: 9}, (_, i) => [-80 + i * 20, 40]), extra = {'text-field': 'AAAAAAAAAAA', 'text-pitch-alignment': 'viewport', 'symbol-spacing': 120};
+    const {plain, cells} = cellCurves(line, extra, [0, 40], 1.6);
+    assert.ok(cells.length > 1, `the labels are placed: ${cells.length}`);
+    assert.deepEqual(plain, cells);
 });
