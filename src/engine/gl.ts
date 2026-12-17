@@ -2802,6 +2802,8 @@ export class GLRenderer {
         let o = 0;
         const B = SDF_BUFFER;
         // The state of the label in work. `glyph` reads it, so that no objects are made for each glyph.
+        // (`curveSecond`: the second order of a glyph of text along a line on the ground, in the place of `q`.)
+        const curveSecond = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         let q: number[] | undefined, hedge = 0, gamma = 0, haloGamma = 0, hw = 0, c0 = 0, c1 = 0, c2 = 0, c3 = 0, h0 = 0, h1 = 0, h2 = 0, h3 = 0;
         // The numbers of the glyph: the origin (ox, oy), where one pixel along the text goes on the screen (cos, sin), the
         // box of the glyph from (x0, y0) to (x1, y1), where one pixel down the text goes (px, py), and the edge values of the
@@ -2853,18 +2855,21 @@ export class GLRenderer {
             q = !l.curve && fr && fr.length > 4 ? fr : undefined;
             if (l.curve) {
                 // Text along a line: every glyph has its own origin and rotation.
-                const glyphs = shaped.lines[0].glyphs!, curve = l.curve;
+                // (On the ground each glyph has the second order of the ground at its origin, `Placed.second`.)
+                const glyphs = shaped.lines[0].glyphs!, curve = l.curve, ground = l.ground, sec = l.second;
                 for (let i = 0; i < glyphs.length; i++) {
                     const g = glyphs[i];
                     if (!g.w) continue;
-                    const k = s * (g.scale ?? 1), ga = curve[i * 3 + 2], x0 = (g.left - B) * k, y0 = (-g.top - B) * k + (g.dy ?? 0) * s, along = l.ground?.[i * 3] ?? 1;
+                    const k = s * (g.scale ?? 1), ga = curve[i * 3 + 2], x0 = (g.left - B) * k, y0 = (-g.top - B) * k + (g.dy ?? 0) * s, along = ground?.[i * 3] ?? 1;
+                    if (sec) { for (let j = 0; j < 6; j++) curveSecond[j + 4] = sec[i * 6 + j]; q = curveSecond; }
                     // Rich text: this glyph has its own color or size. The label's values come back after it.
                     const keep = [c0, c1, c2, gamma, haloGamma, hedge];
                     if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
                     const gcos = Math.cos(ga) * along, gsin = Math.sin(ga) * along;
                     G[OX] = l.x + curve[i * 3]; G[OY] = l.y + curve[i * 3 + 1]; G[COS] = gcos; G[SIN] = gsin; G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w / (g.res ?? 1) * k; G[Y1] = y0 + g.h / (g.res ?? 1) * k;
-                    G[PX] = l.ground?.[i * 3 + 1] ?? -gsin; G[PY] = l.ground?.[i * 3 + 2] ?? gcos; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
+                    G[PX] = ground?.[i * 3 + 1] ?? -gsin; G[PY] = ground?.[i * 3 + 2] ?? gcos; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
                     glyph(g);
+                    q = undefined;
                     [c0, c1, c2, gamma, haloGamma, hedge] = keep;
                 }
                 continue;

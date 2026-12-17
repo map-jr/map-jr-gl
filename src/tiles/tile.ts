@@ -157,6 +157,8 @@ export interface LabelSrc {
     /** For text that follows a line: the nearby stretch of line as flat tile coordinates, and which of its points is the anchor. */
     path?: number[];
     pathIndex?: number;
+    /** `path` divided as on the globe, for the zoom of its tile, and the index of the anchor in it (see `globePath` of placement.ts). */
+    globePath?: [number[], number];
     /** `symbol-placement: line`, and `line-center` with text: the whole line in tile units. The map finds the anchors
      * along it when it places the labels (see `lineLabels`), where the width of the text and of the icon is known; `x`
      * and `y` are its first point. */
