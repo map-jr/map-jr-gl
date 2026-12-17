@@ -444,8 +444,8 @@ abstract class BaseShaper implements Shaper {
         if (!verticalText(text)) return null;
         // (The code of the columns is a part that loads on demand, the first time that a label needs it. Until it is
         // there the label waits, as for a glyph file; when it fails, the text is horizontal. Text along a line needs it only
-        // for its punctuation.)
-        if (!columnsCode) return this.noColumns || maxWidthEm < 0 && !/[\p{P}\p{S}]/u.test(text) ? null : (this.loadColumns(), {lines: [], width: 0, height: 0, lineHeight: 0, wait: true});
+        // for its punctuation, and the marks of its images and sections are not text.)
+        if (!columnsCode) return this.noColumns || maxWidthEm < 0 && !/[\p{P}\p{S}]/u.test(text.replace(/\uE000[^\uE001]*\uE001|\uE002[^\uE003]*\uE003/g, '')) ? null : (this.loadColumns(), {lines: [], width: 0, height: 0, lineHeight: 0, wait: true});
         return columnsCode.vertical.call(this, text, font, maxWidthEm, spacingEm, lineHeightEm, sizePx, screenPx);
     }
     /**
