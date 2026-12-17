@@ -712,7 +712,7 @@ export interface MapDataEvent<T extends string = string> extends MapEventBase<T>
     dataType: 'source' | 'style';
     /** The id of the source, for `dataType: 'source'`. */
     sourceId?: string;
-    /** Whether the tiles of the source for the view have loaded, for `dataType: 'source'`. */
+    /** For `dataType: 'source'`: `true` on `sourcedata` and `data`, which fire once the source has loaded (for every type of source), and `false` on `sourcedataloading` and `dataloading`. */
     isSourceLoaded?: boolean;
     /** The source as the style specifies it, for `dataType: 'source'`. */
     source?: unknown;
