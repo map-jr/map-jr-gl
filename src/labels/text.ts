@@ -205,31 +205,73 @@ function outsideIsolates(para: string): string {
     for (let s = ''; s !== para;) [s, para] = [para, para.replace(/[⁦-⁨][^⁦-⁩]*⁩/g, '')];
     return para.replace(/[⁦-⁨][^]*/, '');
 }
+const B_EN = /[0-9\u06F0-\u06F9]/, B_AN = /[\u0600-\u0605\u0660-\u0669\u066B\u066C\u06DD]/, B_R = /[\u0590-\u05FF\u07C0-\u085F\uFB1D-\uFB4F]/, B_CS = /[,.:/\u00A0\u060C]/, B_ET = /[#$%\u00A2-\u00A5\u00B0\u00B1\u2030-\u2034\u20A0-\u20CF]/;
+/**
+ * The embedding level of each grapheme of a paragraph at its base level, by the weak and neutral rules of the bidirectional
+ * algorithm (W2 to W7, N1, N2, I1, I2), so that numbers go to the side of the letters that they follow, as in the browser
+ * and in MapLibre GL JS. The classes: 0 L, 1 R, 2 EN, 3 AN, 4 ES, 5 ET, 6 CS, 7 neutral, 8 AL. Embeddings and isolates are not read.
+ */
+function bidiLevels(gs: string[], rtl: boolean): number[] {
+    const e = +rtl, n = gs.length;
+    const c: number[] = gs.map(g => B_EN.test(g) ? 2 : B_AN.test(g) ? 3 : B_R.test(g) ? 1 : B_CS.test(g) ? 6 : g === '+' || g === '-' ? 4 : B_ET.test(g) ? 5 : RTL.test(g) ? 8 : LTR_LETTER.test(g) ? 0 : 7);
+    let strong = e;
+    for (let i = 0; i < n; i++) if (c[i] === 0 || c[i] === 1 || c[i] === 8) strong = c[i]; else if (c[i] === 2 && strong === 8) c[i] = 3;
+    for (let i = 0; i < n; i++) if (c[i] === 8) c[i] = 1;
+    for (let i = 1; i < n - 1; i++) if ((c[i] === 4 ? c[i - 1] === 2 : c[i] === 6 && (c[i - 1] === 2 || c[i - 1] === 3)) && c[i + 1] === c[i - 1]) c[i] = c[i - 1];
+    for (let i = 0, j; i < n; i = j + 1) {
+        for (j = i; j < n && c[j] === 5; j++);
+        if (j > i && (c[i - 1] === 2 || c[j] === 2)) c.fill(2, i, j);
+        j = Math.max(j, i);
+    }
+    strong = e;
+    for (let i = 0; i < n; i++) { if (c[i] === 4 || c[i] === 5 || c[i] === 6) c[i] = 7; if (c[i] <= 1) strong = c[i]; else if (c[i] === 2 && !strong) c[i] = 0; }
+    const side = (k: number) => k > 1 && k < 4 ? 1 : k > 1 ? -1 : k;
+    // N0: a pair of brackets takes the direction of the text in it that is the direction of the paragraph, else, when it has
+    // text of the other direction, that direction if the text before it has it, else the direction of the paragraph.
+    const open: number[] = [], pairs: number[][] = [];
+    gs.forEach((g, i) => {
+        const k = '([{)]}'.indexOf(g);
+        if (c[i] !== 7 || k < 0) return;
+        if (k < 3) open.push(i);
+        else { const o = open.map(j => '([{'.indexOf(gs[j])).lastIndexOf(k - 3); if (o >= 0) { pairs.push([open[o], i]); open.length = o; } }
+    });
+    for (const [o, q] of pairs.sort((a, b) => a[0] - b[0])) {
+        const inside = c.slice(o + 1, q).map(side);
+        let before = o; while (before-- > 0 && side(c[before]) < 0);
+        const d = inside.includes(e) ? e : inside.some(k => k >= 0) ? (before >= 0 ? side(c[before]) : e) === 1 - e ? 1 - e : e : -1;
+        if (d >= 0) c[o] = c[q] = d;
+    }
+    for (let i = 0, j; i < n; i = j + 1) {
+        for (j = i; j < n && c[j] === 7; j++);
+        if (j > i) { const p = i ? side(c[i - 1]) : e, q = j < n ? side(c[j]) : e; c.fill(p === q ? p : e, i, j); }
+        j = Math.max(j, i);
+    }
+    return c.map(k => k === 1 ? 1 : k === 0 ? e * 2 : 2);
+}
 /**
  * A line of text that the browser shapes, as parts in the order of the screen. Each run of one style and of one kind of
  * characters (right-to-left letters, whitespace, other characters) is one part after its style character, so that it keeps
  * its own "font-scale" and "text-font", as in MapLibre GL JS (#3466), and the letters of another script next to Hebrew or
  * Arabic can be drawn from a local font (#4027); a run that the browser does not need to shape is one part for each
- * grapheme. The runs are ordered by the levels of the bidirectional algorithm, with a run as the unit: a run with a
- * right-to-left letter has level 1, a run with other letters level 0, or 2 in a right-to-left paragraph, and a run without
- * letters (whitespace, digits) takes the direction of the runs about it when both have one, else that of the paragraph. A
- * run of level 1 is drawn from right to left (RLM, see `glyph`) in a right-to-left paragraph, or when it has a character
- * of another direction.
+ * grapheme. The levels come from `bidiLevels`, and a run also ends where the level changes. The runs are ordered by their
+ * levels, and a run of level 1 is drawn from right to left (RLM, see `glyph`) in a right-to-left paragraph, or when it has a
+ * character of another direction.
  */
 function styleRuns(text: string, rtl: boolean): string[] {
-    const runs: {mark: string; text: string}[] = [];
-    let mark = '', kind = -1;
+    const gs: [string, string][] = [];
+    let mark = '';
     for (const g of graphemes(text)) {
-        if (g.length === 1 && g >= '' && g <= '') { mark = g; continue; }
-        const last = runs[runs.length - 1], was = kind;
-        kind = /^\s/.test(g) ? 2 : +RTL.test(g);
-        if (last?.mark === mark && kind === was) last.text += g; else runs.push({mark, text: g});
+        if (g.length === 1 && g >= '\uE000' && g <= '\uEFFF') { mark = g; continue; }
+        gs.push([mark, g]);
         mark = '';
     }
-    // (1: right-to-left, 0: left-to-right, -1: no letter.)
-    const dir = runs.map(r => RTL.test(r.text) && (rtl || !LTR_LETTER.test(r.text)) ? 1 : LTR_LETTER.test(r.text) ? 0 : -1);
-    const strong = (i: number, step: number) => { while (dir[i] === -1) i += step; return dir[i] ?? +rtl; };
-    const levels = dir.map((d, i) => (d < 0 ? strong(i - 1, -1) === strong(i + 1, 1) ? strong(i - 1, -1) : +rtl : d) || (rtl ? 2 : 0));
+    const lvs = bidiLevels(gs.map(x => x[1]), rtl), runs: {mark: string; text: string}[] = [], levels: number[] = [];
+    let kind = -1;
+    gs.forEach(([mark, g], i) => {
+        const last = runs[runs.length - 1], was = kind;
+        kind = /^\s/.test(g) ? 2 : +RTL.test(g);
+        if (last?.mark === mark && kind === was && lvs[i] === levels[levels.length - 1]) last.text += g; else { runs.push({mark, text: g}); levels.push(lvs[i]); }
+    });
     // Each sequence of runs at a level or above it is reversed, from the highest level down to 1 (rule L2).
     const order = runs.map((_, i) => i);
     for (let lv = Math.max(...levels); lv > 0; lv--) for (let i = 0; i < order.length; i++) {

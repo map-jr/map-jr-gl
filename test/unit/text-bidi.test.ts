@@ -88,3 +88,16 @@ test('a formatted Arabic label whose options are empty is drawn into the atlas, 
     assert.deepEqual([g.x, g.y, g.w, g.h], [own.x, own.y, own.w, own.h]);
     assert.ok(g.x > 1 || g.y > 1, `the glyph has its own place: ${g.x}, ${g.y}`);
 });
+
+// The order of the screen follows the weak and neutral rules of the bidirectional algorithm, as the browser and MapLibre GL JS
+// order it (#4822): a number goes to the side of the letters that it follows, and a pair of brackets around Latin text in a
+// right-to-left paragraph takes the direction of the paragraph. Each expected order was checked against Chromium.
+test('numbers and brackets in mixed text have the order of the bidirectional algorithm (#4822)', () => {
+    const {a} = atlas(), chars = (t: string) => a.shape(t, font, 1e3, 0).lines[0].chars.map((c: string) => c.replace('\u200F', '')).join('');
+    assert.equal(chars('Cairo شارع 12'), 'Cairo 12 شارع', 'a number after Arabic');
+    assert.equal(chars('Cairo شارع 5-6'), 'Cairo 6-5 شارع', 'a hyphen between numbers after Arabic');
+    assert.equal(chars('Cairo שדרות 12 Main'), 'Cairo 12 שדרות Main', 'a number between Hebrew and Latin');
+    assert.equal(chars('שלום 123 עולם'), 'עולם 123 שלום');
+    assert.equal(chars('النيل (Nile) River'), 'River )Nile( النيل', 'the brackets are drawn mirrored, and Nile and River are two words');
+    assert.equal(chars('شارع (Main) النيل'), 'النيل )Main( شارع');
+});
