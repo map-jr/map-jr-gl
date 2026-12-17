@@ -234,7 +234,7 @@ The events of the data (`styledata`, `sourcedata`, `data` and the events that en
 |---|---|---|---|
 | `dataType` **required** | `'source' \| 'style'` | | Whether the event concerns the style or one source. |
 | `sourceId` | `string` | | The id of the source, for `dataType: 'source'`. |
-| `isSourceLoaded` | `boolean` | | Whether the tiles of the source for the view have loaded, for `dataType: 'source'`. |
+| `isSourceLoaded` | `boolean` | | For `dataType: 'source'`: `true` on `sourcedata` and `data`, which fire once the source has loaded (for every type of source), and `false` on `sourcedataloading` and `dataloading`. |
 | `source` | `unknown` | | The source as the style specifies it, for `dataType: 'source'`. |
 <!-- ref:MapDataEvent:end -->
 

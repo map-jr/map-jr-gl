@@ -712,7 +712,7 @@ export interface MapDataEvent<T extends string = string> extends MapEventBase<T>
     dataType: 'source' | 'style';
     /** The id of the source, for `dataType: 'source'`. */
     sourceId?: string;
-    /** Whether the tiles of the source for the view have loaded, for `dataType: 'source'`. */
+    /** For `dataType: 'source'`: `true` on `sourcedata` and `data`, which fire once the source has loaded (for every type of source), and `false` on `sourcedataloading` and `dataloading`. */
     isSourceLoaded?: boolean;
     /** The source as the style specifies it, for `dataType: 'source'`. */
     source?: unknown;
@@ -1325,6 +1325,16 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         now.onViewChange?.(view);
     });
 
+    // A feature with no id is the same as the one before when its geometry type, its first position and its properties are
+    // equal. The cost is bounded by the number of properties and not by the size of the geometry. A vector tile clips a
+    // feature at its edge, so the first position can differ for one feature in two tiles: `hover` then changes once more.
+    const sameNoId = (a: RenderedFeature, b: RenderedFeature) => {
+        let p: any = a.geometry.coordinates, q: any = b.geometry.coordinates;
+        while (Array.isArray(p) && Array.isArray(p[0])) p = p[0];
+        while (Array.isArray(q) && Array.isArray(q[0])) q = q[0];
+        const ka = Object.keys(a.properties || {}), kb = Object.keys(b.properties || {});
+        return a.geometry.type === b.geometry.type && p?.[0] === q?.[0] && p?.[1] === q?.[1] && ka.length === kb.length && ka.every(k => a.properties[k] === b.properties[k]);
+    };
     // The features under the pointer: one query at a time and at most one in a frame (#694). The moves of a frame make
     // one query for the last of them, and the last position is asked again when it has changed during a query.
     const hover = async () => {
@@ -1338,7 +1348,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             const found = at && layers?.length ? await map.queryFeatures(at, {layers}).catch(() => []) : [];
             if (!alive) break;
             const before = state.get().hover;
-            if (found.length !== before.length || found.some((f, i) => f.id !== before[i].id || (f.layer as any)?.id !== (before[i].layer as any)?.id || f.source !== before[i].source)) state.set({hover: found});
+            if (found.length !== before.length || found.some((f, i) => f.id !== before[i].id || (f.layer as any)?.id !== (before[i].layer as any)?.id || f.source !== before[i].source || f.id == null && !sameNoId(f, before[i]))) state.set({hover: found});
             if (!now.cursor) map.setCursor(found.length ? 'pointer' : '');
             const top = now.hoverState ? found[0] : undefined;
             if (top && top.id == null) check(9, top.layer.id, top.source);

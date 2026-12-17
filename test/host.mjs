@@ -5421,7 +5421,7 @@ for (const renderer of renderers) {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'lit', style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:99'}));
             const square = (id, w) => ({type: 'Feature', id, properties: {}, geometry: {type: 'Polygon', coordinates: [[[w, -1], [w + 1, -1], [w + 1, 1], [w, 1], [w, -1]]]}});
             const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, onError: () => {},
-                initialView: {center: [0, 0], zoom: 5}, sources: {sq: {type: 'geojson', data: {type: 'FeatureCollection', features: [square(1, -1), square(2, 0), square(undefined, 1)]}}},
+                initialView: {center: [0, 0], zoom: 5}, sources: {sq: {type: 'geojson', data: {type: 'FeatureCollection', features: [square(1, -1), square(2, 0), square(undefined, 1), square(undefined, 2)]}}},
                 layers: [{id: 'sq', type: 'fill', source: 'sq', paint: {'fill-color': '#00f', 'fill-opacity': ['case', ['boolean', ['feature-state', 'hover'], false], 0.9, 0.5]}}], interactiveLayers: ['sq'], hoverState: true});
             await new Promise(r => { host.state.subscribe(s => s.idle, v => v && r()); setTimeout(r, 8000); });
             t.litHost = host; t.litSaid = []; t.litLog = console.warn; console.warn = (...a) => { t.litSaid.push(a.join(' ')); t.litLog(...a); };
@@ -5436,6 +5436,11 @@ for (const renderer of renderers) {
         await page.mouse.move(99, 75);
         const edgeRead = await page.waitForFunction(() => window.t.litHost.state.get().hover.some(f => f.id === 1), null, {timeout: 10000}).then(() => true, () => false);
         const edge = await page.evaluate(async read => ({read: read ? 'yes' : 'timed out: the hover never had the square 1', hover: window.t.litHost.state.get().hover.map(f => f.id ?? 'none').join(), query: (await window.t.litHost.queryFeatures({x: 99, y: 75}, {layers: ['sq']})).map(f => f.id ?? 'none').join()}), edgeRead);
+        // The pointer moves from one fill with no id to the fill next to it in the same layer: the hover changes (#4767).
+        await page.mouse.move(170, 75);
+        const noIdLeft = await page.waitForFunction(() => window.t.litHost.state.get().hover.some(f => f.id == null && Math.round(Math.min(...f.geometry.coordinates[0].map(c => c[0]))) === 1), null, {timeout: 10000}).then(() => 'yes', () => 'timed out: the hover never had the first fill with no id');
+        await page.mouse.move(195, 75);
+        const noIdRight = await page.waitForFunction(() => window.t.litHost.state.get().hover.some(f => f.id == null && Math.round(Math.min(...f.geometry.coordinates[0].map(c => c[0]))) === 2), null, {timeout: 10000}).then(() => 'yes', () => 'timed out: the hover stayed on the first fill with no id');
         // (A feature with no id gets no state, and the development build warns once for the layer.)
         for (const x of [170, 175, 130, 170]) { await page.mouse.move(x, 75); await page.waitForTimeout(300); }
         const noId = await page.evaluate(() => { const t = window.t; console.warn = t.litLog; return t.litSaid.filter(w => w.startsWith('[map-jr-gl] E30 hoverState: a feature of the layer "sq" has no id')).length; });
@@ -5477,8 +5482,22 @@ for (const renderer of renderers) {
         check(`[${renderer}] a sweep of the pointer for 1 s asks the engine at most once in a frame, and the hover is the feature at the last position (#694)`,
             sweep.queries > 0 && sweep.queries <= sweep.frames + 2 && sweep.top === 2, JSON.stringify(sweep));
         await page.evaluate(() => { window.t.litHost.destroy(); document.getElementById('lit').remove(); });
+        await page.evaluate(() => window.t.gpuDone());
+        // One fill with no id across the edge of two tiles: the pointer moves over the edge, and the hover has the fill all the time. A tile clips the fill, so the hover can be set once more at the edge, and no more than once (#4767).
+        await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'tile-edge', style: 'position:fixed;left:300px;top:0;width:200px;height:150px;z-index:99'}));
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, onError: () => {},
+                initialView: {center: [0, 0], zoom: 5}, sources: {big: {type: 'geojson', data: {type: 'Feature', properties: {name: 'big'}, geometry: {type: 'Polygon', coordinates: [[[-20, -20], [20, -20], [20, 20], [-20, 20], [-20, -20]]]}}}},
+                layers: [{id: 'big', type: 'fill', source: 'big', paint: {'fill-color': '#0a0'}}], interactiveLayers: ['big']});
+            await new Promise(r => { host.state.subscribe(s => s.idle, v => v && r()); setTimeout(r, 8000); });
+            t.edgeHost = host; t.edgeSeen = []; host.state.subscribe(s => s.hover, h => t.edgeSeen.push(h.length));
+        }, renderer);
+        for (const x of [330, 350, 380, 395, 405, 420, 450, 470]) { await page.mouse.move(x, 75); await page.waitForTimeout(250); }
+        const tileEdge = await page.evaluate(() => { const t = window.t, seen = t.edgeSeen.join(); t.edgeHost.destroy(); document.getElementById('tile-edge').remove(); return seen; });
+        check(`[${renderer}] state.hover keeps a fill with no id across a tile edge, and is set at most once more there (#4767)`, /^1(,1)?$/.test(tileEdge), tileEdge);
         check(`[${renderer}] hoverState gives the feature under the pointer the feature state hover, takes it away when the pointer leaves it, and warns once for a feature with no id`,
             onA[1] === true && onA[2] === false && onB[1] === false && onB[2] === true && litGone[1] === false && litGone[2] === false && noId === 1, JSON.stringify({onA, onB, litGone, noId}));
+        check(`[${renderer}] state.hover changes when the pointer moves between two fills with no id in one layer (#4767)`, noIdLeft === 'yes' && noIdRight === 'yes', JSON.stringify({noIdLeft, noIdRight}));
         check(`[${renderer}] state.hover and queryFeatures 1 pixel inside a fill next to another fill have the fill under the pointer only (#4745)`, edge.read === 'yes' && edge.hover === '1' && edge.query === '1', JSON.stringify(edge));
         // A click on an overlay does not call onClick (#198).
         await page.evaluate(() => { const t = window.t, el = Object.assign(document.createElement('div'), {style: 'width:20px;height:20px;background:#c00'}); t.ov = t.host.overlay(el, {lngLat: t.host.unproject({x: 200, y: 200})}); t.clicks.length = 0; });
