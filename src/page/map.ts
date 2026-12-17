@@ -985,6 +985,8 @@ export class Map {
     }
     /** Sends a command. A value that structured clone refuses (a Vue reactive proxy, #242) is sent as a JSON copy. */
     private deliver(c: Command, transfer?: Transferable[]) {
+        // (An ease starts at the time of this call, as on the main thread, where the engine handles it at once. A command that waited for the engine to load starts when it is delivered, #4765.)
+        if (c.type === 'ease') c = {...c, at: Date.now()};
         try { this.send(c, transfer); } catch (e) {
             try { if ((e as Error).name !== 'DataCloneError') throw e; this.send(plain(c), transfer); }
             catch (error) { this.notCopied(c, e, error); }
