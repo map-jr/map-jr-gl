@@ -104,3 +104,19 @@ test('lines of an over-zoomed tile are joined in each square, and a joined line 
     assert.ok(out.some(l => Math.abs(l.y - 0.8 * 4096) < 2) && out.some(l => Math.abs(l.y - 0.85 * 4096) < 2), `anchors on both roads: ${out.map(l => l.y).join()}`);
     assert.ok(Math.abs(out[0].y - 0.85 * 4096) < 2, `the first anchor is on the upper road, at y ${out[0].y}`);
 });
+
+test('the line labels of an over-zoomed tile come square by square, and feature by feature in each square, as in MapLibre GL JS (#4045)', () => {
+    // A z14 tile shown at z22 is cut into 16 squares a side of 256 units. The lines A and B each cross the squares x 0 and
+    // x 1 of the row y 0 (squares 0 and 16). MapLibre GL JS places each square as a tile of its own, in the order of x and y
+    // (`isLessThan`), so the labels of A and B in square 0 are tried before those in square 16. Where a label of square 0
+    // collides with one of square 16, the label of square 0 wins, also when its feature comes later in the tile.
+    const spacing = 350 * 4096 / 512 / 256;
+    const line = (text: string, y: number): any => ({text, font: 'Noto Sans Regular', spacing: 0, lineHeight: 1.2, line: [0, y, 512, y], lineSpacing: spacing, tpr: 4096 / 512 / 256, ov: 256, tz: 14, cut: true, window: 0, maxAngle: 45, size0: 10, size1: 10, sizeMax: 10});
+    const out = lineLabels([line('A', 100), line('B', 120)], new EstimateShaper() as any, undefined, 22)!;
+    const order: string[] = [];
+    for (const l of out) {
+        const at = `${l.text} in square ${Math.floor(l.x / 256) * 16 + Math.floor(l.y / 256)}`;
+        if (order[order.length - 1] !== at) order.push(at);
+    }
+    assert.deepEqual(order, ['A in square 0', 'B in square 0', 'A in square 16', 'B in square 16']);
+});

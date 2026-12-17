@@ -2,6 +2,7 @@
 // lines, the array of queryRenderedFeatures after a paint change. test/interact.mjs runs them in each renderer, on
 // the page of the demo (see docs/development.md).
 import {check} from './setup.mjs';
+import {readFileSync} from 'node:fs';
 import {PNG} from 'pngjs';
 
 export default async function drawing({page, mode}) {
@@ -397,14 +398,17 @@ export default async function drawing({page, mode}) {
     check(`[${mode}] text-translate moves text along a line as it moves text at a point (#2519)`,
         lineTranslate[0]?.[0] !== null && lineTranslate[40]?.every((v, k) => v !== null && Math.abs(v - lineTranslate[0][k] - 40) <= 1), JSON.stringify(lineTranslate));
     // Text along a line on the ground of a map at pitch 85 has the soft glyph edges of MapLibre GL JS 6.17, which widens the
-    // edge by 1 / cos(pitch) (`u_gamma_scale`; #2668). The pixels brighter than 32 are about 2.7 times those brighter than
-    // 128 there (644 and 242), and were 1.4 times before, as at pitch 0, where nothing changes.
+    // edge by 1 / cos(pitch) (`u_gamma_scale`; #2668). The pixels brighter than 32 are about 2.6 times those brighter than
+    // 128 there (631 and 241 with the glyphs below), and were 1.4 times before, as at pitch 0, where nothing changes.
+    // The glyphs are the file of Open Sans Semibold of the repository, served for /test-glyphs-4802/, so that the ratios do not
+    // depend on the fonts of the machine (#4802): with local fonts, Liberation Sans gave 1.37 where Inter and DejaVu Sans passed.
+    const edgeGlyphs = readFileSync(new URL('../fixtures/glyphs/open-sans-semibold-0-255.pbf', import.meta.url));
+    await page.route(/\/test-glyphs-4802\//, route => route.fulfill({status: 200, contentType: 'application/x-protobuf', body: edgeGlyphs}));
     const groundEdge = await page.evaluate(async renderer => {
-        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json();
-        const font = style.layers.find(l => l.layout?.['text-font'])?.layout['text-font'], out = {};
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), font = ['Open Sans Semibold'], out = {};
         for (const pitch of [0, 85]) {
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
-            const m = new mod.Map({container: el, renderer, center: [0, pitch ? -1.5 : 0], zoom: 2, pitch, maxPitch: 85, attributionControl: false, fadeDuration: 0, style: {version: 8, glyphs: style.glyphs,
+            const m = new mod.Map({container: el, renderer, center: [0, pitch ? -1.5 : 0], zoom: 2, pitch, maxPitch: 85, attributionControl: false, fadeDuration: 0, style: {version: 8, glyphs: location.origin + '/test-glyphs-4802/{fontstack}/{range}.pbf',
                 sources: {l: {type: 'geojson', data: {type: 'LineString', coordinates: [[-60, 0], [60, 0]]}}},
                 layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}},
                     {id: 't', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line', 'text-field': 'WWWWW', 'text-font': font, 'text-size': 20, 'text-allow-overlap': true, 'text-pitch-alignment': 'map'}, paint: {'text-color': '#fff'}}]}});
