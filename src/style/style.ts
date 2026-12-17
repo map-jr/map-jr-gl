@@ -6,9 +6,11 @@ import {filterOnly} from '../tiles/value-index.ts';
 /** Sources whose tiles are built into geometry by the tile workers (as opposed to images the engine draws directly). */
 export const isGeometrySource = (s: {type: string}) => s.type === 'vector' || s.type === 'geojson' || s.type === 'contour';
 
-/** Supported properties per layer type: [style-spec name, kind, default]. Anything else in a style is ignored. */
 /** The values of `text-anchor` and `icon-anchor`. */
 const ANCHORS = ['center', 'left', 'right', 'top', 'bottom', 'top-left', 'top-right', 'bottom-left', 'bottom-right'];
+/** Properties of a number that the specification does not mark `interpolated`: a legacy function of them steps between its stops. */
+const STEPPED = new Set(['fill-sort-key', 'line-sort-key', 'circle-sort-key', 'symbol-sort-key', 'fill-extrusion-rounded-corner-distance', 'fill-extrusion-roof-direction']);
+/** Supported properties per layer type: [style-spec name, kind, default]. Anything else in a style is ignored. */
 export const SPEC: Record<string, Record<string, [string, PropKind, any, string[]?]>> = {
     custom: {},
     background: {
@@ -351,7 +353,7 @@ function compileOne(l: LayerJSON): CompiledLayer | null {
         // These properties of a hillshade layer take one value or a list of values, one for each light. A list is kept as it is.
         // fill-extrusion-roof-color that the style does not set is fill-extrusion-color, so that a transition to or from it starts or ends there.
         if (k === 'roof' && v == null) { p.roof = p.color; continue; }
-        p[k] = l.type === 'hillshade' && LIGHT_PROPS.includes(k) && Array.isArray(v) ? compileProp(typeof v[0] !== 'string' || parseColor(v[0]) ? ['literal', v] : v, 'string', def) : compileProp(v, kind, def, values);
+        p[k] = l.type === 'hillshade' && LIGHT_PROPS.includes(k) && Array.isArray(v) ? compileProp(typeof v[0] !== 'string' || parseColor(v[0]) ? ['literal', v] : v, 'string', def) : compileProp(v, kind, def, values, STEPPED.has(spec[k][0]));
     }
     // A server-only extra filter is compiled separately, so it can be an expression even when the layer's own filter is legacy syntax.
     let relief: Float32Array | undefined, ramp: Uint8Array | undefined, steps: Float32Array | undefined;
