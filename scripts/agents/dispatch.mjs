@@ -82,6 +82,9 @@ const DEVICE = /\b(iPhone|iPad|iOS|Safari|WebKit|Firefox|macOS|Windows|Android|M
 /** Files whose change is drawing, placement or a shader: their worker runs on Opus (the table of "The prompt of a worker"). */
 const DRAWING = /^src\/(?:[\w-]+\/)*(placement|shader|draw|terrain|layers|symbol|text|glyph|render|globe|sky|fill|line|raster|hillshade|heatmap)/;
 
+/** Whether a pull request is the draft of a parked proposal (branch `draft/…`). */
+const isDraft = p => !!p.branch?.startsWith('draft/');
+
 /** Whether a text names issue n (`#n` not followed by a digit). */
 const names = (text, n) => new RegExp(`#${n}(?!\\d)`).test(text ?? '');
 
@@ -92,7 +95,7 @@ const names = (text, n) => new RegExp(`#${n}(?!\\d)`).test(text ?? '');
 export function readyClusters(clusters, prs) {
     return clusters.map(c => {
         const naming = prs.filter(p => names(p.title, c.number) || names(p.body, c.number)).map(p => p.number);
-        const touching = prs.filter(p => c.files.some(f => p.files.includes(f))).map(p => p.number);
+        const touching = prs.filter(p => !isDraft(p) && c.files.some(f => p.files.includes(f))).map(p => p.number);
         const why = naming.length ? `named by #${naming.join(', #')}` : touching.length ? `files changed by #${touching.join(', #')}`
             : (c.labels ?? []).includes(CLAIM) ? `a worker has it (label "${CLAIM}")` : '';
         return {...c, ready: !why, why};
@@ -125,7 +128,8 @@ export function readyIssues(issues, clusters, prs) {
     // The files of a ready cluster, and of a cluster or an issue that a worker has (label CLAIM), are taken.
     const taken = new Set(clusters.filter(c => c.ready || (c.labels ?? []).includes(CLAIM)).flatMap(c => c.files));
     for (const i of issues) if (i.labels.includes(CLAIM)) for (const f of whereFiles(i.body)) taken.add(f);
-    for (const p of prs) for (const f of p.files) taken.add(f);
+    // A parked draft (branch `draft/…`) takes no file (#4811).
+    for (const p of prs) if (!isDraft(p)) for (const f of p.files) taken.add(f);
     const ready = [];
     const ranked = issues.filter(i => priority(i.labels) >= 0 && /\*\*Fault:\*\*/.test(i.body ?? '') && !parseCluster(i.body)
         && !symptoms.has(i.number) && !i.labels.some(l => HOLD.has(l)) && !DEVICE.test(i.title)

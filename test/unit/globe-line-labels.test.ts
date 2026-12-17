@@ -51,6 +51,26 @@ test('a label along a meridian on the globe keeps one size, also when it spans m
     assert.ok(ratio < 1.15, `the glyphs have one size, as in MapLibre GL JS: ${along.map((v: number) => v.toFixed(2))}`);
 });
 
+test('a slanted line on the globe at zoom 1.6 gets its labels, where MapLibre GL JS drops them (#4809)', () => {
+    // The line from (-60, 20) to (60, 60), in the tiles 1/0/0 and 1/1/0, seen from (0, 40) on 512 pixels. MapLibre GL JS
+    // divides the line of each tile into cells of 32 tile units before it tests `text-max-angle`, and rounds the points
+    // to whole units. Where the line crosses a column and a row of cells one unit apart, the rounded segment between them
+    // turns by about 25° each way, 49° in all, and the test of 45° drops an anchor whose label covers such a place. In
+    // the render harness, MapLibre GL JS 6.21 draws this text in tile 1/0/0 only, and the text "Slanted line label" in
+    // neither tile. The map tests the turns of the line of the tile, which is straight, and places a label in each tile.
+    const data = prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-60, 20], [60, 60]]}} as any);
+    const ids = [0, 1].map(x => ({z: 1, x, y: 0, w: 0, key: `1/${x}/0`}));
+    for (const textPitch of ['map', 'viewport']) {
+        const layer = compileLayer({id: 't', type: 'symbol', source: 'g', layout: {'symbol-placement': 'line', 'text-field': 'Slanted line', 'text-size': 16, 'text-pitch-alignment': textPitch}})!;
+        const tiles = new Map(ids.map(t => [t.key, {labels: buildTile(sliceGeoJSON(data, 1, t.x, 0), 1, [layer], false).labels}]));
+        const tr = new Transform();
+        tr.width = 512; tr.height = 512; tr.globe = globe; tr.globeStops = [0, 1];
+        tr.set([0, 40], 1.6, 0, 0);
+        const out = (placeLabels as any)(tr, renderItems(tr, ids, key => tiles.get(key)), [layer], new EstimateShaper(), new CollisionGrid());
+        assert.equal(out.length, 2, `text-pitch-alignment ${textPitch}: one label in each tile`);
+    }
+});
+
 test('a label along a line on the globe is hidden when its glyphs are behind the horizon, as in MapLibre GL JS (#1996)', () => {
     // A meridian from 65° S to 30° N, with text on the screen, at zoom 2.5. Its label is at 20° S (the anchors are laid out
     // in squares of zoom 2, as MapLibre GL JS lays them out in tiles of zoom 2: #2078). Seen from the equator, the label

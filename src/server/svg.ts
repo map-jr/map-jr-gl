@@ -908,7 +908,21 @@ export function svgParts(s: SVGScene): SVGParts {
                         at = (j: number) => chars.map((_, i) => (j ? Y : X)(c[i * 3 + j] + (j ? l.y + d(i) * Math.cos(c[i * 3 + 2]) : l.x - d(i) * Math.sin(c[i * 3 + 2])))).join(' ');
                     // On the ground of a tilted map each glyph has its own frame on the screen (`Placed.ground`), as the map draws it.
                     // (A glyph behind the horizon of the globe has the scale 0 and is not drawn.)
-                    if (g) body.push(`<g text-anchor="start"${framed('')} ${common}>${chars.map((ch, i) => g[i * 3] === 0 ? '' : `<text transform="matrix(${[g[i * 3] * Math.cos(c[i * 3 + 2]), g[i * 3] * Math.sin(c[i * 3 + 2]), g[i * 3 + 1], g[i * 3 + 2]].map(num).join(' ')} ${X(c[i * 3] + l.x)} ${Y(c[i * 3 + 1] + l.y)})"${d(i) ? ` y="${num(d(i) * z)}"` : ''}>${span(gs ? look(gs[i]) : '', ch)}</text>`).join('')}</g>`);
+                    // On the globe the ground also has a second order at each glyph (`Placed.second`), which the map adds at each
+                    // corner. SVG text takes only an affine transform, so `fit` returns the affine map nearest to the second order over
+                    // the box of a glyph or an image (its middle at `u`, `v` and its half sizes `a`, `b`, in pixels of the glyph): the
+                    // steps of the first order at the middle of the box, and the move of the origin, which takes half of the curve at
+                    // the corners. For text of 30 pixels at 40° S at zoom 0, a corner of a glyph was 13 pixels from the sphere without
+                    // it, and is 2.6 pixels from it with it, near the best affine map of the glyph (#4805).
+                    const fit = (i: number, f: number[], u: number, v: number, a: number, b: number) => {
+                        const q = l.second?.slice(i * 6, i * 6 + 6), m = (j: number) => (q![j] * a * a + q![j + 4] * b * b) / 2 - q![j] * u * u - q![j + 2] * u * v - q![j + 4] * v * v;
+                        return q ? [f[0] + 2 * q[0] * u + q[2] * v, f[1] + 2 * q[1] * u + q[3] * v, f[2] + q[2] * u + 2 * q[4] * v, f[3] + q[3] * u + 2 * q[5] * v, m(0), m(1)] : [...f, 0, 0];
+                    };
+                    if (g) body.push(`<g text-anchor="start"${framed('')} ${common}>${chars.map((ch, i) => {
+                        if (g[i * 3] === 0) return '';
+                        const h = line.advances[i] * k / 2, F = fit(i, [g[i * 3] * Math.cos(c[i * 3 + 2]), g[i * 3] * Math.sin(c[i * 3 + 2]), g[i * 3 + 1], g[i * 3 + 2]], h, -l.size / 2, h, l.size / 2);
+                        return `<text transform="matrix(${F.slice(0, 4).map(num).join(' ')} ${X(c[i * 3] + l.x + F[4])} ${Y(c[i * 3 + 1] + l.y + F[5])})"${d(i) ? ` y="${num(d(i) * z)}"` : ''}>${span(gs ? look(gs[i]) : '', ch)}</text>`;
+                    }).join('')}</g>`);
                     else body.push(`<text text-anchor="start" xml:space="preserve" x="${at(0)}" y="${at(1)}"${framed('')} rotate="${chars.map((_, i) => num(c[i * 3 + 2] * 180 / Math.PI)).join(' ')}" ${common}>${sections(line, true)}</text>`);
                     soften();
                     // An image inside the text has the place and the angle of its glyph on the line, one unit after its place and
@@ -919,8 +933,8 @@ export function svgParts(s: SVGScene): SVGParts {
                         const a = c[i * 3 + 2], ax = Math.cos(a) * along, ay = Math.sin(a) * along, px = g ? g[i * 3 + 1] : -ay, py = g ? g[i * 3 + 2] : ax;
                         const w = line.advances[i] * k, h = d ? w * d.height / d.width : w * r!.height / r!.width, gl = line.glyphs?.[i];
                         const u = (gl?.scale ?? 1) * k + w / 2, v = ((gl?.dy ?? 0) - EM * BASELINE * (line.scale ?? 1)) * k;
-                        const x = l.x + c[i * 3] + u * ax + v * px, y = l.y + c[i * 3 + 1] + u * ay + v * py;
-                        put(name, !d, undefined, x, y, w, h, turn(x, y, a, g && [ax, ay, px, py]), alpha('opacity', (l.alpha ?? 1) * (src.op ?? 1)));
+                        const F = fit(i, [ax, ay, px, py], u, v, w / 2, h / 2), x = l.x + c[i * 3] + u * F[0] + v * F[2] + F[4], y = l.y + c[i * 3 + 1] + u * F[1] + v * F[3] + F[5];
+                        put(name, !d, undefined, x, y, w, h, turn(x, y, a, g && F.slice(0, 4)), alpha('opacity', (l.alpha ?? 1) * (src.op ?? 1)));
                     });
                     continue;
                 }
