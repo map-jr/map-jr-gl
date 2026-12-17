@@ -592,6 +592,14 @@ export interface MapState {
     renderer: 'worker' | 'main' | undefined;
     /** The color scheme of the controls: `colorScheme` of the description, with `'auto'` resolved. */
     colorScheme: 'light' | 'dark';
+    /** One entry for each source of the style and of `sources`, by id. */
+    sources: Record<string, SourceState>;
+}
+
+/** The state of one source, in `sources` of `MapState`. */
+export interface SourceState {
+    /** Whether the tiles of the source for the current view have loaded. It is `false` while the map loads them and after the view moves to tiles that are not there yet, and `true` when the loading ended, also when a request failed. */
+    loaded: boolean;
 }
 
 /** Where an element of the page is on the map, for `overlay`. */
@@ -1215,7 +1223,15 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // (The height of the container is read after a second, so that a container which gets its height a moment later gives no warning.)
     setTimeout(() => check(0, name), 1000);
     const viewOf = (): View => { const c = map.getCenter(), b = map.getBounds().toArray() as View['bounds']; return {center: [c.lng, c.lat], zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch(), roll: map.getRoll(), bounds: b}; };
-    const state = createStore<MapState>({loaded: false, idle: false, moving: false, view: viewOf(), hover: [], pointer: null, renderer: undefined, colorScheme: 'light'});
+    const state = createStore<MapState>({loaded: false, idle: false, moving: false, view: viewOf(), hover: [], pointer: null, renderer: undefined, colorScheme: 'light', sources: {}});
+    // `state.sources`: a source keeps its object while its `loaded` stays the same.
+    map._sourcesChanged = () => {
+        const was = state.get().sources, is: Record<string, SourceState> = {};
+        let same = true;
+        for (const [id, loaded] of Object.entries(map._sourcesLoaded())) { is[id] = was[id]?.loaded === loaded ? was[id] : {loaded}; if (is[id] !== was[id]) same = false; }
+        if (same && Object.keys(was).length === Object.keys(is).length) return;
+        state.set({sources: is});
+    };
     const controls = new globalThis.Map<string, ReturnType<ControlSpec['create']>>(), placed = new globalThis.Map<string, ControlSpec['position']>();
     // `colorScheme`: the class `map-jr-dark` on the container. With `'auto'`, a listener of the media query, and with
     // `darkModeSelector` an observer of the attributes of the container and its ancestors (#3232), which `destroy()` removes.
@@ -1633,13 +1649,15 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     };
     /** Runs `ask` now and after each change that can change its answer, and gives each new answer to `listener`. */
     const watch = <T extends {layer?: unknown; source: string; id?: unknown; properties: unknown}>(at: FeaturePlace | undefined, source: string | undefined, ask: () => Promise<T[]>, listener: (features: T[]) => void) => {
+        // A watch of a source also calls the listener when `loaded` of the source changes, so that an empty result that is final is told.
         // One question at a time. An event during a question asks again after it.
         let last: string | undefined, busy = false, again = false, stopped = false;
         const run = () => {
             if (busy) { again = true; return; }
             busy = true;
+            const loaded = source === undefined ? '' : String(state.get().sources[source]?.loaded);
             ask().then(found => {
-                const text = JSON.stringify(found.map(f => [(f.layer as {id?: string})?.id ?? f.layer, f.source, f.id, f.properties]));
+                const text = loaded + JSON.stringify(found.map(f => [(f.layer as {id?: string})?.id ?? f.layer, f.source, f.id, f.properties]));
                 if (alive && !stopped && text !== last) { last = text; listener(found); }
             }, e => {
                 // (A query of a removed map or of a lost context has no answer and is asked again later. Any other
@@ -1652,8 +1670,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         const data = (e: any) => { if (!source || !e.sourceId || e.sourceId === source) run(); };
         const moved = () => { if (!at || !isPosition(at)) run(); };
         map.on('sourcedata', data); map.on('idle', run); map.on('moveend', moved);
+        const unload = source === undefined ? () => {} : state.subscribe(s => s.sources[source]?.loaded, run);
         run();
-        return () => { stopped = true; map.off('sourcedata', data); map.off('idle', run); map.off('moveend', moved); };
+        return () => { stopped = true; unload(); map.off('sourcedata', data); map.off('idle', run); map.off('moveend', moved); };
     };
     // (The cluster methods of the core source, with a message that names the method of the map (`MapInstance`).)
     const cluster = (name: string, id: string, run: (source: any) => Promise<any>) => Promise.resolve().then(() => {

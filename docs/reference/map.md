@@ -467,6 +467,14 @@ watchSource(
 
 `watchSource` follows the rules of [`watchFeatures`](#watchfeatures). Its forms are `watchSource(sourceId, listener)`, `watchSource(sourceId, options, listener)` and `watchSource(sourceId, at, options, listener)`.
 
+The first call of the listener can have an empty result because the tiles of the view have not loaded yet. The listener
+is called again each time that [`state.sources[sourceId].loaded`](state.md#sourcestate) changes, also when the features
+are the same.
+
+An empty result is final for the current view when `map.state.get().sources[sourceId]?.loaded` is `true` in the call.
+An application that shows "nothing here" waits for such a call. The result changes again when the view changes. After
+the style removes the source, the listener can be called once more with `loaded` `undefined`.
+
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
 

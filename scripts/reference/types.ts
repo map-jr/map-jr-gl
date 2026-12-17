@@ -29,6 +29,7 @@ export type ColorScheme = host.ColorScheme;
 export type Renderer = host.Renderer;
 export type View = host.View;
 export type PointerPosition = host.PointerPosition;
+export type SourceState = host.SourceState;
 export type MapEventBase = host.MapEventBase;
 export type MapPointerEvent = host.MapPointerEvent;
 export type MapDragEvent = host.MapDragEvent;

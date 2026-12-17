@@ -404,6 +404,10 @@ export class Map {
     private awaitingRest = false;
     /** The sources whose tiles for the view are all loaded, as the engine tells it. */
     protected loadedSources = new Set<string>();
+    /** @internal Set by the host: called when what `_sourcesLoaded()` returns can have changed, before the events of the sources. */
+    _sourcesChanged?: () => void;
+    /** @internal Whether each source of the style has loaded its tiles for the view, or its data. */
+    _sourcesLoaded(): Record<string, boolean> { return Object.fromEntries(Object.keys(this.rawStyle?.sources ?? {}).map(id => [id, this.loadedSources.has(id)])); }
     private sourceRules = new globalThis.Map<string, {text: string; data: unknown; v: number}>();
     private sourceVersion = 0;
     /** Global state values set at runtime, on top of the style's defaults. (No prototype: "__proto__" is a name like any other, #3577.) */
@@ -744,7 +748,7 @@ export class Map {
             this.tilePool?.release();
             this.tilePool = undefined; // (a `remove` during the start below must not give the same workers back again)
             this.ready = false; this.queue = []; this.tilesLoaded = this.onlyJumps = false; this.seq = this.nonJumpSeq = 0; this.buffer = undefined; this.jumped = 0; this.beganAt = 0; this.turned = this.reported = 0;
-            this.loadedSources.clear(); // (the new engine has no tiles)
+            this.loadedSources.clear(); this._sourcesChanged?.(); // (the new engine has no tiles)
             const fresh = this.canvas.cloneNode() as HTMLCanvasElement, tr = this.tr;
             this.canvas.replaceWith(fresh);
             this.canvas = fresh;
@@ -1105,9 +1109,10 @@ export class Map {
             // of the page, so that the worker knows how fast the page answers, #4621.)
             this.workers[0]?.postMessage(Date.now());
         } else if (e.type === 'source') {
-            if (!e.loaded) this.loadedSources.delete(e.source);
+            if (!e.loaded) { this.loadedSources.delete(e.source); this._sourcesChanged?.(); }
             else if (e.v === this.sourceRules.get(e.source)?.v) {
                 this.loadedSources.add(e.source);
+                this._sourcesChanged?.();
                 this.loadedEvents(e.source);
             }
         } else if (e.type === 'icons') {
@@ -1158,6 +1163,7 @@ export class Map {
             // The data of each source is complete now. As in MapLibre, `sourcedata` and `data` tell listeners so.
             {
                 for (const sourceId of Object.keys(this.rawStyle?.sources ?? {})) this.loadedSources.add(sourceId);
+                this._sourcesChanged?.();
                 for (const sourceId of Object.keys(this.rawStyle?.sources ?? {})) this.loadedEvents(sourceId);
             }
             // (As in MapLibre GL JS, a video that plays, or a canvas source that plays, keeps the map from `idle`. A pause sends a frame, and then `idle` fires.)
@@ -1678,7 +1684,7 @@ export class Map {
     getMaxBounds() { const b = this.tr.maxBounds; return b && {getWest: () => b[0], getSouth: () => b[1], getEast: () => b[2], getNorth: () => b[3], toArray: () => [[b[0], b[1]], [b[2], b[3]]]}; }
     /** The data of a source changed: the source is not loaded until the engine says so. */
     /** `data`: new data of a GeoJSON source, which keeps what `onlyJumps` says until the data is sent (the camera reports wait for it). */
-    protected unloaded(id: string, data?: boolean) { this.loadedSources.delete(id); this.tilesLoaded = false; if (data) this.dataSeq = Infinity; else this.onlyJumps = false; }
+    protected unloaded(id: string, data?: boolean) { this.loadedSources.delete(id); this._sourcesChanged?.(); this.tilesLoaded = false; if (data) this.dataSeq = Infinity; else this.onlyJumps = false; }
     /** Whether the style has loaded. (A move to this thread for a custom layer keeps the style: no `style.load` follows it; #1992.) */
     isStyleLoaded() { return this.ready || this.restarting && this.movingToMain; }
     /** Whether the tiles of the current view have loaded. */
@@ -1815,6 +1821,7 @@ export class Map {
             this.sourceRules.set(id, {text, data: src.data, v: versions[id] = same ? old.v : ++this.sourceVersion});
             if (!same) this.loadedSources.delete(id);
         }
+        this._sourcesChanged?.();
         // A change of a style that the map shows does not wait for a source that is new: the source comes later.
         const partial = this.newStyle || !this.resolved ? undefined : {late: () => { if (this.rawStyle) this.restyle(true); }, fail: this.sourceFailed};
         const reuse = this.reuse && this.resolved;
