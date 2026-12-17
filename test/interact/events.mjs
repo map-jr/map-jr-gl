@@ -166,14 +166,16 @@ export default async function events({page, mode, workerCan}) {
     // Feature state: set, read back and removed through the API, with tiles rebuilt in the background and no errors.
     // Tiles are built again only when a layer of the source reads feature state. (With the engine on the main thread,
     // the requests to the tile workers leave the page, so the test can count them.)
-    const fs = await page.evaluate(async () => {
+    const fs = await page.evaluate(async (mode) => {
         const m = window.map, f = {source: 'omt', sourceLayer: 'building', id: 1}, wait = ms => new Promise(r => setTimeout(r, ms));
         const post = MessagePort.prototype.postMessage;
         let rebuilds = 0;
         MessagePort.prototype.postMessage = function (message, ...rest) { if (message?.type === 'load' && message.req?.again) rebuilds++; return post.call(this, message, ...rest); };
         for (let i = 0; i < 5; i++) { m.setFeatureState(f, {hover: i % 2 === 0}); await wait(60); }
         m.removeFeatureState({source: 'omt'});
-        const idle = await Promise.race([new Promise(r => m.once('idle', () => r(true))), wait(3000).then(() => false)]);
+        // (The map is idle after a few frames. On a page that runs at a sixth of its speed, in software GL, that took from 0.5 s to 2.6 s
+        // in 8 runs, so a wait of 3 s was too short, #4735. A map that never goes idle still fails, after 30 s.)
+        const idle = await Promise.race([new Promise(r => m.once('idle', () => r(true))), wait(30000).then(() => false)]);
         await wait(400);
         const unread = rebuilds;
         m.setPaintProperty('building', 'fill-color', ['case', ['boolean', ['feature-state', 'hover'], false], '#f00', '#ddd']);
@@ -183,7 +185,9 @@ export default async function events({page, mode, workerCan}) {
         // is built again when that build ends, which on a loaded machine came later than a fixed 600 ms, #328.)
         const asked = performance.now();
         m.setFeatureState(f, {hover: true});
-        while (rebuilds === edit && performance.now() - asked < 5000) await wait(20);
+        // (Only the renderer on the main thread can be counted here: the tile workers of the other one are in its worker, so
+        // the count there stays at 0 and the wait would take the whole 5 s, #4735.)
+        while (mode === 'main' && rebuilds === edit && performance.now() - asked < 5000) await wait(20);
         const read = rebuilds - edit, readMs = Math.round(performance.now() - asked);
         // The page sends only the features that changed: with 10,000 states, one call sends one state.
         for (let i = 0; i < 10000; i++) m.setFeatureState({source: 'omt', sourceLayer: 'building', id: 100000 + i}, {hover: true});
@@ -208,7 +212,7 @@ export default async function events({page, mode, workerCan}) {
         console.warn = warn;
         m.removeFeatureState({source: 'omt'});
         return {both, one, none: m.getFeatureState(f), unread, read, readMs, idle, sent, warned};
-    });
+    }, mode);
     check(`[${mode}] setFeatureState with a text id on a vector source warns once`, fs.warned.length === 1 && fs.warned[0].startsWith('[map-jr-gl] E294 https://map-jr.org/e/294 source="omt" id="'), JSON.stringify(fs.warned));
     check(`[${mode}] feature state is set, merged and removed, and the map is idle after a state that no layer reads`, fs.both.hover === true && fs.both.picked === 1 && !('hover' in fs.one) && fs.one.picked === 1 && Object.keys(fs.none).length === 0 && fs.idle, JSON.stringify(fs));
     // A GeoJSON feature with the id '12' has the id 12 (#528). The string and the number name the same feature state, as
