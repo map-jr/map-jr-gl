@@ -5619,6 +5619,25 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] the development build warns for each wrong centerElevation, padding or renderWorldCopies, and not for a right one (#3244)`,
             viewWarned.length === 4 && ['centerElevation: -10000000', 'padding: {"left":null}', 'padding: -100', 'renderWorldCopies: "false"'].every(m => viewWarned.some(w => w.includes(' ' + m + ' is not'))), JSON.stringify(viewWarned));
+        // A `projection` that is a string warns once, in createMap and in update, and names the object to write (#4171).
+        const projString = await page.evaluate(async renderer => {
+            const t = window.t, warned = [], warn = console.warn;
+            console.warn = (...a) => warned.push(a.join(' '));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const style = {version: 8, sources: {}, layers: []};
+            const m = t.lib.createMap(el, {style, projection: 'globe', renderer, attribution: false});
+            await new Promise(r => setTimeout(r, 500));
+            const first = warned.filter(w => w.includes('E4171')).length;
+            m.update({style, projection: 'equal-earth', renderer, attribution: false});
+            m.update({style, projection: 'equal-earth', renderer, attribution: false});
+            m.update({style, projection: {type: 'globe'}, renderer, attribution: false});
+            await new Promise(r => setTimeout(r, 500));
+            m.destroy(); el.remove();
+            console.warn = warn;
+            return {first, said: warned.filter(w => w.includes('E4171'))};
+        }, renderer);
+        check(`[${renderer}] a string projection warns once in createMap and in update, and an object does not (#4171)`,
+            projString.first === 1 && projString.said.length === 2 && projString.said[0].includes('"projection" is the string "globe"') && projString.said[0].includes("Write {type: 'globe'}.") && projString.said[1].includes("{type: 'equal-earth'}"), JSON.stringify(projString));
         // `cooperativeGestures` (#41): a plain wheel does not zoom and shows the hint; Ctrl + wheel zooms; update() turns it off.
         const zoomNow = () => page.evaluate(() => window.t.host.state.get().view.zoom);
         // (The library asks for ⌘ instead of Ctrl when the user agent says Mac, as MapLibre GL JS does.)
