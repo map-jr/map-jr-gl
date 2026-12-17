@@ -76,15 +76,21 @@ for (const renderer of renderers) {
             t.sync = t.views.length; // (the first view comes after createMap returns)
             t.host.state.subscribe(s => s.loaded, loaded => t.seen.push('loaded:' + loaded));
             t.host.state.subscribe(s => s.view.zoom, zoom => t.seen.push('zoom'));
-            t.host.listen('load', () => t.seen.push('load:idle=' + t.host.state.get().idle));
+            t.host.listen('load', () => { t.seen.push('load:idle=' + t.host.state.get().idle); t.atLoad = t.host.state.get().sources; });
+            t.finalBefore = []; // (#4774: the sources whose `sourcedata` with `isSourceLoaded: true` came before `load`)
+            t.host.listen('sourcedata', e => { if (!t.atLoad && e.isSourceLoaded) t.finalBefore.push(e.sourceId); });
             t.host.listen('idle', () => t.seen.push('idle'));
             const before = t.host.state.get();
             await t.idle(t.host);
             const s = t.host.state.get();
-            return {before: before.loaded, loaded: s.loaded, renderer: s.renderer, zoom: s.view.zoom, seen: t.seen, canvas: !!el.querySelector('canvas')};
+            return {before: before.loaded, loaded: s.loaded, renderer: s.renderer, zoom: s.view.zoom, seen: t.seen, canvas: !!el.querySelector('canvas'), ids: Object.keys(style.sources), atLoad: t.atLoad, finalBefore: t.finalBefore};
         }, renderer);
         const startsInWorker = start.renderer === renderer || (renderer === 'worker' && start.renderer === 'main' && !await workerRenders(page)); // (a browser that cannot draw in a worker uses the main thread)
         check(`[${renderer}] createMap: the map loads, and the state says so`, !start.before && start.loaded && startsInWorker && start.zoom === 14.3 && start.seen.includes('loaded:true') && start.seen.indexOf('load:idle=false') >= 0 && start.seen.indexOf('load:idle=false') < start.seen.indexOf('idle') && start.canvas, JSON.stringify({...start, fellBack: fellBack.slice()}));
+        // #4774: as in MapLibre GL JS, `load` comes after the tiles of the first view have loaded: in the `load` listener, each
+        // source of the state has loaded, and `sourcedata` with `isSourceLoaded: true` has fired for each source.
+        check(`[${renderer}] createMap: at load, state.sources says that each source has loaded, and the final sourcedata of each source came before load (#4774)`,
+            start.ids.length > 0 && start.ids.every(id => start.atLoad?.[id]?.loaded === true && start.finalBefore.includes(id)), JSON.stringify({ids: start.ids, atLoad: start.atLoad, finalBefore: start.finalBefore}));
 
         // 1-. A map that moves from the worker to the main thread after `load` says so in `renderer` (#1840). The page
         // drops the questions of the watchdog (`ping`) after the first, so the engine in the worker misses them and the

@@ -723,7 +723,7 @@ export interface MapDataEvent<T extends string = string> extends MapEventBase<T>
  * common needs, read `state` or set `onClick`, `onViewChange` and `onError` in the description.
  */
 export interface MapEvents {
-    /** The style and the first tiles have loaded. It comes once, before the first `idle`. */
+    /** The style and the tiles of the first view have loaded. It comes once, after the `sourcedata` of each source with `isSourceLoaded: true` and before the first `idle`. */
     load: MapEventBase<'load'>;
     /** Nothing moves and nothing loads. */
     idle: MapEventBase<'idle'>;

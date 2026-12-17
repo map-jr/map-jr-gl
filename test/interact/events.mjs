@@ -332,6 +332,22 @@ export default async function events({page, mode, workerCan}) {
         return {oddTiles, got: got.size, drawn: [...drawn], missing: [...drawn].filter(k => !got.has(k)), bad};
     });
     check(`[${mode}] data events with dataType "source" carry e.tile for each tile that loads, also for a source id with "/" and "|"`, tileEvents.drawn.length > 0 && tileEvents.missing.length === 0 && tileEvents.bad === 0 && tileEvents.oddTiles > 0, JSON.stringify(tileEvents));
+    // #4774: as in MapLibre GL JS, `load` fires once the tiles of the first view have loaded. The final `sourcedata` of each
+    // source (no `tile`, `isSourceLoaded: true`) comes before it, and isSourceLoaded() is true in the `load` listener.
+    const loadOrder = await page.evaluate(async renderer => {
+        const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
+        const style = await (await fetch('/style.json?delay=300')).json(), ids = Object.keys(style.sources);
+        const m = new Map({container: el, renderer, center: [-74.0065, 40.7085], zoom: 14, fadeDuration: 0, attributionControl: false, style});
+        const out = {ids, tiles: 0, final: [], atLoad: null};
+        m.on('sourcedata', e => { if (out.atLoad) return; if (e.tile) out.tiles++; else if (e.isSourceLoaded) out.final.push(e.sourceId); });
+        m.once('load', () => { out.atLoad = {tiles: m.areTilesLoaded(), sources: Object.fromEntries(ids.map(id => [id, m.isSourceLoaded(id)]))}; });
+        for (let i = 0; i < 300 && !out.atLoad; i++) await new Promise(r => setTimeout(r, 100));
+        m.remove(); el.remove();
+        return out;
+    }, mode);
+    check(`[${mode}] maplibre-compat: load fires after the tiles of the first view have loaded and after the final sourcedata of each source (#4774)`,
+        !!loadOrder.atLoad && loadOrder.tiles > 0 && loadOrder.atLoad.tiles && loadOrder.ids.every(id => loadOrder.atLoad.sources[id] && loadOrder.final.includes(id)), JSON.stringify(loadOrder));
 
     // #7: `dblclick` reaches the listener after a query of the engine. preventDefault() there still stops the zoom, and
     // without it the map zooms. The array of queryRenderedFeatures is not an answer from before setData.
