@@ -8,7 +8,7 @@ import {type Shaded, warpParts, warpView} from './server/warp.ts';
 import {filterForm} from './server/filter-form.ts';
 import {covering, fit as globeFit, frame, hidden, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
-import {CollisionGrid, placeLabels, renderItems, type RenderItem} from './labels/placement.ts';
+import {CollisionGrid, LineLists, moveLabel, placeLabels, renderItems, type RenderItem} from './labels/placement.ts';
 import {codeRanges, DEFAULT_FONT, EstimateShaper, loadColumns, readGlyphs, UPRIGHT} from './labels/text.ts';
 import {badSelector, dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
 import {type SVGParts, type SVGScene, HILLSHADE, svgParts, joinSVG, cleanCredits, scopeIds} from './server/svg.ts';
@@ -1120,11 +1120,12 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // `coalesce` with images gives several names (see `pickImage`). The SVG gets the name of the image that is drawn.
     const picked = new Map<string, string>();
     // (Images inside `format` text are sized by `find`, and the SVG draws them as it draws icons.)
-    // (Vertical text is a part that loads on demand: the server waits for it when a layer can write vertically.)
+    // (Vertical text is a part that loads on demand: the server waits for it when a layer can write vertically, or can put a
+    // line label in a column, which takes the vertical form of its punctuation (#4732).)
     const shaper = new NotingShaper(style.glyphs, [...(style.fonts ?? []), ...fontFaces(o.fonts)]);
     // The map requests the file 0-255 of the font of each symbol layer of the view at its start (`GlyphAtlas.warm`), also when no text needs it (#3730).
     for (const l of layers) if (l.type === 'symbol' && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom && !l.p.font.dd && (l.p.field.dd || l.p.field.eval(tr.zoom) !== '')) shaper.note(l.p.font.eval(tr.zoom));
-    if (style.layers.some(l => l.type === 'symbol' && JSON.stringify((l.layout as Record<string, unknown> | undefined)?.['text-writing-mode'] ?? '').includes('vertical'))) await loadColumns().catch((err: Error) => { shaper.noColumns = true; warn(err.message); });
+    if (style.layers.some(l => l.type === 'symbol' && (JSON.stringify((l.layout as Record<string, unknown> | undefined)?.['text-writing-mode'] ?? '').includes('vertical') || JSON.stringify((l.layout as Record<string, unknown> | undefined)?.['symbol-placement'] ?? '').includes('line')))) await loadColumns().catch((err: Error) => { shaper.noColumns = true; warn(err.message); });
     shaper.images = find;
     const place = () => placeLabels(tr, all, layers, shaper, new CollisionGrid(), name => {
         const one = pickImage(name, find);
@@ -1167,7 +1168,13 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // (The median over all the files of a font stack, with at least 16 kana and ideographs: their middle is a property of the font.)
     for (const [stack, m] of shaper.inks) if (m.length > 15) shaper.middles.set(stack, m.sort((a, b) => a - b)[m.length >> 1]);
     if (got.some(Boolean)) { shaper.reset(); picked.clear(); labels = place(); }
-    for (const l of labels) if (l.icon) l.icon.name = picked.get(l.icon.name) ?? l.icon.name;
+    // A label along a line that stands in a column draws the text of the column (the vertical form of its punctuation), which the
+    // map takes in its frame (`moveLabel`); the placement keeps the horizontal text (#4732).
+    const F = new LineLists();
+    for (const l of labels) {
+        if (l.icon) l.icon.name = picked.get(l.icon.name) ?? l.icon.name;
+        if (l.follow && l.shaped?.column) { const d = {...l, curve: undefined, ground: undefined}; moveLabel(tr, l, d, l.ax, l.ay, l.depth, 0, false, [], F); if (d.shaped) l.shaped = d.shaped; }
+    }
     // The images of the patterns of fill, fill-extrusion and background layers, of the layer and of each batch (`Batch.pat`):
     // `find` puts an image of `images` or of `resolveImage` into `images`, where the SVG takes it (#3191).
     for (const L of patterned) for (const v of [L.p.pattern.dd ? '' : L.p.pattern.eval(tr.zoom), ...all.flatMap(it => Object.entries(it.tile.layers).map(([k, b]) => k.split('\0')[0] === L.id ? b.pat : ''))]) if (v) pickImage(v, find);
