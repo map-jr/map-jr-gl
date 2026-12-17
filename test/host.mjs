@@ -4069,6 +4069,24 @@ for (const renderer of renderers) {
         check(`[${renderer}] a line-width of -1 and an unknown line-cap in the description warn once each in the development build (#3830)`,
             badValues.length === 2 && badValues[0].startsWith('[map-jr-gl] E3830 the layer "p-line", paint.line-width: ') && badValues[1].startsWith('[map-jr-gl] E3830 the layer "p-line", layout.line-cap: '), JSON.stringify(badValues));
 
+        // 3d''. An update() that replaces a source with one of another type, so that a layer no longer fits it, warns once in the development build (#4771).
+        const sourceTyped = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const said = [], warn = console.warn;
+            console.warn = (...a) => { said.push(String(a[0])); warn(...a); };
+            const spec = {style: {version: 8, sources: {}, layers: []}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false,
+                sources: {s: {type: 'vector', tiles: ['http://localhost:1/{z}/{x}/{y}.pbf']}},
+                layers: [{id: 'w', type: 'fill', source: 's', 'source-layer': 'water'}]};
+            const host = t.lib.createMap(el, spec);
+            await t.idle(host);
+            host.update({...spec, sources: {s: {type: 'raster', tiles: ['http://localhost:1/{z}/{x}/{y}.png'], tileSize: 256}}});
+            await new Promise(r => setTimeout(r, 500));
+            console.warn = warn; host.destroy(); el.remove();
+            return said.filter(w => w.includes('E3830'));
+        }, renderer);
+        check(`[${renderer}] update() that makes the source of a fill layer with a source-layer a raster source warns once in the development build (#4771)`,
+            sourceTyped.length === 1 && sourceTyped[0].includes('"w"') && sourceTyped[0].includes('vector source'), JSON.stringify(sourceTyped));
+
         // 3d. A layer that an update() adds as an edit is checked at the update() call, before the map is next idle: its
         // unknown property (#1139) and its zoom curve (#1087) warn then, once each (#1684).
         const editChecked = await page.evaluate(async renderer => {
