@@ -159,7 +159,11 @@ A source has one of the types of the MapLibre style specification, `video` and `
 
 A `url` of a `vector`, `raster` or `raster-dem` source that ends in `.pmtiles` (the query and the hash are ignored, and the case does not matter) reads a PMTiles archive, for example `url: 'https://example.com/world.pmtiles'`. See [PMTiles](../recipes/pmtiles.md).
 
-To change the features of a GeoJSON source, set them in [`data`](#data). A changed source in `sources` [loads the style again](#style).
+To change the features of a GeoJSON source, set them in [`data`](#data). The map replaces a changed source of `sources`
+in place and fires `styledata`, without a new style and without `style.load`. The source loads its tiles again, and
+its layers stay. When only the `data` of a GeoJSON source changed, the source gets the new data as with
+[`data`](#data). A change of a source of `sources` that has the id of a source of the style
+[loads the style again](#style).
 
 A GeoJSON source in `sources` takes two options that the style specification does not have: [`live`](#live), for
 points that move, and [`heightMode`](#heightmode), for lines and circles in the air.

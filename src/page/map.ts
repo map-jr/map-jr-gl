@@ -2287,7 +2287,8 @@ export class Map {
     private geoTurns = new globalThis.Map<string, number>();
     // (A copy of the description: the map keeps the network result of a source by this object, and another map that is
     // given the same object must have its own. The data of a GeoJSON source is not copied.)
-    addSource(id: string, source: object) { return this.editStyle(s => { s.sources[id] = {...source}; delete this.sourceFade?.[id]; }); }
+    // (A source that replaces one of the same id keeps the fade of its raster layers, which stay: #4741.)
+    addSource(id: string, source: object) { return this.editStyle(s => { if (!s.sources[id]) delete this.sourceFade?.[id]; s.sources[id] = {...source}; }); }
     removeSource(id: string) { return this.editStyle(s => { delete s.sources[id]; delete this.sourceFade?.[id]; }); }
     addLayer(layer: {id: string}, beforeId?: string) {
         return this.editStyle(s => { s.layers.splice(beforeId ? this.layerIndex(s, beforeId) : s.layers.length, 0, layer); });
