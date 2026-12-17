@@ -5039,6 +5039,28 @@ for (const renderer of renderers) {
         }, bufferedPng);
         check(`[${renderer}] an icon that the tiles have in buffers hides the text of an earlier layer when a later layer has labels (#2754)`,
             bufferedCount.magenta > 1000 && bufferedCount.green === 0, JSON.stringify(bufferedCount));
+        // A fill layer after a symbol layer of buffered icons is drawn over the icons when a later layer has labels, as
+        // in MapLibre GL JS (#4422): the blue fill covers 200 pixels around the square, and the label is 200 pixels to the right.
+        await page.evaluate(async () => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), style = t.spot({'icon-ignore-placement': true}, false);
+            const ring = [[350, 200], [550, 200], [550, 400], [350, 400], [350, 200]].map(([x, y]) => t.host.unproject({x, y}));
+            style.sources.cover = {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [ring]}}};
+            style.sources.far = {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: t.host.unproject({x: 650, y: 300})}}};
+            style.layers.push({id: 'cover', type: 'fill', source: 'cover', paint: {'fill-color': '#00f'}}, {id: 'far-text', type: 'symbol', source: 'far', layout: {'text-field': 'Far', 'text-size': 14}});
+            t.host.update(t.spec = {...t.spec, style, images: {square: t.square('#f0f')}});
+            await wait(300); await t.settle();
+        });
+        const coveredPng = (await page.screenshot()).toString('base64');
+        const covered = await page.evaluate(async png => {
+            const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bitmap.width, height: bitmap.height}).getContext('2d');
+            c.drawImage(bitmap, 0, 0);
+            const d = c.getImageData(0, 0, bitmap.width, bitmap.height).data;
+            let blue = 0, magenta = 0;
+            for (let i = 0; i < d.length; i += 4) { if (d[i] < 60 && d[i + 1] < 60 && d[i + 2] > 200) blue++; if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] > 200) magenta++; }
+            return {blue, magenta};
+        }, coveredPng);
+        check(`[${renderer}] a fill layer after a symbol layer of buffered icons is drawn over the icons when a later layer has labels (#4422)`,
+            covered.blue > 20000 && covered.magenta === 0, JSON.stringify(covered));
 
         // An icon is found on its collision box, which has `icon-padding` around the picture, as in MapLibre GL JS (#2038).
         // The square of 40 pixels stands on its point: its sides are 20 pixels left and right of the point.

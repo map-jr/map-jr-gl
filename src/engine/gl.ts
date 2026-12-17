@@ -2352,8 +2352,11 @@ export class GLRenderer {
         // labels: their icons that the tiles have in buffers and, without 3D terrain, the layers of other types. (With
         // 3D terrain, the layers on the ground are pictures on the terrain and stay below all labels.)
         const shown = (L: CompiledLayer) => L.visible && tr.zoom >= L.minzoom && tr.zoom < L.maxzoom;
+        // `first` is the first shown symbol layer before `above`, with labels or only icons in buffers, so that a layer of
+        // another type after a symbol layer of buffered icons splits the parts too and is drawn over those icons (#4422).
         let above = 0, first = -1;
-        s.layers.forEach((L, i) => { if (L.type === 'symbol' && shown(L) && (s.live?.has(L.source!) || s.items.get(L.source!)?.some(it => it.tile.labels[L.id]?.length))) { above = i + 1; if (first < 0) first = i; } });
+        s.layers.forEach((L, i) => { if (L.type === 'symbol' && shown(L)) { if (first < 0) first = i; if (s.live?.has(L.source!) || s.items.get(L.source!)?.some(it => it.tile.labels[L.id]?.length)) above = i + 1; } });
+        if (first >= above) first = -1;
         // MapLibre GL JS draws an opaque fill or background (one color, opacity 1, no pattern) in its opaque pass before
         // the other layers, and a heatmap ignores the depth buffer there, so a heatmap is drawn over the opaque layers
         // above it, up to the first fill extrusion or layer blend. The heatmap is drawn here after the last of them, in
