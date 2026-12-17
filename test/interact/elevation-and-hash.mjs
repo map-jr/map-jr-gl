@@ -12,16 +12,31 @@ export default async function elevationAndHash({page, mode, decodes}) {
         let done = 0;
         const count = r => { if (r.url().includes('tiles.mapterhorn.com')) asked.push(r.url()); };
         const ended = r => { if (r.url().includes('tiles.mapterhorn.com')) done++; };
+        const options = {attributionControl: false, center: [7.6586, 45.9763], zoom: 12.4, pitch: 60, style: {version: 8,
+            sources: {dem: {type: 'raster-dem', tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'], encoding: 'terrarium', tileSize: 512, maxzoom: 12}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'relief', type: 'hillshade', source: 'dem'}], terrain: {source: 'dem', exaggeration: 1.5}}};
+        // (A map with 3D terrain draws nothing until the elevation tile at its center has come, for at most 3 s after its
+        // engine has started. On a loaded runner the tiles of tiles.mapterhorn.com came so late that the worker drew its
+        // first frame after the 5 s of the watch, and the watch moved the map and each later worker map of the page to
+        // the main thread (#4831). A map on the main thread, which the watch does not time, first puts the tiles into the
+        // HTTP cache of the browser; the requests of the map of the check still count, as cache hits. The small context
+        // after its removal takes the wait for its frames in the GPU process, as `t.gpuDone()` of test/host.mjs does.)
+        await page.evaluate(async options => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const m = new mod.Map({container: el, renderer: 'main', ...options});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 20000); });
+            m.remove(); el.remove();
+            document.createElement('canvas').getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
+        }, options);
         page.on('request', count); page.on('requestfinished', ended); page.on('requestfailed', ended);
-        await page.evaluate(async mode => {
+        await page.evaluate(async ([mode, options]) => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = window.flashEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
-            const m = window.flashMap = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [7.6586, 45.9763], zoom: 12.4, pitch: 60, style: {version: 8,
-                sources: {dem: {type: 'raster-dem', tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'], encoding: 'terrarium', tileSize: 512, maxzoom: 12}},
-                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'relief', type: 'hillshade', source: 'dem'}], terrain: {source: 'dem', exaggeration: 1.5}}});
+            const m = window.flashMap = new mod.Map({container: el, renderer: mode, ...options});
             window.flashIdle = () => new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 20000); });
             await window.flashIdle();
-        }, mode);
+        }, [mode, options]);
         await page.waitForTimeout(500);
         // (`idle` does not wait for the coarse overview tiles. A tile that is still on its way when the terrain goes off
         // is cancelled, and it is asked for again later: the test starts when no tile is on its way.)
