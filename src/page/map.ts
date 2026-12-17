@@ -1154,21 +1154,23 @@ export class Map {
                 return;
             }
             this.tilesLoaded = true; this.dataSeq = 0; this.jumpEnd();
-            if (!this.isLoaded) {
-                this.isLoaded = true;
-                for (const el of this.container.querySelectorAll('[data-map-jr-ssr]')) el.remove();
-                this.canvas.style.visibility = '';
-                const before = this.seq;
-                this.fire('load');
-                // A `load` listener that changed the style or the camera made this report old: wait for the next one.
-                // (Not the jumps of the page since the report came: the engine sends no second first `idle` while the camera jumps, #4543.)
-                if (before !== this.seq || this.restyled !== this.restyles || this.resolved?.waiting) return;
-            }
-            // The data of each source is complete now. As in MapLibre, `sourcedata` and `data` tell listeners so.
+            const before = this.seq;
+            // The data of each source is complete now. As in MapLibre, `sourcedata` and `data` tell listeners so, and
+            // they come before the first `load`, as MapLibre fires `load` once every source has loaded (#4774).
             {
                 for (const sourceId of Object.keys(this.rawStyle?.sources ?? {})) this.loadedSources.add(sourceId);
                 this._sourcesChanged?.();
                 for (const sourceId of Object.keys(this.rawStyle?.sources ?? {})) this.loadedEvents(sourceId);
+            }
+            if (this.removed) return;
+            if (!this.isLoaded) {
+                this.isLoaded = true;
+                for (const el of this.container.querySelectorAll('[data-map-jr-ssr]')) el.remove();
+                this.canvas.style.visibility = '';
+                this.fire('load');
+                // A listener (of `sourcedata` or `load`) that changed the style or the camera made this report old: wait for the next one.
+                // (Not the jumps of the page since the report came: the engine sends no second first `idle` while the camera jumps, #4543.)
+                if (before !== this.seq || this.restyled !== this.restyles || this.resolved?.waiting) return;
             }
             // (As in MapLibre GL JS, a video that plays, or a canvas source that plays, keeps the map from `idle`. A pause sends a frame, and then `idle` fires.)
             if (this.queryStale.size) { this.queryStale.clear(); this.staleCleared(); }
