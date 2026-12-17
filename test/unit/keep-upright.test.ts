@@ -54,6 +54,39 @@ test('text-offset [2, 0] moves text along its line by 2 ems in the direction of 
         assert.ok(Math.abs(dx - sign * 32) < 0.01 && Math.abs(dy) < 0.01, `the line runs ${name}: moved by ${dx}, ${dy}`);
     }
 });
+/**
+ * The labels of the render test `text-keep-upright/line-placement-true-offset` with the text "AB" (#4030): a line around
+ * three sides of a square of 40 degrees, `symbol-spacing` 3, a bearing of 20 degrees, at the zoom `zoom` on a map of
+ * `width` by `height` pixels.
+ */
+function square(offset: number[], zoom: number, width: number, height: number): any[] {
+    const geometry = {type: 'LineString', coordinates: [[-20, -20], [20, -20], [20, 20], [-20, 20]]};
+    const layer = compileLayer({id: 'r', type: 'symbol', source: 'g', layout: {'text-field': 'AB', 'symbol-placement': 'line', 'symbol-spacing': 3, 'text-allow-overlap': true, 'text-ignore-placement': true, 'text-offset': offset}})!;
+    const tr = new Transform();
+    tr.width = width; tr.height = height;
+    tr.set([0, 0], zoom, 20, 0);
+    const ids = [], tiles = new Map<string, any>(), k = 2 ** zoom;
+    for (let x = 0; x < k; x++) for (let y = 0; y < k; y++) {
+        const at = {z: zoom, x, y, w: 0, key: `${zoom}/${x}/${y}`};
+        ids.push(at);
+        tiles.set(at.key, {labels: buildTile(sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry} as any), zoom, x, y), zoom, [layer], false).labels});
+    }
+    return (placeLabels as any)(tr, renderItems(tr, ids, key => tiles.get(key)), [layer], new EstimateShaper(), new CollisionGrid());
+}
+test('text-offset across a line keeps the labels beside a corner, as in MapLibre GL JS (#4030)', () => {
+    // Inside a bend the moved line is shorter than the line: the stretch of line kept for each anchor has to cover that.
+    const plain = square([0, 0], 2, 256, 256).length;
+    assert.ok(plain > 20, `labels without text-offset: ${plain}`);
+    assert.equal(square([0.2, -1], 2, 256, 256).length, plain, 'labels with text-offset [0.2, -1]');
+});
+test('text-offset across a line decides which way text reads from the moved line, as in MapLibre GL JS (#4030)', () => {
+    // The label on the right side of the square nearest its lower corner. Its line runs north, up the screen at a bearing
+    // of 20 degrees. MapLibre GL JS places its first and last glyph on the moved line inside the square, where the last
+    // glyph has turned the corner and is left of the first: the text turns over and reads down the right side (70 degrees).
+    const labels = square([0.2, -1], 0, 512, 64), corner = labels.filter(p => p.x > 275).sort((a, b) => b.y - a.y)[0];
+    assert.ok(corner, `a label on the right side: ${labels.map(p => `${p.x}, ${p.y}`).join('; ')}`);
+    assert.ok(Math.abs(corner.curve[2] - 70 * Math.PI / 180) < 1e-3, `its first glyph has the angle ${corner.curve[2] * 180 / Math.PI} degrees`);
+});
 test('a line of text that does not bend follows text-keep-upright too', () => {
     const angle = (keep: boolean) => place({'symbol-placement': 'line', 'text-field': 'Main\nStreet', 'text-keep-upright': keep}).angle;
     assert.ok(Math.abs(angle(true)) < 1e-6, `upright: ${angle(true)}`);
