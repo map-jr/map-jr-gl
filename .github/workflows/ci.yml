@@ -70,7 +70,8 @@ jobs:
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          # The Node.js version of the workflow Release, so that `pnpm test` runs here on the version that gates a release (#4755).
+          node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # Prettier of website/: the recipes check and the format check of docs-lint skip without it.
