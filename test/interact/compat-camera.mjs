@@ -567,6 +567,8 @@ export default async function compatCamera({page, mode}) {
                     // #4492 in test/host.mjs: a loaded page reads the report up to 1.6 s after its frame, which is 8 m at 5 m/s; #4600.)
                     const off = host.state.subscribe(s => s.view.center, c => { const at = host._map.cameraAt - Date.now() + performance.now(); if (at - T0 > 1500) errors.push(Math.abs(c[1] - truth(at)) * M); });
                     await new Promise(r => setTimeout(r, 3500));
+                    // (A loaded runner draws a few frames in 2 s, so the check waits for 20 reports, at most 15 s more: #4718.)
+                    for (const end = performance.now() + 15000; errors.length < 20 && performance.now() < end;) await new Promise(r => setTimeout(r, 100));
                     clearInterval(timer); off(); host.destroy();
                     res.frames = errors.length; res.most = +Math.max(...errors).toFixed(2);
                     const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
@@ -585,7 +587,7 @@ export default async function compatCamera({page, mode}) {
             await stepPage.close();
             // (An easeTo of 2000 ms is at 16.4° after 500 ms with the default easing, and at 0° when the time is 800 ms early.)
             check('[main] maplibre-compat: a live point with extrapolate and a frozen setNow time are drawn at their time when the clock of the system steps 800 ms between the page and the worker (#4523)',
-                steps4523.renderer === 'worker' && steps4523.frames > 20 && steps4523.most < 2 && steps4523.lng > 8 && steps4523.lng < 30, JSON.stringify(steps4523));
+                steps4523.renderer === 'worker' && steps4523.frames >= 20 && steps4523.most < 2 && steps4523.lng > 8 && steps4523.lng < 30, JSON.stringify(steps4523));
         } else skip('[main] maplibre-compat: a live point with extrapolate and a frozen setNow time are drawn at their time when the clock of the system steps 800 ms between the page and the worker (#4523)', noWorkerRender);
         // #4512: a camera that follows a live point and the point itself are placed at one time in each frame. The frame
         // callback of the engine here runs 40 ms after the time that the browser gives it, as it does behind a slow callback
