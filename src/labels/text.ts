@@ -170,7 +170,7 @@ let columnsCode: typeof import('./vertical.ts') | undefined;
 export const loadColumns = () => part('vertical').then(m => { columnsCode = m; });
 /** The pairs of characters that a right-to-left run draws mirrored (Bidi_Mirroring_Glyph), as "(" for ")". */
 const MIRROR = '()<>[]{}«»‹›';
-export const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, RLM = '\u200F', PS = '\u2029', MIXED = /[^\s\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, RUNS = /([\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]+(?:\s+[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]+)*|\s+)/;
+export const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, RLM = '\u200F', PS = '\u2029', RUNS = /([\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]+(?:\s+[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]+)*|\s+)/;
 // Where a line can break, as in MapLibre: after a space, a hyphen or a dash, "/", "&", "+", ")", a soft hyphen, a middle
 // dot, a zero-width space, an image in the text or an ideograph (the set of MapLibre, without Hangul); before "("; and between two
 // words of a script that is written without spaces (Thai, Lao, Khmer, Burmese, ...), where the browser finds the words.
@@ -209,7 +209,22 @@ function outsideIsolates(para: string): string {
     for (let s = ''; s !== para;) [s, para] = [para, para.replace(/[⁦-⁨][^⁦-⁩]*⁩/g, '')];
     return para.replace(/[⁦-⁨][^]*/, '');
 }
-const B_EN = /[0-9\u06F0-\u06F9]/, B_AN = /[\u0600-\u0605\u0660-\u0669\u066B\u066C\u06DD]/, B_R = /[\u0590-\u05FF\u07C0-\u085F\uFB1D-\uFB4F]/, B_CS = /[,.:/\u00A0\u060C]/, B_ET = /[#$%\u00A2-\u00A5\u00B0\u00B1\u0609\u060A\u066A\u2030-\u2034\u20A0-\u20CF]/;
+/**
+ * The characters of the classes EN, AN, R, CS, ES, ET and AL of `Bidi_Class` (Unicode 17) that are not marks. A class is read
+ * after the classes before it in `bidiClass`, so that a range also covers the characters of those classes, marks and unassigned
+ * code points in it.
+ */
+const B_EN = /[0-9²³¹۰-۹⁰⁴-⁹₀-₉⒈-⒛０-９\u{102e1}-\u{102fb}\u{1ccf0}-\u{1ccf9}\u{1d7ce}-\u{1d7ff}\u{1f100}-\u{1f10a}\u{1fbf0}-\u{1fbf9}]/u, B_AN = /[\u0600-\u0605٠-٩٫٬\u06DD\u0890\u0891\u08E2\u{10d30}-\u{10d49}\u{10e60}-\u{10e7e}]/u, B_R = /[־-״߀-ߵߺ-࡞\u200Fיִ-ﬨשׁ-ﭏ\u{10800}-\u{1091b}\u{10920}-\u{10b35}\u{10b40}-\u{10cff}\u{10d4a}-\u{10d65}\u{10d6f}-\u{10eb1}\u{10f00}-\u{10f27}\u{10f70}-\u{10ff6}\u{1e800}-\u{1e95f}]/u,
+    B_CS = /[,.-:\u00A0،\u202F⁄﹐﹒﹕，．-：]/u, B_ES = /[+-\-⁺⁻₊₋−﬩﹢﹣＋-－]/u, B_ET = /[#-%¢-¥°±֏؉؊٪৲৳৻૱௹฿៛‰-‴₠-⃁℮∓꠸꠹﹟﹩﹪＃-％￠￡￥￦\u{11fdd}-\u{11fe0}\u{1e2ff}]/u,
+    B_AL = /[؈-؍؛-ەۥۦۮ-ޱࡠ-ࣉﭐ-﯂ﯓ-ﴽﵐ-ﶏﶒ-ﷇﷰ-﷼ﹰ-ﻼ\u{10d00}-\u{10d23}\u{10ec2}-\u{10ec7}\u{10f30}-\u{10f59}\u{1ec71}-\u{1eebb}]/u;
+/**
+ * The class of a grapheme in `bidiLevels`: the class of its first character, so that a mark after it does not change it. A mark
+ * with no base is neutral, and a separator with a mark is two characters, so it is neutral too. RLM is R and LRM is L.
+ */
+function bidiClass(f: string): number {
+    const g = String.fromCodePoint(f.codePointAt(0)!), alone = f === g;
+    return /\p{M}/u.test(g) ? 7 : B_EN.test(g) ? 2 : B_AN.test(g) ? 3 : B_R.test(g) ? 1 : B_CS.test(g) ? (alone ? 6 : 7) : B_ES.test(g) ? (alone ? 4 : 7) : B_ET.test(g) ? 5 : B_AL.test(g) ? 8 : LTR_LETTER.test(g) || g === '\u200E' ? 0 : 7;
+}
 /**
  * The embedding level of each grapheme of a paragraph at its base level, by the weak and neutral rules of the bidirectional
  * algorithm (W2 to W7, N1, N2, I1, I2), so that numbers go to the side of the letters that they follow, as in the browser
@@ -217,8 +232,9 @@ const B_EN = /[0-9\u06F0-\u06F9]/, B_AN = /[\u0600-\u0605\u0660-\u0669\u066B\u06
  */
 function bidiLevels(gs: string[], rtl: boolean): number[] {
     const e = +rtl, n = gs.length;
-    // (A grapheme has the class of its first character: a mark that follows it must not change it, and a mark with no base is neutral, and a separator with a mark is two characters, so it is neutral.)
-    const c: number[] = gs.map(f => { const g = String.fromCodePoint(f.codePointAt(0)!); return /\p{M}/u.test(g) ? 7 : B_EN.test(g) ? 2 : B_AN.test(g) ? 3 : B_R.test(g) ? 1 : B_CS.test(g) ? (f.length > 1 ? 7 : 6) : g === '+' || g === '-' ? (f.length > 1 ? 7 : 4) : B_ET.test(g) ? 5 : RTL.test(g) ? 8 : LTR_LETTER.test(g) ? 0 : 7; });
+    // W1: a mark with no base, after RLM, LRM or at the start, takes the class of the grapheme before it, or the direction of the paragraph.
+    const c = gs.map(bidiClass);
+    for (let i = 0; i < n; i++) if (/^\p{M}/u.test(gs[i])) c[i] = i ? c[i - 1] : e;
     let strong = e;
     for (let i = 0; i < n; i++) if (c[i] === 0 || c[i] === 1 || c[i] === 8) strong = c[i]; else if (c[i] === 2 && strong === 8) c[i] = 3;
     for (let i = 0; i < n; i++) if (c[i] === 8) c[i] = 1;
@@ -295,7 +311,8 @@ function styleRuns(text: string, rtl: boolean): string[] {
  * The parts of `styleRuns` with each run that the browser shapes split into its words (`splitWords`), in the order of the
  * screen: the browser shapes each word whole, and text along a line bends between its words, as MapLibre GL JS bends it
  * between its glyphs (#4517). The words of a right-to-left run (RLM, level 1) are reversed, and a word of it that has a
- * character of another direction is drawn from right to left (RLM). Each word keeps the style character of its run.
+ * character other than a right-to-left letter, a mark after it or a space is drawn from right to left (RLM), so that a digit, a sign or
+ * a separator in it keeps its side of the letters (#4825). Each word keeps the style character of its run.
  */
 function wordParts(parts: string[]): string[] {
     let mark = '';
@@ -303,7 +320,7 @@ function wordParts(parts: string[]): string[] {
         if (p.length === 1 && p.charCodeAt(0) >= STYLE_CHAR && p.charCodeAt(0) < 0xF000) { mark = p; return []; }
         const t = p.replace(RLM, ''), m = mark ? [mark] : [], w = COMPLEX.test(t) ? splitWords(t) : [t];
         mark = '';
-        return (p[0] === RLM ? w.reverse().map(x => MIXED.test(x) ? RLM + x : x) : w).flatMap(x => [...m, x]);
+        return (p[0] === RLM ? w.reverse().map(x => [...x].every((ch, i) => { const k = bidiClass(ch); return k === 1 || k === 8 || i && /\p{M}/u.test(ch) || k === 7 && /\s/.test(ch); }) ? x : RLM + x) : w).flatMap(x => [...m, x]);
     });
 }
 
@@ -332,8 +349,9 @@ function wrap(text: string, maxWidth: number, measure: (s: string) => number, rt
     for (let pi = 0; pi < paras.length; pi++) {
         const para = paras[pi];
         const words = splitWords(para);
-        // A paragraph has the direction of its first letter outside its isolates, as in the bidirectional algorithm of MapLibre GL JS (#1795).
-        const dirs = (bidi ? para.split(PS) : [para]).map(p => RTL.test(outsideIsolates(p).match(/\p{L}/u)?.[0] ?? ''));
+        // A paragraph has the direction of its first strong character (a letter, RLM or LRM) outside its isolates, as in the
+        // bidirectional algorithm of MapLibre GL JS (rule P2, #1795, #4825).
+        const dirs = (bidi ? para.split(PS) : [para]).map(p => { for (const ch of outsideIsolates(p)) { const k = bidiClass(ch); if (k < 2 || k > 7) return k > 0; } return false; });
         // (The number of lines comes from the full width, spaces included; the break positions from widths without them.)
         const widths = words.map(w => measure(w.trim()));
         if (!words.length) { lines.push(''); rtl.push(dirs[0]); continue; }

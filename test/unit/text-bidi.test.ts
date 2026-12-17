@@ -133,3 +133,41 @@ test('a left-to-right run with an Arabic or Hebrew mark on its separator keeps i
     }
     assert.equal(chars('ع ١٢٣/٤٥', 0.2).slice(0, 6).join(''), '١٢٣/٤٥', 'Arabic digits with letter spacing stay from left to right');
 });
+
+// The classes of the bidirectional algorithm follow `Bidi_Class` of Unicode: digits, signs and separators outside ASCII keep a
+// number together and on the side of the browser's order, RLM and LRM are strong characters, and each word of a right-to-left
+// run is drawn from right to left, so that a sign in it stays on its side (#4825). Each order is that of Chromium.
+test('digits, signs and separators outside ASCII, RLM and LRM have their bidirectional class (#4825)', () => {
+    const {a} = atlas(), chars = (t: string, spacing: number) => (a.shape(t, font, 1e3, spacing).lines[0].chars as string[]).map(c => c.replace('\u200F', ''));
+    const cases: [string, string[]][] = [
+        ['שלום 1\u22122', ['1', '\u2212', '2', ' ', 'שלום']],
+        ['שלום 1\uFB292', ['1', '\uFB29', '2', ' ', 'שלום']],
+        ['שלום 10\u00B2 x', ['x', ' ', '1', '0', '\u00B2', ' ', 'שלום']],
+        ['שלום \u{1D7CF}\u{1D7D0} x', ['x', ' ', '\u{1D7CF}', '\u{1D7D0}', ' ', 'שלום']],
+        ['שלום \uFF031 x', ['x', ' ', '\uFF03', '1', ' ', 'שלום']],
+        ['שלום 1\u202F000 x', ['x', ' ', '1', '\u202F', '0', '0', '0', ' ', 'שלום']],
+        ['שלום 1\u20442 x', ['x', ' ', '1', '\u2044', '2', ' ', 'שלום']],
+        ['שלום 1\uFF0F2 x', ['x', ' ', '1', '\uFF0F', '2', ' ', 'שלום']],
+        ['שלום \u066Aשלום', ['\u066Aשלום', ' ', 'שלום']],
+        ['\u200Fab שלום', ['שלום', ' ', 'a', 'b', '']],
+        ['\u200Eשלום ab', ['\u200E', 'שלום', ' ', 'a', 'b']],
+        ['ab\u200F 1 שלום', ['a', 'b', 'שלום', ' ', '1', ' ', '']],
+        ['שלום 1\u200E-2 x', ['1', '\u200E', '-', '2', ' ', 'x', ' ', 'שלום']],
+        // A mark with no base after RLM takes its class (rule W1), and a word that starts with a mark is drawn from right to left.
+        ['ab مر\u200F\u064E', ['a', 'b', ' ', '\u064E', '', 'مر']],
+        ['\u064Eمر 1', ['1', ' ', '\u064Eمر']],
+    ];
+    const wrong: string[] = [];
+    for (const [t, want] of cases) {
+        if (JSON.stringify(chars(t, 0)) !== JSON.stringify(want)) wrong.push(`${JSON.stringify(t)}: ${JSON.stringify(chars(t, 0))}`);
+        const spaced = want.map(w => w.length > 1 && /[\u0590-\u06FF]/.test(w) ? [...w].reverse().join('') : w).join('');
+        if (chars(t, 0.2).join('') !== spaced) wrong.push(`${JSON.stringify(t)} with letter spacing: ${JSON.stringify(chars(t, 0.2))}`);
+    }
+    assert.deepEqual(wrong, []);
+    // (The canvas draws a word with RLM from right to left: a sign or a mark at the start of the word is then on its right.)
+    const {a: b, drawn} = atlas();
+    for (const [t, word] of [['שלום \u066Aשלום', '\u066Aשלום'], ['\u064Eمر 1', '\u064Eمر']]) {
+        b.shape(t, font, 1e3, 0);
+        assert.deepEqual(drawn.filter(d => d[0] === word).map(d => d[1]), ['rtl'], `${JSON.stringify(word)} is drawn from right to left`);
+    }
+});
