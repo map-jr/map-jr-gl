@@ -20,7 +20,7 @@ const stop = map.listen('click', event => console.log(event.lngLat));
 <!-- ref:MapEvents:start -->
 | Name | Type | Description |
 |---|---|---|
-| `load` | [`MapEventBase`](#mapeventbase)`<'load'>` | The style and the first tiles have loaded. |
+| `load` | [`MapEventBase`](#mapeventbase)`<'load'>` | The style and the tiles of the first view have loaded. |
 | `idle` | [`MapEventBase`](#mapeventbase)`<'idle'>` | Nothing moves and nothing loads. |
 | `render` | [`MapEventBase`](#mapeventbase)`<'render'>` | The map has drawn a frame. |
 | `resize` | [`MapEventBase`](#mapeventbase)`<'resize'>` | The size of the map has changed. |
@@ -122,9 +122,11 @@ A position in an event is `[lng, lat]`, and a box is `[[west, south], [east, nor
     then listen for `sourcedata` with `isSourceLoaded: true`.
 - `idle` is a later and wider signal: it fires when every source has loaded its tiles for the view, and nothing moves
   and nothing else loads (see `idle` in the table of `MapEvents`). Use `sourcedata` or `state.sources[id].loaded` for
-  one source, and `idle` for the whole map. The table says that `load` fires when the first tiles have loaded, but in
-  both entries it can fire just before the final `sourcedata` of a source, so do not use `load` to tell that the tiles
-  of one source have loaded.
+  one source, and `idle` for the whole map.
+- `load` fires once, when the style and the tiles of the first view have loaded. In both entries, the `sourcedata`
+  of each source with `isSourceLoaded: true` comes before it, so in a `load` listener `state.sources[id].loaded` (main
+  entry) and `map.isSourceLoaded(id)` (compat entry) are `true` for each source of the style. A source that the
+  listener adds loads later.
 - `projectiontransition` fires for each new style, and when `projection` of the description or the control `globe`
   changes the type. `newProjection` is `'mercator'`, `'globe'`, `'vertical-perspective'` or `'identity'`. An expression results in
   `'globe'`, and a type that the library does not know results in `'mercator'`.
@@ -234,7 +236,7 @@ The events of the data (`styledata`, `sourcedata`, `data` and the events that en
 |---|---|---|---|
 | `dataType` **required** | `'source' \| 'style'` | | Whether the event concerns the style or one source. |
 | `sourceId` | `string` | | The id of the source, for `dataType: 'source'`. |
-| `isSourceLoaded` | `boolean` | | Whether the tiles of the source for the view have loaded, for `dataType: 'source'`. |
+| `isSourceLoaded` | `boolean` | | For `dataType: 'source'`: `true` on `sourcedata` and `data`, which fire once the source has loaded (for every type of source), and `false` on `sourcedataloading` and `dataloading`. |
 | `source` | `unknown` | | The source as the style specifies it, for `dataType: 'source'`. |
 <!-- ref:MapDataEvent:end -->
 

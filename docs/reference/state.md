@@ -72,6 +72,9 @@ before. React reads such a store with `useSyncExternalStore`, Vue with a `shallo
   half of its width, and a circle when the pointer is within its radius and its stroke. `hover[0]` is the feature
   drawn on top. `hover` is set again only when the number of its features changes, or the id, the layer or the
   source of one of them, and not at each move of the pointer.
+- For a feature without an id, `hover` also changes when the geometry type, the first position of the geometry or a
+  property differs. A vector tile clips a feature at its edge, so `hover` can be set once more when the pointer moves
+  from one tile of that feature to the next.
 - `hover` and `pointer` can be one frame late.
 - `pointer` is `null` before the first move of the mouse and after the mouse leaves the map. It changes at each move
   of the mouse, also without `interactiveLayers`, and a touch does not set it. A subscriber without a selector is
