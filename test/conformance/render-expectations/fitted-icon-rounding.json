@@ -1,0 +1,7 @@
+{
+  "label": "fitted-icon-rounding",
+  "decision": "wontfix",
+  "issue": 4177,
+  "reason": "The expected image draws the content box of a fitted icon 19.2 px wide. MapLibre GL JS 6.21.0 and this library round it up to 20 px (Math.ceil in applyTextFit) and draw the same pixels; the owner chose to keep the result of MapLibre GL JS (2026-12-17).",
+  "tests": ["icon-text-fit/textFit-collision"]
+}

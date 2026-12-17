@@ -3703,6 +3703,14 @@ The registry of `<MapJrImage>` in this server process is full (1000 new images),
 <MapJrImage>: the server does not register this image, because the registry has 1000 new images in this process, or the options have more than 100 000 characters of JSON or more than 4 pixelRatios. The browser draws the map instead. Do not make the props depend on the request.
 ```
 
+## E4171
+
+`Warning` `Main API` `Development build only`
+
+```text
+<call>: "projection" is the string "<projection>", so the map does not read it and draws the projection of the style. Write {type: '<projection>'}.
+```
+
 ## E2272
 
 `Warning` `Compat entry` `Development build only`
