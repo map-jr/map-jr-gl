@@ -421,7 +421,11 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 if (!ring.length || along && type === 1) continue;
                 const text = base.text;
                 // Enough line either side of the anchor to lay the text along it at this tile's own zoom (8 tile units per pixel).
-                const window = along && text && !base.upright ? text.length * wide * 0.7 * 8 * 0.6 + 200 : 0;
+                // Text that `text-offset` moves follows the moved line (see `followLine`), as MapLibre GL JS does along the
+                // whole line: it starts `text-offset[0]` ems further along, and inside a bend the moved line is shorter by
+                // `text-offset[1]` times 2 tan(turn / 2) at each corner, which 4 ems of line for each em covers up to a turn
+                // of 126 degrees (#4030).
+                const window = along && text && !base.upright ? (text.length * 0.7 * 0.6 + Math.abs(base.offset[0]) + 4 * Math.abs(base.offset[1])) * wide * 8 + 200 : 0;
                 // (The anchors along the line are found when the labels are placed: see `lineLabels`. So is the anchor of
                 // `line-center` text, which MapLibre GL JS drops where the label does not fit or bends more than
                 // `text-max-angle`; a `line-center` icon alone keeps the middle of the line, as there.)

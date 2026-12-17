@@ -1704,7 +1704,25 @@ function followLine(
         cum[0] = 0;
         for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + (k ? onGround(tr, it, sm, U[i - 1], V[i - 1], U[i] - U[i - 1], V[i] - V[i - 1]) * k : Math.hypot(X[i] - X[i - 1], Y[i] - Y[i - 1]));
     };
-    measure(xs, ys, us, vs);
+    // As in MapLibre GL JS (`placeGlyphAlongLine`, `findOffsetIntersectionPoint`), text that `text-offset` moves across
+    // the line is spaced along the moved line, which is shorter than the line inside a bend and longer outside it. Each
+    // glyph keeps the direction of its piece of the line. Text on the screen moves the line on the screen (`px`, `py`),
+    // and text on the ground moves it on the ground, in the tile (`mu`, `mv`, by `shift` over `k` units of the tile), as
+    // MapLibre GL JS moves it in the plane of the label (#4006). (`px`, `py` are then the moved points on the screen.)
+    // (`text-offset` keeps its side of the line and its direction along it when the path runs the other way, as in
+    // MapLibre GL JS, where the offset is that of the line and not of the text (#4005).)
+    let px = xs, py = ys, mu = us, mv = vs;
+    const moved = l.offset[1] !== 0, moveBy = (shift: number) => {
+        px = F.ox; py = F.oy;
+        if (k) {
+            mu = F.ou; mv = F.ov;
+            offsetLine(us, vs, mu, mv, n, shift / k, sm && ((u, v) => stretchIn(tr, it, u, v)));
+            for (let i = 0; i < n; i++) { const p = tr.projectTile(it.id, mu[i], mv[i], undefined, F.pt); px[i] = p[0]; py[i] = p[1]; }
+        } else offsetLine(xs, ys, px, py, n, shift);
+        measure(px, py, mu, mv);
+    };
+    if (moved) moveBy(l.offset[1] * EM * size);
+    else measure(xs, ys, us, vs);
     w *= size / s;
     // (`text-anchor` left or right puts the text after or before the anchor on the line, as `shapeText` of MapLibre GL JS does with its horizontal alignment, #2698.)
     const at0 = l.anchor.includes('left') ? 0 : l.anchor.includes('right') ? 1 : .5, spacing = l.spacing * EM * size;
@@ -1717,46 +1735,39 @@ function followLine(
     // between those two centers on the screen, as in MapLibre GL JS (#3967; there |dy| > |dx| times the aspect ratio in clip
     // space, which is the same test in pixels). Its upright glyphs then stand upright on the line, one em apart (see
     // `columnSteps`), and the column reads down: the path runs the other way when the first glyph is below the last.
+    // The two centers are those of the text laid out in the direction of the line, with `text-offset` along the moved
+    // line, as MapLibre GL JS places them before it decides (`placeFirstAndLastGlyph`): near a bend the moved line turns
+    // where the line does not (#4030).
     // A single glyph has one center: as in MapLibre GL JS, its direction is that of the line from the anchor to the next
     // point of the line (#4005).
     let col = false, flip = false;
     if (l.keepUpright) {
-        const one = ad.length === 1;
-        let first = cum[anchorIndex] - lead + ad[0] * size / 2, dir = xs, p0 = one ? cum[anchorIndex] : first, p1 = one ? cum[Math.min(anchorIndex + 1, n - 1)] : first + span;
-        const x0 = xAt(xs, cum, n, p0), x1 = xAt(xs, cum, n, p1);
-        if (!up && Math.abs(xAt(ys, cum, n, p1) - xAt(ys, cum, n, p0)) > Math.abs(x1 - x0) && columnSteps(line = line.column ?? line, F.va, F.vu)) {
-            col = true; ad = F.va; dir = ys;
+        const one = ad.length === 1, along = l.offset[0] * EM * size;
+        let first = cum[anchorIndex] - lead + along + ad[0] * size / 2, p0 = first, p1 = first + span;
+        // (`X`, `Y`: the line whose points the test compares, the moved line for text of several glyphs.)
+        const X = one ? xs : px, Y = one ? ys : py, a1 = Math.min(anchorIndex + 1, n - 1);
+        const at = (A: number[], d: number, i: number) => one ? A[i] : xAt(A, cum, n, d);
+        const x0 = at(X, p0, anchorIndex), x1 = at(X, p1, a1);
+        let dir = X;
+        if (!up && Math.abs(at(Y, p1, a1) - at(Y, p0, anchorIndex)) > Math.abs(x1 - x0) && columnSteps(line = line.column ?? line, F.va, F.vu)) {
+            col = true; ad = F.va; dir = Y;
             let len = 0;
             for (let i = 0; i < ad.length; i++) len += ad[i] * size + (i ? spacing : 0);
-            span = len - (ad[0] + ad[ad.length - 1]) * size / 2; lead = len * at0; first = cum[anchorIndex] - lead + ad[0] * size / 2;
-            if (!one) { p0 = first; p1 = first + span; }
+            span = len - (ad[0] + ad[ad.length - 1]) * size / 2; lead = len * at0; first = cum[anchorIndex] - lead + along + ad[0] * size / 2;
+            p0 = first; p1 = first + span;
         }
-        if (xAt(dir, cum, n, p1) < xAt(dir, cum, n, p0)) {
+        if (at(dir, p1, a1) < at(dir, p0, anchorIndex)) {
             flip = true;
             reverseFirst(xs, n); reverseFirst(ys, n); reverseFirst(us, n); reverseFirst(vs, n); anchorIndex = n - 1 - anchorIndex;
-            const end = cum[n - 1];
-            reverseFirst(cum, n);
-            for (let i = 0; i < n; i++) cum[i] = end - cum[i];
+            if (moved) moveBy(-l.offset[1] * EM * size);
+            else {
+                const end = cum[n - 1];
+                reverseFirst(cum, n);
+                for (let i = 0; i < n; i++) cum[i] = end - cum[i];
+            }
         }
     }
-    // As in MapLibre GL JS (`placeGlyphAlongLine`, `findOffsetIntersectionPoint`), text that `text-offset` moves across
-    // the line is spaced along the moved line, which is shorter than the line inside a bend and longer outside it. Each
-    // glyph keeps the direction of its piece of the line. Text on the screen moves the line on the screen (`px`, `py`),
-    // and text on the ground moves it on the ground, in the tile (`mu`, `mv`, by `shift` over `k` units of the tile), as
-    // MapLibre GL JS moves it in the plane of the label (#4006). (`px`, `py` are then the moved points on the screen.)
-    // (`text-offset` keeps its side of the line and its direction along it when the path runs the other way, as in
-    // MapLibre GL JS, where the offset is that of the line and not of the text (#4005).)
-    const em = (flip ? -EM : EM) * size, shift = l.offset[1] * em, moved = shift !== 0;
-    let px = xs, py = ys, mu = us, mv = vs;
-    if (moved) {
-        px = F.ox; py = F.oy;
-        if (k) {
-            mu = F.ou; mv = F.ov;
-            offsetLine(us, vs, mu, mv, n, shift / k, sm && ((u, v) => stretchIn(tr, it, u, v)));
-            for (let i = 0; i < n; i++) { const p = tr.projectTile(it.id, mu[i], mv[i], undefined, F.pt); px[i] = p[0]; py[i] = p[1]; }
-        } else offsetLine(xs, ys, px, py, n, shift);
-        measure(px, py, mu, mv);
-    }
+    const em = (flip ? -EM : EM) * size;
     const start = cum[anchorIndex] - lead + l.offset[0] * em, lastStart = start + span - (ad[ad.length - 1] - ad[0]) * size / 2;
     // (Not enough line for the text at this zoom: the center of the first or of the last glyph is beyond an end of the line.)
     if (start + ad[0] * size / 2 < 0 || lastStart + ad[ad.length - 1] * size / 2 > cum[n - 1]) return null;
