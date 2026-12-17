@@ -269,12 +269,17 @@ export default async function popupsMarkers({page, mode}) {
                 const at = p.getLngLat() ? m.project(p.getLngLat()) : {x: NaN, y: NaN};
                 out.follows = p.getElement().style.visibility !== 'hidden' && Math.abs(at.x - 100) < 1 && Math.abs(at.y - 120) < 1;
                 out.noClicks = p.getElement().querySelector('.maplibregl-popup-content').style.pointerEvents === 'none';
+                // #4398: the classes that the CSS of MapLibre GL JS uses to hide the popup while a button is down and to show the cursor `pointer`.
+                const tracks = () => [p.getElement().classList.contains('maplibregl-popup-track-pointer'), m.getContainer().classList.contains('maplibregl-track-pointer')].join();
+                out.trackClasses = tracks();
                 p.setLngLat([0, 0]);
+                out.trackClassesOff = tracks();
                 m.getCanvas().dispatchEvent(new PointerEvent('pointermove', {bubbles: true, pointerType: 'mouse', clientX: c.left + 30, clientY: c.top + 30}));
                 await wait(50);
                 const fixed = m.project(p.getLngLat()), mid = m.project([0, 0]);
                 out.setLngLatStops = Math.abs(fixed.x - mid.x) < 1e-6 && Math.abs(fixed.y - mid.y) < 1e-6;
                 p.trackPointer();
+                out.trackClassesAgain = tracks();
                 m.getCanvas().dispatchEvent(new PointerEvent('pointermove', {bubbles: true, pointerType: 'mouse', clientX: c.left + 60, clientY: c.top + 70}));
                 await wait(50);
                 const again = p.getLngLat() ? m.project(p.getLngLat()) : {x: NaN, y: NaN};
@@ -286,6 +291,7 @@ export default async function popupsMarkers({page, mode}) {
                 const afterTouch = p.getLngLat() ? m.project(p.getLngLat()) : {x: NaN, y: NaN};
                 out.touchStays = Math.abs(afterTouch.x - 60) < 1 && Math.abs(afterTouch.y - 70) < 1;
                 p.remove();
+                out.trackClassesRemoved = tracks();
                 const frac = m.unproject([100.4, 80.3]);
                 const t = q => (q.getElement().style.transform.match(/translate\(([^p]+)px/) || [])[1];
                 const round = new mod.Popup({anchor: 'top-left', animate: false}).setLngLat(frac).setText('a').addTo(m);
@@ -333,8 +339,8 @@ export default async function popupsMarkers({page, mode}) {
             out.warns = warns.filter(w => w.includes('Popup'));
             return out;
         });
-        check('[main] maplibre-compat: Popup moves the focus into itself (unless focusAfterOpen is false), closes on a move with closeOnMove, follows the pointer with trackPointer until setLngLat but not a touch (#1737), and places itself on fractions of a pixel with subpixelPositioning (#42)',
-            options.focus && options.noFocus && options.closeOnMove && options.hiddenFirst && options.follows && options.noClicks && options.setLngLatStops && options.trackAgain && options.touchStays && options.subpixel && !options.warns.length, JSON.stringify(options));
+        check('[main] maplibre-compat: Popup moves the focus into itself (unless focusAfterOpen is false), closes on a move with closeOnMove, follows the pointer with trackPointer until setLngLat but not a touch (#1737), has the classes `maplibregl-popup-track-pointer` and `maplibregl-track-pointer` meanwhile (#4398), and places itself on fractions of a pixel with subpixelPositioning (#42)',
+            options.focus && options.noFocus && options.closeOnMove && options.hiddenFirst && options.follows && options.noClicks && options.trackClasses === 'true,true' && options.trackClassesOff === 'false,false' && options.trackClassesAgain === 'true,true' && options.trackClassesRemoved === 'false,false' && options.setLngLatStops && options.trackAgain && options.touchStays && options.subpixel && !options.warns.length, JSON.stringify(options));
         check('[main] maplibre-compat: Marker places itself on fractions of a pixel with the option subpixelPositioning and setSubpixelPositioning(true), and on whole pixels by default (#1782)', options.markerSubpixel, JSON.stringify(options));
         check('[main] maplibre-compat: Marker is on fractions of a pixel while the map moves and on a whole pixel after moveend, as in MapLibre GL JS (#2160)', options.glides, JSON.stringify(options));
         check('[main] maplibre-compat: Popup.setPadding and the option padding change the anchor near the padded edges, as in MapLibre GL JS (#1783)', options.padding === 'bottom,top-left,right,bottom,top', JSON.stringify(options.padding));
