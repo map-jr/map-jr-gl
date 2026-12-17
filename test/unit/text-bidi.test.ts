@@ -101,3 +101,11 @@ test('numbers and brackets in mixed text have the order of the bidirectional alg
     assert.equal(chars('النيل (Nile) River'), 'River )Nile( النيل', 'the brackets are drawn mirrored, and Nile and River are two words');
     assert.equal(chars('شارع (Main) النيل'), 'النيل )Main( شارع');
 });
+
+// The class of a grapheme is the class of its first character, and U+066A is a percent sign (#4822).
+test('a mark on a Latin letter and the Arabic percent sign do not make text right-to-left in the order of the screen (#4822)', () => {
+    const {a} = atlas(), chars = (t: string) => a.shape(t, font, 1e3, 0).lines[0].chars.map((c: string) => c.replace('\u200F', '')).join('');
+    assert.equal(chars('a\u064E שלום עולם'), 'a\u064E עולם שלום', 'a Latin letter with an Arabic mark is a left-to-right letter');
+    assert.equal(chars('a \u066A\u0663'), 'a \u066A\u0663');
+    assert.equal(chars('a שלום \u066A5'), 'a \u066A5 שלום', 'U+066A is a terminator of numbers: it joins the number that follows');
+});

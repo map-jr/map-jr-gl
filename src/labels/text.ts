@@ -205,7 +205,7 @@ function outsideIsolates(para: string): string {
     for (let s = ''; s !== para;) [s, para] = [para, para.replace(/[⁦-⁨][^⁦-⁩]*⁩/g, '')];
     return para.replace(/[⁦-⁨][^]*/, '');
 }
-const B_EN = /[0-9\u06F0-\u06F9]/, B_AN = /[\u0600-\u0605\u0660-\u0669\u066B\u066C\u06DD]/, B_R = /[\u0590-\u05FF\u07C0-\u085F\uFB1D-\uFB4F]/, B_CS = /[,.:/\u00A0\u060C]/, B_ET = /[#$%\u00A2-\u00A5\u00B0\u00B1\u2030-\u2034\u20A0-\u20CF]/;
+const B_EN = /[0-9\u06F0-\u06F9]/, B_AN = /[\u0600-\u0605\u0660-\u0669\u066B\u066C\u06DD]/, B_R = /[\u0590-\u05FF\u07C0-\u085F\uFB1D-\uFB4F]/, B_CS = /[,.:/\u00A0\u060C]/, B_ET = /[#$%\u00A2-\u00A5\u00B0\u00B1\u0609\u060A\u066A\u2030-\u2034\u20A0-\u20CF]/;
 /**
  * The embedding level of each grapheme of a paragraph at its base level, by the weak and neutral rules of the bidirectional
  * algorithm (W2 to W7, N1, N2, I1, I2), so that numbers go to the side of the letters that they follow, as in the browser
@@ -213,7 +213,8 @@ const B_EN = /[0-9\u06F0-\u06F9]/, B_AN = /[\u0600-\u0605\u0660-\u0669\u066B\u06
  */
 function bidiLevels(gs: string[], rtl: boolean): number[] {
     const e = +rtl, n = gs.length;
-    const c: number[] = gs.map(g => B_EN.test(g) ? 2 : B_AN.test(g) ? 3 : B_R.test(g) ? 1 : B_CS.test(g) ? 6 : g === '+' || g === '-' ? 4 : B_ET.test(g) ? 5 : RTL.test(g) ? 8 : LTR_LETTER.test(g) ? 0 : 7);
+    // (A grapheme has the class of its first character: a mark that follows it must not change it, and a mark with no base is neutral.)
+    const c: number[] = gs.map(f => { const g = String.fromCodePoint(f.codePointAt(0)!); return /\p{M}/u.test(g) ? 7 : B_EN.test(g) ? 2 : B_AN.test(g) ? 3 : B_R.test(g) ? 1 : B_CS.test(g) ? 6 : g === '+' || g === '-' ? 4 : B_ET.test(g) ? 5 : RTL.test(g) ? 8 : LTR_LETTER.test(g) ? 0 : 7; });
     let strong = e;
     for (let i = 0; i < n; i++) if (c[i] === 0 || c[i] === 1 || c[i] === 8) strong = c[i]; else if (c[i] === 2 && strong === 8) c[i] = 3;
     for (let i = 0; i < n; i++) if (c[i] === 8) c[i] = 1;
