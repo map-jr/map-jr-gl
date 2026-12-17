@@ -103,6 +103,25 @@ A position in an event is `[lng, lat]`, and a box is `[[west, south], [east, nor
   `sourcedataloading`. `styledata` has `dataType: 'style'`.
 - When new data of a GeoJSON source starts to load, `sourcedataloading` and `dataloading` have `sourceId`,
   `isSourceLoaded: false` and `source`. When it has loaded, `sourcedata` and `data` have `isSourceLoaded: true`.
+- A `vector` source (a `raster-dem` source behaves the same) tells in these ways that its tiles for the view have
+  loaded. The ways differ in the two entries.
+  - The main entry (`@map-jr/map-jr-gl`) fires `sourcedata` and then `data` once for the source, with `sourceId`,
+    `isSourceLoaded: true` and `source`, when its tiles for the view have loaded. It fires no event for a single
+    tile, and no `sourcedataloading` for a source that has no new data to load. When the view moves to tiles that
+    are not there, it fires the same events again after they have loaded.
+  - In the main entry, [`state.sources[id].loaded`](state.md#sourcestate) changes to `true` just before these events,
+    so a listener of `sourcedata` reads `true` in the state. It changes to `false` as soon as the map knows that it
+    needs other tiles, which is before the events of the next load.
+  - The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) fires `sourcedata` and `data` for each tile that loads
+    (`e.tile` is set), with `isSourceLoaded: false` while other tiles of the view load. When the tiles of the view
+    have loaded, it fires one more `sourcedata` and `data` without `tile` and with `isSourceLoaded: true`.
+    `map.isSourceLoaded(id)` gives the same answer at any time.
+  - To wait for the first tiles of a source, check `state.sources[id].loaded` (main entry) or
+    `map.isSourceLoaded(id)` (compat entry) first, because a source can have loaded before the listener starts, and
+    then listen for `sourcedata` with `isSourceLoaded: true`.
+- `idle` is a later and wider signal: it fires when every source has loaded its tiles for the view, and nothing moves
+  and nothing else loads (see above). Use `sourcedata` or `state.sources[id].loaded` for one source, and `idle` for the
+  whole map. In the main entry, `load` is not a signal for the tiles of a source: it can fire before they have loaded.
 - `projectiontransition` fires for each new style, and when `projection` of the description or the control `globe`
   changes the type. `newProjection` is `'mercator'`, `'globe'`, `'vertical-perspective'` or `'identity'`. An expression results in
   `'globe'`, and a type that the library does not know results in `'mercator'`.
