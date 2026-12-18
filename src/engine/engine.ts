@@ -645,8 +645,12 @@ export class Engine {
     private demVersion = 0;
     /** The elevation tiles that arrived last, with the version that each one made and its extent (mercator, 0 to 1). */
     private demArrivals: {version: number; x0: number; y0: number; x1: number; y1: number}[] = [];
-    /** `version` is the elevation data that the heights were made from; `checked` is the newest data that is known not to change them. */
+    /**
+     * `version` changes with each fill of the heights (`meshFills`), so that the GPU takes each new fill; `checked` is the newest
+     * elevation data that is known not to change them; `tz` is the level of the terrain tile that they were made for (`terrainLevel`).
+     */
     private meshHeights = new Map<string, {data: Float32Array; version: number; checked: number; used: number; tz?: number}>();
+    private meshFills = 0;
     private meshBehind = false;
     /** 3D terrain: a ground picture still waits for tiles of its sources, and `idle` waits for them too (#1493). */
     private groundWaits = false;
