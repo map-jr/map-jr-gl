@@ -78,38 +78,49 @@ export default async function elevationAndHash({page, mode, workerCan, decodes})
         check(`[${mode}] a map with 3D terrain whose elevation tiles come after 6 s stays in the worker, also when its first frame comes after 5 s (#4836)`,
             held.first >= 4300 && held.renderer === 'worker' && !said.length, (held.first >= 4300 ? '' : '(the precondition failed: no first frame after 4.3 s) ') + JSON.stringify({...held, said}));
     }
-    // The engine draws no frame while the GPU has not finished the frame before the last one. WebGL in software took about
-    // a second for each frame of 3D terrain, and the engine sent frames faster than that: the GPU then worked for 20 s after
-    // the map was removed, and the next map of the browser drew nothing and answered nothing in that time (#4831). Here
-    // the page says that no fence of the engine is done, as a GPU that falls behind would, and asks for a frame in each of
-    // 30 animation frames. The precondition, frames for the same requests while the fences are done, is checked apart.
+    // The engine draws no frame while the GPU has not finished the frame before the last one and that frame is older than
+    // 100 ms. WebGL in software took about a second for each frame of 3D terrain, and the engine sent frames faster than
+    // that: the GPU then worked for 20 s after the map was removed, and the next map of the browser drew nothing and
+    // answered nothing in that time (#4831). A GPU that keeps up never makes a frame wait, also when the browser reports a
+    // fence late: a wait for two fences alone halved the frame rate in Safari (#4852). Here the page asks for a frame in each
+    // of 30 animation frames while the fences are reported done (the precondition, checked apart), then 60 ms late, then
+    // never (the frames drawn after 250 ms are counted), and then done again.
     // (The main renderer, so that the page can see the context; the worker runs the same code. Its own page.)
     if (mode === 'main') {
         const own = await browser.newPage({viewport: {width: 600, height: 400}});
         await own.route(`${origin}/gpu-behind.html`, r => r.fulfill({contentType: 'text/html', body: '<!doctype html><meta charset="utf-8"><body style="margin:0">'}));
         await own.goto(`${origin}/gpu-behind.html`);
         const paced = await own.evaluate(async () => {
-            const proto = WebGL2RenderingContext.prototype, status = proto.getSyncParameter;
-            let behind = false;
-            proto.getSyncParameter = function (sync, name) { return behind && name === this.SYNC_STATUS ? this.UNSIGNALED : status.call(this, sync, name); };
+            const proto = WebGL2RenderingContext.prototype, status = proto.getSyncParameter, fence = proto.fenceSync, made = new WeakMap();
+            let report = 'done';
+            proto.fenceSync = function (...a) { const f = fence.apply(this, a); if (f) made.set(f, performance.now()); return f; };
+            proto.getSyncParameter = function (sync, name) {
+                const held = report === 'never' || (report === 'late' && performance.now() - (made.get(sync) ?? 0) < 60);
+                return held && name === this.SYNC_STATUS ? this.UNSIGNALED : status.call(this, sync, name);
+            };
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'}));
             const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]}});
             const out = {idle: await new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 20000); })};
-            let frames = 0;
-            m.on('render', () => frames++);
-            const ask = async () => { frames = 0; for (let i = 0; i < 30; i++) { m.triggerRepaint(); await new Promise(r => requestAnimationFrame(r)); } return frames; };
-            out.done = await ask();
-            behind = true;
-            out.behind = await ask();
-            behind = false;
-            out.after = await ask();
+            const times = [];
+            m.on('render', () => times.push(performance.now()));
+            const ask = async () => { times.length = 0; const t0 = performance.now(); for (let i = 0; i < 30; i++) { m.triggerRepaint(); await new Promise(r => requestAnimationFrame(r)); } return times.map(t => t - t0); };
+            out.done = (await ask()).length;
+            report = 'late';
+            out.late = (await ask()).length;
+            report = 'never';
+            const never = await ask();
+            out.never = never.length; out.neverAfter250 = never.filter(t => t > 250).length; out.neverLast = Math.round(never.at(-1) ?? 0);
+            report = 'done';
+            out.after = (await ask()).length;
             m.remove(); el.remove();
             return out;
         });
         await own.close();
-        check('a map draws no frame while the GPU has not finished the frame before the last one, and draws again when it has (#4831)',
-            paced.idle && paced.done > 2 && paced.behind <= 2 && paced.after > 2, (paced.done > 2 ? '' : '(the precondition failed: no frames while the fences are done) ') + JSON.stringify(paced));
+        check('a map draws no frame while the GPU has not finished the frame before the last one for 100 ms, and draws again when it has (#4831)',
+            paced.idle && paced.done > 2 && paced.neverAfter250 <= 1 && paced.after > 2, (paced.done > 2 ? '' : '(the precondition failed: no frames while the fences are done) ') + JSON.stringify(paced));
+        check('a fence that the browser reports 60 ms late holds back no frame (#4852)',
+            paced.done > 2 && paced.late >= paced.done - 2, (paced.done > 2 ? '' : '(the precondition failed: no frames while the fences are done) ') + JSON.stringify(paced));
     }
     // setCenterElevation lasts after setCenterClampedToGround(false), as in MapLibre GL JS, and the engine keeps it (#897).
     // While the center is clamped, the call warns once and the center stays on the ground.
