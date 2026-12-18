@@ -803,7 +803,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         let lo = Infinity, hi = -Infinity, failed = false;
         for (let pass = 0; pass < 2; pass++) {
             // (The ground tile at the center is added, because the camera reads the elevation tile above it.)
-            const zc = Math.max(0, Math.floor(tr.zoom)), top = demLevel({z: zc}, dem), n = 2 ** zc, cx = tr.mx - Math.floor(tr.mx);
+            const zc = Math.max(0, Math.floor(tr.zoom)), n = 2 ** zc, cx = tr.mx - Math.floor(tr.mx);
+            const top = demLevel({z: tr.terrainLevel({z: zc, x: Math.floor(cx * n), y: Math.floor(tr.my * n)}, dem.tileSize)}, dem);
             // (The ground tiles, nearest first, are capped at 96 as in `terrainTiles` of the engine. "maxTiles" counts the elevation
             // tiles that are requested, below, and not the ground tiles.)
             const most = tr.maxTiles;
@@ -811,7 +812,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             let tiles: {z: number; x: number; y: number}[];
             try { tiles = tr.tileCover(0, 22, TILE_SIZE).slice(0, 96); } finally { tr.maxTiles = most; }
             const fresh = [...tiles, {z: zc, x: Math.floor(cx * n), y: Math.floor(tr.my * n)}].flatMap(g => {
-                const z = demLevel(g, dem), x = g.x >> g.z - z, y = g.y >> g.z - z;
+                const z = demLevel({z: tr.terrainLevel(g, dem.tileSize)}, dem), x = g.x >> g.z - z, y = g.y >> g.z - z;
                 return z < dem.minzoom || tried.has(`${z}/${x}/${y}`) || outside(dem, z, x, y) ? [] : [{z, x, y}];
             });
             // Where a tile fails or is empty, the level above stands in, down to the "minzoom" of the source, as in the map.

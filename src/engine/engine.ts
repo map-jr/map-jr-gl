@@ -645,8 +645,12 @@ export class Engine {
     private demVersion = 0;
     /** The elevation tiles that arrived last, with the version that each one made and its extent (mercator, 0 to 1). */
     private demArrivals: {version: number; x0: number; y0: number; x1: number; y1: number}[] = [];
-    /** `version` is the elevation data that the heights were made from; `checked` is the newest data that is known not to change them. */
-    private meshHeights = new Map<string, {data: Float32Array; version: number; checked: number; used: number}>();
+    /**
+     * `version` changes with each fill of the heights (`meshFills`), so that the GPU takes each new fill; `checked` is the newest
+     * elevation data that is known not to change them; `tz` is the level of the terrain tile that they were made for (`terrainLevel`).
+     */
+    private meshHeights = new Map<string, {data: Float32Array; version: number; checked: number; used: number; tz?: number}>();
+    private meshFills = 0;
     private meshBehind = false;
     /** 3D terrain: a ground picture still waits for tiles of its sources, and `idle` waits for them too (#1493). */
     private groundWaits = false;
@@ -786,12 +790,13 @@ export class Engine {
     private heights = new Map<string, Float32Array>();
     /**
      * The level of the elevation tiles that the camera and the queries read: the level that the mesh of the ground tile at the
-     * center of the view reads (`demLevel`), so that they give the height of the surface that is drawn (#2946). With a steep
-     * tilt that ground tile can be of a coarser level than the zoom of the map, as in MapLibre GL JS (#4849).
+     * center of the view reads (`demLevel` of `terrainLevel`), so that they give the height of the surface that is drawn
+     * (#2946). With a steep tilt that ground tile can be of a coarser level than the zoom of the map, as in MapLibre GL JS
+     * (#4849), and with a `tileSize` of 512 its terrain tile is of a coarser level still (#4856).
      */
-    private demZoom(src: {minzoom: number; maxzoom: number}) {
-        const tr = this.tr, c = this.centerLevel, pose = [tr.mx, tr.my, tr.zoom, tr.pitch, tr.bearing, tr.fov, +!!tr.heightAt];
-        if (pose.some((v, i) => v !== c.pose[i])) { c.pose = pose; c.z = tr.coverLevel(tr.mx, tr.my); }
+    private demZoom(src: {minzoom: number; maxzoom: number; tileSize: number}) {
+        const tr = this.tr, c = this.centerLevel, pose = [tr.mx, tr.my, tr.zoom, tr.pitch, tr.bearing, tr.fov, +!!tr.heightAt, src.tileSize];
+        if (pose.some((v, i) => v !== c.pose[i])) { c.pose = pose; c.z = tr.coverLevel(tr.mx, tr.my, src.tileSize * 2); }
         return demLevel({z: c.z}, src);
     }
     /** The level of the ground tile at the center for `demZoom`, kept for its `pose` (heights are read many times a frame). */
@@ -952,7 +957,7 @@ export class Engine {
         // The tiles that the mesh of each ground tile reads (`demLevel`, as `terrainTiles` requests them), not those of the view
         // level, which the mesh does not read (#2952).
         for (const g of this.tr.tileCover(0, 22, TILE_SIZE).slice(0, Math.min(count, 96))) {
-            const z = demLevel(g, src);
+            const z = demLevel({z: this.tr.terrainLevel(g, src.tileSize)}, src);
             if (z < src.minzoom) continue;
             const x = g.x >> g.z - z, y = g.y >> g.z - z, t = {z, x, y, w: 0, key: `${z}/${x}/${y}`}, key = source + '|' + t.key, have = this.tiles.get(key);
             wanted.add(key);

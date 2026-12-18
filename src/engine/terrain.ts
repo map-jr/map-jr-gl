@@ -54,11 +54,11 @@ const M = 128;
  * and are read straight from it; only points on the far edges (which belong to the neighboring tiles) and tiles
  * with no single grid under them go through the general lookup, which reads no level deeper than `demLevel`.
  */
-export function fillMesh(this: any, data: Float32Array, id: TileID) {
-    const n = 2 ** id.z, source = this.style.terrain!.source, src = this.style.sources[source], top = demLevel(id, src);
-    // A ground tile of a level below the source's minzoom has no elevation tile: it lies flat at 0 m, as in MapLibre
-    // GL JS (`_getSourceZoom`), and not at the height of the center (#3893).
-    if (id.z < src.minzoom) { data.fill(0); return; }
+export function fillMesh(this: any, data: Float32Array, id: TileID, tz = id.z) {
+    const n = 2 ** id.z, source = this.style.terrain!.source, src = this.style.sources[source], top = demLevel({z: tz}, src);
+    // A ground tile whose terrain tile (`tz`, see `terrainLevel`) is of a level below the source's minzoom has no elevation
+    // tile: it lies flat at 0 m, as in MapLibre GL JS (`_getSourceZoom`), and not at the height of the center (#3893).
+    if (tz < src.minzoom) { data.fill(0); return; }
     let grid: Float32Array | undefined, gz = top;
     for (; gz >= src.minzoom && !grid; gz--) grid = this.heights.get(`${gz}/${id.x >> (id.z - gz)}/${id.y >> (id.z - gz)}`);
     gz++;
@@ -218,7 +218,7 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         // `demLevel` that cover the tiles that the view selects for the source (which relief shading of the same source draws),
         // or those tiles themselves where they are coarser. Where the source has no tile at a level (the request failed),
         // the nearest level above that does have one is used.
-        const top = demLevel(id, demSrc);
+        const tz = tr.terrainLevel(id, demSrc.tileSize), top = demLevel({z: tz}, demSrc);
         for (const t of this.viewCover(terrain.source)) if (touches(t, id)) for (let dz = Math.min(t.z, top); dz >= demSrc.minzoom; dz--) {
             const x = t.x >> t.z - dz, y = t.y >> t.z - dz, dk = `${dz}/${x}/${y}`, demKey = terrain.source + '|' + dk;
             wanted.add(demKey);
@@ -246,14 +246,16 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         // Heights for the tile's mesh, looked up by position in data all tiles share (so edges meet exactly), and
         // refreshed a few tiles per frame when new elevation data arrives.
         let mesh = this.meshHeights.get(tkey);
-        // A mesh that the new elevation data does not touch is up to date as it is.
-        if (mesh && mesh.checked !== this.demVersion && !groundChanged.call(this, id, mesh.checked)) mesh.checked = this.demVersion;
-        if (!mesh || (mesh.checked !== this.demVersion && meshBudget-- > 0)) {
+        // A mesh that the new elevation data does not touch is up to date as it is. (A mesh whose terrain tile changed level,
+        // as the view moved, turned or tilted, is made again within the same budget.)
+        const moved = !!mesh && mesh.tz !== tz;
+        if (mesh && !moved && mesh.checked !== this.demVersion && !groundChanged.call(this, id, mesh.checked)) mesh.checked = this.demVersion;
+        if (!mesh || ((moved || mesh.checked !== this.demVersion) && meshBudget-- > 0)) {
             const data = mesh?.data ?? new Float32Array((M + 1) * (M + 1));
-            fillMesh.call(this, data, id);
-            this.meshHeights.set(tkey, mesh = {data, version: this.demVersion, checked: this.demVersion, used: 0});
+            fillMesh.call(this, data, id, tz);
+            this.meshHeights.set(tkey, mesh = {data, version: ++this.meshFills, checked: this.demVersion, used: 0, tz});
         }
-        if (mesh.checked !== this.demVersion) this.meshBehind = true;
+        if (mesh.checked !== this.demVersion || mesh.tz !== tz) this.meshBehind = true;
         mesh.used = this.frameNo;
         // Relief shading that is lit from the viewer's side turns with the map: the picture is drawn again when the
         // map has turned a dozen degrees (the renderer waits until the map is still, see updateDrapes).

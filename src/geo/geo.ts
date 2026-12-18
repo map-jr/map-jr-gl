@@ -34,11 +34,11 @@ export const tileOrder = (a: {id: TileID; tile: {z?: number}}, b: typeof a) => (
 
 /**
  * The level of the elevation tiles that shape a ground tile, as the TerrainTileManager of MapLibre GL JS chooses it: one
- * level above the ground tile (its `deltaZoom`), within the zoom range of the source, also for a source whose images
- * are wider than its `tileSize`. A ground tile then gets as many heights across as MapLibre GL JS gives it, which is half
- * the width of the image of an elevation tile. Where the source has no tile at the level, a level above stands in.
- * (#2725: one level deeper drew a spiky surface where MapLibre GL JS is smooth.) The camera, the queries and the first
- * elevation requests use it too, for the ground tile at the zoom of the map (#2946, #2952).
+ * level above the tile (its `deltaZoom`), within the zoom range of the source, also for a source whose images are wider
+ * than its `tileSize`. Where the source has no tile at the level, a level above stands in. (#2725: one level deeper drew
+ * a spiky surface where MapLibre GL JS is smooth.) For the mesh, the camera, the queries and the first elevation requests,
+ * `id` is the terrain tile of MapLibre GL JS that holds the ground tile (`EngineTransform.terrainLevel`, #2946, #2952,
+ * #4856). For circles, symbols and extrusions it is their own tile, as `getTerrainData` of MapLibre GL JS reads it (#4843).
  */
 export function demLevel(id: {z: number}, src: {minzoom: number; maxzoom: number}) {
     return Math.min(id.z, Math.max(src.minzoom, Math.min(id.z - 1, src.maxzoom)));
