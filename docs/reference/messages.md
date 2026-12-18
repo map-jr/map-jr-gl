@@ -929,6 +929,14 @@ The description has "glyphs". That field was removed and has no effect: the map 
 setTransformConstrain has no effect: the function needs the map to draw on the main thread. Pass renderer: 'main' to new Map().
 ```
 
+## E4420
+
+`Warning` `Main API` `Development build only`
+
+```text
+<layer>: "line-dasharray" has <count> values, and the map draws the first 16. Write 16 values or fewer.
+```
+
 ## E21
 
 `Warning` `Main API` `Development build only`

@@ -275,7 +275,7 @@ void main() {
   e = (side == 0.0 ? a_v.zw : e) * v_hw; vec4 q = at(o + e * ls);
   v_persp = length(e) / length((q.xy - at(o).xy) / q.w * u_view * 0.5);
 }`, `
-uniform vec4 u_color; uniform vec4 u_clip; uniform vec4 u_dash; uniform float u_dashScale; uniform float u_dashOffset; uniform float u_blur; uniform mat3 u_screen;
+uniform vec4 u_color; uniform vec4 u_clip; uniform float u_dash[16]; uniform int u_dashN; uniform float u_dashScale; uniform float u_dashOffset; uniform float u_blur; uniform mat3 u_screen;
 in float v_blur; in float v_gap; in float v_aa;
 uniform sampler2D u_img; uniform vec4 u_rect; uniform vec2 u_tex; uniform vec2 u_patSize;
 #ifdef STEPS
@@ -296,7 +296,8 @@ void main() {
   float bl = v_persp * (v_aa + u_blur + v_blur), a = c.a * clamp((v_hw - abs(v_d)) / bl, 0.0, 1.0); // line-blur widens the soft edge
   // The inner edge of a gap fades over the same width, into the gap, as in MapLibre GL JS.
   if (v_gap > 0.0) a *= clamp((abs(v_d) - v_gap * 0.5 - 0.5 * v_aa + bl) / bl, 0.0, 1.0);
-  float period = u_dash.x + u_dash.y + u_dash.z + u_dash.w;
+  float period = 0.0;
+  for (int i = 0; i < u_dashN; i++) period += u_dash[i];
   if (period > 0.0 && u_patSize.x <= 0.0) { // a pattern replaces the dashes
     // Dash lengths are in multiples of the line width. D is how far this point is outside the nearest dash, and G how
     // far it is outside the nearest gap. As in MapLibre GL JS, a gap of length 0 joins two dashes, and a dash of length
@@ -305,8 +306,9 @@ void main() {
     // its middle each move the end of a dash by h, so that a dash is one texel longer.)
     // (u_dashOffset is line-dash-offset, in line widths: a value that grows moves the dashes toward the end of the line, #4362.)
     bool r = u_cap == 1;
-    float fw = max(v_fw, 0.5), h = period / 512.0, t = mod(v_dist * u_dashScale / fw - h - u_dashOffset, period), s = u_dash.x + u_dash.y, e = s + u_dash.z, n = v_d / v_hw * 0.5;
-    float D = min(span(t, 0.0, u_dash.x, period, r), span(t, s, e, period, r)), G = min(span(t, u_dash.x, s, period, false), span(t, e, period, period, false));
+    float fw = max(v_fw, 0.5), h = period / 512.0, t = mod(v_dist * u_dashScale / fw - h - u_dashOffset, period), n = v_d / v_hw * 0.5, c = 0.0, D = 99.0, G = 99.0;
+    // The values alternate dash, gap, dash, ... (an odd last value is a dash that joins the first one at the period).
+    for (int i = 0; i < u_dashN; i++) { float v = u_dash[i]; if ((i & 1) == 0) D = min(D, span(t, c, c + v, period, r)); else G = min(G, span(t, c, c + v, period, false)); c += v; }
     // As the dash texture of MapLibre GL JS: d is the signed distance to the end of the dash in pixels of the width at
     // the whole zoom level (inside > 0), and the end is soft over one device pixel to each side of it (sdfgamma).
     // A round cap ends each dash in half an ellipse, which reaches half the width at the whole zoom level along the
@@ -1573,6 +1575,11 @@ export class GLRenderer {
                 return u;
             };
         };
+        // line-dasharray: the first 16 values (the array of the shader holds 16, #4420).
+        const setDash = (u: Record<string, WebGLUniformLocation>, dash?: number[] | null) => {
+            const d = dash?.slice(0, 16) ?? [];
+            gl.uniform1fv(u.u_dash, d.length ? d : [0]); gl.uniform1i(u.u_dashN, d.length);
+        };
         const bindImage = (u: Record<string, WebGLUniformLocation>, img: NonNullable<ReturnType<NonNullable<typeof s.icon>>>) => {
             gl.activeTexture(gl.TEXTURE0);
             gl.bindTexture(gl.TEXTURE_2D, img.custom ? this.spriteTex : this.iconTex);
@@ -1929,7 +1936,7 @@ export class GLRenderer {
                         gl.uniform1f(u.u_offset, L.p.offset.dd ? 0 : L.p.offset.eval(zoom));
                         gl.uniform1f(u.u_raise, raised === 'ground' ? 2 : raised ? 1 : 0);
                         gl.uniform1f(u.u_blur, L.p.blur.dd ? 0 : L.p.blur.eval(zoom));
-                        gl.uniform4f(u.u_dash, dash?.[0] ?? 0, dash?.[1] ?? 0, dash?.[2] ?? 0, dash?.[3] ?? 0);
+                        setDash(u, dash);
                         gl.uniform1f(u.u_dashOffset, L.p.dashOffset.dd ? 0 : L.p.dashOffset.eval(zoom));
                         const cap = L.p.cap.dd ? 'butt' : L.p.cap.eval(zoom);
                         gl.uniform1i(u.u_cap, cap === 'round' ? 1 : 0);
@@ -1972,7 +1979,7 @@ export class GLRenderer {
                     if (b.type === 'line') gl.uniform2f(u.u_patSize, img.width / img.pixelRatio, img.height / img.pixelRatio);
                 }
                 // The dasharray of a batch of a line-dasharray with a value for each feature (#1807).
-                if (b.dash) gl.uniform4f(u.u_dash, b.dash[0] ?? 0, b.dash[1] ?? 0, b.dash[2] ?? 0, b.dash[3] ?? 0);
+                if (b.dash) setDash(u, b.dash);
                 this.placeTile(u, it.id, m, sh);
                 if (b.type === 'fill' || b.type === 'line') clipTo(u, it, items[0], clipX, clipY, false, !!raised); else gl.uniform4fv(u.u_clip, it.clip);
                 gl.bindVertexArray(b.vao);
