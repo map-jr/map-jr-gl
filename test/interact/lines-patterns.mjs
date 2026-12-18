@@ -180,6 +180,33 @@ export default async function linesPatterns({page, mode, decodes, canWorker}) {
         check('[main] compat: a square cap does not lengthen the dashes of a dashed line, as in MapLibre GL JS (#2144)',
             [1, 2].every(d => rows[d].butt > 0 && Math.abs(rows[d].square - rows[d].butt) <= rows[d].butt * 0.1), JSON.stringify(rows));
     }
+    // #4420: a line-dasharray of more than four values draws all of them (up to 16), as in MapLibre GL JS. The middle row of
+    // a line of width 2 has the share of dark pixels of the whole pattern: [4, 2, 1, 2] is 5 of 9 (0.56), and
+    // [4, 2, 1, 2, 4, 8] is 9 of 21 (0.43). Before the fix the second drew only its first four values, so 0.56 too.
+    if (mode === 'main') {
+        const share = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+            for (const dash of [[4, 2, 1, 2], [4, 2, 1, 2, 4, 8]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:300px;height:100px'}));
+                const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8,
+                    sources: {l: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-100, 0], [100, 0]]}}}}, layers: [
+                        {id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 'l', type: 'line', source: 'l', paint: {'line-color': '#000', 'line-width': 2, 'line-dasharray': dash}}]}});
+                await new Promise(res => { m.once('idle', res); setTimeout(res, 10000); });
+                m.triggerRepaint(); await new Promise(res => m.once('render', res));
+                const cv = m.getCanvas(), c = Object.assign(document.createElement('canvas'), {width: cv.width, height: cv.height}).getContext('2d');
+                c.drawImage(cv, 0, 0);
+                const d = c.getImageData(cv.width >> 2, cv.height >> 1, cv.width >> 1, 1).data;
+                let dark = 0;
+                for (let i = 1; i < d.length; i += 4) if (d[i] < 128) dark++;
+                out[dash.length] = dark / (d.length / 4);
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[main] compat: a line-dasharray of six values draws all six, not the first four (#4420)',
+            Math.abs(share[4] - 5 / 9) < 0.06 && Math.abs(share[6] - 9 / 21) < 0.06, JSON.stringify(share));
+    }
     // #2443: on a pitched map, each pixel of a line across a tile edge is drawn by one tile, as with the stencil of
     // MapLibre GL JS. Six lines of width 16 and opacity 0.5 cross several tiles at zoom 4, DPR 2, in four views of pitch
     // 50 to 60. A pixel inside a line (as gray as the line 3 pixels away in all four directions) that is lighter is a
