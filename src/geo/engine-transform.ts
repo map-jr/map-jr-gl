@@ -1,8 +1,24 @@
-import {Transform, clamp, type TileID, EXTENT, MAX_LAT, toLngLat, TILE_SIZE, type Mat} from './geo.ts';
+import {Transform, clamp, type TileID, EXTENT, MAX_LAT, toLngLat, TILE_SIZE, type Mat, lodZoom} from './geo.ts';
 
 
 /** The camera with what only the engine needs: the tiles that cover the view, the matrices of a tile, the far plane. The page uses `Transform`. */
 export class EngineTransform extends Transform {
+    /**
+     * The level of the tile of `tileCover(0, 22)` that holds the mercator point (mx, my) in view, without the work of the
+     * whole cover. With a steep tilt that level can be below the zoom of the map at the center too, as in MapLibre GL JS.
+     */
+    coverLevel(mx: number, my: number): number {
+        const z = Math.max(0, Math.floor(this.zoom));
+        if (this.globeness || this.pitch <= 0.5) return Math.min(z, 22);
+        const ml = this.mlRule(), maxZ = ml ? 22 : Math.min(z, 22), d = this.cameraDistance, ws = this.worldSize, cam = this.cameraPosition();
+        const zoomAt = ml ? lodZoom([9.314, 3], this.zoom, Math.abs(Math.cos(this.pitch * Math.PI / 180) * d) / ws, d / ws, this.fov) : null;
+        // (The same descent as `visit` of coveringPitched, along the tiles that hold the point.)
+        for (let level = 0; ; level++) {
+            const n = 2 ** level, x0 = Math.floor(mx * n) / n, y0 = clamp(Math.floor(my * n), 0, n - 1) / n;
+            const wanted = !zoomAt ? maxZ : Math.min(maxZ, Math.floor(zoomAt(Math.hypot(clamp(cam[0], x0, x0 + 1 / n) - cam[0], clamp(cam[1], y0, y0 + 1 / n) - cam[1]))));
+            if (level >= maxZ || level >= wanted) return level;
+        }
+    }
 
     /** A point in a tile (tile units, optional height in meters) to screen pixels. */
     /**

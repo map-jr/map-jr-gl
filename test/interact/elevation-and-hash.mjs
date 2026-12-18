@@ -123,6 +123,37 @@ export default async function elevationAndHash({page, mode, workerCan, decodes})
     }
     check('compat: without terrain the camera stays at or above sea level, with the pitch and the zoom of MapLibre GL JS',
         JSON.stringify(seaLevel.jr) === JSON.stringify(seaLevel.ml) && seaLevel.jr[0][0] === 90, JSON.stringify(seaLevel));
+    // With 3D terrain and a steep tilt, the ground tile at the center is of a coarser level than the zoom of the map, and
+    // the center takes its height from the elevation tile that this ground tile reads, as in MapLibre GL JS (#4849). Each
+    // elevation tile is the same ramp from 0 to 255 m, so another level gives another height at the center. The hillshade
+    // layer loads the elevation tiles of the zoom of the map too, as a usual style does. (Each view is a map of its own:
+    // after a jumpTo the center can keep the height of a coarser tile, which is another fault.)
+    if (mode === 'main') {
+        const tilted = {};
+        for (const lib of ['ml', 'jr']) {
+            tilted[lib] = await page.evaluate(async lib => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const dem = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), d = dem.getContext('2d');
+                for (let x = 0; x < 256; x++) { d.fillStyle = `rgb(128,${x},0)`; d.fillRect(x, 0, 1, 256); } // x meters in the terrarium encoding
+                const out = [];
+                for (const pitch of [75, 0]) {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:512px;height:512px'}));
+                    const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [11.52517, 47.34487], zoom: 13, pitch, maxPitch: 85,
+                        style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [dem.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 14}},
+                            terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'relief', type: 'hillshade', source: 'dem'}]}});
+                    const idle = () => new Promise(r => { m.once('idle', r); m.triggerRepaint(); setTimeout(r, 8000); });
+                    try {
+                        await idle(); await idle();
+                        out.push(Math.round(m.getCenterElevation() * 1000) / 1000);
+                    } finally { m.remove(); el.remove(); }
+                }
+                return out;
+            }, lib);
+        }
+        check('[main] compat: with 3D terrain at pitch 75, the center has the height of MapLibre GL JS, read from the elevation tiles of the coarser ground tile there (#4849)',
+            tilted.jr.length === 2 && tilted.jr.every((h, i) => Math.abs(h - tilted.ml[i]) <= 0.01) && tilted.ml[0] !== tilted.ml[1], JSON.stringify(tilted));
+    }
     // A center below sea level that is set back in the same task lifts the camera whether or not a frame comes between
     // the two calls, as in MapLibre GL JS, where `setCenterElevation` lifts it at once (#3602). The main API applies the
     // `centerElevation` of the description with the same call.
