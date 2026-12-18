@@ -1811,8 +1811,29 @@ export class Engine {
         raf(() => {
             const t = performance.now();
             this.gap = Math.min(t - this.rafAt, this.gap + 1); this.rafAt = t;
-            this.scheduled = false; this.idleSend?.(); if (this.wants !== this.served) { if (this.held && !this.ahead?.(this.took)) this.owed = t; else this.frame(); }
+            this.scheduled = false; this.idleSend?.();
+            if (this.wants !== this.served) {
+                // (A frame that waits for the GPU still answers the watch of the page: the engine takes messages; #4831.)
+                if (this.gpuBehind()) { const skip = this.skipPreFrame; this.pong(); this.repaint(); this.skipPreFrame = skip; }
+                else if (this.held && !this.ahead?.(this.took)) this.owed = t; else this.frame();
+            }
         });
+    }
+    /** The fences of the frames that drew and that the GPU has not finished, the oldest first (see `gpuBehind`). */
+    private fences: WebGLSync[] = [];
+    /**
+     * True while the GPU has not finished the frame before the last one: the next frame then waits for a later animation
+     * frame. The browser does not hold back the animation frames of a worker for a slow GPU: WebGL in software (SwiftShader)
+     * took about a second for each frame of 3D terrain, the engine sent 19 frames in 0.6 s, and the GPU then worked for
+     * 17 to 24 s. The removal of that map waited for all of it, and so did the WebGL context of each new map of the browser,
+     * which drew nothing and answered nothing in that time (E798; #4831). Two frames may be in flight, so that a GPU
+     * that keeps up never makes a frame wait (the fence of a frame is seen in a task after the GPU has finished it).
+     */
+    private gpuBehind() {
+        const gl = this.renderer.gl;
+        if (gl.isContextLost()) { this.fences = []; return false; }
+        while (this.fences.length && gl.getSyncParameter(this.fences[0], gl.SYNC_STATUS) === gl.SIGNALED) gl.deleteSync(this.fences.shift()!);
+        return this.fences.length >= 2;
     }
     /**
      * True while the page has not answered the last `frame` (see `emit` in worker.ts): a frame drawn then would reach the
@@ -3031,6 +3052,8 @@ export class Engine {
             // (The answer to `ping`: this worker still takes messages and still draws. An answer from the hold before the
             // first frame says so, and the watch of the page then waits longer for that frame; #4836.)
             this.pong(hold && !this.drew);
+            // (A fence after the work of the frame, see `gpuBehind`.)
+            if (!hold) { const gl = this.renderer.gl, f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); if (f) { this.fences.push(f); gl.flush(); } }
             // (The bitmap is copied when `convertToBlob` is called, before the drawing buffer goes to the page and is cleared.
             // WebKit gives blank pixels for the canvas of the page whose control went to a worker; #965.)
             for (const c of this.shots.splice(0)) (this.canvas as OffscreenCanvas).convertToBlob({type: c.mime, quality: c.quality})

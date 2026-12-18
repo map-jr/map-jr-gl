@@ -78,6 +78,39 @@ export default async function elevationAndHash({page, mode, workerCan, decodes})
         check(`[${mode}] a map with 3D terrain whose elevation tiles come after 6 s stays in the worker, also when its first frame comes after 5 s (#4836)`,
             held.first >= 4300 && held.renderer === 'worker' && !said.length, (held.first >= 4300 ? '' : '(the precondition failed: no first frame after 4.3 s) ') + JSON.stringify({...held, said}));
     }
+    // The engine draws no frame while the GPU has not finished the frame before the last one. WebGL in software took about
+    // a second for each frame of 3D terrain, and the engine sent frames faster than that: the GPU then worked for 20 s after
+    // the map was removed, and the next map of the browser drew nothing and answered nothing in that time (#4831). Here
+    // the page says that no fence of the engine is done, as a GPU that falls behind would, and asks for a frame in each of
+    // 30 animation frames. The precondition, frames for the same requests while the fences are done, is checked apart.
+    // (The main renderer, so that the page can see the context; the worker runs the same code. Its own page.)
+    if (mode === 'main') {
+        const own = await browser.newPage({viewport: {width: 600, height: 400}});
+        await own.route(`${origin}/gpu-behind.html`, r => r.fulfill({contentType: 'text/html', body: '<!doctype html><meta charset="utf-8"><body style="margin:0">'}));
+        await own.goto(`${origin}/gpu-behind.html`);
+        const paced = await own.evaluate(async () => {
+            const proto = WebGL2RenderingContext.prototype, status = proto.getSyncParameter;
+            let behind = false;
+            proto.getSyncParameter = function (sync, name) { return behind && name === this.SYNC_STATUS ? this.UNSIGNALED : status.call(this, sync, name); };
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]}});
+            const out = {idle: await new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 20000); })};
+            let frames = 0;
+            m.on('render', () => frames++);
+            const ask = async () => { frames = 0; for (let i = 0; i < 30; i++) { m.triggerRepaint(); await new Promise(r => requestAnimationFrame(r)); } return frames; };
+            out.done = await ask();
+            behind = true;
+            out.behind = await ask();
+            behind = false;
+            out.after = await ask();
+            m.remove(); el.remove();
+            return out;
+        });
+        await own.close();
+        check('a map draws no frame while the GPU has not finished the frame before the last one, and draws again when it has (#4831)',
+            paced.idle && paced.done > 2 && paced.behind <= 2 && paced.after > 2, (paced.done > 2 ? '' : '(the precondition failed: no frames while the fences are done) ') + JSON.stringify(paced));
+    }
     // setCenterElevation lasts after setCenterClampedToGround(false), as in MapLibre GL JS, and the engine keeps it (#897).
     // While the center is clamped, the call warns once and the center stays on the ground.
     const elevated = await page.evaluate(async () => {
