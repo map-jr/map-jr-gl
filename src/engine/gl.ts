@@ -2513,7 +2513,7 @@ export class GLRenderer {
             // The atlas grew: its glyphs keep their places, and those that the GPU computed exist only in the texture.
             const old = this.sdfTex;
             this.sdfTex = this.newTexture();
-            // (With `data`, so that the rows that the copy leaves have defined contents: see `uploadSprite`.)
+            // (The rows that the copy leaves get `data`, or zeros without it, so that they have defined contents: see `uploadSprite`.)
             gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, a.width, a.height, 0, gl.RED, gl.UNSIGNED_BYTE, a.data);
             gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
             gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, old, 0);
@@ -2522,11 +2522,12 @@ export class GLRenderer {
             gl.deleteTexture(old);
             this.sdfHeight = a.height;
         }
-        // (Each part of `data` is sent in place, with the rows of `data` as the rows of the upload.)
+        // (Each part of `data` is sent in place, with the rows of `data` as the rows of the upload. Only a glyph of a file makes
+        // a part, and it made `data`.)
         gl.pixelStorei(gl.UNPACK_ROW_LENGTH, a.width);
         for (const [x, y, w, h] of a.dirty) {
             gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, x); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, y);
-            gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RED, gl.UNSIGNED_BYTE, a.data);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RED, gl.UNSIGNED_BYTE, a.data!);
         }
         gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0); gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
         a.dirty = [];
