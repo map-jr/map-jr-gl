@@ -197,7 +197,10 @@ MapLibre GL JS do. See
 
 `preload: true` on a source loads and builds the tiles of the view also while no visible layer draws from the source.
 A layer of the source that the page shows later then draws without a request and without a build. A layer that the
-page adds later with [`layers`](#layers) draws without a request, and the tiles are built again for it. Use it for a layer that a button shows, such as relief shading or a layer of traffic.
+page adds later with [`layers`](#layers) draws without a request, and the tiles are built again for it. A source
+with `preload` and no layer loads its tiles too.
+
+Use `preload` for a layer that a button shows, such as relief shading or a layer of traffic.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -230,13 +233,18 @@ map.update(description('visible'));
 | `false` or not set | The source loads its tiles only while a visible layer draws from it at the zoom of the view. This is the default. |
 | `true` | The source also loads the tiles of the view and their coarse overview, up to 3 zoom levels above, within its `minzoom` and `maxzoom`. |
 
-- **When the tiles load.** The map requests them after the tiles of the visible layers of the view have arrived, so
-  that they do not take the connections from those tiles. `idle` and `load` do not wait for them. After a move, the map requests the tiles of
-  the new view in the same way. A view of 900 × 600 pixels needs about 8 tiles of a vector source and 16 of a raster
-  source of `tileSize` 256; a view of 1920 × 1080 pixels at pitch 60 needs about 40.
+- **When the tiles load.** The map requests them in the frame after the tiles of the visible layers of the view have
+  arrived, so that they do not take the connections from those tiles. `idle` and `load` do not wait for them. After a
+  move, the map requests the tiles of the new view in the same way.
+- **How many tiles.** A source loads the tiles that a visible layer of it would draw and their overview, the nearest
+  to the center first, and at most 64. The number grows with the size of the view, with the pitch, and for a raster source with a smaller
+  `tileSize`. A view of 1920 × 1080 pixels at pitch 60 reaches the bound with a raster source of `tileSize` 256.
 - **The build.** Each layer of the source is built in these tiles, hidden or not.
 - **The cost.** Each source with `preload` costs the requests and the build of its tiles at each view, also when the
-  page never shows its layers. The tiles share the cache of the map with the tiles of the other sources.
+  page never shows its layers.
+- **The cache.** The tiles of `preload` of the view are kept in addition to the tiles that the map keeps for the
+  drawn layers, so they do not push out the tiles of the places that the map showed before. A tile of `preload` that
+  leaves the view is the first that the cache drops: after a pan away and back, the map can request it again.
 - **A change.** A change of `preload` alone loads no tile again. When it adds or removes `preload` on a source with
   a hidden layer, the tiles of the source are built again for that layer, without a request.
 - **What it does not do.** `preload` has no effect on an `image`, `video` or `canvas` source, or on a `contour` source.
