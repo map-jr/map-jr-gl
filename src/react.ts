@@ -8,6 +8,7 @@
 import {createContext, createElement as h, forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 declare const __DEV__: boolean;
+import {whenVisible} from './page/visible.ts';
 import {makeMap, watchHover, defaultPin, type MapEvents, type MapInstance, type MapOverlay as Overlay, type MapPointer, type MapDescription, type MapErrorInfo, type MapState, type OverlayOptions, type View} from './page/host.ts';
 
 type Undotted<K extends string> = K extends `${infer A}.${infer B}` ? `${A}${B}` : K;
@@ -38,6 +39,11 @@ export interface MapJrProps extends Omit<MapDescription, 'style' | 'onViewChange
      * page shows it until the map has rendered. Read only on the first render.
      */
     firstView?: string;
+    /**
+     * Whether the map starts when the element comes into the viewport, not when the component mounts. Read once, at mount.
+     * @default false
+     */
+    startOnVisible?: boolean;
     /** A CSS class to add to the element, after the class `map-jr-react`. */
     className?: string;
     /** The CSS style of the element, merged over `{position: 'relative', width: '100%', height: '100%'}`. */
@@ -85,7 +91,7 @@ function same(a: any, b: any): boolean {
 
 /** The map as a component. It fills its parent element, so give the parent a height. A ref receives the map (`MapInstance`). */
 export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(props, ref) {
-    const {mapStyle, firstView, className, style, children, onHover, onLoad, onIdle, onError, ...rest} = props;
+    const {mapStyle, firstView, startOnVisible, className, style, children, onHover, onLoad, onIdle, onError, ...rest} = props;
     const el = useRef<HTMLDivElement>(null), made = useRef<MapInstance | null>(null), [host, setHost] = useState<MapInstance | null>(null);
     const sent = useRef<[string, unknown[]] | undefined>(undefined);
     // The functions of the last render are called, also from a map that an earlier render made.
@@ -108,21 +114,28 @@ export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(p
     // The props for the events of the map are no part of the description. Each one is a listener of its event.
     const events = Object.keys(rest).filter(k => /^on[A-Z]/.test(k) && !OWN.has(k));
     for (const k in spec) if ((spec as any)[k] === undefined || events.includes(k)) delete (spec as any)[k];
+    const current = useRef(spec);
+    current.current = spec;
     useEffect(() => {
         if (!host) return;
         const stops = events.map(k => host.listen((k === 'onStyleload' ? 'style.load' : k.slice(2).toLowerCase()) as 'move', e => (last.current as any)[k]?.(e)));
         return () => { for (const stop of stops) stop(); };
     }, [host, events.join()]);
     useEffect(() => {
-        const map = made.current = makeMap(el.current!, spec, '<MapJr>');
-        sent.current = undefined;
-        setHost(map);
-        const stops = [
-            map.state.subscribe(s => s.loaded, v => { if (v) last.current.onLoad?.(); }),
-            map.state.subscribe(s => s.idle, v => { if (v) last.current.onIdle?.(); }),
-            watchHover(map.state, e => last.current.onHover?.(e)),
-        ];
-        return () => { for (const stop of stops) stop(); made.current = null; map.destroy(); setHost(null); };
+        let stops: (() => void)[] = [];
+        // (The description of the last render, because with `startOnVisible` the map starts after the mount.)
+        const start = () => {
+            const map = made.current = makeMap(el.current!, current.current, '<MapJr>');
+            sent.current = undefined;
+            setHost(map);
+            stops = [
+                map.state.subscribe(s => s.loaded, v => { if (v) last.current.onLoad?.(); }),
+                map.state.subscribe(s => s.idle, v => { if (v) last.current.onIdle?.(); }),
+                watchHover(map.state, e => last.current.onHover?.(e)),
+            ];
+        };
+        const stopWaiting = startOnVisible ? whenVisible(el.current!, start) : (start(), () => {});
+        return () => { stopWaiting(); for (const stop of stops) stop(); const map = made.current; made.current = null; map?.destroy(); setHost(null); };
     }, []);
     // A render that leaves the description as it was sends no `update()`: after a style that failed to load, `update()` with the
     // same URL requests it again (#2949), and a render must not repeat the request. The description of the last `update()` is

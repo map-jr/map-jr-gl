@@ -96,6 +96,8 @@ import {MapJr, MapOverlay, MapImage, useMapState} from '/dist/react.js';
 import {navigation, scale} from '/dist/controls.js';
 const style = await (await fetch('/style.json')).json();
 const pins = ${JSON.stringify(pins)}, images = {disc: ${JSON.stringify(disc)}}, t = window.t = {dragged: [], loads: 0, views: 0, clicks: [], hovers: [], closed: 0, renders: 0, moves: [], asked: [], objectRenders: 0, objectZooms: new Set()};
+// (A map of its own in the element, for the checks of startOnVisible.)
+t.mountLazy = (el, props) => { const root = createRoot(el); root.render(h(MapJr, {mapStyle: style, attribution: false, ...props})); return root; };
 function Zoom() { const zoom = useMapState(s => s.view.zoom); return h('p', {id: 'zoom'}, zoom === undefined ? '' : zoom.toFixed(1)); }
 // (A selector that returns a new object at each call: one render for each change of the zoom, #1263.)
 const ZoomObject = memo(function ZoomObject() { const part = useMapState(s => ({z: s.view.zoom})); t.objectRenders++; if (part) t.objectZooms.add(part.z); return h('i', {id: 'zoom-object'}, part ? part.z.toFixed(1) : ''); });
@@ -230,6 +232,28 @@ try {
     // A component without the prop terrain gives `undefined` to the description, which keeps the terrain of the style; `null` would make the map flat (#1104).
     const unsetTerrain = await page.evaluate(() => { const d = t.map.current.description; return d.terrain === undefined ? 'undefined' : JSON.stringify(d.terrain); });
     check('browser: without the prop terrain, the description has terrain undefined, so the map keeps the terrain of the style (#1104)', unsetTerrain === 'undefined', unsetTerrain);
+    // `startOnVisible`: the map waits for the viewport, and starts when the page scrolls to it; a component that unmounts first starts none (#4743).
+    const lazy = await page.evaluate(async () => {
+        const wait = ms => new Promise(r => setTimeout(r, ms)), box = top => document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:absolute;top:${top}px;left:0;width:200px;height:150px`}));
+        const spacer = box(3000), root = window.t.mountLazy(spacer, {startOnVisible: true});
+        await wait(1500);
+        const before = !!spacer.querySelector('canvas');
+        spacer.scrollIntoView();
+        const start = performance.now();
+        while (!spacer.querySelector('canvas') && performance.now() - start < 10000) await wait(50);
+        const after = !!spacer.querySelector('canvas');
+        root.unmount(); spacer.remove();
+        const hidden = box(6000), gone = window.t.mountLazy(hidden, {startOnVisible: true});
+        await wait(200);
+        gone.unmount();
+        hidden.scrollIntoView();
+        await wait(500);
+        const late = hidden.querySelector('canvas') !== null;
+        hidden.remove(); window.scrollTo(0, 0);
+        return {before, after, late};
+    });
+    check('browser: the prop startOnVisible starts no map until the element is in the viewport, then starts it, and an unmounted component starts none (#4743)',
+        !lazy.before && lazy.after && !lazy.late, JSON.stringify(lazy));
     // An image as a child component: the SVG of its content is a template of the map, and it follows the component.
     const child = await page.evaluate(async () => {
         const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), map = t.map.current._map, add = map.addImage, given = [];

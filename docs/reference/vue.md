@@ -82,6 +82,7 @@ new `key`.
 | `attribution` | `false \| `[`AttributionOptions`](description.md#attributionoptions)` \| null` | | The options of the built-in attribution, or `false` to hide it. |
 | `hash` | `string \| boolean \| null` | `false` | Whether the view is kept in the hash of the URL; a string is the name of the parameter. |
 | [`ssr`](#ssr) | `boolean \| `[`MapJrSSROptions`](server.md#the-ssr-prop-of-mapjr) | `false` | Whether a server renders the first view as SVG into the page: `true`, or options. |
+| [`startOnVisible`](#startonvisible) | `boolean` | `false` | Whether the map starts (and its code loads) when the element comes into the viewport, not when the component mounts. |
 <!-- ref:VueMapJrProps:end -->
 
 ### `mapStyle`
@@ -235,6 +236,18 @@ the props that the server render uses. Without `ssr`, the server renders an empt
 in the browser.
 
 To render the first view flat while the map keeps its [`terrain`](#terrain), set `ssr: {terrain: null}`.
+
+### `startOnVisible`
+
+With `startOnVisible`, the component does not load the code of the map and does not start the map when it mounts. It waits
+until the element is in the viewport (an `IntersectionObserver` with its default margin), then loads the code and starts
+the map. The prop is read once, when the component mounts. A browser without `IntersectionObserver` starts the map at once.
+
+Use it for a map that is far down the page, or for one of several maps on a page. In Nuxt,
+[`hydrate-on-visible`](nuxt.md#lazymapjr) of `LazyMapJr` waits only for a component that the server rendered. A map that the
+browser creates, for example after a navigation or when its place is known only in the browser, has nothing to hydrate, and
+`startOnVisible` delays it. It can be combined with [`ssr`](#ssr). The composable `useMapJr` has no such option: start it
+when your own condition is true.
 
 ### Events
 

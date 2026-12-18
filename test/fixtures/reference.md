@@ -53,6 +53,7 @@ props of the Vue and React components, the options of the Svelte action, and the
 | `attribution` | `false \| `[`AttributionOptions`](../../docs/reference/description.md#attributionoptions)` \| null` | | The options of the built-in attribution, or `false` to hide it. |
 | `hash` | `string \| boolean \| null` | `false` | Whether the view is kept in the hash of the URL; a string is the name of the parameter. |
 | `ssr` | `boolean \| `[`MapJrSSROptions`](../../docs/reference/server.md#the-ssr-prop-of-mapjr) | `false` | Whether a server renders the first view as SVG into the page: `true`, or options. |
+| `startOnVisible` | `boolean` | `false` | Whether the map starts (and its code loads) when the element comes into the viewport, not when the component mounts. |
 <!-- ref:VueMapJrProps:end -->
 
 ## `ReactMapJrProps`
@@ -67,6 +68,7 @@ props of the Vue and React components, the options of the Svelte action, and the
 | `onIdle` | `() => void` | | Called each time the camera is still and nothing loads. |
 | `onError` | `(error: Error, info: MapErrorInfo) => void` | | Called with each error of the map. |
 | `firstView` | `string` | | The first view rendered on a server, as HTML: `html` of the result of `renderFirstView` from `@map-jr/map-jr-gl/server`. |
+| `startOnVisible` | `boolean` | `false` | Whether the map starts when the element comes into the viewport, not when the component mounts. |
 | `className` | `string` | | A CSS class to add to the element, after the class `map-jr-react`. |
 | `style` | `CSSProperties` | | The CSS style of the element, merged over `{position: 'relative', width: '100%', height: '100%'}`. |
 | `children` | `ReactNode` | | Content over the map, and `MapOverlay` elements. |
@@ -79,6 +81,7 @@ props of the Vue and React components, the options of the Svelte action, and the
 |---|---|---|---|
 | `description` **required** | [`MapDescription`](../../docs/reference/description.md#mapdescription) | | The description of the map. |
 | `ready` | `(map: `[`MapInstance`](../../docs/reference/map.md#mapinstance)`) => void` | | Called with the map once it is created. |
+| `startOnVisible` | `boolean` | `false` | Whether the map starts when the element comes into the viewport, not when the action runs. |
 <!-- ref:SvelteMapAction:end -->
 ## `MapJrElement`
 
@@ -86,6 +89,7 @@ props of the Vue and React components, the options of the Svelte action, and the
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `mapStyle` | [`MapDescription`](../../docs/reference/description.md#mapdescription)`['style']` | | The `style` of the description: the URL of a style, a style object, or `{light, dark}`. |
+| `startOnVisible` | `boolean` | `false` | Whether the map starts when the element comes into the viewport, not when it is in the page. |
 | `map` (read only) | [`MapInstance`](../../docs/reference/map.md#mapinstance)` \| null` | | The map (`MapInstance`), from the microtask after the element is in the page with a style until it is removed, or else `null`. |
 | `state` (read only) | [`MapInstance`](../../docs/reference/map.md#mapinstance)`['state'] \| null` | | The state of the map as a store (`map.state`), or `null` while there is no map. |
 <!-- ref:MapJrElement:end -->
