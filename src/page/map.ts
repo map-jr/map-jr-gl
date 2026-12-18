@@ -934,6 +934,9 @@ export class Map {
 
     /** Runs the engine on this thread. Its code is a separate chunk, fetched only when this path is taken. */
     private async startMainEngine(canvas: HTMLCanvasElement, options: import('../engine/engine.ts').EngineOptions, ports: MessagePort[]) {
+        // (Without tile workers this thread cuts the tiles of a GeoJSON source: its chunk loads now, in parallel with the
+        // chunk of the engine, which does not contain it.)
+        if (!ports.length && Object.values(options.style.sources ?? {}).some(s => s?.type === 'geojson')) void import('../tiles/geojson.ts').catch(() => {});
         const {Engine, LocalBackend, PortBackend} = await import('../engine/engine-entry.ts');
         if (this.removed) return;
         const backends: TileBackend[] = ports.length ? ports.map(p => new PortBackend(p)) : [new LocalBackend()];

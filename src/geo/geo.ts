@@ -1,4 +1,7 @@
 export const EXTENT = 4096;
+/** The URL of a tile of a GeoJSON source (`geojson://source/z/x/y`), and the name of the layer of its features. (They are here and
+ * not in geojson.ts, which a map loads only for a GeoJSON source: an import of them would load that file with the engine.) */
+export const GEOJSON_PREFIX = 'geojson://', GEOJSON_LAYER = '_geojson';
 export const TILE_SIZE = 512;
 /** The smallest `tileSize` of a source that the tile cover takes (#4069). */
 export const MIN_TILE_SIZE = 64;

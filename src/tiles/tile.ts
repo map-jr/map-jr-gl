@@ -4,10 +4,9 @@ import * as earcutModule from 'earcut';
 const stepsLeft = (earcutModule as unknown as {stepsLeft: () => number}).stepsLeft;
 
 export {earcut, stepsLeft};
-import {EXTENT} from '../geo/geo.ts';
+import {EXTENT, GEOJSON_LAYER} from '../geo/geo.ts';
 import {places, type ValueIndex} from './value-index.ts';
 import {decodeVectorTile} from './mvt.ts';
-import {GEOJSON_LAYER} from './geojson.ts';
 import type {CompiledLayer} from '../style/style.ts';
 import {geo, warnOnce, type Feature, type MapStates, type Prop, type RGBA} from '../style/expr.ts';
 import {labelShape} from '../labels/label-shape.ts';
