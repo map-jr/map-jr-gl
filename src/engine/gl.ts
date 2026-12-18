@@ -2613,7 +2613,7 @@ export class GLRenderer {
             // (A label that fades out can belong to a removed layer whose id now names a layer of another type: false.)
             const L = layers?.get(id), still = stills[+inText];
             if (L?.type !== 'symbol' || !s) return false;
-            if (!still.has(id)) still.set(id, inText ? !this.turning && !s.tr.pitch && !s.tr.globeness && !this.pitchesWithMap(L, s.tr.zoom, L.p.textPitch.eval(s.tr.zoom), L.p.textAlign.eval(s.tr.zoom)) && !L.p.size.dd && !L.p.size.zoom : this.iconNearest(L, s.tr, this.turning));
+            if (!still.has(id)) still.set(id, inText ? !this.turning && !s.tr.pitch && !s.tr.globeness && !this.pitchesWithMap(L, s.tr.zoom, L.p.textPitch.eval(s.tr.zoom), L.p.textAlign.eval(s.tr.zoom)) && !L.p.size.zoom : this.iconNearest(L, s.tr, this.turning));
             return still.get(id)!;
         };
         const dpr = this.dpr, snap = (v: number) => Math.round(v * dpr) / dpr;

@@ -281,6 +281,39 @@ export default async function drawing({page, mode}) {
     check(`[${mode}] compat: a turned image of the sprite in text at a point samples only its rectangle of the sheet (#3998)`,
         textImageBleed.white > 1000 && textImageBleed.red === 0, JSON.stringify(textImageBleed));
 
+    // #4038: an image in text with a `text-size` that has a value for each feature and does not change with the zoom reads single
+    // texels while the map pans, as in MapLibre GL JS (only a size that changes with the zoom is filtered). The image is a 16 px
+    // checkerboard of black and white pixels on a green map, so a gray pixel (red, green and blue within 8 of each other, and
+    // not near 0 or 255) is a filtered one. Without the fix 255 of the 256 pixels of the image were gray in a frame of the pan.
+    const textImageSize = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json(), font = style.layers.find(l => l.layout?.['text-font'])?.layout['text-font'];
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+        const m = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 2, fadeDuration: 0, canvasContextAttributes: {preserveDrawingBuffer: true},
+            style: {version: 8, glyphs: style.glyphs, sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {s: 16}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#0f0'}},
+                    {id: 't', type: 'symbol', source: 'p', layout: {'text-field': ['format', ['image', 'c']], 'text-font': font, 'text-size': ['get', 's'], 'text-allow-overlap': true, 'text-ignore-placement': true}}]}});
+        const d = new Uint8Array(16 * 16 * 4);
+        for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) d.set((x + y) & 1 ? [255, 255, 255, 255] : [0, 0, 0, 255], (y * 16 + x) * 4);
+        m.addImage('c', {width: 16, height: 16, data: d}, {pixelRatio: 1});
+        await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+        let gray = 0, sharp = 0, frames = 0;
+        m.on('render', () => {
+            if (!m.isMoving()) return;
+            const cv = m.getCanvas(), g = Object.assign(document.createElement('canvas'), {width: cv.width, height: cv.height}).getContext('2d', {willReadFrequently: true});
+            g.drawImage(cv, 0, 0);
+            const px = g.getImageData(0, 0, cv.width, cv.height).data;
+            let bw = 0, mid = 0;
+            for (let i = 0; i < px.length; i += 4) if (Math.abs(px[i] - px[i + 1]) < 8 && Math.abs(px[i] - px[i + 2]) < 8) { if (px[i] < 20 || px[i] > 235) bw++; else mid++; }
+            frames++; gray = Math.max(gray, mid); sharp = Math.max(sharp, bw);
+        });
+        m.panBy([40.5, 20.3], {duration: 1500});
+        await new Promise(r => setTimeout(r, 2200));
+        m.remove(); el.remove();
+        return {frames, gray, sharp};
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] compat: an image in text with a size for each feature, constant over the zoom, reads single texels while the map pans (#4038)`,
+        textImageSize.frames > 3 && textImageSize.sharp >= 200 && textImageSize.gray === 0, JSON.stringify(textImageSize));
+
     // Paint transitions (#960), as in MapLibre GL JS: setPaintProperty and setStyle with `diff` move a colour over the
     // layer's `*-transition` (here 3 s), `idle` waits for the end, and setStyle with `diff: false` changes it at once.
     // (`toBlob` waits for `idle`, so a screenshot of the page reads the colour in the middle.)
