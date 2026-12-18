@@ -173,13 +173,15 @@ const heightAt = (tr: Transform, it: RenderItem<unknown>, x: number, y: number) 
 };
 /**
  * The height in meters of the anchor of the label `l` of the tile `id` with `symbol-height-offset` or
- * `symbol-height-anchor` `absolute`, or undefined for a label on the ground. As in MapLibre GL JS (`getSymbolElevation`),
- * the offset is above the ground (3D terrain or 0) with the anchor `ground`, and above 0 with `absolute`.
+ * `symbol-height-anchor` `absolute`, and with 3D terrain in Mercator also on the ground, or undefined for a label on the
+ * ground otherwise. As in MapLibre GL JS (`getSymbolElevation`), the offset is above the ground (3D terrain or 0) with
+ * the anchor `ground`, and above 0 with `absolute`. The ground is read from the elevation tiles that MapLibre GL JS reads
+ * for the tile of the label, which are coarser for a far tile than those at the center (#4843).
  */
 export const liftOf = (tr: Transform, id: TileID, l: LabelSrc) => {
-    if (l.lift === undefined) return undefined;
-    const n = 2 ** id.z;
-    return l.lift + (!l.liftAbs && tr.heightAt ? tr.heightAt((id.x + l.x / EXTENT) / n, (id.y + l.y / EXTENT) / n) : 0);
+    const n = 2 ** id.z, ground = () => tr.heightAt!((id.x + l.x / EXTENT) / n, (id.y + l.y / EXTENT) / n, undefined, id.z);
+    if (l.lift === undefined) return tr.heightAt && !tr.globeness ? ground() : undefined;
+    return l.lift + (!l.liftAbs && tr.heightAt ? ground() : 0);
 };
 /**
  * With 3D terrain: the opacity that the ground leaves the label `p` whose anchor is `depth` from the camera (see

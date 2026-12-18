@@ -339,9 +339,12 @@ export class Transform {
     /**
      * With 3D terrain: (exaggerated) ground height in meters at a mercator position, used to lift labels onto the surface.
      * `unknown` is the height to return where no elevation tile covers the position, in meters before exaggeration (the
-     * page's `heightAt` multiplies it by the exaggeration). It defaults to the height of the map center.
+     * page's `heightAt` multiplies it by the exaggeration). It defaults to the height of the map center. `z` is the zoom of
+     * a tile that the position is on: the engine then reads the elevation tiles that a ground tile of that zoom reads
+     * (`demLevel`), as MapLibre GL JS reads the height of a symbol from the elevation tile of its tile (#4843). Without
+     * it, the engine reads those of the ground tile at the center.
      */
-    heightAt?: (mx: number, my: number, unknown?: number) => number;
+    heightAt?: (mx: number, my: number, unknown?: number, z?: number) => number;
     /** With 3D terrain: the lowest and highest ground in view, in the same meters. Tile selection covers both extremes. */
     groundRange?: [number, number];
     /** With 3D terrain: the lowest ground of the elevation tile under the center, in the same meters (see `farZ`). */

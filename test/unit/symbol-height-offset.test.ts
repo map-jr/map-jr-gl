@@ -84,6 +84,23 @@ test('a label that 3D terrain hides keeps its room, so the label after it at the
     assert.equal(behindRidge(undefined, 2).placed, 1);
 });
 
+test('with 3D terrain a label on the ground stands at the height that the elevation tiles of its own tile give, as in MapLibre GL JS (#4843)', () => {
+    // The engine reads coarser elevation tiles for a far tile than for the tile at the center: here 200 m for the zoom of
+    // the tile of the label and 100 m at the center.
+    const layer = compileLayer({id: 'p', type: 'symbol', source: 'g', layout: {'text-field': 'x'}})!;
+    const data = {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [lngOf(tx + 0.5), latOf(ty + 0.5)]}};
+    const labels = buildTile(sliceGeoJSON(prepareGeoJSON(data as any), z, tx, ty), z, [layer], false).labels;
+    const tr = new Transform();
+    tr.width = 800; tr.height = 600;
+    tr.set([lngOf(tx + 0.5), latOf(ty + 0.5)], z, 0, 60);
+    const levels: (number | undefined)[] = [];
+    tr.heightAt = (_mx: number, _my: number, _u?: number, level?: number) => { levels.push(level); return level === z ? 200 : 100; };
+    const placed = (placeLabels as any)(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), new CollisionGrid()) as {ay: number}[];
+    assert.equal(placed.length, 1);
+    assert.ok(Math.abs(placed[0].ay - tr.projectTile(id, 2048, 2048, 200)[1]) < 1e-6, `the anchor is at y ${placed[0].ay}, at 200 m ${tr.projectTile(id, 2048, 2048, 200)[1]}`);
+    assert.ok(levels.includes(z));
+});
+
 test('a narrow ridge between the points of a walk of 40 hides a label behind it (#4844)', () => {
     const tr = new Transform();
     tr.width = 800; tr.height = 600;
