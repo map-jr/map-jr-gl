@@ -817,7 +817,8 @@ export class GlyphAtlas extends BaseShaper {
         // so Hebrew, Devanagari, Thai and Myanmar get it too (#4322, #4379).
         // A run of level 1 (RLM) is reversed, and its brackets are mirrored, as the canvas draws them without letter spacing
         // and as MapLibre GL JS does (rule L4 of the bidirectional algorithm, #4823, #4824).
-        const parts = !COMPLEX.test(text) ? graphemes(text) : spacing && !this.upright ? styleRuns(text, rtl).flatMap(p => { const g = graphemes(p.replace(RLM, '')); return p[0] === RLM ? g.reverse().map(c => MIRROR[MIRROR.indexOf(c) ^ 1] ?? c) : g; }) : this.upright ? columnsCode!.runs(text, this.rtl) : wordParts(styleRuns(text, rtl));
+        // Text with RLM or a right-to-left letter outside the BMP and no character of COMPLEX takes this order too (#4833).
+        const parts = !COMPLEX.test(text) && (this.upright || !/[\u200F\uD802\uD803\uD83A\uD83B]/.test(text)) ? graphemes(text) : spacing && !this.upright ? styleRuns(text, rtl).flatMap(p => { const g = graphemes(p.replace(RLM, '')); return p[0] === RLM ? g.reverse().map(c => MIRROR[MIRROR.indexOf(c) ^ 1] ?? c) : g; }) : this.upright ? columnsCode!.runs(text, this.rtl) : wordParts(styleRuns(text, rtl));
         const {glyphs, chars} = this.styled(parts, (p, own) => this.imageGlyph(p) ?? this.glyph(p, own ?? font));
         let width = spacing * Math.max(0, glyphs.length - 1);
         for (const g of glyphs) width += g.advance;

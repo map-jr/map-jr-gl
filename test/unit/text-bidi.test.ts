@@ -171,3 +171,22 @@ test('digits, signs and separators outside ASCII, RLM and LRM have their bidirec
         assert.deepEqual(drawn.filter(d => d[0] === word).map(d => d[1]), ['rtl'], `${JSON.stringify(word)} is drawn from right to left`);
     }
 });
+
+// Text with RLM or a right-to-left letter outside the BMP (Adlam, Phoenician) and no character of the scripts that the browser
+// must shape takes the order of the bidirectional algorithm too (#4833). Each order is that of Chromium; the canvas draws a part
+// with RLM from right to left, and a part of right-to-left letters, such as the Adlam word, in their order of the screen.
+test('text with RLM or a right-to-left letter outside the BMP and no complex character has the order of the screen (#4833)', () => {
+    const {a} = atlas(), chars = (t: string, spacing: number) => (a.shape(t, font, 1e3, spacing).lines[0].chars as string[]).map(c => c.replace('\u200F', ''));
+    const cases: [string, string[], string][] = [
+        ['\u{1E900}\u{1E901}\u{1E902} 1-2 ab', [...'ab 1-2 ', '\u{1E900}\u{1E901}\u{1E902}'], 'ab 1-2 \u{1E902}\u{1E901}\u{1E900}'],
+        ['ab \u200F\u{10900}\u{10901}1', [...'ab 1', '\u{10900}\u{10901}'], 'ab 1\u{10901}\u{10900}'],
+        ['x \u{10900}\u{10901}, \u{10900}\u{10901} 3', [...'x 3 ', '\u{10900}\u{10901}', ' ', '\u{10900}\u{10901},'], 'x 3 \u{10901}\u{10900} ,\u{10901}\u{10900}'],
+        ['\u200F(ab) 12', [...'12 ', ')', 'a', 'b', '\u200F('], '12 (ab)'],
+    ];
+    const wrong: string[] = [];
+    for (const [t, want, spaced] of cases) {
+        if (JSON.stringify(chars(t, 0)) !== JSON.stringify(want)) wrong.push(`${JSON.stringify(t)}: ${JSON.stringify(chars(t, 0))}`);
+        if (chars(t, 0.2).join('').replace(/\u200F/g, '') !== spaced) wrong.push(`${JSON.stringify(t)} with letter spacing: ${JSON.stringify(chars(t, 0.2))}`);
+    }
+    assert.deepEqual(wrong, []);
+});
