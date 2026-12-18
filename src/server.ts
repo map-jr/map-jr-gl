@@ -8,7 +8,7 @@ import {type Shaded, warpParts, warpView} from './server/warp.ts';
 import {filterForm} from './server/filter-form.ts';
 import {covering, fit as globeFit, frame, hidden, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
-import {CollisionGrid, LineLists, moveLabel, placeLabels, renderItems, type RenderItem} from './labels/placement.ts';
+import {CollisionGrid, LineLists, moveLabel, placeLabels, renderItems, seenOf, type RenderItem} from './labels/placement.ts';
 import {codeRanges, DEFAULT_FONT, EstimateShaper, loadColumns, readGlyphs, UPRIGHT} from './labels/text.ts';
 import {badSelector, dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
 import {type SVGParts, type SVGScene, HILLSHADE, svgParts, joinSVG, cleanCredits, scopeIds} from './server/svg.ts';
@@ -1168,6 +1168,13 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // (The median over all the files of a font stack, with at least 16 kana and ideographs: their middle is a property of the font.)
     for (const [stack, m] of shaper.inks) if (m.length > 15) shaper.middles.set(stack, m.sort((a, b) => a - b)[m.length >> 1]);
     if (got.some(Boolean)) { shaper.reset(); picked.clear(); labels = place(); }
+    // With 3D terrain, a label behind a ridge keeps its room and is drawn faint, or left out when the ground hides it, as the
+    // map draws it in its frame (#4588).
+    labels = labels.filter(l => {
+        const v = seenOf(tr, l, l.depth);
+        if (v < 1) { l.alpha = (l.alpha ?? 1) * v; if (l.icon) l.icon.opacity *= v; }
+        return v >= 0.1;
+    });
     // A label along a line that stands in a column draws the text of the column (the vertical form of its punctuation), which the
     // map takes in its frame (`moveLabel`); the placement keeps the horizontal text (#4732).
     const F = new LineLists();

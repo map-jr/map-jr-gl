@@ -262,7 +262,7 @@ test('a fill and a line behind a mountain are hidden where the mountain covers t
     }
 });
 
-test('a circle and a label behind a mountain are left out, and those in front of it and beyond it are drawn', async () => {
+test('a circle and a label behind a mountain are left out, and those in front of it and beyond it are drawn (#4588)', async () => {
     // Points 150 m, 300 m and 450 m behind the top of the mountain, seen from the south, are covered by it (see the test
     // above); a point on the near slope and a point 2.4 km behind the top are not. Each point has a circle and a label.
     const pt = (lat: number, k: string) => ({type: 'Feature', properties: {k}, geometry: {type: 'Point', coordinates: [10, lat]}});
@@ -272,6 +272,9 @@ test('a circle and a label behind a mountain are left out, and those in front of
     for (const v of [{pitch: 65}, {pitch: 70, width: 600}]) {
         const {svg} = await renderToSVG({...view, ...v, style: behind, fetch: demFetch});
         assert.equal(svg.match(/<circle [^>]*fill="#0000ff"/g)?.length, 2, `${JSON.stringify(v)}: ${svg.match(/<circle [^>]*>/g)}`);
-        assert.deepEqual([...svg.matchAll(/<text[^>]*>([^<]*)</g)].map(m => m[1]).sort(), ['Far', 'Near'], JSON.stringify(v));
+        // (As in MapLibre GL JS, a label a little behind the ground at its pixel is drawn faint: B1 can be, at most at 0.9.)
+        const texts = [...svg.matchAll(/<text([^>]*)>([^<]*)</g)].map(m => [m[2], +(/fill-opacity="([\d.]+)"/.exec(m[1])?.[1] ?? 1)] as const);
+        assert.deepEqual(texts.filter(t => t[1] > 0.9).map(t => t[0]).sort(), ['Far', 'Near'], JSON.stringify([v, texts]));
+        assert.ok(texts.every(t => t[0] !== 'B2' && t[0] !== 'B3'), JSON.stringify([v, texts]));
     }
 });

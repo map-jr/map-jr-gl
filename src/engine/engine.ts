@@ -7,7 +7,7 @@ import {layerRules} from './rules.ts';
 import {compileLayer, transition, type LayerAnimation, isGeometrySource, screenTranslate, mapTranslate, loadSprite, tileURL, promoteIds, geometrySeeds, mltSources, type CompiledLayer, type FontSource, type ResolvedStyle, type Sprite, type SpriteIcon} from '../style/style.ts';
 import {AtlasSpace} from './atlas-space.ts';
 import {GLRenderer, SPRITE_ATLAS, emptyTile, type DemRef, type GLTile, type TerrainTile} from './gl.ts';
-import {boxAround, CollisionGrid, flatSize, FULL_CLIP, groundCorners, liftOf, LineLists, moveLabel, padBy, perspective, placeLabels, placing, quadBox, waits, tooFar, renderItems, type Placed, type Rejected, type RenderItem} from '../labels/placement.ts';
+import {boxAround, CollisionGrid, flatSize, FULL_CLIP, groundCorners, liftOf, LineLists, moveLabel, padBy, perspective, placeLabels, placing, quadBox, waits, tooFar, renderItems, seenOf, type Placed, type Rejected, type RenderItem} from '../labels/placement.ts';
 import {BASELINE, EM, GlyphAtlas, codeRanges, type Shaped, type Shaper} from '../labels/text.ts';
 import {fetchWith, finalFailure, httpError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from '../tiles/requests.ts';
 import {checkImage, imageSize, MAX_IMAGE_PIXELS, MAX_TILE_BYTES, readBody} from '../tiles/bounds.ts';
@@ -2922,6 +2922,10 @@ export class Engine {
             // (An anchor that is too far away or beyond the horizon is not drawn in this frame, as at a placement (#924).
             // It keeps its state, as on the globe.)
             if (tooFar(tr, q[2], far)) continue;
+            // With 3D terrain, a label behind a ridge is drawn faint, or not drawn when the ground hides it, in each frame, as
+            // MapLibre GL JS does in its shaders (`calculate_visibility`). It keeps its place and its room (#4588).
+            const seen = seenOf(tr, p, q[2]);
+            if (seen < 0.1) continue;
             // (Nor is a label along a line whose anchor is more than 256 pixels outside the map, as in MapLibre GL JS
             // (`updateLineLabels`). Between placements a fast pan of a tilted map carries such an anchor toward the camera,
             // where its glyphs on the ground grew to cover the map for a frame, #4337.)
@@ -2931,7 +2935,7 @@ export class Engine {
                 d = st.drawn = {...p, icon: p.icon && {...p.icon, gx: p.icon.gx?.slice(), gy: p.icon.gy?.slice(), frame: p.icon.frame?.slice()}, curve: p.curve?.slice(), ground: p.ground?.slice(), second: p.second?.slice(), frame: p.frame?.slice()};
                 st.drawnFrom = p; st.turned = false;
             }
-            d.opacity = st.opacity;
+            d.opacity = Math.min(st.opacity, seen);
             labels.push(d);
             // (A symbol at a point that is aligned with the map turns with the map between placements, and a label along a
             // line follows its line (see `moveLabel`); otherwise they would hold the old angle and then snap, which reads as
