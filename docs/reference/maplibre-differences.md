@@ -87,6 +87,11 @@ Unlike maplibre-contour, it leaves out a tile whose lines would cross the cells 
 - **MapLibre GL JS:** Lines and circles of a GeoJSON source lie on the ground. `heightMode` is a draft of the style specification ([maplibre/maplibre-style-spec#1993](https://github.com/maplibre/maplibre-style-spec/issues/1993)).
 - **This library (both entries, except where stated):** `heightMode: 'ground'` or `'absolute'` draws the `line` and `circle` layers of the source at the third coordinate of each point, in meters above the terrain or above sea level. In the main entry (`@map-jr/map-jr-gl`) this includes the points and the trails of a `live` source; the compat entry has no `live` source. Symbols, fills and heatmaps stay on the ground, and a query finds a raised feature where it would be on the ground. See [`heightMode`](description.md#heightmode).
 
+### The source property `preload`
+
+- **MapLibre GL JS:** A source loads its tiles only while a visible layer draws from it at the zoom of the view. The style specification has no `preload`.
+- **This library (both entries):** `preload: true` on a `vector`, `raster`, `raster-dem` or `geojson` source loads and builds the tiles of the view also while no visible layer draws from it, so that a layer of the source that is shown or added later draws without a request. The map does not wait for these tiles before `idle` or `load`. The server render (`renderToSVG`, `renderToImage`) draws one image and ignores `preload`. See [`preload`](description.md#preload).
+
 ### PMTiles
 
 A source URL that ends in `.pmtiles` reads a PMTiles archive. You do not need a plugin. The form `pmtiles://https://example.com/world.pmtiles` still works, and it is the only form that MapLibre GL JS with the `pmtiles` protocol reads, so a style that must also run there keeps the prefix. The zoom range and the bounds in the header of the archive limit the tile requests; `minzoom`, `maxzoom` and `bounds` in the style take precedence over them.

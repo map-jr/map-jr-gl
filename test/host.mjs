@@ -9609,6 +9609,45 @@ for (const renderer of ['main', 'worker']) {
     p?.open();
     await p?.page.close();
 }
+// `preload: true` of a source (#4862), in both renderers: a source whose layers are all hidden loads and builds the tiles of
+// the view, so that showing a layer later draws it with no request. A vector source and a raster source, each with one hidden
+// layer, and tiles that answer 200 ms late. A change of `preload` afterwards loads nothing again.
+for (const renderer of ['main', 'worker']) {
+    let page;
+    try {
+        page = await browser.newPage({viewport: {width: 900, height: 600}});
+        const asked = [];
+        await page.goto(`${origin}/bench`);
+        await page.exposeFunction('asked4862', () => asked.join(''));
+        await page.route(/\/t4862\/v\//, async route => { asked.push('v'); await new Promise(r => setTimeout(r, 200)); const [z, x, y] = new URL(route.request().url()).pathname.split('/').slice(3); route.fulfill({response: await route.fetch({url: `${origin}/tiles/${z}/${x}/${y}`})}).catch(() => {}); });
+        await page.route(/\/t4862\/r\//, async route => { asked.push('r'); await new Promise(r => setTimeout(r, 200)); route.fulfill({contentType: 'image/png', body: solidPNG(256, [0, 128, 0])}).catch(() => {}); });
+        const r = await page.evaluate(async ([from, renderer]) => {
+            const lib = await import('/dist/map-jr-gl.js'), style = await (await fetch('/style.json')).json();
+            const layers = visibility => [
+                {id: 'pv', type: 'line', source: 'pv', 'source-layer': 'transportation', layout: {visibility}, paint: {'line-color': '#f0f', 'line-width': 4}},
+                {id: 'pr', type: 'raster', source: 'pr', layout: {visibility}, paint: {'raster-opacity': 0.3}},
+            ];
+            const desc = (visibility, preload = true) => ({style, initialView: {center: from, zoom: 14.3}, renderer, attribution: false, layers: layers(visibility), sources: {
+                pv: {type: 'vector', tiles: [location.origin + '/t4862/v/{z}/{x}/{y}.pbf'], maxzoom: 14, preload},
+                pr: {type: 'raster', tiles: [location.origin + '/t4862/r/{z}/{x}/{y}.png'], tileSize: 256, preload},
+            }});
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            const h = window.host = lib.createMap(el, desc('none'));
+            await h.once('idle');
+            // (The preloaded tiles come after the first `idle`: wait until no request has started for 1 s.)
+            for (let n; n !== await window.asked4862(); ) { n = await window.asked4862(); await new Promise(r => setTimeout(r, 1000)); }
+            const before = await window.asked4862(), t0 = performance.now(), idle = h.once('idle');
+            h.update(desc('visible'));
+            await Promise.race([idle, new Promise(r => setTimeout(r, 15000))]);
+            const shown = Math.round(performance.now() - t0), after = (await window.asked4862()).slice(before.length), drawn = (await h.queryFeatures(undefined, {layers: ['pv']})).length;
+            h.update(desc('visible', false));
+            await Promise.race([h.once('idle'), new Promise(r => setTimeout(r, 5000))]);
+            return {before, shown, after, drawn, changed: (await window.asked4862()).slice(before.length + after.length)};
+        }, [from, renderer]).catch(e => ({error: String(e.message).split('\n')[0]}));
+        check(`source preload (${renderer}): a source with preload loads its tiles while its layers are hidden, a layer shown later draws with no request, and a change of preload loads nothing (#4862)`, r.before?.includes('v') && r.before.includes('r') && r.after === '' && r.drawn > 0 && r.changed === '', JSON.stringify({...r, before: r.before && {v: r.before.split('v').length - 1, r: r.before.split('r').length - 1}}));
+    } catch (e) { check(`source preload (${renderer}): the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page?.close();
+}
 // A flight requests only the tiles that the view still draws when they arrive (#3937). Each tile answers 600 ms late, and
 // `moveTo` with `fly` goes 1 degree east at zoom 13 in 3 s. Before the fix, the flight requested the tiles of each view
 // that it passed and canceled 40 of 51.

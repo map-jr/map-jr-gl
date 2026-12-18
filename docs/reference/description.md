@@ -168,6 +168,9 @@ without `style.load`. When only the `data` of a GeoJSON source changes, the sour
 A GeoJSON source in `sources` takes two options that the style specification does not have: [`live`](#live), for
 points that move, and [`heightMode`](#heightmode), for lines and circles in the air.
 
+A `vector`, `raster`, `raster-dem` or `geojson` source also takes [`preload`](#preload), which loads its tiles while
+none of its layers is visible.
+
 ### `sparse`
 
 A `vector` source is sparse by default in `@map-jr/map-jr-gl`: where the server answers a tile with HTTP 404, the map
@@ -189,6 +192,67 @@ has a `url` and whose value is `undefined` counts as not set, so the TileJSON gi
 key). The entry `@map-jr/map-jr-gl/maplibre-compat` keeps `false` as the default, as the style specification and
 MapLibre GL JS do. See
 [A vector tile that the server does not have](maplibre-differences.md#a-vector-tile-that-the-server-does-not-have-and-the-source-property-sparse).
+
+### `preload`
+
+`preload: true` on a source loads and builds the tiles of the view also while no visible layer draws from the source.
+A layer of the source that the page shows later then draws without a request and without a build. A layer that the
+page adds later with [`layers`](#layers) draws without a request, and the tiles are built again for it. A source
+with `preload` and no layer loads its tiles too.
+
+Use `preload` for a layer that a button shows, such as relief shading or a layer of traffic.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const description = visibility => ({
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [7.6586, 45.9763], zoom: 11},
+  sources: {
+    dem: {
+      type: 'raster-dem',
+      tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
+      encoding: 'terrarium',
+      tileSize: 512,
+      maxzoom: 12,
+      preload: true,
+    },
+  },
+  layers: [
+    {id: 'relief', type: 'hillshade', source: 'dem', layout: {visibility}},
+  ],
+});
+
+const map = createMap('map', description('none'));
+// Later, for example on a click, the layer shows with no request.
+map.update(description('visible'));
+```
+
+| Value | Result |
+|---|---|
+| `false` or not set | The source loads its tiles only while a visible layer draws from it at the zoom of the view. This is the default. |
+| `true` | The source also loads the tiles of the view and their coarse overview, up to 3 zoom levels above, within its `minzoom` and `maxzoom`. |
+
+- **When the tiles load.** The map requests them in the frame after the tiles of the visible layers of the view have
+  arrived, so that they do not take the connections from those tiles. `idle` and `load` do not wait for them. After a
+  move, the map requests the tiles of the new view in the same way.
+- **How many tiles.** A source loads the tiles that a visible layer of it would draw and their overview, the nearest
+  to the center first, and at most 64. The number grows with the size of the view, with the pitch, and for a raster source with a smaller
+  `tileSize`. A view of 1920 × 1080 pixels at pitch 60 reaches the bound with a raster source of `tileSize` 256.
+- **The build.** Each layer of the source is built in these tiles, hidden or not.
+- **The cost.** Each source with `preload` costs the requests and the build of its tiles at each view, also when the
+  page never shows its layers.
+- **The cache.** The tiles of `preload` of the view are kept in addition to the tiles that the map keeps for the
+  drawn layers, so they do not push out the tiles of the places that the map showed before. A tile of `preload` that
+  leaves the view is the first that the cache drops: after a pan away and back, the map can request it again.
+- **A change.** A change of `preload` alone loads no tile again. When it adds or removes `preload` on a source with
+  a hidden layer, the tiles of the source are built again for that layer, without a request.
+- **What it does not do.** `preload` has no effect on an `image`, `video` or `canvas` source, or on a `contour` source.
+  The server render (`renderToSVG`, `renderToImage`) ignores it. With 3D terrain, a layer that is drawn on the ground
+  can still request tiles when it is shown, because the ground has tiles of its own.
+- **Both entries.** `@map-jr/map-jr-gl/maplibre-compat` reads `preload` of a source of the style and of `addSource`.
+- **Mistakes.** The development build reports a value that is not a boolean, and `preload` on a source of another type
+  as an unknown property.
 
 ### Size bounds of files
 

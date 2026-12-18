@@ -229,7 +229,7 @@ function sourceSignature(style: ResolvedStyle, name: string, /** Gets the rules 
     return [source, json + state];
 }
 
-interface TileState { state: 'loading' | 'ok' | 'error'; gl?: GLTile; /** Feature state changed, and the layers that read it are built again (see `rebuildState`). */ stateStale?: boolean; /** How many changes of feature state of the source the tile has (see `stateLog`): none when that is not known. */ stateSeen?: number; /** An image tile that the server does not have (404). */ missing?: boolean; /** A vector tile of a `sparse` source that the server does not have, cut from this ancestor (zoom, x and y) that it has, as in MapLibre GL JS (see `standIn`). */ from?: [number, number, number]; /** The zoom that the tile was built for (see `buildZoom`). */ band?: number; /** A tile past the deepest level of its source: its build for the zoom before, which comes back when the zoom does, as MapLibre GL JS keeps a tile for each overscaled zoom (#4025). */ kept?: {band: number; gl: GLTile; rules?: string; seen?: number}; /** A build for another level, made while the zoom changes: it is shown once the zoom has been still (`CONTOUR_WAIT`), and until then the old build is shown (#4292). `keep` is what the old build was built for, `go` shows this one. */ held?: {gl: GLTile; band: number; rules?: string; keep: Omit<NonNullable<TileState['kept']>, 'gl'>; go(): void}; /** A number that changes each time the state or the content of the tile changes. */ rev?: number; /** Elevation tiles shaping 3D terrain: the lowest and highest ground on the tile, in meters. */ range?: [number, number]; /** An elevation tile: its heights, for when it shapes 3D terrain (see `ground`). */ dem?: {grid: Float32Array; lo: number; hi: number}; used: number; cancel(): void; /** A failed load: how many loads of this tile have failed, and when it is requested again. */ tries?: number; retryAt?: number; /** Built, and waiting for its turn to be uploaded: it is not canceled when it leaves the view. */ built?: boolean; /** Shown, but built from data that has since changed. */ stale?: boolean; rebuilding?: boolean; /** The tile worker that loaded the tile. */ backend?: number; /** When the tile was requested (`performance.now()`). */ sent?: number; /** When the tile arrived (`performance.now()`; none while `setNow` freezes the time, #3513): a raster tile fades in from then (see `fadeIn`) on the time of the map. */ at?: number; /** The rules of the style that the tile was built for (see `sourceSignature`). */ rules?: string; /** When the tile is out of date (`Date.now()`, see `expire`), and how many loads in a row came back out of date. */ expires?: number; late?: number; /** The last reload of the expired tile failed: the next failures in a row fire no `error` (#2072). */ reloadFailed?: boolean; /** The data of its source changed (`newData`): its next rebuild reports a `tileLoaded`, as a reload in MapLibre GL JS fires `sourcedata` (#2051). */ reload?: boolean; /** The `ETag` of the response of a vector tile: a reload of the expired tile with the same `ETag` (a 304) reports no `tileLoaded`, as in MapLibre GL JS (#2136). */ etag?: string; /** A tile that the engine requested for its overview and that no view has needed: its loads report no `tileLoaded`, as MapLibre GL JS does not load it (#2135). */ quiet?: boolean }
+interface TileState { state: 'loading' | 'ok' | 'error'; gl?: GLTile; /** Feature state changed, and the layers that read it are built again (see `rebuildState`). */ stateStale?: boolean; /** How many changes of feature state of the source the tile has (see `stateLog`): none when that is not known. */ stateSeen?: number; /** An image tile that the server does not have (404). */ missing?: boolean; /** A vector tile of a `sparse` source that the server does not have, cut from this ancestor (zoom, x and y) that it has, as in MapLibre GL JS (see `standIn`). */ from?: [number, number, number]; /** The zoom that the tile was built for (see `buildZoom`). */ band?: number; /** A tile past the deepest level of its source: its build for the zoom before, which comes back when the zoom does, as MapLibre GL JS keeps a tile for each overscaled zoom (#4025). */ kept?: {band: number; gl: GLTile; rules?: string; seen?: number}; /** A build for another level, made while the zoom changes: it is shown once the zoom has been still (`CONTOUR_WAIT`), and until then the old build is shown (#4292). `keep` is what the old build was built for, `go` shows this one. */ held?: {gl: GLTile; band: number; rules?: string; keep: Omit<NonNullable<TileState['kept']>, 'gl'>; go(): void}; /** A number that changes each time the state or the content of the tile changes. */ rev?: number; /** Elevation tiles shaping 3D terrain: the lowest and highest ground on the tile, in meters. */ range?: [number, number]; /** An elevation tile: its heights, for when it shapes 3D terrain (see `ground`). */ dem?: {grid: Float32Array; lo: number; hi: number}; used: number; cancel(): void; /** A failed load: how many loads of this tile have failed, and when it is requested again. */ tries?: number; retryAt?: number; /** Built, and waiting for its turn to be uploaded: it is not canceled when it leaves the view. */ built?: boolean; /** Shown, but built from data that has since changed. */ stale?: boolean; rebuilding?: boolean; /** The tile worker that loaded the tile. */ backend?: number; /** When the tile was requested (`performance.now()`). */ sent?: number; /** When the tile arrived (`performance.now()`; none while `setNow` freezes the time, #3513): a raster tile fades in from then (see `fadeIn`) on the time of the map. */ at?: number; /** The rules of the style that the tile was built for (see `sourceSignature`). */ rules?: string; /** When the tile is out of date (`Date.now()`, see `expire`), and how many loads in a row came back out of date. */ expires?: number; late?: number; /** The last reload of the expired tile failed: the next failures in a row fire no `error` (#2072). */ reloadFailed?: boolean; /** The data of its source changed (`newData`): its next rebuild reports a `tileLoaded`, as a reload in MapLibre GL JS fires `sourcedata` (#2051). */ reload?: boolean; /** The `ETag` of the response of a vector tile: a reload of the expired tile with the same `ETag` (a 304) reports no `tileLoaded`, as in MapLibre GL JS (#2136). */ etag?: string; /** A tile that the engine requested for its overview and that no view has needed: its loads report no `tileLoaded`, as MapLibre GL JS does not load it (#2135). */ quiet?: boolean; /** A tile of a source with `preload` that no layer has drawn: the cache drops it before the others (#4862). */ pre?: boolean }
 /**
  * A label that is shown or fading. `drawn` is the copy of `placed` that the frames move with the map; it is made once
  * for each placement and changed in place in each frame, so that a frame makes no new object for a label (#692).
@@ -375,6 +375,9 @@ const TILE_RETRIES = 3;
 const TILE_RETRY_LATER = 15000;
 /** A request after the last retry runs in the background: `idle` and the loaded state of the source do not wait for it, and its failure fires no `error` (#686). */
 const background = (t: TileState) => t.state === 'loading' && t.tries! > TILE_RETRIES;
+/** The tiles `ideal` of a view and their coarse overview, up to 3 levels above and not below `minzoom`, as a frame keeps them (see `frame`). */
+const withOverview = (ideal: TileID[], minzoom: number, dz = Math.min(3, ideal.length ? ideal[0].z - minzoom : 0)): TileID[] =>
+    [...ideal, ...dz > 0 ? ideal.map(i => { const z = Math.max(minzoom, i.z - dz), x = i.x >> i.z - z, y = i.y >> i.z - z; return {z, x, y, w: i.w, key: `${z}/${x}/${y}`}; }) : []];
 /** Encodes GeoJSON data as JSON bytes on the first call, so that several tile workers cost one encoding and a copy of bytes each, not one structured clone each (#878). Data that is not an object is sent as it is. */
 function packGeoJSON(data: unknown): () => Uint8Array | null {
     let bytes: Uint8Array | null | undefined;
@@ -456,6 +459,8 @@ export class Engine {
     private early = new Set<string>();
     /** The tiles of the last `preload` (#4114), kept in the cache until a movement of the camera by a call or a newer `preload`; `id` is the query that waits for them. */
     private preloaded: {id: number; keys: string[]; done?: boolean} | null = null;
+    /** The last frame had no tile of a drawn source on its way: the tiles of a source with `preload` can be requested (#4862). */
+    private viewIn = false;
     /** The average time from the request of a tile to its arrival, in milliseconds (see `request`). */
     private lag = 500;
     /** When the engine started. A map that never becomes idle (a long animation, a style that keeps repainting) requests
@@ -1535,7 +1540,7 @@ export class Engine {
                 // layer for a moment only (to load one layer after another), and a frame can come later than that.
                 if (!this.exaggeration && this.tr.width) for (const source in this.style.sources) {
                     const src = this.style.sources[source], tr = this.tr;
-                    if (src.coordinates || this.style.terrain?.source === source || !this.layers.some(l => l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)) continue;
+                    if (src.coordinates || this.style.terrain?.source === source || !this.used(source, tr.zoom)) continue;
                     for (const id of tr.tileCover(src.minzoom, src.maxzoom, src.tileSize, src.type === 'raster' || src.type === 'raster-dem', this.lod[source])) {
                         const key = source + '|' + id.key;
                         if (!this.tiles.has(key)) this.request(source, id, key);
@@ -1674,7 +1679,7 @@ export class Engine {
         if (this.tr.zoom - Math.min(...at.map(p => p.zoom)) < 5) return;
         for (const p of at) for (const source in this.style.sources) {
             const src = this.style.sources[source];
-            if (src.coordinates || src.type === 'geojson' || !this.layers.some(l => l.source === source && l.visible && p.zoom >= l.minzoom && p.zoom < l.maxzoom)) continue;
+            if (src.coordinates || src.type === 'geojson' || !this.used(source, p.zoom)) continue;
             for (const id of p.tileCover(src.minzoom, src.maxzoom, src.tileSize * 8, src.type === 'raster' || src.type === 'raster-dem', this.lod[source])) {
                 const key = source + '|' + id.key, n = counts.get(key);
                 if (!this.tiles.has(key)) counts.set(key, [source, id, key, (n?.[3] ?? 0) + 1]);
@@ -1693,11 +1698,9 @@ export class Engine {
         // would request them; image and video sources have no tiles.)
         for (const source in this.style?.sources) {
             const src = this.style.sources[source], ground = this.style.terrain?.source === source;
-            if (src.coordinates || !ground && !this.layers.some(l => l.source === source && l.visible && to.zoom >= l.minzoom && to.zoom < l.maxzoom)) continue;
-            const ideal = to.tileCover(src.minzoom, src.maxzoom, ground ? src.tileSize * 2 : src.tileSize, !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source]);
+            if (src.coordinates || !ground && !this.used(source, to.zoom)) continue;
             // (And the coarse overview 3 levels up that a frame of that view keeps; see `frame`.)
-            const dz = Math.min(3, ideal.length ? ideal[0].z - src.minzoom : 0);
-            for (const id of [...ideal, ...dz > 0 ? ideal.map(i => { const z = Math.max(src.minzoom, i.z - dz), x = i.x >> i.z - z, y = i.y >> i.z - z; return {z, x, y, w: i.w, key: `${z}/${x}/${y}`}; }) : []]) {
+            for (const id of withOverview(to.tileCover(src.minzoom, src.maxzoom, ground ? src.tileSize * 2 : src.tileSize, !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source]), src.minzoom)) {
                 const key = source + '|' + id.key;
                 if (keys.length >= PRELOAD_TILES || keys.includes(key)) continue;
                 keys.push(key);
@@ -1705,6 +1708,14 @@ export class Engine {
             }
         }
         return keys;
+    }
+    /**
+     * Whether a visible layer of `source` draws at `zoom`. With `view`, on 3D terrain only the layers that draw from the
+     * tiles of the view count: the flat layers are drawn into the ground textures (see `groundSources`).
+     */
+    private used(source: string, zoom: number, view?: boolean) {
+        const flat = view && this.exaggeration > 0 && this.style.terrain && this.terrainCode;
+        return this.layers.some(l => l.source === source && l.visible && zoom >= l.minzoom && zoom < l.maxzoom && (!flat || /^(symbol|fill-extrusion|circle|heatmap)$/.test(l.type)));
     }
     /** Ends the hold of the tiles of the last `preload`: its answer is `false` when they had not all arrived. */
     private unpreload() { const p = this.preloaded; if (p && !p.done) this.emit({type: 'result', id: p.id, value: false}); this.preloaded = null; }
@@ -2625,7 +2636,7 @@ export class Engine {
                 if (!t) { this.request(source, id, key); const made = this.tiles.get(key); if (made) { made.used = -1; this.early.add(key); } } else if (t.state !== 'loading') t.used = frameNo;
             }
         };
-        const drawn = (source: string) => this.layers.some(l => l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom && (!terrain || !this.terrainCode || l.type === 'symbol' || l.type === 'fill-extrusion' || l.type === 'circle' || l.type === 'heatmap'));
+        const drawn = (source: string) => this.used(source, tr.zoom, true);
         const cover = (source: string, v = tr) => {
             const src = this.style.sources[source], ground = this.style.terrain?.source === source;
             return v.tileCover(src.minzoom, src.maxzoom, ground ? src.tileSize * 2 : src.tileSize, !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source]);
@@ -2689,8 +2700,9 @@ export class Engine {
                 // over the features of another source there) has its tiles requested too, as the drawn sources do:
                 // otherwise the other source shows its tiles of that zoom first, without those features, and the
                 // background shows until the tiles of this source arrive (#3098).
-                if (aim && !src.coordinates && this.layers.some(l => l.source === source && l.visible && aim.zoom >= l.minzoom && aim.zoom < l.maxzoom && (!terrain || !this.terrainCode || l.type === 'symbol' || l.type === 'fill-extrusion' || l.type === 'circle' || l.type === 'heatmap'))) prefetch(source, this.style.terrain?.source === source);
-                if (!src.coordinates && this.layers.some(l => l.source === source)) for (const id of tr.tileCover(src.minzoom, src.maxzoom, src.tileSize, src.type === 'raster' || src.type === 'raster-dem', this.lod[source])) {
+                if (aim && !src.coordinates && this.used(source, aim.zoom, true)) prefetch(source, this.style.terrain?.source === source);
+                // (A source with `preload` has its tiles below.)
+                if (!src.coordinates && !this.style.preload?.includes(source) && this.layers.some(l => l.source === source)) for (const id of tr.tileCover(src.minzoom, src.maxzoom, src.tileSize, src.type === 'raster' || src.type === 'raster-dem', this.lod[source])) {
                     const key = source + '|' + id.key, t = this.tiles.get(key);
                     if (t) { t.used = frameNo; wanted.add(key); }
                 }
@@ -2721,7 +2733,7 @@ export class Engine {
                 }
                 // (A tile that was requested for the overview and that the view now needs: its arrival changes the image.)
                 if (t && t.used < 0) t.used = frameNo;
-                if (t) t.quiet = false;
+                if (t) t.quiet = t.pre = false;
                 // (A tile that is drawn from old data, or that is being built again, is not complete: `idle` waits for it.
                 // Only a tile of geometry is built again; see `refresh`.)
                 if (!t || t.state === 'loading' && !background(t) || t.retryAt && t.tries! < TILE_RETRIES || t.rebuilding || (t.stale || t.stateStale) && t.state === 'ok' && t.band !== undefined) complete = false;
@@ -2791,6 +2803,26 @@ export class Engine {
             items.set(source, list);
             all.push(...list);
         }
+        // A source with `preload: true` that no visible layer draws has the tiles of the view and their overview, built
+        // for each of its layers, so that a layer that the page shows or adds later draws at once (#4862). At most
+        // PRELOAD_TILES of each source, the nearest to the center first. Its requests start in the frame after the one in
+        // which no tile of a drawn source is on its way any more (the overview of the drawn sources goes first), and `idle`
+        // does not wait for them. (`used` below 0 and `quiet`, as a tile of the overview: its arrival changes nothing in
+        // the image and reports no `tileLoaded`.) These tiles are not in `wanted`: they do not raise the number of tiles
+        // that the cache keeps, and the cache drops the other tiles of `preload` first (see below).
+        const pre = new Set<string>(), go = !loading.size && this.viewIn;
+        let more = false;
+        this.viewIn = !loading.size;
+        for (const source of this.style.preload ?? []) {
+            const src = this.style.sources[source];
+            if (!src || src.coordinates || src.contour || drawn(source)) continue;
+            for (const id of withOverview(cover(source), src.minzoom).slice(0, PRELOAD_TILES)) {
+                const key = source + '|' + id.key, t = this.tiles.get(key);
+                pre.add(key);
+                if (t) { if (t.state !== 'loading') t.used = frameNo; } else if (go) { this.request(source, id, key); const made = this.tiles.get(key); if (made) made.used = -1, made.quiet = made.pre = true; } else more = true;
+            }
+        }
+        if (more && this.viewIn) this.repaint();
         // (The other elevation tiles, after the flat layers: see demFirst.)
         if (terrain && !this.terrainCode) this.demFirst(terrain.source, wanted);
         this.tapTile(view, 'frame');
@@ -2799,7 +2831,7 @@ export class Engine {
             // (A tile that is built and waits for its upload is kept: its work is done, and a view that turns or pans back
             // often needs it again a moment later. With 3D terrain, a tile at the edge of the view was canceled there and
             // requested again 1.4 s later, #384.)
-            if (t.state === 'loading' && !t.built && !wanted.has(key) && !this.early.has(key)) this.dropTile(key, t);
+            if (t.state === 'loading' && !t.built && !wanted.has(key) && !pre.has(key) && !this.early.has(key)) this.dropTile(key, t);
         }
         // Tell the page when the tiles of a source are all there (the map can be busy with other sources still).
         for (const source in this.style.sources) {
@@ -2808,10 +2840,11 @@ export class Engine {
         }
         // How many tiles are kept follows what the view needs: three times that many, so that the view can go back and
         // forth without new downloads. A small screen keeps fewer tiles, and so uses less memory on the GPU.
-        const keep = clamp(wanted.size * 3 + 16, 48, MAX_TILES);
-        if (this.tiles.size > keep) {
-            const old = [...this.tiles].filter(([, t]) => t.used !== frameNo && t.state !== 'loading').sort((a, b) => a[1].used - b[1].used);
-            for (const [key, t] of old.slice(0, this.tiles.size - keep)) this.dropTile(key, t);
+        // (The tiles of `preload` of this view come on top of that number. The other tiles of `preload` go first.)
+        const keep = clamp(wanted.size * 3 + 16, 48, MAX_TILES), over = this.tiles.size - [...pre].filter(k => this.tiles.has(k)).length - keep;
+        if (over > 0) {
+            const old = [...this.tiles].filter(([k, t]) => t.used !== frameNo && t.state !== 'loading' && !pre.has(k)).sort((a, b) => +!!b[1].pre - +!!a[1].pre || a[1].used - b[1].used);
+            for (const [key, t] of old.slice(0, over)) this.dropTile(key, t);
         }
 
         const camera = `${tr.padding},${tr.lng},${tr.lat},${tr.zoom},${tr.bearing},${tr.pitch},${tr.roll},${Math.round(tr.elevation)},${this.exaggeration}`, cameraChanged = camera !== this.lastCamera;
