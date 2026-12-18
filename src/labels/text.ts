@@ -664,8 +664,8 @@ export class EstimateShaper extends BaseShaper {
         const k = !system ? 1 : heavy ? 1.05 : /[56]00/.test(font) ? 1.03 : 1;
         const bold = heavy && !system ? EM / 24 : 0, chars: string[] = [], advances: number[] = [], glyphs: Glyph[] = [];
         let scale = 1, largest = 0, own: TextStyle | undefined, drops: number[] | undefined;
-        // In a column of a paragraph that starts with a right-to-left letter, the runs go in the order that the map gives them (`runs`; #3465).
-        const source = [...(this.upright && this.rtl ? columnsCode!.runs(text, true).join('') : text)];
+        // In a column, the runs go in the order that the map gives them (`runs`: in reverse for a paragraph that starts with a right-to-left letter, and the letters of Hebrew in the order of the screen; #3465, #4141).
+        const source = [...(this.upright ? columnsCode!.runs(text, this.rtl).join('') : text)];
         // In a line that the browser shapes, the map takes the glyphs of a run without a character that the browser must shape
         // from the glyph files too. A run has one style and one kind of characters (right-to-left letters, whitespace, others;
         // `styleRuns`), and with letter spacing it is one grapheme (`GlyphAtlas.line`; #4822).

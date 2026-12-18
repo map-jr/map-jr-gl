@@ -9,16 +9,18 @@ const NEUTRAL = /[\xA7\xA9\xAE\xB1\xBC-\xBE\xD7\xF7\u2016\u2020\u2021\u2030\u203
 const PUNCT = '!#$%&()*+,-./:;<=>?@[\\]^_`{|}~¢£¥¦¬¯–—‘’“”…⋯‧₩、。〈〉《》「」『』【】〔〕〖〗！（），－．：；＜＞？［］＿｛｜｝｟｠｡｢｣';
 const PUNCT_V = '︕＃＄％＆︵︶＊＋︐︲・／︓︔︿＝﹀︖＠﹇＼﹈＾︳｀︷―︸～￠￡￥￤￢￣︲︱﹃﹄﹁﹂︙︙・￦︑︒︿﹀︽︾﹁﹂﹃﹄︻︼︹︺︗︘︕︵︶︐︲・︓︔︿﹀︖﹇﹈︳︷―︸︵︶︒﹁﹂';
 /** Arabic: in a column, as in MapLibre GL JS, it lies on its side like whitespace. */
-const SIDEWAYS = /[\s\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const ARABIC = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/, SIDEWAYS = new RegExp(`\\s|${ARABIC.source}`);
 
 /**
- * The parts of a line of vertical text that has a script the browser shapes: each run of right-to-left text is one part,
- * which lies on its side in the column, and each other character is a part of its own. When the text starts with a
+ * The parts of a line of vertical text that has a script the browser shapes: each run of Arabic is one part, which lies on
+ * its side in the column. A run of another right-to-left script (Hebrew) is a part for each grapheme, in the order of the
+ * screen (the reverse of the text), which stand upright in the column as in MapLibre GL JS, and each other character is a
+ * part of its own. When the text starts with a
  * right-to-left letter, the runs go in the reverse order, as the bidirectional algorithm of MapLibre GL JS puts them.
  */
 export function runs(text: string, rtl: boolean): string[] {
     const segments = text.split(RUNS).filter(p => p);
-    return (rtl ? segments.reverse() : segments).flatMap(p => RTL.test(p) ? [p] : graphemes(p));
+    return (rtl ? segments.reverse() : segments).flatMap(p => RTL.test(p) && ARABIC.test(p) ? [p] : RTL.test(p) ? graphemes(p).reverse() : graphemes(p));
 }
 /**
  * Punctuation in the vertical form where its neighbors are not letters that lie on their side, as MapLibre GL JS does
