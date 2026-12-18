@@ -786,9 +786,16 @@ export class Engine {
     private heights = new Map<string, Float32Array>();
     /**
      * The level of the elevation tiles that the camera and the queries read: the level that the mesh of the ground tile at the
-     * center of the view reads (`demLevel`), so that they give the height of the surface that is drawn (#2946).
+     * center of the view reads (`demLevel`), so that they give the height of the surface that is drawn (#2946). With a steep
+     * tilt that ground tile can be of a coarser level than the zoom of the map, as in MapLibre GL JS (#4849).
      */
-    private demZoom(src: {minzoom: number; maxzoom: number}) { return demLevel({z: Math.floor(this.tr.zoom)}, src); }
+    private demZoom(src: {minzoom: number; maxzoom: number}) {
+        const tr = this.tr, c = this.centerLevel, pose = [tr.mx, tr.my, tr.zoom, tr.pitch, tr.bearing, tr.fov, +!!tr.heightAt];
+        if (pose.some((v, i) => v !== c.pose[i])) { c.pose = pose; c.z = tr.coverLevel(tr.mx, tr.my); }
+        return demLevel({z: c.z}, src);
+    }
+    /** The level of the ground tile at the center for `demZoom`, kept for its `pose` (heights are read many times a frame). */
+    private centerLevel = {pose: [] as number[], z: 0};
     /** (`from`: the deepest level to read, which the mesh of a ground tile limits, see demLevel in terrain.ts; `unknown`: the result where no tile has heights.) */
     private rawHeightAt(mx: number, my: number, from?: number, unknown = this.rawElevation): number {
         const src = this.style.terrain && this.style.sources[this.style.terrain.source];

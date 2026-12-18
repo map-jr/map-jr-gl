@@ -780,7 +780,7 @@ export class Transform {
     }
 
     /** Whether the tile cover of a tilted camera takes the rule of MapLibre GL JS (see `coveringPitched`). */
-    private mlRule() { return !!this.heightAt || this.pitch > clamp(78.5 - this.fov * 90 / Math.PI, 0, 60); }
+    protected mlRule() { return !!this.heightAt || this.pitch > clamp(78.5 - this.fov * 90 / Math.PI, 0, 60); }
 
     /**
      * Tile cover for a tilted camera. The view is a trapezoid on the ground whose far edge covers much more area,
@@ -848,7 +848,7 @@ export class Transform {
  * the camera are computed once: the function returned takes the distance `d2` on the ground from the camera to the
  * tile, in the same unit, and gives the zoom.
  */
-function lodZoom([levels, ratio]: number[], zoom: number, dz: number, d3: number, f: number) {
+export function lodZoom([levels, ratio]: number[], zoom: number, dz: number, d3: number, f: number) {
     const H = 89.25 * Math.PI / 180, b = 2 * ((levels - 1) / Math.log2(Math.cos(H - f) / Math.cos(H)) - 1);
     const sum = (a: number, c: number) => { let s = 0; for (let i = 0; i < 10; i++) s += Math.cos(a + (i + 0.5) / 10 * (c - a)) ** (b - 1); return s * (c - a) / 10; };
     const pitch = Math.acos(dz / d3), hi = Math.min(H, pitch + f / 2), lo = Math.min(hi, pitch - f / 2);
