@@ -181,6 +181,15 @@ export const liftOf = (tr: Transform, id: TileID, l: LabelSrc) => {
     const n = 2 ** id.z;
     return l.lift + (!l.liftAbs && tr.heightAt ? tr.heightAt((id.x + l.x / EXTENT) / n, (id.y + l.y / EXTENT) / n) : 0);
 };
+/**
+ * With 3D terrain: the opacity that the ground leaves the label `p` whose anchor is `depth` from the camera (see
+ * `EngineTransform.seen`, #4588). It is 1 without terrain and on the globe.
+ */
+export const seenOf = (tr: Transform, p: Placed, depth: number) => {
+    if (!tr.heightAt || tr.globeness) return 1;
+    const n = 2 ** p.tile.z;
+    return tr.seen((p.tile.x + p.tile.w * n + p.src.x / EXTENT) / n, (p.tile.y + p.src.y / EXTENT) / n, liftOf(tr, p.tile, p.src), depth);
+};
 /** How much longer a step at the row `y` of the tile is on the globe than in Mercator: see `groundFrame`. */
 const globeStep = (tr: Transform, it: RenderItem<unknown>, y: number) =>
     1 + tr.globeness * (Math.cosh(Math.PI * (1 - 2 * (it.id.y + y / EXTENT) / 2 ** it.id.z)) * Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * Math.PI / 180) - 1);
@@ -1218,8 +1227,8 @@ export function* placing(
                     const n = 2 ** it.id.z, alongGround = l.angle !== null && !l.upright && !!l.path && !l.icon && l.flat;
                     if ((behind = tr.globe!.hidden(tr, (it.id.x + l.x / EXTENT) / n, (it.id.y + l.y / EXTENT) / n, 0, lift)) && !alongGround) continue;
                 }
-                // (A label that `symbol-height-offset` lifts is tested at its lifted anchor, as in MapLibre GL JS (#3129).)
-                if (tr.heightAt) { const n = 2 ** it.id.z; if (tr.occluded((it.id.x + it.id.w * n + l.x / EXTENT) / n, (it.id.y + l.y / EXTENT) / n, lift)) continue; }
+                // (A label that 3D terrain hides is placed and keeps its room, as in MapLibre GL JS: each frame draws it faint or
+                // leaves it out by how much of it the ground hides (see `Transform.seen` and the frame of engine.ts, #4588).)
                 // (A size that is the same for the layer is found at the zoom of the map. A size for each feature is known at
                 // two levels only, and is mixed between them.)
                 // On a tilted map, labels and icons far from the camera are smaller and near ones are larger, by half of what

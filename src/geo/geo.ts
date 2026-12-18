@@ -612,16 +612,32 @@ export class Transform {
      * the point `h` m high there (a label that `symbol-height-offset` lifts).
      */
     occluded(mx: number, my: number, h = this.heightAt?.(mx, my) ?? 0): boolean {
-        if (!this.heightAt || this.pitch < 1 || this.globeness) return false;
+        return this.blocked(mx, my, h, 0.008, 0.98) < 1; // (stop short of the point itself)
+    }
+
+    /**
+     * With 3D terrain: the share of the way from the camera to the point `h` m high at (mx, my) at which the ground first
+     * rises above the line of sight, or 1 when it does not. The walk tests 40 points up to the share `end` of the way and
+     * lets the ground rise `slack` times the height of the camera above the line.
+     */
+    blocked(mx: number, my: number, h: number, slack: number, end: number): number {
+        if (!this.heightAt || this.pitch < 1 || this.globeness) return 1;
         const p = this.pitch * Math.PI / 180, d = this.cameraDistance, ws = this.worldSize, ppm = this.pixelsPerMetre, a = this.angle;
         // The camera sits back from the map center along the view direction, above the ground there.
         const back = d * Math.sin(p) / ws, camX = this.mx + Math.sin(a) * back, camY = this.my + Math.cos(a) * back;
-        const camH = this.elevation + d * Math.cos(p) / ppm, slack = (camH - this.elevation) * 0.008;
+        const camH = this.elevation + d * Math.cos(p) / ppm, lift = (camH - this.elevation) * slack;
+        const above = (t: number) => this.heightAt!(camX + (mx - camX) * t, camY + (my - camY) * t) > camH + (h - camH) * t + lift;
+        // (The line of sight is above the highest ground in view up to the share `from` of the way: the walk tests no point there.)
+        const top = this.groundRange?.[1], from = top !== undefined && camH > h ? (camH + lift - top) / (camH - h) : 0;
         for (let i = 1; i < 40; i++) {
-            const t = i / 40 * 0.98; // stop short of the point itself
-            if (this.heightAt(camX + (mx - camX) * t, camY + (my - camY) * t) > camH + (h - camH) * t + slack) return true;
+            const t = i / 40 * end;
+            if (t <= from || !above(t)) continue;
+            // (The place where the ground rises is found between the last two points, to a 1/1280 of the way.)
+            let lo = (i - 1) / 40 * end, hi = t;
+            for (let j = 0; j < 5; j++) { const m = (lo + hi) / 2; if (above(m)) hi = m; else lo = m; }
+            return hi;
         }
-        return false;
+        return 1;
     }
 
     /** A world position (see `Proj`) as [lng, lat]. */

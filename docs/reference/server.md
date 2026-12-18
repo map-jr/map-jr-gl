@@ -777,7 +777,8 @@ the layers on the ground, as the map draws them at rest:
 - With a `pitch` of 20 degrees or more, nearer ground hides the fills and lines behind it, and a circle whose center
   it hides is left out. The edge of a ridge can be a few pixels off. Below a pitch of 20 degrees the render hides
   nothing.
-- A label whose anchor the ground hides is left out at any pitch, as in the map.
+- A label whose anchor the ground hides keeps its room in the placement, as in the map. It is drawn faint when its anchor
+  is a little behind the ground, and it is left out when the ground hides it.
 - The center of the view is on the ground, or at `centerElevation` when it is given, as in the map.
 
 The elevation tiles go through `fetch`, `allowHosts` and the other [limits for requests](#limits-for-requests), and

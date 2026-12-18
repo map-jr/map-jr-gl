@@ -49,6 +49,27 @@ export class EngineTransform extends Transform {
     }
 
     /**
+     * With 3D terrain: the opacity of a label whose anchor is `h` m high at (mx, my) and `depth` from the camera, by how
+     * far behind the ground it is, as MapLibre GL JS finds it in its symbol shaders (`calculate_visibility`). MapLibre GL
+     * JS compares the depth of the anchor with the depth of the ground at its pixel, in its depth range (the near plane is
+     * 1/50 of the height of the map, the far one is `farZ`): a label up to 0.0001 of that range behind the ground is drawn,
+     * and one 0.0021 or more behind it is not. When the anchor is not wholly in view, the opacity is the mean with that
+     * of the point 0.5% of the height of the map above it on the screen, at the same depth.
+     */
+    seen(mx: number, my: number, h: number | undefined, depth: number): number {
+        h ??= this.heightAt?.(mx, my) ?? 0;
+        const n = this.height / 50, f = this.farZ(), k = 2 * f * n / (f - n) / depth;
+        // (`t`: the share of the way from the camera at which the ground hides the line of sight, so `t * depth` is the
+        // depth of the ground at that pixel.)
+        const opacity = (t: number) => 1 - clamp((k * (1 / t - 1) - 0.0001) * 500, 0, 1);
+        const at = opacity(this.blocked(mx, my, h, 0, 1));
+        if (at > 0.95) return 1;
+        // (That point is the anchor moved along the up of the screen, which leans toward the far side of the map: `w` world pixels.)
+        const p = this.pitch * Math.PI / 180, a = this.angle, w = 0.005 * this.height * depth / this.cameraDistance, s = w * Math.cos(p) / this.worldSize;
+        return (at + opacity(this.blocked(mx - Math.sin(a) * s, my - Math.cos(a) * s, h + w * Math.sin(p) / this.pixelsPerMetre, 0, 1))) / 2;
+    }
+
+    /**
      * MapLibre GL JS's far plane (_calculateNearFarZ). It is worked out for the lowest of the ground under the center, the
      * lowest ground of the elevation tile there (`lowUnder`) and a plane 100 m below the camera, so at a high pitch the
      * ground reaches a little above the horizon line.
