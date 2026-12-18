@@ -19,9 +19,9 @@ const nitroConfig = () => {
 const nuxt = {options: {vite: {optimizeDeps: {exclude: ['other']}}}, hook};
 mod.setup({}, nuxt);
 
-test('components and composables are registered by package specifier', () => {
-    assert.deepEqual(calls.components.map((c: any) => [c.name, c.filePath]),
-        [['MapJr', '@map-jr/map-jr-gl/vue'], ['MapOverlay', '@map-jr/map-jr-gl/vue'], ['MapImage', '@map-jr/map-jr-gl/vue'], ['MapJrImage', '@map-jr/map-jr-gl/nuxt-image']]);
+test('components and composables are registered by package specifier, and MapJr by the file next to the module (#4747)', () => {
+    assert.deepEqual(calls.components.map((c: any) => [c.name, c.name === 'MapJr' ? c.filePath.replace(/.*[\\/]/, '') : c.filePath]),
+        [['MapJr', 'nuxt-map-jr.js'], ['MapOverlay', '@map-jr/map-jr-gl/vue'], ['MapImage', '@map-jr/map-jr-gl/vue'], ['MapJrImage', '@map-jr/map-jr-gl/nuxt-image']]);
     for (const i of calls.imports) assert.match(i.from, /^@map-jr\/map-jr-gl\/(vue|controls)$/);
     assert.ok(calls.imports.some((i: any) => i.as === 'navigationControl' && i.from === '@map-jr/map-jr-gl/controls'));
 });

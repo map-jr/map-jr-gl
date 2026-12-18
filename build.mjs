@@ -463,6 +463,9 @@ for (const file of new Set(JSON.stringify(pkg.exports).match(/dist\/[\w.-]+\.js/
 execFileSync(process.execPath, [createRequire(import.meta.url).resolve('typescript/package.json').replace(/package\.json$/, 'bin/tsc'), '-p', 'tsconfig.types.json'], {stdio: 'inherit'});
 // A part of the worker (`./worker-*`) is a script with no exports, so its declarations declare nothing.
 writeFileSync('dist/types/worker-part.d.ts', '/** A part of the worker of map-jr-gl. It is a script with no exports. */\nexport {};\n');
+// The file of `MapJr` and `LazyMapJr` of the module for Nuxt (src/nuxt.ts, #4747). It imports the package by its name, so that the
+// condition `development` chooses the file of the entry, and its declaration is next to it, where `components.d.ts` of Nuxt looks.
+for (const ext of ['js', 'd.ts']) writeFileSync(`dist/nuxt-map-jr.${ext}`, `export {MapJr} from '${pkg.name}/vue';\n`);
 // The texts of the codes of the messages (#2148), for a user who reads a log without network. No page loads this file.
 execFileSync(process.execPath, ['scripts/messages.mjs', '--json'], {stdio: ['ignore', 'ignore', 'inherit']});
 
