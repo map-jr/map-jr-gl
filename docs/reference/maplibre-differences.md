@@ -227,6 +227,11 @@ each layer, are not supported.
 - **MapLibre GL JS:** The features of a layer are drawn in the order of the tile, or of `fill-sort-key` or `line-sort-key`.
 - **This library:** A layer whose pattern or `line-dasharray` differs between features draws the features of each value together. Without a sort key, overlapping features that have different values can therefore be drawn in another order than in MapLibre GL JS.
 
+### `line-dasharray` with more than 16 values
+
+- **MapLibre GL JS:** A dash pattern of any length is drawn, as far as its line atlas has room.
+- **This library:** The line draws the first 16 values of `line-dasharray`. The development build of the main API writes the warning E4420 once for each layer that has more.
+
 ### Order of symbol layers
 
 With 3D terrain, the labels of all symbol layers draw above every layer on the ground, where MapLibre GL JS draws each symbol layer at its position in the layer list.
