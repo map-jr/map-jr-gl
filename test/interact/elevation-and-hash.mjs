@@ -1,9 +1,9 @@
 // The checks of terrain off and on, the elevation of the center, the field of view, the options hash and bounds,
 // color-relief, the encoding custom, the labels of high zooms. test/interact.mjs runs them in each renderer, on the
 // page of the demo (see docs/development.md).
-import {check, skip, idle} from './setup.mjs';
+import {check, skip, idle, browser, origin} from './setup.mjs';
 
-export default async function elevationAndHash({page, mode, decodes}) {
+export default async function elevationAndHash({page, mode, workerCan, decodes}) {
     // 3D terrain off and on again: the elevation tiles that are loaded stay, so the relief does not go away for a
     // moment and no tile is asked for again. Elevation tiles need OffscreenCanvas in the workers (#778).
     if (!decodes) skip(`[${mode}] 3D terrain off and on again asks for no elevation tile again, and the ground has its height at once`, 'no OffscreenCanvas in workers');
@@ -41,6 +41,42 @@ export default async function elevationAndHash({page, mode, decodes}) {
         page.off('request', count); page.off('requestfinished', ended); page.off('requestfailed', ended);
         check(`[${mode}] 3D terrain off and on again asks for no elevation tile again, and the ground has its height at once`,
             first > 0 && asked.length === first && toggled.off && toggled.on && toggled.elevation > 1000, JSON.stringify({first, later: asked.length - first, ...toggled}));
+    }
+    // A worker map with 3D terrain draws nothing while it waits for the elevation tile at its center (the hold of up to
+    // 3 s), and it answers the questions of the watch in that hold: it stays in the worker when its first frame comes
+    // after the 5 s of the watch (#4836). The engine of a loaded runner starts about a second late. Here the page posts
+    // the message that starts the engine, and each message after it, 1.5 s late, so that the hold ends after the watch has
+    // asked its 5th question; the elevation tiles come after 6 s. The precondition, a first frame after 4.3 s, is checked
+    // apart. The check uses its own page, because after a move each later map of a page starts on the main thread (#4196).
+    if (mode === 'worker' && workerCan && decodes) {
+        const own = await browser.newPage({viewport: {width: 600, height: 400}}), said = [];
+        own.on('console', m => { if (/E798/.test(m.text())) said.push(m.text()); });
+        await own.route(`${origin}/terrain-hold.html`, r => r.fulfill({contentType: 'text/html', body: '<!doctype html><meta charset="utf-8"><body style="margin:0">'}));
+        await own.route(/tiles\.mapterhorn\.com/, async r => { await new Promise(go => setTimeout(go, 6000)); await r.continue().catch(() => {}); });
+        await own.goto(`${origin}/terrain-hold.html`);
+        const held = await own.evaluate(async () => {
+            const post = Worker.prototype.postMessage, late = new WeakMap();
+            Worker.prototype.postMessage = function (...args) {
+                let queue = late.get(this);
+                if (!queue && args[0]?.role === 'engine') {
+                    late.set(this, queue = [args]);
+                    setTimeout(() => { for (const a of queue.splice(0)) post.apply(this, a); queue.sent = true; }, 1500);
+                } else if (queue && !queue.sent) queue.push(args);
+                else post.apply(this, args);
+            };
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:400px;height:300px'}));
+            const t0 = performance.now(), m = new mod.Map({container: el, renderer: 'worker', attributionControl: false, center: [7.6586, 45.9763], zoom: 12.4, pitch: 60, style: {version: 8,
+                sources: {dem: {type: 'raster-dem', tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'], encoding: 'terrarium', tileSize: 512, maxzoom: 12}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'relief', type: 'hillshade', source: 'dem'}], terrain: {source: 'dem', exaggeration: 1.5}}});
+            const first = await new Promise(r => { m.once('render', () => r(Math.round(performance.now() - t0))); setTimeout(() => r('no render within 15 s'), 15000); });
+            // (The watch decides by its 10th second at the latest.)
+            await new Promise(r => setTimeout(r, Math.max(2500, 11000 - (performance.now() - t0))));
+            return {first, renderer: m.renderer};
+        });
+        await own.close();
+        check(`[${mode}] a map with 3D terrain whose elevation tiles come after 6 s stays in the worker, also when its first frame comes after 5 s (#4836)`,
+            held.first >= 4300 && held.renderer === 'worker' && !said.length, (held.first >= 4300 ? '' : '(the precondition failed: no first frame after 4.3 s) ') + JSON.stringify({...held, said}));
     }
     // setCenterElevation lasts after setCenterClampedToGround(false), as in MapLibre GL JS, and the engine keeps it (#897).
     // While the center is clamped, the call warns once and the center stays on the ground.
