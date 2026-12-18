@@ -24,7 +24,7 @@ export {fetchTile, newPMCache} from './tiles/tile-fetch.ts';
 export {withTimeout} from './tiles/requests.ts';
 export {buildTile, earcut, eachPolygon, overlaps, toGL} from './tiles/tile.ts';
 export {decodeVectorTile} from './tiles/mvt.ts';
-export {GEOJSON_LAYER} from './tiles/geojson.ts';
+export {GEOJSON_LAYER} from './geo/geo.ts';
 export {VARIANT} from './style/markers.ts';
 export {BASELINE, EM, RTL, RUNS, UPRIGHT, graphemes} from './labels/text.ts';
 

@@ -138,4 +138,11 @@ console.log(`info  MapLibre GL JS downloads ${maplibre.toFixed(1)} KB gzip (page
 const dev = withStaticImports('map-jr-gl.dev.js'), mistakes = readdirSync('dist').filter(f => /^map-jr-gl-mistakes-.*\.js$/.test(f));
 console.log(`info  page script of the development build, up front: ${gz(dev).toFixed(1)} KB gzip (${Math.round((gz(dev) - gz(page)) * 1024)} bytes more), and ${gz(mistakes).toFixed(1)} KB gzip of checks on demand`);
 for (const f of unknownChunks) { ok = false; console.error(`OVER  ${f}: a chunk that loads on demand and has no line in scripts/size-check.mjs. Add its name to KNOWN_CHUNKS (ceiling 12 KB).`); }
+// A part of src/engine/parts.ts loads on demand, also with the engine on the main thread. An import of a name from its file
+// (a constant, for example) puts the whole chunk into the files that the engine loads up front: the constants of
+// GeoJSON did that with 4.8 KB of geojson.ts until #4837.
+const PART_CHUNK = /^map-jr-gl-(geojson|dem|pmtiles|within|globe|reproject|subdivide|layers-more|engine-query|color-names|mlt|projection-handler|debug-draw|round-corners|roof-shapes|vertical|space|animate)-[\w-]{8}\.js$/;
+const staticParts = [...engine].filter(f => PART_CHUNK.test(f));
+for (const f of staticParts) console.error(`FAIL  ${f}: the engine on the main thread imports this part when it loads. Import the names that the engine needs from a file that it loads anyway, and load the part with part() of src/engine/parts.ts.`);
+if (staticParts.length) process.exit(1);
 if (!ok) { console.error('The built library is larger than a limit. Make it smaller. The limit of the download is 42% of MapLibre GL JS; a change of a limit or of a ceiling needs the owner.'); process.exit(1); }
