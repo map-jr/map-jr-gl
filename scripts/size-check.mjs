@@ -145,4 +145,12 @@ const PART_CHUNK = /^map-jr-gl-(geojson|dem|pmtiles|within|globe|reproject|subdi
 const staticParts = [...engine].filter(f => PART_CHUNK.test(f));
 for (const f of staticParts) console.error(`FAIL  ${f}: the engine on the main thread imports this part when it loads. Import the names that the engine needs from a file that it loads anyway, and load the part with part() of src/engine/parts.ts.`);
 if (staticParts.length) process.exit(1);
+// The page loads the code of the camera of a globe or of a flat projection (globe.ts, reproject.ts) on demand, also
+// when the worker draws. That code loads no chunk of the engine with it: an import of gl.ts in globe.ts loaded about
+// 78 KB of engine chunks on the page of every globe map until #4839.
+const pages = new Set(['map-jr-gl.js', 'map-jr-gl.dev.js', 'map-jr-gl-maplibre-compat.js', 'map-jr-gl-maplibre-compat.dev.js'].flatMap(f => [...withStaticImports(f)]));
+const cameraExtra = readdirSync('dist').filter(f => /^map-jr-gl-(globe|reproject)-[\w-]{8}\.js$/.test(f))
+    .flatMap(f => [...withStaticImports(f)].filter(g => g !== f && !pages.has(g) && !/^map-jr-gl-flat-of-[\w-]{8}\.js$/.test(g)).map(g => [f, g]));
+for (const [f, g] of cameraExtra) console.error(`FAIL  ${f} imports ${g} when it loads: the page loads it for the camera of the projection. Import types only from the engine, and let the renderer pass what the drawing needs.`);
+if (cameraExtra.length) process.exit(1);
 if (!ok) { console.error('The built library is larger than a limit. Make it smaller. The limit of the download is 42% of MapLibre GL JS; a change of a limit or of a ceiling needs the owner.'); process.exit(1); }
