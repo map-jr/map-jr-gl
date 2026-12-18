@@ -618,23 +618,41 @@ export class Transform {
     /**
      * With 3D terrain: the share of the way from the camera to the point `h` m high at (mx, my) at which the ground first
      * rises above the line of sight, or 1 when it does not. The walk tests 40 points up to the share `end` of the way and
-     * lets the ground rise `slack` times the height of the camera above the line.
+     * lets the ground rise `slack` times the height of the camera above the line. With `deep`, it also looks between two
+     * points where the line of sight is so close to the ground that a ridge as steep as 2 in 1 can rise above it there,
+     * halving the step up to `deep` times, so that it finds a narrow ridge that the line of sight grazes (#4844).
      */
-    blocked(mx: number, my: number, h: number, slack: number, end: number): number {
+    blocked(mx: number, my: number, h: number, slack: number, end: number, deep = 0): number {
         if (!this.heightAt || this.pitch < 1 || this.globeness) return 1;
         const p = this.pitch * Math.PI / 180, d = this.cameraDistance, ws = this.worldSize, ppm = this.pixelsPerMetre, a = this.angle;
         // The camera sits back from the map center along the view direction, above the ground there.
         const back = d * Math.sin(p) / ws, camX = this.mx + Math.sin(a) * back, camY = this.my + Math.cos(a) * back;
         const camH = this.elevation + d * Math.cos(p) / ppm, lift = (camH - this.elevation) * slack;
-        const above = (t: number) => this.heightAt!(camX + (mx - camX) * t, camY + (my - camY) * t) > camH + (h - camH) * t + lift;
+        // (`gap`: how far the line of sight is above the ground at the share `t` of the way, in meters; below 0 where the
+        // ground hides it. `rise`: how fast `gap` can fall along the way at most, with ground as steep as 2 in 1.)
+        const gap = (t: number) => camH + (h - camH) * t + lift - this.heightAt!(camX + (mx - camX) * t, camY + (my - camY) * t);
+        const rise = 2 * Math.hypot(mx - camX, my - camY) * ws / ppm + Math.abs(camH - h);
         // (The line of sight is above the highest ground in view up to the share `from` of the way: the walk tests no point there.)
         const top = this.groundRange?.[1], from = top !== undefined && camH > h ? (camH + lift - top) / (camH - h) : 0;
+        // (`lo`: the last point before the hit at which the line of sight is clear.)
+        let lo = 0;
+        const between = (a: number, ga: number, b: number, gb: number, k: number): number => {
+            if (!k || ga + gb >= rise * (b - a)) return 1;
+            const m = (a + b) / 2, gm = gap(m);
+            if (gm < 0) { lo = a; return m; }
+            const t = between(a, ga, m, gm, k - 1);
+            return t < 1 ? t : between(m, gm, b, gb, k - 1);
+        };
+        let prev = -1, gp = 0;
         for (let i = 1; i < 40; i++) {
             const t = i / 40 * end;
-            if (t <= from || !above(t)) continue;
-            // (The place where the ground rises is found between the last two points, to a 1/1280 of the way.)
-            let lo = (i - 1) / 40 * end, hi = t;
-            for (let j = 0; j < 5; j++) { const m = (lo + hi) / 2; if (above(m)) hi = m; else lo = m; }
+            if (t <= from) continue;
+            const g = gap(t);
+            let hi = g < 0 ? (lo = prev < 0 ? (i - 1) / 40 * end : prev, t) : 1;
+            if (hi === 1 && deep && prev >= 0) hi = between(prev, gp, t, g, deep);
+            if (hi === 1) { prev = t; gp = g; continue; }
+            // (The place where the ground rises is found between the last clear point and the hit, to 1/32 of that step.)
+            for (let j = 0; j < 5; j++) { const m = (lo + hi) / 2; if (gap(m) < 0) hi = m; else lo = m; }
             return hi;
         }
         return 1;
