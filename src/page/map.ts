@@ -602,9 +602,9 @@ export class Map {
         if (restyled === this.restyled) this.resolved = first;
         this.warnUnsupported(this.resolved.unsupported);
         this.checkProjection();
-        const tr = this.tr;
+        const tr = this.tr, preloaded = this.keepLayers(this.resolved);
         const engineOptions = {
-            style: {...this.resolved, ...this.fades(), flat: flatSpec(this.resolved.projection?.type)}, width: tr.width, height: tr.height, dpr: this.dpr, fontFamily: o.fontFamily ?? DEFAULT_FONT, fonts: fontFaces(o.fonts, document.baseURI),
+            style: {...this.resolved, ...this.fades(), preload: preloaded, flat: flatSpec(this.resolved.projection?.type)}, width: tr.width, height: tr.height, dpr: this.dpr, fontFamily: o.fontFamily ?? DEFAULT_FONT, fonts: fontFaces(o.fonts, document.baseURI),
             center: [tr.lng, tr.lat] as [number, number], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll,
             minZoom: tr.minZoom, maxZoom: tr.maxZoom, maxPitch: tr.maxPitch, worldCopies: tr.worldCopies, antialias: o.antialias, grid: o.loadingGrid, scale: scaleOf(o.scaleFactor),
             // (A new engine, after a fall back or a restart too, gets the rules with the style: otherwise its first tiles
@@ -1828,14 +1828,23 @@ export class Map {
         queueMicrotask(() => { this.restyleQueued = false; if (this.rawStyle && !this.removed) this.resolveRestyle(); });
     }
     private restyleQueued = false;
+    /** Whether the tiles build the layer `l` also while it is hidden: the page changes its visibility, or its source has `preload: true` (#4862; see `layerRules`). */
+    private builtHidden(l: {id: string; source?: string}) { return this.toggled.has(l.id) || !!l.source && this.rawStyle?.sources?.[l.source]?.preload === true; }
+    /** Marks the layers of `style` that `builtHidden` names with `keep`, and returns the sources with `preload: true` (#4862). */
+    private keepLayers(style: ResolvedStyle) {
+        const preload = Object.keys(style.sources).filter(id => this.rawStyle?.sources?.[id]?.preload === true);
+        if (this.toggled.size || preload.length) style.layers = style.layers.map(l => this.builtHidden(l) ? {...l, keep: true} : l);
+        return preload;
+    }
     private resolveRestyle() {
         const turn = this.restyles;
         // A source whose rules changed is not loaded until the engine says so. The other sources keep their state.
         const texts: Record<string, string> = Object.create(null), was = this.sourceRules, versions: Record<string, number> = Object.create(null);
-        for (const l of this.rawStyle.layers ?? []) if (l.source) texts[l.source] = (texts[l.source] ?? '') + JSON.stringify(layerRules(l, this.toggled.has(l.id)));
+        for (const l of this.rawStyle.layers ?? []) if (l.source) texts[l.source] = (texts[l.source] ?? '') + JSON.stringify(layerRules(l, this.builtHidden(l)));
         this.sourceRules = new globalThis.Map();
         for (const [id, src] of Object.entries<any>(this.rawStyle.sources ?? {})) {
-            const old = was.get(id), text = JSON.stringify({...src, data: 0}) + texts[id], same = old?.text === text && old.data === src.data;
+            // (`preload` is left out: a change of it loads nothing again, and the layers that it keeps are in `texts`.)
+            const old = was.get(id), text = JSON.stringify({...src, data: 0, preload: 0}) + texts[id], same = old?.text === text && old.data === src.data;
             this.sourceRules.set(id, {text, data: src.data, v: versions[id] = same ? old.v : ++this.sourceVersion});
             if (!same) this.loadedSources.delete(id);
         }
@@ -1869,9 +1878,9 @@ export class Map {
             this.resolved = style;
             this.restyled = turn;
             this.checkProjection();
-            if (this.toggled.size) style.layers = style.layers.map(l => this.toggled.has(l.id) ? {...l, keep: true} : l);
+            const preload = this.keepLayers(style);
             const [bytes, buffers] = this.renderer === 'worker' ? geoBytes(data) : [];
-            this.post({type: 'style', style: {...style, sources, ...this.fades(), flat: flatSpec(style.projection?.type)}, reload, versions, data, bytes, instant: this.newStyle && this.instant, turn}, buffers);
+            this.post({type: 'style', style: {...style, sources, ...this.fades(), preload, flat: flatSpec(style.projection?.type)}, reload, versions, data, bytes, instant: this.newStyle && this.instant, turn}, buffers);
             this.sendGeo();
             this.styleEvents(this.newStyle);
             this.newStyle = false;

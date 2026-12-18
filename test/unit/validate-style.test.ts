@@ -156,6 +156,12 @@ test('a contour source passes the check, and a wrong value or an unknown propert
     assert.deepEqual(run({type: 'contour', source: 'd', multiplier: 'x', extra: 1}), ['sources.c.multiplier: number expected, string found', 'sources.c: unknown property "extra"']);
 });
 
+// `preload` of a source is an option of this library (#4862): a boolean on a vector, raster, raster-dem or geojson source.
+test('preload of a source passes the check as a boolean, and another value or another type of source is reported', () => {
+    const run = (sources: object) => { const out: string[] = []; validateStyle({sources, layers: []} as never, (where, why) => out.push(`${where}: ${why}`)); return out; };
+    assert.deepEqual(run({v: {type: 'vector', tiles: ['https://example.com/{z}/{x}/{y}.pbf'], preload: true}, r: {type: 'raster', tiles: ['https://example.com/{z}/{x}/{y}.png'], preload: false}, d: {type: 'raster-dem', tiles: ['https://example.com/{z}/{x}/{y}.png'], preload: true}, g: {type: 'geojson', data: fc, preload: true}}), []);
+    assert.deepEqual(run({g: {type: 'geojson', data: fc, preload: 'yes'}, i: {type: 'image', url: 'https://example.com/i.png', coordinates: [[0, 1], [1, 1], [1, 0], [0, 0]], preload: true}}), ['sources.g.preload: boolean expected, string found', 'sources.i: unknown property "preload"']);
+});
 test('src/style/style-spec-values.ts is what scripts/style-spec-values.mjs writes', async () => {
     const {source} = await import('../../scripts/style-spec-values.mjs');
     assert.equal(readFileSync(new URL('../../src/style/style-spec-values.ts', import.meta.url), 'utf8'), source(), 'Run node scripts/style-spec-values.mjs.');
