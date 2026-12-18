@@ -1782,7 +1782,10 @@ new function as a change, so a framework can pass a new function in each render.
 | `'main'` | On the main thread. |
 
 A map that draws in a worker moves to the main thread when the worker does not draw or answer within 5 seconds while
-the page is visible. It also moves later, when the worker leaves a question of the map unanswered for more than 10
+the page is visible. A worker that holds back its first frame gets 10 seconds instead: a map with 3D terrain waits up to
+3 seconds for the elevation tile at its center, and a new style waits up to 2 seconds for its tiles.
+
+A map also moves later, when the worker leaves a question of the map unanswered for more than 10
 seconds in which the page is visible.
 
 In Safari 27.2 on a macOS CI runner, every map that draws in a worker moves in this way. After a move, each new map of the page that makes
