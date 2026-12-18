@@ -153,6 +153,33 @@ export default async function elevationAndHash({page, mode, workerCan, decodes})
         }
         check('[main] compat: with 3D terrain at pitch 75, the center has the height of MapLibre GL JS, read from the elevation tiles of the coarser ground tile there (#4849)',
             tilted.jr.length === 2 && tilted.jr.every((h, i) => Math.abs(h - tilted.ml[i]) <= 0.01) && tilted.ml[0] !== tilted.ml[1], JSON.stringify(tilted));
+        // With elevation tiles of 512 pixels, the terrain tiles of MapLibre GL JS have twice that size, so they are one level
+        // coarser than with tiles of 256 pixels, and so are the elevation tiles that they read (#4856). Each elevation tile
+        // is a ramp from 0 to 255.5 m over its 512 pixels.
+        const wide = {};
+        for (const lib of ['ml', 'jr']) {
+            wide[lib] = await page.evaluate(async lib => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const dem = Object.assign(document.createElement('canvas'), {width: 512, height: 512}), d = dem.getContext('2d');
+                for (let x = 0; x < 512; x++) { d.fillStyle = `rgb(128,${x >> 1},${(x & 1) * 128})`; d.fillRect(x, 0, 1, 512); } // x / 2 meters in the terrarium encoding
+                const out = [];
+                for (const pitch of [0, 75]) {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:512px;height:512px'}));
+                    const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [11.52517, 47.34487], zoom: 13, pitch, maxPitch: 85,
+                        style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [dem.toDataURL('image/png')], encoding: 'terrarium', tileSize: 512, maxzoom: 14}},
+                            terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'relief', type: 'hillshade', source: 'dem'}]}});
+                    const idle = () => new Promise(r => { m.once('idle', r); m.triggerRepaint(); setTimeout(r, 8000); });
+                    try {
+                        await idle(); await idle();
+                        out.push(Math.round(m.getCenterElevation() * 1000) / 1000);
+                    } finally { m.remove(); el.remove(); }
+                }
+                return out;
+            }, lib);
+        }
+        check('[main] compat: with 3D terrain and elevation tiles of 512 pixels at zoom 13, the center has the height of MapLibre GL JS at pitch 0 and 75 (#4856)',
+            wide.jr.length === 2 && wide.jr.every((h, i) => Math.abs(h - wide.ml[i]) <= 0.01) && wide.ml[0] > 0, JSON.stringify(wide));
     }
     // A center below sea level that is set back in the same task lifts the camera whether or not a frame comes between
     // the two calls, as in MapLibre GL JS, where `setCenterElevation` lifts it at once (#3602). The main API applies the
