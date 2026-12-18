@@ -62,11 +62,11 @@ export class EngineTransform extends Transform {
         // (`t`: the share of the way from the camera at which the ground hides the line of sight, so `t * depth` is the
         // depth of the ground at that pixel.)
         const opacity = (t: number) => 1 - clamp((k * (1 / t - 1) - 0.0001) * 500, 0, 1);
-        const at = opacity(this.blocked(mx, my, h, 0, 1));
+        const at = opacity(this.blocked(mx, my, h, 0, 1, 5));
         if (at > 0.95) return 1;
         // (That point is the anchor moved along the up of the screen, which leans toward the far side of the map: `w` world pixels.)
         const p = this.pitch * Math.PI / 180, a = this.angle, w = 0.005 * this.height * depth / this.cameraDistance, s = w * Math.cos(p) / this.worldSize;
-        return (at + opacity(this.blocked(mx - Math.sin(a) * s, my - Math.cos(a) * s, h + w * Math.sin(p) / this.pixelsPerMetre, 0, 1))) / 2;
+        return (at + opacity(this.blocked(mx - Math.sin(a) * s, my - Math.cos(a) * s, h + w * Math.sin(p) / this.pixelsPerMetre, 0, 1, 5))) / 2;
     }
 
     /**

@@ -84,6 +84,20 @@ test('a label that 3D terrain hides keeps its room, so the label after it at the
     assert.equal(behindRidge(undefined, 2).placed, 1);
 });
 
+test('a narrow ridge between the points of a walk of 40 hides a label behind it (#4844)', () => {
+    const tr = new Transform();
+    tr.width = 800; tr.height = 600;
+    tr.set([lngOf(tx + 0.5), latOf(ty + 0.5)], z, 0, 60);
+    // A ridge with slopes of 3 in 2 between the 19th and the 20th of 40 points of the way from the camera to the center,
+    // whose top is 1% of the camera's height above the line of sight there.
+    const camH = tr.cameraDistance * Math.cos(Math.PI / 3) / tr.pixelsPerMetre, back = tr.cameraDistance * Math.sin(Math.PI / 3) / tr.worldSize, my0 = tr.my;
+    const at = 0.4875, peak = camH * (1 - at) + camH * 0.01, m = tr.worldSize / tr.pixelsPerMetre;
+    tr.heightAt = (_mx: number, my: number) => Math.max(0, peak - 1.5 * Math.abs(my - (my0 + back * (1 - at))) * m);
+    const depth = tr.projectTile(id, 2048, 2048)[2];
+    assert.equal(tr.blocked(tr.mx, tr.my, 0, 0, 1), 1, 'a walk of 40 points misses the ridge');
+    assert.equal(tr.seen(tr.mx, tr.my, undefined, depth), 0);
+});
+
 /** How many labels are placed of a point at `lat` on the globe at zoom 1 that looks at 0°, 0°, lifted by `lift` m (#3129). */
 function onGlobe(lat: number, lift?: number) {
     const layer = compileLayer({id: 'p', type: 'symbol', source: 'g', layout: {'text-field': 'x', ...lift === undefined ? {} : {'symbol-height-offset': lift}}})!;
