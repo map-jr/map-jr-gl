@@ -1783,10 +1783,11 @@ new function as a change, so a framework can pass a new function in each render.
 
 A map that draws in a worker moves to the main thread when the worker does not draw or answer within 5 seconds while
 the page is visible. A worker that holds back its first frame gets 10 seconds instead: a map with 3D terrain waits up to
-3 seconds for the elevation tile at its center, and a new style waits up to 2 seconds for its tiles. The seconds in
-which the worker waits for the browser to give it its WebGL context do not count, up to 30 seconds. The browser gives
-the context when the GPU has done the work that was queued before it, which took up to 15 seconds after a map with 3D
-terrain in a browser that draws WebGL in software.
+3 seconds for the elevation tile at its center, and a new style waits up to 2 seconds for its tiles.
+
+The seconds in which the worker waits for the browser to give it its WebGL context do not count, up to 30 seconds. The
+browser gives the context when the GPU has done the work that was queued before it, which took up to 15 seconds after a
+map with 3D terrain in a browser that draws WebGL in software.
 
 A map also moves later, when the worker leaves a question of the map unanswered for more than 10
 seconds in which the page is visible.
