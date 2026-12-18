@@ -808,6 +808,8 @@ export class Map {
     private drew = false;
     /** The number of the last `ping` that the engine has answered. */
     private pong = 0;
+    /** The engine of the last start has answered a `ping` in the hold before its first frame (#4836). */
+    private holdSeen = false;
     private lostAt = 0;
     /** The engine reported that a part of the worker did not load (E31846): it can draw nothing, and that error is the reason (#2026). */
     private partFailed = false;
@@ -828,22 +830,26 @@ export class Map {
      * it. The frames after the first blocked its worker for 3.2 s and for more than 4 s in two runs while the questions
      * waited, and a move to this thread would compile the same programs again; #3541.)
      *
+     * An engine that answers a question in the hold before its first frame (3D terrain waits up to 3 s for the height
+     * at the center, a new style up to 2 s for its tiles) is working: it gets `2 * limit` seconds for its first frame and
+     * an answer after it. A hold ends by itself, so an engine that then still draws nothing moves all the same (#4836).
+     *
      * A second counts only while the page is visible and the map has a size, because an engine draws no frame without
      * them. The clock is a timer and not the frames of the page.
      */
     private watch(limit = 0) {
         const turn = ++this.watchTurn;
-        this.drew = false;
+        this.drew = this.holdSeen = false;
         this.pong = 0;
         // (`atFrame`: the questions that went out before the first frame was seen. The question `pong + 1` went out `n - pong` seconds ago.)
         let n = 0, atFrame = 0;
         if (__DEV__) this.note('watch', {limit, renderer: this.renderer});
         const tick = () => {
-            if (__DEV__) this.note('tick', {drew: this.drew, pong: this.pong, asked: n, replaced: turn !== this.watchTurn, hidden: document.hidden, width: this.tr.width, height: this.tr.height});
+            if (__DEV__) this.note('tick', {drew: this.drew, holdSeen: this.holdSeen, pong: this.pong, asked: n, replaced: turn !== this.watchTurn, hidden: document.hidden, width: this.tr.width, height: this.tr.height});
             if (turn !== this.watchTurn || this.removed) return;
             if (!document.hidden && this.tr.width && this.tr.height) {
                 if (this.drew) atFrame ||= n;
-                if (n >= limit && (!this.drew || this.pong <= atFrame || n - this.pong > 2 * limit)) { this.contextLost(true); return; }
+                if (n >= limit && ((!this.drew || this.pong <= atFrame) && n >= (this.holdSeen ? 2 * limit : limit) || n - this.pong > 2 * limit)) { this.contextLost(true); return; }
                 this.send(++n >= 3 * limit ? {type: 'ping', n, now: true} : {type: 'ping', n});
             }
             setTimeout(tick, 1000);
@@ -1100,6 +1106,7 @@ export class Map {
             if (this.geoPending.has(e.source) && this.restyled === this.restyles) this.sendGeo();
         } else if (e.type === 'pong') {
             this.pong = e.n;
+            if (e.hold) this.holdSeen = true;
         } else if (e.type === 'beforeFrame') {
             // (For the images with `render()` of the compat entry, #2128. A throw goes to `error` after the frame, which must
             // not stop, #2278. The pixels are sent at once, so that the main renderer draws them in this frame.)

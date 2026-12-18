@@ -164,7 +164,7 @@ export type EngineEvent =
     /** The tile workers have indexed the data of the last `geojson` command for this source. The page sends the next data then. */
     | {type: 'geojsonDone'; source: string}
     /** The engine still takes commands and runs its animation frames, and has its context, after the `ping` command with this number. */
-    | {type: 'pong'; n: number}
+    | {type: 'pong'; n: number; hold?: true}
     /** The browser took the WebGL context away (for example, a phone that needs the memory). The page starts the map again. */
     | {type: 'contextlost'}
     /** A question to the page about one request. */
@@ -1790,9 +1790,9 @@ export class Engine {
      * A repaint for any other reason (a command, a tile that arrives, a timer) makes the planned frame a usual one, which
      * calls `render()`, as MapLibre GL JS does in every frame (#2315).
      */
-    /** Answers the last `ping` while the context is there. */
-    private pong() {
-        if (this.pinged && !this.removed && !this.renderer.gl.isContextLost()) { this.emit({type: 'pong', n: this.pinged}); this.pinged = 0; }
+    /** Answers the last `ping` while the context is there. `hold`: the frame of the answer is one of the hold before the first frame (#4836). */
+    private pong(hold?: boolean) {
+        if (this.pinged && !this.removed && !this.renderer.gl.isContextLost()) { this.emit({type: 'pong', n: this.pinged, hold: hold || undefined}); this.pinged = 0; }
     }
     private extraFrame() { if (!this.scheduled) { this.repaint(); this.skipPreFrame = true; } }
     /** The count of the calls of `repaint`, and its value when the last frame started: a frame that a resize draws at once also serves the calls before it. */
@@ -3021,8 +3021,9 @@ export class Engine {
         // comes only for a frame that was drawn (#3946). The map is busy during the hold, so it is not idle either.
         if (!this.renderer.gl.isContextLost()) {
             if (!hold && (this.reportFrames || !this.drew)) { this.drew = true; this.emit({type: 'frame'}); }
-            // (The answer to `ping`: this worker still takes messages and still draws.)
-            this.pong();
+            // (The answer to `ping`: this worker still takes messages and still draws. An answer from the hold before the
+            // first frame says so, and the watch of the page then waits longer for that frame; #4836.)
+            this.pong(hold && !this.drew);
             // (The bitmap is copied when `convertToBlob` is called, before the drawing buffer goes to the page and is cleared.
             // WebKit gives blank pixels for the canvas of the page whose control went to a worker; #965.)
             for (const c of this.shots.splice(0)) (this.canvas as OffscreenCanvas).convertToBlob({type: c.mime, quality: c.quality})
