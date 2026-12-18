@@ -810,6 +810,8 @@ export class Map {
     private pong = 0;
     /** The engine of the last start has answered a `ping` in the hold before its first frame (#4836). */
     private holdSeen = false;
+    /** The worker of the last start waits for its WebGL context: it said `context`, and nothing after it (#4831). */
+    private contextWait = false;
     private lostAt = 0;
     /** The engine reported that a part of the worker did not load (E31846): it can draw nothing, and that error is the reason (#2026). */
     private partFailed = false;
@@ -835,19 +837,22 @@ export class Map {
      * an answer after it. A hold ends by itself, so an engine that then still draws nothing moves all the same (#4836).
      *
      * A second counts only while the page is visible and the map has a size, because an engine draws no frame without
-     * them. The clock is a timer and not the frames of the page.
+     * them. Nor does a second in which a worker waits for the browser to give it its WebGL context (`context`), up to
+     * `6 * limit` seconds: the browser gives it when the GPU has done the work that was queued before, which took 5 to 15 s
+     * after a map with 3D terrain in software GL (#4831). The clock is a timer and not the frames of the page.
      */
     private watch(limit = 0) {
         const turn = ++this.watchTurn;
-        this.drew = this.holdSeen = false;
+        this.drew = this.holdSeen = this.contextWait = false;
         this.pong = 0;
-        // (`atFrame`: the questions that went out before the first frame was seen. The question `pong + 1` went out `n - pong` seconds ago.)
-        let n = 0, atFrame = 0;
+        // (`waited`: the seconds in which the worker waited for its context. `atFrame`: the questions that went out before the first frame was seen. The question `pong + 1` went out `n - pong` seconds ago.)
+        let n = 0, atFrame = 0, waited = 0;
         if (__DEV__) this.note('watch', {limit, renderer: this.renderer});
         const tick = () => {
             if (__DEV__) this.note('tick', {drew: this.drew, holdSeen: this.holdSeen, pong: this.pong, asked: n, replaced: turn !== this.watchTurn, hidden: document.hidden, width: this.tr.width, height: this.tr.height});
             if (turn !== this.watchTurn || this.removed) return;
-            if (!document.hidden && this.tr.width && this.tr.height) {
+            if (this.contextWait && waited < 6 * limit) waited++;
+            else if (!document.hidden && this.tr.width && this.tr.height) {
                 if (this.drew) atFrame ||= n;
                 if (n >= limit && ((!this.drew || this.pong <= atFrame) && n >= (this.holdSeen ? 2 * limit : limit) || n - this.pong > 2 * limit)) { this.contextLost(true); return; }
                 this.send(++n >= 3 * limit ? {type: 'ping', n, now: true} : {type: 'ping', n});
@@ -1043,6 +1048,8 @@ export class Map {
     protected holdIdle() { return false; }
     private onEngineEvent(e: EngineEvent) {
         if (__DEV__ && e.type !== 'camera' && e.type !== 'heights' && e.type !== 'result') this.note('engine: ' + e.type, e.type === 'pong' ? e.n : e.type === 'idle' ? {seq: e.seq, expected: this.seq} : e.type === 'frame' ? {first: !this.drew} : e.type === 'error' ? e.message : undefined);
+        // (Each message after `context` comes from an engine that has its context.)
+        this.contextWait = e.type === 'context';
         if (e.type === 'camera') {
             // Compared with the last camera that the engine reported, not with `this.tr`: jumpTo writes `this.tr` in advance.
             const was = this.seen ?? this.tr, late = (e.seq ?? Infinity) <= this.axesEnded, zoomed = e.zoom !== was.zoom && !late;

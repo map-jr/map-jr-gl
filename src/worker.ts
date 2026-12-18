@@ -191,7 +191,9 @@ scope.onmessage = e => {
             if (ev.data > 0) { lag = ev.data - sent; if (frames > 1) seen(); else { frames = 0; engine?.release(); } }
             else if (ev.data.role === 'part') given(ev.data.name).done(ev.data.code); else after(ev.data.style, () => engine?.command(ev.data));
         };
-        after(m.options.style, () => { try { engine = new Engine(m.canvas, m.options, m.ports.map((p: MessagePort) => new PortBackend(p)), emit); engine.ahead = ahead; } catch (err) { fatal(err as Error); } });
+        // (The browser gives the context when the GPU has done the work queued before, which took 5 to 15 s after a map with
+        // 3D terrain in software GL: the page knows from this message that the worker waits for the GPU; #4831.)
+        after(m.options.style, () => { scope.postMessage({type: 'context'}); try { engine = new Engine(m.canvas, m.options, m.ports.map((p: MessagePort) => new PortBackend(p)), emit); engine.ahead = ahead; } catch (err) { fatal(err as Error); } });
     }
 };
 
