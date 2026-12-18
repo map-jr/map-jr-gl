@@ -478,7 +478,7 @@ export class Map {
         // As in MapLibre, `bounds` comes before `center` and `zoom`: the map starts with that area in view.
         // (The padding of the map is in place for the first fit, so that the box fits into the free part; the main API passes it, #1162.)
         if (options.startPadding !== undefined) this.tr.padding = paddingOf(options.startPadding);
-        if (options.bounds) { const fit = this.cameraForBounds(options.bounds, {bearing: options.bearing, ...options.fitBoundsOptions}); this.tr.set([fit.center.lng, fit.center.lat], fit.zoom, options.bearing ?? 0, options.pitch ?? 0); }
+        if (options.bounds) this.fitStart(options);
         // As in MapLibre, `interactive: false` turns every handler off, and `enable()` on one turns it on later (#196).
         // The map still fires its mouse events (#253), and a touch scrolls the page until a handler is enabled.
         const still = options.interactive === false;
@@ -594,7 +594,7 @@ export class Map {
             if (c.center !== undefined || c.zoom !== undefined) this.tr.set(c.center ?? [0, 0], c.zoom ?? 0, c.bearing ?? 0, c.pitch ?? 0, c.roll as number | undefined ?? 0);
         }
         // (`bounds` on a globe, in a flat projection or in a projection of `addProjection` fits again, now in the projection that the map draws: #2776.)
-        if ((this.tr.globe || this.tr.proj.c) && !this.restarting && o.bounds) { const fit = this.cameraForBounds(o.bounds, {bearing: o.bearing, ...o.fitBoundsOptions}); this.tr.set([fit.center.lng, fit.center.lat], fit.zoom, o.bearing ?? 0, o.pitch ?? 0); }
+        if ((this.tr.globe || this.tr.proj.c) && !this.restarting && o.bounds) this.fitStart(o);
         // (A marker that was added before the style has its place in Mercator: the projection of the style moves it.)
         if (this.tr.proj !== MERCATOR) for (const place of this.overlays) place();
         if (this.removed) { giveBack(); return; }
@@ -1724,7 +1724,38 @@ export class Map {
     resize() {
         this.measure();
         this.post({type: 'resize', width: this.tr.width, height: this.tr.height, dpr: this.dpr});
+        // A new size of a map that still has the camera of the first view from the server fits `bounds` again (#4744): to the
+        // first view while it shows, and to the element after the hand-off. A movement of the map ends this.
+        const k = this.kept, tr = this.tr;
+        if (k && (k[0] !== tr.width || k[1] !== tr.height)) {
+            this.kept = undefined;
+            if (k[2] === tr.lng && k[3] === tr.lat && k[4] === tr.zoom) { this.fitStart(this.options); this.jumpTo({center: [tr.lng, tr.lat], zoom: tr.zoom}); }
+        }
         return this;
+    }
+    /** The size of the map and the camera when the map took the camera of the first view from the server (#4744). */
+    private kept?: number[];
+    /**
+     * Sets the camera that fits `bounds` at the start. With a first view from the server in the container, it is the camera
+     * that the first view shows (#4744): the server fits `bounds` to the size of its render, and the picture is scaled to
+     * cover the element, so the map takes the center under the middle of the picture and the zoom of the fit plus that scale.
+     * The hand-off then does not move the map, and on an element of another shape the picture and the map crop the same part of `bounds`.
+     */
+    private fitStart(o: MapOptions) {
+        const tr = this.tr, {width: w, height: h} = tr, fit = () => {
+            const f = this.cameraForBounds(o.bounds!, {bearing: o.bearing, ...o.fitBoundsOptions});
+            tr.set([f.center.lng, f.center.lat], f.zoom, o.bearing ?? 0, o.pitch ?? 0);
+        };
+        const box = (this.container.querySelector('svg[data-map-jr-ssr]') as SVGSVGElement | null)?.viewBox?.baseVal;
+        if (!box?.width || !box.height || !w || !h) return fit();
+        const s = Math.max(w / box.width, h / box.height);
+        tr.width = box.width; tr.height = box.height;
+        fit();
+        // (The middle of the picture is the middle of the element. The map center is off that middle by half of the padding.)
+        const at = tr.unproject(box.width / 2 + (tr.cx - box.width / 2) / s, box.height / 2 + (tr.cy - box.height / 2) / s), zoom = tr.zoom + Math.log2(s);
+        tr.width = w; tr.height = h;
+        tr.set(at, zoom);
+        this.kept = [w, h, tr.lng, tr.lat, tr.zoom];
     }
 
     // ---- style ----

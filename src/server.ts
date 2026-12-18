@@ -1355,8 +1355,8 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
     checkOptions('renderFirstView', o, FIRST_VIEW_OPTIONS);
     // The map keeps the center and the zoom at any size of the element, so the picture is drawn at 1:1, centered and cropped
     // by a box of the element's size. An element that is wider or higher than the render is covered: the picture is scaled
-    // up as little as covers it, and is not letterboxed (#1427). With `bounds` the map fits them to the element, so the
-    // picture is scaled to the element as the fit is, and covers it.
+    // up as little as covers it, and is not letterboxed (#1427). With `bounds` the picture is scaled to cover the element, and
+    // the map starts at the view that it shows (#4744).
     // With a `nonce` the sizes and positions are rules of a style sheet that carries it, and the markup has no `style` attribute, which
     // a Content Security Policy with `style-src 'nonce-…'` blocks (#466). Without a `nonce` they stay `style` attributes. A rule is named
     // by its content, so that two maps with different sizes on one page do not share a class.

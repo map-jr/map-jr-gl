@@ -531,6 +531,11 @@ Two other fields can override `initialView` when the map is created:
 - With [`hash`](#hash), a view in the URL of the page overrides `center`, `zoom`, `bearing`, `pitch` and
   `bounds`. The map then does not fit `bounds`.
 
+With a first view from the server in the element (see [Server rendering](../guide/server-rendering.md)), the map
+does not fit `bounds` to the element at the start. It starts at the center and the zoom that the first view shows, so
+that the hand-off does not move the map. When the size of the element changes after the hand-off, and the map has
+not moved since it started, the map fits `bounds` to the new size.
+
 ## `view` and `onViewChange`
 
 When the description has `view`, the application controls the view. The application stores each view that

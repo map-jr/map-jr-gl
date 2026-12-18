@@ -895,8 +895,10 @@ The SVG is in a box with `position: absolute; inset: 0; overflow: hidden`, and b
 - With `center` and `zoom`, the SVG has the size of `width` and `height` (1:1), and the element crops it. When the
   element is wider or higher than the render, the SVG is scaled up as much as it needs to cover the element, and the
   live map then shows a larger area at the render's zoom.
-- With `bounds`, the SVG is scaled to cover the element. It shows the area that the map shows when the map fits the
-  bounds to an element of the shape of the render.
+- With `bounds`, the SVG is scaled to cover the element. The live map starts at the center and the zoom that the SVG
+  shows, so that the hand-off does not move the map. On an element of another shape than the render, both crop the
+  same part of the bounds. A new size of the element after the hand-off fits the bounds again, unless the map has
+  moved since it started.
 
 The ids of the SVG differ between maps, so two first views can share a page. With a chance of about 1 in 1,296, two
 different first views on one page get the same ids, and parts of the second one are cut off, missing or drawn with

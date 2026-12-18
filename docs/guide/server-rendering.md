@@ -201,12 +201,18 @@ The first view of `renderFirstView` and `renderElement` is placed in the element
   element, and it stays centered. The live map shows the render's zoom, so at the hand-off the view zooms out: the
   map shows a larger area than the first view, and its labels and lines are smaller.
 
-With `bounds`, the map fits the bounds to the element, so its zoom depends on the size of the element. The SVG is
-scaled to the size of the element and covers it, and it stays centered:
+With `bounds`, the server fits the bounds to the size of the render. The SVG is scaled to cover the element, and it
+stays centered. The live map starts at the center and the zoom that the first view shows, so the hand-off does not
+move the map:
 
-- In an element of the shape of the render, the first view shows the same area as the live map.
-- In an element of another shape, the SVG is cropped on one axis, while the live map fits the bounds and shows more
-  on that axis. With `padding`, the scale of the first view can also differ a little from that of the fit.
+- In an element of the shape of the render, the first view and the live map show the bounds as a fit to the element
+  does.
+- In an element of another shape, the SVG is cropped on one axis, and the live map crops the same part of the bounds.
+  For example, a render of 800 by 500 pixels in an element of 512 by 500 pixels shows the middle 512 pixels of the
+  render, at the zoom of the render.
+- When the size of the element changes after the hand-off, and the map has not moved since it started, the map fits
+  the bounds to the new size. After a movement by the user or by code, a new size keeps the center and the zoom, as
+  on any map. A new size before the hand-off scales the SVG, and the live map starts at the view of the scaled SVG.
 
 Set `width` and `height` to the size that the element has on most screens, so that the first view shows what the
 live map shows. A render that is larger than the element costs bytes for the parts that the element crops.

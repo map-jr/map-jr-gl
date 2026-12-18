@@ -8626,6 +8626,60 @@ for (const [entry, renderer, first] of [['main API', 'worker'], ['main API', 'ma
     await page.close();
 }
 
+// With `bounds`, the map takes the camera of the first view from the server (#4744): the first view of 800 x 500 is scaled
+// to cover the element, and the map starts at the center and the zoom that it shows, in an element narrower (512, 622)
+// and wider (1000) than the render, also with a padding on one side. A dot off the center of the bounds is at the same
+// place in the first view and in the map. A new size after the hand-off fits `bounds` to the element, as a map without a
+// first view fits them at that size; after a movement, a new size keeps the camera.
+{
+    const page = await browser.newPage({viewport: {width: 1100, height: 600}});
+    try {
+        await page.goto(`${origin}/bench`);
+        const style = {version: 8, sources: {dot: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [6, 3]}}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#eeeeee'}}, {id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 6, 'circle-color': '#123456'}}]};
+        const {renderFirstView, firstViewOptions} = await import('../dist/server.js'), out = [];
+        for (const [width, padding] of [[512], [622], [1000], [1000, {left: 80, top: 40}]]) {
+            const description = {style, initialView: {bounds: [[-10, -5], [10, 5]]}, attribution: false, ...padding && {padding}};
+            const {html} = await renderFirstView(firstViewOptions(description, {width: 800, height: 500}));
+            out.push(await page.evaluate(async ([html, description, width]) => {
+                document.body.replaceChildren();
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:relative;width:${width}px;height:500px`}));
+                el.innerHTML = html;
+                const box = el.getBoundingClientRect(), r = el.querySelector('svg[data-map-jr-ssr] [fill="#123456"]').getBoundingClientRect();
+                const drawn = [r.x + r.width / 2 - box.x, r.y + r.height / 2 - box.y];
+                const {createMap} = await import('/dist/map-jr-gl.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+                const host = createMap(el, description);
+                for (let i = 0; i < 300 && !(host.state.get().loaded && !el.querySelector('[data-map-jr-ssr]')); i++) await wait(100);
+                const p = host.project([6, 3]), live = [p.x, p.y], o = {width, padding: !!description.padding, drawn: drawn.map(Math.round), live: live.map(Math.round), off: +Math.hypot(drawn[0] - live[0], drawn[1] - live[1]).toFixed(1), loaded: host.state.get().loaded};
+                if (width === 512 && !description.padding) {
+                    // A new size: the fit of a map without a first view at that size.
+                    const zoomAt = async w => {
+                        const other = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:relative;width:${w}px;height:500px`}));
+                        const m = createMap(other, {...description, style: {version: 8, sources: {}, layers: []}});
+                        const z = m.state.get().view.zoom;
+                        m.destroy(); other.remove();
+                        return z;
+                    };
+                    const want = await zoomAt(700), before = host.state.get().view.zoom;
+                    el.style.width = '700px';
+                    for (let i = 0; i < 100 && host.state.get().view.zoom === before; i++) await wait(100);
+                    o.resized = {want: +want.toFixed(3), got: +host.state.get().view.zoom.toFixed(3)};
+                    host.moveTo({zoom: 3});
+                    for (let i = 0; i < 100 && Math.abs(host.state.get().view.zoom - 3) > 1e-6; i++) await wait(100);
+                    el.style.width = '600px';
+                    await wait(1500);
+                    o.moved = +host.state.get().view.zoom.toFixed(3);
+                }
+                host.destroy();
+                return o;
+            }, [html, description, width]));
+        }
+        check('ssr with bounds: the map starts at the view of the first view in elements of 512, 622 and 1000 px for a render of 800 px, a new size after the hand-off fits bounds, and a new size after a movement keeps the camera (#4744)',
+            out.every(o => o.loaded && o.off <= 2) && Math.abs(out[0].resized.got - out[0].resized.want) < 0.01 && out[0].moved === 3, JSON.stringify(out));
+    } catch (e) { check('ssr with bounds: the test run was completed (#4744)', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
 // The first view from the server draws an SDF icon in its icon-color and every icon with its icon-opacity, as the
 // browser shows the SVG (#3186). (The disc of `dot` has a radius of 16 pixels with icon-size 2; `box` is blue.)
 {
