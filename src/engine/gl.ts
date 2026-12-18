@@ -885,6 +885,10 @@ export function skyValues(sky: Sky, zoom: number, pitch: number) {
         opacity: Math.min(1, Math.max(0, (pitch - 60) / 10))};
 }
 
+/** The functions that `drawHalo` of globe.ts reads the style with: globe.ts does not import them, because the page loads it without the engine (#4839). */
+export const HALO_STYLE = {skyValues, lightOnMap, compileProp};
+export type HaloStyle = typeof HALO_STYLE;
+
 /** A color without its alpha. */
 export const opaque = (c: number[]) => { const a = c[3] || 1; return [c[0] / a, c[1] / a, c[2] / a, 1]; };
 
@@ -2384,7 +2388,7 @@ export class GLRenderer {
         // labels and the icons, so that it does not fade the labels near the edge of the globe (#4097). MapLibre GL JS
         // draws it after all layers. (The code of the halo is in the part of the globe, #2596.)
         let halo = !!(s.globe && s.sky);
-        const drawHalo = () => { if (halo) this.globeCode!.drawHalo.call(this, s); halo = false; };
+        const drawHalo = () => { if (halo) this.globeCode!.drawHalo.call(this, s, HALO_STYLE); halo = false; };
         if (s.terrain) {
             s.terrain.code.drawTerrain.call(this, s); s.terrain.code.terrainDepth.call(this, s); this.drawLayers(s, tr, s.items, target, 'buildings');
             drawHalo();
