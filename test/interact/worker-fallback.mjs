@@ -306,6 +306,7 @@ export default async function workerFallback({page, mode, workerCan}) {
             'a worker that stops after its first frame at its first start, with no lost context: the map goes to the main thread after 5 seconds, warns once, and load and idle fire',
             'a worker that stops 3 seconds after its first frame, on a map at rest: the map goes to the main thread, warns once, and load and idle fire (#4393)',
             'a worker whose animation frames stop after 15 seconds stays the engine of its map for 35 seconds more (#4393)',
+            'a worker that waits 8 seconds for its WebGL context stays the engine of its map, and one that never gets it goes to the main thread after 30 seconds (#4831)',
             'a second map after an engine worker that stopped: with the same createWorker, it draws on the main thread at once and starts no engine worker; with another, it draws in a worker (#4196)']) skip(`[worker] ${name}`, noWorkerRender);
     } else if (mode === 'worker') {
         // (One run of a case: the page script returns what it saw. `slowStart` says that the first worker did not draw in time.)
@@ -421,6 +422,33 @@ export default async function workerFallback({page, mode, workerCan}) {
             return out;
         });
         check('[worker] a worker whose animation frames stop after 15 seconds stays the engine of its map for 35 seconds more (#4393)', frames.idle && frames.renderer === 'worker' && frames.warnings === 0, JSON.stringify(frames));
+        // The browser gives a worker its WebGL context when the GPU has done the work that was queued before: after a map
+        // with 3D terrain in software GL, a new worker waited 5 to 15 s (#4831). Those seconds do not count for the watch, up
+        // to 30 s. Here `getContext` in the worker blocks for 8 s (`slow`) or never returns (`never`); the two maps start
+        // together. `first` is the time of the first `render` of the slow map (the precondition: after the 8 s).
+        const asking = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const file = JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js');
+            const blocked = wait => URL.createObjectURL(new Blob([`const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { if (/webgl/.test(kind)) for (const end = performance.now() + ${wait}; performance.now() < end; ); return get.call(this, kind, ...rest); }; importScripts(${file});`], {type: 'text/javascript'}));
+            const slowUrl = blocked(8000), neverUrl = blocked(1e9), warnings = [], warn = console.warn;
+            console.warn = (...a) => warnings.push(a.join(' '));
+            const one = async (url, main) => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+                const start = performance.now(), m = new mod.Map({container: el, style: '/style.json', center: [-74.0065, 40.7085], zoom: 14, attributionControl: false, renderer: 'worker', createWorker: () => new Worker(url)});
+                const first = await new Promise(r => { m.once('render', () => r(Math.round(performance.now() - start))); setTimeout(() => r(null), 60000); });
+                let toMain = null;
+                for (const until = performance.now() + (main ? 60000 : 2000); performance.now() < until && toMain === null; await new Promise(r => setTimeout(r, 200))) if (m.renderer === 'main') toMain = Math.round(performance.now() - start);
+                const out = {first, renderer: m.renderer, toMain};
+                m.remove(); el.remove();
+                return out;
+            };
+            const [slow, never] = await Promise.all([one(slowUrl, false), one(neverUrl, true)]);
+            console.warn = warn;
+            return {slow, never, warnings: warnings.filter(w => /E798/.test(w)).map(w => (/why="([^"]*)"/.exec(w) || [])[1])};
+        });
+        check('[worker] a worker that waits 8 seconds for its WebGL context stays the engine of its map, and one that never gets it goes to the main thread after 30 seconds (#4831)',
+            asking.slow.first >= 8000 && asking.slow.renderer === 'worker' && asking.never.renderer === 'main' && asking.never.toMain >= 30000 && asking.warnings.length === 1
+                && asking.warnings[0] === 'the worker did not draw or answer within 5 seconds', (asking.slow.renderer !== 'worker' || asking.slow.first >= 8000 ? '' : '(the precondition failed: the slow map drew before 8 s) ') + JSON.stringify(asking));
         check('[worker] a second map after an engine worker that stopped: with the same createWorker, it draws on the main thread at once and starts no engine worker; with another, it draws in a worker (#4196)',
             again.first.renderer === 'main' && again.first.ms >= 5000 && again.second.idle && again.second.renderer === 'main' && /did not draw or answer within 5 seconds before/.test(again.second.why ?? '')
                 && again.workersOfSecond === 0 && again.other.idle && again.other.renderer === 'worker', JSON.stringify(again));
