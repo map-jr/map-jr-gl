@@ -12,6 +12,7 @@
  * event of the Vue component, for example `map-click`. Each one bubbles, and the element dispatches it whenever the
  * map fires it, so a listener on the document receives it too, whenever it was added.
  */
+import {whenVisible} from './page/visible.ts';
 import {makeMap, watchHover, type MapDescription, type MapInstance} from './page/host.ts';
 import {logError} from './page/map.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute, type AttributeKind} from './page/element-attributes.ts';
@@ -35,6 +36,12 @@ interface StyleProperty {
      * A new value after the map exists changes the style of the map, as `update` does.
      */
     mapStyle?: MapDescription['style'];
+    /**
+     * Whether the map starts when the element comes into the viewport, not when it is in the page. The attribute `start-on-visible`
+     * sets it. It is read when the map would start: a change after the map exists has no effect.
+     * @default false
+     */
+    startOnVisible?: boolean;
 }
 
 // (On a server there is no `HTMLElement`: the entry can be imported there, and it defines nothing.)
@@ -50,8 +57,15 @@ export class MapJrElement extends Base {
     private firstProp: unknown;
     private first: MapDescription['initialView'];
     private warned = new Set<string>();
+    private waiting: (() => void) | undefined;
+    private seen = false;
 
     static {
+        // (`startOnVisible` is the attribute `start-on-visible`.)
+        Object.defineProperty(this.prototype, 'startOnVisible', {
+            get(this: MapJrElement) { return this.hasAttribute('start-on-visible'); },
+            set(this: MapJrElement, on) { this.toggleAttribute('start-on-visible', !!on); },
+        });
         for (const k of PROPERTIES) Object.defineProperty(this.prototype, k, {
             get(this: MapJrElement) { return this.props[k]; },
             set(this: MapJrElement, v) { this.props[k] = v; this.changed(); },
@@ -98,7 +112,10 @@ export class MapJrElement extends Base {
             if (__DEV__) map ? this.warn(20826) : setTimeout(() => { if (this.isConnected && !this.made && !this.description().style) this.warn(10826); }, 1000);
             return;
         }
-        if (!map) return this.start(spec);
+        if (!map) {
+            if (this.hasAttribute('start-on-visible') && !this.seen) { this.waiting ??= whenVisible(this, () => { this.waiting = undefined; this.seen = true; this.flush(); }); return; }
+            return this.start(spec);
+        }
         // (`initialView` is read when the map is made: the view attributes that change move the map instead.)
         if (this.props.initialView === this.firstProp) spec.initialView = this.first;
         map.update(spec);
@@ -124,6 +141,9 @@ export class MapJrElement extends Base {
     }
 
     private end() {
+        this.waiting?.();
+        this.waiting = undefined;
+        this.seen = false;
         // (The map is destroyed first, so that a listener of `map-remove` gets the event.)
         this.made?.destroy();
         for (const stop of this.stops) stop();

@@ -60,6 +60,7 @@ lists.
 | `onIdle` | `() => void` | | Called each time the camera is still and nothing loads. |
 | `onError` | `(error: Error, info: MapErrorInfo) => void` | | Called with each error of the map. |
 | [`firstView`](#firstview) | `string` | | The first view rendered on a server, as HTML: `html` of the result of `renderFirstView` from `@map-jr/map-jr-gl/server`. |
+| [`startOnVisible`](#startonvisible) | `boolean` | `false` | Whether the map starts when the element comes into the viewport, not when the component mounts. |
 | `className` | `string` | | A CSS class to add to the element, after the class `map-jr-react`. |
 | `style` | `CSSProperties` | | The CSS style of the element, merged over `{position: 'relative', width: '100%', height: '100%'}`. |
 | `children` | `ReactNode` | | Content over the map, and `MapOverlay` elements. |
@@ -203,6 +204,12 @@ export function ZoomToCity() {
   );
 }
 ```
+
+### `startOnVisible`
+
+With `startOnVisible`, the component starts the map when its element is in the viewport (an `IntersectionObserver` with its default
+margin), not when it mounts. The prop is read once, at the mount. The map then starts with the props of the last render.
+A browser without `IntersectionObserver` starts the map at once. Until the map starts, `useMap()` returns `null`.
 
 ### `firstView`
 

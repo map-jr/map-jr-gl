@@ -15,6 +15,7 @@ import type {ImageDecoder} from './tiles/exact-pixels.ts';
 import type {RenderedFeature} from './page/map.ts';
 import type {QueriedFeature} from './tiles/query.ts';
 import {plain} from './plain.ts';
+import {whenVisible} from './page/visible.ts';
 
 /** A description whose fields are the objects behind Vue's reactive objects (a reactive object cannot go to a worker). */
 function unwrapped(spec: MapDescription): MapDescription {
@@ -31,14 +32,17 @@ function unwrapped(spec: MapDescription): MapDescription {
 export function useMapJr(container: MaybeRefOrGetter<HTMLElement | null | undefined>, spec: MaybeRefOrGetter<MapDescription>): {map: ShallowRef<MapInstance | null>; state: ShallowRef<MapState | null>} { return mapIn(container, spec, 'useMapJr()'); }
 
 // `useMapJr` with the name that the warnings give the map: the name that the user wrote.
-function mapIn(container: MaybeRefOrGetter<HTMLElement | null | undefined>, spec: MaybeRefOrGetter<MapDescription>, name: string): {map: ShallowRef<MapInstance | null>; state: ShallowRef<MapState | null>} {
+function mapIn(container: MaybeRefOrGetter<HTMLElement | null | undefined>, spec: MaybeRefOrGetter<MapDescription>, name: string, waits?: () => boolean): {map: ShallowRef<MapInstance | null>; state: ShallowRef<MapState | null>} {
     const host = shallowRef<MapInstance | null>(null), state = shallowRef<MapState | null>(null);
-    let stop: (() => void) | undefined, gone = false;
+    let stop: (() => void) | undefined, stopWaiting: (() => void) | undefined, gone = false;
     // (The map code loads here, with `import()`, so that a component that imports only `MapOverlay`, `MapImage` or
     // `useMapInstance` from this file does not load the map (#159).)
     onMounted(async () => {
         const el = toValue(container);
         if (!el) return;
+        // (With `startOnVisible`, the map code loads when the element is in the viewport, not before.)
+        if (waits?.()) await new Promise<void>(go => { stopWaiting = whenVisible(el, go); });
+        if (gone) return;
         const {makeMap} = await import('./page/vue-host.ts');
         if (gone) return;
         const made = host.value = makeMap(el, unwrapped(toValue(spec)), name);
@@ -47,7 +51,7 @@ function mapIn(container: MaybeRefOrGetter<HTMLElement | null | undefined>, spec
     });
     // (A new description object is a change. The fields are compared by the map, not by Vue.)
     watch(() => toValue(spec), next => host.value?.update(unwrapped(next)), {flush: 'post'});
-    onBeforeUnmount(() => { gone = true; stop?.(); host.value?.destroy(); host.value = null; });
+    onBeforeUnmount(() => { gone = true; stopWaiting?.(); stop?.(); host.value?.destroy(); host.value = null; });
     return {map: host, state};
 }
 
@@ -460,6 +464,12 @@ const MapJrComponent = defineComponent({
          * @default false
          */
         ssr: {type: [Boolean, Object] as PropType<boolean | MapJrSSROptions>, default: false},
+        /**
+         * Whether the map starts (and its code loads) when the element comes into the viewport, not when the component mounts.
+         * Read once, at mount. Unlike `hydrate-on-visible` of Nuxt, it also delays a map that the browser creates.
+         * @default false
+         */
+        startOnVisible: {type: Boolean, default: false},
     },
     emits: {
         'update:view': (_view: View) => true,
@@ -526,7 +536,7 @@ const MapJrComponent = defineComponent({
             for (const k in out) if ((out as any)[k] === undefined) delete (out as any)[k];
             return out;
         });
-        const {map: host, state} = mapIn(el, spec, '<MapJr>');
+        const {map: host, state} = mapIn(el, spec, '<MapJr>', () => props.startOnVisible);
         provide(HOST, host);
         // The other events of the map, each one only when the component has a listener for it.
         const listeners = getCurrentInstance()?.vnode.props ?? {};

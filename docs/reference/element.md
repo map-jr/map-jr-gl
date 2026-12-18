@@ -64,6 +64,7 @@ The fields with an object, a list or a function as value have no attribute: set 
 | `no-loading-grid` | `loadingGrid` | A boolean attribute: present is `false`. For the color of the lines, set the property `loadingGrid` to a CSS color. |
 | `no-attribution` | `attribution` | A boolean attribute: present is `false`, which hides the attribution. |
 | `attribution-compact` | `attribution.compact` | A boolean attribute: present is `attribution: {compact: true}`. `no-attribution` wins over it, and the property `attribution` wins over both. |
+| `start-on-visible` | | A boolean attribute: the map starts when the element is in the viewport. It is no field of the description. See [`startOnVisible`](#mapjrelement). |
 | `hash` | `hash` | Present with no value for `true`, or the name of the parameter of the URL: `hash="map"`. Each value is a name, so `hash="false"` uses the parameter `false`. |
 | `renderer`, `font-family` | `renderer`, `fontFamily` | A string. |
 
@@ -108,6 +109,7 @@ property `mapStyle`. The table lists the members that the description does not h
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `mapStyle` | [`MapDescription`](description.md#mapdescription)`['style']` | | The `style` of the description: the URL of a style, a style object, or `{light, dark}`. |
+| `startOnVisible` | `boolean` | `false` | Whether the map starts when the element comes into the viewport, not when it is in the page. |
 | `map` (read only) | [`MapInstance`](map.md#mapinstance)` \| null` | | The map (`MapInstance`), from the microtask after the element is in the page with a style until it is removed, or else `null`. |
 | `state` (read only) | [`MapInstance`](map.md#mapinstance)`['state'] \| null` | | The state of the map as a store (`map.state`), or `null` while there is no map. |
 <!-- ref:MapJrElement:end -->

@@ -43,6 +43,7 @@ Creates a map in `node` with `options.description`, and calls `options.ready` wi
 |---|---|---|---|
 | `description` **required** | [`MapDescription`](description.md#mapdescription) | | The description of the map. |
 | `ready` | `(map: `[`MapInstance`](map.md#mapinstance)`) => void` | | Called with the map once it is created. |
+| `startOnVisible` | `boolean` | `false` | Whether the map starts when the element comes into the viewport, not when the action runs. |
 <!-- ref:SvelteMapAction:end -->
 
 `onError` of the description receives the errors of the map as `(error, {sourceId})`, as described in
@@ -54,6 +55,10 @@ example from `$derived`, as in the example below. The map then applies what is d
 list with the same content does no work, and the map compares each value of [`data`](description.md#data) by
 identity. `update` reads `description` only: a new `ready` is not called. When the element is removed, the map is
 destroyed.
+
+With `startOnVisible: true` in the options, the map starts when `node` is in the viewport (an `IntersectionObserver` with its
+default margin), not when the action runs. The option is read once. Until the map starts, `ready` is not called, and a new
+`description` is kept for the start. A browser without `IntersectionObserver` starts the map at once.
 
 `ready` is the only way to reach the map, a [`MapInstance`](map.md#mapinstance) of the main API. Call its methods there:
 `map.listen(type, fn)` for an event of the map ([Events](events.md#mapevents)), and `map.overlay(element, options)`

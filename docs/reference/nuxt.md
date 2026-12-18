@@ -69,6 +69,10 @@ fetches the style and the tiles while it renders the page, within the
 [Server rendering](../guide/server-rendering.md). A route that Nuxt does not render on the server (`ssr: false`)
 has no first view, and the map starts in the browser.
 
+`hydrate-on-visible` waits only for a map that the server rendered. A map that the browser creates (after a navigation, or when
+its place is known only in the browser) has nothing to hydrate, so it starts at once. For such a map, set the prop
+[`start-on-visible`](vue.md#startonvisible): the map starts when its element is in the viewport, with `MapJr` or with `LazyMapJr`.
+
 The other exports of `@map-jr/map-jr-gl/vue` do not load the code of the map. A component that uses `MapOverlay`,
 `MapImage` or `useMapInstance` next to a `LazyMapJr` does not bring that code into the page.
 

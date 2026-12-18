@@ -433,6 +433,52 @@ try {
     for (const [x, y] of [[450, 300], [300, 200], [600, 400], [200, 450], [700, 150]]) { await page.mouse.move(x, y); await page.waitForTimeout(400); }
     const hovered = await page.evaluate(() => { const h = window.t.hovers.find(e => e.features?.length); return {count: window.t.hovers.length, features: !!h, point: typeof h?.point?.x === 'number' && typeof h.point.y === 'number', lngLat: h?.lngLat?.length === 2, array: Array.isArray(window.t.hovers[0])}; });
     check('browser: the event hover has the features and the position of the pointer, not the array of features', hovered.features && hovered.point && hovered.lngLat && !hovered.array, JSON.stringify(hovered));
+    // `startOnVisible`: a map in the browser waits for the viewport, and starts when the page scrolls to it (#4743). The element
+    // is 3000 px below the top, so it is out of the viewport at the mount.
+    const lazy = await page.evaluate(async () => {
+        const {createApp, h} = await import('vue'), {MapJr} = await import('/dist/vue.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+        const spacer = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;top:3000px;left:0;width:200px;height:150px'}));
+        const props = {mapStyle: '/style.json', attribution: false, startOnVisible: true, onLoad: () => { window.lazyLoaded = true; }};
+        const app = createApp({render: () => h(MapJr, props)});
+        app.mount(spacer);
+        await wait(1500);
+        const before = {canvas: !!spacer.querySelector('canvas'), loaded: !!window.lazyLoaded};
+        spacer.scrollIntoView();
+        const start = performance.now();
+        while (!spacer.querySelector('canvas') && performance.now() - start < 10000) await wait(50);
+        const after = !!spacer.querySelector('canvas');
+        app.unmount(); spacer.remove();
+        // Unmounted before it was visible: no map is made.
+        const hidden = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;top:6000px;left:0;width:200px;height:150px'}));
+        const gone = createApp({render: () => h(MapJr, props)});
+        gone.mount(hidden);
+        await wait(200);
+        gone.unmount();
+        hidden.scrollIntoView();
+        await wait(500);
+        const late = hidden.querySelector('canvas') !== null;
+        hidden.remove(); window.scrollTo(0, 0);
+        return {before, after, late};
+    });
+    check('browser: the prop startOnVisible starts no map until the element is in the viewport, then starts it, and an unmounted component starts none (#4743)',
+        !lazy.before.canvas && !lazy.before.loaded && lazy.after && !lazy.late, JSON.stringify(lazy));
+    // The same option of the Svelte action `mapJr`: `ready` is not called before the element is in the viewport (#4743).
+    const action = await page.evaluate(async () => {
+        const {mapJr} = await import('/dist/svelte.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+        const node = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;top:3000px;left:0;width:200px;height:150px'}));
+        let ready = 0;
+        const handle = mapJr(node, {description: {style: '/style.json', attribution: false}, ready: () => { ready++; }, startOnVisible: true});
+        await wait(1000);
+        const before = {ready, canvas: !!node.querySelector('canvas')};
+        node.scrollIntoView();
+        const start = performance.now();
+        while (!ready && performance.now() - start < 10000) await wait(50);
+        const after = {ready, canvas: !!node.querySelector('canvas')};
+        handle.destroy(); node.remove(); window.scrollTo(0, 0);
+        return {before, after};
+    });
+    check('browser: the option startOnVisible of the Svelte action mapJr makes the map when the element is in the viewport and not before (#4743)',
+        action.before.ready === 0 && !action.before.canvas && action.after.ready === 1 && action.after.canvas, JSON.stringify(action));
     // The event `error`: a component with a listener gets each error; without a listener the map writes it to the console.
     const failing = await page.evaluate(async () => {
         const {createApp, h} = await import('vue'), {MapJr} = await import('/dist/vue.js'), wait = ms => new Promise(r => setTimeout(r, ms));
