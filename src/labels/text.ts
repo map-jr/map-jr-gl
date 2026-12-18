@@ -711,9 +711,13 @@ export const codeRanges = (range?: string): number[][] => range ? range.split(',
 /** Single-channel SDF atlas with shelf packing. Works on the main thread and in workers (OffscreenCanvas). */
 export class GlyphAtlas extends BaseShaper {
     readonly width = 2048;
-    /** Starts at 128 rows (256 KB) and doubles up to 2048 rows (4 MB) as glyphs arrive (#27). */
+    /** Starts at 128 rows and doubles up to 2048 rows as glyphs arrive (#27). */
     height = 128;
-    data = new Uint8Array(this.width * this.height);
+    /**
+     * The distance fields of the glyphs from glyph files, `width` × `height` bytes (up to 4 MB), or null until the first
+     * such glyph: the glyphs drawn with the canvas never reach it, and WebGL fills a texture without data with zeros (#4527).
+     */
+    data: Uint8Array | null = null;
     /** Bumped whenever glyphs are added, so the renderer knows to bring its texture up to date. */
     version = 0;
     /**
@@ -929,7 +933,7 @@ export class GlyphAtlas extends BaseShaper {
         if (fontsChanged) { this.ctx = this.newContext(); this.warmed.clear(); this.lookups = []; this.fontsRev++; }
         if (this.deferred) this.deferred = [];
         if (!full || fontsChanged) this.metrics.clear();
-        this.data.fill(0); this.glyphs.clear(); this.pending.clear(); this.reset(!full); this.drawnSent();
+        this.data = null; this.glyphs.clear(); this.pending.clear(); this.reset(!full); this.drawnSent();
         this.penX = this.penY = 1; this.shelf = 0;
         this.version++; this.resets++; this.dirty = []; this.keep = false;
     }
@@ -1017,8 +1021,8 @@ export class GlyphAtlas extends BaseShaper {
         if (this.penX + w + 1 > this.width) { this.penX = 1; this.penY += this.shelf + 1; this.shelf = 0; }
         // (Rows keep their offsets when the atlas grows: the renderer copies its texture into a larger one.)
         while (this.penY + h + 1 > this.height && this.height < 2048) {
-            const data = new Uint8Array(this.width * (this.height *= 2));
-            data.set(this.data); this.data = data;
+            this.height *= 2;
+            if (this.data) { const data = new Uint8Array(this.width * this.height); data.set(this.data); this.data = data; }
         }
         if (this.penY + h + 1 > this.height) {
             if (this.keep || this.hold) { this.keep = true; return false; }
@@ -1028,7 +1032,8 @@ export class GlyphAtlas extends BaseShaper {
         }
         g.x = this.penX; g.y = this.penY; g.w = w; g.h = h;
         if (sdf) {
-            for (let row = 0; row < h; row++) this.data.set(sdf.subarray(row * w, row * w + w), (g.y + row) * this.width + g.x);
+            const data = this.data ??= new Uint8Array(this.width * this.height);
+            for (let row = 0; row < h; row++) data.set(sdf.subarray(row * w, row * w + w), (g.y + row) * this.width + g.x);
             const last = this.dirty[this.dirty.length - 1];
             if (last && last[1] === g.y && last[0] + last[2] + 1 === g.x) { last[2] += w + 1; last[3] = Math.max(last[3], h); }
             else this.dirty.push([g.x, g.y, w, h]);

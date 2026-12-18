@@ -13,7 +13,7 @@ const at = (ctx: {font: string}, m: Record<string, number>) => {
 
 test('the glyph atlas starts small and grows, keeping the pixels it has', () => {
     const atlas = new GlyphAtlas('sans-serif') as any;
-    assert.ok(atlas.data.length <= 2048 * 256, `starts with ${atlas.data.length} bytes`);
+    assert.equal(atlas.data?.length ?? 0, 0, 'no buffer before the first glyph of a file');
     const cell = new Uint8Array(40 * 40).fill(7), first = {} as any;
     atlas.pack(first, cell, 40, 40);
     atlas.dirty = [];
@@ -48,6 +48,25 @@ test('glyphs drawn with the canvas wait for the renderer, which takes them when 
     assert.deepEqual(taken, [144, 144]);
     assert.equal(atlas.drawn.length, 401 - 288);
     assert.deepEqual(atlas.dirty, [], 'no glyph of a file');
+});
+
+// A style without glyph files draws every glyph with the canvas, and the renderer computes its distance field into its
+// texture: nothing writes into `data`, which was up to 4 MB of zeros (#4527). It takes memory only for a glyph of a file.
+test('an atlas of glyphs drawn with the canvas keeps no buffer, and the first glyph of a file still reaches it', () => {
+    const atlas = new GlyphAtlas('sans-serif') as any;
+    const fake = (height: number) => ({canvas: {width: 2048, height}, font: '', textBaseline: '', fillStyle: '', direction: '', textAlign: '', clearRect() {}, fillText() {},
+        measureText(this: {font: string}) { return at(this, {width: 20, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 20, actualBoundingBoxAscent: 20, actualBoundingBoxDescent: 4}); }});
+    atlas.ctx = fake(256); atlas.newContext = fake; atlas.flush = () => atlas.drawnSent();
+    for (let i = 0; atlas.height < 2048; i++) atlas.glyph(String.fromCharCode(0x100 + i), '400|x');
+    assert.equal(atlas.resets, 0);
+    assert.equal(atlas.data?.length ?? 0, 0, `${atlas.data?.length} bytes for an atlas of ${atlas.height} rows without a glyph of a file`);
+    const cell = new Uint8Array(40 * 40).fill(7), g = {} as any;
+    assert.equal(atlas.pack(g, cell, 40, 40), true);
+    assert.equal(atlas.data.length, atlas.width * atlas.height);
+    assert.equal(atlas.data[g.y * atlas.width + g.x], 7);
+    assert.deepEqual(atlas.dirty, [[g.x, g.y, 40, 40]], 'the renderer sends it');
+    atlas.clear();
+    assert.equal(atlas.data?.length ?? 0, 0, 'an emptied atlas keeps no buffer');
 });
 
 // MapLibre GL JS draws the glyphs of local fonts at 48 px, twice the size of a glyph file, so that their shapes and edges
