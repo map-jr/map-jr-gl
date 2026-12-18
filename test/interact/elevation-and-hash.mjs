@@ -48,12 +48,8 @@ export default async function elevationAndHash({page, mode, workerCan, decodes})
     // the message that starts the engine, and each message after it, 1.5 s late, so that the hold ends after the watch has
     // asked its 5th question; the elevation tiles come after 6 s. The precondition, a first frame after 4.3 s, is checked
     // apart. The check uses its own page, because after a move each later map of a page starts on the main thread (#4196).
-    // The page is in a browser context of its own, and so in another renderer process: when the page above ends the
-    // worker of its terrain map, Chromium holds the main thread of that process for 6 to 9 s while software GL does the
-    // GPU work that the map queued, and a page of the same process drew nothing within 15 s (#4831).
     if (mode === 'worker' && workerCan && decodes) {
-        const context = await browser.newContext({viewport: {width: 600, height: 400}});
-        const own = await context.newPage(), said = [];
+        const own = await browser.newPage({viewport: {width: 600, height: 400}}), said = [];
         own.on('console', m => { if (/E798/.test(m.text())) said.push(m.text()); });
         await own.route(`${origin}/terrain-hold.html`, r => r.fulfill({contentType: 'text/html', body: '<!doctype html><meta charset="utf-8"><body style="margin:0">'}));
         await own.route(/tiles\.mapterhorn\.com/, async r => { await new Promise(go => setTimeout(go, 6000)); await r.continue().catch(() => {}); });
@@ -78,7 +74,7 @@ export default async function elevationAndHash({page, mode, workerCan, decodes})
             await new Promise(r => setTimeout(r, Math.max(2500, 11000 - (performance.now() - t0))));
             return {first, renderer: m.renderer};
         });
-        await context.close();
+        await own.close();
         check(`[${mode}] a map with 3D terrain whose elevation tiles come after 6 s stays in the worker, also when its first frame comes after 5 s (#4836)`,
             held.first >= 4300 && held.renderer === 'worker' && !said.length, (held.first >= 4300 ? '' : '(the precondition failed: no first frame after 4.3 s) ') + JSON.stringify({...held, said}));
     }
