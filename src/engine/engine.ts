@@ -1830,6 +1830,7 @@ export class Engine {
      * that keeps up never makes a frame wait (the fence of a frame is seen in a task after the GPU has finished it).
      */
     private gpuBehind() {
+        if (!this.fences?.length) return false;
         const gl = this.renderer.gl;
         if (gl.isContextLost()) { this.fences = []; return false; }
         while (this.fences.length && gl.getSyncParameter(this.fences[0], gl.SYNC_STATUS) === gl.SIGNALED) gl.deleteSync(this.fences.shift()!);
