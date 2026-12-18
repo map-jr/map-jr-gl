@@ -778,7 +778,10 @@ export class Engine {
     }
 
     /** Ground height at a mercator position in meters (exaggerated), from the best elevation tile loaded so far. */
-    private heightAt = (mx: number, my: number): number => this.rawHeightAt(mx, my) * this.exaggeration;
+    private heightAt = (mx: number, my: number, _unknown?: number, z?: number): number => {
+        const src = z === undefined ? undefined : this.style.terrain && this.style.sources[this.style.terrain.source];
+        return this.rawHeightAt(mx, my, src ? demLevel({z: z!}, src) : undefined) * this.exaggeration;
+    };
     /** Height grids of the loaded elevation tiles, keyed "z/x/y"; mirrored to the page so it can project onto the ground too. */
     private heights = new Map<string, Float32Array>();
     /**
