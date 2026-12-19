@@ -30,7 +30,8 @@ function errors(lat: number, zoom: number): {svg: number; best: number}[] {
     assert.ok(p?.ground && p.second && p.shaped.images, 'the text lies on the sphere, with a second order and an image');
     const svg = renderSVG({tr, layers: [layer], items: new Map(), labels: [p], fontFamily: 'sans-serif', images: new Map([['dot', {svg: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20"/></svg>', width: 20, height: 20}]])});
     const ms = [...svg.matchAll(/<text transform="matrix\(([^)]*)\)"/g)].map(m => m[1].split(' ').map(Number)), [, ...use] = /<use href="#i0" x="(\S+)" y="(\S+)" width="(\S+)" height="(\S+)" transform="matrix\(([^)]*)\)"/.exec(svg)!;
-    assert.equal(ms.length, 3, svg);
+    // (The placeholder of the image is not written as text: two glyphs, #4815.)
+    assert.equal(ms.length, 2, svg);
     // (As in globe-line-labels.test.ts: one pixel of the glyph is 1 / cos(lat) pixels of Mercator at zoom 0 in the tile.)
     const unit = 1 / tr.tileScale(0) / Math.cos(lat * Math.PI / 180), em = p.size, k = em / EM, at = (u: number, v: number) => tr.projectTile(id, u, v);
     /** The errors of a box from (x0, y0) to (x1, y1) in pixels of glyph `i`, which the SVG puts at `put(x, y)` on the screen. */
@@ -58,7 +59,7 @@ function errors(lat: number, zoom: number): {svg: number; best: number}[] {
         };
     };
     const line = p.shaped.lines[0], glyphs = [0, 2].map(i => {
-        const [a, b, c, d, e, f] = ms[i];
+        const [a, b, c, d, e, f] = ms[i / 2];
         return box(i, 0, -em, line.advances[i] * k, 0, (x, y) => [e + a * x + c * y, f + b * x + d * y]);
     });
     // (The image is centered one pixel of the font-scale after its place, and at the middle of the line: see svg.ts.)
