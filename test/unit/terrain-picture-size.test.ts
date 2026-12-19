@@ -3,7 +3,7 @@
 // showed as steps on a phone. The picture grows with the fraction of the zoom on a screen of pixel ratio 2 or more.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {pictureSize} from '../../src/engine/terrain.ts';
+import {keptToFree, pictureSize} from '../../src/engine/terrain.ts';
 
 /** Pixels of the picture for each CSS pixel of the map, for a ground tile of the level below the zoom. */
 const density = (size: number, base: number, zoom: number) => size / (base / 2) / 2 ** (zoom - Math.floor(zoom));
@@ -36,4 +36,21 @@ test('on a screen of pixel ratio 1 the picture does not grow, and a picture of 2
         assert.equal(pictureSize(1024, 9 + f, 1), 1024);
         assert.equal(pictureSize(2048, 9 + f, 3), 2048);
     }
+});
+
+// A fast phone that zooms in and out makes the pictures of many tiles in turn; kept out of view at the larger sizes,
+// they took twice the memory of main and ended the tab of Safari on an iPhone 16 Pro (#4892).
+test('the pictures kept out of view have at most the pixels of 16 pictures of 1024, the ones used last first', () => {
+    const drapes = new Map<string, {size: number; used: number}>();
+    drapes.set('in view', {size: 2048, used: 100});
+    for (let i = 0; i < 12; i++) drapes.set('kept' + i, {size: 1722, used: 99 - i});
+    const free = keptToFree(drapes, 100, 90);
+    assert.ok(!free.includes('in view'));
+    // 1722² is 2.83 pictures of 1024: five fit in 16, and the seven used longest ago go.
+    assert.deepEqual(free, ['kept5', 'kept6', 'kept7', 'kept8', 'kept9', 'kept10', 'kept11']);
+});
+
+test('a picture out of view for longer than the age is freed, also within the pixels', () => {
+    const drapes = new Map([['a', {size: 1024, used: 9}], ['b', {size: 1024, used: 50}]]);
+    assert.deepEqual(keptToFree(drapes, 100, 90), ['a']);
 });
