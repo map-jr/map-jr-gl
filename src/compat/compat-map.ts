@@ -12,6 +12,7 @@ import {httpError, withCode} from '../tiles/requests.ts';
 import {defaults as loadDefaults} from '../page/loader.ts';
 import {absolute, LAYER_TYPES} from '../style/resolve.ts';
 import type {SpriteInput} from '../page/host.ts';
+import {coverLevel} from '../geo/cover-level.ts';
 import {Transform, demLevel, sides, toLngLat, globenessAt, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
 import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '../geo/lnglat.ts';
 import {followClock, isTimeFrozen, now} from './clock.ts';
@@ -194,7 +195,7 @@ export class Map extends CoreMap {
         if (!tr.heightAt) return null;
         // The elevation tile that is drawn at the point, as `coverage.sample` of MapLibre GL JS reads it: a steep pitch draws a coarser level far away (#4857).
         const src = this.resolved?.terrain && this.resolved.sources[this.resolved.terrain.source];
-        return tr.heightAt(mx, my, undefined, src ? demLevel({z: tr.coverLevel(mx, my, src.tileSize * 2)}, src) : undefined);
+        return tr.heightAt(mx, my, undefined, src ? demLevel({z: coverLevel(tr, mx, my, src.tileSize * 2)}, src) : undefined);
     }
     /**
      * Whether the data of one source is loaded for the current view. As in MapLibre, an id that the style does not have

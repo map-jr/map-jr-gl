@@ -1,8 +1,11 @@
+import {coverLevel} from './cover-level.ts';
 import {Transform, clamp, type TileID, EXTENT, MAX_LAT, toLngLat, TILE_SIZE, type Mat} from './geo.ts';
 
 
 /** The camera with what only the engine needs: the tiles that cover the view, the matrices of a tile, the far plane. The page uses `Transform`. */
 export class EngineTransform extends Transform {
+    coverLevel(mx: number, my: number, tileSize = TILE_SIZE): number { return coverLevel(this, mx, my, tileSize); }
+
     /**
      * With 3D terrain: the level of the terrain tile of MapLibre GL JS that holds the ground tile `id` (a tile of
      * `tileCover(0, 22)`), and so the level whose elevation tiles its mesh reads (`demLevel`). MapLibre GL JS covers the
