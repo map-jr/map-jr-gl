@@ -3185,6 +3185,22 @@ for (const renderer of renderers) {
             const out = await page.evaluate(() => { const c = window.dragMistakes; c.m.destroy(); c.el.remove(); console.warn = c.log; return c.said; });
             const expected = ['E4875 interactiveLayers: the draggable entry names the layer "nope"', 'E14875 interactiveLayers: the layer "img" of the draggable entry draws the source "img"',
                 'E24875 interactiveLayers: the entry of the layer "dot" is draggable', 'E34875 onFeatureDrag: a feature of the layer "dot" has no id'];
+            // A source of one feature with no id gives no warning E34875, and a drag of it works.
+            await page.evaluate(async renderer => {
+                const t = window.t, said = window.oneSaid = [], log = console.warn;
+                console.warn = (...a) => { const m = a.join(' '); if (/E34875 /.test(m)) said.push(m); else log(...a); };
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+                const one = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]};
+                const m = window.oneMap = t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 3},
+                    sources: {d: {type: 'geojson'}}, data: {d: one}, layers: [{id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 20}}], interactiveLayers: [{layer: 'dot', draggable: true}], onFeatureDrag: () => {}});
+                await t.idle(m);
+                await new Promise(r => setTimeout(r, 300));
+                window.oneLog = log; window.oneEl = el;
+            }, renderer);
+            await page.mouse.move(300, 200); await page.mouse.down(); await page.mouse.move(350, 200, {steps: 5}); await page.mouse.up();
+            await page.waitForTimeout(500);
+            const one = await page.evaluate(() => { window.oneMap.destroy(); window.oneEl.remove(); console.warn = window.oneLog; return window.oneSaid; });
+            check(`[${renderer}] a feature with no id in a source of one feature gives no warning when it is dragged (#4875)`, one.length === 0, JSON.stringify(one));
             check(`[${renderer}] the mistakes of a draggable entry of interactiveLayers warn once each (#4875)`,
                 out.length === expected.length && expected.every(e => out.filter(w => w.startsWith('[map-jr-gl] ' + e)).length === 1), JSON.stringify(out));
         }
