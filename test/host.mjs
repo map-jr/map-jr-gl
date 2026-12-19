@@ -8148,6 +8148,61 @@ else {
     await page.close();
 }
 
+// A change of the text of a view whose text does not fit in the glyph atlas (#4907): a new `text-field`, new data and a
+// new font each show labels at idle, without a camera move. (Before, the atlas kept the glyphs of the old text, and the
+// new text waited for room until the camera moved: the map was idle with no label.) The check reads the share of cells
+// of 30 px with ink, until it is at least half of the share before the change, or for 30 s.
+if (glyphAtlasSkip) skip('a change of the text of a view that needs more than the glyph atlas (#4907)', glyphAtlasSkip);
+else for (const renderer of ['main', 'worker']) {
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        const r = await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.dev.js');
+            const features = salt => {
+                const list = [];
+                for (let i = 0; i < 900; i++) {
+                    let text = '';
+                    for (let k = 0; k < 10; k++) text += String.fromCodePoint(0x4E00 + i * 10 + k + salt);
+                    list.push({type: 'Feature', properties: {t: text}, geometry: {type: 'Point', coordinates: [(i % 25 - 12) * 0.004, (Math.floor(i / 25) - 18) * 0.002]}});
+                }
+                return {type: 'FeatureCollection', features: list};
+            };
+            const style = (salt, layout) => ({version: 8, sources: {p: {type: 'geojson', data: features(salt)}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type: 'symbol', source: 'p', layout: {'text-field': ['get', 't'], 'text-size': 10, 'text-padding': 2, ...layout}}]});
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
+            const spec = {style: style(0, {}), renderer, initialView: {center: [0, 0], zoom: 12}, attribution: false};
+            const host = lib.createMap(el, spec);
+            const idle = () => Promise.race([new Promise(r => { if (host.state.get().idle) r(true); const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(true); } }); }), new Promise(r => setTimeout(() => r(false), 60000))]);
+            const inked = async () => {
+                const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                const {data: d, width, height} = g.getImageData(0, 0, bmp.width, bmp.height);
+                let cells = 0, ink = 0;
+                for (let y = 0; y + 30 <= height; y += 30) for (let x = 0; x + 30 <= width; x += 30) {
+                    cells++;
+                    find: for (let yy = y; yy < y + 30; yy++) for (let xx = x; xx < x + 30; xx++) if (d[(yy * width + xx) * 4] < 128) { ink++; break find; }
+                }
+                return +(ink / cells).toFixed(2);
+            };
+            const first = await idle(), before = await inked(), after = {};
+            // (Each change has new glyphs: two letters after each label, then other ideographs, then another font.)
+            for (const [name, changed] of [['text-field', style(0, {'text-field': ['concat', ['get', 't'], 'ab']})], ['data', style(9000, {})], ['font', style(9000, {'text-font': ['serif']})]]) {
+                host.update({...spec, style: changed});
+                const end = performance.now() + 30000;
+                let ink = 0;
+                while (performance.now() < end && (ink = await inked()) < before / 2) await new Promise(r => setTimeout(r, 200));
+                after[name] = {ink, idle: await idle()};
+            }
+            host.destroy(); el.remove();
+            return {first, before, after};
+        }, renderer);
+        check(`[${renderer}] a new text-field, new data and a new font in a view whose text needs more than the glyph atlas each show labels without a camera move (#4907)`,
+            r.first && r.before > 0.2 && Object.values(r.after).every(a => a.idle && a.ink >= r.before / 2), JSON.stringify(r));
+    } catch (e) { check(`[${renderer}] a change of the text of a view that needs more than the glyph atlas: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
 // A dense view of labels in Arabic script (#4504): 3000 different names on points that overlap, of which a few dozen win
 // the collision test. A run that the browser shapes is one entry of the glyph atlas for each label line, so it takes
 // its place only when a label that shows it is placed. (Before, every run that a placement shaped took one: the text of
