@@ -490,7 +490,7 @@ One difference stays: `extend()` replaces the corners of the bounds with new `Ln
 ### Events for one layer
 
 - **MapLibre GL JS:** `map.on('click', layerId, fn)` calls the listener synchronously.
-- In this library the same call works, also with an array of layer ids (`map.on('mouseenter', ['a', 'b'], fn)`). A second argument that is neither a layer id, an array of layer ids nor a function makes `on` throw a `[map-jr-gl]` error. The event fires shortly after the pointer event.
+- In this library the same call works, also with an array of layer ids (`map.on('mouseenter', ['a', 'b'], fn)`). A second argument that is neither a layer id, an array of layer ids nor a function makes `on` throw a `[map-jr-gl]` error. The event fires shortly after the pointer event. This applies to `click`, `mousemove`, `mouseenter` and `mouseleave`. The listeners for `mousedown`, `mouseup`, `dblclick`, `contextmenu`, `touchstart` and `touchend` run at once, right after the listeners of the map for the same event, with the features that `queryRenderedFeatures(e.point, {layers})` has at that moment (see "Feature queries"), so `e.preventDefault()` in a `mousedown` listener stops the drag pan. A press on a feature of a vector layer, where the pointer did not rest for 50 ms before, calls no listener, because the engine has not answered yet. A listener for another event type with a layer id (such as `touchmove`) is accepted and never called.
 
 ### Interaction handlers
 
