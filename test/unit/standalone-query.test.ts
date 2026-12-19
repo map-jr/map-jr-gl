@@ -113,6 +113,32 @@ test('queryElevation reads a sample whose tile is missing (404) from the nearest
     assert.equal(one.height, 77);
 });
 
+test('queryElevation falls back to an ancestor in a PMTiles archive that has no tile at its max zoom, and a 5xx does not fall back (#4871)', async () => {
+    const varint = (n: number) => { const out: number[] = []; while (n > 127) { out.push(n & 127 | 128); n = Math.floor(n / 128); } out.push(n); return out; };
+    const tile = demTile(77), dir = [1, ...varint(tileId(0, 0, 0)), 1, ...varint(tile.length), 1];
+    const file = new Uint8Array(127 + dir.length + tile.length), v = new DataView(file.buffer);
+    file.set(new TextEncoder().encode('PMTiles')); file[7] = 3;
+    v.setUint32(8, 127, true); v.setUint32(16, dir.length, true); v.setUint32(56, 127 + dir.length, true);
+    file[97] = 1; file[98] = 1; file[99] = 2; file[100] = 0; file[101] = 3;
+    file.set(dir, 127); file.set(tile, 127 + dir.length);
+    const fetch = (async (_url: string, init?: RequestInit) => {
+        const [, a, b] = /bytes=(\d+)-(\d+)/.exec((init?.headers as Record<string, string>)?.Range ?? '') ?? [];
+        return a ? new Response(file.subarray(+a, Math.min(file.length, +b + 1)), {status: 206}) : new Response(file);
+    }) as typeof globalThis.fetch;
+    const p = await queryElevation({url: 'pmtiles://https://v.test/dem.pmtiles', encoding: 'terrarium'}, {type: 'LineString', coordinates: [[5.9, 45.8], [6.9, 46.45]]}, {fetch, spacing: 20000});
+    assert.equal(p.zoom, 3);
+    assert.ok(p.zooms.every(z => z === 0), String(p.zooms));
+    assert.ok(p.positions.every(q => q[2] === 77), JSON.stringify(p.positions));
+    // A server error is not a missing tile: no ancestor is read, and the call rejects when every tile failed.
+    const five = server(url => /\/10\//.test(url) ? 500 : demTile(77));
+    await assert.rejects(queryElevation(dem, [6, 46], {fetch: five.fetch}), /E54435|E1163/);
+    assert.ok(five.asked.every(u => /\/10\//.test(u)), String(five.asked));
+    const mixed = server(url => { const [z, x] = at2(url); return z === 10 ? (x % 2 ? 500 : demTile(5)) : demTile(77); });
+    const m = await queryElevation(dem, {type: 'LineString', coordinates: [[5.9, 45.8], [6.9, 46.45]]}, {fetch: mixed.fetch, spacing: 1000});
+    assert.ok(m.errors.length > 0 && m.zooms.every(z => z === 10 || z === null), String(m.zooms));
+});
+const at2 = (url: string) => /\/(\d+)\/(\d+)\/(\d+)/.exec(url)!.slice(1).map(Number);
+
 test('querySource reads the features of one vector tile, with their geometry in degrees (#4435)', async () => {
     const {fetch} = server(() => new Uint8Array(pbf));
     const src = {tiles: ['https://v.test/{z}/{x}/{y}.pbf'], maxzoom: 14};

@@ -265,9 +265,10 @@ queryElevation(
 no map and runs in a page, a worker and Node. The height is not multiplied by the `exaggeration` of 3D terrain, and a
 position whose tile has no data (HTTP 204) gives `null`.
 
-Where the server has no tile (HTTP 404, or no tile in a PMTiles
-archive), the height is read from the nearest ancestor tile that exists, down to the `minzoom` of the source and at most 10
-levels, and it is `null` only where no level has the tile. For a `LineString`, `zooms` gives the zoom that each sample was read from.
+Where the server has no tile (HTTP 404, or no tile in a PMTiles archive), the height is read from the nearest ancestor
+tile that exists, down to the `minzoom` of the source and at most 10 levels, and it is `null` only where no level has
+the tile. A server error (HTTP 5xx) or a refused host does not fall back: the tile is in `errors`. For a `LineString`,
+`zooms` gives the zoom that each sample was read from.
 
 - The tiles have the zoom `zoom`, or the source's `maxzoom`, rounded down and clamped to the zoom range of the source,
   as [`queryElevation`](map.md#queryelevation) of a map reads them. Each height is sampled bilinearly in its tile.
