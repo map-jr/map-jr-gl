@@ -236,6 +236,8 @@ export class Map extends CoreMap {
      */
     override on(type: string, a: any, b?: any): any {
         if (type === 'data' || type === 'sourcedata') this.reportTiles();
+        // (A type with a layer id that the map never sends to layers: warn once for the type, #4873.)
+        if (__DEV__ && (typeof a === 'string' || Array.isArray(a)) && !/^(click|dblclick|contextmenu|mousedown|mouseup|mousemove|mouseenter|mouseleave|touchstart|touchend)$/.test(type)) this.mistake('layer-' + type, `[map-jr-gl] E4873 on("${type}", layerId, listener): the listener is never called, because the map sends only click, dblclick, contextmenu, mousedown, mouseup, mousemove, mouseenter, mouseleave, touchstart and touchend to a layer. Use on("${type}", listener) and read queryRenderedFeatures(e.point, {layers}) in it.`);
         super.on(type, a, b);
         return {unsubscribe: () => { this.off(type, a, b); }};
     }
