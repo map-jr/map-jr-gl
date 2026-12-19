@@ -1646,19 +1646,11 @@ querySource(): the place <at> is not a tile {z, x, y}, a rectangle [west, south,
 `Development build`
 
 ```text
-<fn>(): <what> <needed> tiles at zoom <zoom>, more than "maxTiles" (<maxTiles>). Pass a lower "zoom" (<fit> needs <fit>), a smaller rectangle or a larger "maxTiles".
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than "maxTiles" (<maxTiles>). Pass <lowerZoom>a smaller rectangle or a larger "maxTiles".
 ```
 
 ```text
-<fn>(): <what> <needed> tiles at zoom <zoom>, more than "maxTiles" (<maxTiles>). Pass a lower "zoom" (<fit> needs <fit>), fewer positions or a larger "maxTiles".
-```
-
-```text
-<fn>(): <what> <needed> tiles at zoom <zoom>, more than "maxTiles" (<maxTiles>). Pass a smaller rectangle or a larger "maxTiles".
-```
-
-```text
-<fn>(): <what> <needed> tiles at zoom <zoom>, more than "maxTiles" (<maxTiles>). Pass fewer positions or a larger "maxTiles".
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than "maxTiles" (<maxTiles>). Pass <lowerZoom>a larger "spacing" or a shorter line or a larger "maxTiles".
 ```
 
 ## E34435
@@ -1906,19 +1898,11 @@ the request to <to> was aborted.
 `Development build`
 
 ```text
-<fn>(): <what> <needed> tiles at zoom <zoom>, more than the <HARD_TILES> that "maxTiles: 0" allows. Pass a lower "zoom" (<fit> needs <fit>), a smaller rectangle.
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than the <HARD_TILES> that "maxTiles: 0" allows. Pass <lowerZoom>a smaller rectangle.
 ```
 
 ```text
-<fn>(): <what> <needed> tiles at zoom <zoom>, more than the <HARD_TILES> that "maxTiles: 0" allows. Pass a lower "zoom" (<fit> needs <fit>), fewer positions.
-```
-
-```text
-<fn>(): <what> <needed> tiles at zoom <zoom>, more than the <HARD_TILES> that "maxTiles: 0" allows. Pass a smaller rectangle.
-```
-
-```text
-<fn>(): <what> <needed> tiles at zoom <zoom>, more than the <HARD_TILES> that "maxTiles: 0" allows. Pass fewer positions.
+<fn>(): <what> <needed> tiles at zoom <zoom>, more than the <HARD_TILES> that "maxTiles: 0" allows. Pass <lowerZoom>a larger "spacing" or a shorter line.
 ```
 
 ## E204435

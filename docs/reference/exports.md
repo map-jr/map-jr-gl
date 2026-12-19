@@ -304,11 +304,26 @@ Both functions bound the work of one call, because a source can come from anothe
 
 | Limit | Default | When it is exceeded |
 |---|---|---|
-| `maxTiles` | 64 for `querySource`, 256 for `queryElevation` | The call rejects before any request, and the message gives the exact number of tiles and names the highest zoom that fits. |
+| `maxTiles` | 64 for `querySource`, 256 for `queryElevation` | The call rejects before any request, and the message gives the exact number of tiles and names the highest zoom that fits. The error has the fields `needed`, `zoom`, `maxTiles` and `fitZoom`. |
 | `maxSamples` | 100,000 | `queryElevation` rejects before any request. |
 | `timeout` | 30,000 ms for the whole call | The call rejects. |
 | `requestTimeout` | 10,000 ms for one request | That tile fails. |
 | The bytes and the pixels of one tile | 32 MB, 4096 x 4096 pixels | That tile fails. |
+
+The error of the tile limit (`E24435`, or `E194435` with `maxTiles: 0`) has these fields, so that a caller can retry without
+reading the message:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `needed` | `number` | The tiles that the call needs at `zoom`. |
+| `zoom` | `number` | The zoom of the call. |
+| `maxTiles` | `number` | The limit that applied: the option, or 10000 for `maxTiles: 0`. |
+| `fitZoom` | `number` or `null` | The highest zoom below `zoom` whose tiles fit, or `null` when no zoom down to the `minzoom` of the source fits. |
+
+```js
+try { await queryElevation(dem, route, {spacing: 50}); }
+catch (e) { if (e.fitZoom != null) await queryElevation(dem, route, {spacing: 50, zoom: e.fitZoom}); else throw e; }
+```
 
 `0` sets no limit for `timeout` and `requestTimeout`. `maxTiles: 0` and `maxSamples: 0` lift the default limit, but a
 call still rejects before any request when it needs more than 10,000 tiles or has more than 1,000,000 samples, with a
