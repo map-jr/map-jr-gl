@@ -2837,7 +2837,9 @@ for (const renderer of renderers) {
         // While the camera follows a live point, a scaled icon moves with the map by fractions of a pixel, as in an ease. Before,
         // the frames of a follow were drawn as at rest: the icon stood at whole pixels, so it stepped against the map in every
         // frame (#4565). The check reads the x of the icon in images of the follow: at whole pixels, its fraction is the same in
-        // each. When the point has stopped, a frame at rest puts the icon at whole pixels again, as before the follow.
+        // each. When the point has stopped, the icon stays where it falls, as MapLibre GL JS draws a scaled icon: within 0.15 px of
+        // `project()` of its point (the centroid of the icon reads about 0.08 px off; snapped, it was 0.35 px off here), and the same in
+        // a second frame (#3968; before, a frame at rest put it on whole pixels).
         const followGlide = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
             const LNG = 10, LAT = 40, SPEED = 2, K = 360 / 40075016.686 / Math.cos(LAT * Math.PI / 180);
@@ -2855,10 +2857,13 @@ for (const renderer of renderers) {
                 c.drawImage(i, 0, 0);
                 const d = c.getImageData(0, 0, i.width, i.height).data;
                 let sx = 0, sw = 0;
-                for (let k = 0; k < d.length; k += 4) { const w = (255 - d[k + 1]) / 255; sx += (k / 4 % i.width) * w; sw += w; }
-                return sx / sw;
+                for (let k = 0; k < d.length; k += 4) { const w = (255 - d[k + 1]) / 255; sx += (k / 4 % i.width + 0.5) * w; sw += w; }
+                return sx / sw * 400 / i.width;
             };
-            const fraction = x => (x - Math.floor(x)).toFixed(2), still = fraction(await iconX());
+            const PIN = [LNG - 0.00005, LAT + 0.00005];
+            // (The x of the icon from the x of its point, in CSS pixels: 0 where the icon is centered on its point.)
+            const off = async () => { const x = await iconX(), p = host.project(PIN); return x - p.x; };
+            const fraction = x => (x - Math.floor(x)).toFixed(2);
             T0 = performance.now();
             host.patch({data: {car: located()}});
             const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), xs = [];
@@ -2867,12 +2872,12 @@ for (const renderer of renderers) {
             clearInterval(timer);
             // (The point stops one second after its last position, when `extrapolate` ends.)
             await new Promise(r => setTimeout(r, 2500));
-            const rest = fraction(await iconX());
+            const rest = await off(), rest2 = await off();
             host.destroy(); el.remove();
-            return {moved: +(xs[0] - xs.at(-1)).toFixed(2), fractions: new Set(xs.map(fraction)).size, xs: xs.map(x => +x.toFixed(2)), still, rest};
+            return {moved: +(xs[0] - xs.at(-1)).toFixed(2), fractions: new Set(xs.map(fraction)).size, xs: xs.map(x => +x.toFixed(2)), rest: +rest.toFixed(3), rest2: +rest2.toFixed(3)};
         }, renderer);
-        check(`[${renderer}] a scaled icon moves by fractions of a pixel while the camera follows a live point, and stands at whole pixels when the point stops (#4565)`,
-            followGlide.moved > 3 && followGlide.fractions >= 4 && followGlide.rest === followGlide.still, JSON.stringify(followGlide));
+        check(`[${renderer}] a scaled icon moves by fractions of a pixel while the camera follows a live point, and stays where it falls when the point stops (#4565, #3968)`,
+            followGlide.moved > 3 && followGlide.fractions >= 4 && Math.abs(followGlide.rest) < 0.15 && Math.abs(followGlide.rest2 - followGlide.rest) < 0.05, JSON.stringify(followGlide));
         // The time of the frame in the camera report is the same on the page and in a worker when the clocks of the two threads
         // disagree. A step of the system clock between the load of the page and the start of the worker does that, because
         // each thread fixes its `performance.timeOrigin` when it starts: on loaded CI runners the clock of the page was 0.8 s
