@@ -236,6 +236,8 @@ export class Map extends CoreMap {
      */
     override on(type: string, a: any, b?: any): any {
         if (type === 'data' || type === 'sourcedata') this.reportTiles();
+        // (A type with a layer id that the map never sends to layers: warn once for the type, #4873.)
+        if (__DEV__ && (typeof a === 'string' || Array.isArray(a)) && !/^(click|dblclick|contextmenu|mousedown|mouseup|mousemove|mouseenter|mouseleave|touchstart|touchend)$/.test(type)) this.mistake('layer-' + type, `[map-jr-gl] E4873 on("${type}", layerId, listener): the listener is never called, because the map sends only click, dblclick, contextmenu, mousedown, mouseup, mousemove, mouseenter, mouseleave, touchstart and touchend to a layer. Use on("${type}", listener) and read queryRenderedFeatures(e.point, {layers}) in it.`);
         super.on(type, a, b);
         return {unsubscribe: () => { this.off(type, a, b); }};
     }
@@ -1619,12 +1621,29 @@ export class Map extends CoreMap {
             try { return super.fire(type, data); } finally { this.inMove = undefined; }
         }
         if (type === 'mousedown' || type === 'touchstart') warm();
-        if (!/^(click|dblclick|contextmenu)$/.test(type)) return super.fire(type, data);
+        if (!/^(click|dblclick|contextmenu)$/.test(type)) return this.fireWithLayers(type, data);
         const pending = warm();
         // (The descriptors are copied, so that the getter `defaultPrevented` stays live.)
-        const send = () => super.fire(type, Object.defineProperties({asked: true}, Object.getOwnPropertyDescriptors(data)));
+        const send = () => this.fireWithLayers(type, Object.defineProperties({asked: true}, Object.getOwnPropertyDescriptors(data)));
         if (!pending) return send();
         return Promise.race([pending, new Promise(r => setTimeout(r, 300))]).then(send);
+    }
+    /**
+     * Fires the event, and then the listeners of `on(type, layerId, listener)` for the types that the core map does not send to
+     * layers (#4873). MapLibre GL JS calls these at once, so that `e.preventDefault()` of a `mousedown` stops the drag pan. The
+     * features are those of `queryRenderedFeatures(e.point, {layers})` at once (see `answers`): a layer whose answer is not there yet
+     * has no call.
+     */
+    private fireWithLayers(type: string, data: Record<string, unknown>): void | PromiseLike<unknown> {
+        const r = super.fire(type, data);
+        if (!/^(mousedown|mouseup|dblclick|contextmenu|touchstart|touchend)$/.test(type) || !data.point) return r;
+        for (const l of [...this.layerListeners]) {
+            if (l.type !== type || !this.layerListeners.includes(l)) continue;
+            const features = [...this.queryRenderedFeatures([(data.point as Point).x, (data.point as Point).y], {layers: l.layers})];
+            if (!features.length) continue;
+            try { l.fn(Object.defineProperties({type, target: this, features}, Object.getOwnPropertyDescriptors(data))); } catch (error) { this.fire('error', {error}); }
+        }
+        return r;
     }
     private asking = new globalThis.Map<string, Promise<void>>();
     private resting?: ReturnType<typeof setTimeout>;

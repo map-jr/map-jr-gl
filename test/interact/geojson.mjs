@@ -1,6 +1,6 @@
 // The checks of GeoJSON sources: setData, updateData, layer events, sourcedata of tiles, style edits.
 // test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
-import {out, check} from './setup.mjs';
+import {out, check, settle} from './setup.mjs';
 import {browserName} from '../launch.mjs';
 
 export default async function geojson({page, mode, canWorker}) {
@@ -55,6 +55,19 @@ export default async function geojson({page, mode, canWorker}) {
     await page.waitForFunction(() => window.leaves.length >= 3, null, {timeout: 5000}).catch(() => {});
     const leaves = await page.evaluate(() => window.leaves.join());
     check(`[${mode}] layer mouseleave fires when the pointer leaves the canvas`, atOnce === 'enter,leave:0' && leaves === 'enter,leave:0,enter', atOnce + ' / ' + leaves);
+    // A listener of `mousedown` (and of mouseup, dblclick, contextmenu) for a layer is called with the features, and its preventDefault() stops the drag pan (#4873).
+    await page.evaluate(() => {
+        window.pressed = []; window.map.dragPan.enable();
+        for (const t of ['mousedown', 'mouseup', 'dblclick', 'contextmenu']) window.map.on(t, 'zones-fill', e => { window.pressed.push(t + ':' + e.features[0].properties.name); if (t === 'mousedown') e.preventDefault(); });
+    });
+    await page.mouse.move(gj.inside.x, gj.inside.y); await page.waitForTimeout(300);
+    const centerBefore = await page.evaluate(() => window.map.getCenter().lng);
+    await page.mouse.down(); for (let i = 1; i <= 10; i++) await page.mouse.move(gj.inside.x - i * 10, gj.inside.y); await page.mouse.up(); await page.waitForTimeout(600); await settle(page);
+    const centerAfter = await page.evaluate(() => window.map.getCenter().lng);
+    await page.mouse.dblclick(gj.inside.x, gj.inside.y); await page.mouse.click(gj.inside.x, gj.inside.y, {button: 'right'});
+    await page.waitForTimeout(600); await settle(page);
+    const layerPress = await page.evaluate(([b, a]) => ({types: [...new Set(window.pressed.map(p => p.split(':')[0]))].join(), name: window.pressed[0], moved: Math.abs(a - b)}), [centerBefore, centerAfter]);
+    check(`[${mode}] on('mousedown', layerId, fn) is called with the features and preventDefault() stops the drag pan`, layerPress.name === 'mousedown:first' && ['mousedown', 'mouseup', 'dblclick', 'contextmenu'].every(t => layerPress.types.includes(t.replace('dbl', '', 1))) && layerPress.moved < 1e-6, JSON.stringify(layerPress));
     // A hover query that is in flight when the pointer leaves the canvas fires no mouseenter after it left (#3670).
     await page.mouse.move(760, 90);
     await page.waitForFunction(() => window.leaves.at(-1) === 'leave:0', null, {timeout: 5000}).catch(() => {});

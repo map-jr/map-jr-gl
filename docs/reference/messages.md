@@ -3761,6 +3761,14 @@ A property of a GeoJSON feature is an object whose own "toString" and "valueOf" 
 the <what> <url> is not JSON. Check that the URL gives the <what> and not a page of HTML or an error.
 ```
 
+## E4873
+
+`Warning` `Compat entry` `Development build only`
+
+```text
+on("<type>", layerId, listener): the listener is never called, because the map sends only click, dblclick, contextmenu, mousedown, mouseup, mousemove, mouseenter, mouseleave, touchstart and touchend to a layer. Use on("<type>", listener) and read queryRenderedFeatures(e.point, {layers}) in it.
+```
+
 ## E14073
 
 `Error` `Both entries`

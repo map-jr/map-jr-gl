@@ -61,8 +61,8 @@ export type MapEventType =
     & {styleimagemissing: MapStyleImageMissingEvent; terrain: MapEvent & {terrain: TerrainSpecification | null}; projectiontransition: MapProjectionEvent; error: ErrorEvent};
 /** The event of `projectiontransition`: `newProjection` is `mercator`, `globe` or `vertical-perspective`, as in MapLibre GL JS. */
 export type MapProjectionEvent = MapEvent & {newProjection: string};
-/** The event that a listener of `map.on(type, layerId, listener)` gets. The library fires these four names for a layer. */
-export type MapLayerEventType = Each<'click' | 'mousemove' | 'mouseenter' | 'mouseleave', MapLayerMouseEvent>;
+/** The event that a listener of `map.on(type, layerId, listener)` gets. The library fires these names for a layer. */
+export type MapLayerEventType = Each<'click' | 'dblclick' | 'contextmenu' | 'mousedown' | 'mouseup' | 'mousemove' | 'mouseenter' | 'mouseleave', MapLayerMouseEvent> & Each<'touchstart' | 'touchend', MapLayerTouchEvent>;
 
 /**
  * The options of `new Map(options)`. The options of MapLibre GL JS that are listed here and not in the main API are

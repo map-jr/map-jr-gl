@@ -7,6 +7,20 @@ export default async function compatWarnings({page, mode, canWorker}) {
     // maplibre-compat does not accept in silence what it cannot do: options with no effect warn, style calls that MapLibre
     // refuses fire `error`, and `strict: true` throws.
     if (mode === 'main') {
+        // A type that the map never sends to a layer warns once for each type, and the types that it sends do not (#4873).
+        const layerTypes = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.dev.js'), warnings = [], warn = console.warn;
+            console.warn = (...a) => warnings.push(a.join(' '));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            try {
+                for (const t of ['click', 'mousedown', 'touchend']) m.on(t, 'bg', () => {});
+                const sent = warnings.splice(0).length;
+                for (const t of ['touchmove', 'touchmove', 'mouseover']) m.on(t, 'bg', () => {});
+                return {sent, warnings};
+            } finally { console.warn = warn; m.remove(); el.remove(); }
+        });
+        check('[main] maplibre-compat: on(type, layerId, fn) for a type that is not sent to layers warns once for each type', layerTypes.sent === 0 && layerTypes.warnings.length === 2 && layerTypes.warnings[0].includes('E4873') && layerTypes.warnings[0].includes('"touchmove"') && layerTypes.warnings[1].includes('"mouseover"'), JSON.stringify(layerTypes));
         const quiet = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.dev.js'), wait = ms => new Promise(r => setTimeout(r, ms));
             const warnings = [], warn = console.warn;
