@@ -2941,6 +2941,18 @@ styles(): preview has "center" without "zoom", so the pictures show the view of 
 setTransformCameraUpdate: the function <bad>. The map ignores that result. Return only finite numbers for center, zoom, bearing, pitch and roll.
 ```
 
+## E4261
+
+`Error` `Server renderer`
+
+```text
+renderToImage(): "quality" is <quality>. Pass a number from 0 to 100, for example quality: 75.
+```
+
+```text
+renderToImage(): "quality" is <quality>. Pass a number from 0 to 100, for example quality: 75.
+```
+
 ## E4361
 
 `Warning` `Main API` `Development build only`

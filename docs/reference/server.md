@@ -1167,8 +1167,11 @@ because the rasterizer cannot load linked images, so `ImageOptions` has no `inli
 |---|---|---|---|
 | `options` **required** | [`ImageOptions`](#imageoptions) | | The options of `renderToSVG`, the rasterizer and the format. |
 
+The size of the image in pixels is `width` and `height` times `pixelRatio`, each rounded to a whole number and at least 1. A `width` of
+`333` at `pixelRatio: 1.5` gives an image of 500 pixels. `quality` is rounded to a whole number too.
+
 **Returns** a promise of [`ImageResult`](#imageresult). The promise rejects in the cases of
-[`renderToSVG`](#rendertosvg), and when the rasterizer throws.
+[`renderToSVG`](#rendertosvg), when `quality` is not a number from 0 to 100, and when the rasterizer throws.
 
 ### `ImageOptions`
 
