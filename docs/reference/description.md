@@ -168,7 +168,9 @@ without `style.load`. When only the `data` of a GeoJSON source changes, the sour
 A GeoJSON source in `sources` takes two options that the style specification does not have: [`live`](#live), for
 points that move, and [`heightMode`](#heightmode), for lines and circles in the air.
 
-A GeoJSON source in `sources` needs no `data` of its own when the [`data`](#data) of the description has a key with the id of the source: the features come from there. A GeoJSON source that has neither warns once, because it has no features.
+A GeoJSON source in `sources` whose id is a key of [`data`](#data) needs no `data` of its own: `data` sets its
+features. A GeoJSON source that has neither has no features. The development build warns once for each such source
+and map ([E1189](messages.md#e1189)); the production build does not warn.
 
 A `vector`, `raster`, `raster-dem` or `geojson` source also takes [`preload`](#preload), which loads its tiles while
 none of its layers is visible.
