@@ -12,12 +12,29 @@ import {httpError, withCode} from '../tiles/requests.ts';
 import {defaults as loadDefaults} from '../page/loader.ts';
 import {absolute, LAYER_TYPES} from '../style/resolve.ts';
 import type {SpriteInput} from '../page/host.ts';
-import {Transform, sides, toLngLat, globenessAt, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
+import {Transform, demLevel, clamp, MIN_TILE_SIZE, lodZoom, sides, toLngLat, globenessAt, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
 import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '../geo/lnglat.ts';
 import {followClock, isTimeFrozen, now} from './clock.ts';
 import type {SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, PreloadOption, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
 import {templateSlots} from '../style/markers.ts';
 import type {Control} from '../controls/controls.ts';
+
+/**
+ * The level of the tile of `tileCover(0, 22, tileSize)` that holds the mercator point (mx, my) in view, without the work
+ * of the whole cover. With a steep tilt that level can be below the zoom of the map at the center too, as in MapLibre GL JS.
+ */
+function coverLevel(tr: Transform, mx: number, my: number, tileSize = TILE_SIZE): number {
+    const zoom = tr.zoom + Math.log2(TILE_SIZE / (Math.max(MIN_TILE_SIZE, tileSize) || TILE_SIZE)), z = Math.max(0, Math.floor(zoom));
+    if (tr.globeness || tr.pitch <= 0.5) return Math.min(z, 22);
+    const ml = tr.mlRule(), maxZ = ml ? 22 : Math.min(z, 22), d = tr.cameraDistance, ws = tr.worldSize, cam = tr.cameraPosition();
+    const zoomAt = ml ? lodZoom([9.314, 3], zoom, Math.abs(Math.cos(tr.pitch * Math.PI / 180) * d) / ws, d / ws, tr.fov) : null;
+    // (The same descent as `visit` of coveringPitched, along the tiles that hold the point.)
+    for (let level = 0; ; level++) {
+        const n = 2 ** level, x0 = Math.floor(mx * n) / n, y0 = clamp(Math.floor(my * n), 0, n - 1) / n;
+        const wanted = !zoomAt ? maxZ : Math.min(maxZ, Math.floor(zoomAt(Math.hypot(clamp(cam[0], x0, x0 + 1 / n) - cam[0], clamp(cam[1], y0, y0 + 1 / n) - cam[1]))));
+        if (level >= maxZ || level >= wanted) return level;
+    }
+}
 
 /**
  * The error class of MapLibre GL JS for a failed request, for `new` and `instanceof`. The `error` event, and the promise
@@ -190,8 +207,11 @@ export class Map extends CoreMap {
     getPixelRatio() { return this.dpr; }
     /** Returns the elevation of the ground at a position in meters, multiplied by the exaggeration as in MapLibre GL JS, or `null` without 3D terrain. */
     queryTerrainElevation(lngLat: LngLatLike): number | null {
-        const [lng, lat] = toLngLat(lngLat);
-        return this.tr.heightAt ? this.tr.heightAt(this.tr.proj.x(lng, lat), this.tr.proj.y(lng, lat)) : null;
+        const [lng, lat] = toLngLat(lngLat), tr = this.tr, mx = tr.proj.x(lng, lat), my = tr.proj.y(lng, lat);
+        if (!tr.heightAt) return null;
+        // The elevation tile that is drawn at the point, as `coverage.sample` of MapLibre GL JS reads it: a steep pitch draws a coarser level far away (#4857).
+        const src = this.resolved?.terrain && this.resolved.sources[this.resolved.terrain.source];
+        return tr.heightAt(mx, my, undefined, src ? demLevel({z: coverLevel(tr, mx, my, src.tileSize * 2)}, src) : undefined);
     }
     /**
      * Whether the data of one source is loaded for the current view. As in MapLibre, an id that the style does not have

@@ -780,7 +780,7 @@ export class Transform {
     }
 
     /** Whether the tile cover of a tilted camera takes the rule of MapLibre GL JS (see `coveringPitched`). */
-    protected mlRule() { return !!this.heightAt || this.pitch > clamp(78.5 - this.fov * 90 / Math.PI, 0, 60); }
+    mlRule() { return !!this.heightAt || this.pitch > clamp(78.5 - this.fov * 90 / Math.PI, 0, 60); }
 
     /**
      * Tile cover for a tilted camera. The view is a trapezoid on the ground whose far edge covers much more area,

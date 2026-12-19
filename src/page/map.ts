@@ -1063,7 +1063,7 @@ export class Map {
             // With 3D terrain, positions on this thread follow the ground too (clicks, project/unproject, DOM markers).
             const k = e.exaggeration;
             this.tr.groundRange = e.groundRange;
-            this.tr.heightAt = k > 0 ? (mx, my, u = e.elevation / k) => groundHeight(this.heights, mx, my, e.dem, 0, u) * k : undefined;
+            this.tr.heightAt = k > 0 ? (mx, my, u = e.elevation / k, z?: number) => groundHeight(this.heights, mx, my, z ?? e.dem, 0, u) * k : undefined;
             // (During a drag the engine's report can be older than the last pointer move that the page has already applied.)
             const h = this.held;
             if (h && e.grab && e.grab[2] >= h.from) h.at = [e.grab[0], e.grab[1]];
