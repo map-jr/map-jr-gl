@@ -11,7 +11,9 @@ runs both queries on the server when it renders the page.
 
 `spacing: 50` samples the route every 50 m between its vertices. A smaller `spacing` finds more of the small rises, so
 the climb and the descent grow as `spacing` shrinks. The call reads the tiles of the source's `maxzoom` (12 here), and
-the result of each function has the attribution of its source, which a page that shows the result shows. The source of
+reads a sample whose tile the server does not have from the nearest ancestor tile that exists. `zooms` of the profile gives the zoom of each sample, so a page can show where the finer zoom has no data.
+
+The result of each function has the attribution of its source, which a page that shows the result shows. The source of
 the peaks has the option `attribution`, which wins over the attribution of its TileJSON, as on a map.
 
 For the height of one place, pass a position in place of the route: `await queryElevation(dem, [7.66, 45.98])`

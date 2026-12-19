@@ -86,6 +86,33 @@ test('queryElevation rejects above "maxTiles" and "maxSamples" before any reques
     assert.equal(asked.length, 0);
 });
 
+test('queryElevation reads a sample whose tile is missing (404) from the nearest ancestor, and gives the zoom of each sample (#4871)', async () => {
+    const line = {type: 'LineString' as const, coordinates: [[5.9, 45.8], [6.9, 46.45]]};
+    const at = (url: string) => /\/(\d+)\/(\d+)\/(\d+)/.exec(url)!.slice(1).map(Number);
+    // Odd columns at zoom 10 have no tile, and the tiles of zoom 9 have the height 77.
+    const part = server(url => { const [z, x] = at(url); return z === 10 ? (x % 2 ? 404 : demTile(5)) : demTile(77); });
+    const p = await queryElevation(dem, line, {fetch: part.fetch, spacing: 1000});
+    assert.equal(p.zooms.length, p.positions.length);
+    assert.ok(p.zooms.includes(10) && p.zooms.includes(9), String(p.zooms));
+    assert.ok(p.positions.every((q, i) => q[2] === (p.zooms[i] === 10 ? 5 : 77)), JSON.stringify(p.positions.map(q => q[2])));
+    assert.equal(p.zoom, 10);
+    assert.deepEqual(p.errors, []);
+    // A tile that is missing at every level gives null and a null zoom.
+    const none = await queryElevation(dem, line, {fetch: server(() => 404).fetch, spacing: 1000});
+    assert.ok(none.positions.every(q => q[2] === null) && none.zooms.every(q => q === null));
+    // The fallback stops at the "minzoom" of the source.
+    const floor = server(() => 404);
+    assert.ok((await queryElevation({...dem, minzoom: 10}, line, {fetch: floor.fetch, spacing: 1000})).zooms.every(q => q === null));
+    assert.ok(floor.asked.every(u => at(u)[0] === 10));
+    // A 204 tile has no data, and no ancestor is read for it.
+    const empty = server(url => at(url)[0] === 10 ? 204 : demTile(77));
+    assert.ok((await queryElevation(dem, line, {fetch: empty.fetch, spacing: 1000})).zooms.every(q => q === null));
+    assert.ok(empty.asked.every(u => at(u)[0] === 10));
+    // The other forms read from the ancestor too.
+    const one = await queryElevation(dem, [6, 46], {fetch: server(url => at(url)[0] === 10 ? 404 : demTile(77)).fetch});
+    assert.equal(one.height, 77);
+});
+
 test('querySource reads the features of one vector tile, with their geometry in degrees (#4435)', async () => {
     const {fetch} = server(() => new Uint8Array(pbf));
     const src = {tiles: ['https://v.test/{z}/{x}/{y}.pbf'], maxzoom: 14};
