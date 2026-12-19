@@ -37,3 +37,27 @@ test('a tile with 700 labels comes from the tile worker in four messages, with e
     page.onmessage({data: {id: 8, part: packLabels({names: [label({}, 1)]})}});
     assert.equal((backend as any).parts.size, 0);
 });
+
+test('a tile comes out with the same labels in the same order and shape for 0, 1, 199, 200, 201, 401 and 1000 labels, on two maps at once', async () => {
+    const run = async (n: number, id: number) => {
+        const features = Array.from({length: n}, (_, i) => ({type: 'Feature', id: i, properties: {name: `p${i}`, rank: i % 3 ? 1 : 2}, geometry: {type: 'Point', coordinates: [-170 + i * 0.3, (i % 7) * 10 - 30]}}));
+        const sent: any[] = [];
+        const worker: any = {onmessage: null, postMessage: (m: any) => { sent.push(m); const c = structuredClone(m); queueMicrotask(() => page.onmessage({data: c})); }};
+        const page: any = {onmessage: null, postMessage: (m: any) => { const c = structuredClone(m); queueMicrotask(() => worker.onmessage({data: c})); }};
+        serveTiles(worker);
+        const backend = new PortBackend(page);
+        backend.setStyle([{id: 'names', type: 'symbol', source: 's', layout: {'text-field': ['get', 'name'], 'text-allow-overlap': true}} as any]);
+        await backend.setGeoJSON('s', {type: 'FeatureCollection', features}, {}, 18);
+        const tile = await backend.load({id, source: 's', url: 'geojson://s/0/0/0', z: 0, overscaled: false});
+        return {tile, features, parts: sent.filter(m => m.id === id && m.part).length, backend};
+    };
+    // (Both maps use the same request number, as two maps do.)
+    const all = await Promise.all([0, 1, 199, 200, 201, 401, 1000].flatMap(n => [run(n, 5), run(n, 5)]));
+    for (const {tile, features, parts, backend} of all) {
+        const labels = tile.labels?.names ?? [];
+        assert.deepEqual(labels.map(l => l.text), features.map(f => f.properties.name));
+        assert.equal(parts, Math.max(0, Math.ceil(features.length / 200) - 1), `${features.length} labels`);
+        for (const l of labels) assert.deepEqual(Object.keys(l), Object.keys(labels[0]), 'one shape for every label');
+        assert.equal((backend as any).parts.size, 0);
+    }
+});
