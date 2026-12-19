@@ -627,6 +627,9 @@ follows the pointer, so that it also appears without the fade when it opens agai
 
 An element of the page can be a marker: an image, a button or any other HTML. With `draggable`, the user moves it
 with the mouse, a finger or a pen. A draggable element also takes the keyboard focus, and the arrow keys move it by 1 pixel (10 with Shift).
+To drag a point of a style layer instead, see [Drag a feature](../recipes/drag-feature.md): an entry
+`{layer, draggable: true}` of `interactiveLayers` and `onFeatureDrag` move the features of a GeoJSON source, without
+the keyboard.
 
 <!-- example:draggable:start -->
 **Map Jr**

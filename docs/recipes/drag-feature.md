@@ -1,7 +1,7 @@
 # Drag a feature of the map
 
-This example moves a point of a GeoJSON source with the mouse or a finger. A press on the dot takes the gesture, so the
-map does not pan, and a press beside the dot pans the map as usual.
+This example moves a point of a GeoJSON source with the mouse or a finger. The layer of the dot is a draggable entry of
+`interactiveLayers`, and `onFeatureDrag` writes the new position into `data`.
 
 <!-- example:drag-feature:start -->
 **Map Jr**
@@ -23,6 +23,7 @@ const show = text => {
 const at = ([lng, lat]) => `${lng.toFixed(5)}, ${lat.toFixed(5)}`;
 const dot = lngLat => ({
   type: 'Feature',
+  id: 1,
   properties: {},
   geometry: {type: 'Point', coordinates: lngLat},
 });
@@ -45,34 +46,20 @@ const map = createMap(container, {
       },
     },
   ],
-  // A press has the features of these layers under it.
-  interactiveLayers: ['dot'],
-});
-
-let dragging = false;
-// A press on the dot takes the gesture: with preventDefault(), the map does not
-// pan. The map waits for `features` before it starts a drag.
-for (const type of ['mousedown', 'touchstart']) {
-  map.listen(type, event => {
-    if (!event.features.length) return;
-    event.preventDefault();
-    dragging = true;
-  });
-}
-for (const type of ['mousemove', 'touchmove']) {
-  map.listen(type, event => {
-    if (!dragging) return;
+  // The user can drag the features of this layer. A press on the dot does not
+  // pan the map.
+  interactiveLayers: [{layer: 'dot', draggable: true}],
+  // The map does not move the dot: the application writes the new position into
+  // `data`.
+  onFeatureDrag: event => {
     map.patch({data: {dot: dot(event.lngLat)}});
-    show(`Moving: ${at(event.lngLat)}`);
-  });
-}
-for (const type of ['mouseup', 'touchend', 'touchcancel']) {
-  map.listen(type, event => {
-    if (!dragging) return;
-    dragging = false;
-    show(`Dropped at ${at(event.lngLat ?? NYC)}`);
-  });
-}
+    show(
+      event.phase === 'end'
+        ? `Dropped at ${at(event.lngLat)}`
+        : `Moving: ${at(event.lngLat)}`,
+    );
+  },
+});
 show(`Drag the dot. It is at ${at(NYC)}`);
 ```
 
@@ -171,45 +158,37 @@ const layers = [
     },
   },
 ];
+// The user can drag the features of this layer. A press on the dot does not pan
+// the map.
+const interactiveLayers = [{layer: 'dot', draggable: true}];
 
 const position = ref([-74.0065, 40.7085]);
 const dragging = ref(false);
 const data = computed(() => ({
   dot: {
     type: 'Feature',
+    id: 1,
     properties: {},
     geometry: {type: 'Point', coordinates: position.value},
   },
 }));
 
-// A press on the dot takes the gesture: with preventDefault(), the map does not
-// pan. The map waits for `features` before it starts a drag.
-function press(event) {
-  if (!event.features.length) return;
-  event.preventDefault();
-  dragging.value = true;
-}
-function move(event) {
-  if (dragging.value) position.value = event.lngLat;
+// The map does not move the dot: the new position goes into `data`.
+function drag(event) {
+  position.value = event.lngLat;
+  dragging.value = event.phase !== 'end';
 }
 </script>
 
 <template>
-  <!-- A press has the features of the interactive layers under it. -->
   <MapJr
     :map-style="style"
     :initial-view="{center: position, zoom: 14}"
     :attribution="{compact: true}"
     :data="data"
     :layers="layers"
-    :interactive-layers="['dot']"
-    @mousedown="press"
-    @touchstart="press"
-    @mousemove="move"
-    @touchmove="move"
-    @mouseup="dragging = false"
-    @touchend="dragging = false"
-    @touchcancel="dragging = false"
+    :interactive-layers="interactiveLayers"
+    @featuredrag="drag"
   >
     <p class="note">
       {{ dragging ? 'Moving' : 'Drag the dot.' }} It is at
@@ -240,7 +219,9 @@ const layers = [
     },
   },
 ];
-const interactiveLayers = ['dot'];
+// The user can drag the features of this layer. A press on the dot does not pan
+// the map.
+const interactiveLayers = [{layer: 'dot', draggable: true}];
 
 export default function DragFeature() {
   const [position, setPosition] = useState([-74.0065, 40.7085]);
@@ -249,6 +230,7 @@ export default function DragFeature() {
     () => ({
       dot: {
         type: 'Feature',
+        id: 1,
         properties: {},
         geometry: {type: 'Point', coordinates: position},
       },
@@ -256,17 +238,11 @@ export default function DragFeature() {
     [position],
   );
 
-  // A press on the dot takes the gesture: with preventDefault(), the map does
-  // not pan. The map waits for `features` before it starts a drag.
-  function press(event) {
-    if (!event.features.length) return;
-    event.preventDefault();
-    setDragging(true);
+  // The map does not move the dot: the new position goes into `data`.
+  function drag(event) {
+    setPosition(event.lngLat);
+    setDragging(event.phase !== 'end');
   }
-  const move = event => {
-    if (dragging) setPosition(event.lngLat);
-  };
-  const release = () => setDragging(false);
 
   return (
     <MapJr
@@ -276,13 +252,7 @@ export default function DragFeature() {
       data={data}
       layers={layers}
       interactiveLayers={interactiveLayers}
-      onMousedown={press}
-      onTouchstart={press}
-      onMousemove={move}
-      onTouchmove={move}
-      onMouseup={release}
-      onTouchend={release}
-      onTouchcancel={release}
+      onFeatureDrag={drag}
     >
       <p className="note">
         {dragging ? 'Moving' : 'Drag the dot.'} It is at{' '}
@@ -301,12 +271,13 @@ export default function DragFeature() {
 
   const dot = lngLat => ({
     type: 'Feature',
+    id: 1,
     properties: {},
     geometry: {type: 'Point', coordinates: lngLat},
   });
   const START = [-74.0065, 40.7085];
   let position = $state(START);
-  let dragging = false;
+  let map;
 
   const description = {
     style: 'https://styles.map-jr.org/1/elevation-zero.json',
@@ -326,32 +297,27 @@ export default function DragFeature() {
         },
       },
     ],
-    interactiveLayers: ['dot'],
-  };
-
-  const ready = map => {
-    // A press on the dot takes the gesture: with preventDefault(), the map does
-    // not pan. The map waits for `features` before it starts a drag.
-    for (const type of ['mousedown', 'touchstart'])
-      map.listen(type, event => {
-        if (!event.features.length) return;
-        event.preventDefault();
-        dragging = true;
-      });
-    for (const type of ['mousemove', 'touchmove'])
-      map.listen(type, event => {
-        if (!dragging) return;
-        position = event.lngLat;
-        map.patch({data: {dot: dot(START)}});
-      });
-    for (const type of ['mouseup', 'touchend', 'touchcancel'])
-      map.listen(type, () => {
-        dragging = false;
-      });
+    // The user can drag the features of this layer. A press on the dot does not
+    // pan the map.
+    interactiveLayers: [{layer: 'dot', draggable: true}],
+    // The map does not move the dot: the application writes the new position
+    // into `data`.
+    onFeatureDrag: event => {
+      position = event.lngLat;
+      map?.patch({data: {dot: dot(event.lngLat)}});
+    },
   };
 </script>
 
-<div use:mapJr={{description, ready}} style="height: 500px"></div>
+<div
+  use:mapJr={{
+    description,
+    ready: m => {
+      map = m;
+    },
+  }}
+  style="height: 500px"
+></div>
 <p>Drag the dot. It is at {position[0].toFixed(5)}, {position[1].toFixed(5)}</p>
 ```
 
@@ -364,12 +330,17 @@ export default function DragFeature() {
 <!--
   A line of text below the map
   gives the position of the dot.
+  The suffix ":draggable" lets the
+  user drag the features of the
+  layer "dot", and a press on the
+  dot does not pan the map.
 -->
 <map-jr
   id="map"
   map-style="https://styles.map-jr.org/1/elevation-zero.json"
   center="-74.0065,40.7085"
   zoom="14"
+  interactive-layers="dot:draggable"
   style="height: 500px"
 ></map-jr>
 <p id="readout">Drag the dot. It is at -74.00650, 40.70850</p>
@@ -380,6 +351,7 @@ export default function DragFeature() {
   const readout = document.getElementById('readout');
   const dot = lngLat => ({
     type: 'Feature',
+    id: 1,
     properties: {},
     geometry: {type: 'Point', coordinates: lngLat},
   });
@@ -398,56 +370,37 @@ export default function DragFeature() {
       },
     },
   ];
-  // A press has the features of
-  // these layers under it.
-  map.interactiveLayers = ['dot'];
 
-  let dragging = false;
-  // A press on the dot takes the
-  // gesture: with
-  // preventDefault(), the map
-  // does not pan. The map waits
-  // for `features` before it
-  // starts a drag.
-  for (const type of ['mousedown', 'touchstart']) {
-    map.addEventListener(`map-${type}`, ({detail: event}) => {
-      if (!event.features.length) return;
-      event.preventDefault();
-      dragging = true;
-    });
-  }
-  for (const type of ['mousemove', 'touchmove']) {
-    map.addEventListener(`map-${type}`, ({detail: event}) => {
-      if (!dragging) return;
-      map.data = {dot: dot(event.lngLat)};
-      const [lng, lat] = event.lngLat;
-      readout.textContent = `Moving: ${lng.toFixed(5)}, ${lat.toFixed(5)}`;
-    });
-  }
-  for (const type of ['mouseup', 'touchend', 'touchcancel'])
-    map.addEventListener(`map-${type}`, () => {
-      dragging = false;
-    });
+  // The map does not move the
+  // dot: the application writes
+  // the new position into `data`.
+  map.addEventListener('map-featuredrag', ({detail: event}) => {
+    map.data = {dot: dot(event.lngLat)};
+    const [lng, lat] = event.lngLat;
+    readout.textContent = `${event.phase === 'end' ? 'Dropped at' : 'Moving:'} ${lng.toFixed(5)}, ${lat.toFixed(5)}`;
+  });
 </script>
 ```
 <!-- example:drag-feature:end -->
 
 ## How it works
 
-- `interactiveLayers` names the style layers whose features a press reports. Without it, `features` of a press is empty.
-- A `mousedown` or `touchstart` listener of `listen` has `features`: the features of `interactiveLayers` under the
-  press, the top one first, as `onClick` has them. The map asks for them before it calls the listeners, and it waits for
-  the answer for up to 300 ms. It holds the drag for that time, so that the first move of the drag does not pan the map
-  before a listener has decided.
-- `event.preventDefault()` in that listener keeps the map from panning, from rotating and from zooming with this
-  press. The listeners of `mousemove` and `mouseup`, or of `touchmove` and `touchend`, still run, and the example
-  reads `event.lngLat` there.
-- A press that takes longer than 300 ms to answer has an empty `features`, and the map pans.
-- The `@map-jr/map-jr-gl/maplibre-compat` form calls the listener of a layer, `map.on('mousedown', 'dot', listener)`,
-  as MapLibre GL JS does.
+- An entry `{layer: 'dot', draggable: true}` of `interactiveLayers` lets the user drag the features of that layer with
+  the mouse or a finger. A press on such a feature does not pan the map, and a press beside it pans the map as usual.
+  The element `<map-jr>` writes the entry as `dot:draggable` in its attribute `interactive-layers`.
+- The drag starts when the pointer has moved 3 pixels, and a release before that is a click.
+- `onFeatureDrag` (the event `featuredrag` in Vue, `map-featuredrag` of `<map-jr>`) gets `phase` `start`, `move` and
+  `end`, with the `id`, the `source` and the `layer` of the feature and its new position `lngLat`. The map does not
+  move the feature: the example writes the new position into `data`.
+- The `@map-jr/map-jr-gl/maplibre-compat` form takes the press itself, as code for MapLibre GL JS does: a listener of
+  the layer, `map.on('mousedown', 'dot', listener)`, calls `event.preventDefault()`, and the listeners of the moves
+  call `setData`. The main API has the same lower-level way: a `mousedown` or `touchstart` listener of `listen` has
+  the features under the press (see [`MapPressFeatures`](../reference/events.md#mappressfeatures)).
+- The keyboard does not drag a feature. An element of `map.overlay` with `draggable` moves with the arrow keys.
 
 ## See also
 
+- [`onFeatureDrag`](../reference/description.md#onfeaturedrag) for each step of a drag.
 - [The events of `listen`](../reference/events.md#mappressfeatures) for the members of a press.
 - [`interactiveLayers`](../reference/description.md#interactivelayers) and
   [`onClick`](../reference/description.md#onclick): a click reports the same features.

@@ -56,7 +56,7 @@ The fields with an object, a list or a function as value have no attribute: set 
 | `cursor` | `cursor` | A CSS cursor. |
 | `min-zoom`, `max-zoom`, `max-pitch`, `center-elevation`, `scale-factor` | `minZoom`, `maxZoom`, `maxPitch`, `centerElevation`, `scaleFactor` | A number. |
 | `padding` | `padding` | A number of CSS pixels for each side. |
-| `interactive-layers` | `interactiveLayers` | The ids of style layers with spaces between them. |
+| `interactive-layers` | `interactiveLayers` | The ids of style layers with spaces between them. An id with `:draggable` after it, as `stops:draggable`, is the draggable entry `{layer: 'stops', draggable: true}`. |
 | `projection` | `projection.type` | `mercator`, `globe`, `equal-earth`, `equirectangular`, `identity`, or a name of `addProjection`. For `albers`, `lambert-conformal-conic` and other fields, set the property `projection`. |
 | `hover-state`, `cooperative-gestures`, `antialias` | `hoverState`, `cooperativeGestures`, `antialias` | A boolean attribute: present is `true`. |
 | `no-interactive` | `interactive` | A boolean attribute: present is `false`. To turn off single gestures, set the property `interactive` to an object such as `{scrollZoom: false}`. |
@@ -164,6 +164,7 @@ Each event of the map is a `CustomEvent` that bubbles, named `map-` and the name
 | `map-load` | The map, once, when the style and the first tiles have loaded. |
 | `map-idle` | `null`, each time the camera is still and nothing loads. |
 | `map-click` | `{point, lngLat, features}`, with the features of `interactive-layers` at the point. |
+| `map-featuredrag` | [`FeatureDrag`](description.md#onfeaturedrag), while the user drags a feature of a draggable entry of `interactive-layers`, with `phase` `start`, `move` and `end`. Write the new position into the property `data` here. |
 | `map-hover` | `{point, lngLat, features}`, when the features under the pointer change. `features` are the top one first. The position is that of the pointer, or its last one over the map after it has left. |
 | `map-viewchange` | The view, `{center, zoom, bearing, pitch, bounds}`: once with the first view before `map-load`, and then at each change of the view. |
 | `map-colorschemechange` | The `colorScheme` that the control `colorScheme()` set. |

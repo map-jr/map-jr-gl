@@ -3099,6 +3099,77 @@ for (const renderer of renderers) {
             out.seen = await page.evaluate(() => { const c = window.pressCheck, seen = c.seen; c.host.destroy(); c.el.remove(); return seen; });
             check(name, out.free > 0.5 && out.held === 0 && out.beside > 0.5 && out.seen.length === 3 && out.seen[0].names.join() === 'dot' && out.seen[1].names.join() === 'dot' && out.seen[2].names.length === 0, JSON.stringify(out));
         }
+        // A draggable entry of `interactiveLayers` lets the user drag its features with a mouse and with a finger (#4875): `onFeatureDrag`
+        // has `start`, `move` and `end` with the id, the source, the layer and the new position, the application moves the point with
+        // `patch`, and the map does not pan. A press without a move is a click, and the cursor is `grab` over the feature.
+        for (const kind of cdpTouch ? ['mouse', 'touch'] : ['mouse']) {
+            const name = `[${renderer}] a draggable entry of interactiveLayers: a ${kind} drags the feature, onFeatureDrag has its id and position, and the map does not pan (#4875)`;
+            await page.evaluate(async renderer => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+                const dots = at => ({type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: at}}, {type: 'Feature', id: 2, properties: {}, geometry: {type: 'Point', coordinates: [-20, 0]}}]});
+                const c = window.dragCheck = {drags: [], clicks: [], el, dots};
+                c.host = t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 3},
+                    sources: {d: {type: 'geojson'}}, data: {d: dots([0, 0])}, layers: [{id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 20}}],
+                    interactiveLayers: [{layer: 'dot', draggable: true}],
+                    onFeatureDrag: e => { c.drags.push({phase: e.phase, id: e.id, source: e.source, layer: e.layer, lngLat: e.lngLat, start: e.startLngLat}); c.host.patch({data: {d: dots(e.lngLat)}}); },
+                    onClick: e => c.clicks.push(e.features.map(f => f.id))});
+                await t.idle(c.host);
+                await new Promise(r => setTimeout(r, 300));
+            }, renderer);
+            const cdp = kind === 'touch' && await page.context().newCDPSession(page);
+            const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' ? [] : [{x, y, id: 0}]});
+            const out = {};
+            if (kind === 'mouse') { await page.mouse.move(300, 200); await page.waitForTimeout(500); out.cursor = await page.evaluate(() => window.dragCheck.el.querySelector('canvas').style.cursor); }
+            // A press without a move is a click of the map, with the feature.
+            if (kind === 'mouse') await page.mouse.click(300, 200); else { await touch('touchStart', 300, 200); await touch('touchEnd'); }
+            await page.waitForTimeout(500);
+            out.clicks = await page.evaluate(() => [...window.dragCheck.clicks]);
+            // A drag of 100 px to the east.
+            if (kind === 'mouse') { await page.mouse.move(300, 200); await page.mouse.down(); await page.mouse.move(350, 200, {steps: 5}); await page.mouse.move(400, 200, {steps: 5}); await page.mouse.up(); }
+            else { await touch('touchStart', 300, 200); for (let i = 1; i <= 10; i++) await touch('touchMove', 300 + i * 10, 200); await touch('touchEnd'); }
+            await page.waitForTimeout(800);
+            Object.assign(out, await page.evaluate(async () => {
+                const c = window.dragCheck, h = c.host, found = await h.queryFeatures({x: 400, y: 200}, {layers: ['dot']}), expected = h.unproject({x: 400, y: 200});
+                const r = {drags: c.drags, clicksAfter: c.clicks.length, center: h.state.get().view.center, expected, moved: found.map(f => f.id)};
+                h.destroy(); c.el.remove();
+                return r;
+            }));
+            const d = out.drags, last = d[d.length - 1];
+            const ok = (kind === 'touch' || out.cursor === 'grab') && JSON.stringify(out.clicks) === '[[1]]' && out.clicksAfter === 1
+                && d.length >= 3 && d[0].phase === 'start' && last.phase === 'end' && d.slice(1, -1).every(e => e.phase === 'move')
+                && d.every(e => e.id === 1 && e.source === 'd' && e.layer === 'dot' && Math.abs(e.start[0]) < 0.5 && Math.abs(e.start[1]) < 0.5)
+                && Math.abs(last.lngLat[0] - out.expected[0]) < 0.5 && Math.abs(last.lngLat[1] - out.expected[1]) < 0.5
+                && out.center[0] === 0 && out.center[1] === 0 && JSON.stringify(out.moved) === '[1]';
+            check(name, ok, JSON.stringify({...out, drags: d.map(e => e.phase + ':' + e.lngLat.map(v => v.toFixed(2)))}));
+        }
+        // The mistakes of a draggable entry warn once each in the development build (#4875): a layer that the style does not have, a
+        // layer of a source that is not GeoJSON, a draggable entry without `onFeatureDrag`, and the drag of a feature with no id in a source of two.
+        {
+            const said = await page.evaluate(async renderer => {
+                const t = window.t, said = [], log = console.warn;
+                console.warn = (...a) => { const m = a.join(' '); if (/E\d*4875 /.test(m)) said.push(m); else log(...a); };
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+                const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+                const dots = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}, {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [-20, 0]}}]};
+                const spec = {renderer, attribution: false, initialView: {center: [0, 0], zoom: 3},
+                    style: {version: 8, sources: {img: {type: 'image', url: png, coordinates: [[-60, 40], [-40, 40], [-40, 20], [-60, 20]]}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'img', type: 'raster', source: 'img'}]},
+                    sources: {d: {type: 'geojson'}}, data: {d: dots}, layers: [{id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 20}}],
+                    interactiveLayers: [{layer: 'nope', draggable: true}, {layer: 'img', draggable: true}, {layer: 'dot', draggable: true}]};
+                const m = t.lib.createMap(el, spec);
+                await t.idle(m);
+                await new Promise(r => setTimeout(r, 300));
+                m.update({...spec, onFeatureDrag: () => {}});
+                window.dragMistakes = {m, el, said, log};
+                await new Promise(r => setTimeout(r, 300));
+            }, renderer);
+            await page.mouse.move(300, 200); await page.mouse.down(); await page.mouse.move(350, 200, {steps: 5}); await page.mouse.up();
+            await page.waitForTimeout(500);
+            const out = await page.evaluate(() => { const c = window.dragMistakes; c.m.destroy(); c.el.remove(); console.warn = c.log; return c.said; });
+            const expected = ['E4875 interactiveLayers: the draggable entry names the layer "nope"', 'E14875 interactiveLayers: the layer "img" of the draggable entry draws the source "img"',
+                'E24875 interactiveLayers: the entry of the layer "dot" is draggable', 'E34875 onFeatureDrag: a feature of the layer "dot" has no id'];
+            check(`[${renderer}] the mistakes of a draggable entry of interactiveLayers warn once each (#4875)`,
+                out.length === expected.length && expected.every(e => out.filter(w => w.startsWith('[map-jr-gl] ' + e)).length === 1), JSON.stringify(out));
+        }
         // With 3D terrain a live point stands on the ground and the terrain in front hides it, as a circle of a tile (#4359):
         // a red tiled circle and a green live one at the same distance from the camera have the same row on the screen. The
         // terrain is 1792 m everywhere ("flat"), or 0 m in the first two columns of the elevation tile east of 0 degrees and
