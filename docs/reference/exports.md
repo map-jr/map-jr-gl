@@ -263,7 +263,12 @@ queryElevation(
 
 `queryElevation` reads the tiles of a `raster-dem` source and returns heights in meters. Like `querySource`, it needs
 no map and runs in a page, a worker and Node. The height is not multiplied by the `exaggeration` of 3D terrain, and a
-position whose tile has no data (HTTP 404 or 204) gives `null`.
+position whose tile has no data (HTTP 204) gives `null`.
+
+Where the server has no tile (HTTP 404, or no tile in a PMTiles archive), the height is read from the nearest ancestor
+tile that exists, down to the `minzoom` of the source and at most 10 levels, and it is `null` only where no level has
+the tile. A server error (HTTP 5xx) or a refused host does not fall back: the tile is in `errors`. For a `LineString`,
+`zooms` gives the zoom that each sample was read from.
 
 - The tiles have the zoom `zoom`, or the source's `maxzoom`, rounded down and clamped to the zoom range of the source,
   as [`queryElevation`](map.md#queryelevation) of a map reads them. Each height is sampled bilinearly in its tile.
@@ -386,7 +391,8 @@ loaded already.
 | `distances` | `number[]` | The distance in meters of each sample from the start, along the line, on a sphere of radius 6371008.8 m. |
 | `ascent` | `number` | The sum of the rises between samples, in meters. |
 | `descent` | `number` | The sum of the falls between samples, in meters (a positive number). |
-| `zoom` | `number` | The zoom of the tiles that the call read. |
+| `zoom` | `number` | The zoom of the tiles that the call started with. |
+| `zooms` | `(number \| null)[]` | The zoom of the tile that each sample was read from: `zoom`, or a lower zoom where the server has no tile at `zoom` (down to the `minzoom` of the source, at most 10 levels). |
 <!-- ref:ElevationProfile:end -->
 
 ## `addProtocol`

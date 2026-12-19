@@ -5,7 +5,7 @@
 // with no map downloads that chunk too (the owner's decision on #4440: no chunk of its own for the shared files). See
 // docs/reference/exports.md (querySource, queryElevation).
 import {resolveStyle, tileURL, type SourceInfo} from './style/resolve.ts';
-import {fetchTile, newPMCache, type PMCache} from './tiles/tile-fetch.ts';
+import {fetchTile, newPMCache, PM_PREFIX, type PMCache, type TileFetchState} from './tiles/tile-fetch.ts';
 import {queryTile} from './tiles/query.ts';
 import {decodeVectorTile} from './tiles/mvt.ts';
 import {sampleElevation} from './tiles/elevation.ts';
@@ -135,8 +135,10 @@ export interface ElevationProfile extends TileQueryInfo {
     ascent: number;
     /** The sum of the falls between samples, in meters (a positive number). */
     descent: number;
-    /** The zoom of the tiles that the call read. */
+    /** The zoom of the tiles that the call started with. */
     zoom: number;
+    /** The zoom of the tile that each sample was read from: `zoom`, or a lower zoom where the server has no tile at `zoom` (down to the `minzoom` of the source, at most 10 levels). `null` where no level has the tile or the read failed. */
+    zooms: (number | null)[];
 }
 
 /**
@@ -382,23 +384,35 @@ export async function queryElevation(source: TileSourceInput, at: Position | rea
         // renderer reads PNG and lossless WebP; `decodeImage` reads another format.
         const browser = typeof createImageBitmap != 'undefined' && typeof OffscreenCanvas != 'undefined';
         const decode: ImageDecoder | undefined = o.decodeImage ?? (browser ? undefined : (await import('./server/webp.ts')).decodeImage);
-        const errors = await eachTile(fn, [...byTile(z)], signal, async ([key, samples]) => {
-            const [x, y] = key.split('/').map(Number), url = tileURL(src, z, x, y);
-            const bytes = await fetchTile(url, tileFetch, signal, undefined, true, undefined, pm);
-            if (!bytes || signal.aborted) return;
-            checkEncoded(bytes, MAX_TILE_PIXELS, 'tile', url);
-            let px: Pixels;
-            try { px = await decodePixels(bytes, decode); } catch (failure) {
-                const shown = url.slice(0, 200), reason = (failure as Error)?.message;
-                throw new Error(`[map-jr-gl] E124435 queryElevation(): the tile ${shown} could not be decoded (${reason}). The built-in decoder reads PNG and lossless WebP; pass "decodeImage" for another format.`, {cause: failure});
-            }
-            for (const i of samples) { const t = tileAt(pts[i][0], pts[i][1], z); heights[i] = sampleElevation(px.data, px.width, px.height, t.u, t.v, encoding); }
-        });
+        // A tile that the server does not have (404, or none in a PMTiles archive) gives its samples to the tile above it, down to
+        // `minzoom` and at most 10 levels, as the terrain of a map draws it from its ancestor. A 204 answer is a tile without data: no fallback.
+        const zooms: (number | null)[] = pts.map(() => null), errors: Error[] = [];
+        let level = z, todo: [string, number[]][] = [...byTile(z)];
+        while (todo.length) {
+            const lz = level, again = new Map<string, number[]>();
+            errors.push(...await eachTile(fn, todo, signal, async ([key, samples]) => {
+                const [x, y] = key.split('/').map(Number), url = tileURL(src, lz, x, y), state: TileFetchState = {};
+                const bytes = await fetchTile(url, tileFetch, signal, state, true, undefined, pm);
+                if (signal.aborted) return;
+                if (!bytes) {
+                    if ((state.missing || url.startsWith(PM_PREFIX)) && lz > src.minzoom && lz > z - 10) for (const i of samples) { const t = tileAt(pts[i][0], pts[i][1], lz - 1), k = `${t.x}/${t.y}`; again.get(k)?.push(i) ?? again.set(k, [i]); }
+                    return;
+                }
+                checkEncoded(bytes, MAX_TILE_PIXELS, 'tile', url);
+                let px: Pixels;
+                try { px = await decodePixels(bytes, decode); } catch (failure) {
+                    const shown = url.slice(0, 200), reason = (failure as Error)?.message;
+                    throw new Error(`[map-jr-gl] E124435 queryElevation(): the tile ${shown} could not be decoded (${reason}). The built-in decoder reads PNG and lossless WebP; pass "decodeImage" for another format.`, {cause: failure});
+                }
+                for (const i of samples) { const t = tileAt(pts[i][0], pts[i][1], lz); heights[i] = sampleElevation(px.data, px.width, px.height, t.u, t.v, encoding); zooms[i] = lz; }
+            }));
+            level--; todo = [...again];
+        }
         const info = {attribution: attributionOf(src), errors};
         if (one && !line) return {height: heights[0], ...info};
         if (!line) return Object.assign(heights, info);
         let ascent = 0, descent = 0, last: number | null = null;
         for (const h of heights) if (h !== null) { if (last !== null) h > last ? ascent += h - last : descent += last - h; last = h; }
-        return {positions: pts.map((p, i) => [p[0], p[1], heights[i]]), distances: dist, ascent, descent, zoom: z, ...info};
+        return {positions: pts.map((p, i) => [p[0], p[1], heights[i]]), distances: dist, ascent, descent, zoom: z, zooms, ...info};
     } finally { done(); }
 }
