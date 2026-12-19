@@ -301,7 +301,7 @@ export class Map {
     /** The last `easeTo` (or `flyTo`) and when it was sent, for a fall back from the worker before it drew (#777). */
     private eased?: {c: Command; at: number};
     private tilePool?: {connect(): MessagePort[]; wake(): void; parts(): void; release(): void};
-    private removed = false;
+    protected removed = false;
     private beforeStyle: (() => void)[] = [];
     protected imageNames = new Set<string>();
     /** The icons of the sprites of the style (`hasImage` and `listImages` count them, as MapLibre GL JS does; #2381). */
@@ -2894,10 +2894,16 @@ export class Map {
          * Fires a map event for a DOM event. Returns true if a listener called preventDefault(): the map then does not act on it.
          * `act` is what the map does when no listener prevents it. It waits when `fire` sends the event later (see `fire`).
          */
+        let holding: Promise<void> | null = null;
         const mouseEvent = (type: string, e: MouseEvent, extra = {}, act?: () => void) => {
             const point = pos(e);
             let prevented = false;
             const sent = this.fire(type, {point, lngLat: this.unproject(point), originalEvent: e, preventDefault() { prevented = true; }, get defaultPrevented() { return prevented; }, ...extra});
+            // A press whose listeners are not all done (a compat layer listener waits for the engine) holds the drag: the moves and the
+            // release wait for it, and a listener that prevents the press then takes the gesture (#4877).
+            if (sent && type === 'mousedown' && !prevented) {
+                const h: Promise<void> = holding = Promise.resolve(sent).then(() => { if (prevented && pointers.size && !this.removed) { inert = true; rest(); } }).finally(() => { if (holding === h) holding = null; });
+            }
             if (sent) sent.then(() => { if (!prevented && !this.removed) act?.(); });
             else if (!prevented) act?.();
             return prevented;
@@ -3039,6 +3045,7 @@ export class Map {
                 mouseEvent('mousemove', e);
                 return;
             }
+            if (holding) { pointerEvent('move', e); return; } // (the press waits for its listeners: the first move after it applies the whole distance)
             pointers.set(e.pointerId, p);
             const dx = p.x - prev.x, dy = p.y - prev.y;
             moved += Math.abs(dx) + Math.abs(dy);
@@ -3201,7 +3208,8 @@ export class Map {
                 if (!panFrame) panFrame = requestAnimationFrame(() => { panFrame = 0; flushPan(); if (pendingPan && list === samples) list.push({t: performance.now(), ...pendingPan}); pendingPan = null; });
             }
         });
-        const up = (e: PointerEvent) => {
+        const up = (e: PointerEvent): void => {
+            if (holding) { holding.then(() => up(e)); return; }
             if (!pointers.has(e.pointerId)) return;
             // (The pan of the moves of this frame comes before the end of the drag, as in MapLibre GL JS.)
             flushPan();

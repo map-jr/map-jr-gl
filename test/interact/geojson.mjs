@@ -68,6 +68,33 @@ export default async function geojson({page, mode, canWorker}) {
     await page.waitForTimeout(600); await settle(page);
     const layerPress = await page.evaluate(([b, a]) => ({types: [...new Set(window.pressed.map(p => p.split(':')[0]))].join(), name: window.pressed[0], moved: Math.abs(a - b)}), [centerBefore, centerAfter]);
     check(`[${mode}] on('mousedown', layerId, fn) is called with the features and preventDefault() stops the drag pan`, layerPress.name === 'mousedown:first' && ['mousedown', 'mouseup', 'dblclick', 'contextmenu'].every(t => layerPress.types.includes(t.replace('dbl', '', 1))) && layerPress.moved < 1e-6, JSON.stringify(layerPress));
+    // The same for a feature of a vector tile when the press comes at once after the pointer moved onto it: the engine has not answered
+    // yet, so the map holds the drag for the answer (#4877).
+    const quick = await page.evaluate(async () => {
+        const m = window.map; m.jumpTo({center: [8.5417, 47.3769], zoom: 16, bearing: 0, pitch: 0});
+        m.addLayer({id: 'probe-quick', type: 'fill', source: 'omt', 'source-layer': 'building', minzoom: 13, paint: {'fill-color': '#f00'}});
+        await new Promise(r => m.once('idle', r));
+        let hit = null;
+        search: for (let r = 0; r <= 300; r += 10) for (let k = 0; k < 8; k++) {
+            const x = 500 + Math.round(r * Math.cos(k * Math.PI / 4)), y = 350 + Math.round(r * Math.sin(k * Math.PI / 4));
+            if ((await m.queryRenderedFeatures([x, y], {layers: ['probe-quick']})).length) { hit = [x, y]; break search; }
+        }
+        // (The query above kept its answer for this view. A view that is a hundredth of a pixel away has none and the same feature.)
+        m.jumpTo({center: [8.5417 + 1e-7, 47.3769]});
+        await new Promise(r => setTimeout(r, 300));
+        window.quickCalls = 0; window.quickFrom = m.getCenter().lng;
+        m.on('mousedown', 'probe-quick', e => { window.quickCalls += e.features.length ? 1 : 0; e.preventDefault(); });
+        return hit;
+    });
+    let quickResult = {error: 'no feature of the vector layer in view'};
+    if (quick) {
+        await page.mouse.move(20, 20); await page.mouse.move(quick[0], quick[1]);
+        await page.mouse.down(); for (let i = 1; i <= 10; i++) await page.mouse.move(quick[0] + i * 10, quick[1]); await page.mouse.up();
+        await page.waitForTimeout(600); await settle(page);
+        quickResult = await page.evaluate(() => ({calls: window.quickCalls, moved: Math.abs(window.map.getCenter().lng - window.quickFrom)}));
+        await page.evaluate(async () => { const m = window.map; m.removeLayer('probe-quick'); m.jumpTo({center: [-74.0065, 40.7085], zoom: 14.3, bearing: 0, pitch: 0}); await new Promise(r => m.once('idle', r)); });
+    }
+    check(`[${mode}] on('mousedown', layerId, fn) for a vector-tile feature is called for a press at once after the pointer arrived, and stops the drag pan`, quickResult.calls === 1 && quickResult.moved < 1e-5, JSON.stringify(quickResult));
     // A hover query that is in flight when the pointer leaves the canvas fires no mouseenter after it left (#3670).
     await page.mouse.move(760, 90);
     await page.waitForFunction(() => window.leaves.at(-1) === 'leave:0', null, {timeout: 5000}).catch(() => {});
