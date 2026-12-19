@@ -31,7 +31,7 @@ map.on('load', () => {
       show(`Moving: ${at(event.lngLat)}`);
     });
   }
-  for (const type of ['mouseup', 'touchend']) {
+  for (const type of ['mouseup', 'touchend', 'touchcancel']) {
     map.on(type, event => {
       if (!dragging) return;
       dragging = false;
