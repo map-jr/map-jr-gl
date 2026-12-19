@@ -589,7 +589,7 @@ void main() {
     // from the center of the icon in pixels at size 1, and 1 for a distance-field icon.
     icon: [`${VS_COMMON}${TERRAIN_GLSL}
 layout(location=0) in vec4 a_v; layout(location=1) in vec3 a_d; layout(location=2) in float a_angle; layout(location=3) in vec2 a_size; layout(location=4) in float a_alpha;
-uniform float u_zt; uniform float u_size; uniform float u_north; uniform float u_persp; uniform float u_dpr; uniform float u_opacity; uniform float u_nearest; uniform float u_moving;
+uniform float u_zt; uniform float u_size; uniform float u_north; uniform float u_persp; uniform float u_dpr; uniform float u_opacity; uniform float u_nearest;
 uniform vec2 u_offset; uniform vec2 u_anchor; uniform vec2 u_translate; uniform vec2 u_tex; uniform vec4 u_clip;
 out vec2 v_uv; out float v_alpha; out float v_sdf;
 void main() {
@@ -600,10 +600,10 @@ void main() {
   // (icon-offset and the shift of icon-anchor turn with the icon, as in placeLabels.)
   mat2 turn = mat2(cos(a), sin(a), -sin(a), cos(a));
   vec2 ext = abs(a_d.xy) * s, centre = (c.xy / c.w * vec2(0.5, -0.5) + 0.5) * u_view + turn * (u_offset + u_anchor * abs(a_d.xy) * 2.0) * s + u_translate;
-  // An upright icon is put on whole device pixels: between pixels, the texture filter smears fine detail. While the map
-  // moves, an icon that does not read single texels is drawn where it falls, as in MapLibre GL JS (see \`iconQuads\`; #4078).
-  // A distance field has no such detail, and it is drawn where it falls too, as in \`iconQuads\` (#4148).
-  if (a == 0.0 && a_d.z < 0.5 && (u_moving < 0.5 || u_nearest > 0.5 && a_d.z > -0.5)) { vec2 corner = centre - ext; centre += floor(corner * u_dpr + 0.5) / u_dpr - corner; }
+  // An upright icon that reads single texels is put on whole device pixels, so that it is as sharp as its image. An icon
+  // that the filter reads (it is scaled, turned or tilted, or the image's pixel ratio is not the map's) is drawn where it
+  // falls, as in MapLibre GL JS (see \`iconQuads\`; #4078, #3968). A distance field is drawn where it falls too (#4148).
+  if (a == 0.0 && u_nearest > 0.5 && a_d.z > -0.5 && a_d.z < 0.5) { vec2 corner = centre - ext; centre += floor(corner * u_dpr + 0.5) / u_dpr - corner; }
   vec2 p = centre + turn * a_d.xy * s;
   v_uv = a_v.zw / u_tex; v_alpha = clamp(a_alpha * u_opacity, 0.0, 1.0); v_sdf = a_d.z;
   bool inside = a_v.x >= u_clip.x && a_v.y >= u_clip.y && a_v.x < u_clip.z && a_v.y < u_clip.w;
@@ -1358,7 +1358,6 @@ export class GLRenderer {
                     gl.uniform4f(u.u_color, color[0], color[1], color[2], color[3]);
                     gl.uniform1i(u.u_img, 0);
                     gl.uniform1f(u.u_nearest, this.iconNearest(L, tr, this.turning) ? 1 : 0);
-                    gl.uniform1f(u.u_moving, s.glide ? 1 : 0);
                 }
                 this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
                 this.placeTile(u, it.id, moveTile(it, move[0], move[1]), [move[0] / it.scale, move[1] / it.scale]);
@@ -2668,7 +2667,7 @@ export class GLRenderer {
                 // Plain icons are one quad; stretched ones are a grid whose fixed cells keep their size.
                 // (On the globe a plain icon has a border of one transparent pixel of the image: see `groundBorder`.)
                 // (`z` is the icon-size, against which MapLibre GL JS measures the halo of a distance field (`fontScale`), not the pixelRatio of the image: #4382.)
-                const pr = lookup?.(i.name)?.pixelRatio, z = i.k * (pr ?? 1), sharp = !i.color && nearest(layer, false) && pr === dpr, glide = !!s?.glide && (!!labels[j].shaped || !sharp), up = i.angle === 0 && !i.color && !glide;
+                const pr = lookup?.(i.name)?.pixelRatio, z = i.k * (pr ?? 1), sharp = !i.color && nearest(layer, false) && pr === dpr, glide = !!s?.glide && (!!labels[j].shaped || !sharp), up = i.angle === 0 && sharp && !glide;
                 const gc = i.corners, fit = !!(i.gx || i.gy) && (glide || !sharp), ex = gc && !i.gx && !i.gy && !i.color ? 1 / sw : 0, ey = ex && 1 / sh;
                 let gx = i.gx ?? [-sw * ex, -i.w * ex, sw * (1 + ex), i.w * (1 + ex)], gy = i.gy ?? [-sh * ey, -i.h * ey, sh * (1 + ey), i.h * (1 + ey)];
                 // An icon that `icon-text-fit` stretches has a cell of one transparent texel on each side, as the padding of
@@ -2683,14 +2682,14 @@ export class GLRenderer {
                     };
                     gx = border(gx, sw, !!i.gx); gy = border(gy, sh, !!i.gy);
                 }
-                // Upright icons are placed on whole device pixels. Between pixels, the texture filter would smear fine
-                // detail such as a one-pixel outline into its neighbors. A distance field has no such detail, and
-                // MapLibre GL JS draws it where it falls. While the map moves, the icon of a label with text is drawn
-                // where it falls and filtered, so that it moves with its text, which is on fractions of a pixel: else
-                // the number of a road shield moves by up to one device pixel against its shield in a slow pan (#2884).
-                // So is an icon that does not read single texels while the map moves (it zooms, turns or is tilted, or the
-                // icon is scaled), as MapLibre GL JS filters it then and does not round its place: else each icon jumps
-                // from pixel to pixel at its own moment of a zoom, and the icons wiggle against the map (#4078).
+                // An upright icon that reads single texels (`sharp`) is placed on whole device pixels, so that a
+                // one-pixel outline stays one pixel. While the map moves, the icon of a label with text is drawn where
+                // it falls and filtered, so that it moves with its text, which is on fractions of a pixel: else the
+                // number of a road shield moves by up to one device pixel against its shield in a slow pan (#2884).
+                // An icon that the filter reads (it is scaled, turned or tilted, or the image's pixel ratio is not the
+                // map's) and a distance field are drawn where they fall, still or moving, as MapLibre GL JS draws them:
+                // else each icon jumps from pixel to pixel at its own moment of a zoom (#4078), and a still icon at a
+                // pixel ratio such as 1.1 sits up to half a device pixel off (#3968).
                 // An axis that `icon-text-fit` stretches is not snapped either: its size is a fraction of a pixel, and moving
                 // its top or left edge would move its bottom or right edge and its stretch cuts by up to one pixel (#3958).
                 const col = i.color ? P[5] ?? i.color : !glide && sharp ? still2 : fit || ex ? [sx, sy, sw * 4096 + sh, -4] : plain, hw = i.w / 2, hh = i.h / 2;
