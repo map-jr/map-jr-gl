@@ -414,9 +414,11 @@ void main() {
     // search of the pixels nearby, within the place of the glyph on the canvas (v_box). The radius of the field is
     // SDF_RADIUS times the scale of the glyph (v_res, see `Glyph.res`). A pixel 6 or more pixels out, or 2 or more
     // pixels in, each times v_res, has the value 0 or 255, so the search goes no farther. A pixel that is less than half
-    // covered looks for the nearest ink in the square of that radius, in two passes, because the squared distance is
-    // separable: the program `glyphRow` (ROW) finds the nearest ink in the row of each pixel, and this program the nearest
-    // of the rows above and below (#4563). The others look for the nearest pixel that is not covered.
+    // covered looks for the nearest ink in the square of that radius, and the others for the nearest pixel that is not
+    // covered. Both searches take two passes, because the squared distance is separable: the program `glyphRow` (ROW)
+    // finds both in the row of each pixel, and this program the nearest of the rows above and below (#4563). In SwiftShader
+    // the search of the square around each covered pixel cost about 2 ms per glyph at v_res 2, and a test of the box at
+    // each read of a pixel took about half the time of the first pass, so each loop keeps inside the box instead (#4558).
     // The coverage is raised to a power (u_cover). For a style without glyphs, MapLibre GL JS draws the glyphs from local
     // fonts too (TinySDF at 48 px), and puts the edge where the coverage to the power 1 / 2.2 is a half: 0.28 pixels out at
     // 48 px. A glyph drawn at 48 px (v_res 2) takes that power, and a glyph drawn at 24 px takes 0.75, which moves the edge
@@ -427,42 +429,38 @@ void main() { v_src = a_v.zw; v_box = a_box; v_res = int(a_res); gl_Position = v
 uniform sampler2D u_cov; uniform vec2 u_cover; in vec2 v_src; flat in vec4 v_box; flat in int v_res;
 #ifdef ROW
 // The bits of a float need 32 bits. With the default mediump, the Adreno 660 lost the high bits and every label had a gray box (#4607).
-out highp uint h; vec4 o;
+out highp uvec2 h; vec4 o;
 #else
 uniform highp usampler2D u_row; out vec4 o;
 #endif
-ivec2 lo, hi;
-// (pow of 0 is not 0 on every GPU, and SwiftShader gives each empty pixel a little ink: an empty pixel stays 0.)
+// (pow of 0 is not 0 on every GPU, and SwiftShader gives each empty pixel a little ink: an empty pixel stays 0. Every q is inside the box.)
 float cov(ivec2 q) {
-  if (any(lessThan(q, lo)) || any(greaterThan(q, hi))) return -1.0;
   float a = texelFetch(u_cov, q, 0).a;
   return a > 0.0 ? pow(a, v_res > 1 ? u_cover.y : u_cover.x) : 0.0;
 }
 void main() {
-  ivec2 p = ivec2(floor(v_src));
-  lo = ivec2(v_box.xy); hi = ivec2(v_box.zw) - 1;
-  int R = 6 * v_res;
-  float best = 1e20, dist;
+  ivec2 p = ivec2(floor(v_src)), lo = ivec2(v_box.xy), hi = ivec2(v_box.zw) - 1;
+  int R = 6 * v_res, r = 2 * v_res;
+  float best = 1e20;
 #ifdef ROW
-  for (int x = -R; x <= R; x++) {
-    float c = cov(p + ivec2(x, 0));
-    if (c > 0.0) best = min(best, float(x * x) + (c < 1.0 ? pow(max(0.0, 0.5 - c), 2.0) : 0.0));
+  // The squared distance to the nearest ink in the row (red), and to the nearest pixel that is not covered, up to r pixels away (green).
+  float inner = 1e20;
+  for (int x = max(-R, lo.x - p.x); x <= min(R, hi.x - p.x); x++) {
+    float c = cov(p + ivec2(x, 0)), e = max(0.0, 0.5 - c), f = max(0.0, c - 0.5);
+    if (c > 0.0) best = min(best, float(x * x) + e * e);
+    if (c < 1.0 && abs(x) <= r) inner = min(inner, float(x * x) + f * f);
   }
-  h = floatBitsToUint(best);
+  h = uvec2(floatBitsToUint(best), floatBitsToUint(inner));
 }
 #else
   float a = cov(p);
-  if (a <= 0.5) {
-    for (int y = max(-R, lo.y - p.y); y <= min(R, hi.y - p.y); y++) best = min(best, float(y * y) + uintBitsToFloat(texelFetch(u_row, p + ivec2(0, y), 0).r));
-    dist = sqrt(best);
-  } else {
-    if (a < 1.0) best = pow(a - 0.5, 2.0);
-    for (int y = -2 * v_res; y <= 2 * v_res; y++) for (int x = -2 * v_res; x <= 2 * v_res; x++) {
-      float c = cov(p + ivec2(x, y));
-      if (c >= 0.0 && c < 1.0) best = min(best, float(x * x + y * y) + (c > 0.0 ? pow(max(0.0, c - 0.5), 2.0) : 0.0));
-    }
-    dist = -sqrt(best);
+  bool in_ = a > 0.5;
+  int n = in_ ? r : R;
+  for (int y = max(-n, lo.y - p.y); y <= min(n, hi.y - p.y); y++) {
+    uvec2 t = texelFetch(u_row, p + ivec2(0, y), 0).rg;
+    best = min(best, float(y * y) + uintBitsToFloat(in_ ? t.g : t.r));
   }
+  float dist = in_ ? -sqrt(best) : sqrt(best);
   o = vec4(clamp(floor(255.5 - 255.0 * (dist / float(${SDF_RADIUS} * v_res) + 0.25)), 0.0, 255.0) / 255.0, 0.0, 0.0, 1.0);
 }
 #endif`],
@@ -2571,10 +2569,11 @@ export class GLRenderer {
             // pixel, a frame with a few new words of Arabic held the GPU of an iPhone 12 mini so long that the next frame
             // came 40 to 50 ms after it (#4563).
             this.current = null;
-            // (The texture of the first pass has the size of the canvas. An integer texture is read with texelFetch only, and has no filter.)
+            // (The texture of the first pass has the size of the canvas, with the two distances of each pixel. An integer texture is read
+            // with texelFetch only, and has no filter.)
             gl.activeTexture(gl.TEXTURE1);
             gl.bindTexture(gl.TEXTURE_2D, this.rowTex ??= this.newTexture(gl.NEAREST));
-            if (resized) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32UI, c.width, c.height, 0, gl.RED_INTEGER, gl.UNSIGNED_INT, null);
+            if (resized) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32UI, c.width, c.height, 0, gl.RG_INTEGER, gl.UNSIGNED_INT, null);
             gl.activeTexture(gl.TEXTURE0);
             for (const [name, into, w, h] of [['glyphRow', this.rowTex!, c.width, c.height], ['glyphSdf', this.sdfTex, a.width, a.height]] as const) {
                 const u = this.ready(name);
