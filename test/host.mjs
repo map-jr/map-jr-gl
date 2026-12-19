@@ -2795,6 +2795,29 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a follow of a point that comes into the data during the move reaches it with no jump (#4586)`,
             followLate.frames > 20 && followLate.fastest < 1 && followLate.end < 50, JSON.stringify(followLate));
+        // The same with `fly`: a flight to a point that has no data when it starts has no way (the zoom alone changes), and a point
+        // that comes into the data during the flight is reached along the way that the flight then has, not by a jump at its
+        // end (#4598). The flight to zoom 12 lasts about 1.5 s, and the point arrives 200 ms after it starts.
+        const flyLate = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const empty = {type: 'FeatureCollection', features: []}, cos = Math.cos(40 * Math.PI / 180), km = (a, b) => Math.hypot((a[0] - b[0]) * cos, a[1] - b[1]) * 111.19;
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [7.6, 40], zoom: 7},
+                sources: {late: {type: 'geojson', live: {glide: 0}}}, data: {late: empty}, layers: [{id: 'late', type: 'circle', source: 'late'}]});
+            await t.idle(host);
+            const at = () => host._map.cameraAt - Date.now() + performance.now();
+            const seen = [{c: host.state.get().view.center, at: at()}], off = host.state.subscribe(s => s.view.center, c => seen.push({c, at: at()}));
+            host.patch({follow: {source: 'late', id: 'late', fly: true, zoom: 12}});
+            await new Promise(r => setTimeout(r, 200));
+            host.patch({data: {late: {type: 'FeatureCollection', features: [{type: 'Feature', id: 'late', properties: {}, geometry: {type: 'Point', coordinates: [10, 40]}}]}}});
+            await new Promise(r => setTimeout(r, 4000));
+            off();
+            const end = host.state.get().view.center;
+            host.destroy(); el.remove();
+            const steps = seen.slice(1).map((s, i) => ({km: km(s.c, seen[i].c), ms: s.at - seen[i].at})), fastest = steps.reduce((a, s) => s.km / Math.max(16, s.ms) > a.km / Math.max(16, a.ms) ? s : a);
+            return {fastest: +(fastest.km / Math.max(16, fastest.ms)).toFixed(2), step: {km: +fastest.km.toFixed(1), ms: Math.round(fastest.ms)}, longest: +Math.max(...steps.map(s => s.km)).toFixed(1), end: +(km(end, [10, 40]) * 1000).toFixed(1), frames: seen.length};
+        }, renderer);
+        check(`[${renderer}] a follow with fly of a point that comes into the data during the flight reaches it with no jump (#4598)`,
+            flyLate.frames > 20 && flyLate.fastest < 1 && flyLate.end < 50, JSON.stringify(flyLate));
         // `padding` is not an option of `follow`: the development build warns that the padding of the description applies (E21147), and
         // not with the text of a fit that names `fitPadding` (#4586).
         const followPadding = await page.evaluate(async renderer => {

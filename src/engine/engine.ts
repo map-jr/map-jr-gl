@@ -348,9 +348,10 @@ function pose(tr: Transform, e: Ease, k: number) {
     let part = k;
     if (e.fly) {
         // flyTo (van Wijk and Nuij, as in MapLibre GL JS): w is the width of the view relative to the start, u the
-        // part of the way that the center has gone.
+        // part of the way that the center has gone. (A flight of the zoom alone has no way; a follow that has one by the time its
+        // point arrives goes along it with the progress, #4598.)
         const [r0, rho, S, c, sign] = e.fly, s = k * S;
-        const u = sign ? 0 : c * (Math.cosh(r0) * Math.tanh(r0 + rho * s) - Math.sinh(r0));
+        const u = sign ? +!!e.chase * k : c * (Math.cosh(r0) * Math.tanh(r0 + rho * s) - Math.sinh(r0));
         v[0] = e.from[0] + (e.to[0] - e.from[0]) * u; v[1] = e.from[1] + (e.to[1] - e.from[1]) * u; part = u;
         v[2] = k < 1 ? e.from[2] - Math.log2(sign ? Math.exp(sign * rho * s) : Math.cosh(r0) / Math.cosh(r0 + rho * s)) : e.to[2];
     }
