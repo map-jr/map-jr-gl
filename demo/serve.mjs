@@ -143,6 +143,8 @@ async function handle(req, res) {
         if (url.pathname === '/style.json') return send(200, 'application/json', JSON.stringify(style).replaceAll('.pbf"', url.searchParams.has('delay') ? `.pbf?delay=${+url.searchParams.get('delay') || 0}"` : '.pbf"').replaceAll(origin, req.headers.host ? `${req.headers['x-forwarded-proto'] ?? (req.socket.encrypted ? 'https' : 'http')}://${req.headers.host}` : origin).replaceAll(url.searchParams.has('local') ? '["get","name:en"],' : '\u0000', ''));
         // The experiment of #1870 (animations in the renderer): a location dot with a simulated GPS.
         if (url.pathname === '/animation') return send(200, 'text/html', await readFile(path.join(root, 'demo/animation.html')));
+        // Diagnostic of #4896 (branch diag/4896-recenter-log, not for merge): the zoom and center at moveend and at each recenter.
+        if (url.pathname === '/diag-4896') return send(200, 'text/html', await readFile(path.join(root, 'demo/diag-4896.html')));
         if (url.pathname === '/bench') return send(200, 'text/html', await readFile(path.join(root, 'demo/bench.html')));
         // The look of the controls of the main API, to compare live (#541).
         if (url.pathname === '/controls-preview.html') return send(200, 'text/html', await readFile(path.join(root, 'demo/controls-preview.html')));

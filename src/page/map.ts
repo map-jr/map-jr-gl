@@ -606,7 +606,7 @@ export class Map {
         const engineOptions = {
             style: {...this.resolved, ...this.fades(), preload: preloaded, flat: flatSpec(this.resolved.projection?.type)}, width: tr.width, height: tr.height, dpr: this.dpr, fontFamily: o.fontFamily ?? DEFAULT_FONT, fonts: fontFaces(o.fonts, document.baseURI),
             center: [tr.lng, tr.lat] as [number, number], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll,
-            minZoom: tr.minZoom, maxZoom: tr.maxZoom, maxPitch: tr.maxPitch, worldCopies: tr.worldCopies, antialias: o.antialias, grid: o.loadingGrid, scale: scaleOf(o.scaleFactor),
+            minZoom: tr.minZoom, maxZoom: tr.maxZoom, maxPitch: tr.maxPitch, worldCopies: tr.worldCopies, antialias: o.antialias, norecenter: /[?&]norecenter/.test(globalThis.location?.search ?? ''), grid: o.loadingGrid, scale: scaleOf(o.scaleFactor),
             // (A new engine, after a fall back or a restart too, gets the rules with the style: otherwise its first tiles
             // would be fetched before `resend` sends them, without `transformRequest`; #355.)
             requests: this.rulesSent ? this.requestRules() : undefined, early, noExpiry: this.noExpiry(), bySource: this.bySource, noSkirt: this.noSkirt,
@@ -1047,6 +1047,7 @@ export class Map {
     /** The compat entry holds `idle` while a custom layer has not started: its first frame is not drawn yet (#2134). */
     protected holdIdle() { return false; }
     private onEngineEvent(e: EngineEvent) {
+        if ((e.type as string) === 'diag4896') { globalThis.dispatchEvent(new CustomEvent('diag4896', {detail: e})); return; }
         if (__DEV__ && e.type !== 'camera' && e.type !== 'heights' && e.type !== 'result') this.note('engine: ' + e.type, e.type === 'pong' ? e.n : e.type === 'idle' ? {seq: e.seq, expected: this.seq} : e.type === 'frame' ? {first: !this.drew} : e.type === 'error' ? e.message : undefined);
         // (Each message after `context` comes from an engine that has its context.)
         this.contextWait = e.type === 'context';

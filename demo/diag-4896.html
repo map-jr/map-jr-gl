@@ -1,0 +1,29 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>diag 4896</title>
+<style>html,body{margin:0;height:100%;font-family:system-ui,sans-serif;overscroll-behavior:none}#map{position:absolute;inset:0}
+#box{position:absolute;left:4px;right:4px;top:4px;z-index:5;background:#000c;color:#fff;font:11px/1.35 ui-monospace,Menlo,monospace;padding:6px;border-radius:6px;pointer-events:none;white-space:pre}
+#bar{position:absolute;left:4px;right:4px;bottom:calc(4px + env(safe-area-inset-bottom));z-index:5;display:flex;gap:6px;font-size:14px}
+#bar a,#bar button{background:#fff;color:#000;padding:8px 10px;border-radius:6px;border:0;font:inherit;text-decoration:none;box-shadow:0 1px 4px #0005}</style></head>
+<body><div id="map"></div><div id="box">starting</div><div id="bar"><button id="r"></button><a id="n"></a></div>
+<script type="module">
+import {createMap} from '/dist/map-jr-gl.js';
+const q = new URLSearchParams(location.search), box = document.getElementById('box'), lines = [];
+let lift = performance.now(), endAt = -1e9, zoomSeen = NaN;
+const t = () => String(Math.round(performance.now() - lift)).padStart(5) + ' ms';
+const log = (what, z, c) => { lines.unshift(`${t()} ${what.padEnd(8)} z ${z.toFixed(3)} ${c[0].toFixed(5)},${c[1].toFixed(5)}`); lines.length = Math.min(lines.length, 8); paint(); };
+const paint = () => { box.textContent = `renderer ${map.state.get().renderer ?? '?'}  ${q.has('norecenter') ? 'NO RECENTER' : 'recenter on'}\nms since last finger lift\n` + lines.join('\n'); };
+const lifted = e => { lift = performance.now(); if (e.type === 'touchend' || e.type === 'pointerup') { const v = view(); log('LIFT', v.zoom, v.center); } };
+for (const ev of ['touchend', 'wheel']) addEventListener(ev, lifted, {capture: true, passive: true});
+const map = window.map = createMap('map', {style: 'https://styles.map-jr.org/1/elevation.json', initialView: {center: [7.7486, 46.0207], zoom: 15, pitch: 60}, renderer: q.get('renderer') || undefined});
+const view = () => map.state.get().view;
+map.state.subscribe(s => s.moving, m => { if (!m) { endAt = performance.now(); const v = view(); zoomSeen = v.zoom; log('moveend', v.zoom, v.center); } });
+addEventListener('diag4896', e => { const d = e.detail, was = view().zoom; zoomSeen = d.zoom; log('RECENTER', d.zoom, [d.lng, d.lat]); lines[0] += `  (page zoom before ${was.toFixed(3)})`; paint(); });
+const poll = () => { const v = view(); if (performance.now() - endAt < 500 && v.zoom !== zoomSeen) { zoomSeen = v.zoom; log('zoom', v.zoom, v.center); } requestAnimationFrame(poll); };
+requestAnimationFrame(poll);
+map.state.subscribe(s => s.renderer, paint);
+const other = (q.get('renderer') || map.state.get().renderer || 'worker') === 'main' ? 'worker' : 'main';
+const url = (k, v) => { const u = new URL(location.href); v === null ? u.searchParams.delete(k) : u.searchParams.set(k, v); return u.href; };
+document.getElementById('r').textContent = 'switch to ' + other; document.getElementById('r').onclick = () => { location.href = url('renderer', other); };
+const n = document.getElementById('n'); n.textContent = q.has('norecenter') ? 'recenter on' : 'no recenter'; n.href = url('norecenter', q.has('norecenter') ? null : '1');
+paint();
+</script></body></html>

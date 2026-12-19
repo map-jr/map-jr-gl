@@ -27,7 +27,7 @@ export interface CameraOptions {
 export type {FontSource} from '../style/style.ts';
 export interface EngineOptions extends CameraOptions {
     style: ResolvedStyle; width: number; height: number; dpr: number; fontFamily: string; fonts?: FontSource[];
-    minZoom?: number; maxZoom?: number; maxPitch?: number; worldCopies?: boolean; antialias?: boolean;
+    minZoom?: number; maxZoom?: number; maxPitch?: number; worldCopies?: boolean; antialias?: boolean; norecenter?: boolean;
     /** `loadingGrid` of the description (#3945): `true`, `false` or a CSS color. */
     grid?: boolean | string;
     /** `scaleFactor` of the description (#4105). */
@@ -159,6 +159,7 @@ export type EngineEvent =
     /** The layers that the last style hides, also by a `visibility` expression of the global state. */
     | {type: 'hidden'; layers: string[]}
     | {type: 'frame'}
+    | {type: 'diag4896'; lng: number; lat: number; zoom: number; at: number}
     /** `images`: the images that the tiles of the last frame and the patterns of its layers use (an image with `render()` that no layer uses is not rendered, as in MapLibre GL JS; #2236). */
     | {type: 'beforeFrame'; images: string[]}
     /** The tile workers have indexed the data of the last `geojson` command for this source. The page sends the next data then. */
@@ -593,6 +594,7 @@ export class Engine {
         // A part of the tile code that did not load fails each tile and query that needs it: the map reports it once (#79).
         this.emit = oncePerPart(emit);
         this.noExpiry = o.noExpiry;
+        this.norecenter = !!o.norecenter;
         this.bySource = o.bySource;
         this.noSkirt = o.noSkirt;
         this.renderer = new GLRenderer(canvas, o.antialias);
@@ -673,6 +675,7 @@ export class Engine {
     /** The height of the map center in meters that the page set (`setCenterElevation`), or null: the center is on the ground. */
     private heldElevation: number | null = null;
     private lastPose = '';
+    private norecenter = false;
     private movedAt = -1e9;
     /** When the center last took the height of the ground (a center set outright is not moved along the line of sight before the map moves, as in MapLibre GL JS, #1480). */
     private placedAt = -1e9;
@@ -2568,7 +2571,7 @@ export class Engine {
                         if (dz < src.minzoom) { tr.elevation = 0; this.centreGiven = false; this.placedAt = now; }
                         else if (d && (d.z >= dz || !this.demLoading)) { tr.elevation = this.heightAt(tr.mx, tr.my); this.centreGiven = false; this.placedAt = now; }
                         else centreWaits = !!d;
-                    } else if (this.movedAt > this.placedAt && tr.recenterOnGround()) this.lastPose = `${tr.lng},${tr.lat},${tr.zoom}`;
+                    } else if (this.movedAt > this.placedAt && !this.norecenter && tr.recenterOnGround()) { this.lastPose = `${tr.lng},${tr.lat},${tr.zoom}`; this.emit({type: 'diag4896', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, at: Date.now()}); }
                 }
                 // Never inside the mountain (as MapLibre GL JS's _terrainHeightAboveCamera and _raiseCameraByPitchAndZoom,
                 // #1480, #1486): the ground under the camera and under 9 points of the near clipping plane stays below them.
