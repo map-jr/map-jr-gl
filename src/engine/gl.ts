@@ -419,6 +419,9 @@ void main() {
     // finds both in the row of each pixel, and this program the nearest of the rows above and below (#4563). In SwiftShader
     // the search of the square around each covered pixel cost about 2 ms per glyph at v_res 2, and a test of the box at
     // each read of a pixel took about half the time of the first pass, so each loop keeps inside the box instead (#4558).
+    // A pass before them, the program `glyphCover` (COVER), raises the coverage of each pixel to its power once and writes
+    // the two terms that the row pass adds to x * x (1e20 where a pixel has no ink, or is covered), because the pow at
+    // each of the 2R + 1 reads of the row pass took about 40% of the time of both passes in SwiftShader (#4558).
     // The coverage is raised to a power (u_cover). For a style without glyphs, MapLibre GL JS draws the glyphs from local
     // fonts too (TinySDF at 48 px), and puts the edge where the coverage to the power 1 / 2.2 is a half: 0.28 pixels out at
     // 48 px. A glyph drawn at 48 px (v_res 2) takes that power, and a glyph drawn at 24 px takes 0.75, which moves the edge
@@ -427,9 +430,11 @@ void main() {
     glyphSdf: [`uniform vec2 u_size; layout(location=0) in vec4 a_v; layout(location=1) in vec4 a_box; layout(location=2) in float a_res; out vec2 v_src; flat out vec4 v_box; flat out int v_res;
 void main() { v_src = a_v.zw; v_box = a_box; v_res = int(a_res); gl_Position = vec4(a_v.xy / u_size * 2.0 - 1.0, 0.0, 1.0); }`, `
 uniform sampler2D u_cov; uniform vec2 u_cover; in vec2 v_src; flat in vec4 v_box; flat in int v_res;
-#ifdef ROW
 // The bits of a float need 32 bits. With the default mediump, the Adreno 660 lost the high bits and every label had a gray box (#4607).
+#if defined(COVER)
 out highp uvec2 h; vec4 o;
+#elif defined(ROW)
+uniform highp usampler2D u_pre; out highp uvec2 h; vec4 o;
 #else
 uniform highp usampler2D u_row; out vec4 o;
 #endif
@@ -442,13 +447,18 @@ void main() {
   ivec2 p = ivec2(floor(v_src)), lo = ivec2(v_box.xy), hi = ivec2(v_box.zw) - 1;
   int R = 6 * v_res, r = 2 * v_res;
   float best = 1e20;
-#ifdef ROW
+#if defined(COVER)
+  float c = cov(p), e = max(0.0, 0.5 - c), f = max(0.0, c - 0.5);
+  h = uvec2(floatBitsToUint(c > 0.0 ? e * e : 1e20), floatBitsToUint(c < 1.0 ? f * f : 1e20));
+}
+#elif defined(ROW)
   // The squared distance to the nearest ink in the row (red), and to the nearest pixel that is not covered, up to r pixels away (green).
+  // (Each pixel of the row has its terms from the pass COVER.)
   float inner = 1e20;
   for (int x = max(-R, lo.x - p.x); x <= min(R, hi.x - p.x); x++) {
-    float c = cov(p + ivec2(x, 0)), e = max(0.0, 0.5 - c), f = max(0.0, c - 0.5);
-    if (c > 0.0) best = min(best, float(x * x) + e * e);
-    if (c < 1.0 && abs(x) <= r) inner = min(inner, float(x * x) + f * f);
+    vec2 t = uintBitsToFloat(texelFetch(u_pre, p + ivec2(x, 0), 0).rg);
+    best = min(best, float(x * x) + t.x);
+    if (abs(x) <= r) inner = min(inner, float(x * x) + t.y);
   }
   h = uvec2(floatBitsToUint(best), floatBitsToUint(inner));
 }
@@ -661,7 +671,7 @@ void main() {
  * the atmosphere of the globe, which the renderer adds from the part of the globe (see `linkGlobe`), `space` and `stars`,
  * the space around it, which it adds from the part `space` (see `drawSky`), or one of the layer types that the part `layers` adds (see layers-more.ts).
  */
-type ProgramName = keyof typeof BUILTIN | 'glyphRow' | 'lineStep' | 'linePattern' | 'sphere' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
+type ProgramName = keyof typeof BUILTIN | 'glyphRow' | 'glyphCover' | 'lineStep' | 'linePattern' | 'sphere' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
 /**
  * The second order of a frame on the globe (see `groundFrame` in placement.ts) at the point (u, v) of a symbol: for
  * x on the screen with k = 0, for y with k = 1. Without it (Mercator, a frame of four numbers, no frame) it is 0.
@@ -669,7 +679,7 @@ type ProgramName = keyof typeof BUILTIN | 'glyphRow' | 'lineStep' | 'linePattern
 const second = (q: number[] | undefined, k: number, u: number, v: number) => q && q.length > 4 ? q[4 + k] * u * u + q[6 + k] * u * v + q[8 + k] * v * v : 0;
 /** The shaders of each program. The part for elevation data adds the program `terrain` when it loads (#1849), the globe adds `halo`, and the part `layers` adds the programs of its layer types (#2215). */
 /** The built-in programs that each type of layer draws with first (see `linkNew`). */
-const PROGRAMS_OF: Record<string, ProgramName[]> = {background: ['fill'], fill: ['fill', 'edge'], line: ['line'], symbol: ['text', 'glyphRow', 'glyphSdf', 'sprite'], circle: ['circle'], 'fill-extrusion': ['extrusion'], raster: ['raster']};
+const PROGRAMS_OF: Record<string, ProgramName[]> = {background: ['fill'], fill: ['fill', 'edge'], line: ['line'], symbol: ['text', 'glyphCover', 'glyphRow', 'glyphSdf', 'sprite'], circle: ['circle'], 'fill-extrusion': ['extrusion'], raster: ['raster']};
 // (A copy, so that `BUILTIN` keeps only the built-in programs: `linkNew` tells by it which programs a part has added; #4175.)
 export const SHADERS: Partial<Record<ProgramName, string[]>> & typeof BUILTIN = {...BUILTIN};
 // A line with a `step` gradient has a program of its own, which is linked at its first use and not with the others:
@@ -679,6 +689,7 @@ SHADERS.lineStep = [SHADERS.line[0], '#define STEPS\n' + SHADERS.line[1]];
 // (The first pass of the distance field of the glyphs that the canvas drew: see `glyphSdf`. It draws at the place of each glyph on the
 // canvas. It links with the programs of the symbol layers, see `PROGRAMS_OF`, or at its first use.)
 SHADERS.glyphRow = [SHADERS.glyphSdf[0].replace('a_v.xy', 'a_v.zw'), '#define ROW\n' + SHADERS.glyphSdf[1]];
+SHADERS.glyphCover = [SHADERS.glyphRow[0], '#define COVER\n' + SHADERS.glyphSdf[1]];
 // (A line layer with a line-pattern has its own program, so that a plain line does not pay for the pattern in software GL.)
 SHADERS.linePattern = [SHADERS.line[0], '#define PATTERN\n' + SHADERS.line[1]];
 // (The depth of the sphere of the globe for the '3d' custom layers, at the depth of the buildings: see `sphereDepth`.)
@@ -941,7 +952,9 @@ export class GLRenderer {
     /** The canvas of the glyph atlas as a texture, and the quads that take its glyphs into the atlas. */
     private coverageTex?: WebGLTexture;
     private coverageSize = [0, 0];
-    /** For each pixel of the canvas, the distance to the nearest ink in its row, as a float (the first pass of `glyphSdf`). */
+    /** For each pixel of the canvas, the two terms of its coverage to the power (the first pass of `glyphSdf`), as the bits of floats. */
+    private coverTex?: WebGLTexture;
+    /** For each pixel of the canvas, the distances to the nearest ink and to the nearest pixel that is not covered in its row (the second pass). */
     private rowTex?: WebGLTexture;
     private sdfVao?: WebGLVertexArrayObject;
     private sdfBuf?: WebGLBuffer;
@@ -1064,7 +1077,7 @@ export class GLRenderer {
         }
         // (0x91B1 is COMPLETION_STATUS_KHR, which does not wait for the compile.)
         this.linkedAll ||= this.parallel && Object.values(this.programs).every(p => !p.shaders || this.gl.getProgramParameter(p.prog, 0x91B1));
-        for (const n in SHADERS) if ((this.linkedAll || this.parallel && !(n in BUILTIN)) && !['lineStep', 'linePattern', 'sphere', 'glyphRow'].includes(n)) this.start(n as ProgramName);
+        for (const n in SHADERS) if ((this.linkedAll || this.parallel && !(n in BUILTIN)) && !['lineStep', 'linePattern', 'sphere', 'glyphRow', 'glyphCover'].includes(n)) this.start(n as ProgramName);
         // (A map whose style has the globe and that shows Mercator at this zoom: the variants are linked when it zooms out.)
         if (this.linkedAll && s.tr.globe) this.linkGlobe(s.tr.globe);
     }
@@ -2564,24 +2577,31 @@ export class GLRenderer {
             gl.bindVertexArray(this.sdfVao!);
             gl.bindBuffer(gl.ARRAY_BUFFER, this.sdfBuf!);
             gl.bufferData(gl.ARRAY_BUFFER, v, gl.DYNAMIC_DRAW);
-            // Two passes, because the distance is separable: the nearest ink in each row, at the place of the glyph on the
-            // canvas, and then the nearest of those rows. With a search of the whole square of 25 by 25 pixels around each
-            // pixel, a frame with a few new words of Arabic held the GPU of an iPhone 12 mini so long that the next frame
+            // Three passes: the coverage of each pixel to its power, at the place of the glyph on the canvas, then the nearest ink
+            // in each row there, because the distance is separable, and then the nearest of those rows. With a search of the
+            // whole square of 25 by 25 pixels around each pixel, a frame with a few new words of Arabic held the GPU of an iPhone 12 mini so long that the next frame
             // came 40 to 50 ms after it (#4563).
             this.current = null;
-            // (The texture of the first pass has the size of the canvas, with the two distances of each pixel. An integer texture is read
-            // with texelFetch only, and has no filter.)
+            // (The textures of the first two passes have the size of the canvas. An integer texture is read with texelFetch only, and
+            // has no filter.)
             gl.activeTexture(gl.TEXTURE1);
-            gl.bindTexture(gl.TEXTURE_2D, this.rowTex ??= this.newTexture(gl.NEAREST));
-            if (resized) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32UI, c.width, c.height, 0, gl.RG_INTEGER, gl.UNSIGNED_INT, null);
-            gl.activeTexture(gl.TEXTURE0);
-            for (const [name, into, w, h] of [['glyphRow', this.rowTex!, c.width, c.height], ['glyphSdf', this.sdfTex, a.width, a.height]] as const) {
+            const cover = this.coverTex ??= this.newTexture(gl.NEAREST), row = this.rowTex ??= this.newTexture(gl.NEAREST);
+            if (resized) {
+                gl.bindTexture(gl.TEXTURE_2D, cover);
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32UI, c.width, c.height, 0, gl.RG_INTEGER, gl.UNSIGNED_INT, null);
+                gl.bindTexture(gl.TEXTURE_2D, row);
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32UI, c.width, c.height, 0, gl.RG_INTEGER, gl.UNSIGNED_INT, null);
+            }
+            // (Each pass reads the texture of the pass before it on unit 1, and no unit holds the texture that a pass draws into.)
+            for (const [name, into, from, w, h] of [['glyphCover', cover, null, c.width, c.height], ['glyphRow', row, cover, c.width, c.height], ['glyphSdf', this.sdfTex, row, a.width, a.height]] as const) {
                 const u = this.ready(name);
+                gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, from); gl.activeTexture(gl.TEXTURE0);
                 gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, into, 0);
                 gl.viewport(0, 0, w, h);
                 gl.useProgram(u.prog);
                 gl.uniform2f(u.u.u_size, w, h);
                 gl.uniform1i(u.u.u_cov, 0);
+                gl.uniform1i(u.u.u_pre, 1);
                 gl.uniform1i(u.u.u_row, 1);
                 gl.uniform2f(u.u.u_cover, a.glyphsURL ? 1 : 0.75, a.glyphsURL ? 1 : 1 / 2.2);
                 gl.drawArrays(gl.TRIANGLES, 0, o / 9);

@@ -37,3 +37,19 @@ test('the distance field inside the ink takes the two passes too, and no read of
     assert.doesNotMatch(fs, /lessThan\(q, lo\)|greaterThan\(q, hi\)/);
     assert.match(fs, /for \(int x = max\(-R, lo\.x - p\.x\); x <= min\(R, hi\.x - p\.x\)/);
 });
+
+// After that, the pow at each read of the row pass took about 40% of the time of both passes in SwiftShader, and
+// 3,500 ideographs drawn at 48 px took 2 to 3 s (#4558).
+test('the coverage of each pixel is raised to its power once, in a pass before the row pass (#4558)', () => {
+    assert.ok(SHADERS.glyphCover, 'the pass before the row pass has a program: glyphCover');
+    const [coverVs, coverFs] = SHADERS.glyphCover;
+    // It draws at the place of each glyph on the canvas, as the row pass does, and keeps all 32 bits (#4607).
+    assert.equal(coverVs, SHADERS.glyphRow[0]);
+    assert.match(coverFs, /#define COVER/);
+    assert.match(coverFs, /#if defined\(COVER\)\nout highp uvec2 h;/);
+    // The loop of the row pass reads those terms and raises nothing to a power.
+    const row = /#elif defined\(ROW\)\n  \/\/[^]*?\n#else/.exec(SHADERS.glyphRow[1]);
+    assert.ok(row, 'the row pass has its own part of the shader');
+    assert.match(row[0], /texelFetch\(u_pre, p \+ ivec2\(x, 0\), 0\)/);
+    assert.doesNotMatch(row[0], /\bcov\(|\bpow\(/);
+});
