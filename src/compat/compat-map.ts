@@ -1620,8 +1620,8 @@ export class Map extends CoreMap {
             this.inMove = move;
             try { return super.fire(type, data); } finally { this.inMove = undefined; }
         }
-        if (type === 'mousedown' || type === 'touchstart') warm();
-        if (!/^(click|dblclick|contextmenu)$/.test(type)) return this.fireWithLayers(type, data);
+        const pressing = type === 'mousedown' || type === 'touchstart' ? warm() : undefined;
+        if (!/^(click|dblclick|contextmenu)$/.test(type)) return this.fireWithLayers(type, data, type === 'mousedown' ? pressing : undefined);
         const pending = warm();
         // (The descriptors are copied, so that the getter `defaultPrevented` stays live.)
         const send = () => this.fireWithLayers(type, Object.defineProperties({asked: true}, Object.getOwnPropertyDescriptors(data)));
@@ -1634,15 +1634,20 @@ export class Map extends CoreMap {
      * features are those of `queryRenderedFeatures(e.point, {layers})` at once (see `answers`): a layer whose answer is not there yet
      * has no call.
      */
-    private fireWithLayers(type: string, data: Record<string, unknown>): void | PromiseLike<unknown> {
+    private fireWithLayers(type: string, data: Record<string, unknown>, pending?: Promise<void>): void | PromiseLike<unknown> {
         const r = super.fire(type, data);
         if (!/^(mousedown|mouseup|dblclick|contextmenu|touchstart|touchend)$/.test(type) || !data.point) return r;
-        for (const l of [...this.layerListeners]) {
-            if (l.type !== type || !this.layerListeners.includes(l)) continue;
+        const call = (listeners: typeof this.layerListeners) => listeners.filter(l => {
+            if (l.type !== type || !this.layerListeners.includes(l)) return false;
             const features = [...this.queryRenderedFeatures([(data.point as Point).x, (data.point as Point).y], {layers: l.layers})];
-            if (!features.length) continue;
+            if (!features.length) return true;
             try { l.fn(Object.defineProperties({type, target: this, features}, Object.getOwnPropertyDescriptors(data))); } catch (error) { this.fire('error', {error}); }
-        }
+            return false;
+        });
+        const empty = call([...this.layerListeners]);
+        // A press without an answer of the engine yet (the pointer did not rest here): the map waits for it, for 300 ms at most,
+        // before the press starts a drag (#4877). The listeners with no features then ask again.
+        if (empty.length && pending && !(data as {defaultPrevented?: boolean}).defaultPrevented) return Promise.race([pending, new Promise(r => setTimeout(r, 300))]).then(() => { if (!this.removed) call(empty); });
         return r;
     }
     private asking = new globalThis.Map<string, Promise<void>>();
