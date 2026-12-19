@@ -1167,8 +1167,11 @@ because the rasterizer cannot load linked images, so `ImageOptions` has no `inli
 |---|---|---|---|
 | `options` **required** | [`ImageOptions`](#imageoptions) | | The options of `renderToSVG`, the rasterizer and the format. |
 
+The size of the image in pixels is `width` and `height` times `pixelRatio`, each rounded to a whole number and at least 1. A `width` of
+`333` at `pixelRatio: 1.5` gives an image of 500 pixels. `quality` is rounded to a whole number too.
+
 **Returns** a promise of [`ImageResult`](#imageresult). The promise rejects in the cases of
-[`renderToSVG`](#rendertosvg), and when the rasterizer throws.
+[`renderToSVG`](#rendertosvg), when `quality` is not a number from 0 to 100, and when the rasterizer throws.
 
 ### `ImageOptions`
 
@@ -1179,7 +1182,7 @@ because the rasterizer cannot load linked images, so `ImageOptions` has no `inli
 |---|---|---|---|
 | `rasteriser` **required** | `Rasteriser` | | The renderer that converts the SVG to an image. |
 | `format` | `'jpeg' \| 'webp' \| 'png'` | `'jpeg'` | The format of the image. |
-| `quality` | `number` | `75` | The quality of a `'jpeg'` or `'webp'` image, as the rasterizer reads it. |
+| `quality` | `number` | `75` | The quality of a `'jpeg'` or `'webp'` image, as the rasterizer reads it: a number from 0 to 100 (E4261), rounded to a whole number. |
 | `pixelRatio` | `number` | `1` | The number of image pixels for one CSS pixel. |
 | `projection` | `{type?: unknown} \| null` | | The projection of the description, which takes the place of the projection of the style, as in `renderFirstView`. |
 <!-- ref:ImageOptions:end -->
