@@ -86,6 +86,27 @@ test('queryElevation rejects above "maxTiles" and "maxSamples" before any reques
     assert.equal(asked.length, 0);
 });
 
+test('the tile-limit errors carry needed, zoom, maxTiles and fitZoom, and a retry at fitZoom resolves (#4870)', async () => {
+    const {fetch} = server(url => demTile(height(url)));
+    const line = {type: 'LineString' as const, coordinates: [[5.9, 45.8], [6.9, 46.45]]};
+    const flat = server(() => demTile(5)).fetch;
+    const e = await queryElevation(dem, line, {fetch, spacing: 100, maxTiles: 4}).then(() => assert.fail('resolved'), (x: any) => x);
+    assert.match(e.message, /E24435/);
+    assert.ok(e.needed > 4 && e.zoom === 10 && e.maxTiles === 4 && Number.isInteger(e.fitZoom) && e.fitZoom < 10, JSON.stringify(e));
+    assert.match(e.message, /a larger "spacing" or a shorter line/);
+    assert.doesNotMatch(e.message, /fewer positions/);
+    assert.ok((await queryElevation(dem, line, {fetch: flat, spacing: 100, maxTiles: 4, zoom: e.fitZoom})).positions.length > 0);
+    const src = {tiles: ['https://v.test/{z}/{x}/{y}.pbf'], maxzoom: 14};
+    const h = await querySource(src, [-180, -85, 180, 85], {fetch, maxTiles: 0}).then(() => assert.fail('resolved'), (x: any) => x);
+    assert.match(h.message, /E194435/);
+    assert.ok(h.needed > 10000 && h.maxTiles === 10000 && h.zoom === 14 && h.fitZoom < 14, JSON.stringify(h));
+    const s = await querySource(src, [5, 45, 6, 46], {fetch}).then(() => assert.fail('resolved'), (x: any) => x);
+    assert.match(s.message, /E24435/);
+    assert.ok(s.needed > 64 && s.zoom === 14 && s.maxTiles === 64 && s.fitZoom < 14, JSON.stringify(s));
+    const none = await querySource({...src, minzoom: 14}, [-180, -85, 180, 85], {fetch}).then(() => assert.fail('resolved'), (x: any) => x);
+    assert.equal(none.fitZoom, null);
+});
+
 test('querySource reads the features of one vector tile, with their geometry in degrees (#4435)', async () => {
     const {fetch} = server(() => new Uint8Array(pbf));
     const src = {tiles: ['https://v.test/{z}/{x}/{y}.pbf'], maxzoom: 14};

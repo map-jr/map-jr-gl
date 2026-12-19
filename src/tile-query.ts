@@ -254,9 +254,10 @@ function checkTiles(fn: Fn, what: string, count: (z: number) => number, zoom: nu
     if (needed <= limit) return;
     let fit = zoom - 1;
     while (fit >= minzoom && count(fit) > limit) fit--;
-    const lowerZoom = fit >= minzoom ? `a lower "zoom" (${fit} needs ${count(fit)}), ` : '', smaller = fn === 'querySource' ? 'a smaller rectangle' : 'fewer positions';
-    if (!maxTiles) throw new Error(`[map-jr-gl] E194435 ${fn}(): ${what} ${needed} tiles at zoom ${zoom}, more than the ${HARD_TILES} that "maxTiles: 0" allows. Pass ${lowerZoom}${smaller}.`);
-    throw new Error(`[map-jr-gl] E24435 ${fn}(): ${what} ${needed} tiles at zoom ${zoom}, more than "maxTiles" (${maxTiles}). Pass ${lowerZoom}${smaller} or a larger "maxTiles".`);
+    const fitZoom = fit >= minzoom ? fit : null, fields = {needed, zoom, maxTiles: limit, fitZoom};
+    const lowerZoom = fitZoom === null ? '' : `a lower "zoom" (${fit} needs ${count(fit)}), `, smaller = fn === 'querySource' ? 'a smaller rectangle' : 'a larger "spacing" or a shorter line';
+    if (!maxTiles) throw Object.assign(new Error(`[map-jr-gl] E194435 ${fn}(): ${what} ${needed} tiles at zoom ${zoom}, more than the ${HARD_TILES} that "maxTiles: 0" allows. Pass ${lowerZoom}${smaller}.`), fields);
+    throw Object.assign(new Error(`[map-jr-gl] E24435 ${fn}(): ${what} ${needed} tiles at zoom ${zoom}, more than "maxTiles" (${maxTiles}). Pass ${lowerZoom}${smaller} or a larger "maxTiles".`), fields);
 }
 
 /** Runs `work` for each tile, `POOL` at a time. A failed tile is in `errors`; the call rejects when every tile failed or `signal` aborts. */
