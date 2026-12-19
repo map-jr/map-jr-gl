@@ -321,8 +321,25 @@ reading the message:
 | `fitZoom` | `number` or `null` | The highest zoom below `zoom` whose tiles fit, or `null` when no zoom down to the `minzoom` of the source fits. |
 
 ```js
-try { await queryElevation(dem, route, {spacing: 50}); }
-catch (e) { if (e.fitZoom != null) await queryElevation(dem, route, {spacing: 50, zoom: e.fitZoom}); else throw e; }
+import {queryElevation} from '@map-jr/map-jr-gl';
+
+const dem = {
+  url: 'https://tiles.mapterhorn.com/tilejson.json',
+  encoding: 'terrarium',
+};
+const route = {
+  type: 'LineString',
+  coordinates: [
+    [7.6, 46.0],
+    [7.75, 45.98],
+  ],
+};
+try {
+  await queryElevation(dem, route, {spacing: 50, maxTiles: 4});
+} catch (e) {
+  if (e.fitZoom == null) throw e;
+  await queryElevation(dem, route, {spacing: 50, maxTiles: 4, zoom: e.fitZoom});
+}
 ```
 
 `0` sets no limit for `timeout` and `requestTimeout`. `maxTiles: 0` and `maxSamples: 0` lift the default limit, but a
