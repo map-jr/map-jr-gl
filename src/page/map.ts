@@ -1354,6 +1354,8 @@ export class Map {
     }
     /** Only in this library: sets the CSS cursor over the map, such as `'pointer'` over something that the user can click. `''` restores the default. */
     setCursor(cursor: string) { this.canvas.style.cursor = cursor; return this; }
+    /** @internal Set by the main API: the features of `interactiveLayers` under a point, or nothing when there are none to ask for. */
+    pressFeatures?: (point: {x: number; y: number}) => Promise<RenderedFeature[]> | undefined;
     /**
      * Calls the listeners of the event `type` with `data` as the event, as in MapLibre GL JS. Controls and plugins use it for their own events.
      * (A subclass that sends an event later returns a promise for that moment: the default action of the map waits for it.)
@@ -1363,7 +1365,15 @@ export class Map {
         if (type === 'error' && data.error instanceof Error) withCode(data.error);
         if (type === 'error' && !list?.length) logError(data.error);
         // A listener that throws does not stop the listeners after it: its error is an `error` event.
-        if (list) for (const fn of [...list]) try { fn(Object.defineProperties({type, target: this}, Object.getOwnPropertyDescriptors(data))); } catch (error) { if (type === 'error') logError(error); else this.fire('error', {error}); }
+        const call = (extra?: object) => { if (list) for (const fn of [...list]) try { fn(Object.defineProperties({type, target: this}, {...Object.getOwnPropertyDescriptors(data), ...extra && Object.getOwnPropertyDescriptors(extra)})); } catch (error) { if (type === 'error') logError(error); else this.fire('error', {error}); } };
+        // The main API gives a press the features under it (#4874). The query is asynchronous, so the listeners wait for it, up to 300 ms
+        // (as the compat entry does for a layer listener, #4879), and the press holds the drag until they are done. A late answer is empty.
+        const press = this.pressFeatures;
+        if (press && list && data.point && (type === 'mousedown' || type === 'touchstart')) {
+            const found = press(data.point as {x: number; y: number});
+            if (!found) call({features: []});
+            else return Promise.race([found, new Promise<RenderedFeature[]>(r => setTimeout(r, 300, []))]).then(features => { if (!this.removed) call({features}); });
+        } else call();
         // (A query that the removal of the map or the loss of the context rejects is not an error of the map.)
         if ((type === 'click' || type === 'mousemove') && this.layerListeners.length && data.point) this.dispatchLayerEvents(type, data).catch(error => this.removed || this.restarting || this.fire('error', {error}));
         // As in MapLibre GL JS, the pointer that leaves the canvas leaves the layers that it was over.
@@ -2901,7 +2911,7 @@ export class Map {
             const sent = this.fire(type, {point, lngLat: this.unproject(point), originalEvent: e, preventDefault() { prevented = true; }, get defaultPrevented() { return prevented; }, ...extra});
             // A press whose listeners are not all done (a compat layer listener waits for the engine) holds the drag: the moves and the
             // release wait for it, and a listener that prevents the press then takes the gesture (#4877).
-            if (sent && type === 'mousedown' && !prevented) {
+            if (sent && (type === 'mousedown' || type === 'touchstart') && !prevented) {
                 heldMove = null;
                 const h: Promise<void> = holding = Promise.resolve(sent).then(() => { if (prevented && pointers.size && !this.removed) { inert = true; rest(); } }).finally(() => { if (holding === h) holding = null; });
             }

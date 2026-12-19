@@ -3061,6 +3061,44 @@ for (const renderer of renderers) {
         liveQuery.clicked = await page.evaluate(async () => { await new Promise(r => setTimeout(r, 300)); const c = window.liveClicks; window.liveHost.destroy(); window.liveEl.remove(); return c; });
         check(`[${renderer}] queryFeatures finds the points of a live source with their properties of now (#4358)`,
             JSON.stringify(liveQuery.hit) === '["one"]' && liveQuery.miss.length === 0 && JSON.stringify(liveQuery.layers.slice().sort()) === '["one","tiled","two"]' && JSON.stringify(liveQuery.filter) === '["two"]' && liveQuery.geometry === 'Point' && liveQuery.box.length === 2 && JSON.stringify(liveQuery.renamed) === '["renamed"]' && JSON.stringify(liveQuery.clicked) === '[["renamed"]]', JSON.stringify(liveQuery));
+        // A press has the features of `interactiveLayers` under it, and a listener that prevents it keeps the map from panning, with
+        // a mouse and with a touch (#4874). A press beside the feature has no feature, and the map pans.
+        for (const kind of cdpTouch ? ['mouse', 'touch'] : ['mouse']) {
+            const name = `[${renderer}] a ${kind === 'mouse' ? 'mousedown' : 'touchstart'} listener has the features under the press, and preventDefault() on a feature keeps the map from panning (#4874)`;
+            const at = await page.evaluate(async renderer => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+                const m = t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 3},
+                    sources: {d: {type: 'geojson'}}, data: {d: {type: 'Feature', id: 1, properties: {n: 'dot'}, geometry: {type: 'Point', coordinates: [0, 0]}}},
+                    layers: [{id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 20}}], interactiveLayers: ['dot']});
+                const c = window.pressCheck = {seen: [], host: m, el};
+                for (const type of ['mousedown', 'touchstart']) m.listen(type, e => { c.seen.push({type, names: e.features.map(f => f.properties.n)}); if (c.prevent && e.features.length) e.preventDefault(); });
+                await t.idle(m);
+                await new Promise(r => setTimeout(r, 300));
+                return null;
+            }, renderer);
+            const cdp = kind === 'touch' && await page.context().newCDPSession(page);
+            const drag = async (x, y) => {
+                // (Each drag starts with the dot under the press.)
+                await page.evaluate(() => window.pressCheck.host.moveTo({center: [0, 0], duration: 0}));
+                await page.waitForTimeout(400);
+                const before = await page.evaluate(() => window.pressCheck.host.state.get().view.center[0]);
+                if (kind === 'mouse') { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 50, y, {steps: 5}); await page.mouse.move(x + 100, y, {steps: 5}); await page.mouse.up(); }
+                else {
+                    const send = (type, dx = 0) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' ? [] : [{x: x + dx, y, id: 0}]});
+                    await send('touchStart'); for (let i = 1; i <= 10; i++) await send('touchMove', i * 10); await send('touchEnd');
+                }
+                await page.waitForTimeout(500);
+                return Math.abs(await page.evaluate(() => window.pressCheck.host.state.get().view.center[0]) - before);
+            };
+            const out = {};
+            await page.evaluate(() => { window.pressCheck.prevent = false; });
+            out.free = await drag(300, 200);
+            await page.evaluate(() => { window.pressCheck.prevent = true; });
+            out.held = await drag(300, 200);
+            out.beside = await drag(300, 350);
+            out.seen = await page.evaluate(() => { const c = window.pressCheck, seen = c.seen; c.host.destroy(); c.el.remove(); return seen; });
+            check(name, out.free > 0.5 && out.held === 0 && out.beside > 0.5 && out.seen.length === 3 && out.seen[0].names.join() === 'dot' && out.seen[1].names.join() === 'dot' && out.seen[2].names.length === 0, JSON.stringify(out));
+        }
         // With 3D terrain a live point stands on the ground and the terrain in front hides it, as a circle of a tile (#4359):
         // a red tiled circle and a green live one at the same distance from the camera have the same row on the screen. The
         // terrain is 1792 m everywhere ("flat"), or 0 m in the first two columns of the elevation tile east of 0 degrees and

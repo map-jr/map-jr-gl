@@ -48,12 +48,12 @@ const stop = map.listen('click', event => console.log(event.lngLat));
 | `dragend` | [`MapDragEvent`](#mapdragevent) | The user stops dragging the map. |
 | `dblclick` | [`MapPointerEvent`](#mappointerevent)`<'dblclick'>` | A double click on the map. |
 | `contextmenu` | [`MapPointerEvent`](#mappointerevent)`<'contextmenu'>` | The browser asks for a context menu over the map, usually after a click with the right mouse button. |
-| `mousedown` | [`MapPointerEvent`](#mappointerevent)`<'mousedown'>` | A mouse button is pressed over the map. |
+| `mousedown` | [`MapPointerEvent`](#mappointerevent)`<'mousedown'> & `[`MapPressFeatures`](#mappressfeatures) | A mouse button is pressed over the map. |
 | `mousemove` | [`MapPointerEvent`](#mappointerevent)`<'mousemove'>` | The mouse moves over the map. |
 | `mouseup` | [`MapPointerEvent`](#mappointerevent)`<'mouseup'>` | A mouse button is released over the map. |
 | `mouseover` | [`MapPointerEvent`](#mappointerevent)`<'mouseover'>` | The mouse enters the map. |
 | `mouseout` | [`MapPointerEvent`](#mappointerevent)`<'mouseout'>` | The mouse leaves the map. |
-| `touchstart` | [`MapTouchEvent`](#maptouchevent)`<'touchstart'>` | A finger touches the map. |
+| `touchstart` | [`MapTouchEvent`](#maptouchevent)`<'touchstart'> & `[`MapPressFeatures`](#mappressfeatures) | A finger touches the map. |
 | `touchmove` | [`MapTouchEvent`](#maptouchevent)`<'touchmove'>` | A finger moves on the map. |
 | `touchend` | [`MapTouchEvent`](#maptouchevent)`<'touchend'>` | A finger leaves the map. |
 | `touchcancel` | [`MapTouchEvent`](#maptouchevent)`<'touchcancel'>` | The browser cancels a touch on the map. |
@@ -216,6 +216,21 @@ The events of a touch have the members of `MapPointerEvent`, with a `PointerEven
 | `points` | `{x: number; y: number}[]` | The point of each finger on the map, in CSS pixels from the top left corner of the map. |
 | `lngLats` | `[number, number][]` | The position of each finger on the map, `[lng, lat]`. |
 <!-- ref:MapTouchEvent:end -->
+
+## `MapPressFeatures`
+
+`mousedown` and `touchstart` have this member besides those of `MapPointerEvent` and `MapTouchEvent`:
+
+<!-- ref:MapPressFeatures:start -->
+| Name | Type | Description |
+|---|---|---|
+| `features` | [`RenderedFeature`](types.md#renderedfeature)`[]` | The features of `interactiveLayers` under the press, the top one first, as `onClick` has them. |
+<!-- ref:MapPressFeatures:end -->
+
+The map asks for the features before its listeners of a press run, and it waits for the answer for up to 300 ms. The
+press holds the drag for that time, so that a listener that calls `preventDefault()` for a press on a feature keeps the
+map from panning, with a mouse and with a finger. Without `interactiveLayers`, `features` is empty. The recipe
+[Drag a feature](../recipes/drag-feature.md) moves a point with this.
 
 ## `MapDragEvent`
 
