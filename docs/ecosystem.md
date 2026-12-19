@@ -232,22 +232,10 @@ sharper (#4162). The tool now waits for this page until its image has changed an
 |---|---|---:|---|
 | `now` | export | 2 | maplibre-image-plugins, maplibre-gl-video-export |
 | `addSourceType` | export | 1 | @maptiler/sdk |
-| `BoxZoomHandler` | export | 1 | @maptiler/sdk |
-| `CooperativeGesturesHandler` | export | 1 | @maptiler/sdk |
-| `DoubleClickZoomHandler` | export | 1 | @maptiler/sdk |
-| `DragPanHandler` | export | 1 | @maptiler/sdk |
-| `DragRotateHandler` | export | 1 | @maptiler/sdk |
 | `ErrorEvent` | export | 1 | svelte-maplibre |
 | `isTimeFrozen` | export | 1 | maplibre-gl-video-export |
-| `KeyboardHandler` | export | 1 | @maptiler/sdk |
 | `restoreNow` | export | 1 | maplibre-gl-video-export |
-| `ScrollZoomHandler` | export | 1 | @maptiler/sdk |
 | `setNow` | export | 1 | maplibre-gl-video-export |
-| `Style` | export | 1 | @maptiler/sdk |
-| `TwoFingersTouchPitchHandler` | export | 1 | @maptiler/sdk |
-| `TwoFingersTouchRotateHandler` | export | 1 | @maptiler/sdk |
-| `TwoFingersTouchZoomHandler` | export | 1 | @maptiler/sdk |
-| `TwoFingersTouchZoomRotateHandler` | export | 1 | @maptiler/sdk |
 
 ## What is accepted with no effect
 
@@ -313,7 +301,7 @@ No package uses a method that is accepted with no effect.
 | @indoorequal/vue-maplibre-gl | 9.0.1 | 39 | 9 | 5 | none | none | none | none | none |
 | @vis.gl/react-maplibre | 8.1.3 | 48 | 15 | 6 | none | none | none | none | none |
 | @maplibre/ngx-maplibre-gl | 22.3.1 | 51 | 11 | 46 | none | none | none | none | none |
-| @maptiler/sdk | 5.0.0 | 71 | 57 | 20 | none | none | `BoxZoomHandler`, `CooperativeGesturesHandler`, `DoubleClickZoomHandler`, `DragPanHandler`, `DragRotateHandler`, `KeyboardHandler`, `ScrollZoomHandler`, `Style`, `TwoFingersTouchPitchHandler`, `TwoFingersTouchRotateHandler`, `TwoFingersTouchZoomHandler`, `TwoFingersTouchZoomRotateHandler`, `addSourceType` | none | none |
+| @maptiler/sdk | 5.0.0 | 71 | 57 | 20 | none | none | `addSourceType` | none | none |
 
 ### Styling
 
