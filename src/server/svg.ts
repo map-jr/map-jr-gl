@@ -873,14 +873,16 @@ export function svgParts(s: SVGScene): SVGParts {
                 // moves down by its `drops` with a `dy` at the start of its run, as the map draws it by `top` of the file (#3762).
                 const sections = (line: ShapedLine, keep?: boolean) => {
                     const gs = rich(line), drops = keep ? undefined : line.drops, locals = keep ? undefined : line.glyphs?.some(g => g.local) ? line.glyphs : undefined;
-                    if (!gs && !drops && !locals) return escapeXML(keep ? line.chars.join('') : line.text.replace(/[\uE000-\uF8FF]/g, ''));
+                    // (Text along a line keeps one character for each position, so an image becomes a space there; #4815.)
+                    const blank = (ch: string) => keep && ch.length === 1 && !!shaped.images && ch.charCodeAt(0) - 0xE100 in shaped.images ? ' ' : ch;
+                    if (!gs && !drops && !locals) return escapeXML(keep ? line.chars.map(blank).join('') : line.text.replace(/[\uE000-\uF8FF]/g, ''));
                     let out = '', run = '', cur = '', open = '', moved = 0;
                     line.chars.forEach((ch, j) => {
                         const g = gs?.[j];
                         if (!keep && (g?.image || /[\uE000-\uF8FF]/.test(ch))) return;
                         const at = g ? look(g) : '', d = ((drops?.[j] ?? 0) + (locals?.[j]?.local ? LOCAL_DROP : 0)) * k * z * (g?.scale ?? 1);
                         if (at !== cur || d !== moved) { out += span(open, run); open = (cur = at) + (d !== moved ? ` dy="${num(d - moved)}"` : ''); moved = d; run = ''; }
-                        run += ch;
+                        run += blank(ch);
                     });
                     return out + span(open, run);
                 };
@@ -919,7 +921,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         return q ? [f[0] + 2 * q[0] * u + q[2] * v, f[1] + 2 * q[1] * u + q[3] * v, f[2] + q[2] * u + 2 * q[4] * v, f[3] + q[3] * u + 2 * q[5] * v, m(0), m(1)] : [...f, 0, 0];
                     };
                     if (g) body.push(`<g text-anchor="start"${framed('')} ${common}>${chars.map((ch, i) => {
-                        if (g[i * 3] === 0) return '';
+                        if (g[i * 3] === 0 || shaped.images && ch.length === 1 && ch.charCodeAt(0) - 0xE100 in shaped.images) return '';
                         const h = line.advances[i] * k / 2, F = fit(i, [g[i * 3] * Math.cos(c[i * 3 + 2]), g[i * 3] * Math.sin(c[i * 3 + 2]), g[i * 3 + 1], g[i * 3 + 2]], h, -l.size / 2, h, l.size / 2);
                         return `<text transform="matrix(${F.slice(0, 4).map(num).join(' ')} ${X(c[i * 3] + l.x + F[4])} ${Y(c[i * 3 + 1] + l.y + F[5])})"${d(i) ? ` y="${num(d(i) * z)}"` : ''}>${span(gs ? look(gs[i]) : '', ch)}</text>`;
                     }).join('')}</g>`);
