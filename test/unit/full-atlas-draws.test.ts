@@ -49,7 +49,8 @@ test('a view whose text needs more than the glyph atlas draws only the glyphs of
         engine.repaint();
         for (let i = 0; i < 200 && !events.includes('idle'); i++) await frame();
         assert.ok(events.includes('idle'), 'the map went idle');
-        assert.ok(atlas.resets > 1 && atlas.keep, `the text does not fit: the atlas was emptied ${atlas.resets} times and keeps its glyphs`);
+        // (The placements of the view that filled the atlas from empty keep its glyphs when it is full, and do not empty it: #4904.)
+        assert.ok(atlas.keep, `the text does not fit: the atlas keeps its glyphs (emptied ${atlas.resets} times)`);
         assert.ok(engine.labels.size > 30, `${engine.labels.size} labels placed`);
         assert.equal(dropped, 0, `the canvas drew ${painted} glyphs, of which the atlas dropped ${dropped}`);
     } finally { globalThis.requestAnimationFrame = raf; console.warn = warn; }
