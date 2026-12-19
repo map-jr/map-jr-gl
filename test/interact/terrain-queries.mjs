@@ -154,6 +154,35 @@ export default async function terrainQueries({page, mode, decodes}) {
         check(`[${mode}] 3D terrain: the height at the center and the requested tiles are those of the level that the mesh reads (#2946, #2952)`,
             r.got !== null && Math.abs(r.got - r.want) < 0.05 && Math.abs(r.atIdle - r.want) < 0.5 && Math.max(...Object.keys(r.levels)) <= 12, JSON.stringify(r));
     }
+    // #4857: queryTerrainElevation reads the elevation tile that is drawn at the point, as MapLibre GL JS does: with a steep
+    // pitch the ground near the horizon is drawn from a coarser level than the center. Each elevation tile here is flat at
+    // 10 m times its level, so a height says which level was read. (The same map in MapLibre GL JS gives 100 at the center and
+    // 80 near the horizon; before the fix it was 90, the level of a tile that was loaded further up.)
+    if (!decodes) skip(`[${mode}] 3D terrain: queryTerrainElevation near the horizon reads the coarser level that is drawn there (#4857)`, 'no OffscreenCanvas in the page or in workers');
+    else {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), proto = 'levels' + renderer;
+            mod.addProtocol(proto, async p => {
+                const z = +p.url.split('://')[1].split('/')[0], c = new OffscreenCanvas(256, 256), g = c.getContext('2d'), img = g.createImageData(256, 256), q = (z * 10 + 32768) * 256;
+                for (let k = 0; k < 256 * 256 * 4; k += 4) { img.data[k] = q >> 16; img.data[k + 1] = (q >> 8) & 255; img.data[k + 2] = q & 255; img.data[k + 3] = 255; }
+                g.putImageData(img, 0, 0);
+                return {data: await (await c.convertToBlob({type: 'image/png'})).arrayBuffer()};
+            });
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:60'}));
+            const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: [proto + '://{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 512, maxzoom: 12}}, terrain: {source: 'dem'},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}]};
+            const map = new mod.Map({container: el, style, center: [7.6586, 45.9763], zoom: 12.4, pitch: 75, renderer, attributionControl: false});
+            try {
+                await new Promise((r, j) => { map.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "3D terrain: queryTerrainElevation near the horizon reads the coarser level"')), 30000); });
+                const at = [map.unproject([400, 300]), map.unproject([400, 20])];
+                // Read when the coarse and the fine tiles are both loaded (the heights are 100 and 80), for up to 10 s.
+                let got = [null, null];
+                for (let t = 0; t < 50; t++) { got = at.map(ll => map.queryTerrainElevation(ll)); if (got[0] === 100 && got[1] === 80) break; await new Promise(r => setTimeout(r, 200)); }
+                return got;
+            } finally { map.remove(); el.remove(); }
+        }, mode);
+        check(`[${mode}] 3D terrain: queryTerrainElevation near the horizon reads the coarser level that is drawn there (#4857)`, r[0] === 100 && r[1] === 80, JSON.stringify(r));
+    }
     // #2954: below the `minzoom` of the terrain source (zoom 3, minzoom 5) no elevation tile is requested and the ground is
     // flat, so the map is idle as soon as its other tiles are drawn. Before, it waited 3 s for a center height that never came.
     // The time to idle of the map with terrain is compared with that of the same map without terrain, made just before it.

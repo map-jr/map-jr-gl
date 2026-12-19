@@ -34,6 +34,7 @@ export type MapEventBase = host.MapEventBase;
 export type MapPointerEvent = host.MapPointerEvent;
 export type MapDragEvent = host.MapDragEvent;
 export type MapTouchEvent = host.MapTouchEvent;
+export type MapPressFeatures = host.MapPressFeatures;
 export type MapDataEvent = host.MapDataEvent;
 export type ViewInput = host.ViewInput;
 export type InitialView = host.InitialView;
