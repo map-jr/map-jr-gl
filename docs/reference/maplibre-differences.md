@@ -304,6 +304,10 @@ While the elevation tile under the center loads, this library keeps the last pic
 
 The ground has at most the 96 tiles nearest to the camera, so a view with much relief or a high pitch can show a lower level of detail at some distance than MapLibre GL JS shows. This is a decision and will stay.
 
+Both draw the ground into a picture of each ground tile, of 1024 or 2048 pixels at a whole zoom. Between whole zooms on a screen with a device pixel ratio of 2 or more, this library draws a larger picture, of up to 2048 pixels, so that the ground has at least 1.68 pixels of the picture for each CSS pixel. MapLibre GL JS keeps the size, so that at zoom x.9 the edges of fills and lines on the ground show as steps on a phone.
+
+The larger pictures take more memory of the GPU. In a view of 375 × 812 CSS pixels at a pixel ratio of 3, the pictures take up to 67 MB at pitch 0 and 145 MB at pitch 60, where they took 45 MB and 117 MB with the fixed size.
+
 ### Camera
 
 The main API (`@map-jr/map-jr-gl`) has no option for the field of view and keeps the default of MapLibre GL JS, 36.87 degrees. The compat entry has `setVerticalFieldOfView`.

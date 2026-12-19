@@ -163,6 +163,20 @@ function moves(l: CompiledLayer, zt: number) {
     return Array.isArray(t) && (!!t[0] || !!t[1]);
 }
 
+/**
+ * The size of the picture of a ground tile, in pixels a side. `base` (1024, or 2048 for a tile that follows a finer
+ * elevation tile, see terrainTiles) gives 2 pixels of the picture for each CSS pixel of the map at a whole zoom. Between
+ * whole zooms, a ground tile of the level below covers 2^f times as much of the screen (f: the fraction of the zoom), so
+ * that at x.9 it had 1.07 pixels for each CSS pixel, and the edges of fills and lines showed as steps on a screen of
+ * pixel ratio 3 (#4892). The picture grows with 2^f until it has min(2, pixel ratio) pixels for each CSS pixel, in steps
+ * of a quarter of a level, rounded down, so that the textures of the pool are taken again; at most 2048 pixels. A view at
+ * x.9 has fewer ground tiles than one at x.0, so it does not use much more memory than a view at a whole zoom.
+ */
+export function pictureSize(base: number, zoom: number, dpr: number) {
+    const grow = Math.log2(Math.min(2, Math.max(1, dpr)) / 2) + zoom - Math.floor(zoom);
+    return Math.min(2048, Math.round(base * 2 ** (Math.max(0, Math.floor(grow * 4)) / 4)));
+}
+
 /** 3D terrain: the ground tiles in view, each with a straight-down view of itself for drawing its picture. */
 export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
     const tr = this.tr, terrain = this.style.terrain!, demSrc = this.style.sources[terrain.source], out: TerrainTile[] = [];
@@ -259,7 +273,8 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         mesh.used = this.frameNo;
         // Relief shading that is lit from the viewer's side turns with the map: the picture is drawn again when the
         // map has turned a dozen degrees (the renderer waits until the map is still, see updateDrapes).
-        out.push({id, key: tkey, size: fine.has(tkey) && big-- > 0 ? 2048 : 1024, matrix: tr.tileMatrix4(id), view, items, signature, labels, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: this.demRef(id), heights: mesh.data, heightsVersion: mesh.version});
+        const base = fine.has(tkey) && big-- > 0 ? 2048 : 1024;
+        out.push({id, key: tkey, base, size: pictureSize(base, zt, this.dpr), matrix: tr.tileMatrix4(id), view, items, signature, labels, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: this.demRef(id), heights: mesh.data, heightsVersion: mesh.version});
     }
     return out;
 }
@@ -306,11 +321,31 @@ export function terrainGrid(this: any) {
 }
 
 
+/** The most pixels of the spare textures of pictures (see freeDrape), and of the pictures kept out of view (see updateDrapes). */
+const SPARE_PIXELS = 8 * 1024 ** 2, KEPT_PIXELS = 16 * 1024 ** 2;
+
+/**
+ * The keys of the pictures out of view (not used in `frame`) to free: those not used for more than `age` frames, and,
+ * from the one used last to the one used first, each one past KEPT_PIXELS pixels in all.
+ */
+export function keptToFree(drapes: Map<string, {size: number; used: number}>, frame: number, age: number) {
+    let kept = 0;
+    const free: string[] = [];
+    for (const [key, d] of [...drapes].filter(([, d]) => d.used !== frame).sort((a, b) => b[1].used - a[1].used)) {
+        kept += d.size ** 2;
+        if (frame - d.used > age || kept > KEPT_PIXELS) free.push(key);
+    }
+    return free;
+}
+
 export function freeDrape(this: any, d: {tex: WebGLTexture; size: number}) {
     const list = this.sparePictures.get(d.size) ?? [];
     this.sparePictures.set(d.size, list);
-    // (At most 8 spare textures of a size, and 2 of 2048 pixels, which are 22 MB each with the mipmaps.)
-    if (list.length < (d.size > 1024 ? 2 : 8)) list.push(d.tex); else this.gl.deleteTexture(d.tex);
+    // (The spare textures of all sizes together have at most the pixels of 8 of 1024: a picture of 1024 is 5.6 MB with
+    // its mipmaps, and one of 2048 22 MB.)
+    let px = d.size ** 2;
+    for (const [size, spare] of this.sparePictures) px += size ** 2 * spare.length;
+    if (px <= SPARE_PIXELS) list.push(d.tex); else this.gl.deleteTexture(d.tex);
 }
 
 /** How many levels up the nearest coarser tile with a picture is (0: there is none). */
@@ -344,10 +379,13 @@ export function updateDrapes(this: any, s: Scene) {
     const custom = this.custom?.revision?.() ?? '';
     for (const t of s.terrain!.tiles) {
         let d = this.drapes.get(t.key);
-        // 1024 or 2048 pixels a side (see terrainTiles), whatever the pixel ratio, as in MapLibre GL JS. The antialiased
-        // edge of a fill, one pixel of the picture, then has the width on the screen that it has there; a smaller picture
-        // made a checkerboard of fills darker (#3093).
-        const full = t.size;
+        // 1024 or 2048 pixels a side (see terrainTiles), as in MapLibre GL JS at a whole zoom, and larger between whole
+        // zooms on a screen of pixel ratio 2 or more (see pictureSize). The antialiased edge of a fill, one pixel of the
+        // picture, then has the width on the screen that it has there; a smaller picture made a checkerboard of fills
+        // darker (#3093). While the camera moves, a picture has the size of a whole zoom, and it grows when the camera is
+        // still: on a device that keeps up with the display, a zoom in and out makes the pictures of many tiles in turn,
+        // and at the larger sizes they took twice the memory and ended the tab of Safari on an iPhone (#4892).
+        const full = s.moving ? t.base : t.size;
         // A picture that is first made while the camera moves is made at 512 pixels: a quarter of the work for the
         // GPU or less, which is what limits a zoom on a phone. It is made again at the full size when the camera is still.
         // A picture is also made again when the light in it is out of date, or when the camera has moved so that the
@@ -407,9 +445,14 @@ export function updateDrapes(this: any, s: Scene) {
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     // Pictures that are out of view are kept for a short time (the view often comes back), but not many of them:
-    // each one is some megabytes on the GPU.
+    // each one is some megabytes on the GPU. Those used last are kept first (a coarser picture that stands in for a
+    // tile, see drawTerrain, was used in the last frame), up to the pixels of 16 pictures of 1024 (#4892).
     const spare = this.drapes.size - s.terrain!.tiles.length, age = spare > 24 ? 10 : 90;
-    for (const [key, d] of this.drapes) if (this.frame - d.used > age) { freeDrape.call(this, d); this.drapes.delete(key); }
+    for (const key of keptToFree(this.drapes, this.frame, age)) { freeDrape.call(this, this.drapes.get(key)); this.drapes.delete(key); }
+    // Spare textures of a size that no picture of the view has (the size follows the fraction of the zoom, see
+    // pictureSize) are deleted: after a zoom they would wait for a view at that fraction again.
+    const sizes = new Set([512, 1024, 2048, ...s.terrain!.tiles.map(t => t.size)]);
+    for (const [size, list] of this.sparePictures) if (!sizes.has(size)) { for (const tex of list) gl.deleteTexture(tex); this.sparePictures.delete(size); }
     return behind;
 }
 

@@ -802,7 +802,9 @@ export interface DemRef { tex: WebGLTexture; rect: [number, number, number, numb
 /** One tile of the 3D ground: where it is, the flat map view drawn onto it, and the heights that shape it. */
 export interface TerrainTile {
     id: TileID; key: string; matrix: Float32Array;
-    /** The size of the picture in pixels when the camera is still: 1024, or 2048 where MapLibre GL JS draws the tile with more detail (see `terrainTiles`). */
+    /** The size of the picture in pixels while the camera moves: 1024, or 2048 where MapLibre GL JS draws the tile with more detail (see `terrainTiles`). */
+    base: number;
+    /** The size of the picture in pixels when the camera is still: `base`, or larger between whole zooms on a screen of pixel ratio 2 or more (see `pictureSize`). */
     size: number;
     /** A straight-down view of exactly this tile, and what each source contributes to it. */
     view: Transform; items: Map<string, RenderItem<GLTile>[]>;
