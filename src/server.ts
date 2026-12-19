@@ -1513,7 +1513,7 @@ export async function renderElement(description: MapDescription, options: Elemen
             : field === 'attributionCompact' ? (d.attribution as {compact?: boolean} | undefined)?.compact
             : field === 'darkModeSelector' && d[field] != null && badSelector(d[field]) ? ':not(*)' : d[field];
         const text = kind === 'o' ? (v === false ? '' : undefined) : v === undefined || v === null || v === false || typeof v === 'object' && !Array.isArray(v) ? undefined
-            : kind === 'b' || v === true ? '' : Array.isArray(v) ? v.join(kind === 'l' ? ' ' : ',') : String(v);
+            : kind === 'b' || v === true ? '' : Array.isArray(v) ? (kind === 'l' ? v.map(l => typeof l === 'object' ? l?.layer + (l?.draggable ? ':draggable' : '') : l).join(' ') : v.join(',')) : String(v);
         if (text !== undefined && readAttribute(kind, text) !== undefined) attrs.push(text ? `${attributeOf(field)}="${quote(text)}"` : attributeOf(field));
     }
     if (d.nonce) attrs.push(`nonce="${quote(d.nonce)}"`);

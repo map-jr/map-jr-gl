@@ -3785,6 +3785,38 @@ The picture <url> in an SVG image is larger than <megabytes> MB, so it is left o
 addImage("<image name>"): the image comes from another origin without CORS, so its pixels cannot be read. Load it with crossOrigin = "anonymous" from a server that sends Access-Control-Allow-Origin, or pass its URL to addImage().
 ```
 
+## E4875
+
+`Warning` `Main API` `Development build only`
+
+```text
+interactiveLayers: the draggable entry names the layer "<layer id>", which the style does not have, so nothing can be dragged there. Write {layer: "id", draggable: true} with the id of a layer of the style or of "layers".
+```
+
+## E14875
+
+`Warning` `Main API` `Development build only`
+
+```text
+interactiveLayers: the layer "<layer id>" of the draggable entry draws the source "<source id>", which is not a GeoJSON source, so a press on its features pans the map. Only the features of a GeoJSON source can be dragged: draw them from a GeoJSON source, or remove "draggable".
+```
+
+## E24875
+
+`Warning` `Main API` `Development build only`
+
+```text
+interactiveLayers: the entry of the layer "<layer id>" is draggable, but the description has no "onFeatureDrag", so a press on its features pans the map. Add onFeatureDrag and write the new position into "data" there.
+```
+
+## E34875
+
+`Warning` `Main API` `Development build only`
+
+```text
+onFeatureDrag: a feature of the layer "<layer id>" has no id, and the source "<source id>" has more than one feature, so the drag cannot say which feature moves. Give the features ids, or set "promoteId" of the source to a property that has one.
+```
+
 ## E277
 
 `Error` `Both entries`

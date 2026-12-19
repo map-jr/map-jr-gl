@@ -53,7 +53,7 @@ new `key`.
 | [`data`](#data) | `Record<string, string \| GeoJSON> \| null` | | GeoJSON data or the URL of GeoJSON, by the id of a GeoJSON source of the style or of `sources`. |
 | `animations` | `LayerAnimation[] \| null` | | Paint values of layers that go between two values, again and again, as `{layer, paint: {'circle-radius': [8, 24]}, duration}`. |
 | `follow` | `FollowInput \| null` | | The live point that the center of the camera follows, as `{source, id}`: the source is a GeoJSON source with the option `live`. |
-| `interactiveLayers` | `string[] \| null` | | The ids of the style layers that respond to the pointer: their features are in the events `click` and `hover`. |
+| `interactiveLayers` | `InteractiveLayer[] \| null` | | The style layers that respond to the pointer: their features are in the events `click` and `hover`. |
 | `hoverState` | `boolean \| null` | `false` | Whether the top feature of `interactive-layers` under the pointer has the feature state `hover: true`. |
 | `minZoom` | `number \| null` | `-2` | The smallest zoom level of the map. |
 | `maxZoom` | `number \| null` | `22` | The largest zoom level of the map. |
@@ -256,6 +256,7 @@ when your own condition is true.
 | `update:view` | `View` | Once with the first view, and then at each change of the view. See [`view`](#view). |
 | `update:colorScheme` | `'auto' \| 'light' \| 'dark'` | When a control sets the color scheme. With `v-model:color-scheme`, the prop follows. |
 | `click` | `{point: {x, y}, lngLat: [lng, lat], features}` | At each click on the map. `features` are those of `interactiveLayers` at the point. |
+| `featuredrag` | [`FeatureDrag`](description.md#onfeaturedrag) | While the user drags a feature of a draggable entry of `interactiveLayers`, with `phase` `start`, `move` and `end`. Write the new position into the prop `data` here. |
 | `hover` | `{point: {x, y}, lngLat: [lng, lat], features}` | When the features of `interactiveLayers` under the pointer change. `features` are the top one first. The position is that of the pointer, or its last one over the map after it has left. |
 | `load` | `MapInstance` | Once, when the style and the first tiles have loaded. The map is not yet idle then. |
 | `idle` | none | Each time the map has drawn everything and nothing moves. |

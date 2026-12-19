@@ -8,7 +8,7 @@
 import {Comment, computed, defineComponent, Fragment, getCurrentInstance, h, inject, mergeProps, provide, isProxy, isReactive, onBeforeUnmount, onMounted, onServerPrefetch, shallowRef, Teleport, toRaw, toValue, watch, type AllowedComponentProps, type ComponentCustomProps, type SetupContext, type SlotsType, type VNode, type VNodeProps, type MaybeRefOrGetter, type PropType, type ShallowRef} from 'vue';
 declare const __DEV__: boolean;
 import {earlyMethod, mistake} from './page/mistakes.ts';
-import type {AttributionOptions, ColorScheme, Renderer, SpriteInput, ControlSpec, FeatureOptions, FeaturePlace, SourceOptions, MapInstance, MapOverlay as Overlay, OverlayOptions, MapEvents, MapPointer, MapDescription, Gestures, MapErrorInfo, MapState, View, ViewInput, InitialView} from './page/host.ts';
+import type {AttributionOptions, ColorScheme, Renderer, SpriteInput, ControlSpec, FeatureOptions, FeaturePlace, SourceOptions, MapInstance, MapOverlay as Overlay, OverlayOptions, MapEvents, MapPointer, FeatureDrag, MapDescription, Gestures, MapErrorInfo, MapState, View, ViewInput, InitialView} from './page/host.ts';
 import {FORWARDED, type Forwarded} from './page/map-events.ts';
 import type {FirstViewOverrides} from './style/style.ts';
 import type {ImageDecoder} from './tiles/exact-pixels.ts';
@@ -353,8 +353,8 @@ const MapJrComponent = defineComponent({
         animations: Array as PropType<MapDescription['animations']>,
         /** The live point that the center of the camera follows, as `{source, id}`: the source is a GeoJSON source with the option `live`. The options of `moveTo` other than `center` and `bounds` move the camera to the point first. A drag or `moveTo` ends the follow and emits `followend`. */
         follow: Object as PropType<MapDescription['follow']>,
-        /** The ids of the style layers that respond to the pointer: their features are in the events `click` and `hover`. */
-        interactiveLayers: Array as PropType<string[] | null>,
+        /** The style layers that respond to the pointer: their features are in the events `click` and `hover`. An entry `{layer, draggable: true}` also lets the user drag the features of the layer, with the event `featuredrag`. */
+        interactiveLayers: Array as PropType<MapDescription['interactiveLayers']>,
         /**
          * Whether the top feature of `interactive-layers` under the pointer has the feature state `hover: true`.
          * @default false
@@ -476,6 +476,8 @@ const MapJrComponent = defineComponent({
         'update:colorScheme': (_scheme: ColorScheme) => true,
         click: (_event: MapPointer) => true,
         hover: (_event: MapPointer) => true,
+        /** Emitted while the user drags a feature of a draggable entry of `interactiveLayers`, with `phase` `start`, `move` and `end`. Write the new position into `data` here. */
+        featuredrag: (_event: FeatureDrag) => true,
         /** Emitted with the map when the style and the first tiles have loaded. */
         load: (_map: MapInstance) => true,
         idle: () => true,
@@ -529,7 +531,7 @@ const MapJrComponent = defineComponent({
                 minZoom: props.minZoom, maxZoom: props.maxZoom, maxPitch: props.maxPitch, renderWorldCopies: props.renderWorldCopies, loadingGrid: props.loadingGrid, scaleFactor: props.scaleFactor, centerElevation: props.centerElevation, maxBounds: props.maxBounds && toRaw(props.maxBounds), cursor: props.cursor, transformRequest: props.transformRequest, cooperativeGestures: props.cooperativeGestures, colorScheme: props.colorScheme, darkModeSelector: props.darkModeSelector, locale: props.locale && toRaw(props.locale), padding: props.padding && typeof props.padding === 'object' ? toRaw(props.padding) : props.padding, projection: props.projection && toRaw(props.projection), globalState: props.globalState && toRaw(props.globalState),
                 fonts: props.fonts && toRaw(props.fonts), sprite: props.sprite && toRaw(props.sprite), renderer: props.renderer, fontFamily: props.fontFamily, interactive: props.interactive, antialias: props.antialias,
                 attribution: (props.attribution as unknown) === true ? undefined : props.attribution && toRaw(props.attribution), hash: props.hash, nonce: props.nonce,
-                onViewChange: view => emit('update:view', view), onColorSchemeChange: scheme => emit('update:colorScheme', scheme), onClick: event => emit('click', event), onFollowEnd: () => emit('followend'),
+                onViewChange: view => emit('update:view', view), onColorSchemeChange: scheme => emit('update:colorScheme', scheme), onClick: event => emit('click', event), onFeatureDrag: event => emit('featuredrag', event), onFollowEnd: () => emit('followend'),
                 // (Without a listener for `error`, the map writes each error to the console.)
                 onError: listensForError ? (error, info) => emit('error', error, info) : undefined,
             };

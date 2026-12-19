@@ -156,9 +156,10 @@ Each event of the map has a prop: `on` and the name of the event with a capital 
 receives the event object of [`listen`](map.md#listen) of the map. See [Events](events.md#mapevents) for the list of
 events.
 
-`onLoad`, `onIdle`, `onError` and `onHover` are props of the table above, and `onClick` and `onViewChange` are
-fields of the description. These six props receive the value that their entry states, not an event object of
-`listen`.
+`onLoad`, `onIdle`, `onError` and `onHover` are props of the table above, and `onClick`, `onFeatureDrag` and
+`onViewChange` are fields of the description. These seven props receive the value that their entry states, not an
+event object of `listen`. `onFeatureDrag` receives a [`FeatureDrag`](description.md#onfeaturedrag) while the user
+drags a feature of a draggable entry of `interactiveLayers`.
 
 `onHover` receives `{point, lngLat, features}`, as `onClick` does. The position is that of the pointer. After the pointer
 leaves the map, `features` is `[]` and the position is the last one over the map.

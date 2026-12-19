@@ -64,6 +64,10 @@ texts[21147] = (_target, option) => `follow: "${option}" is not an option of fol
 texts[4361] = (sourceId, positions) => `sources: "live.trail.positions" of the source "${sourceId}" is ${positions}, which is not a whole number of 0 or more. The map keeps the whole number of positions below it, and no line for a value below 1 or a value that is not a number. Write for example trail: {positions: 600}.`;
 texts[1189] = sourceId => `sources: the GeoJSON source "${sourceId}" has no "data", and "data" of the description has no key "${sourceId}", so the source has no features. Give the source its own "data", or write the features as "data: {${sourceId}: geojson}".`;
 texts[4345] = method => `${method}(): the last argument is not the listener function, or the call has too many arguments. Write ${method === 'watchSource' ? 'watchSource(sourceId, listener), watchSource(sourceId, options, listener) or watchSource(sourceId, at, options, listener)' : 'watchFeatures(listener), watchFeatures(options, listener) or watchFeatures(at, options, listener)'}.`;
+texts[4875] = layerId => `interactiveLayers: the draggable entry names the layer "${layerId}", which the style does not have, so nothing can be dragged there. Write {layer: "id", draggable: true} with the id of a layer of the style or of "layers".`;
+texts[14875] = (layerId, sourceId) => `interactiveLayers: the layer "${layerId}" of the draggable entry draws the source "${sourceId}", which is not a GeoJSON source, so a press on its features pans the map. Only the features of a GeoJSON source can be dragged: draw them from a GeoJSON source, or remove "draggable".`;
+texts[24875] = layerId => `interactiveLayers: the entry of the layer "${layerId}" is draggable, but the description has no "onFeatureDrag", so a press on its features pans the map. Add onFeatureDrag and write the new position into "data" there.`;
+texts[34875] = (layerId, sourceId) => `onFeatureDrag: a feature of the layer "${layerId}" has no id, and the source "${sourceId}" has more than one feature, so the drag cannot say which feature moves. Give the features ids, or set "promoteId" of the source to a property that has one.`;
 texts[30] = (layerId, sourceType) => `hoverState: a feature of the layer "${layerId}" has no id, so it gets no feature state "hover". ${sourceType === 'geojson' ? 'Give the features ids, or set "promoteId" of the source to a property that has one, or "generateId: true" for the source.' : 'Write a numeric id for each feature into the tiles when you build them, or set "promoteId" of the source to a property that has one.'}`;
 texts[2412] = (gesture, wrongValue) => `interactive: ${wrongValue ? `the value of "${gesture}" is not true or false, so the gesture stays on. Write true or false.` : `"${gesture}" is not a gesture, so it has no effect. Write one of dragPan, scrollZoom, dragRotate, doubleClickZoom, touchZoomRotate, touchPitch, keyboard or boxZoom.`}`;
 texts[3244] = (field, why) => `${field}: ${why}`;
@@ -167,7 +171,7 @@ export const warnOnce = (code: number, a = '') => { if (!pageWarned.has(code)) {
 const setupOnly = ['renderer', 'fontFamily', 'antialias', 'attribution', 'hash', 'nonce', 'initialView'] as const;
 /** The fields of `MapDescription` (and of `MapSetup`). `pnpm test:consistency` compares the list with src/page/host.ts. Other fields warn (#524). */
 const gestureNames = ['dragPan', 'scrollZoom', 'doubleClickZoom', 'dragRotate', 'touchZoomRotate', 'touchPitch', 'keyboard', 'boxZoom'];
-const descriptionFields = new Set(['renderer', 'fontFamily', 'interactive', 'antialias', 'attribution', 'hash', 'nonce', 'style', 'sources', 'layers', 'terrain', 'sky', 'light', 'transition', 'fonts', 'initialView', 'view', 'onViewChange', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'animations', 'follow', 'onFollowEnd', 'onClick', 'onError', 'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'loadingGrid', 'scaleFactor', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'darkModeSelector', 'onColorSchemeChange', 'padding', 'transformRequest', 'locale']);
+const descriptionFields = new Set(['renderer', 'fontFamily', 'interactive', 'antialias', 'attribution', 'hash', 'nonce', 'style', 'sources', 'layers', 'terrain', 'sky', 'light', 'transition', 'fonts', 'initialView', 'view', 'onViewChange', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'animations', 'follow', 'onFollowEnd', 'onClick', 'onFeatureDrag', 'onError', 'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'loadingGrid', 'scaleFactor', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'darkModeSelector', 'onColorSchemeChange', 'padding', 'transformRequest', 'locale']);
 /** The options of the compat `new Map()`: those of MapLibre GL JS 6.17 (`MapOptions`) and those of this library. A name that is close to one of them warns (#2272); other names do not, because a wrapper passes its own props. */
 const mapOptions = 'hash interactive container bearingSnap zoomSnap attributionControl maplibreLogo logoPosition canvasContextAttributes refreshExpiredTiles maxBounds scrollZoom minZoom maxZoom minPitch maxPitch anisotropicFilterPitch boxZoom dragRotate dragPan keyboard doubleClickZoom touchZoomRotate touchPitch cooperativeGestures trackResize center elevation zoom bearing pitch roll renderWorldCopies maxTileCacheSize maxTileCacheZoomLevels transformRequest transformCameraUpdate transformConstrain locale fadeDuration crossSourceCollisions collectResourceTiming clickTolerance bounds fitBoundsOptions localIdeographFontFamily style pitchWithRotate rollEnabled rotateSpeed pitchSpeed reduceMotion pixelRatio validateStyle globalState transformStyle maxCanvasSize cancelPendingTileRequestsWhileZooming centerClampedToGround terrainSkirtLength zoomLevelsToOverscale aroundCenter projection glyphs renderer fontFamily fonts antialias loadingGrid scaleFactor nonce startPadding wake workerUrl createWorker tileWorkers strict'.split(' ');
 /** The warning for the option `name` of `new Map()` when it is not a known option but differs by few letters from one, or ''. Other names give no warning (react-map-gl and other wrappers pass their own props). */
@@ -608,7 +612,15 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
     } else if (kind === 1) {
         if (!c.ready()) return;
         const spec = c.spec();
-        known(1, spec.interactiveLayers);
+        // (An entry of `interactiveLayers` is a name, or an object that can make the layer draggable, #4875.)
+        for (const l of spec.interactiveLayers ?? []) {
+            if (typeof l === 'string') { known(1, [l]); continue; }
+            const id = l?.layer, layer = map.getLayer(id) as {source?: string} | undefined, type = layer?.source && (map.getSource(layer.source) as {type?: string} | undefined)?.type;
+            if (!l?.draggable) known(1, [id]);
+            else if (!layer) warn(4875, id);
+            else if (type !== 'geojson') warn(14875, id, layer.source);
+            else if (!spec.onFeatureDrag) warn(24875, id);
+        }
         properties(map.getStyle()?.layers, map.getStyle()?.projection);
         // (The icons of a live source are placed without collision, whatever the layer says: #4357.)
         for (const l of map.getStyle()?.layers ?? []) {
@@ -703,7 +715,8 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         if (c.ready()) known(4, [o.id], true);
         for (const k of ['layers', 'sources']) if (k in o) warn(12, k, 's');
         if (!place(a)) { if (o.radius !== undefined) warn(13, 'querySource'); if (o.zoom !== undefined) warn(11, 'zoom'); }
-    } else if (kind === 9) warn(30, a, (map.getSource(b) as {type?: string} | undefined)?.type ?? 'geojson');
+    } else if (kind === 34875) { if (((map.getSource(b) as {data?: {features?: unknown[]}} | undefined)?.data?.features?.length ?? 0) > 1) warn(34875, a, b); }
+    else if (kind === 9) warn(30, a, (map.getSource(b) as {type?: string} | undefined)?.type ?? 'geojson');
     else if (kind === 7) warn(23);
     // (Each unknown option warns once for each map, whichever of overlay(), update() and patch() gave it first.)
     else if (kind === 1647) {

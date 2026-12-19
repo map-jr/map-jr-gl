@@ -242,6 +242,38 @@ export interface PointerPosition {
     /** The position under the pointer, `[lng, lat]`. */
     lngLat: [number, number];
 }
+/** An entry of `interactiveLayers`: the id of a style layer, or an object that names the layer and can make its features draggable. */
+export type InteractiveLayer = string | DraggableLayer;
+/** The object form of an entry of `interactiveLayers`. */
+export interface DraggableLayer {
+    /** The id of the style layer. */
+    layer: string;
+    /**
+     * Whether the user can drag the features of the layer, which must draw a GeoJSON source. `onFeatureDrag` gets each drag.
+     * @default false
+     */
+    draggable?: boolean;
+}
+/** The argument of `onFeatureDrag`: a drag of a feature of a draggable entry of `interactiveLayers`. */
+export interface FeatureDrag {
+    /** `start` when the pointer has moved 3 pixels from the press, `move` at most once in each frame after it, and `end` at the release. */
+    phase: 'start' | 'move' | 'end';
+    /** The id of the feature in its source, or `undefined` when it has none. */
+    id?: number | string;
+    /** The id of the GeoJSON source of the feature. */
+    source: string;
+    /** The id of the style layer whose feature the user pressed. */
+    layer: string;
+    /**
+     * The new position, `[lng, lat]`. For a Point, it is the position of the point moved with the pointer, so that the
+     * point does not jump to the pointer. For other geometry, it is the position of the pointer.
+     */
+    lngLat: [number, number];
+    /** The position of the pointer at the press, `[lng, lat]`. */
+    startLngLat: [number, number];
+    /** The feature at the press, with its geometry before the drag. */
+    feature: RenderedFeature;
+}
 /** The argument of `onClick`, and of `onHover` (React), the event `hover` (Vue) and the event `map-hover` (`<map-jr>`): a position on the map, and the features there. */
 export interface MapPointer {
     /** The point in CSS pixels from the top left corner of the map. */
@@ -418,8 +450,12 @@ export interface MapDescription extends MapSetup {
      * in `state` of the style. A name that is left out or set to `null` uses the default of the style.
      */
     globalState?: Record<string, unknown> | null;
-    /** The ids of the style layers that respond to the pointer: their features appear in [`state.hover`](docs/reference/state.md#mapstate) and in `onClick`. */
-    interactiveLayers?: string[] | null;
+    /**
+     * The style layers that respond to the pointer: their features appear in [`state.hover`](docs/reference/state.md#mapstate) and in `onClick`.
+     * An entry is the id of a layer, or `{layer, draggable: true}`, which also lets the user drag the features of the layer
+     * of a GeoJSON source with the mouse or a finger, with `onFeatureDrag`.
+     */
+    interactiveLayers?: InteractiveLayer[] | null;
     /**
      * Whether the top feature of `interactiveLayers` under the pointer has the feature state `hover: true`, for
      * `feature-state` expressions. A feature with no id gets no state.
@@ -428,6 +464,12 @@ export interface MapDescription extends MapSetup {
     hoverState?: boolean | null;
     /** Called for each click on the map, with the point, the position and the features of `interactiveLayers` at the point. */
     onClick?: ((event: MapPointer) => void) | null;
+    /**
+     * Called while the user drags a feature of a draggable entry of `interactiveLayers`: once with `phase: 'start'`, at most
+     * once in each frame with `'move'`, and once with `'end'`. The map does not move the feature: write its new position into
+     * `data` here, for example with `patch`.
+     */
+    onFeatureDrag?: ((event: FeatureDrag) => void) | null;
     /**
      * Called with each error of the map, such as a style or a tile that does not load, and without it the map writes each error to the console.
      * The second argument is an object: its `sourceId` names the source when the error belongs to a source (a tile, TileJSON,
@@ -1290,6 +1332,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     let run = 0, fresh = false; // the number of the last views of `reported` that belong to the latest movement (#1190)
     const waiting = new Set<() => void>(); // the promises of `once` that wait for an event
     let now = spec, alive = true, pointer: {x: number; y: number} | null = null, asking = false;
+    // The ids of the layers of `interactiveLayers`, and whether a feature belongs to a draggable entry (#4875).
+    const layerIds = () => now.interactiveLayers?.map(l => typeof l === 'string' ? l : l?.layer);
+    const draggable = (f: RenderedFeature, d = now) => !!d.onFeatureDrag && !!d.interactiveLayers?.some(l => typeof l === 'object' && l?.draggable && l.layer === f.layer.id);
     // `hoverState`: the feature that has the state `hover` from the map.
     let lit: {source: string; sourceLayer?: string; id: number | string} | undefined;
 
@@ -1348,13 +1393,13 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         while (alive) {
             await new Promise(r => requestAnimationFrame(r));
             if (!alive) break;
-            const at = pointer, layers = now.interactiveLayers;
+            const at = pointer, layers = layerIds();
             // (A query is rejected when the map is removed or loses its WebGL context: nothing is under the pointer then.)
             const found = at && layers?.length ? await map.queryFeatures(at, {layers}).catch(() => []) : [];
             if (!alive) break;
             const before = state.get().hover;
             if (found.length !== before.length || found.some((f, i) => f.id !== before[i].id || (f.layer as any)?.id !== (before[i].layer as any)?.id || f.source !== before[i].source || f.id == null && !sameNoId(f, before[i]))) state.set({hover: found});
-            if (!now.cursor) map.setCursor(found.length ? 'pointer' : '');
+            if (!now.cursor) map.setCursor(drag?.started ? 'grabbing' : found.some(f => draggable(f)) ? 'grab' : found.length ? 'pointer' : '');
             const top = now.hoverState ? found[0] : undefined;
             if (top && top.id == null) check(9, top.layer.id, top.source);
             const next = top && top.id != null ? {source: top.source, sourceLayer: top.sourceLayer, id: top.id} : undefined;
@@ -1370,11 +1415,74 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     };
     map.on('mousemove', e => { pointer = e.point ?? null; state.set({pointer: e.point && e.lngLat ? {point: {x: e.point.x, y: e.point.y}, lngLat: [e.lngLat.lng, e.lngLat.lat]} : null}); if (now.interactiveLayers?.length || state.get().hover.length) hover(); });
     // A press carries the features under it (#4874): the map waits for this query before it starts a drag.
-    map.pressFeatures = point => now.interactiveLayers?.length ? map.queryFeatures(point, {layers: now.interactiveLayers}).catch(() => []) : undefined;
+    map.pressFeatures = point => now.interactiveLayers?.length ? map.queryFeatures(point, {layers: layerIds()}).catch(() => []) : undefined;
+    // The drag of a feature of a draggable entry of `interactiveLayers` (#4875). The press on such a feature takes the gesture, so
+    // that the map does not pan, and the drag starts once the pointer has moved 3 pixels. A release before that is a click.
+    // (The listeners are on the map only while a draggable entry and `onFeatureDrag` are set: a press of another map does
+    // not wait for them.)
+    let drag: {f: RenderedFeature; id: number; at: {x: number; y: number}; to: {x: number; y: number}; off: {x: number; y: number}; from: [number, number]; started?: boolean; frame?: number} | undefined;
+    let tapped: {t: number; x: number; y: number} | undefined;
+    const lngLatOf = (p: {x: number; y: number}): [number, number] => { const l = map.unproject(p); return [l.lng, l.lat]; };
+    const send = (phase: FeatureDrag['phase']) => {
+        const d = drag!, f = d.f;
+        now.onFeatureDrag?.({phase, id: f.id, source: f.source, layer: f.layer.id, lngLat: lngLatOf({x: d.to.x + d.off.x, y: d.to.y + d.off.y}), startLngLat: d.from, feature: f});
+    };
+    const endDrag = (e?: {type: string; point?: {x: number; y: number}; lngLat?: unknown; originalEvent?: unknown}) => {
+        const d = drag;
+        if (!d) return;
+        cancelAnimationFrame(d.frame!);
+        if (e?.point) d.to = e.point;
+        if (d.started) send('end');
+        drag = undefined;
+        if (d.started) { if (!now.cursor) map.setCursor(''); hover(); }
+        // (The map sends no click for a press that a listener took: a release without a drag is a click of the map.)
+        else if (e?.type === 'mouseup' || e?.type === 'touchend') {
+            map.fire('click', {point: e.point, lngLat: e.lngLat, originalEvent: e.originalEvent, preventDefault() {}, defaultPrevented: false});
+            // (The map does not see this tap, so a second tap near it within 300 ms zooms in here, as a double tap does elsewhere.)
+            if (e.type === 'touchend' && e.point) {
+                const t = Date.now();
+                if (tapped && t - tapped.t < 300 && Math.hypot(e.point.x - tapped.x, e.point.y - tapped.y) < 30) { tapped = undefined; if (map.doubleClickZoom.isEnabled()) map.easeTo({zoom: map.getZoom() + 1, aroundPoint: [e.point.x, e.point.y], duration: 300}); }
+                else tapped = {t, x: e.point.x, y: e.point.y};
+            }
+        }
+    };
+    const pressed = (e: any) => {
+        const o = e.originalEvent as PointerEvent, f = (e.features as RenderedFeature[] | undefined)?.find(f => draggable(f));
+        if (drag || !f || o.button || o.shiftKey || o.ctrlKey || o.metaKey || o.altKey || e.points?.length > 1) return;
+        if ((map.getSource(f.source) as {type?: string} | undefined)?.type !== 'geojson') return;
+        e.preventDefault();
+        const p = f.geometry.type === 'Point' ? map.project(f.geometry.coordinates as [number, number]) : e.point;
+        drag = {f, id: o.pointerId, at: e.point, to: e.point, off: {x: p.x - e.point.x, y: p.y - e.point.y}, from: lngLatOf(e.point)};
+    };
+    const moving = (e: any) => {
+        const d = drag, o = e.originalEvent as PointerEvent;
+        if (!d || o.pointerId !== d.id || !e.point) return;
+        // (A mouse button released where the page could not see it, as over another window, ends the drag.)
+        if (o.pointerType === 'mouse' && !o.buttons) return endDrag();
+        d.to = e.point;
+        if (!d.started) {
+            if (Math.hypot(d.to.x - d.at.x, d.to.y - d.at.y) < 3) return;
+            d.started = true;
+            if (!now.cursor) map.setCursor('grabbing');
+            if (d.f.id == null) check(34875, d.f.layer.id, d.f.source);
+            return send('start');
+        }
+        d.frame ||= requestAnimationFrame(() => { d.frame = 0; if (alive && drag === d) send('move'); });
+    };
+    const ended = (e: any) => { if (drag && (e.originalEvent as PointerEvent)?.pointerId === drag.id) endDrag(e); };
+    const dragEvents = {mousedown: pressed, touchstart: pressed, mousemove: moving, touchmove: moving, mouseup: ended, touchend: ended, touchcancel: ended};
+    let dragOn = false;
+    const syncDrag = (d: typeof now) => {
+        const on = !!d.onFeatureDrag && !!d.interactiveLayers?.some(l => typeof l === 'object' && l?.draggable);
+        if (on !== dragOn) for (const [type, fn] of Object.entries(dragEvents)) on ? map.on(type, fn) : map.off(type, fn);
+        dragOn = on;
+        // (A layer that is no longer draggable ends its drag.)
+        if (drag && !draggable(drag.f, d)) endDrag();
+    };
     map.on('mouseout', () => { pointer = null; state.set({pointer: null}); hover(); });
     map.on('moveend', () => { if (pointer) hover(); });
     map.on('click', async e => {
-        const click = now.onClick, layers = now.interactiveLayers;
+        const click = now.onClick, layers = layerIds();
         // (A click on an overlay is a map `click` for the compat entry (#198), but not a click of the map for `onClick`.)
         if (!click || !e.point || !e.lngLat || (e.originalEvent as Event)?.target !== map.getCanvas()) return;
         const features = layers?.length ? await map.queryFeatures(e.point, {layers}).catch(() => []) : [];
@@ -1594,6 +1702,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (!next.cooperativeGestures !== !before?.cooperativeGestures) cooperate(!!next.cooperativeGestures);
         if (next.colorScheme !== before?.colorScheme || next.darkModeSelector !== before?.darkModeSelector || !before) scheme(next);
         if (differ(next.interactiveLayers, before?.interactiveLayers) || !next.hoverState !== !before?.hoverState) hover();
+        syncDrag(next);
         // The animations (#1870). A source that gets or loses the option `live` gets its data again by the other way.
         if (differ(next.animations ?? [], before?.animations ?? [])) map._animations(copy(next.animations ?? []));
         let retrail = false;
@@ -1743,7 +1852,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         },
         get description() { return now; },
         getResolvedDescription: () => ({...now, style: map.getStyle() as StyleSpecification ?? now.style, globalState: copy(map.getGlobalState())}),
-        destroy() { if (!alive) return; unearly(); alive = false; cooperate(false); box.removeEventListener('keydown', input, true); box.removeEventListener('pointerdown', input, true); dark?.removeEventListener('change', paint); watcher?.disconnect(); map.remove(); box.classList.remove('map-jr-glass', 'map-jr-dark'); for (const drop of waiting) drop(); waiting.clear(); },
+        destroy() { if (!alive) return; unearly(); alive = false; cancelAnimationFrame(drag?.frame!); cooperate(false); box.removeEventListener('keydown', input, true); box.removeEventListener('pointerdown', input, true); dark?.removeEventListener('change', paint); watcher?.disconnect(); map.remove(); box.classList.remove('map-jr-glass', 'map-jr-dark'); for (const drop of waiting) drop(); waiting.clear(); },
         state,
         queryFeatures,
         setFeatureState(target, value) { if (alive) map.setFeatureState(target, value); },

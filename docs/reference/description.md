@@ -44,9 +44,10 @@ const map = createMap('map', {
 | [`controls`](#controls) | `ControlSpec[] \| null` | | Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. |
 | [`projection`](#projection) | `ProjectionSpecification \| null` | | The projection in place of the `projection` of the style, as `{type: 'globe'}`: `type` is a built-in name, such as `equal-earth` or `albers`, or a name of `addProjection` (`EPSG:3413`). |
 | [`globalState`](#globalstate) | `Record<string, unknown> \| null` | | Values for the `global-state` expressions of the style, by name, for example `{season: 'winter'}`. |
-| [`interactiveLayers`](#interactivelayers) | `string[] \| null` | | The ids of the style layers that respond to the pointer: their features appear in [`state.hover`](state.md#mapstate) and in `onClick`. |
+| [`interactiveLayers`](#interactivelayers) | `InteractiveLayer[] \| null` | | The style layers that respond to the pointer: their features appear in [`state.hover`](state.md#mapstate) and in `onClick`. |
 | [`hoverState`](#hoverstate) | `boolean \| null` | `false` | Whether the top feature of `interactiveLayers` under the pointer has the feature state `hover: true`, for `feature-state` expressions. |
 | [`onClick`](#onclick) | `((event: MapPointer) => void) \| null` | | Called for each click on the map, with the point, the position and the features of `interactiveLayers` at the point. |
+| [`onFeatureDrag`](#onfeaturedrag) | `((event: `[`FeatureDrag`](#onfeaturedrag)`) => void) \| null` | | Called while the user drags a feature of a draggable entry of `interactiveLayers`: once with `phase: 'start'`, at most once in each frame with `'move'`, and once with `'end'`. |
 | `onError` | `((error: Error, info: MapErrorInfo) => void) \| null` | | Called with each error of the map, such as a style or a tile that does not load, and without it the map writes each error to the console. |
 | `minZoom` | `number \| null` | `-2` | The smallest zoom level of the map. |
 | `maxZoom` | `number \| null` | `22` | The largest zoom level of the map. |
@@ -1527,7 +1528,16 @@ overrides it.
 ## `interactiveLayers`
 
 `interactiveLayers` selects the style layers that respond to the pointer. The map reports a feature under the
-pointer or under a click only when one of these layers draws it. The value is a list of layer ids.
+pointer or under a click only when one of these layers draws it. The value is a list of entries
+(`InteractiveLayer`). An entry is the id of a layer, or an object (`DraggableLayer`) such as `{layer: 'stops', draggable: true}`,
+which also lets the user drag the features of that layer (see [`onFeatureDrag`](#onfeaturedrag)).
+
+<!-- ref:DraggableLayer:start -->
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `layer` **required** | `string` | | The id of the style layer. |
+| `draggable` | `boolean` | `false` | Whether the user can drag the features of the layer, which must draw a GeoJSON source. |
+<!-- ref:DraggableLayer:end -->
 
 The features reach your code in these ways:
 
@@ -1535,7 +1545,8 @@ The features reach your code in these ways:
 - [`onClick`](#onclick) receives the features under a click.
 - [`hoverState`](#hoverstate) marks the top feature under the pointer, so that the style can highlight it.
 
-Over a feature of these layers the cursor is `pointer`, unless the description sets `cursor`.
+Over a feature of these layers the cursor is `pointer`, and over a feature of a draggable entry it is `grab`, unless
+the description sets `cursor`.
 
 ## `hoverState`
 
@@ -1606,6 +1617,78 @@ features under a click, list their layers in `interactiveLayers`.
 | `point` | `{x: number; y: number}` | The place of the click in CSS pixels from the top left corner of the map. |
 | `lngLat` | `[number, number]` | The position of the click as `[lng, lat]`. |
 | `features` | `RenderedFeature[]` | The features of [`interactiveLayers`](#interactivelayers) at the click, the top one first. It is empty when the description has no `interactiveLayers`. |
+
+## `onFeatureDrag`
+
+The map calls `onFeatureDrag` while the user drags a feature of a draggable entry of
+[`interactiveLayers`](#interactivelayers) with the mouse or a finger. The map does not move the feature. Write its
+new position into [`data`](#data) in `onFeatureDrag`, for example with `patch`, so that the description stays the one
+source of the data. This example of `@map-jr/map-jr-gl` moves a point:
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const dot = lngLat => ({
+  type: 'Feature',
+  id: 1,
+  properties: {},
+  geometry: {type: 'Point', coordinates: lngLat},
+});
+
+const map = createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [-74.0065, 40.7085], zoom: 14},
+  data: {dot: dot([-74.0065, 40.7085])},
+  layers: [
+    {
+      id: 'dot',
+      type: 'circle',
+      source: 'dot',
+      paint: {'circle-radius': 10, 'circle-color': '#d6453d'},
+    },
+  ],
+  interactiveLayers: [{layer: 'dot', draggable: true}],
+  onFeatureDrag: event => map.patch({data: {dot: dot(event.lngLat)}}),
+});
+```
+
+How a drag goes:
+
+- A press with the main mouse button and no modifier key, or with one finger, on a feature of a draggable entry takes
+  the gesture, so the map does not pan. The press waits for the features under it for up to 300 ms, as the events of
+  a press do (see [`MapPressFeatures`](events.md#mappressfeatures)). When they take longer, the press pans the map.
+- The drag starts when the pointer has moved 3 pixels. A release before that is a click, and `onClick` gets it.
+  The click at the end of a drag does not reach `onClick`.
+- `onFeatureDrag` gets `phase: 'start'` once, `'move'` at most once in each frame, and `'end'` at the release of the
+  button or the finger, or when the browser cancels the touch.
+- For a Point, `lngLat` is the position of the point moved with the pointer, so the point does not jump to the
+  pointer. For other geometry, `lngLat` is the position of the pointer, and `startLngLat` is where the press was, so
+  that the application can shift the geometry by the difference.
+- A second finger during a drag has no effect. During a drag the cursor is `grabbing`, unless the description sets
+  `cursor`. The drag works with `interactive: false` too.
+- An `update` that makes the layer not draggable, or that removes `onFeatureDrag`, ends the drag with `'end'`. A map
+  that is destroyed during a drag calls nothing more.
+- Only the features of a GeoJSON source can be dragged. A press on a feature of another source pans the map.
+- A feature with no id has `id: undefined`. Give the features ids, or set `promoteId` on the source, when a source
+  has more than one feature.
+- The keyboard does not drag a feature. For a point that the keyboard can move, use an element of
+  [`map.overlay`](map.md#overlay) with `draggable`.
+
+Each update of the data of a GeoJSON source sends the whole source to the tile workers again. For a source with many
+features, draw the dragged feature from a small source of its own during the drag, and write it into the large source
+at `'end'`.
+
+<!-- ref:FeatureDrag:start -->
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `phase` **required** | `'start' \| 'move' \| 'end'` | | `start` when the pointer has moved 3 pixels from the press, `move` at most once in each frame after it, and `end` at the release. |
+| `id` | `number \| string` | | The id of the feature in its source, or `undefined` when it has none. |
+| `source` **required** | `string` | | The id of the GeoJSON source of the feature. |
+| `layer` **required** | `string` | | The id of the style layer whose feature the user pressed. |
+| `lngLat` **required** | `[number, number]` | | The new position, `[lng, lat]`. |
+| `startLngLat` **required** | `[number, number]` | | The position of the pointer at the press, `[lng, lat]`. |
+| `feature` **required** | [`RenderedFeature`](types.md#renderedfeature) | | The feature at the press, with its geometry before the drag. |
+<!-- ref:FeatureDrag:end -->
 
 ## `maxBounds`
 

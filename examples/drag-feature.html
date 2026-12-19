@@ -1,38 +1,25 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>A dot that the user moves</title>
-<!-- A line of text below the map gives the position of the dot. -->
+<!-- A line of text below the map gives the position of the dot. The suffix ":draggable" lets the user drag the
+     features of the layer "dot", and a press on the dot does not pan the map. -->
 <map-jr id="map" map-style="https://styles.map-jr.org/1/elevation-zero.json" center="-74.0065,40.7085" zoom="14"
-        style="height: 500px"></map-jr>
+        interactive-layers="dot:draggable" style="height: 500px"></map-jr>
 <p id="readout">Drag the dot. It is at -74.00650, 40.70850</p>
 <script type="module">
   import '@map-jr/map-jr-gl/element';
 
   const map = document.getElementById('map');
   const readout = document.getElementById('readout');
-  const dot = lngLat => ({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: lngLat}});
+  const dot = lngLat => ({type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: lngLat}});
   map.attribution = {compact: true};
   map.data = {dot: dot([-74.0065, 40.7085])};
   map.layers = [{id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 10, 'circle-color': '#d6453d', 'circle-stroke-width': 3, 'circle-stroke-color': '#fff'}}];
-  // A press has the features of these layers under it.
-  map.interactiveLayers = ['dot'];
 
-  let dragging = false;
-  // A press on the dot takes the gesture: with preventDefault(), the map does not pan. The map waits for `features` before it starts a drag.
-  for (const type of ['mousedown', 'touchstart']) {
-    map.addEventListener(`map-${type}`, ({detail: event}) => {
-      if (!event.features.length) return;
-      event.preventDefault();
-      dragging = true;
-    });
-  }
-  for (const type of ['mousemove', 'touchmove']) {
-    map.addEventListener(`map-${type}`, ({detail: event}) => {
-      if (!dragging) return;
-      map.data = {dot: dot(event.lngLat)};
-      const [lng, lat] = event.lngLat;
-      readout.textContent = `Moving: ${lng.toFixed(5)}, ${lat.toFixed(5)}`;
-    });
-  }
-  for (const type of ['mouseup', 'touchend', 'touchcancel']) map.addEventListener(`map-${type}`, () => { dragging = false; });
+  // The map does not move the dot: the application writes the new position into `data`.
+  map.addEventListener('map-featuredrag', ({detail: event}) => {
+    map.data = {dot: dot(event.lngLat)};
+    const [lng, lat] = event.lngLat;
+    readout.textContent = `${event.phase === 'end' ? 'Dropped at' : 'Moving:'} ${lng.toFixed(5)}, ${lat.toFixed(5)}`;
+  });
 </script>
