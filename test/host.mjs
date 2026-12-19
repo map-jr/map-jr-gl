@@ -3142,6 +3142,24 @@ for (const renderer of renderers) {
                 && out.center[0] === 0 && out.center[1] === 0 && JSON.stringify(out.moved) === '[1]';
             check(name, ok, JSON.stringify({...out, drags: d.map(e => e.phase + ':' + e.lngLat.map(v => v.toFixed(2)))}));
         }
+        // A double tap on a feature of a draggable entry zooms in, as a double tap on a feature of a plain entry does, and each tap is a click (#4875).
+        if (cdpTouch) {
+            await page.evaluate(async renderer => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+                const c = window.tapCheck = {clicks: 0, el};
+                c.host = t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 3},
+                    sources: {d: {type: 'geojson'}}, data: {d: {type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]}}, layers: [{id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 20}}],
+                    interactiveLayers: [{layer: 'dot', draggable: true}], onFeatureDrag: () => {}, onClick: () => c.clicks++});
+                await t.idle(c.host);
+                await new Promise(r => setTimeout(r, 300));
+            }, renderer);
+            const cdp = await page.context().newCDPSession(page);
+            const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' ? [] : [{x, y, id: 0}]});
+            await touch('touchStart', 300, 200); await touch('touchEnd'); await page.waitForTimeout(80); await touch('touchStart', 300, 200); await touch('touchEnd');
+            await page.waitForTimeout(1200);
+            const r = await page.evaluate(() => { const c = window.tapCheck, r = {clicks: c.clicks, zoom: c.host.state.get().view.zoom}; c.host.destroy(); c.el.remove(); return r; });
+            check(`[${renderer}] a double tap on a feature of a draggable entry zooms in and gives two clicks (#4875)`, r.clicks === 2 && Math.abs(r.zoom - 4) < 0.05, JSON.stringify(r));
+        }
         // The mistakes of a draggable entry warn once each in the development build (#4875): a layer that the style does not have, a
         // layer of a source that is not GeoJSON, a draggable entry without `onFeatureDrag`, and the drag of a feature with no id in a source of two.
         {
