@@ -1,6 +1,6 @@
 import {compileLayer, type CompiledLayer, type LayerJSON} from '../style/style.ts';
 import {compileFor, geo, mergeFeatureState, warnOnce, type MapStates} from '../style/expr.ts';
-import {buildTile, corners, roofs, packLabels, toGL, unpackLabels, type GlobeBuild, type GlobeCut, type TileGL, type TileIR, type TileLayers} from './tile.ts';
+import {buildTile, corners, roofs, packLabels, toGL, unpackLabels, type GlobeBuild, type GlobeCut, type LabelSrc, type TileGL, type TileIR, type TileLayers} from './tile.ts';
 import {labelShape} from '../labels/label-shape.ts';
 import {decodeElevation, type DemEncoding} from './elevation.ts';
 import type {QueriedFeature, TileBoxes, TileQuery} from './query.ts';
@@ -526,6 +526,8 @@ type Port = {postMessage(msg: any, transfer?: Transferable[]): void; onmessage: 
 /** Talks to a tile worker over a MessagePort, so the engine can sit on the main thread or in its own worker. */
 export class PortBackend implements TileBackend {
     private pending = new Map<number, {resolve(t: any): void; reject(e: Error): void}>();
+    /** The labels of a tile that came before its last message (see `inParts`). */
+    private parts = new Map<number, Record<string, LabelSrc[]>>();
     private nextQuery = -1;
     private port: Port;
     constructor(port: Port) {
@@ -549,11 +551,13 @@ export class PortBackend implements TileBackend {
                 this.ask?.(e.data.url, e.data.kind).then(a => a, (err): RequestAnswer => ({error: String(err.message)})).then(a => port.postMessage({...a, type: 'resourceResult', id: e.data.id}, a.data ? [a.data] : []));
                 return;
             }
-            const p = this.pending.get(e.data.id);
+            const p = this.pending.get(e.data.id), got = this.parts.get(e.data.id);
+            if (e.data.part) return void (p && this.parts.set(e.data.id, joinLabels(got, unpackLabels(e.data.part))));
+            this.parts.delete(e.data.id);
             if (!p) return;
             this.pending.delete(e.data.id);
             if (e.data.error) p.reject(Object.assign(new Error(e.data.error), {final: e.data.final, built: e.data.built, retryAfter: e.data.retryAfter, status: e.data.status, url: e.data.url}));
-            else if (e.data.tile) p.resolve({layers: e.data.tile.layers, labels: unpackLabels(e.data.tile.labels), icons: e.data.tile.icons, z: e.data.tile.z, expires: e.data.tile.expires, etag: e.data.tile.etag, unchanged: e.data.tile.unchanged, empty: e.data.tile.empty, fault: e.data.tile.fault, same: e.data.tile.same});
+            else if (e.data.tile) p.resolve({layers: e.data.tile.layers, labels: joinLabels(got, unpackLabels(e.data.tile.labels)), icons: e.data.tile.icons, z: e.data.tile.z, expires: e.data.tile.expires, etag: e.data.tile.etag, unchanged: e.data.tile.unchanged, empty: e.data.tile.empty, fault: e.data.tile.fault, same: e.data.tile.same});
             else p.resolve(e.data.result);
         };
     }
@@ -604,6 +608,31 @@ export class PortBackend implements TileBackend {
     }
 }
 
+/**
+ * The labels of a tile in parts of at most `LABELS_A_PART` labels, in their order, for one message each. The thread of the
+ * engine reads a message in one piece, and the 1856 labels of a tile of Tokyo held it for 20 to 46 ms with the CPU slowed
+ * four times; a part leaves room for a frame between two parts (#4625). The last part can be empty.
+ */
+export function inParts(labels: Record<string, LabelSrc[]>): Record<string, LabelSrc[]>[] {
+    const parts: Record<string, LabelSrc[]>[] = [{}];
+    let n = 0;
+    for (const id in labels) {
+        const all = labels[id];
+        if (!all.length) parts.at(-1)![id] = all;
+        for (let i = 0; i < all.length; i += parts.at(-1)![id].length) {
+            if (n === LABELS_A_PART) { parts.push({}); n = 0; }
+            n += (parts.at(-1)![id] = all.slice(i, i + LABELS_A_PART - n)).length;
+        }
+    }
+    return parts;
+}
+const LABELS_A_PART = 200;
+/** The labels of the parts of a tile together again (see `inParts`). */
+export function joinLabels(a: Record<string, LabelSrc[]> | undefined, b: Record<string, LabelSrc[]>) {
+    if (a) for (const id in b) a[id] = a[id]?.concat(b[id]) ?? b[id];
+    return a ?? b;
+}
+
 /** Worker side of PortBackend. */
 export function serveTiles(port: Port) {
     // Questions about requests go over the port, to the engine, which asks the page.
@@ -638,7 +667,9 @@ export function serveTiles(port: Port) {
         } else if (m.type === 'load') {
             try {
                 const ir = await builder.loadIR(m.req), {tile, transfer} = await finish(ir, m.req).catch(e => { throw final(e); });
-                port.postMessage({id: m.req.id, tile: {layers: tile.layers, labels: packLabels(tile.labels), icons: tile.icons, z: tile.z, expires: tile.expires, etag: tile.etag, unchanged: tile.unchanged, empty: tile.empty, fault: tile.fault, same: tile.same}}, transfer);
+                const parts = inParts(tile.labels);
+                for (const labels of parts.slice(0, -1)) port.postMessage({id: m.req.id, part: packLabels(labels)});
+                port.postMessage({id: m.req.id, tile: {layers: tile.layers, labels: packLabels(parts.at(-1)!), icons: tile.icons, z: tile.z, expires: tile.expires, etag: tile.etag, unchanged: tile.unchanged, empty: tile.empty, fault: tile.fault, same: tile.same}}, transfer);
             } catch (err) {
                 port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, built: (err as {built?: boolean}).built, retryAfter: (err as {retryAfter?: number}).retryAfter, status: (err as {status?: number}).status, url: (err as {url?: string}).url});
             }
