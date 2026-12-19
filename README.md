@@ -177,6 +177,7 @@ Each task has a page of the guide or a recipe, with the code of each entry and a
 - [Markers and popups](docs/guide/markers-and-popups.md).
 - [Terrain and elevation](docs/guide/terrain.md): terrain, hillshade, contour lines and elevation queries.
 - [Query what is at a position](docs/recipes/query.md).
+- [Drag a feature of the map](docs/recipes/drag-feature.md).
 - [Server rendering](docs/guide/server-rendering.md): the first view as SVG, on a server or in the browser.
 - [Images and fonts](docs/guide/images-and-fonts.md): images of the style layers, highway shields that the page creates when a layer asks for them, and web fonts.
 - [Loading](docs/guide/loading.md): the worker file, a CDN, a strict Content Security Policy and the one-file build.

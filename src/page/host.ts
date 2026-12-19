@@ -701,6 +701,11 @@ export interface MapTouchEvent<T extends string = string> extends MapPointerEven
     /** The position of each finger on the map, `[lng, lat]`. */
     lngLats: [number, number][];
 }
+/** The member that a press (`mousedown`, `touchstart`) has besides those of its event. */
+export interface MapPressFeatures {
+    /** The features of `interactiveLayers` under the press, the top one first, as `onClick` has them. The map waits for them for up to 300 ms before it starts a drag, and the list is empty when they take longer. */
+    features: RenderedFeature[];
+}
 /** The second argument of `onError`: `sourceId` names the source when the error belongs to a source, and is absent otherwise. */
 export interface MapErrorInfo {
     sourceId?: string;
@@ -780,7 +785,7 @@ export interface MapEvents {
     /** The browser asks for a context menu over the map, usually after a click with the right mouse button. */
     contextmenu: MapPointerEvent<'contextmenu'>;
     /** A mouse button is pressed over the map. */
-    mousedown: MapPointerEvent<'mousedown'>;
+    mousedown: MapPointerEvent<'mousedown'> & MapPressFeatures;
     /** The mouse moves over the map. */
     mousemove: MapPointerEvent<'mousemove'>;
     /** A mouse button is released over the map. */
@@ -790,7 +795,7 @@ export interface MapEvents {
     /** The mouse leaves the map. */
     mouseout: MapPointerEvent<'mouseout'>;
     /** A finger touches the map. */
-    touchstart: MapTouchEvent<'touchstart'>;
+    touchstart: MapTouchEvent<'touchstart'> & MapPressFeatures;
     /** A finger moves on the map. */
     touchmove: MapTouchEvent<'touchmove'>;
     /** A finger leaves the map. */
@@ -1364,6 +1369,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         asking = false;
     };
     map.on('mousemove', e => { pointer = e.point ?? null; state.set({pointer: e.point && e.lngLat ? {point: {x: e.point.x, y: e.point.y}, lngLat: [e.lngLat.lng, e.lngLat.lat]} : null}); if (now.interactiveLayers?.length || state.get().hover.length) hover(); });
+    // A press carries the features under it (#4874): the map waits for this query before it starts a drag.
+    map.pressFeatures = point => now.interactiveLayers?.length ? map.queryFeatures(point, {layers: now.interactiveLayers}).catch(() => []) : undefined;
     map.on('mouseout', () => { pointer = null; state.set({pointer: null}); hover(); });
     map.on('moveend', () => { if (pointer) hover(); });
     map.on('click', async e => {
