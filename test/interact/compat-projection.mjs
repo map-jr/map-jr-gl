@@ -514,6 +514,26 @@ export default async function compatProjection({page, mode, workerCan}) {
         const atState = o => o.state[2] !== 2 && o.map.every((v, i) => Math.abs(v - o.state[i]) < 1e-6);
         check('[main] maplibre-compat: a controlled map whose state follows the camera of each move ends a wheel zoom and an ease at its state (#3892)',
             atState(wheel) && atState(ease) && Math.abs(ease.state[2] - 4) < 1e-6, JSON.stringify({wheel, ease}));
+        // A wheel zoom starts each frame from the camera that the wheel asked for, and the function is applied to the result:
+        // a function that adds 1 degree to the longitude moves the center 1 degree in all, not once in each frame (#4096).
+        const wheelCenter = async lib => {
+            await page.evaluate(async lib => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.dev.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:1000'}));
+                const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(r => m.once('load', r));
+                m.setTransformCameraUpdate(tr => ({center: {lng: tr.center.lng + 1, lat: tr.center.lat}}));
+                window.__wheel4096 = {m, el};
+            }, lib);
+            await page.mouse.move(250, 100);
+            for (let i = 0; i < 5; i++) { await page.mouse.wheel(0, -100); await page.waitForTimeout(40); }
+            await page.waitForTimeout(1500);
+            return page.evaluate(() => { const {m, el} = window.__wheel4096, r = {lng: m.getCenter().lng, zoom: m.getZoom()}; m.remove(); el.remove(); delete window.__wheel4096; return r; });
+        };
+        const wheelMain = await wheelCenter('main'), wheelMl = await wheelCenter('ml');
+        check('[main] maplibre-compat: a wheel zoom with a function of setTransformCameraUpdate that adds to the center moves the center as MapLibre GL JS does (#4096)',
+            Math.abs(wheelMain.lng - wheelMl.lng) < 0.01 && Math.abs(wheelMain.zoom - wheelMl.zoom) < 0.01, JSON.stringify({wheelMain, wheelMl}));
     }
     // With the worker renderer, a function that turns the map on each call turns it once at the end of a jump and once at
     // the end of a drag: the jump to its camera fired a `moveend` that called it again, without end, and the page hung

@@ -1937,6 +1937,7 @@ export class Engine {
                     done = t >= 1;
                 }
                 // Trackpads report fine-grained deltas, so they are applied directly: any smoothing would feel like lag.
+                this.unadjust();
                 this.zoomAround(zoom, w.x, w.y);
                 if (done) w.doneAt = now;
             }
