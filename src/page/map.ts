@@ -2894,7 +2894,7 @@ export class Map {
          * Fires a map event for a DOM event. Returns true if a listener called preventDefault(): the map then does not act on it.
          * `act` is what the map does when no listener prevents it. It waits when `fire` sends the event later (see `fire`).
          */
-        let holding: Promise<void> | null = null;
+        let holding: Promise<void> | null = null, heldMove: PointerEvent | null = null;
         const mouseEvent = (type: string, e: MouseEvent, extra = {}, act?: () => void) => {
             const point = pos(e);
             let prevented = false;
@@ -2902,6 +2902,7 @@ export class Map {
             // A press whose listeners are not all done (a compat layer listener waits for the engine) holds the drag: the moves and the
             // release wait for it, and a listener that prevents the press then takes the gesture (#4877).
             if (sent && type === 'mousedown' && !prevented) {
+                heldMove = null;
                 const h: Promise<void> = holding = Promise.resolve(sent).then(() => { if (prevented && pointers.size && !this.removed) { inert = true; rest(); } }).finally(() => { if (holding === h) holding = null; });
             }
             if (sent) sent.then(() => { if (!prevented && !this.removed) act?.(); });
@@ -3036,7 +3037,7 @@ export class Map {
                 gesture = {mode: 'undecided', dist: f.dist, angle: f.angle, startAngle: f.angle, rotating: false, mid: f.mid, sum: {x: 0, y: 0}, start: [{...f.a}, {...f.b}], t0: now, travel: 0, three: true};
             } else if (gesture) gesture.three = true; // (a tap of three fingers does not zoom out, as in MapLibre GL JS)
         };
-        listen('pointermove', e => {
+        const move = (e: PointerEvent): void => {
             // A mouse button released where we could not see it (outside the window, over a native dialog) leaves a
             // pointer we still think is down. No buttons pressed means the drag is over.
             if (e.pointerType === 'mouse' && e.buttons === 0 && pointers.has(e.pointerId)) up(e);
@@ -3045,7 +3046,7 @@ export class Map {
                 mouseEvent('mousemove', e);
                 return;
             }
-            if (holding) { pointerEvent('move', e); return; } // (the press waits for its listeners: the first move after it applies the whole distance)
+            if (holding) { heldMove = e; pointerEvent('move', e); return; } // (the press waits for its listeners: the last move after it applies the whole distance, also when the release comes first)
             pointers.set(e.pointerId, p);
             const dx = p.x - prev.x, dy = p.y - prev.y;
             moved += Math.abs(dx) + Math.abs(dy);
@@ -3207,9 +3208,10 @@ export class Map {
                 pendingPan = {x: p.x, y: p.y};
                 if (!panFrame) panFrame = requestAnimationFrame(() => { panFrame = 0; flushPan(); if (pendingPan && list === samples) list.push({t: performance.now(), ...pendingPan}); pendingPan = null; });
             }
-        });
+        };
+        listen('pointermove', move);
         const up = (e: PointerEvent): void => {
-            if (holding) { holding.then(() => up(e)); return; }
+            if (holding) { holding.then(() => { const m = heldMove; heldMove = null; if (this.removed) return; if (m) move(m); up(e); }); return; }
             if (!pointers.has(e.pointerId)) return;
             // (The pan of the moves of this frame comes before the end of the drag, as in MapLibre GL JS.)
             flushPan();
