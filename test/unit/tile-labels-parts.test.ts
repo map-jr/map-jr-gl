@@ -61,3 +61,23 @@ test('a tile comes out with the same labels in the same order and shape for 0, 1
         assert.equal((backend as any).parts.size, 0);
     }
 });
+
+test('the tile worker sends the next part only after the engine answers the one before', async () => {
+    const features = Array.from({length: 700}, (_, i) => ({type: 'Feature', id: i, properties: {name: `p${i}`}, geometry: {type: 'Point', coordinates: [-170 + i * 0.48, (i % 7) * 10 - 30]}}));
+    const sent: any[] = [], held: any[] = [];
+    let hold = true;
+    const worker: any = {onmessage: null, postMessage: (m: any) => { sent.push(m); const c = structuredClone(m); queueMicrotask(() => page.onmessage({data: c})); }};
+    const page: any = {onmessage: null, postMessage: (m: any) => { const c = structuredClone(m); if (hold && m.type === 'ack') held.push(c); else queueMicrotask(() => worker.onmessage({data: c})); }};
+    serveTiles(worker);
+    const backend = new PortBackend(page);
+    backend.setStyle([{id: 'names', type: 'symbol', source: 's', layout: {'text-field': ['get', 'name'], 'text-allow-overlap': true}} as any]);
+    await backend.setGeoJSON('s', {type: 'FeatureCollection', features}, {}, 18);
+    const loaded = backend.load({id: 9, source: 's', url: 'geojson://s/0/0/0', z: 0, overscaled: false});
+    await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(sent.filter(m => m.id === 9).map(m => m.part ? 'part' : 'tile'), ['part'], 'one part, and then the worker waits');
+    assert.equal(held.length, 1);
+    hold = false;
+    worker.onmessage({data: held.shift()});
+    assert.equal((await loaded).labels!.names.length, 700);
+    assert.deepEqual(sent.filter(m => m.id === 9).map(m => m.part ? 'part' : 'tile'), ['part', 'part', 'part', 'tile']);
+});

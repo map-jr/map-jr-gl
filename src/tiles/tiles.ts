@@ -552,7 +552,8 @@ export class PortBackend implements TileBackend {
                 return;
             }
             const p = this.pending.get(e.data.id), got = this.parts.get(e.data.id);
-            if (e.data.part) return void (p && this.parts.set(e.data.id, joinLabels(got, unpackLabels(e.data.part))));
+            // (The answer to a part tells the tile worker to send the next, so that a frame can run before it: see `serveTiles`.)
+            if (e.data.part) { try { if (p) this.parts.set(e.data.id, joinLabels(got, unpackLabels(e.data.part))); } finally { port.postMessage({type: 'ack', id: e.data.id}); } return; }
             this.parts.delete(e.data.id);
             if (!p) return;
             this.pending.delete(e.data.id);
@@ -637,7 +638,7 @@ export function joinLabels(a: Record<string, LabelSrc[]> | undefined, b: Record<
 export function serveTiles(port: Port) {
     // Questions about requests go over the port, to the engine, which asks the page.
     let rules: RequestRules | undefined, nextAsk = 0;
-    const asked = new Map<number, (a: RequestAnswer) => void>();
+    const asked = new Map<number, (a: RequestAnswer) => void>(), read = new Map<number, () => void>();
     const builder = new TileBuilder(fetchWith(() => rules, (url, kind) => new Promise(done => { asked.set(++nextAsk, done); port.postMessage({type: 'resource', id: nextAsk, url, kind}); })));
     builder.share = key => new Promise(done => { asked.set(++nextAsk, a => done((a as {bytes?: Uint8Array | null}).bytes ?? null)); port.postMessage({type: 'near', id: nextAsk, key}); });
     builder.post = (key, bytes) => port.postMessage({type: 'bytes', key, bytes});
@@ -656,6 +657,7 @@ export function serveTiles(port: Port) {
         else if (m.type === 'templates') builder.setTemplates(m.templates);
         else if (m.type === 'contours') builder.setContours(m.sources, m.ids, m.mlt, m.seeds);
         else if (m.type === 'head') builder.pm.heads.set(m.url, m.bytes);
+        else if (m.type === 'ack') { read.get(m.id)?.(); read.delete(m.id); }
         else if (m.type === 'cancel') builder.cancel(m.id);
         else if (m.type === 'forget') builder.forget(m.source);
         else if (m.type === 'close') { port.onmessage = null; (port as any).close?.(); }
@@ -668,7 +670,8 @@ export function serveTiles(port: Port) {
             try {
                 const ir = await builder.loadIR(m.req), {tile, transfer} = await finish(ir, m.req).catch(e => { throw final(e); });
                 const parts = inParts(tile.labels);
-                for (const labels of parts.slice(0, -1)) port.postMessage({id: m.req.id, part: packLabels(labels)});
+                // (The engine answers each part when it has read it, so that a frame that came due meanwhile runs before the next part: parts sent at once are read one after the other. A round trip is 0.2 ms.)
+                for (const labels of parts.slice(0, -1)) { port.postMessage({id: m.req.id, part: packLabels(labels)}); await new Promise<void>(done => read.set(m.req.id, done)); }
                 port.postMessage({id: m.req.id, tile: {layers: tile.layers, labels: packLabels(parts.at(-1)!), icons: tile.icons, z: tile.z, expires: tile.expires, etag: tile.etag, unchanged: tile.unchanged, empty: tile.empty, fault: tile.fault, same: tile.same}}, transfer);
             } catch (err) {
                 port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, built: (err as {built?: boolean}).built, retryAfter: (err as {retryAfter?: number}).retryAfter, status: (err as {status?: number}).status, url: (err as {url?: string}).url});
