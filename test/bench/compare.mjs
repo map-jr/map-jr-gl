@@ -17,6 +17,8 @@
 //   --net=fast4g        throttles every request of the page to 9 Mbit/s down with 60 ms of latency (the Fast 4G of the
 //                       developer tools of Chromium), so that a change that adds a request shows. It covers the files of
 //                       the library, the workers and the cached answers; the answers share one link
+//   --dpr=<n>           the device pixel ratio of the page (1): a positive number, for example 2 for a Retina screen, so that
+//                       text and symbols are measured at the size that a phone or a Mac draws them
 //   --list              prints the scenarios and stops
 //
 // How it measures:
@@ -41,7 +43,7 @@ import {chromiumOptions} from '../launch.mjs';
 const require = createRequire(import.meta.url), {chromium} = require('playwright');
 const root = path.resolve(import.meta.dirname, '../..');
 const arg = (name, def) => { const a = process.argv.find(a => a.startsWith(`--${name}=`)); return a ? a.slice(name.length + 3) : def; };
-const known = /^--(base|only|skip|runs|gl|libs|json|profile|net)=|^--list$/, unknown = process.argv.slice(2).filter(a => !known.test(a));
+const known = /^--(base|only|skip|runs|gl|libs|json|profile|net|dpr)=|^--list$/, unknown = process.argv.slice(2).filter(a => !known.test(a));
 if (unknown.length) { console.error(`[bench] Unknown option ${unknown.join(' ')}. The options are at the head of test/bench/compare.mjs.`); process.exit(2); }
 const base = arg('base') && path.resolve(arg('base')), runs = +arg('runs', 3), only = arg('only') && new RegExp(arg('only')), skip = arg('skip') && new RegExp(arg('skip'));
 const modes = arg('gl', 'software,gpu').split(','), libs = arg('libs', 'maplibre,main,worker').split(',');
@@ -340,10 +342,12 @@ const launchArgs = {
 };
 const NETS = {fast4g: {latency: 60, bytesPerMs: 9e6 / 8 / 1000}}, net = arg('net') && NETS[arg('net')];
 if (arg('net') && !net) { console.error(`[bench] Unknown --net=${arg('net')}. The value is fast4g.`); process.exit(2); }
+const dpr = +arg('dpr', 1);
+if (!(dpr > 0) || !Number.isFinite(dpr)) { console.error(`[bench] --dpr=${arg('dpr')} is not a positive number. Write a number such as --dpr=2.`); process.exit(2); }
 const results = [], started = Date.now();
 
 async function once(browser, s, v) {
-    const context = await browser.newContext({viewport: {width: SIZE.width + 40, height: SIZE.height + 40}});
+    const context = await browser.newContext({deviceScaleFactor: dpr, viewport: {width: SIZE.width + 40, height: SIZE.height + 40}});
     try {
         await context.addInitScript(instrument);
         // (--net: Playwright's route.fulfill and route.fetch bypass the throttle of the network stack, and the workers do not
@@ -445,7 +449,7 @@ for (const mode of modes) {
     };
     const mine = libs.filter(l => l !== 'maplibre'), cols = variants.flatMap(v => base && mine.includes(v.id) ? [v, {change: v.id}] : [v]);
     console.log(`\n### ${mode === 'software' ? 'Software WebGL' : 'GPU, frame rate not held to the screen'} (${about})\n`);
-    console.log(`Style ${STYLE}, ${SIZE.width} × ${SIZE.height} pixels, ${runs} ${runs === 1 ? 'run' : 'runs'} of each: median (smallest–largest).${base ? ' The change is from the base build, + for better.' : ''}\n`);
+    console.log(`Style ${STYLE}, ${SIZE.width} × ${SIZE.height} pixels, ${runs} ${runs === 1 ? 'run' : 'runs'} of each, device pixel ratio ${dpr}: median (smallest–largest).${base ? ' The change is from the base build, + for better.' : ''}\n`);
     console.log(`| Scenario | Measure | ${cols.map(c => c.change ? 'Change' : names[c.id]).join(' | ')} |`);
     console.log(`|---|---|${cols.map(() => '---').join('|')}|`);
     for (const s of scenarios) for (const [key, label, unit, better] of s.measures) {
