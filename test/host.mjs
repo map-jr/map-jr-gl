@@ -8079,6 +8079,52 @@ else {
     } catch (e) { check('a slow zoom over text that needs more than the glyph atlas: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+
+// A first visit to a view whose text does not fit in the glyph atlas (#4904) fills the atlas once. Its first placement,
+// with the first tiles, fills it from empty, and the placement after the rest of its tiles have come keeps those glyphs.
+// (Before, the second placement emptied the atlas and filled it again for the same view: the first visit drew about 6950
+// glyphs and a later visit about 3750.) The count is of the calls of `fillText` from `moveTo` until the map is idle there.
+// A later visit can draw a few more than a first one: a placement before the camera counts as stopped draws some glyphs
+// that the next one drops.
+if (glyphAtlasSkip) skip('a first visit to text that needs more than the glyph atlas (#4904)', glyphAtlasSkip);
+else {
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        const r = await page.evaluate(async () => {
+            let drawn = 0;
+            for (const C of [globalThis.CanvasRenderingContext2D, globalThis.OffscreenCanvasRenderingContext2D]) {
+                if (!C) continue;
+                const fill = C.prototype.fillText;
+                C.prototype.fillText = function (...a) { drawn++; return fill.apply(this, a); };
+            }
+            const lib = await import('/dist/map-jr-gl.dev.js'), features = [];
+            for (let i = 0; i < 900; i++) {
+                let text = '';
+                for (let k = 0; k < 10; k++) text += String.fromCodePoint(0x4E00 + i * 10 + k);
+                features.push({type: 'Feature', properties: {t: text}, geometry: {type: 'Point', coordinates: [(i % 25 - 12) * 0.012, (Math.floor(i / 25) - 18) * 0.006]}});
+            }
+            const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type: 'symbol', source: 'p', layout: {'text-field': ['get', 't'], 'text-size': 10, 'text-allow-overlap': true, 'text-ignore-placement': true}}]};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
+            const host = lib.createMap(el, {style, renderer: 'main', initialView: {center: [0, 0], zoom: 12}, attribution: false});
+            // (Waits until the state has the new center and is idle, or gives false after 120 s: see the check of #3046.)
+            const go = center => {
+                if (center) host.moveTo({center, zoom: 12});
+                const there = s => s.idle && (!center || Math.hypot(s.view.center[0] - center[0], s.view.center[1] - center[1]) <= 1e-9);
+                return Promise.race([new Promise(r => { if (there(host.state.get())) r(true); const off = host.state.subscribe(s => there(s), v => { if (v) { off(); r(true); } }); }), new Promise(r => setTimeout(() => r(false), 120000))]);
+            };
+            const idles = [await go()], counts = [];
+            for (const center of [[0.03, 0.02], [0, 0], [0.03, 0.02]]) { drawn = 0; idles.push(await go(center)); counts.push(drawn); }
+            host.destroy(); el.remove();
+            return {idles, first: counts[0], later: counts[2]};
+        });
+        check('a first visit to text that needs more than the glyph atlas fills the atlas once: it draws no more glyphs than a later visit (#4904)',
+            r.idles.every(Boolean) && r.later > 3000 && r.first <= r.later * 1.1, JSON.stringify(r));
+    } catch (e) { check('a first visit to text that needs more than the glyph atlas: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
 // A dense view of labels in Arabic script (#4504): 3000 different names on points that overlap, of which a few dozen win
 // the collision test. A run that the browser shapes is one entry of the glyph atlas for each label line, so it takes
 // its place only when a label that shows it is placed. (Before, every run that a placement shaped took one: the text of
