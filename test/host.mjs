@@ -8073,23 +8073,6 @@ for (const renderer of renderers) {
     await page.close();
 }
 
-// Apple's software renderer (macOS runner, no GPU) takes 70 s for each fill of the glyph atlas, so the two checks below
-// that fill it two or three times time out there (#4050). They are skipped only when WebGL reports that renderer. When
-// no WebGL context can be made, the checks run as before.
-const appleSoftware = async () => {
-    const page = await browser.newPage();
-    try {
-        return await page.evaluate(() => {
-            const gl = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
-            if (!gl) return '';
-            const info = gl.getExtension('WEBGL_debug_renderer_info');
-            return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
-        });
-    } catch { return ''; } finally { await page.close(); }
-};
-const glyphAtlasRenderer = await appleSoftware();
-const glyphAtlasSkip = glyphAtlasRenderer.includes('Apple Software Renderer') ? `WebGL is "${glyphAtlasRenderer}": each fill of the glyph atlas takes about 70 s there (#4050)` : '';
-
 // Text of one view that needs more glyphs than the glyph atlas holds (#3046): 9000 different ideographs, about two and
 // a half atlases. The map shows the labels whose text fits, warns once, and is idle. After each of three pans away and
 // back, the view is the same to the pixel. (Before, the atlas was emptied twice in each placement, and the first labels of
@@ -8098,8 +8081,7 @@ const glyphAtlasSkip = glyphAtlasRenderer.includes('Apple Software Renderer') ? 
 // one, and a placement in slices that ended as the camera stopped was kept with the glyphs of the view before: the view
 // changed after the second pan in Chromium and often after the first in WebKit.) About three quarters of the cells of
 // 30 × 30 pixels have text.
-if (glyphAtlasSkip) skip('text of one view that needs more than the glyph atlas (#3046)', glyphAtlasSkip);
-else {
+{
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     const warnings = [];
     page.on('console', m => { if (m.text().includes('E3046')) warnings.push(m.text()); });
@@ -8162,8 +8144,7 @@ else {
 // glyphs of the atlas and do not draw them again. (Before, each placement emptied the atlas, placed three times and drew
 // every glyph of the view again with the canvas, and the zoom lagged.) The count is of the calls of `fillText` during a
 // zoom of 2 s, against the glyphs of one view (about 7500).
-if (glyphAtlasSkip) skip('a slow zoom over text that needs more than the glyph atlas (#3096)', glyphAtlasSkip);
-else {
+{
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     try {
         await page.goto(`${origin}/style.json`);
@@ -8207,8 +8188,7 @@ else {
 // glyphs and a later visit about 3750.) The count is of the calls of `fillText` from `moveTo` until the map is idle there.
 // A later visit can draw a few more than a first one: a placement before the camera counts as stopped draws some glyphs
 // that the next one drops.
-if (glyphAtlasSkip) skip('a first visit to text that needs more than the glyph atlas (#4904)', glyphAtlasSkip);
-else {
+{
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     try {
         await page.goto(`${origin}/style.json`);
@@ -8250,8 +8230,7 @@ else {
 // new font each show labels at idle, without a camera move. (Before, the atlas kept the glyphs of the old text, and the
 // new text waited for room until the camera moved: the map was idle with no label.) The check reads the share of cells
 // of 30 px with ink, until it is at least half of the share before the change, or for 30 s.
-if (glyphAtlasSkip) skip('a change of the text of a view that needs more than the glyph atlas (#4907)', glyphAtlasSkip);
-else for (const renderer of ['main', 'worker']) {
+for (const renderer of ['main', 'worker']) {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     try {
         await page.goto(`${origin}/style.json`);
@@ -8307,8 +8286,7 @@ else for (const renderer of ['main', 'worker']) {
 // the view needed about four atlases, the map warned E3046, and each placement emptied the atlas several times and drew
 // every run again. At Cairo on the home page past zoom 14 a drag then showed no new picture for seconds.) The counts are
 // of the calls of `fillText` until the first `idle` and during a pan of 1 s.
-if (glyphAtlasSkip) skip('a dense view of labels in Arabic script (#4504)', glyphAtlasSkip);
-else {
+{
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     const warnings = [];
     page.on('console', m => { if (m.text().includes('E3046')) warnings.push(m.text()); });
