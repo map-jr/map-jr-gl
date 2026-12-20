@@ -1,12 +1,17 @@
-# Jobs that a pull request does not run by itself, started by a label (#4416):
+# Jobs that a pull request does not run by itself, started by a label (#4416, #4417):
 #
 # - `run: render` runs the job "render" of CI (the render tests and the server render against the map).
 # - `run: safari` runs the Safari job of Browsers on the macOS runner, as a start by hand with safari_only does (the
 #   branch bench-results is not written).
 #
+# - `run: interact` runs the parts `interact-main`, `interact-main-slow` and `interact-worker` of the job "browser-part" of CI.
+# - `run: host` runs the parts `host-main` and `host-worker` of the job "browser-part" of CI.
+# - `run: firefox` and `run: webkit` run the behavior tests of Browsers in that browser on Linux, macOS and Windows (as a
+#   start by hand with only_browser does; the branch bench-results is not written).
+#
 # The job "label" removes the label at once, so each time the label is added starts one run. It runs no code of the
 # commit. The jobs run on the merge of the pull request with main, as the other runs of a pull request do. A label
-# other than these two starts no job. Only a branch of this repository runs them: a pull request from a fork gets a token
+# other than these starts no job. Only a branch of this repository runs them: a pull request from a fork gets a token
 # that cannot remove the label.
 #
 # This workflow is separate from CI on purpose. CI has the required checks "checks", "browser" and "render" and cancels a
@@ -27,7 +32,7 @@ jobs:
   label:
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
-      (github.event.label.name == 'run: render' || github.event.label.name == 'run: safari')
+      contains(fromJSON('["run: render","run: safari","run: interact","run: host","run: firefox","run: webkit"]'), github.event.label.name)
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
@@ -66,3 +71,45 @@ jobs:
     uses: ./.github/workflows/browsers.yml
     with:
       safari_only: true
+
+  interact:
+    name: run interact
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository && github.event.label.name == 'run: interact'
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/ci.yml
+    with:
+      on_demand: interact
+
+  host:
+    name: run host
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository && github.event.label.name == 'run: host'
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/ci.yml
+    with:
+      on_demand: host
+
+  firefox:
+    name: run firefox
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository && github.event.label.name == 'run: firefox'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/browsers.yml
+    with:
+      only_browser: firefox
+
+  webkit:
+    name: run webkit
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository && github.event.label.name == 'run: webkit'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/browsers.yml
+    with:
+      only_browser: webkit

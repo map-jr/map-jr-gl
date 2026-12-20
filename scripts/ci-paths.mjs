@@ -19,7 +19,8 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 // The files that the browser jobs start from: the suites of the matrix of ci.yml, and what each job runs before them.
 function roots() {
     const ci = readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8');
-    const part = ci.slice(ci.indexOf('browser-part:'), ci.indexOf('\n  browser:'));
+    // The list of the parts is in the step of the job "changes" that writes parts.json (#4417).
+    const part = ci.slice(ci.indexOf('cat > parts.json'), ci.indexOf('\n  browser:'));
     const suites = [...part.matchAll(/test\/[\w./-]+\.mjs/g)].map(m => m[0]);
     if (suites.length < 5) throw new Error(`[ci-paths] found ${suites.length} suites in the matrix of browser-part; the check cannot read ci.yml.`);
     return [...new Set([...suites, 'build.mjs', 'scripts/site.mjs', 'demo/serve.mjs', 'test/launch.mjs'])];
