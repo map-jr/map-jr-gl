@@ -149,6 +149,15 @@ export function Relief() {
 }
 ```
 
+### Plugins for MapLibre GL JS
+
+The prop `plugins` runs plugins for MapLibre GL JS, such as deck.gl `MapboxOverlay` and `@mapbox/mapbox-gl-draw`, with
+items of `plugin()` of `@map-jr/map-jr-gl/maplibre-compat` (see [`plugins`](description.md#plugins)). Pass the list from
+the first render: a map that started without a plugin throws `E267` in the development build when `plugins` gets one.
+Make the plugin object once, with `useState` or `useMemo`: a new object in each render is a new plugin. A function
+plugin that a render makes again needs a `key`. The recipe [deck.gl and a draw tool](../recipes/plugins.md) shows a
+complete component.
+
 ### Events of the map
 
 Each event of the map has a prop: `on` and the name of the event with a capital first letter, such as `onMoveend`,

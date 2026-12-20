@@ -5684,6 +5684,44 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] custom controls go into their corner, follow the description by key, and move to a new position`, custom.inCorner && custom.objIn && custom.kept && custom.moved && custom.gone, JSON.stringify(custom));
 
+        // Plugins for MapLibre GL JS (#267): a map whose first description has a plugin of plugin() gives each plugin a map
+        // with the members of the compat entry and the defaults of the main entry. The plugins follow the description by
+        // key, and a second map without plugins on the page does not see them and refuses a later plugin.
+        const plugins = await page.evaluate(async renderer => {
+            const t = window.t, {plugin} = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const settle = () => new Promise(r => setTimeout(r, 50));
+            const div = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:600px'}));
+            const a = div(), b = div(), log = [];
+            const ctrl = {onAdd: m => { log.push('add ' + typeof m.getRenderWorldCopies); return Object.assign(document.createElement('div'), {className: 'own-plugin'}); }, onRemove: () => { log.push('remove'); a.querySelector('.own-plugin')?.remove(); }};
+            const fn = () => m => { log.push('start ' + typeof m.getPadding); return () => log.push('stop'); };
+            // (A glyph file that fails is an `error` of the map, as in the main entry, and not a warning as in the compat entry.)
+            const failed = {one: 0, two: 0}, style = {...t.style, glyphs: '/no-glyphs/{fontstack}/{range}.pbf'};
+            const spec = {style, renderer, onError: () => failed.one++, plugins: [plugin(ctrl, {position: 'top-left'}), plugin(fn(), {key: 'f'})]};
+            const one = t.lib.createMap(a, spec), two = t.lib.createMap(b, {style, renderer, onError: () => failed.two++});
+            const idle = h => new Promise(r => { const off = h.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); });
+            await Promise.all([idle(one), idle(two)]);
+            const m = one._map, placed = !!a.querySelector('.map-jr-ctrl-top-left .own-plugin') && !b.querySelector('.own-plugin');
+            // (The hooks that the map class of plugin() puts back, such as the fade of raster tiles and the buffer of GeoJSON
+            // tiles, give what those of the main entry give. The build shortens their names, so they are found on the prototype.)
+            const P = Object.getPrototypeOf(m), core = Object.getPrototypeOf(two._map), hooks = Object.getOwnPropertyNames(P).filter(k => k !== 'constructor' && typeof P[k] === 'function' && !P[k].length);
+            const defaults = {hooks: hooks.length, same: hooks.every(k => P[k].call(m) === core[k].call(m)), glyphErrors: failed.one > 0 && failed.one === failed.two, compact: !!a.querySelector('.map-jr-ctrl-attrib.map-jr-compact')};
+            one.update({...spec, plugins: [plugin(ctrl, {position: 'top-left'}), plugin(fn(), {key: 'f'})]});
+            await settle();
+            const kept = log.join();
+            one.update({...spec, plugins: [plugin(fn(), {key: 'f'})]});
+            await settle();
+            const removed = log.join();
+            one.destroy();
+            let refused = '';
+            try { two.update({style: t.style, renderer, plugins: [plugin(fn(), {key: 'g'})]}); } catch (e) { refused = e.message; }
+            const other = typeof two._map.getRenderWorldCopies;
+            two.destroy(); a.remove(); b.remove();
+            return {placed, defaults, failed, kept, removed, ended: log.join(), refused, other};
+        }, renderer);
+        check(`[${renderer}] plugins of plugin() get a map with the members of the compat entry and the defaults of the main entry, follow the description by key, and a map made without plugins refuses one (#267)`,
+            plugins.placed && JSON.stringify(plugins.defaults) === '{"hooks":3,"same":true,"glyphErrors":true,"compact":false}' && plugins.kept === 'add function,start function' && plugins.removed === 'add function,start function,remove'
+            && plugins.ended === 'add function,start function,remove,stop' && plugins.refused.startsWith('[map-jr-gl] E267 plugins:') && plugins.other === 'undefined', JSON.stringify(plugins));
+
         // 4b. An SVG image without a viewBox has the size of its width and height attributes (#175): a 9×9 image that
         // replaces a 40×40 one under the same name is drawn at 9×9 centred on its anchor, and the 40×40 one is not cropped.
         // (The blue box of each picture is read from a picture of the page; the anchor is at the centre of the container,
@@ -9762,7 +9800,9 @@ for (const form of ['svelte', 'element']) {
     const looks = {markers: Infinity, animation: Infinity};
     // (`route-profile` makes no map: it draws the profile of a route that queryElevation reads with no map, #4435. Its
     // forms are compiled by test/examples.mjs, and the query by test/unit/standalone-query.test.ts.)
-    const noMap = new Set(['route-profile']);
+    // (`plugins` imports deck.gl and terra-draw, which are not packages of the project: node test/conformance/plugins.mjs
+    // installs them, and its option --main runs the plugins in createMap and MapJr; #267.)
+    const noMap = new Set(['route-profile', 'plugins']);
     const ids = readdirSync(new URL('../examples/', import.meta.url)).filter(f => /^[\w-]+\.vue$/.test(f) && !f.endsWith('.nuxt.vue')).map(f => f.slice(0, -4)).filter(id => !noMap.has(id)).sort();
     const missing = ids.filter(id => !existsSync(new URL(`../examples/${id}.jsx`, import.meta.url)) || !existsSync(new URL(`../examples/${id}.js`, import.meta.url)));
     const shot = async (id, form) => {

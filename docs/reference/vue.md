@@ -70,6 +70,7 @@ new `key`.
 | `locale` | `Record<string, string> \| null` | | The texts of the controls by the keys of MapLibre GL JS, for example `{'NavigationControl.ZoomIn': 'Zoom avant'}`. |
 | `padding` | `PaddingInput \| null` | `0` | Space in CSS pixels at the sides of the map that the view keeps free: one number, or `{top, right, bottom, left}`. |
 | `controls` | `ControlSpec[] \| null` | | Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. |
+| `plugins` | `PluginSpec[] \| null` | | Plugins for MapLibre GL JS, each made with `plugin()` of `@map-jr/map-jr-gl/maplibre-compat`. |
 | `projection` | `ProjectionSpecification \| null` | | The projection, as `{type: 'globe'}` or `{type: 'albers', center: [-96, 37.5], parallels: [29.5, 45.5]}`, or the name of a projection of `addProjection`. |
 | `globalState` | `Record<string, unknown> \| null` | | Values for the `global-state` expressions of the style, by name, for example `{season: 'winter'}`. |
 | `transformRequest` | `RequestTransform \| null` | | A function that changes a request before the map sends it, as `transformRequest` of MapLibre GL JS. |
@@ -620,11 +621,35 @@ an object that is created once.
 
 ## Plugins that need a MapLibre map
 
-`MapJr` does not support plugins that take a MapLibre map object, such as deck.gl `MapboxOverlay` (`@deck.gl/mapbox`),
-`@mapbox/mapbox-gl-draw` and terra-draw with `terra-draw-maplibre-gl-adapter`. The `MapInstance` of
-`@map-jr/map-jr-gl` is not a MapLibre map. Create the map with `new Map()` of `@map-jr/map-jr-gl/maplibre-compat` in
-your component, in place of `MapJr`, and give that map to the plugin. deck.gl in its default (non-interleaved) mode,
-mapbox-gl-draw and terra-draw in polygon mode run this way.
+The prop `plugins` runs plugins for MapLibre GL JS, such as deck.gl `MapboxOverlay` (`@deck.gl/mapbox`),
+`@mapbox/mapbox-gl-draw` and terra-draw. Make each item with `plugin()` of `@map-jr/map-jr-gl/maplibre-compat`, and
+pass the list from the first render: a map that started without a plugin throws `E267` in the development build when
+`plugins` gets one. See [`plugins`](description.md#plugins).
+
+```vue
+<script setup>
+import {MapJr} from '@map-jr/map-jr-gl/vue';
+import {plugin} from '@map-jr/map-jr-gl/maplibre-compat';
+import MapboxDraw from '@mapbox/mapbox-gl-draw';
+import '@mapbox/mapbox-gl-draw/dist/mapbox-gl-draw.css';
+
+const draw = new MapboxDraw({
+  displayControlsDefault: false,
+  controls: {polygon: true, trash: true},
+});
+const plugins = [plugin(draw, {position: 'top-left'})];
+</script>
+
+<template>
+  <MapJr
+    map-style="https://styles.map-jr.org/1/elevation-zero.json"
+    :plugins="plugins"
+    style="height: 500px"
+  />
+</template>
+```
+
+The recipe [deck.gl and a draw tool](../recipes/plugins.md) shows deck.gl and terra-draw in each form.
 
 ## Load `MapJr` lazily without Nuxt
 
