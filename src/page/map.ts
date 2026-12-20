@@ -890,13 +890,32 @@ export class Map {
         if (__DEV__) this.note('decision', drew || worker || !this.retried ? toMain ? 'restart on the main thread' : 'restart with the same renderer' : 'error, no restart');
         if (drew || worker || !this.retried) {
             if (toMain && !this.partFailed) this.fellBack(silent ? 'the worker did not draw or answer within 5 seconds' : 'the WebGL context was lost');
-            if (worker && silent && !this.partFailed) workerStalled(this.options, true);
+            if (worker && silent && !this.partFailed) this.stalled();
             this.partFailed = false;
             this.restart(toMain);
         } else {
             this.watchTurn++;
             this.fire('error', {error: new Error('[map-jr-gl] E110 The WebGL context was lost again. Call remove() and create the map again later.')});
         }
+    }
+
+    /**
+     * The engine worker did not draw or answer within its watch: the page marks its way of making workers as stalled, so
+     * that a later map does not wait for a worker that hangs (#4196). The worker is not ended at once. It gets a question
+     * that it answers from its message handler, and 10 seconds for it. A worker that answers or draws in that time was busy
+     * and not hung, and its mark is taken back: in Firefox on the macOS runner of CI, the links of the shaders kept an
+     * engine worker from answering for more than 4 s in one map of about 500, and the mark of that map moved each later
+     * worker map of the page to the main thread (#4931). The worker gets no other command: its engine is not destroyed,
+     * so that it can draw its first frame if it has none.
+     */
+    private stalled() {
+        const w = this.workers.pop(), o = this.options;
+        workerStalled(o, 1);
+        if (!w) return;
+        const end = setTimeout(() => w.terminate(), 10000);
+        w.onmessage = e => { if (e.data?.type === 'pong' || e.data?.type === 'frame') { w.onmessage = null; clearTimeout(end); w.terminate(); workerStalled(o, -1); } };
+        w.postMessage({type: 'ping', n: 1, now: true});
+        this.send = () => {};
     }
 
     /** Says that the engine goes to the main thread: a warning for `renderer: 'worker'`, and with `'auto'` only a note of the development build. */
