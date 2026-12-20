@@ -341,6 +341,14 @@ server render: the layer "<id>" has a line-blur that differs between features, a
 <member> is not available in @map-jr/map-jr-gl/maplibre-compat. Remove the use, or see docs/reference/maplibre-differences.md for what replaces it.
 ```
 
+## E14106
+
+`Warning` `Main API` `Development build only`
+
+```text
+<layer>: "<property>" has no effect without "raster-color". Add "raster-color" with a ramp on ["raster-value"], or remove "<property>".
+```
+
 ## E4107
 
 `Warning` `Both entries`
