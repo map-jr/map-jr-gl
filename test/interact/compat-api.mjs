@@ -189,7 +189,7 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
     // #4935: setWorkerUrl ignores a blob: URL (`@maptiler/sdk` passes a blob that imports the worker of MapLibre GL JS) and warns once.
     {
         const r = await page.evaluate(async () => {
-            const dev = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const dev = await import('/dist/map-jr-gl-maplibre-compat.dev.js?blob');
             const warns = [], warn = console.warn;
             console.warn = (...a) => warns.push(String(a[0]));
             try { dev.setWorkerUrl(URL.createObjectURL(new Blob(['import "https://example.com/maplibre-gl-worker.mjs";']))); dev.setWorkerUrl('blob:http://x/2'); } finally { console.warn = warn; }
@@ -204,6 +204,7 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
             class Wrapped extends mod.Map { getProjection() { return this.style.getProjection(); } }
             const m = new Wrapped({container: el, attributionControl: false, style: {version: 8, sources: {}, layers: [], projection: {type: 'globe'}}}), out = {};
+            await new Promise(r => m.once('load', r));
             try { out.type = m.getProjection()?.type; out.granularity = typeof m.style.projection.subdivisionGranularity.fill.getGranularityForZoomLevel(2); } catch (e) { out.error = e.message; }
             m.remove(); el.remove();
             return out;
