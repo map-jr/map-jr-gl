@@ -5702,8 +5702,9 @@ for (const renderer of renderers) {
             await Promise.all([idle(one), idle(two)]);
             const m = one._map, placed = !!a.querySelector('.map-jr-ctrl-top-left .own-plugin') && !b.querySelector('.own-plugin');
             // (The hooks that the map class of plugin() puts back, such as the fade of raster tiles and the buffer of GeoJSON
-            // tiles, give what those of the main entry give. The build shortens their names, so they are found on the prototype.)
-            const P = Object.getPrototypeOf(m), core = Object.getPrototypeOf(two._map), hooks = Object.getOwnPropertyNames(P).filter(k => k !== 'constructor' && typeof P[k] === 'function' && !P[k].length);
+            // tiles, give what those of the main entry give. The build shortens their names, so they are found on the prototype.
+            // `resize` is a public method that takes no argument too, and a call would resize the map: it is not a hook.)
+            const P = Object.getPrototypeOf(m), core = Object.getPrototypeOf(two._map), hooks = Object.getOwnPropertyNames(P).filter(k => k !== 'constructor' && k !== 'resize' && typeof P[k] === 'function' && !P[k].length);
             const defaults = {hooks: hooks.length, same: hooks.every(k => P[k].call(m) === core[k].call(m)), glyphErrors: failed.one > 0 && failed.one === failed.two, compact: !!a.querySelector('.map-jr-ctrl-attrib.map-jr-compact')};
             one.update({...spec, plugins: [plugin(ctrl, {position: 'top-left'}), plugin(fn(), {key: 'f'})]});
             await settle();
