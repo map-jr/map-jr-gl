@@ -2051,7 +2051,7 @@ export class Map {
     /** The last data of each live source, with the time that the page made it (`at`, `Date.now()`): a new engine gets that time too, so a point that moves on is not placed one interval behind (#4492). */
     private livePoints: Record<string, {data: unknown; glide: number; extrapolate?: number; trail?: number; at: number}> = {};
     private followed?: {source: string; id: string | number};
-    /** Whether the element of the map is out of view (an `IntersectionObserver`, made at the first animation). */
+    /** Whether the element of the map is out of view (an `IntersectionObserver`, made at the first animation). A hidden page (`visibilitychange`, #688) stops the loops in the same way. */
     private outOfView = false;
     private viewWatch?: IntersectionObserver;
     private motion?: MediaQueryList;
@@ -2064,7 +2064,7 @@ export class Map {
     // (The commands `live` and `animations` load nothing: they keep the map loaded and idle, see `post`.)
     private sendAnimations() {
         const still = !!this.motion?.matches;
-        this.post({type: 'animations', list: this.animations!.map(a => ({...a, still: still && !a.essential})), hidden: this.outOfView});
+        this.post({type: 'animations', list: this.animations!.map(a => ({...a, still: still && !a.essential})), hidden: this.outOfView || document.hidden});
     }
     /** The paint loops of `animations` (#1870), in place of the ones before. */
     _animations(list: LayerAnimation[]) {
@@ -2074,6 +2074,10 @@ export class Map {
             this.viewWatch.observe(this.container);
             this.motion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
             this.motion?.addEventListener('change', () => { if (this.animations && !this.removed) this.sendAnimations(); });
+            // (A page that is hidden draws no loop, and the first frame after it shows again is the next one of the engine: the same command ends the pause.)
+            const shown = () => { if (this.animations && !this.removed) this.sendAnimations(); };
+            document.addEventListener('visibilitychange', shown);
+            this.cleanup.push(() => document.removeEventListener('visibilitychange', shown));
         }
         this.sendAnimations();
     }

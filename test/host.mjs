@@ -2599,6 +2599,33 @@ for (const renderer of renderers) {
             && Math.abs(a.start - 54) < 4 && Math.abs(a.end - 146) < 4 && a.mid1 > a.start + 10 && a.mid2 > a.mid1 + 10 && a.end > a.mid2 + 10
             && a.lng1 < 7 && a.lng1 > -7 && a.lng2 < a.lng1 - 1 && a.lng2 > -7.5 && a.idleWhile && a.shot > -7 && Math.abs(a.lng3 + 8) < 0.01 && Math.abs(a.follow - 100) < 2
             && a.endedBefore === 0 && a.ended === 1 && Math.abs(a.lng4 - 20) < 0.01, JSON.stringify(a));
+        // A paint loop stops while the page is hidden and runs again when it shows (`visibilitychange`, #688). The page is
+        // hidden by a replaced `document.hidden`, as the headless browser cannot hide a page. (The first frame after a hide
+        // can be one that was already on its way, so a count of 1 is allowed.)
+        const hiding = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:99'}));
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const set = h => { Object.defineProperty(document, 'hidden', {configurable: true, get: () => h}); document.dispatchEvent(new Event('visibilitychange')); };
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                data: {dot: {type: 'Point', coordinates: [0, 0]}}, layers: [{id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 12, 'circle-color': '#f00'}}],
+                animations: [{layer: 'dot', paint: {'circle-radius': [4, 14]}, duration: 400, repeat: 'alternate'}]});
+            let frames = 0;
+            host.listen('render', () => { frames++; });
+            // Waits for the count to grow by `n`, or for `ms`: a frame can come late on a loaded runner.
+            const grow = async (n, ms) => { const from = frames, end = performance.now() + ms; while (frames - from < n && performance.now() < end) await wait(50); return frames - from; };
+            await host.once('idle');
+            const running = await grow(5, 8000);
+            set(true);
+            await wait(500);
+            const hidden = await grow(5, 1500);
+            set(false);
+            const resumed = await grow(5, 8000);
+            set(true);
+            host.destroy(); // (a map that is removed while the page is hidden leaves no listener)
+            set(false); el.remove(); delete document.hidden;
+            return {running, hidden, resumed};
+        }, renderer);
+        check(`[${renderer}] a paint loop of animations draws no frame while the page is hidden and draws again when it shows (#688)`, hiding.running >= 5 && hiding.hidden <= 1 && hiding.resumed >= 5, JSON.stringify(hiding));
         // The paint property line-dash-offset of this library (#4362), in line widths: a dashed line (width 8, dasharray
         // [2, 2], a period of 32 px) moves its dashes toward the end of the line with no tile work, a transition moves them
         // through the values between, and a loop of `animations` moves them. The compat entry draws it too (#4362, the owner's

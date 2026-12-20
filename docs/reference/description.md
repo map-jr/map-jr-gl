@@ -750,7 +750,9 @@ createMap('map', {
 - When the user asks for reduced motion (`prefers-reduced-motion: reduce`), the layer keeps the first of the two
   values, unless the item has `essential: true`. The map follows a change of the setting while it runs.
 - The map draws no frame for a loop while the element of the map is scrolled out of view, and none while the page is
-  hidden.
+  hidden (`document.hidden` is `true`). The map follows the event `visibilitychange` of the page: the loops stop when
+  the page is hidden and run again when it is visible, with no call from your code. The camera, the tiles and the state
+  of the map are not paused.
 - A map with animations reports `idle` once its style and tiles have loaded: `idle`, `state.idle` and `toBlob()` do
   not wait for a loop.
 - The code of the animations loads on demand, with one request, at the first item of `animations`, the first
