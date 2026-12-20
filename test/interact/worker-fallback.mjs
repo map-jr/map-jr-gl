@@ -308,6 +308,7 @@ export default async function workerFallback({page, mode, workerCan}) {
             'a worker whose animation frames stop after 15 seconds stays the engine of its map for 35 seconds more (#4393)',
             'a worker that waits 8 seconds for its WebGL context stays the engine of its map, and one that never gets it goes to the main thread after 30 seconds (#4831)',
             'a worker that waits 7 seconds for the link of a shader program without KHR_parallel_shader_compile, before its first frame or after it, stays the engine of its map (#4931)',
+            'a worker that stops right after a wait for the link of a shader program without KHR_parallel_shader_compile goes to the main thread within 15 seconds and not after 30 (#4931)',
             'a second map after an engine worker that stopped: with the same createWorker, it draws on the main thread at once and starts no engine worker; with another, it draws in a worker (#4196)',
             'a second map after an engine worker that was busy for 7 s after its first frame and then answered: with the same createWorker, it draws in a worker (#4931)']) skip(`[worker] ${name}`, noWorkerRender);
     } else if (mode === 'worker') {
@@ -497,19 +498,20 @@ export default async function workerFallback({page, mode, workerCan}) {
         // the worker takes no message meanwhile. On the macOS runner of CI one such wait took 5.1 to 5.3 s, and the watch moved
         // a working map (#4931). Here the worker has no such extension, and its first query of LINK_STATUS (`before`, before
         // the first frame) or its first one after its first frame (`after`) blocks for 7 s. `blocked` is the time when the block
-        // ended (the precondition), and `first` the time of the first `render`.
+        // ended (the precondition), and `first` the time of the first `render`. The worker of `hang` instead stops for good in
+        // the task after its first query of LINK_STATUS after its first frame: the end of the wait must not keep its map waiting.
         const linking = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const file = JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js');
-            const blocked = after => URL.createObjectURL(new Blob([`const P = WebGL2RenderingContext.prototype, ext = P.getExtension, gpp = P.getProgramParameter; let drew = !${after}, done = false;
+            const blocked = (after, hang) => URL.createObjectURL(new Blob([`const P = WebGL2RenderingContext.prototype, ext = P.getExtension, gpp = P.getProgramParameter; let drew = !${after}, done = false;
                 P.getExtension = function (name) { return name === 'KHR_parallel_shader_compile' ? null : ext.call(this, name); };
-                P.getProgramParameter = function (p, name) { if (drew && !done && name === this.LINK_STATUS) { done = true; for (const end = performance.now() + 7000; performance.now() < end; ); self.postMessage({blocked: true}); } return gpp.call(this, p, name); };
+                P.getProgramParameter = function (p, name) { if (drew && !done && name === this.LINK_STATUS) { done = true; if (${hang}) { self.postMessage({blocked: true}); setTimeout(() => { for (;;); }, 0); } else { for (const end = performance.now() + 7000; performance.now() < end; ); self.postMessage({blocked: true}); } } return gpp.call(this, p, name); };
                 const post = self.postMessage; self.postMessage = function (m, ...rest) { if (m && m.type === 'frame') drew = true; return post.call(this, m, ...rest); };
                 importScripts(${file});`], {type: 'text/javascript'}));
             const warnings = [], warn = console.warn;
             console.warn = (...a) => warnings.push(a.join(' '));
-            const one = async after => {
-                const url = blocked(after), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const one = async (after, hang = false) => {
+                const url = blocked(after, hang), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
                 // (createWorker makes the tile workers too: they query no program.)
                 let ended = null;
                 const start = performance.now(), m = new mod.Map({container: el, style: '/style.json', center: [-74.0065, 40.7085], zoom: 14, attributionControl: false, renderer: 'worker', createWorker: () => {
@@ -518,21 +520,29 @@ export default async function workerFallback({page, mode, workerCan}) {
                     return w;
                 }});
                 const first = await new Promise(r => { m.once('render', () => r(Math.round(performance.now() - start))); setTimeout(() => r(null), 60000); });
+                let toMain = null;
+                if (hang) for (const until = start + 60000; performance.now() < until && toMain === null; await new Promise(r => setTimeout(r, 100))) if (m.renderer === 'main') toMain = Math.round(performance.now() - start - ended);
                 const idle = await Promise.race([m.once('idle').then(() => true), new Promise(r => setTimeout(() => r(false), 60000))]);
                 for (const until = performance.now() + 15000; ended === null && performance.now() < until; ) await new Promise(r => setTimeout(r, 100));
                 // (The watch would move the map within 5 s of the end of the block: the check waits that long.)
                 await new Promise(r => setTimeout(r, 6000));
-                const out = {blocked: ended, first, idle, renderer: m.renderer};
+                const out = {blocked: ended, first, idle, renderer: m.renderer, ...hang && {toMain}};
                 m.remove(); el.remove();
                 return out;
             };
+            const why = () => warnings.filter(w => /E798/.test(w)).map(w => (/why="([^"]*)"/.exec(w) || [])[1]);
             const [before, after] = await Promise.all([one(false), one(true)]);
+            const waited = why(), hang = await one(true, true);
             console.warn = warn;
-            return {before, after, warnings: warnings.filter(w => /E798/.test(w)).map(w => (/why="([^"]*)"/.exec(w) || [])[1])};
+            return {before, after, warnings: waited, hang: {...hang, why: why().slice(waited.length)}};
         });
         check('[worker] a worker that waits 7 seconds for the link of a shader program without KHR_parallel_shader_compile, before its first frame or after it, stays the engine of its map (#4931)',
             linking.before.blocked >= 7000 && linking.before.first >= 7000 && linking.after.blocked >= 7000 && [linking.before, linking.after].every(r => r.idle && r.renderer === 'worker') && linking.warnings.length === 0,
-            (linking.before.blocked >= 7000 && linking.after.blocked >= 7000 ? '' : '(the precondition failed: a worker did not block for 7 s) ') + JSON.stringify(linking));
+            (linking.before.blocked >= 7000 && linking.after.blocked >= 7000 ? '' : '(the precondition failed: a worker did not block for 7 s) ') + JSON.stringify({...linking, hang: undefined}));
+        // (`toMain` counts from the stop of the worker; the precondition is that the worker stopped after a wait for a link.)
+        check('[worker] a worker that stops right after a wait for the link of a shader program without KHR_parallel_shader_compile goes to the main thread within 15 seconds and not after 30 (#4931)',
+            linking.hang.blocked !== null && linking.hang.renderer === 'main' && linking.hang.toMain < 15000 && linking.hang.why.length === 1 && linking.hang.why[0] === 'the worker did not draw or answer within 5 seconds',
+            (linking.hang.blocked !== null ? '' : '(the precondition failed: the worker made no query of LINK_STATUS after its first frame) ') + JSON.stringify(linking.hang));
         check('[worker] a second map after an engine worker that stopped: with the same createWorker, it draws on the main thread at once and starts no engine worker; with another, it draws in a worker (#4196)',
             again.first.renderer === 'main' && again.first.ms >= 5000 && again.second.idle && again.second.renderer === 'main' && /did not draw or answer within 5 seconds before/.test(again.second.why ?? '')
                 && again.workersOfSecond === 0 && again.other.idle && again.other.renderer === 'worker', JSON.stringify(again));

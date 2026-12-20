@@ -980,10 +980,10 @@ export class GLRenderer {
     /** Whether the browser links programs in the background (KHR_parallel_shader_compile). */
     private parallel: boolean;
     /**
-     * Called before each wait for the link of a program in a browser that does not link in the background (Firefox), where
-     * the wait has no limit: see `waiting` of the engine (#4931).
+     * Called with `true` before each wait for the link of a program in a browser that does not link in the background
+     * (Firefox), and with `false` after it: see `waiting` of the engine (#4931).
      */
-    onWait?: () => void;
+    onWait?: (on: boolean) => void;
     /** The layers whose programs `linkNew` has started, and whether those have linked, so that the others start. */
     private linkedFor?: Scene['layers'];
     private linkedAll = false;
@@ -1190,9 +1190,12 @@ export class GLRenderer {
         const {prog, shaders} = p;
         if (shaders) {
             p.shaders = undefined;
-            if (!this.parallel) this.onWait?.();
+            const wait = !this.parallel && this.onWait;
+            if (wait) wait(true);
+            const linked = gl.getProgramParameter(prog, gl.LINK_STATUS);
+            if (wait) wait(false);
             // (A fault in a shader shows when the program is linked.)
-            if (!gl.getProgramParameter(prog, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(`Program "${name}": ${gl.getProgramInfoLog(prog)} ${shaders.map(s => gl.getShaderInfoLog(s))}`);
+            if (!linked && !gl.isContextLost()) throw new Error(`Program "${name}": ${gl.getProgramInfoLog(prog)} ${shaders.map(s => gl.getShaderInfoLog(s))}`);
             for (let i = 0; i < gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS); i++) {
                 const info = gl.getActiveUniform(prog, i)!;
                 p.u[info.name.replace(/\[0\]$/, '')] = gl.getUniformLocation(prog, info.name)!; // arrays are reported as "name[0]"
