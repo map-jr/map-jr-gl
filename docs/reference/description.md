@@ -1435,7 +1435,8 @@ overlay.setProps({
   later description of a map that was made without one is not added: the development build reports `E267` as an
   error (to `onError`, or to the console), and the production build says nothing. Put the plugin into the first description, or make the map again.
 - **Identity.** A plugin stays on the map while each new description has an item with the same `key`, or with the same
-  object or function when `plugin()` has no `key`. The map calls `onRemove`, or the function that the plugin
+  object or function when `plugin()` has no `key`. An item with the same `key` keeps its first target, so a new
+  target needs a new `key`. The map calls `onRemove`, or the function that the plugin
   returned, when the plugin leaves the list and when the map is destroyed.
 - **The map keeps the behavior of `@map-jr/map-jr-gl`.** The defaults of the main entry stay: a raster tile shows at
   once, a GeoJSON source has a buffer of 16 pixels, `queryFeatures` answers with the current style, a glyph file that
