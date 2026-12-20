@@ -1520,15 +1520,17 @@ test('sizedSVG accepts a comment, an XML declaration and a DOCTYPE before the sv
     }
 });
 
-test('parseSVG skips a long prolog in linear time (#3234)', () => {
-    const time = (n: number) => { const t = performance.now(); assert.throws(() => sizedSVG('<!--a-->'.repeat(n) + 'x', 1, 1)); return performance.now() - t; };
-    time(500);
-    const small = Math.max(time(2000), 1), big = time(16000);
-    assert.ok(big < small * 8 * 4, `16000 comments took ${big} ms, 2000 took ${small} ms`);
-    const open = (n: number) => { const t = performance.now(); svgSize('<!--'.repeat(n)); return performance.now() - t; };
-    open(500);
-    const so = Math.max(open(2000), 1), bo = open(16000);
-    assert.ok(bo < so * 8 * 4, `16000 unclosed comments took ${bo} ms, 2000 took ${so} ms`);
+test('parseSVG skips a long prolog in linear time (#3234, #4953)', () => {
+    // (The least of five runs, so that a pause of a loaded machine in one run does not count. Sixteen times the length takes about sixteen times as long, and a quadratic cost takes 256 times as long. The limit of 100 leaves room for the memory and the load of a busy machine.)
+    const best = (run: () => void) => { let least = Infinity; for (let i = 0; i < 5; i++) { const t0 = performance.now(); run(); least = Math.min(least, performance.now() - t0); } return least; };
+    const closed = (n: number) => { const s = '<!--a-->'.repeat(n) + 'x'; return best(() => assert.throws(() => sizedSVG(s, 1, 1))); };
+    closed(500);
+    const small = Math.max(closed(2000), 2), big = closed(32000);
+    assert.ok(big < small * 100, `32000 comments took ${big} ms, 2000 took ${small} ms`);
+    const opened = (n: number) => { const s = '<!--'.repeat(n); return best(() => { svgSize(s); }); };
+    opened(500);
+    const so = Math.max(opened(2000), 2), bo = opened(32000);
+    assert.ok(bo < so * 100, `32000 unclosed comments took ${bo} ms, 2000 took ${so} ms`);
     assert.match(sizedSVG('<!--a-->'.repeat(5000) + '<svg width="9" height="9"></svg>', 2, 2), /width="2"/);
 });
 
