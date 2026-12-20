@@ -13,7 +13,12 @@
 //   sandbox.map-jr.org. Do not set a cookie with `Domain=map-jr.org` on the site, because the frames would see it.
 //   Locally the frame host is the other name of the loopback address (127.0.0.1 for localhost), because cookies do
 //   not depend on the port.
-// - The address of the page: the frame has no "allow-top-navigation", so it cannot move the page elsewhere.
+// - The address of the page: the frame has no "allow-top-navigation", so Chromium and WebKit refuse to move the page
+//   from the frame or from a popup that the frame opens. Firefox refuses it from the frame only: a popup that the frame
+//   opens with window.open() (it keeps its `opener`) can set `opener.top.location`, with or without the flag
+//   "allow-popups-to-escape-sandbox" (#4464, ran in Firefox). The flag stays, because the pages that the
+//   attribution links of the map open (they have rel="noopener", so no `opener`) need to run outside the sandbox. So
+//   in Firefox the code of a frame, such as the code of a shared /play link, can send the visitor to another address.
 // The frames of one page share the frame origin, so the code of one example can reach another example on the same page.
 // The site check (scripts/check.mjs, group 15) tests the page, the storage and the cookies.
 
