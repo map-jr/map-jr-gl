@@ -661,7 +661,7 @@ the style, so the result and the limits are the same:
 
 - A `LineString` gives an [`ElevationProfile`](exports.md#limits-and-failures-of-the-standalone-queries).
 - A call loads at most 256 tiles and has at most 100,000 samples by default.
-- A tile that fails gives `null` heights and an entry in `errors`.
+- A tile that fails gives `null` heights and an entry in `errors`, and the call rejects when every tile failed.
 
 The call loads each tile that the route needs, in the view or not, through the `transformRequest` of the description
 and the protocols of `addProtocol`. It rejects when the style has no `raster-dem` source, or none with the ID of
