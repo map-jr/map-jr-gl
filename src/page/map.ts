@@ -640,7 +640,7 @@ export class Map {
             poolStarts.f?.([w], partUrls(o));
             this.workers.push(w);
             w.onmessage = e => {
-                if (e.data.type === 'warn' && String(e.data.msg).startsWith('[diag]')) { this.diagLog.push(Math.round(performance.now() - this.diag0) + ' ' + e.data.msg); return; }
+                if (e.data.type === 'warn' && String(e.data.msg).startsWith('[diag]')) { if (this.diagLog.length > 220) this.diagLog.splice(40, 1); this.diagLog.push(Math.round(performance.now() - this.diag0) + ' ' + e.data.msg); return; }
                 if (e.data.type === 'warn') return pageWarn(e.data.msg);
                 if (e.data.type !== 'fatal') return this.onEngineEvent(e.data);
                 // The worker could not create a WebGL2 context. A transferred canvas cannot be taken back, so swap in a new one.
@@ -861,6 +861,7 @@ export class Map {
         const tick = () => {
             if (__DEV__) this.note('tick', {drew: this.drew, holdSeen: this.holdSeen, pong: this.pong, asked: n, replaced: turn !== this.watchTurn, hidden: document.hidden, width: this.tr.width, height: this.tr.height});
             if (turn !== this.watchTurn || this.removed) return;
+            this.diagLog.push(Math.round(performance.now() - this.diag0) + ` [diag] p tick n=${n} pong=${this.pong} drew=${this.drew} atFrame=${atFrame} hold=${this.holdSeen} wait=${this.contextWait}/${waited} hidden=${document.hidden} size=${this.tr.width}x${this.tr.height}`); if (this.diagLog.length > 220) this.diagLog.splice(40, 1);
             if (this.contextWait && waited < 6 * limit) waited++;
             else if (!document.hidden && this.tr.width && this.tr.height) {
                 if (this.drew) atFrame ||= n;
