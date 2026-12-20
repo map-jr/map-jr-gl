@@ -1432,8 +1432,8 @@ overlay.setProps({
 ```
 
 - **The first description decides.** Only a map whose first description has a plugin can run plugins. A plugin in a
-  later description of a map that was made without one throws `E267` in the development build, and the production
-  build leaves it out. Put the plugin into the first description, or make the map again.
+  later description of a map that was made without one is not added: the development build reports `E267` as an
+  error (to `onError`, or to the console), and the production build says nothing. Put the plugin into the first description, or make the map again.
 - **Identity.** A plugin stays on the map while each new description has an item with the same `key`, or with the same
   object or function when `plugin()` has no `key`. The map calls `onRemove`, or the function that the plugin
   returned, when the plugin leaves the list and when the map is destroyed.

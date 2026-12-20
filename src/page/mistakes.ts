@@ -80,6 +80,7 @@ texts[645] = (layer, set) => `${layer}: "color-relief-color" ${set ? 'is not an 
 texts[10645] = (layer, stops) => `${layer}: "color-relief-color" has ${stops} stops. The map uses the first 2048 and drops the others. Write at most 2048 stops.`;
 texts[1712] = () => 'style: the root property "centerAltitude" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.';
 texts[20648] = source => `${source}: "volatile" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.`;
+texts[267] = () => 'plugins: a plugin was added after the map was made, and this map was not made for plugins, so the plugin is not added. Put a plugin into the first description, or make the map again.';
 texts[2867] = (where, key) => `styles(): "${key}" is not an option of ${where === 'options' ? 'styles()' : 'an entry'}, so it has no effect. To give an entry a light and a dark form, write "colorSchemes: true" on the entry, for example {label: "Elevation", style, colorSchemes: true}.`;
 texts[685] = problem => `locale: ${problem}. Pass an object of strings by the keys of MapLibre GL JS, such as {"NavigationControl.ZoomIn": "Zoom avant"}.`;
 texts[2272] = (name, near) => `new Map(): "${name}" is not an option of the map, so it has no effect. Did you mean "${near}"? Check the spelling against the options of MapLibre GL JS, or remove "${name}".`;
@@ -730,6 +731,8 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
     }
     else if (kind === 1144) warn(1144);
     else if (kind === 1190) warn(1190);
+    // (An error, the first description had no plugin: it goes to `onError`, or to the console.)
+    else if (kind === 267) { if (!c.warned.has('267')) { c.warned.add('267'); map.fire('error', {error: new Error(mistake(267))}); } }
     else if (kind === 1147) { for (const k of ['padding', 'maxZoom']) if (k in b) warn(a === 'follow()' ? 21147 : 1147, a, k); }
     else if (kind === 4114) { if (b !== undefined && typeof b !== 'boolean' && !(typeof b === 'number' && b >= 0)) warn(4114, a, JSON.stringify(b)); }
     else {

@@ -119,8 +119,8 @@ page sets right after it creates the element are part of the first description.
 
 The property `plugins` takes plugins for MapLibre GL JS, made with `plugin()` of `@map-jr/map-jr-gl/maplibre-compat`
 (see [`plugins`](description.md#plugins)). Set it in the same task as the element is created or defined, so that it
-is part of the first description: a map that started without a plugin throws `E267` in the development build when
-`plugins` gets one.
+is part of the first description: a map that started without a plugin reports `E267` as an error in the development build
+when `plugins` gets one, and does not add it.
 
 ```js
 import '@map-jr/map-jr-gl/element';

@@ -5713,7 +5713,8 @@ for (const renderer of renderers) {
             const removed = log.join();
             one.destroy();
             let refused = '';
-            try { two.update({style: t.style, renderer, plugins: [plugin(fn(), {key: 'g'})]}); } catch (e) { refused = e.message; }
+            two.update({style: t.style, renderer, onError: e => { refused = e.message; }, plugins: [plugin(fn(), {key: 'g'})]});
+            await new Promise(r => setTimeout(r, 400));
             const other = typeof two._map.getRenderWorldCopies;
             two.destroy(); a.remove(); b.remove();
             return {placed, defaults, failed, kept, removed, ended: log.join(), refused, other};

@@ -472,8 +472,8 @@ export default function Plugins() {
 - terra-draw is not a control. `plugin(draw)` takes a function that starts terra-draw with the map and returns the
   function that stops it. The map calls that function when `plugins` no longer has the plugin, and when the map is
   destroyed.
-- The plugins are in the first description. A map that was made without a plugin throws `E267` in the development
-  build when a later description has one.
+- The plugins are in the first description. A map that was made without a plugin reports `E267` as an error in the
+  development build when a later description has one, and does not add the plugin.
 - A map with plugins draws and answers queries as a map of `@map-jr/map-jr-gl` without them. The elements of the map
   also get the `maplibregl-*` class names, which the stylesheets of plugins select by.
 

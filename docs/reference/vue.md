@@ -623,7 +623,7 @@ an object that is created once.
 
 The prop `plugins` runs plugins for MapLibre GL JS, such as deck.gl `MapboxOverlay` (`@deck.gl/mapbox`),
 `@mapbox/mapbox-gl-draw` and terra-draw. Make each item with `plugin()` of `@map-jr/map-jr-gl/maplibre-compat`, and
-pass the list from the first render: a map that started without a plugin throws `E267` in the development build when
+pass the list from the first render: a map that started without a plugin reports `E267` as an error in the development build when
 `plugins` gets one. See [`plugins`](description.md#plugins).
 
 ```vue

@@ -3382,7 +3382,7 @@ getSource("<id>").setClusterOptions(options): "options" must be an object with c
 `Error` `Main API` `Development build only`
 
 ```text
-plugins: a plugin was added after the map was made, and this map was not made for plugins. Put a plugin into the first description, or make the map again.
+plugins: a plugin was added after the map was made, and this map was not made for plugins, so the plugin is not added. Put a plugin into the first description, or make the map again.
 ```
 
 ## E2867

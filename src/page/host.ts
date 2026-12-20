@@ -454,7 +454,7 @@ export interface MapDescription extends MapSetup {
      * Plugins for MapLibre GL JS, each made with `plugin()` of `@map-jr/map-jr-gl/maplibre-compat`, for example
      * `[plugin(new MapboxOverlay({layers}))]`. Each plugin receives a map with the members of a map of MapLibre GL JS.
      * The map removes a plugin when a later description does not have it. Only a map whose first description has a
-     * plugin can take plugins: a plugin in a later description is an error.
+     * plugin can take plugins: a plugin in a later description is not added, and the development build reports an error.
      */
     plugins?: PluginSpec[] | null;
     /**
@@ -1748,7 +1748,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         }
         if (next.plugins !== before?.plugins) {
             const items = (next.plugins ?? []).filter(p => p?.add), keys = new Set(items.map(p => p.key));
-            if (__DEV__ && items.length && !make) throw new Error('[map-jr-gl] E267 plugins: a plugin was added after the map was made, and this map was not made for plugins. Put a plugin into the first description, or make the map again.');
+            if (items.length && !make) check(267);
             for (const [key, off] of plugins) if (!keys.has(key)) { plugins.delete(key); off(); }
             if (make) for (const p of items) if (!plugins.has(p.key)) plugins.set(p.key, p.add(map));
         }
