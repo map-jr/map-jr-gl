@@ -339,6 +339,8 @@ test('warmScripts() looks up each script that the canvas drew in each font, once
     atlas.fetchGlyphs = () => Promise.resolve(new Response(null, {status: 404}));
     atlas.onGlyphsError = () => {};
     atlas.ctx = {font: '', canvas: {width: 2048, height: 128}, fillText() {}, clearRect() {}, measureText(text: string) {
+        // (The advance of a glyph is measured once more without hinting, in the same task: #3960.)
+        if ((this as any).textRendering === 'geometricPrecision') return {width: 24, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 24, actualBoundingBoxAscent: 20, actualBoundingBoxDescent: 4};
         if (inTask) sameTask++;
         inTask = true; queueMicrotask(() => { inTask = false; });
         measured.push(`${this.font.replace(/ 24px.*/, '')}|${text}`);
