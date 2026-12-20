@@ -913,7 +913,7 @@ export class Map {
         workerStalled(o, 1);
         if (!w) return;
         const end = setTimeout(() => w.terminate(), 10000);
-        w.onmessage = e => { if (e.data?.type === 'pong' || e.data?.type === 'frame') { clearTimeout(end); w.terminate(); workerStalled(o, -1); } };
+        w.onmessage = e => { if (e.data?.type === 'pong' || e.data?.type === 'frame') { w.onmessage = null; clearTimeout(end); w.terminate(); workerStalled(o, -1); } };
         w.postMessage({type: 'ping', n: 1, now: true});
         this.send = () => {};
     }
