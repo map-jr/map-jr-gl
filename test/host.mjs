@@ -29,8 +29,11 @@ const {counted, tally} = guard(message => { console.log(`FAIL  ${message}`); fai
 const skip = (name, reason) => { moves.skip(); console.log(`SKIP  ${name} (${reason})`); counted(); finished(name); };
 // Touch events through a CDP session (newCDPSession) exist in Chromium only.
 // Elevation tiles are decoded in the tile workers with OffscreenCanvas (#778): without it in a worker, a check of raster-dem
-// tiles prints SKIP (#3118).
-const checkDecoding = async (page, name, ok, detail) => await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"') ? check(name, ok, detail) : skip(name, 'no OffscreenCanvas in workers');
+// tiles prints SKIP (#3118). `noElevation` gives the reason, once for each check.
+// The reason that a check of 3D terrain (a raster-dem source) cannot run in this browser, or '' when it can: the page has no
+// OffscreenCanvas in its workers, as in Playwright's WebKit on Windows, which also has no createImageBitmap (#4673).
+const noElevation = async page => await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"') ? '' : 'no OffscreenCanvas in workers';
+const checkDecoding = async (page, name, ok, detail) => { const reason = await noElevation(page); return reason ? skip(name, reason) : check(name, ok, detail); };
 const cdpTouch = browserName === 'chromium', noCDP = `${browserName} has no CDP session for touch events`;
 
 // RENDERER=main or RENDERER=worker runs the checks of one renderer, and CI runs each in its own job (#519). The checks
@@ -3331,6 +3334,10 @@ for (const renderer of renderers) {
         // 1792 m east of them ("step": the points are 3.6 pixels of that tile east of its corner, and the bearing 90 puts
         // both at the same distance). In "ridge", a ridge of 2816 m in the first two rows of each elevation tile hides both
         // points behind it (without the ridge, they are 10 px below the top of the map).
+        const liveGroundName = `[${renderer}] with 3D terrain a live point stands on the ground, as a circle of a tile does (#4359)`;
+        const elevationReason = await noElevation(page);
+        if (elevationReason) skip(liveGroundName, elevationReason);
+        else {
         const liveGround = await page.evaluate(async renderer => {
             const t = window.t, out = {};
             for (const kind of ['flat', 'step', 'ridge']) {
@@ -3364,12 +3371,16 @@ for (const renderer of renderers) {
             }
             return out;
         }, renderer);
-        check(`[${renderer}] with 3D terrain a live point stands on the ground, as a circle of a tile does (#4359)`,
+        check(liveGroundName,
             ['flat', 'step'].every(k => liveGround[k].red !== null && liveGround[k].green !== null && Math.abs(liveGround[k].red - liveGround[k].green) < 2 * liveGround[k].height / 400)
             && liveGround.ridge.red === null && liveGround.ridge.green === null, JSON.stringify(liveGround));
+        }
         // With 3D terrain the trail of a live point lies on the ground, as a line of a tile does (#4451): on terrain of 1792 m,
         // a green trail north to the blue point has about the pixels and the last row of a red tiled line beside it, and it
         // ends under the point.
+        const trailGroundName = `[${renderer}] with 3D terrain the trail of a live point is drawn on the ground up to the point, as a line of a tile is (#4451)`;
+        if (elevationReason) skip(trailGroundName, elevationReason);
+        else {
         const trailGround = await page.evaluate(async renderer => {
             const t = window.t;
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
@@ -3401,9 +3412,10 @@ for (const renderer of renderers) {
             host.destroy(); el.remove();
             return rows;
         }, renderer);
-        check(`[${renderer}] with 3D terrain the trail of a live point is drawn on the ground up to the point, as a line of a tile is (#4451)`,
+        check(trailGroundName,
             trailGround.green[0] > trailGround.red[0] * 0.8 && Math.abs(trailGround.green[2] - trailGround.red[2]) <= 2 && trailGround.green[1] >= trailGround.blue[1] && trailGround.green[1] <= trailGround.blue[2] + 2,
             JSON.stringify(trailGround));
+        }
         // A live source with `heightMode: 'absolute'` draws its trail at the third coordinate of each position (#4694): at pitch
         // 60, a red trail at 400 m and a green trail with the same positions in a source without heightMode start at the
         // same latitude, and the rows of the red one are far above those of the green one, from the past positions of the
@@ -4680,7 +4692,9 @@ for (const renderer of renderers) {
         // A changed source of `sources` is replaced in place, with no new style (#4741): the `tiles` and the TileJSON `url`
         // of a vector source, the `multiplier` of a contour source and the `data` of a GeoJSON source. The map loads the new
         // tiles, and the contours and the points have the new values.
-        {
+        const changedSourceName = `[${renderer}] update() with a changed source (tiles, the url of a TileJSON, an option of a contour source, the data of a GeoJSON source) replaces it in place: no style.load, and the map shows the new tiles and values (#4741)`;
+        if (elevationReason) skip(changedSourceName, elevationReason);
+        else {
             const asked = [], seen = q => asked.push(q.url());
             await page.route(/\/t4741\/\w+\.json$/, r => r.fulfill({contentType: 'application/json', body: JSON.stringify({tilejson: '3.0.0', tiles: [`${origin}/tiles/{z}/{x}/{y}.pbf?tj=${/(\w+)\.json$/.exec(r.request().url())[1]}`], maxzoom: 14})}));
             page.on('request', seen);
@@ -4719,7 +4733,7 @@ for (const renderer of renderers) {
             await page.unroute(/\/t4741\/\w+\.json$/);
             const count = part => asked.filter(u => u.includes(part)).length;
             Object.assign(replaced, {tiles2: count('?t4741=2'), url2: count('?tj=two')});
-            check(`[${renderer}] update() with a changed source (tiles, the url of a TileJSON, an option of a contour source, the data of a GeoJSON source) replaces it in place: no style.load, and the map shows the new tiles and values (#4741)`,
+            check(changedSourceName,
                 replaced.loads === 0 && replaced.tiles2 > 0 && replaced.url2 > 0 && replaced.before.v > 0 && replaced.after.v > 0 && replaced.after.u > 0
                 && replaced.before.eles === '250,300' && replaced.after.eles === '450,500,550,600' && replaced.after.n === '2', JSON.stringify(replaced));
         }
@@ -8073,23 +8087,6 @@ for (const renderer of renderers) {
     await page.close();
 }
 
-// Apple's software renderer (macOS runner, no GPU) takes 70 s for each fill of the glyph atlas, so the two checks below
-// that fill it two or three times time out there (#4050). They are skipped only when WebGL reports that renderer. When
-// no WebGL context can be made, the checks run as before.
-const appleSoftware = async () => {
-    const page = await browser.newPage();
-    try {
-        return await page.evaluate(() => {
-            const gl = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
-            if (!gl) return '';
-            const info = gl.getExtension('WEBGL_debug_renderer_info');
-            return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
-        });
-    } catch { return ''; } finally { await page.close(); }
-};
-const glyphAtlasRenderer = await appleSoftware();
-const glyphAtlasSkip = glyphAtlasRenderer.includes('Apple Software Renderer') ? `WebGL is "${glyphAtlasRenderer}": each fill of the glyph atlas takes about 70 s there (#4050)` : '';
-
 // Text of one view that needs more glyphs than the glyph atlas holds (#3046): 9000 different ideographs, about two and
 // a half atlases. The map shows the labels whose text fits, warns once, and is idle. After each of three pans away and
 // back, the view is the same to the pixel. (Before, the atlas was emptied twice in each placement, and the first labels of
@@ -8098,8 +8095,7 @@ const glyphAtlasSkip = glyphAtlasRenderer.includes('Apple Software Renderer') ? 
 // one, and a placement in slices that ended as the camera stopped was kept with the glyphs of the view before: the view
 // changed after the second pan in Chromium and often after the first in WebKit.) About three quarters of the cells of
 // 30 × 30 pixels have text.
-if (glyphAtlasSkip) skip('text of one view that needs more than the glyph atlas (#3046)', glyphAtlasSkip);
-else {
+{
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     const warnings = [];
     page.on('console', m => { if (m.text().includes('E3046')) warnings.push(m.text()); });
@@ -8162,8 +8158,7 @@ else {
 // glyphs of the atlas and do not draw them again. (Before, each placement emptied the atlas, placed three times and drew
 // every glyph of the view again with the canvas, and the zoom lagged.) The count is of the calls of `fillText` during a
 // zoom of 2 s, against the glyphs of one view (about 7500).
-if (glyphAtlasSkip) skip('a slow zoom over text that needs more than the glyph atlas (#3096)', glyphAtlasSkip);
-else {
+{
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     try {
         await page.goto(`${origin}/style.json`);
@@ -8207,8 +8202,7 @@ else {
 // glyphs and a later visit about 3750.) The count is of the calls of `fillText` from `moveTo` until the map is idle there.
 // A later visit can draw a few more than a first one: a placement before the camera counts as stopped draws some glyphs
 // that the next one drops.
-if (glyphAtlasSkip) skip('a first visit to text that needs more than the glyph atlas (#4904)', glyphAtlasSkip);
-else {
+{
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     try {
         await page.goto(`${origin}/style.json`);
@@ -8250,8 +8244,7 @@ else {
 // new font each show labels at idle, without a camera move. (Before, the atlas kept the glyphs of the old text, and the
 // new text waited for room until the camera moved: the map was idle with no label.) The check reads the share of cells
 // of 30 px with ink, until it is at least half of the share before the change, or for 30 s.
-if (glyphAtlasSkip) skip('a change of the text of a view that needs more than the glyph atlas (#4907)', glyphAtlasSkip);
-else for (const renderer of ['main', 'worker']) {
+for (const renderer of ['main', 'worker']) {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     try {
         await page.goto(`${origin}/style.json`);
@@ -8307,8 +8300,7 @@ else for (const renderer of ['main', 'worker']) {
 // the view needed about four atlases, the map warned E3046, and each placement emptied the atlas several times and drew
 // every run again. At Cairo on the home page past zoom 14 a drag then showed no new picture for seconds.) The counts are
 // of the calls of `fillText` until the first `idle` and during a pan of 1 s.
-if (glyphAtlasSkip) skip('a dense view of labels in Arabic script (#4504)', glyphAtlasSkip);
-else {
+{
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     const warnings = [];
     page.on('console', m => { if (m.text().includes('E3046')) warnings.push(m.text()); });
