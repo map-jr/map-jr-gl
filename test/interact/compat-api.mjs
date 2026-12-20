@@ -159,6 +159,22 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
         check('maplibre-compat: the handler classes of MapLibre GL JS and Style are exported, instanceof matches the handler of the map with the same name, and a class warns once in the development build (#1925)',
             !r.missing.length && !r.wrong.length && !r.noEffect.length && r.made && r.warns === '111111111111', JSON.stringify(r));
     }
+    // #1925: the classes of the pointer events that `@maptiler/sdk` imports. `instanceof` holds for the events that the map fires, by their type.
+    {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
+            const m = new mod.Map({container: el, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            const got = [];
+            for (const t of ['click', 'mousemove', 'touchstart', 'wheel']) m.on(t, e => got.push(t + ':' + [e instanceof mod.MapMouseEvent, e instanceof mod.MapTouchEvent, e instanceof mod.MapWheelEvent].map(Number).join('')));
+            for (const t of ['click', 'mousemove', 'touchstart', 'wheel']) m.fire(t, {});
+            const made = new mod.MapMouseEvent('click', {x: 1}), out = {got: got.join(' '), made: made.type + made.x + (made instanceof mod.MapMouseEvent), plain: ({type: 'load'}) instanceof mod.MapMouseEvent};
+            m.remove(); el.remove();
+            return out;
+        });
+        check('maplibre-compat: MapMouseEvent, MapTouchEvent and MapWheelEvent are exported and instanceof follows the type of the event (#1925)',
+            r.got === 'click:100 mousemove:100 touchstart:010 wheel:001' && r.made === 'click1true' && !r.plain, JSON.stringify(r));
+    }
     // #3136: fire() leaves the `points` of a custom event as they are when they are not coordinates (mapbox-gl-draw fires
     // `draw.selectionchange` with GeoJSON features), and still turns a list of [x, y] into Points.
     {

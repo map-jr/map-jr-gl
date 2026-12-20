@@ -327,6 +327,19 @@ export const Event = class { constructor(type: string, data: object = {}) { Obje
 export class GeolocateEvent extends Event {
     static [Symbol.hasInstance](x: any) { return /^(trackuserlocation(start|end)|userlocation(lost)?focus)$/.test(x?.type); }
 }
+/**
+ * The classes of the events of the pointer, for `instanceof` and for code that re-exports them (`@maptiler/sdk` does). The events
+ * of the map are plain objects, so `e instanceof MapMouseEvent` is true when `e.type` is the type of a mouse event
+ * (`click`, `mousemove` and the others), `MapTouchEvent` for `touchstart`, `touchmove`, `touchend` and `touchcancel`,
+ * and `MapWheelEvent` for `wheel`. `new` makes an event to pass to `fire`, as `Event` does.
+ */
+const pointerEvent = (types: RegExp) => class extends Event { static [Symbol.hasInstance](x: any) { return types.test(x?.type); } };
+export type MapMouseEvent = T.MapMouseEvent;
+export type MapTouchEvent = T.MapTouchEvent;
+export type MapWheelEvent = T.MapWheelEvent;
+export const MapMouseEvent = pointerEvent(/^(click|dblclick|contextmenu|mouse(down|up|move|over|out|enter|leave))$/) as unknown as new (type: string, data?: object) => MapMouseEvent;
+export const MapTouchEvent = pointerEvent(/^touch(start|move|end|cancel)$/) as unknown as new (type: string, data?: object) => MapTouchEvent;
+export const MapWheelEvent = pointerEvent(/^wheel$/) as unknown as new (type: string, data?: object) => MapWheelEvent;
 /** Padding in pixels on each side, as the class of MapLibre GL JS, with its fields only: wrappers re-export it and call no method. */
 export class EdgeInsets {
     declare top: number; declare bottom: number; declare left: number; declare right: number;
