@@ -2727,10 +2727,10 @@ for (const renderer of renderers) {
                 await set({'line-dash-offset': 1, 'line-dash-offset-transition': {duration: 0}});
                 await wait(400);
                 out.jump = shift(a, await row(p));
-                await set({'line-dash-offset': 3, 'line-dash-offset-transition': {duration: 2400}});
+                await set({'line-dash-offset': 3, 'line-dash-offset-transition': {duration: 4000}});
                 await wait(800); out.mid1 = shift(a, await row(p));
                 await wait(800); out.mid2 = shift(a, await row(p));
-                await wait(1600); out.end = shift(a, await row(p));
+                await wait(2800); out.end = shift(a, await row(p));
                 await set({}, {animations: [{layer: 'dash', paint: {'line-dash-offset': [0, 4]}, duration: 1000}]});
                 await wait(300); const l1 = shift(a, await row(p));
                 await wait(250); out.loop = [l1, shift(a, await row(p))];
