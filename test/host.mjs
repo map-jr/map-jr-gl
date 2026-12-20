@@ -2727,10 +2727,10 @@ for (const renderer of renderers) {
                 await set({'line-dash-offset': 1, 'line-dash-offset-transition': {duration: 0}});
                 await wait(400);
                 out.jump = shift(a, await row(p));
-                await set({'line-dash-offset': 3, 'line-dash-offset-transition': {duration: 2400}});
+                await set({'line-dash-offset': 3, 'line-dash-offset-transition': {duration: 4000}});
                 await wait(800); out.mid1 = shift(a, await row(p));
                 await wait(800); out.mid2 = shift(a, await row(p));
-                await wait(1600); out.end = shift(a, await row(p));
+                await wait(2800); out.end = shift(a, await row(p));
                 await set({}, {animations: [{layer: 'dash', paint: {'line-dash-offset': [0, 4]}, duration: 1000}]});
                 await wait(300); const l1 = shift(a, await row(p));
                 await wait(250); out.loop = [l1, shift(a, await row(p))];
@@ -11252,7 +11252,9 @@ for (const renderer of ['worker', 'main']) {
             const c1 = make();
             loaded.push(await c1.done());
             c1.remove();
-            lib.configure({tileWorkers: 1});
+            // (Another count than `n`: with n = 1, a count of 1 is the current count and starts no new pool, #4187.)
+            const k = n === 1 ? 2 : 1;
+            lib.configure({tileWorkers: k});
             const d = make();
             loaded.push(await d.done());
             const recount = at();
@@ -11265,13 +11267,13 @@ for (const renderer of ['worker', 'main']) {
             const replaced = at();
             e.remove();
             lib.configure({tileWorkers: undefined, workerUrl: undefined});
-            return {n, loaded, first, reused, kept, later, recount, replaced};
+            return {n, k, loaded, first, reused, kept, later, recount, replaced};
         });
-        const {n, first, reused, kept, later, recount, replaced} = r;
+        const {n, k, first, reused, kept, later, recount, replaced} = r;
         check('a map created 300 ms after the last map was removed starts no tile worker, and the workers end 3 s after the last removal with no map (#2998)',
             r.loaded.every(Boolean) && first.started === n && first.ended === 0 && reused.started === n && reused.ended === 0 && kept.ended === 0 && later.ended === n, JSON.stringify(r));
         check('a pool that waits to end ends at once for a map with another tileWorkers, and a pool that a map with another workerUrl replaced ends at its last removal (#2998)',
-            recount.started === later.started + n + 1 && recount.ended === later.ended + n && replaced.started === recount.started + 1 && replaced.ended === recount.ended + 1, JSON.stringify(r));
+            recount.started === later.started + n + k && recount.ended === later.ended + n && replaced.started === recount.started + k && replaced.ended === recount.ended + k, JSON.stringify(r));
     } catch (e) { check('the test of the tile workers kept after the last map was removed was completed (#2998)', false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
@@ -11470,7 +11472,7 @@ for (const renderer of renderers) {
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
             const spec = (font, field = 'iiiiiiiiiiii', spacing = 0) => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
                 data: {pts: {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]}},
-                layers: [{id: 'l', type: 'symbol', source: 'pts', layout: {'text-field': field, 'text-font': font, 'text-size': 20, 'text-letter-spacing': spacing}, paint: {'text-color': '#000'}}],
+                layers: [{id: 'l', type: 'symbol', source: 'pts', layout: {'text-field': field, 'text-font': font, 'text-size': 20, 'text-letter-spacing': spacing, 'text-max-width': 100}, paint: {'text-color': '#000'}}],
                 initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false, fontFamily: 'sans-serif'});
             const host = lib.createMap(el, spec(['No Such Font A']));
             const idle = () => new Promise(r => { const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); setTimeout(r, 15000); });
@@ -11492,7 +11494,8 @@ for (const renderer of renderers) {
         check(`[${renderer}] text-font: an unquoted generic family and the later names of a stack are used before fontFamily (#927)`,
             sans > 10 && mono > sans * 1.5 && Math.abs(stack - mono) <= 3, JSON.stringify({sans, mono, stack}));
         // text-letter-spacing goes after each grapheme of a script that the canvas shapes, and not only of Latin, as in MapLibre
-        // GL JS (#4322, #4379). At 20 px, 0.5 em is 10 px for each gap: Thai has 12 graphemes, Devanagari 3 and Hebrew 7.
+        // GL JS (#4322, #4379). (`text-max-width` is large so that no label wraps: Firefox splits Thai into words, and the spaced
+        // Thai is wider than 10 em, #4551.) At 20 px, 0.5 em is 10 px for each gap: Thai has 12 graphemes, Devanagari 3 and Hebrew 7.
         const gain = {};
         for (const [name, text, gaps] of [['thai', 'กรุงเทพมหานคร', 11], ['devanagari', 'नमस्ते', 2], ['hebrew', 'ירושלים', 6]]) {
             const plain = await width(['sans-serif'], text, 0), spaced = await width(['sans-serif'], text, 0.5);
