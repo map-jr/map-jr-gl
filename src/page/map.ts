@@ -552,7 +552,7 @@ export class Map {
         // (A worker engine of this page that hung before means that this one would hang too: the map then draws here, #4196.)
         const hung = want !== 'main' && workerStalled(o);
         if (hung) this.fellBack('an engine worker of this page did not draw or answer within 5 seconds before');
-        const engine = want !== 'main' && !hung && 'transferControlToOffscreen' in this.canvas ? startWorker(o).catch(() => null) : null;
+        const engine = want !== 'main' && !hung && 'transferControlToOffscreen' in this.canvas && typeof OffscreenCanvas !== 'undefined' ? startWorker(o).catch(() => null) : null;
         if (engine) engine.then(w => w || (down = true, preload())); else preload();
         // (When the style fails, or the map is removed, the workers of this start are given back.)
         const giveBack = () => { pool.then(p => p?.release()); engine?.then(w => w?.terminate()); };
