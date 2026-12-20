@@ -502,6 +502,8 @@ export class Map {
             c.appendChild(corner);
             this.cleanup.push(() => corner.remove());
         }
+        // (The input listens from the start, so that a press before the first frame starts a drag: its commands wait in the queue; #4912.)
+        this.bindInput();
         this.start().catch(this.sourceFailed);
     }
 
@@ -706,7 +708,6 @@ export class Map {
         let seen = false; // (each observer, also that of a restart, starts with a call for the size that the map has)
         this.observer = new ResizeObserver(() => { this.styles(); this.observed(!seen); seen = true; });
         this.observer.observe(this.container);
-        if (!this.restarting) this.bindInput();
         if (o.attributionControl !== false && !this.restarted) {
             // The attribution is the lowest control of its corner, as in MapLibre GL JS, also when the app added controls there before this point (#202).
             const a = new AttributionControl(o.attributionControl || {});

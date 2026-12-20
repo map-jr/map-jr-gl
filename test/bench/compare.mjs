@@ -173,7 +173,7 @@ const scenarios = [
             for (let i = 1; i <= 40; i++) { await page.mouse.move(500 - i * 12, 350 - i * 5); await page.waitForTimeout(16); }
             await page.mouse.up(); await page.waitForTimeout(800);
         })},
-    {id: 'earlydrag', name: 'Drag before idle', note: 'the mouse goes down at the first frame of the map, before idle, and moves until the center moves; the time from that pointer event to the first frame that moved the center',
+    {id: 'earlydrag', name: 'Drag before idle', note: 'the mouse goes down when the map is made, before its first frame, and moves until the center moves; the time from that pointer event to the first frame that moved the center',
         measures: [['first', 'Drag before idle: first pointer event to the first frame that moved', 'ms', 'low'], ['load', 'Drag before idle: map made to idle', 'ms', 'low']],
         run: async page => {
             await page.evaluate(async view => {
@@ -183,8 +183,6 @@ const scenarios = [
                 map.on('render', () => { const c = map.getCenter(); if (Number.isNaN(out.moved) && !Number.isNaN(out.down) && (Math.abs(c.lng - c0[0]) > 1e-7 || Math.abs(c.lat - c0[1]) > 1e-7)) out.moved = performance.now(); });
                 map.once('render', () => { out.frame = performance.now(); }); map.once('idle', () => { out.idle = performance.now(); });
             }, CITY);
-            // (A press before the first frame of the map is lost in the compat entry, so the press comes with the first frame, which is long before idle.)
-            await page.waitForFunction(() => window.early.frame > 0);
             await page.mouse.move(500, 350); await page.mouse.down();
             // (The mouse goes back and forth, so that a long wait for the gesture code stays on the canvas.)
             for (let i = 1; i <= 400 && !await page.evaluate(() => window.early.moved > 0); i++) { const d = Math.abs((i % 60) - 30); await page.mouse.move(400 + d * 12, 300 + d * 5); await page.waitForTimeout(16); }
