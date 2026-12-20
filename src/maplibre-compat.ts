@@ -256,12 +256,13 @@ declare const __VERSION__: string; // the version of package.json, set by the bu
 let workerUrl = '', workerCount = 0, imageRequests = 16;
 /** The version of this library. */
 export const getVersion = () => __VERSION__;
-/** A URL of MapLibre GL JS's worker file (`maplibre-gl-worker.mjs`, `maplibre-gl-csp-worker.js`) is ignored with one warning:
- * that file cannot run here, and the library finds its own worker file. */
+/** A URL of MapLibre GL JS's worker file (`maplibre-gl-worker.mjs`, `maplibre-gl-csp-worker.js`) or a `blob:` URL (a wrapper such as
+ * `@maptiler/sdk` passes a blob that imports that file) is ignored with one warning: that file cannot run here, and the library
+ * finds its own worker file. */
 let warned = 0;
 export const setWorkerUrl = (url: string) => {
-    if (/maplibre-gl[^/]*worker/i.test(String(url))) {
-        if (__DEV__ && !warned++) console.warn('[map-jr-gl] E241 setWorkerUrl(): this is the worker file of MapLibre GL JS, which this library cannot use. Remove the call; the library finds map-jr-gl-worker.js itself.');
+    if (/maplibre-gl[^/]*worker/i.test(String(url)) || String(url).startsWith('blob:')) {
+        if (__DEV__ && !warned++) console.warn('[map-jr-gl] E241 setWorkerUrl(): this is the worker file of MapLibre GL JS or a blob: URL, which this library cannot use. Remove the call; the library finds map-jr-gl-worker.js itself.');
         return;
     }
     workerUrl = url; set({workerUrl: url});
@@ -327,11 +328,75 @@ export const Event = class { constructor(type: string, data: object = {}) { Obje
 export class GeolocateEvent extends Event {
     static [Symbol.hasInstance](x: any) { return /^(trackuserlocation(start|end)|userlocation(lost)?focus)$/.test(x?.type); }
 }
+/**
+ * The classes of the events of the pointer, for `instanceof` and for code that re-exports them (`@maptiler/sdk` does). The events
+ * of the map are plain objects, so `e instanceof MapMouseEvent` is true when `e.type` is the type of a mouse event
+ * (`click`, `mousemove` and the others), `MapTouchEvent` for `touchstart`, `touchmove`, `touchend` and `touchcancel`,
+ * and `MapWheelEvent` for `wheel`. `new` makes an event to pass to `fire`, as `Event` does.
+ */
+const pointerEvent = (types: RegExp) => class extends Event { static [Symbol.hasInstance](x: any) { return types.test(x?.type); } };
+export type MapMouseEvent = T.MapMouseEvent;
+export type MapTouchEvent = T.MapTouchEvent;
+export type MapWheelEvent = T.MapWheelEvent;
+export const MapMouseEvent = pointerEvent(/^(click|dblclick|contextmenu|mouse(down|up|move|over|out|enter|leave))$/) as unknown as new (type: string, data?: object) => MapMouseEvent;
+export const MapTouchEvent = pointerEvent(/^touch(start|move|end|cancel)$/) as unknown as new (type: string, data?: object) => MapTouchEvent;
+export const MapWheelEvent = pointerEvent(/^wheel$/) as unknown as new (type: string, data?: object) => MapWheelEvent;
 /** Padding in pixels on each side, as the class of MapLibre GL JS, with its fields only: wrappers re-export it and call no method. */
 export class EdgeInsets {
     declare top: number; declare bottom: number; declare left: number; declare right: number;
     constructor(top = 0, bottom = 0, left = 0, right = 0) { Object.assign(this, {top, bottom, left, right}); }
 }
+/**
+ * The handler classes of MapLibre GL JS, for `instanceof` and for code that re-exports them (`@maptiler/sdk` imports
+ * them from "maplibre-gl"). `map.dragPan instanceof DragPanHandler` is true on a map of this entry, and likewise for
+ * `scrollZoom`, `doubleClickZoom`, `dragRotate`, `keyboard`, `boxZoom`, `touchPitch`, `touchZoomRotate` and
+ * `cooperativeGestures`. The classes cannot make a working handler: `new` and the methods of an instance warn once in
+ * the development build and do nothing. `TwoFingersTouchZoomHandler` and `TwoFingersTouchRotateHandler` are parts of
+ * `touchZoomRotate` in MapLibre GL JS that this library does not have, so `instanceof` is false for every object.
+ */
+const inertWarned = new Set<string>();
+const inert = (handlerName: string, call: string) => {
+    if (__DEV__ && !inertWarned.has(handlerName)) { inertWarned.add(handlerName); console.warn(`[map-jr-gl] E1925 ${call}: this class of MapLibre GL JS exists for instanceof checks only, so it has no effect. Use map.dragPan, map.scrollZoom and the other handlers of the map.`); }
+};
+const handlerClass = (handlerName: string, tag?: string) => class {
+    _handler = tag;
+    constructor() { inert(handlerName, `new ${handlerName}()`); }
+    static [Symbol.hasInstance](x: any) { return !!tag && x?._handler === tag; }
+    enable() { inert(handlerName, `${handlerName}.enable()`); }
+    disable() { inert(handlerName, `${handlerName}.disable()`); }
+    isEnabled() { inert(handlerName, `${handlerName}.isEnabled()`); return false; }
+    isActive() { inert(handlerName, `${handlerName}.isActive()`); return false; }
+} as unknown as new () => InteractionHandler;
+export type DragPanHandler = InteractionHandler;
+export type DragRotateHandler = InteractionHandler;
+export type DoubleClickZoomHandler = InteractionHandler;
+export type KeyboardHandler = InteractionHandler;
+export type ScrollZoomHandler = InteractionHandler;
+export type BoxZoomHandler = InteractionHandler;
+export type CooperativeGesturesHandler = InteractionHandler;
+export type TwoFingersTouchPitchHandler = InteractionHandler;
+export type TwoFingersTouchRotateHandler = InteractionHandler;
+export type TwoFingersTouchZoomHandler = InteractionHandler;
+export type TwoFingersTouchZoomRotateHandler = InteractionHandler;
+export const DragPanHandler = handlerClass('DragPanHandler', 'dragPan');
+export const DragRotateHandler = handlerClass('DragRotateHandler', 'dragRotate');
+export const DoubleClickZoomHandler = handlerClass('DoubleClickZoomHandler', 'doubleClickZoom');
+export const KeyboardHandler = handlerClass('KeyboardHandler', 'keyboard');
+export const ScrollZoomHandler = handlerClass('ScrollZoomHandler', 'scrollZoom');
+export const BoxZoomHandler = handlerClass('BoxZoomHandler', 'boxZoom');
+export const CooperativeGesturesHandler = handlerClass('CooperativeGesturesHandler', 'cooperativeGestures');
+export const TwoFingersTouchPitchHandler = handlerClass('TwoFingersTouchPitchHandler', 'touchPitch');
+export const TwoFingersTouchZoomRotateHandler = handlerClass('TwoFingersTouchZoomRotateHandler', 'touchZoomRotate');
+export const TwoFingersTouchRotateHandler = handlerClass('TwoFingersTouchRotateHandler');
+export const TwoFingersTouchZoomHandler = handlerClass('TwoFingersTouchZoomHandler');
+/** The style of a map in MapLibre GL JS. `map.style` is not available here, so `instanceof Style` is false for every object, and `new Style()` warns once in the development build. */
+export class Style { constructor() { inert('Style', 'new Style()'); } }
+/** A source type of MapLibre GL JS is a class that the worker and the page share, and this library has no such classes, so a call warns once in the development build and adds nothing. */
+let sourceTypeWarned = 0;
+export const addSourceType = (type: string, _sourceType?: unknown): Promise<void> => {
+    if (__DEV__ && !sourceTypeWarned++) console.warn(`[map-jr-gl] E1926 addSourceType("${type}"): custom source types are not supported, so no source of this type works. Use a "geojson" source or addProtocol() for the data.`);
+    return Promise.resolve();
+};
 /** MapLibre GL JS starts its workers ahead of the first map. This library starts them with the first map, so this does nothing. */
 export const prewarm = () => {};
 /** Does nothing, as `prewarm` does nothing. */
@@ -380,7 +445,7 @@ export default {
     GPUInitializationError,
     Map, MapLibreMap: Map, Point, MercatorCoordinate, InteractionHandler, LngLat, LngLatBounds, addProtocol, removeProtocol, Marker, Popup, configure: set, Hash, config, Evented, EXTENT,
     GeoJSONSource, VectorTileSource, RasterTileSource, RasterDEMTileSource, ImageSource, VideoSource, CanvasSource, Event,
-    GeolocateEvent, AJAXError, EdgeInsets, prewarm, clearPrewarmedResources,
+    GeolocateEvent, AJAXError, EdgeInsets, addSourceType, prewarm, clearPrewarmedResources,
     AttributionControl, NavigationControl, ScaleControl, FullscreenControl, GeolocateControl, TerrainControl, LogoControl, GlobeControl,
     addProjection, removeProjection, importScriptInWorkers,
     supported, getVersion, setWorkerUrl, getWorkerUrl, setWorkerCount, getWorkerCount, setMaxParallelImageRequests, getMaxParallelImageRequests, setRTLTextPlugin, getRTLTextPluginStatus,

@@ -732,6 +732,8 @@ export class Map extends CoreMap {
             set();
             this.once('remove', () => el.classList.remove('maplibregl-' + name));
         }
+        // (`instanceof DragPanHandler` and the other classes of maplibre-compat.ts read this tag.)
+        for (const k of ['dragPan', 'scrollZoom', 'doubleClickZoom', 'dragRotate', 'touchZoomRotate', 'touchPitch', 'keyboard', 'boxZoom', 'cooperativeGestures'] as const) (this[k] as {_handler?: string})._handler = k;
         if (typeof o.style === 'string') this.styleUrl = o.style;
         if (o.maxBounds) this.setMaxBounds(o.maxBounds);
         if (o.cooperativeGestures) this.cooperativeGestures.enable();
@@ -1285,11 +1287,11 @@ export class Map extends CoreMap {
     get style() {
         // A granularity as in MapLibre GL JS: [base, min], and the number of segments of a tile at zoom z.
         const g = (base: number, min: number) => ({getGranularityForZoomLevel: (z: number) => Math.max(Math.floor(base / (1 << z)), min, 1)}),
-            globe = (this.getProjection() as {type?: unknown} | undefined)?.type === 'globe';
+            globe = (this.rawStyle?.projection as {type?: unknown} | undefined)?.type === 'globe';
         const subdivisionGranularity = globe ? {fill: g(128, 2), line: g(512, 0), tile: g(128, 32), stencil: g(128, 1), circle: 3}
             : {fill: g(0, 0), line: g(0, 0), tile: g(0, 0), stencil: g(0, 0), circle: 1};
         const tileManagers = Object.fromEntries(Object.entries(this.resolved?.sources ?? {}).map(([id, s]) => [id, {_source: {id, type: s.type, vectorLayerIds: s.layerIds}}]));
-        return {_loaded: this.ready, projection: {subdivisionGranularity}, tileManagers, sourceCaches: tileManagers, updateImage: (name: string, image: Parameters<CoreMap['addImage']>[1]): void => { this.updateImage(name, image); }};
+        return {getProjection: () => this.rawStyle?.projection, _loaded: this.ready, projection: {subdivisionGranularity}, tileManagers, sourceCaches: tileManagers, updateImage: (name: string, image: Parameters<CoreMap['addImage']>[1]): void => { this.updateImage(name, image); }};
     }
     /** For wrappers that read the private `transform` of MapLibre GL JS: `center`, `zoom`, `bearing`, `pitch`, `roll`, `elevation` and `isPaddingEqual`, as a copy of the camera. */
     get transform() {
