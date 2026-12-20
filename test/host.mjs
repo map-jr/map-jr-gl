@@ -5725,7 +5725,7 @@ for (const renderer of renderers) {
 
         // A new size of the container changes `state.moving` and `state.idle` of a map with plugins as it does for a map
         // without plugins (no `movestart` and `moveend` of the compat entry), and the plugin still hears `resize` (#267).
-        const resized = await page.evaluate(async renderer => {
+        const pluginResized = await page.evaluate(async renderer => {
             const t = window.t, {plugin} = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
             const wait = ms => new Promise(r => setTimeout(r, ms));
             const div = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:700px;height:500px'}));
@@ -5743,10 +5743,10 @@ for (const renderer of renderers) {
             return {plain: await run(false), plug: await run(true)};
         }, renderer);
         check(`[${renderer}] a map with plugins keeps state.moving and state.idle on a resize of the container as a map without plugins does, and the plugin hears resize (#267)`,
-            resized.plug.start === resized.plain.start && resized.plug.after === resized.plain.after && resized.plug.after === '' && resized.plug.heard, JSON.stringify(resized));
+            pluginResized.plug.start === pluginResized.plain.start && pluginResized.plug.after === pluginResized.plain.after && pluginResized.plug.after === '' && pluginResized.plug.heard, JSON.stringify(pluginResized));
 
         // A plugin that throws in the first description: createMap removes the map (canvas, classes, controls) before the error goes on (#267).
-        const thrown = await page.evaluate(async renderer => {
+        const pluginThrown = await page.evaluate(async renderer => {
             const t = window.t, {plugin} = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:300px'}));
             let error = '';
@@ -5756,7 +5756,7 @@ for (const renderer of renderers) {
             el.remove();
             return out;
         }, renderer);
-        check(`[${renderer}] a plugin that throws in the first description leaves no map in the container, and the error goes on (#267)`, thrown.error === 'boom' && thrown.children === 0 && thrown.className === '', JSON.stringify(thrown));
+        check(`[${renderer}] a plugin that throws in the first description leaves no map in the container, and the error goes on (#267)`, pluginThrown.error === 'boom' && pluginThrown.children === 0 && pluginThrown.className === '', JSON.stringify(pluginThrown));
 
         // 4b. An SVG image without a viewBox has the size of its width and height attributes (#175): a 9×9 image that
         // replaces a 40×40 one under the same name is drawn at 9×9 centred on its anchor, and the 40×40 one is not cropped.
