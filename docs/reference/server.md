@@ -877,7 +877,8 @@ renderFirstView(
 
 Returns a [`FirstViewResult`](#firstviewresult). Its `html` is the first view of a map: the SVG of `renderToSVG`, and
 the attribution in a box at the bottom right. With `controls`, it also has the controls of the map and their style
-sheet. With `picture: false`, it has no SVG (see [Without the picture](#without-the-picture)). Put `html` into the element of the map, which needs a `position` that is not `static`.
+sheet. With `picture: false`, it has no SVG (see [Without the picture](#without-the-picture)). Put `html` into the element
+of the map, which needs a `position` that is not `static`.
 
 The SVG of a first view has coarser shapes than that of `renderToSVG`, because its bytes are in the page. A fill or
 fill-extrusion layer gets `simplify: 3` and `minSize: 8`, and a line layer gets `simplify: 2`, where `renderToSVG` and
