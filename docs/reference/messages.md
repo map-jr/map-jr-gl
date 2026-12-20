@@ -3377,6 +3377,14 @@ createMap(): no element with the id "<container>".
 getSource("<id>").setClusterOptions(options): "options" must be an object with cluster, clusterMaxZoom or clusterRadius.
 ```
 
+## E267
+
+`Error` `Main API` `Development build only`
+
+```text
+plugins: a plugin was added after the map was made, and this map was not made for plugins, so the plugin is not added. Put a plugin into the first description, or make the map again.
+```
+
 ## E2867
 
 `Warning` `Main API` `Development build only`
@@ -3395,6 +3403,22 @@ styles(): "<key>" is not an option of an entry, so it has no effect. To give an 
 
 ```text
 sources.<source id>.geometrySeed: <written> is not true, false or the name of a property, so the features of the source get no seed. Write "geometrySeed": true for the property "$seed", or the name of a property, such as "geometrySeed": "tone".
+```
+
+## E10267
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E10267 https://map-jr.org/e/10267
+```
+
+`Development build`
+
+```text
+plugin(): the argument is not a plugin. Pass an object with onAdd and onRemove methods, or a function that receives the map, as plugin(map => { … return () => { … }; }).
 ```
 
 ## E12967

@@ -426,6 +426,7 @@ them.
 | `prewarm()`, `clearPrewarmedResources()` | They do nothing. |
 | `GPUInitializationError` | The error of the `error` event when the map cannot start. The constructor does not throw it. |
 | `MapLibreMap` | Another name of `Map`. |
+| `plugin(target, options?)` | Only in this library: an item for `plugins` of the description of `@map-jr/map-jr-gl`. See [`plugin()`](#plugin). |
 | `InteractionHandler` | Only in this library: the class of `map.dragPan` and the other handlers. |
 | The default export | An object with the same names, for code that writes `import maplibregl from 'maplibre-gl'`. |
 
@@ -440,6 +441,49 @@ true when the source has the type `geojson`, and likewise for `vector`, `raster`
 
 `new Event(type, data)` makes an object with the members of `data` and `type`, to pass to `fire`, as in MapLibre GL
 JS. The events that the map fires are plain objects, so `instanceof Event` is false for them.
+
+### `plugin()`
+
+`plugin(target, options?)` makes an item for [`plugins`](description.md#plugins) of the description of the main
+API, `@map-jr/map-jr-gl`, from a plugin for MapLibre GL JS. The map of such a description gives the plugin a `Map` of
+this entry. `target` is one of two things:
+
+- An object with `onAdd(map)` and `onRemove(map)`, as deck.gl `MapboxOverlay` and `@mapbox/mapbox-gl-draw` are. The
+  map calls them as `addControl` and `removeControl` do, and puts the element that `onAdd` returns into a corner.
+- A function that receives the map and returns the function that removes the plugin, for a plugin that is not a
+  control, such as terra-draw.
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `key` | `string` | the object or the function | The identity of the plugin. Give a `key` to a function that the code makes again in each render. |
+| `position` | `'top-left' \| 'top-right' \| 'bottom-left' \| 'bottom-right'` | `getDefaultPosition()` of the plugin, or `'top-right'` | The corner of the element that `onAdd` returns. |
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+import {plugin} from '@map-jr/map-jr-gl/maplibre-compat';
+import {TerraDraw, TerraDrawPolygonMode} from 'terra-draw';
+import {TerraDrawMapLibreGLAdapter} from 'terra-draw-maplibre-gl-adapter';
+
+createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  plugins: [
+    plugin(
+      map => {
+        const draw = new TerraDraw({
+          adapter: new TerraDrawMapLibreGLAdapter({map}),
+          modes: [new TerraDrawPolygonMode()],
+        });
+        draw.start();
+        draw.setMode('polygon');
+        return () => draw.stop();
+      },
+      {key: 'terra-draw'},
+    ),
+  ],
+});
+```
+
+A `target` that is neither an object with `onAdd` nor a function throws `E10267`.
 
 ### AJAXError, EdgeInsets and GeolocateEvent
 

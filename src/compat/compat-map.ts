@@ -975,7 +975,7 @@ export class Map extends CoreMap {
         return super.addLayer(one, beforeId);
     }
     /** As in MapLibre GL JS, a GeoJSON source without `buffer` keeps 128 pixels around each tile (the main entry keeps 16). */
-    protected geojsonBuffer() { return 128; }
+    protected geojsonBuffer(): number | undefined { return 128; }
     // (A vector source without `sparse` is not sparse, as in the style specification and MapLibre GL JS; #4316.)
     protected sparse() { return false; }
     /** As in MapLibre GL JS, a raster layer without `raster-fade-duration` fades a tile in over 300 ms (the main entry shows it at once). */

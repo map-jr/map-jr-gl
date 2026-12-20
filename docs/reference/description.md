@@ -42,6 +42,7 @@ const map = createMap('map', {
 | [`images`](#images) | `Record<string, ImageInput> \| null` | | Images for `icon-image` and the pattern properties of style layers, by name: an SVG document as a string, the URL of an image, or `{image, width, height}`. |
 | [`sprite`](#sprite) | [`SpriteInput`](#spriteinput)`[] \| null` | | Sprites to add to the sprite of the style, as `[{id: 'pins', url: 'https://example.com/sprites/pins'}]`. |
 | [`controls`](#controls) | `ControlSpec[] \| null` | | Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. |
+| [`plugins`](#plugins) | `PluginSpec[] \| null` | | Plugins for MapLibre GL JS, each made with `plugin()` of `@map-jr/map-jr-gl/maplibre-compat`, for example `[plugin(new MapboxOverlay({layers}))]`. |
 | [`projection`](#projection) | `ProjectionSpecification \| null` | | The projection in place of the `projection` of the style, as `{type: 'globe'}`: `type` is a built-in name, such as `equal-earth` or `albers`, or a name of `addProjection` (`EPSG:3413`). |
 | [`globalState`](#globalstate) | `Record<string, unknown> \| null` | | Values for the `global-state` expressions of the style, by name, for example `{season: 'winter'}`. |
 | [`interactiveLayers`](#interactivelayers) | `InteractiveLayer[] \| null` | | The style layers that respond to the pointer: their features appear in [`state.hover`](state.md#mapstate) and in `onClick`. |
@@ -1396,6 +1397,53 @@ createMap('map', {
 ```
 
 See [Controls](controls.md) for the functions and their options.
+
+## `plugins`
+
+`plugins` is the list of the plugins for MapLibre GL JS that the map runs, such as deck.gl `MapboxOverlay`,
+`@mapbox/mapbox-gl-draw` and terra-draw. Create each item with
+[`plugin()`](maplibre-compat.md#plugin) of `@map-jr/map-jr-gl/maplibre-compat`. Each plugin receives a map with the
+members of a map of MapLibre GL JS, the `Map` of the compat entry.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+import {plugin} from '@map-jr/map-jr-gl/maplibre-compat';
+import {MapboxOverlay} from '@deck.gl/mapbox';
+import {ScatterplotLayer} from '@deck.gl/layers';
+
+const overlay = new MapboxOverlay({layers: []});
+createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [-74.0065, 40.7085], zoom: 13},
+  plugins: [plugin(overlay)],
+});
+// deck.gl changes its layers itself: the description stays the same.
+overlay.setProps({
+  layers: [
+    new ScatterplotLayer({
+      id: 'points',
+      data: [{position: [-74.0065, 40.7085]}],
+      getPosition: d => d.position,
+      getRadius: 100,
+      getFillColor: [230, 50, 50],
+    }),
+  ],
+});
+```
+
+- **The first description decides.** Only a map whose first description has a plugin can run plugins. A plugin in a
+  later description of a map that was made without one is not added: the development build reports `E267` as an
+  error (to `onError`, or to the console), and the production build says nothing. Put the plugin into the first description, or make the map again.
+- **Identity.** A plugin stays on the map while each new description has an item with the same `key`, or with the same
+  object or function when `plugin()` has no `key`. An item with the same `key` keeps its first target, so a new
+  target needs a new `key`. The map calls `onRemove`, or the function that the plugin
+  returned, when the plugin leaves the list and when the map is destroyed.
+- **The map keeps the behavior of `@map-jr/map-jr-gl`.** The defaults of the main entry stay: a raster tile shows at
+  once, a GeoJSON source has a buffer of 16 pixels, `queryFeatures` answers with the current style, a glyph file that
+  fails is an `error`, the attribution is compact only on a narrow map, and a gesture does not snap the map to north.
+  The elements of the map also get the `maplibregl-*` class names, which the stylesheets of plugins select by.
+- **A map without plugins does not change.** The code of the compat entry loads only on a page that imports
+  `plugin()`.
 
 ## `projection`
 

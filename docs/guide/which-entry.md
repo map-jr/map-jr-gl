@@ -14,7 +14,9 @@ compat entry, which has the API of MapLibre GL JS. The adapters for Vue, Nuxt, R
 | Code or plugins written for MapLibre GL JS | The compat entry | `@map-jr/map-jr-gl/maplibre-compat` |
 
 Use the main API or its adapter when you start a new application. Use the compat entry when you have code or a plugin
-for MapLibre GL JS that you want to keep.
+for MapLibre GL JS that you want to keep. A plugin that adds to the map, such as deck.gl `MapboxOverlay` or a draw tool,
+also runs in the main API and its adapters through [`plugins`](../reference/description.md#plugins) of the
+description.
 
 ## The main API and its adapters
 

@@ -298,10 +298,13 @@ for (const how of ['default URLs', 'plain workerUrl', 'blob: workerUrl', '<map-j
 // The .js and .compat.js forms of the examples run as they are written: each is the module script of a bare page with
 // <div id="map"> and an import map, and reaches idle with no page error (#1156). The route appends only
 // `window.map = map` so that the test can read the map.
+// (The example `plugins` imports deck.gl and terra-draw, which are not packages of the project: its forms run on the
+// harness page when `node test/conformance/plugins.mjs` has installed them, and plugins.mjs --main runs the plugins; #267.)
+const otherPackages = /^plugins\./;
 {
     const {readdirSync, readFileSync} = await import('node:fs');
     const imports = {'@map-jr/map-jr-gl': '/dist/map-jr-gl.js', '@map-jr/map-jr-gl/maplibre-compat': '/dist/map-jr-gl-maplibre-compat.js', '@map-jr/map-jr-gl/controls': '/dist/controls.js'};
-    for (const file of readdirSync(new URL('../examples/', import.meta.url)).filter(f => f.endsWith('.js')).sort()) {
+    for (const file of readdirSync(new URL('../examples/', import.meta.url)).filter(f => f.endsWith('.js') && !otherPackages.test(f)).sort()) {
         const page = await browser.newPage({viewport: {width: 800, height: 600}}), errors = [], requests = watchRequests(page);
         page.on('pageerror', e => errors.push(e.message));
         await page.route(`**/example-page/${file}`, r => r.fulfill({contentType: 'text/javascript', body: readFileSync(new URL(`../examples/${file}`, import.meta.url), 'utf8') + '\nwindow.map = map;\n'}));
@@ -332,7 +335,7 @@ for (const how of ['default URLs', 'plain workerUrl', 'blob: workerUrl', '<map-j
             b.onLoad({filter: /\.svelte$/}, args => ({contents: compile(readFileSync(args.path, 'utf8'), {filename: args.path, generate: 'client', css: 'injected'}).js.code, loader: 'js', resolveDir: path.dirname(args.path)}));
         },
     };
-    const files = readdirSync(dir).filter(f => (f.endsWith('.html') && f !== 'run.html') || f.endsWith('.svelte')).sort();
+    const files = readdirSync(dir).filter(f => ((f.endsWith('.html') && f !== 'run.html') || f.endsWith('.svelte')) && !otherPackages.test(f)).sort();
     for (const file of files) {
         let body;
         if (file.endsWith('.html')) {
