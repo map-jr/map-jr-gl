@@ -1091,6 +1091,72 @@ for (const renderer of renderers) {
         check(`[${renderer}] the standalone queryElevation of the main entry reads the page's protocol and agrees with the map's queryElevation (#4435)`,
             Array.isArray(standalone) && standalone[0] === 1000 && standalone[1] === 1000 && standalone[2] === 13 && standalone[3] === '© DEM', JSON.stringify(standalone));
 
+        // #4438: the map's queryElevation takes a LineString and gives the profile of the standalone queryElevation on the
+        // same source. The route crosses DEM tiles outside the view; each tile has its own heights, which rise across it.
+        const route = await page.evaluate(async renderer => {
+            const lib = window.t.lib, asked = new Set();
+            lib.addProtocol('demr', async ({url}) => {
+                const [, z, x, y] = url.match(/(\d+)\/(\d+)\/(\d+)$/).map(Number), c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+                asked.add(`${z}/${x}/${y}`);
+                // Terrarium: (R * 256 + G + B / 256) - 32768 m, so a column of pixels is 1 m higher than the one before it and each tile column 256 m.
+                for (let i = 0; i < 256; i++) { g.fillStyle = `rgb(${128 + x % 8},${i},0)`; g.fillRect(i, 0, 1, 256); }
+                return {data: await new Promise(r => c.toBlob(b => b.arrayBuffer().then(r), 'image/png'))};
+            });
+            const src = {type: 'raster-dem', tiles: ['demr://dem/{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, maxzoom: 6, attribution: '© DEM'};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const host = lib.createMap(el, {style: {version: 8, sources: {other: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}, dem: src}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]}, initialView: {center: [0, 0], zoom: 6}, renderer, attribution: false});
+            try {
+                const line = {type: 'LineString', coordinates: [[0, 0], [9, 2], [20, 5]]};
+                const mine = await host.queryElevation(line, {spacing: 20000});
+                const {type, ...source} = src, theirs = await lib.queryElevation(source, line, {spacing: 20000});
+                const list = await host.queryElevation(line.coordinates);
+                const east = host.unproject([300, 100])[0], tiles = new Set(mine.positions.map(p => Math.floor((p[0] + 180) / 360 * 64)));
+                const unknown = await host.queryElevation(line, {source: 'none'}).then(() => 'resolved', e => String(e?.message ?? e));
+                return {same: JSON.stringify(mine) === JSON.stringify(theirs), samples: mine.positions.length, nulls: mine.positions.filter(p => p[2] === null).length,
+                    end: Math.round(mine.distances.at(-1)), ascent: Math.round(mine.ascent), tiles: tiles.size, east, far: asked.has('6/35/31'), zoom: mine.zoom, attribution: mine.attribution.join(),
+                    list: [...list].map(Math.round), vertices: [0, null, mine.positions.length - 1].map((i, k) => Math.round(k === 1 ? list[1] : mine.positions[i][2])), errors: mine.errors.length,
+                    point: Math.round(await host.queryElevation([0.5, 0])), unknown};
+            } catch (e) { return String(e?.stack ?? e); } finally { host.destroy(); el.remove(); lib.removeProtocol('demr'); }
+        }, renderer);
+        check(`[${renderer}] queryElevation of a map takes a LineString and gives the profile of the standalone queryElevation, with tiles outside the view (#4438)`,
+            route.same && route.samples > 100 && route.nulls === 0 && route.tiles >= 3 && route.east < 5 && route.far && route.zoom === 6 && route.attribution === '© DEM' && route.errors === 0
+            && route.list.length === 3 && route.list[0] === route.vertices[0] && route.list[2] === route.vertices[2] && typeof route.point === 'number' && String(route.unknown).startsWith('[map-jr-gl] E4438'), JSON.stringify(route));
+
+        // #4438: a style by URL in a subfolder has a relative `tiles`, which the map joins to the address of the style: the route form
+        // asks for the same tiles as the one-point form (a first version asked for them relative to the page). A style by URL that
+        // fails to load rejects the call, and a destroyed map aborts the requests of a call.
+        const demAsked = [];
+        await page.route('**/demsub/**', async r => {
+            const url = r.request().url();
+            if (url.endsWith('/missing.json')) return r.fulfill({status: 404, body: 'not found'});
+            if (url.endsWith('/style.json')) return r.fulfill({json: {version: 8, sources: {dem: {type: 'raster-dem', tiles: ['tiles/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 4}}, layers: [{id: 'bg', type: 'background'}]}});
+            demAsked.push(url);
+            return r.fulfill({body: Buffer.from(solidPNG(256, [130, 5, 0])), contentType: 'image/png'});
+        });
+        const relative = await page.evaluate(async renderer => {
+            const lib = window.t.lib, make = style => lib.createMap(document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'})), {style, initialView: {center: [0, 0], zoom: 3}, renderer, attribution: false});
+            const out = {}, wait = (p, ms = 6000) => Promise.race([p.then(v => ({ok: v}), e => ({err: String(e?.message ?? e)})), new Promise(r => setTimeout(() => r({err: 'timeout'}), ms))]);
+            const map = make('/demsub/style.json');
+            try {
+                out.route = await wait(map.queryElevation({type: 'LineString', coordinates: [[0, 0], [5, 5]]}));
+                out.one = await wait(map.queryElevation([0, 0]));
+                const slow = map.queryElevation({type: 'LineString', coordinates: [[0, 0], [60, 40]]}, {spacing: 50000});
+                map.destroy();
+                out.destroyed = await wait(slow);
+            } finally { map.destroy(); }
+            const failing = make('/demsub/missing.json');
+            out.failed = await wait(failing.queryElevation([[0, 0]]));
+            out.failedAgain = await wait(failing.queryElevation([[0, 0]]));
+            failing.destroy();
+            return out;
+        }, renderer);
+        await page.unroute('**/demsub/**');
+        const dsub = relative.route.ok?.positions?.map(p => Math.round(p[2]));
+        check(`[${renderer}] queryElevation of a map reads a relative "tiles" of a style by URL as the map does, and rejects for a style that failed (#4438)`,
+            dsub?.length >= 2 && dsub.every(h => h === 517) && relative.one.ok === 517 && demAsked.length > 0 && demAsked.every(u => u.includes('/demsub/tiles/'))
+            && String(relative.destroyed.err).startsWith('[map-jr-gl] E24438')
+            && [relative.failed, relative.failedAgain].every(r => String(r.err).startsWith('[map-jr-gl] E34438')), JSON.stringify({relative, asked: demAsked.slice(0, 4)}));
+
         // 3b. `projection` of the description (#463): it takes the place of the projection of the style, `null` gives the
         // projection of the style back, the same content does nothing, and the control `globe()` switches it.
         const projection = await page.evaluate(async renderer => {
@@ -2599,6 +2665,33 @@ for (const renderer of renderers) {
             && Math.abs(a.start - 54) < 4 && Math.abs(a.end - 146) < 4 && a.mid1 > a.start + 10 && a.mid2 > a.mid1 + 10 && a.end > a.mid2 + 10
             && a.lng1 < 7 && a.lng1 > -7 && a.lng2 < a.lng1 - 1 && a.lng2 > -7.5 && a.idleWhile && a.shot > -7 && Math.abs(a.lng3 + 8) < 0.01 && Math.abs(a.follow - 100) < 2
             && a.endedBefore === 0 && a.ended === 1 && Math.abs(a.lng4 - 20) < 0.01, JSON.stringify(a));
+        // A paint loop stops while the page is hidden and runs again when it shows (`visibilitychange`, #688). The page is
+        // hidden by a replaced `document.hidden`, as the headless browser cannot hide a page. (The first frame after a hide
+        // can be one that was already on its way, so a count of 1 is allowed.)
+        const hiding = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:99'}));
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const set = h => { Object.defineProperty(document, 'hidden', {configurable: true, get: () => h}); document.dispatchEvent(new Event('visibilitychange')); };
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                data: {dot: {type: 'Point', coordinates: [0, 0]}}, layers: [{id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 12, 'circle-color': '#f00'}}],
+                animations: [{layer: 'dot', paint: {'circle-radius': [4, 14]}, duration: 400, repeat: 'alternate'}]});
+            let frames = 0;
+            host.listen('render', () => { frames++; });
+            // Waits for the count to grow by `n`, or for `ms`: a frame can come late on a loaded runner.
+            const grow = async (n, ms) => { const from = frames, end = performance.now() + ms; while (frames - from < n && performance.now() < end) await wait(50); return frames - from; };
+            await host.once('idle');
+            const running = await grow(5, 8000);
+            set(true);
+            await wait(500);
+            const hidden = await grow(5, 1500);
+            set(false);
+            const resumed = await grow(5, 8000);
+            set(true);
+            host.destroy(); // (a map that is removed while the page is hidden leaves no listener)
+            set(false); el.remove(); delete document.hidden;
+            return {running, hidden, resumed};
+        }, renderer);
+        check(`[${renderer}] a paint loop of animations draws no frame while the page is hidden and draws again when it shows (#688)`, hiding.running >= 5 && hiding.hidden <= 1 && hiding.resumed >= 5, JSON.stringify(hiding));
         // The paint property line-dash-offset of this library (#4362), in line widths: a dashed line (width 8, dasharray
         // [2, 2], a period of 32 px) moves its dashes toward the end of the line with no tile work, a transition moves them
         // through the values between, and a loop of `animations` moves them. The compat entry draws it too (#4362, the owner's
@@ -8150,6 +8243,61 @@ else {
         check('a first visit to text that needs more than the glyph atlas fills the atlas once: it draws no more glyphs than a later visit (#4904)',
             r.idles.every(Boolean) && r.later > 3000 && r.first <= r.later * 1.1, JSON.stringify(r));
     } catch (e) { check('a first visit to text that needs more than the glyph atlas: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
+// A change of the text of a view whose text does not fit in the glyph atlas (#4907): a new `text-field`, new data and a
+// new font each show labels at idle, without a camera move. (Before, the atlas kept the glyphs of the old text, and the
+// new text waited for room until the camera moved: the map was idle with no label.) The check reads the share of cells
+// of 30 px with ink, until it is at least half of the share before the change, or for 30 s.
+if (glyphAtlasSkip) skip('a change of the text of a view that needs more than the glyph atlas (#4907)', glyphAtlasSkip);
+else for (const renderer of ['main', 'worker']) {
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        const r = await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.dev.js');
+            const features = salt => {
+                const list = [];
+                for (let i = 0; i < 900; i++) {
+                    let text = '';
+                    for (let k = 0; k < 10; k++) text += String.fromCodePoint(0x4E00 + i * 10 + k + salt);
+                    list.push({type: 'Feature', properties: {t: text}, geometry: {type: 'Point', coordinates: [(i % 25 - 12) * 0.004, (Math.floor(i / 25) - 18) * 0.002]}});
+                }
+                return {type: 'FeatureCollection', features: list};
+            };
+            const style = (salt, layout) => ({version: 8, sources: {p: {type: 'geojson', data: features(salt)}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type: 'symbol', source: 'p', layout: {'text-field': ['get', 't'], 'text-size': 10, 'text-padding': 2, ...layout}}]});
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
+            const spec = {style: style(0, {}), renderer, initialView: {center: [0, 0], zoom: 12}, attribution: false};
+            const host = lib.createMap(el, spec);
+            const idle = () => Promise.race([new Promise(r => { if (host.state.get().idle) r(true); const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(true); } }); }), new Promise(r => setTimeout(() => r(false), 60000))]);
+            const inked = async () => {
+                const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                const {data: d, width, height} = g.getImageData(0, 0, bmp.width, bmp.height);
+                let cells = 0, ink = 0;
+                for (let y = 0; y + 30 <= height; y += 30) for (let x = 0; x + 30 <= width; x += 30) {
+                    cells++;
+                    find: for (let yy = y; yy < y + 30; yy++) for (let xx = x; xx < x + 30; xx++) if (d[(yy * width + xx) * 4] < 128) { ink++; break find; }
+                }
+                return +(ink / cells).toFixed(2);
+            };
+            const first = await idle(), before = await inked(), after = {};
+            // (Each change has new glyphs: two letters after each label, then other ideographs, then another font.)
+            for (const [name, changed] of [['text-field', style(0, {'text-field': ['concat', ['get', 't'], 'ab']})], ['data', style(9000, {})], ['font', style(9000, {'text-font': ['serif']})]]) {
+                host.update({...spec, style: changed});
+                const end = performance.now() + 30000;
+                let ink = 0;
+                while (performance.now() < end && (ink = await inked()) < before / 2) await new Promise(r => setTimeout(r, 200));
+                after[name] = {ink, idle: await idle()};
+            }
+            host.destroy(); el.remove();
+            return {first, before, after};
+        }, renderer);
+        check(`[${renderer}] a new text-field, new data and a new font in a view whose text needs more than the glyph atlas each show labels without a camera move (#4907)`,
+            r.first && r.before > 0.2 && Object.values(r.after).every(a => a.idle && a.ink >= r.before / 2), JSON.stringify(r));
+    } catch (e) { check(`[${renderer}] a change of the text of a view that needs more than the glyph atlas: the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 

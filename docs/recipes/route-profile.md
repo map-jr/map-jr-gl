@@ -20,6 +20,11 @@ the peaks has the option `attribution`, which wins over the attribution of its T
 For the height of one place, pass a position in place of the route: `await queryElevation(dem, [7.66, 45.98])`
 resolves to `{height, attribution, errors}`, and `height` is `null` where the tile has no data.
 
+A map of `@map-jr/map-jr-gl` gives the same profile from a `raster-dem` source of its style:
+`await map.queryElevation(route, {spacing: 50})` resolves to the same `ElevationProfile`, and the option `source`
+names the source (default the first `raster-dem` source of the style). See
+[Elevation profile of a route](../reference/map.md#elevation-profile-of-a-route).
+
 <!-- example:route-profile:start -->
 **Map Jr**
 

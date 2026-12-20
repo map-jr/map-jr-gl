@@ -1094,6 +1094,11 @@ export class GlyphAtlas extends BaseShaper {
                 const m = ctx.measureText(text);
                 this.seen(text);
                 width = m.width / r;
+                // Chromium hints text and then rounds each advance to whole pixels (27 for "á" in Noto Sans at 48 px in the render
+                // job of CI, where the font has 26.54), which moved the glyphs of a label by up to half a pixel. The advance of a
+                // grapheme is measured without hinting, as a glyph file has it; the glyph is still drawn as the browser draws text
+                // (#3960). An ideograph is as wide as the em, which hinting does not change.
+                if (!complex && !IDEOGRAPH.test(text)) { ctx.textRendering = 'geometricPrecision'; width = ctx.measureText(text).width / r; ctx.textRendering = 'auto'; }
                 left = Math.ceil(m.actualBoundingBoxLeft); top = Math.ceil(m.actualBoundingBoxAscent);
                 gw = Math.max(0, left + Math.ceil(m.actualBoundingBoxRight)); gh = Math.max(0, top + Math.ceil(m.actualBoundingBoxDescent));
                 // Keep only the numbers and font, never the browser's TextMetrics or a place in the atlas.

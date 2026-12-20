@@ -1459,7 +1459,7 @@
 "text-color/transparent": "near",
 "text-field/formatted": "match",
 "text-field/formatted-arabic": "near",
-"text-field/formatted-grapheme-sections": "near",
+"text-field/formatted-grapheme-sections": "match",
 "text-field/formatted-images": "match",
 "text-field/formatted-images-constant-size": "match",
 "text-field/formatted-images-line": "match",

@@ -28,7 +28,7 @@ const stop = map.state.subscribe(
 |---|---|---|
 | `get` | `() => T` | Returns the current value. |
 | `subscribe` | `(fn: (value: T) => void) => () => void` | Calls `fn` after each change. |
-| `subscribe` | `<S>(select: (value: T) => S, fn: (part: S, value: T) => void) => () => void` | Calls `fn` after each change. |
+| `subscribe` | `<S>(select: (value: T) => S, fn: (part: S, value: T) => void) => () => void` | Calls `fn` when the part that `select` returns has changed (compared with `Object.is`). |
 <!-- ref:Readable:end -->
 
 `subscribe` has a second form, with a selector:

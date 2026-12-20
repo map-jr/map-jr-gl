@@ -39,6 +39,8 @@ map.moveTo({zoom: 15, duration: 500});
 | [`setFeatureState`](#setfeaturestate) | `(target: {source: string; sourceLayer?: string; id: number \| string}, state: Record<string, unknown>) => void` | Merges `state` into the feature state of one feature, which `feature-state` expressions read. |
 | [`removeFeatureState`](#removefeaturestate) | `(target: {source: string; sourceLayer?: string; id?: number \| string}, key?: string) => void` | Removes one key of the feature state of a feature, or its whole state when `key` is left out. |
 | [`queryElevation`](#queryelevation) | `(at: Position \| {x: number; y: number}, options?: {source?: string; zoom?: number}) => Promise<number \| null>` | Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, read from the elevation tiles of a `raster-dem` source of the style. |
+| [`queryElevation`](#queryelevation) | `(at: {type: 'LineString'; coordinates: readonly Position[]}, options?: `[`MapElevationOptions`](#mapelevationoptions)`) => Promise<`[`ElevationProfile`](exports.md#limits-and-failures-of-the-standalone-queries)`>` | Returns the elevation profile of a route, read from the tiles of a `raster-dem` source of the style, also the tiles outside the view. |
+| [`queryElevation`](#queryelevation) | `(at: readonly Position[], options?: `[`MapElevationOptions`](#mapelevationoptions)`) => Promise<Elevations>` | Returns the height of the ground at each position of a list, read from the tiles of a `raster-dem` source of the style, also the tiles outside the view. |
 | [`toBlob`](#toblob) | `(type?: string, quality?: number) => Promise<Blob>` | Returns the map as an image once the map is idle, in the size of the canvas in device pixels. |
 | [`clusterExpansionZoom`](#clusterexpansionzoom) | `(sourceId: string, clusterId: number) => Promise<number>` | Returns the zoom level at which a cluster of a GeoJSON source with `cluster: true` divides. |
 | [`clusterChildren`](#clusterchildren) | `(sourceId: string, clusterId: number) => Promise<`[`ClusterFeature`](types.md#clusterfeature)`[]>` | Returns the clusters and points that a cluster divides into at the next zoom level. |
@@ -372,6 +374,8 @@ watchFeatures(
 |---|---|---|---|
 | `listener` **required** | `(features: `[`RenderedFeature`](types.md#renderedfeature)`[]) => void` | | Called with the features at the start and after each change of the result. |
 
+**Returns:** `() => void`. A function that stops the calls.
+
 ```ts
 watchFeatures(
   options: FeatureOptions,
@@ -383,6 +387,8 @@ watchFeatures(
 |---|---|---|---|
 | `options` **required** | [`FeatureOptions`](#featureoptions) | | The options of `queryFeatures`. |
 | `listener` **required** | `(features: `[`RenderedFeature`](types.md#renderedfeature)`[]) => void` | | Called with the features at the start and after each change of the result. |
+
+**Returns:** `() => void`.
 
 ```ts
 watchFeatures(
@@ -398,7 +404,7 @@ watchFeatures(
 | `options` **required** | [`FeatureOptions`](#featureoptions) | | The options of `queryFeatures`. |
 | `listener` **required** | `(features: `[`RenderedFeature`](types.md#renderedfeature)`[]) => void` | | Called with the features at the start and after each change of the result. |
 
-**Returns:** `() => void`. A function that stops the calls.
+**Returns:** `() => void`.
 <!-- ref:MapInstance.watchFeatures:end -->
 
 The result changes when tiles load, when the style changes, and for a place of the screen when the map moves.
@@ -439,6 +445,8 @@ watchSource(
 | `sourceId` **required** | `string` | | The id of a source of the style or of `sources`. |
 | `listener` **required** | `(features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void` | | Called with the features at the start and after each change of the result. |
 
+**Returns:** `() => void`. A function that stops the calls.
+
 ```ts
 watchSource(
   sourceId: string,
@@ -452,6 +460,8 @@ watchSource(
 | `sourceId` **required** | `string` | | The id of a source of the style or of `sources`. |
 | `options` **required** | [`SourceOptions`](#sourceoptions) | | The options of `querySource`. |
 | `listener` **required** | `(features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void` | | Called with the features at the start and after each change of the result. |
+
+**Returns:** `() => void`.
 
 ```ts
 watchSource(
@@ -469,7 +479,7 @@ watchSource(
 | `options` **required** | [`SourceOptions`](#sourceoptions) | | The options of `querySource`. |
 | `listener` **required** | `(features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void` | | Called with the features at the start and after each change of the result. |
 
-**Returns:** `() => void`. A function that stops the calls.
+**Returns:** `() => void`.
 <!-- ref:MapInstance.watchSource:end -->
 
 `watchSource` follows the rules of [`watchFeatures`](#watchfeatures). Its forms are `watchSource(sourceId, listener)`, `watchSource(sourceId, options, listener)` and `watchSource(sourceId, at, options, listener)`.
@@ -620,12 +630,102 @@ queryElevation(
 | `options` | `{source?: string; zoom?: number}` | | `source` is the ID of the `raster-dem` source (default the first one of the style), and `zoom` is the zoom level of its tile (default its `maxzoom`). |
 
 **Returns:** `Promise<number \| null>`. A promise of the height in meters, or of `null` when the tile has no data. It rejects when the style has no `raster-dem` source, or none with the ID of `options.source`.
+
+```ts
+queryElevation(
+  at: {type: 'LineString'; coordinates: readonly Position[]},
+  options?: MapElevationOptions,
+): Promise<ElevationProfile>
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `at` **required** | `{type: 'LineString'; coordinates: readonly Position[]}` | | A GeoJSON `LineString`. |
+| `options` | [`MapElevationOptions`](#mapelevationoptions) | | `source` is the ID of the `raster-dem` source (default the first one of the style), and the other fields are those of `MapElevationOptions`. |
+
+**Returns:** `Promise<`[`ElevationProfile`](exports.md#limits-and-failures-of-the-standalone-queries)`>`. A promise of an `ElevationProfile`. It rejects when the style has no `raster-dem` source, none with the ID of `options.source`, or did not load, when `options.signal` aborts, when every tile failed, and when the map is destroyed first.
+
+```ts
+queryElevation(
+  at: readonly Position[],
+  options?: MapElevationOptions,
+): Promise<Elevations>
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `at` **required** | `readonly Position[]` | | A list of positions, `[lng, lat]`. |
+| `options` | [`MapElevationOptions`](#mapelevationoptions) | | `source` is the ID of the `raster-dem` source (default the first one of the style), and the other fields are those of `MapElevationOptions`. |
+
+**Returns:** `Promise<Elevations>`. A promise of a list of heights in meters (`null` where a tile has no data), with `attribution` and `errors`. It rejects in the cases of the form for a `LineString`.
 <!-- ref:MapInstance.queryElevation:end -->
 
 The height is in meters, and the `exaggeration` of the terrain does not change it. The promise resolves to `null`
 when the elevation tile has no data, and it rejects when the style has no `raster-dem` source, or none with the ID of
 `source`. A `zoom` outside the `minzoom` and `maxzoom` of the source is clamped to them, and a lower `zoom` reads a
 tile that covers more ground with less detail.
+
+### Elevation profile of a route
+
+A GeoJSON `LineString` gives the elevation profile of the route, and a list of positions gives the height at each of
+them. These two forms run the standalone [`queryElevation`](exports.md#queryelevation) with the `raster-dem` source of
+the style, with its `url` and `tiles` joined to the address of the style when they are relative, as the map does. The
+result and the limits are the same:
+
+- A `LineString` gives an [`ElevationProfile`](exports.md#limits-and-failures-of-the-standalone-queries).
+- A call loads at most 256 tiles and has at most 100,000 samples by default.
+- A tile that fails gives `null` heights and an entry in `errors`, and the call rejects when every tile failed.
+
+The call loads each tile that the route needs, in the view or not, through the `transformRequest` of the description
+and the protocols of `addProtocol`. It rejects when the style has no `raster-dem` source, or none with the ID of
+`source`. It also rejects when the style failed to load (a style given by URL that has not loaded yet is waited for),
+when `signal` aborts, and when the map is destroyed, which aborts the requests that the call has open.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const map = createMap(document.getElementById('map'), {
+  style: {
+    version: 8,
+    sources: {
+      dem: {
+        type: 'raster-dem',
+        url: 'https://demotiles.maplibre.org/terrain-tiles/tiles.json',
+        tileSize: 256,
+      },
+    },
+    layers: [{id: 'hills', type: 'hillshade', source: 'dem'}],
+  },
+  initialView: {center: [11.39, 47.27], zoom: 10},
+});
+const route = {
+  type: 'LineString',
+  coordinates: [
+    [11.3, 47.2],
+    [11.5, 47.35],
+  ],
+};
+const profile = await map.queryElevation(route, {spacing: 100});
+console.log(profile.distances.at(-1), profile.ascent, profile.descent);
+```
+
+### `MapElevationOptions`
+
+The options of a route or a list of positions are those of the standalone `queryElevation`, without
+`transformRequest`, `fetch`, `allowHosts` and `decodeImage`, which the map sets:
+
+<!-- ref:MapElevationOptions:start -->
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `source` | `string` | the first `raster-dem` source of the style | The ID of the `raster-dem` source. |
+| `zoom` | `number` | the source's `maxzoom` | The zoom of the DEM tiles, rounded down and clamped to the source. |
+| `spacing` | `number` | | For a `LineString`: the largest distance in meters between two samples. |
+| `maxSamples` | `number` | `100000` | The most samples of one call. |
+| `maxTiles` | `number` | `256` | The most tiles that one call loads. |
+| `signal` | `AbortSignal` | | Aborts the call: the promise rejects with the reason of the signal, and the open requests stop. |
+| `requestTimeout` | `number` | `10000` | The time in ms of one request, with its body. |
+| `timeout` | `number` | `30000` | The time in ms of the whole call. |
+<!-- ref:MapElevationOptions:end -->
 
 ## `toBlob`
 

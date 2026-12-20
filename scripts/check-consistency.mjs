@@ -150,5 +150,48 @@ for (const file of naming.filter(f => existsSync(path.join(root, f)))) {
     });
 }
 
+// 10. The folders of src/ keep their meaning (#104, #3048): a file of engine/, tiles/, style/, labels/ or geo/ imports no
+// value (a type is allowed) from page/, controls/ or compat/, so that the engine and the tile workers do not depend on the
+// page or on the compat entry; and only src/maplibre-compat.ts (and the files of compat/) import a value from compat/.
+// The scan reads `import` and `export … from` statements and `import()` calls with regular expressions; the fixture at the
+// end of the block proves that it finds a bad import.
+const LOW = ['engine', 'tiles', 'style', 'labels', 'geo'], HIGH = ['page', 'controls', 'compat'];
+/** The specifiers of the value imports of a source text: `import type` and a list of only `type` names are not values. */
+function valueImports(source) {
+    const text = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, ''), found = [];
+    const typesOnly = list => !list.split(',').map(x => x.trim()).filter(Boolean).some(x => !x.startsWith('type '));
+    for (const m of text.matchAll(/^\s*(import|export)\s+(type\s+)?([^'";]*?)\s*from\s*['"]([^'"]+)['"]/gm)) {
+        if (m[2]) continue;
+        const clause = m[3].trim(), braces = clause.match(/^\{([^}]*)\}$/);
+        if (braces && typesOnly(braces[1])) continue;
+        found.push(m[4]);
+    }
+    for (const m of text.matchAll(/^\s*import\s+['"]([^'"]+)['"]/gm)) found.push(m[1]);
+    for (const m of text.matchAll(/\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)) found.push(m[1]);
+    return found;
+}
+/** The rules above for the file `file` (a path from the root) with the text `source`: a list of what is wrong. */
+function crossings(file, source) {
+    const out = [], own = file.split('/')[1], bad = [];
+    for (const spec of valueImports(source)) {
+        if (!spec.startsWith('.')) continue;
+        const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), spec)), folder = target.split('/')[1];
+        if (LOW.includes(own) && HIGH.includes(folder)) bad.push([spec, `a file of src/${own}/ must not import a value from src/${folder}/`]);
+        else if (folder === 'compat' && own !== 'compat' && file !== 'src/maplibre-compat.ts') bad.push([spec, 'only src/maplibre-compat.ts imports a value from src/compat/']);
+    }
+    for (const [spec, why] of bad) out.push(`${file}: imports a value from "${spec}", but ${why}. Import a type with \`import type\`, or move the code.`);
+    return out;
+}
+{
+    const fixture = [
+        crossings('src/engine/x.ts', "import {a} from '../page/map.ts';"), crossings('src/tiles/x.ts', "import {type A, b} from '../controls/controls.ts';"),
+        crossings('src/geo/x.ts', "export * from '../compat/clock.ts';"), crossings('src/page/x.ts', "const m = await import('../compat/clock.ts');"),
+        crossings('src/engine/x.ts', "import type {A} from '../page/map.ts';\nimport {type B} from '../page/map.ts';\n// import {c} from '../page/map.ts';"),
+    ].map(l => l.length);
+    if (fixture.join() !== '1,1,1,1,0') fail('scripts/check-consistency.mjs', `the scan of imports across folders gave ${fixture.join()} for its fixture, not 1,1,1,1,0`);
+}
+let imports = 0;
+for (const file of filesOf('src').filter(f => f.endsWith('.ts'))) { imports += valueImports(read(file)).length; for (const line of crossings(file, read(file))) fail(file, line.slice(file.length + 2)); }
+
 if (failures.length) { console.error('FAIL  the parts of the project do not agree:\n' + failures.map(f => '  - ' + f).join('\n')); process.exit(1); }
-console.log(`ok    consistency: ${spec.length} fields of the description, ${fields(host, 'MapInstance').length} members of the map, ${docs.length} documents, ${srcPaths} paths of src/`);
+console.log(`ok    consistency: ${spec.length} fields of the description, ${fields(host, 'MapInstance').length} members of the map, ${docs.length} documents, ${srcPaths} paths of src/, ${imports} value imports checked`);
