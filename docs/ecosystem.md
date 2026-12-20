@@ -193,28 +193,26 @@ runs each page two times: with MapLibre GL JS, and with this library in its plac
 A page works when this library gives no error that MapLibre GL JS does not give, and at most 12 percent of the
 pixels of the two images differ clearly (labels and controls are drawn in different ways).
 
-**138 of 142 pages work.**
+**139 of 142 pages work.**
 
 | Result | Pages | Share |
 |---|---:|---:|
-| Works | 138 | 97.2% |
+| Works | 139 | 97.9% |
 | Gives an error | 0 | 0.0% |
-| Draws a different image | 4 | 2.8% |
+| Draws a different image | 3 | 2.1% |
 | Not compared | 0 | 0.0% |
 
 The pages that do not work:
 
 | Example page | Result | Pixels that differ, % |
 |---|---|---:|
-| add-custom-layers-that-follow-the-terrain | differs | 14.3 |
 | animate-map-camera-around-a-point | differs | 47.6 |
 | raycast-3d-tiles-using-threejs | differs | 17.7 |
 | set-center-point-above-ground | differs | 18.6 |
 <!-- examples:end -->
 
 A map that draws in a worker moves to the main thread at its first custom layer (#1987), so the example pages with a
-custom layer need no option. The page add-custom-layers-that-follow-the-terrain draws a different image because it
-needs `renderTerrainHeightMap`, which this library does not have. The page animate-map-camera-around-a-point turns the
+custom layer need no option. The page add-custom-layers-that-follow-the-terrain calls `renderTerrainHeightMap` in `prerender` (#1731); it differs by 3.3% from MapLibre GL JS (cluster of 42 pixels, one run on 2026-12-20). The page animate-map-camera-around-a-point turns the
 camera by the timestamp of `requestAnimationFrame`, so the tool gives both libraries the same timestamp (#4152); alone,
 the page then differed by 1.3% in 3 of 3 runs, and the 47.6% in the table comes from two different bearings. The page
 set-center-point-above-ground differed by 1.7% in 3 of 3 runs alone, so its 18.6% in the table is probably a capture
