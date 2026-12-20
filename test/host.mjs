@@ -126,6 +126,30 @@ for (const renderer of renderers) {
             check(`[${renderer}] state.renderer becomes 'main' when the map moves to the main thread after load`, moved.atLoad !== 'worker' || (moved.now === 'main' && moved.seen.join() === 'main'), JSON.stringify(moved));
         }
 
+        // 1-b. A page without OffscreenCanvas draws on the main thread from the start: no warning, and one load of the style (#4944).
+        // (`delete self.OffscreenCanvas` in the page only: the workers keep theirs, so that a map that starts the worker engine shows.)
+        if (renderer === 'worker') {
+            const warned = [], p = await browser.newPage({viewport: {width: 600, height: 400}});
+            p.on('console', m => { if (/E798|E22148/.test(m.text())) warned.push(m.text()); });
+            try {
+                await p.addInitScript(() => { delete self.OffscreenCanvas; });
+                await p.goto(`${origin}/bench`);
+                const none = await p.evaluate(async () => {
+                    const lib = await import('/dist/map-jr-gl.dev.js'), style = await (await fetch('/style.json')).json();
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0'}));
+                    const host = lib.createMap(el, {style, initialView: {center: [-74.0065, 40.7085], zoom: 14}, attribution: false});
+                    let loads = 0;
+                    host._map.on('styledataloading', () => loads++);
+                    await new Promise(r => host.state.subscribe(s => s.loaded, l => l && r()));
+                    await new Promise(r => setTimeout(r, 1500)); // (a fall back from the worker comes later than `load`; the first load of the style gives no styledataloading, a second one does)
+                    const out = {hasOffscreen: typeof OffscreenCanvas, renderer: host.state.get().renderer, loads};
+                    host.destroy();
+                    return out;
+                });
+                check(`[${renderer}] a page without OffscreenCanvas starts on the main thread: no E798, and no second load of the style (#4944)`, none.hasOffscreen === 'undefined' && none.renderer === 'main' && none.loads === 0 && warned.length === 0, JSON.stringify({...none, warned}));
+            } finally { await p.close(); }
+        }
+
         // 1a. The first view is reported once, after createMap returns, and giving it back to `view` moves nothing (#1135).
         const first = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), moves = [];
