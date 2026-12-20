@@ -17,7 +17,7 @@ import type {QueriedFeature} from '../tiles/query.ts';
 import {cls, LAST_CSS, type Control, type ControlPosition} from '../controls/controls.ts';
 import {GLASS_CSS} from '../controls/glass-css.ts';
 import type {Checked} from './mistakes.ts';
-import {derefLayers, fontFaces, type FontFaces} from '../style/resolve.ts';
+import {absolute as joinURL, derefLayers, fontFaces, type FontFaces} from '../style/resolve.ts';
 import type {LngLatBoundsInput} from '../geo/lnglat.ts';
 import type {PaddingInput} from '../geo/geo.ts';
 import type {BackgroundLayerSpecification, CircleLayerSpecification, ColorReliefLayerSpecification, FillExtrusionLayerSpecification, FillLayerSpecification, HeatmapLayerSpecification, HillshadeLayerSpecification, LineLayerSpecification, LightSpecification, ProjectionSpecification, RasterLayerSpecification, SkySpecification, SourceSpecification, StyleSpecification, SymbolLayerSpecification, TerrainSpecification, TransitionSpecification} from '../compat/compat-types.ts';
@@ -995,14 +995,26 @@ export interface MapInstance {
      */
     removeFeatureState(target: {source: string; sourceLayer?: string; id?: number | string}, key?: string): void;
     /**
-     * Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, or the elevation profile of a
-     * route, read from the elevation tiles of a `raster-dem` source of the style. The `exaggeration` of the terrain does not change it.
-     * @param at A position, `[lng, lat]`, or a point of the screen, `{x, y}` in CSS pixels. A GeoJSON `LineString` gives the profile of the route, and a list of positions gives a height for each, as the standalone `queryElevation` does.
-     * @param options `source` is the ID of the `raster-dem` source (default the first one of the style), and `zoom` is the zoom level of its tile (default its `maxzoom`). A route or a list also takes the other fields of `MapElevationOptions`.
-     * @returns A promise of the height in meters, or of `null` when the tile has no data. For a `LineString`, a promise of an `ElevationProfile`, and for a list, of a list of heights with `attribution` and `errors`. It rejects when the style has no `raster-dem` source, or none with the ID of `options.source`.
+     * Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, read from the elevation tiles
+     * of a `raster-dem` source of the style. The `exaggeration` of the terrain does not change it.
+     * @param at A position, `[lng, lat]`, or a point of the screen, `{x, y}` in CSS pixels.
+     * @param options `source` is the ID of the `raster-dem` source (default the first one of the style), and `zoom` is the zoom level of its tile (default its `maxzoom`).
+     * @returns A promise of the height in meters, or of `null` when the tile has no data. It rejects when the style has no `raster-dem` source, or none with the ID of `options.source`.
      */
     queryElevation(at: Position | {x: number; y: number}, options?: {source?: string; zoom?: number}): Promise<number | null>;
+    /**
+     * Returns the elevation profile of a route, read from the tiles of a `raster-dem` source of the style, also the tiles outside the view.
+     * @param at A GeoJSON `LineString`.
+     * @param options `source` is the ID of the `raster-dem` source (default the first one of the style), and the other fields are those of `MapElevationOptions`.
+     * @returns A promise of an `ElevationProfile`. It rejects when the style has no `raster-dem` source, none with the ID of `options.source`, or did not load, when `options.signal` aborts, when every tile failed, and when the map is destroyed first.
+     */
     queryElevation(at: {type: 'LineString'; coordinates: readonly Position[]}, options?: MapElevationOptions): Promise<ElevationProfile>;
+    /**
+     * Returns the height of the ground at each position of a list, read from the tiles of a `raster-dem` source of the style, also the tiles outside the view.
+     * @param at A list of positions, `[lng, lat]`.
+     * @param options `source` is the ID of the `raster-dem` source (default the first one of the style), and the other fields are those of `MapElevationOptions`.
+     * @returns A promise of a list of heights in meters (`null` where a tile has no data), with `attribution` and `errors`. It rejects in the cases of the form for a `LineString`.
+     */
     queryElevation(at: readonly Position[], options?: MapElevationOptions): Promise<Elevations>;
     /**
      * Returns the map as an image once the map is idle, in the size of the canvas in device pixels. Markers, popups and controls are not in the image.
@@ -1895,14 +1907,32 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             // A `LineString` or a list of positions goes to the standalone `queryElevation` with the source of the style (#4438).
             if (!(at?.type === 'LineString' || Array.isArray(at) && typeof at[0] !== 'number')) return map.queryElevation(at, options);
             return (async () => {
-                if (!map.getStyle()) await host.once('style.load');
-                const {source, ...rest} = options, dem = Object.entries<any>(map.getStyle()?.sources ?? {}).find(([id, s]) => s.type === 'raster-dem' && (source === undefined || source === id));
-                if (!dem) throw new Error(source === undefined
-                    ? '[map-jr-gl] E14438 queryElevation(): the style has no "raster-dem" source. Add a source of type "raster-dem" to the style.'
-                    : `[map-jr-gl] E4438 queryElevation(): the style has no "raster-dem" source "${source}". Name a source of type "raster-dem".`);
-                const found = await elevationOf(dem[1], at, {...rest, transformRequest: transform});
-                if (!alive) throw new Error('[map-jr-gl] E24438 queryElevation(): the map was removed before the heights were read.');
-                return found;
+                const ac = new AbortController(), stop = () => ac.abort(new Error('[map-jr-gl] E24438 queryElevation(): the map was removed before the heights were read.')), forward = () => ac.abort(options.signal.reason);
+                waiting.add(stop);
+                options.signal?.aborted ? forward() : options.signal?.addEventListener('abort', forward, {once: true});
+                try {
+                    if (!map.getStyle()) {
+                        const failed = () => new Error('[map-jr-gl] E34438 queryElevation(): the style did not load, so the map has no "raster-dem" source to read. Fix the style, and call queryElevation() again.');
+                        if (map.styleFailed) throw failed();
+                        await new Promise<void>((resolve, reject) => {
+                            const done = () => { map.off('style.load', ok); map.off('error', bad); waiting.delete(drop); }, ok = () => { done(); resolve(); }, bad = () => { if (map.styleFailed) { done(); reject(failed()); } };
+                            const drop = () => { stop(); done(); reject(ac.signal.reason); };
+                            waiting.add(drop); map.on('style.load', ok); map.on('error', bad);
+                        });
+                        if (!alive) throw ac.signal.reason;
+                    }
+                    const {source, signal, ...rest} = options, base = map.styleBase;
+                    const dem = Object.entries<any>(map.getStyle()?.sources ?? {}).find(([id, s]) => s.type === 'raster-dem' && (source === undefined || source === id));
+                    if (!dem) throw new Error(source === undefined
+                        ? '[map-jr-gl] E14438 queryElevation(): the style has no "raster-dem" source. Add a source of type "raster-dem" to the style.'
+                        : `[map-jr-gl] E4438 queryElevation(): the style has no "raster-dem" source "${source}". Name a source of type "raster-dem".`);
+                    // (A relative `url` or `tiles` belongs to the place that the style came from, as for the map: `resolveStyle` joins them to `styleBase`.)
+                    const tile = (u: string) => { const a = joinURL(u, base); return a === u ? u : decodeURI(a); };
+                    const given = {...dem[1], ...dem[1].url && {url: joinURL(dem[1].url, base)}, ...Array.isArray(dem[1].tiles) && {tiles: dem[1].tiles.map((u: unknown) => typeof u === 'string' ? tile(u) : u)}};
+                    const found = await elevationOf(given, at, {...rest, signal: ac.signal, transformRequest: transform});
+                    if (!alive) throw ac.signal.reason;
+                    return found;
+                } finally { waiting.delete(stop); options.signal?.removeEventListener('abort', forward); }
             })();
         }) as MapInstance['queryElevation'],
         toBlob: (type, quality) => map.toBlob(type, quality),

@@ -2035,6 +2035,22 @@ queryElevation(): the style has no "raster-dem" source. Add a source of type "ra
 queryElevation(): the map was removed before the heights were read.
 ```
 
+## E34438
+
+`Error` `Main API`
+
+`Production build`
+
+```text
+[map-jr-gl] E34438 https://map-jr.org/e/34438
+```
+
+`Development build`
+
+```text
+queryElevation(): the style did not load, so the map has no "raster-dem" source to read. Fix the style, and call queryElevation() again.
+```
+
 ## E539
 
 `Error` `Both entries`

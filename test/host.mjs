@@ -1122,6 +1122,41 @@ for (const renderer of renderers) {
             route.same && route.samples > 100 && route.nulls === 0 && route.tiles >= 3 && route.east < 5 && route.far && route.zoom === 6 && route.attribution === '© DEM' && route.errors === 0
             && route.list.length === 3 && route.list[0] === route.vertices[0] && route.list[2] === route.vertices[2] && typeof route.point === 'number' && String(route.unknown).startsWith('[map-jr-gl] E4438'), JSON.stringify(route));
 
+        // #4438: a style by URL in a subfolder has a relative `tiles`, which the map joins to the address of the style: the route form
+        // asks for the same tiles as the one-point form (a first version asked for them relative to the page). A style by URL that
+        // fails to load rejects the call, and a destroyed map aborts the requests of a call.
+        const demAsked = [];
+        await page.route('**/demsub/**', async r => {
+            const url = r.request().url();
+            if (url.endsWith('/missing.json')) return r.fulfill({status: 404, body: 'not found'});
+            if (url.endsWith('/style.json')) return r.fulfill({json: {version: 8, sources: {dem: {type: 'raster-dem', tiles: ['tiles/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 4}}, layers: [{id: 'bg', type: 'background'}]}});
+            demAsked.push(url);
+            return r.fulfill({body: Buffer.from(solidPNG(256, [130, 5, 0])), contentType: 'image/png'});
+        });
+        const relative = await page.evaluate(async renderer => {
+            const lib = window.t.lib, make = style => lib.createMap(document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'})), {style, initialView: {center: [0, 0], zoom: 3}, renderer, attribution: false});
+            const out = {}, wait = (p, ms = 6000) => Promise.race([p.then(v => ({ok: v}), e => ({err: String(e?.message ?? e)})), new Promise(r => setTimeout(() => r({err: 'timeout'}), ms))]);
+            const map = make('/demsub/style.json');
+            try {
+                out.route = await wait(map.queryElevation({type: 'LineString', coordinates: [[0, 0], [5, 5]]}));
+                out.one = await wait(map.queryElevation([0, 0]));
+                const slow = map.queryElevation({type: 'LineString', coordinates: [[0, 0], [60, 40]]}, {spacing: 50000});
+                map.destroy();
+                out.destroyed = await wait(slow);
+            } finally { map.destroy(); }
+            const failing = make('/demsub/missing.json');
+            out.failed = await wait(failing.queryElevation([[0, 0]]));
+            out.failedAgain = await wait(failing.queryElevation([[0, 0]]));
+            failing.destroy();
+            return out;
+        }, renderer);
+        await page.unroute('**/demsub/**');
+        const dsub = relative.route.ok?.positions?.map(p => Math.round(p[2]));
+        check(`[${renderer}] queryElevation of a map reads a relative "tiles" of a style by URL as the map does, and rejects for a style that failed (#4438)`,
+            dsub?.length >= 2 && dsub.every(h => h === 517) && relative.one.ok === 517 && demAsked.length > 0 && demAsked.every(u => u.includes('/demsub/tiles/'))
+            && String(relative.destroyed.err).startsWith('[map-jr-gl] E24438')
+            && [relative.failed, relative.failedAgain].every(r => String(r.err).startsWith('[map-jr-gl] E34438')), JSON.stringify({relative, asked: demAsked.slice(0, 4)}));
+
         // 3b. `projection` of the description (#463): it takes the place of the projection of the style, `null` gives the
         // projection of the style back, the same content does nothing, and the control `globe()` switches it.
         const projection = await page.evaluate(async renderer => {

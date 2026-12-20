@@ -59,7 +59,7 @@ Find features, with the meaning that they have in `@map-jr/map-jr-gl`. `querySou
 ### `queryElevation`
 
 Gives the elevation at a position from a `raster-dem` source. On a map of `@map-jr/map-jr-gl`, a `LineString` gives
-the elevation profile of the route; the method of a compat map takes one position only. See
+the elevation profile of the route; the method of a compat map takes one position or one point of the screen. See
 [Elevation profile of a route](map.md#elevation-profile-of-a-route).
 
 ### Queries of tile data without a map
