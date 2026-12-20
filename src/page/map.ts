@@ -755,7 +755,7 @@ export class Map {
             const fresh = this.canvas.cloneNode() as HTMLCanvasElement, tr = this.tr;
             this.canvas.replaceWith(fresh);
             this.canvas = fresh;
-            // (The input listens again at once: a click while the new engine starts is not lost. `start` binds it only for a first start; #4721.)
+            // (The input listens again at once: a click while the new engine starts is not lost. The constructor binds it for the first start; #4721.)
             this.bindInput();
             this.options = {...this.options, style: this.rawStyle, center: [tr.lng, tr.lat], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, ...(main && {renderer: 'main' as const})};
             await this.start();
