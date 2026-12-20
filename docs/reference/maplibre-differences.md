@@ -213,7 +213,7 @@ each layer, are not supported.
 ### The look of the attribution button
 
 - **MapLibre GL JS:** The button of the compact attribution is 24 by 24 CSS pixels and shows an SVG icon (a ring with an "i") as a background image.
-- **This library:** The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) shows a ring with an "i" of its own drawing, so the shape differs a little. The icon takes the `color` of the control. The button is 28 by 28 CSS pixels (36 on a touch screen). The text of the attribution is 12px, as in MapLibre GL JS.
+- **This library:** The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) shows a ring with an "i" of its own drawing, so the shape differs a little. The icon takes the `color` of the control. The button is 28 by 28 CSS pixels (36 on a touch screen). The text of the attribution is 12px, as in MapLibre GL JS. The closed pill is therefore 28 CSS pixels high (24 in MapLibre GL JS) with a rounder end, and it has a thin ring of 1.5px around it, which MapLibre GL JS does not draw. The links of the credits have no underline until the pointer is over them, as in MapLibre GL JS. The main API (`@map-jr/map-jr-gl`) underlines them.
 
 ### Text
 

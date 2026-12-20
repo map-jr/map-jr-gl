@@ -3,6 +3,23 @@
 import {check} from './setup.mjs';
 
 export default async function compatControls({page, mode}) {
+    // #4924: the links of the attribution have no underline in the compat entry (as in MapLibre GL JS), and the main API keeps its underline.
+    if (mode === 'main') {
+        const u = await page.evaluate(async () => {
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]};
+            const credit = '<a href="https://example.com/">Credit</a>';
+            const box = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:700px;height:200px'}));
+            const line = async el => { await new Promise(r => setTimeout(r, 300)); const a = el.querySelector('.map-jr-ctrl-attrib-inner a'); return a && getComputedStyle(a).textDecorationLine; };
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js'), main = await import('/dist/map-jr-gl.js');
+            const e1 = box(), m1 = new compat.Map({container: e1, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 2, style});
+            m1.addControl(new compat.AttributionControl({customAttribution: credit}));
+            const e2 = box(), m2 = main.createMap(e2, {style, view: {center: [0, 0], zoom: 2}, renderer: 'main', attribution: {customAttribution: credit, compact: false}});
+            const r = {compat: await line(e1), main: await line(e2)};
+            m1.remove(); m2.destroy(); e1.remove(); e2.remove();
+            return r;
+        });
+        check('[main] maplibre-compat: the links of the attribution have no underline, and the main API keeps its underline (#4924)', u.compat === 'none' && u.main === 'underline', JSON.stringify(u));
+    }
     // GeolocateControl is an event emitter, as react-map-gl 8 expects (#194), with a mocked navigator.geolocation.
     if (mode === 'main') {
         const geo = await page.evaluate(async () => {
