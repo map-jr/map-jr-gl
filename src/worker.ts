@@ -149,6 +149,29 @@ scope.onmessage = e => {
     else if (m.role === 'drop') { const p = tilePorts.get(m.id); tilePorts.delete(m.id); if (p) { p.onmessage = null; p.close(); } }
     else if (m.role === 'engine') {
         relayWarnings(msg => scope.postMessage({type: 'warn', msg}));
+        // DIAG (#4931, not for merge): where the engine of this worker spends its first seconds.
+        {
+            const t0 = performance.now(), at = () => Math.round(performance.now() - t0), g = globalThis as any;
+            let lines = 0;
+            const say = (s: string) => { if (++lines <= 120) scope.postMessage({type: 'warn', msg: '[diag] w ' + at() + ' ' + s}); };
+            say('engine message, since hello ' + Math.round(t0 - helloAt));
+            const sums: Record<string, [number, number]> = {};
+            let current = '?';
+            const P = g.WebGL2RenderingContext?.prototype;
+            const wrap = (name: string) => { const f = P?.[name]; if (!f) return; P[name] = function (this: any, ...a: any[]) { const s = performance.now(); try { if (name === 'useProgram') current = a[0]?.__n ?? '?'; return f.apply(this, a); } finally { const d = performance.now() - s, e = sums[name] ??= [0, 0]; e[0]++; e[1] += d; if (d > 80 && at() < 30000) say(`slow ${name} ${Math.round(d)} ms prog=${name === 'getProgramParameter' ? a[0]?.__n + ' pname=' + a[1] : current}`); } }; };
+            for (const n of ['compileShader', 'linkProgram', 'getProgramParameter', 'getShaderParameter', 'getUniformLocation', 'getActiveUniform', 'useProgram', 'texImage2D', 'texSubImage2D', 'bufferData', 'readPixels', 'getError', 'clear', 'drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced', 'getParameter', 'getExtension', 'isContextLost']) wrap(n);
+            const oc = g.OffscreenCanvas?.prototype, gc = oc?.getContext;
+            if (gc) oc.getContext = function (this: any, ...a: any[]) { const s = performance.now(); try { return gc.apply(this, a); } finally { say('getContext ' + Math.round(performance.now() - s) + ' ms'); } };
+            const report = (why: string) => { say(why + ' ' + Object.entries(sums).filter(([, [, ms]]) => ms >= 1).map(([k, [c, ms]]) => `${k}:${c}/${Math.round(ms)}`).join(' ')); for (const k in sums) delete sums[k]; };
+            if (g.requestAnimationFrame) {
+                const raf = g.requestAnimationFrame.bind(g); let asked = 0;
+                g.requestAnimationFrame = (cb: (t: number) => void) => { const n = ++asked, s = at(); return raf((t: number) => { const w = at() - s; const b = performance.now(); cb(t); const d = performance.now() - b; if (n <= 12 || d > 100) report(`rAF #${n} waited ${w} took ${Math.round(d)}`); }); };
+            }
+            const post = scope.postMessage.bind(scope); let frames = 0;
+            scope.postMessage = ((ev: any, ...r: any[]) => { if (ev?.type === 'frame' && ++frames <= 3) say('frame ' + frames); if (ev?.type === 'pong') say('pong ' + ev.n + (ev.hold ? ' hold' : '')); if (ev?.type === 'context') say('context'); return (post as any)(ev, ...r); }) as any;
+            setTimeout(() => { const h = scope.onmessage; scope.onmessage = (ev: MessageEvent) => { if (ev.data?.type === 'ping') say('ping ' + ev.data.n + (ev.data.now ? ' now' : '')); return h?.call(scope, ev); }; }, 0);
+            for (const s of [1, 2, 3, 4, 5, 6, 8, 10]) setTimeout(() => report('timer ' + s + ' s (late ' + (at() - s * 1000) + ')'), s * 1000);
+        }
         // The page fires `render` for each `frame` and then answers with the message 0. While a `frame` has no answer, the
         // next ones wait here as one (`frames` is 0 with none on the way, 1 with one on the way and 2 with one more here):
         // a page whose `render` listeners take longer than a frame of the worker got a queue of frames that grew during a
@@ -199,4 +222,5 @@ scope.onmessage = e => {
 
 // Tells the page the script loaded and ran, so a missing or blocked worker file is noticed at once instead of silently hanging.
 // The version lets the page notice a worker file of another version (see `workerReady` in loader.ts).
+const helloAt = performance.now(); // DIAG
 scope.postMessage({type: 'hello', version: __VERSION__});
