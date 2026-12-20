@@ -153,7 +153,7 @@ scope.onmessage = e => {
         {
             const t0 = performance.now(), at = () => Math.round(performance.now() - t0), g = globalThis as any;
             let lines = 0;
-            const say = (s: string) => { if (++lines <= 120) scope.postMessage({type: 'warn', msg: '[diag] w ' + at() + ' ' + s}); };
+            const say = (s: string) => { if (++lines <= 5000) scope.postMessage({type: 'warn', msg: '[diag] w ' + at() + ' ' + s}); };
             say('engine message, since hello ' + Math.round(t0 - helloAt));
             const sums: Record<string, [number, number]> = {};
             let current = '?';
@@ -169,7 +169,8 @@ scope.onmessage = e => {
             }
             const post = scope.postMessage.bind(scope); let frames = 0;
             scope.postMessage = ((ev: any, ...r: any[]) => { if (ev?.type === 'frame' && ++frames <= 3) say('frame ' + frames); if (ev?.type === 'pong') say('pong ' + ev.n + (ev.hold ? ' hold' : '')); if (ev?.type === 'context') say('context'); return (post as any)(ev, ...r); }) as any;
-            setTimeout(() => { const h = scope.onmessage; scope.onmessage = (ev: MessageEvent) => { if (ev.data?.type === 'ping') say('ping ' + ev.data.n + (ev.data.now ? ' now' : '')); return h?.call(scope, ev); }; }, 0);
+            setTimeout(() => { const h = scope.onmessage; scope.onmessage = (ev: MessageEvent) => { if (ev.data?.type === 'ping') say('ping ' + ev.data.n + (ev.data.now ? ' now' : '')); const b = performance.now(); try { return h?.call(scope, ev); } finally { const d = performance.now() - b; if (d > 100) report(`slow message ${typeof ev.data === 'object' ? ev.data?.type : ev.data} ${Math.round(d)} ms`); } }; }, 0);
+            { let last = performance.now(); setInterval(() => { const now = performance.now(), late = now - last - 1000; last = now; if (late > 300) report(`interval late ${Math.round(late)}`); }, 1000); }
             for (const s of [1, 2, 3, 4, 5, 6, 8, 10]) setTimeout(() => report('timer ' + s + ' s (late ' + (at() - s * 1000) + ')'), s * 1000);
         }
         // The page fires `render` for each `frame` and then answers with the message 0. While a `frame` has no answer, the
