@@ -1281,6 +1281,14 @@ server render: the response of <first> is larger than "maxBytes" (<max> bytes). 
 <map-jr>: the attribute <attribute> cannot be read, so the element ignores it. Write "mercator", "globe", "equal-earth", "equirectangular", "identity" or the name of a projection of addProjection, for example "EPSG:3413".
 ```
 
+## E1926
+
+`Warning` `Compat entry` `Development build only`
+
+```text
+addSourceType("<type>"): custom source types are not supported, so no source of this type works. Use a "geojson" source or addProtocol() for the data.
+```
+
 ## E10826
 
 `Warning` `Main API` `Development build only`

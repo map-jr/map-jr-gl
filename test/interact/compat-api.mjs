@@ -175,6 +175,17 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
         check('maplibre-compat: MapMouseEvent, MapTouchEvent and MapWheelEvent are exported and instanceof follows the type of the event (#1925)',
             r.got === 'click:100 mousemove:100 touchstart:010 wheel:001' && r.made === 'click1true' && !r.plain, JSON.stringify(r));
     }
+    // #1925: `@maptiler/sdk` re-exports addSourceType. It adds no source type, resolves, and warns once in the development build.
+    {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), dev = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const warns = [], warn = console.warn;
+            console.warn = (...a) => warns.push(String(a[0]));
+            try { await dev.addSourceType('x', class {}); await dev.addSourceType('y', class {}); } finally { console.warn = warn; }
+            return {type: typeof mod.addSourceType, warns: warns.filter(w => w.includes('E1926') && w.includes('"x"')).length, all: warns.length};
+        });
+        check('maplibre-compat: addSourceType is exported, resolves, and warns once in the development build (#1925)', r.type === 'function' && r.warns === 1 && r.all === 1, JSON.stringify(r));
+    }
     // #3136: fire() leaves the `points` of a custom event as they are when they are not coordinates (mapbox-gl-draw fires
     // `draw.selectionchange` with GeoJSON features), and still turns a list of [x, y] into Points.
     {

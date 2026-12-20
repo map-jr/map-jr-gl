@@ -390,6 +390,12 @@ export const TwoFingersTouchRotateHandler = handlerClass('TwoFingersTouchRotateH
 export const TwoFingersTouchZoomHandler = handlerClass('TwoFingersTouchZoomHandler');
 /** The style of a map in MapLibre GL JS. `map.style` is not available here, so `instanceof Style` is false for every object, and `new Style()` warns once in the development build. */
 export class Style { constructor() { inert('Style', 'new Style()'); } }
+/** A source type of MapLibre GL JS is a class that the worker and the page share, and this library has no such classes, so a call warns once in the development build and adds nothing. */
+let sourceTypeWarned = 0;
+export const addSourceType = (type: string, _sourceType?: unknown): Promise<void> => {
+    if (__DEV__ && !sourceTypeWarned++) console.warn(`[map-jr-gl] E1926 addSourceType("${type}"): custom source types are not supported, so no source of this type works. Use a "geojson" source or addProtocol() for the data.`);
+    return Promise.resolve();
+};
 /** MapLibre GL JS starts its workers ahead of the first map. This library starts them with the first map, so this does nothing. */
 export const prewarm = () => {};
 /** Does nothing, as `prewarm` does nothing. */
@@ -438,7 +444,7 @@ export default {
     GPUInitializationError,
     Map, MapLibreMap: Map, Point, MercatorCoordinate, InteractionHandler, LngLat, LngLatBounds, addProtocol, removeProtocol, Marker, Popup, configure: set, Hash, config, Evented, EXTENT,
     GeoJSONSource, VectorTileSource, RasterTileSource, RasterDEMTileSource, ImageSource, VideoSource, CanvasSource, Event,
-    GeolocateEvent, AJAXError, EdgeInsets, prewarm, clearPrewarmedResources,
+    GeolocateEvent, AJAXError, EdgeInsets, addSourceType, prewarm, clearPrewarmedResources,
     AttributionControl, NavigationControl, ScaleControl, FullscreenControl, GeolocateControl, TerrainControl, LogoControl, GlobeControl,
     addProjection, removeProjection, importScriptInWorkers,
     supported, getVersion, setWorkerUrl, getWorkerUrl, setWorkerCount, getWorkerCount, setMaxParallelImageRequests, getMaxParallelImageRequests, setRTLTextPlugin, getRTLTextPluginStatus,
