@@ -1,7 +1,7 @@
 # Change the sky and the light
 
 This example shows lower Manhattan with 3D buildings at a pitch of 75 degrees, and a dropdown below the map switches
-between a sky and a light of the day and of the dusk.
+between a sky and a light of the day, of the dusk and of the night. The night has stars above the horizon.
 
 <!-- example:sky:start -->
 **Map Jr**
@@ -9,7 +9,7 @@ between a sky and a light of the day and of the dusk.
 ```js [Map Jr]
 // The module script of a page that has <div id="map" style="height:
 // 500px"></div>. A dropdown below the map switches between a sky and a light of
-// the day and of the dusk.
+// the day, of the dusk and of the night.
 import {createMap} from '@map-jr/map-jr-gl';
 import {navigation} from '@map-jr/map-jr-gl/controls';
 
@@ -41,6 +41,23 @@ const times = {
       position: [1.15, 270, 80],
       color: '#ffb47a',
       intensity: 0.35,
+    },
+  },
+  // At night the sky-color is transparent, so the space-color and the stars of
+  // star-intensity show through the sky above the horizon.
+  night: {
+    sky: {
+      'sky-color': 'rgba(0, 0, 0, 0)',
+      'horizon-color': '#26335c',
+      'sky-horizon-blend': 0.5,
+      'space-color': '#070b1c',
+      'star-intensity': 0.8,
+    },
+    light: {
+      anchor: 'map',
+      position: [1.15, 30, 50],
+      color: '#9fb2e6',
+      intensity: 0.15,
     },
   },
 };
@@ -76,7 +93,7 @@ select.addEventListener('change', () => map.patch(times[select.value]));
 ```js [MapLibre]
 // The module script of a page that has <div id="map" style="height:
 // 500px"></div>. A dropdown below the map switches between a sky and a light of
-// the day and of the dusk.
+// the day, of the dusk and of the night.
 import {Map, NavigationControl} from '@map-jr/map-jr-gl/maplibre-compat';
 
 // The light shades the sides of the 3D buildings. Its position is [distance,
@@ -107,6 +124,23 @@ const times = {
       position: [1.15, 270, 80],
       color: '#ffb47a',
       intensity: 0.35,
+    },
+  },
+  // At night the sky-color is transparent, so the space-color and the stars of
+  // star-intensity show through the sky above the horizon.
+  night: {
+    sky: {
+      'sky-color': 'rgba(0, 0, 0, 0)',
+      'horizon-color': '#26335c',
+      'sky-horizon-blend': 0.5,
+      'space-color': '#070b1c',
+      'star-intensity': 0.8,
+    },
+    light: {
+      anchor: 'map',
+      position: [1.15, 30, 50],
+      color: '#9fb2e6',
+      intensity: 0.15,
     },
   },
 };
@@ -183,6 +217,23 @@ const times = {
       intensity: 0.35,
     },
   },
+  // At night the sky-color is transparent, so the space-color and the stars of
+  // star-intensity show through the sky above the horizon.
+  night: {
+    sky: {
+      'sky-color': 'rgba(0, 0, 0, 0)',
+      'horizon-color': '#26335c',
+      'sky-horizon-blend': 0.5,
+      'space-color': '#070b1c',
+      'star-intensity': 0.8,
+    },
+    light: {
+      anchor: 'map',
+      position: [1.15, 30, 50],
+      color: '#9fb2e6',
+      intensity: 0.15,
+    },
+  },
 };
 const time = ref('day');
 </script>
@@ -252,6 +303,23 @@ const times = {
       intensity: 0.35,
     },
   },
+  // At night the sky-color is transparent, so the space-color and the stars of
+  // star-intensity show through the sky above the horizon.
+  night: {
+    sky: {
+      'sky-color': 'rgba(0, 0, 0, 0)',
+      'horizon-color': '#26335c',
+      'sky-horizon-blend': 0.5,
+      'space-color': '#070b1c',
+      'star-intensity': 0.8,
+    },
+    light: {
+      anchor: 'map',
+      position: [1.15, 30, 50],
+      color: '#9fb2e6',
+      intensity: 0.15,
+    },
+  },
 };
 const time = ref('day');
 </script>
@@ -319,6 +387,23 @@ const times = {
       position: [1.15, 270, 80],
       color: '#ffb47a',
       intensity: 0.35,
+    },
+  },
+  // At night the sky-color is transparent, so the space-color and the stars of
+  // star-intensity show through the sky above the horizon.
+  night: {
+    sky: {
+      'sky-color': 'rgba(0, 0, 0, 0)',
+      'horizon-color': '#26335c',
+      'sky-horizon-blend': 0.5,
+      'space-color': '#070b1c',
+      'star-intensity': 0.8,
+    },
+    light: {
+      anchor: 'map',
+      position: [1.15, 30, 50],
+      color: '#9fb2e6',
+      intensity: 0.15,
     },
   },
 };
@@ -395,6 +480,23 @@ export default function Sky() {
         intensity: 0.35,
       },
     },
+    // At night the sky-color is transparent, so the space-color and the stars
+    // of star-intensity show through the sky above the horizon.
+    night: {
+      sky: {
+        'sky-color': 'rgba(0, 0, 0, 0)',
+        'horizon-color': '#26335c',
+        'sky-horizon-blend': 0.5,
+        'space-color': '#070b1c',
+        'star-intensity': 0.8,
+      },
+      light: {
+        anchor: 'map',
+        position: [1.15, 30, 50],
+        color: '#9fb2e6',
+        intensity: 0.15,
+      },
+    },
   };
   let time = $state('day');
 
@@ -428,14 +530,15 @@ export default function Sky() {
 ```html [<map-jr>]
 <!doctype html>
 <meta charset="utf-8" />
-<title>The sky and the light of the day and of the dusk</title>
+<title>The sky and the light of the day, the dusk and the night</title>
 <!--
   The dropdown below the map
   switches between a sky and a
-  light of the day and of the
-  dusk. The properties sky and
-  light take the place of the sky
-  and the light of the style.
+  light of the day, of the dusk
+  and of the night. The properties
+  sky and light take the place of
+  the sky and the light of the
+  style.
 -->
 <map-jr
   id="map"
@@ -450,6 +553,7 @@ export default function Sky() {
 <select id="time" aria-label="Time of day">
   <option>day</option>
   <option>dusk</option>
+  <option>night</option>
 </select>
 <script type="module">
   import '@map-jr/map-jr-gl/element';
@@ -488,6 +592,27 @@ export default function Sky() {
         intensity: 0.35,
       },
     },
+    // At night the sky-color is
+    // transparent, so the
+    // space-color and the stars
+    // of star-intensity show
+    // through the sky above the
+    // horizon.
+    night: {
+      sky: {
+        'sky-color': 'rgba(0, 0, 0, 0)',
+        'horizon-color': '#26335c',
+        'sky-horizon-blend': 0.5,
+        'space-color': '#070b1c',
+        'star-intensity': 0.8,
+      },
+      light: {
+        anchor: 'map',
+        position: [1.15, 30, 50],
+        color: '#9fb2e6',
+        intensity: 0.15,
+      },
+    },
   };
   const map = document.getElementById('map');
   const select = document.getElementById('time');
@@ -513,6 +638,10 @@ export default function Sky() {
   direction when the map turns.
 - A change of `sky` or `light` changes the map at once and does not load the style again. `null` removes the value of
   the style, and a description without the field gives the value of the style back.
+- The night sets `space-color` and `star-intensity`, which fill the sky above the horizon with the color of space and
+  the stars. The map draws them behind the gradient of `sky-color` and `horizon-color`, so the night has a transparent
+  `sky-color`: an opaque `sky-color` hides them. MapLibre GL JS does not have these properties (see [Stars and the
+  color of space](../guide/globe.md#stars-and-the-color-of-space)).
 - In the compat entry, `setSky` replaces the sky, and `setLight` changes only the keys of the light that it names, as
   in MapLibre GL JS.
 
@@ -534,4 +663,4 @@ map.patch({transition: {duration: 0}});
 - [The root property `sky`](../reference/maplibre-differences.md#the-root-property-sky-setsky-getsky) for what the
   map draws of the sky.
 - [Stars and the color of space](../guide/globe.md#stars-and-the-color-of-space) for the properties of `sky` that draw
-  the space around the globe.
+  space and the stars around the globe and above the horizon.

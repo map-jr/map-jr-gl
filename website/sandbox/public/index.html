@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Map frame</title>
+<!--
+  The frame page of the map frames of the docs site (website/app/utils/sandbox.ts). It does not change with the site:
+  the page of the site that shows it in a frame sends the document of the frame with postMessage, and this page
+  replaces itself with that document as a blob: URL. The document keeps the origin of this page, so the code in it is
+  not at the origin of the site and cannot reach the page, its storage or its cookies.
+  The document carries a <base href> of the site (app/utils/map-frame.ts), because a blob: URL has no base of its own: a
+  relative URL in the code resolves to the site, at another origin than this page, so the browser lets the code read
+  only what the site sends CORS headers for (/lib/).
+  The page answers only its parent, and only in a frame. Who can be the parent is limited by frame-ancestors (_headers),
+  and the page also checks the origin of the message against the same list. Only a page that is itself on a loopback
+  address (the local server of website/scripts/serve.mjs) accepts a parent on a local origin.
+-->
+<script>
+if (parent !== window) {
+    var local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+    var allowed = function (origin) {
+        return origin === 'https://map-jr.org' || /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.belabor\.workers\.dev$/.test(origin) ||
+            (local && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin));
+    };
+    addEventListener('message', function receive(event) {
+        if (event.source !== parent || !allowed(event.origin) || !event.data || event.data.mapFrame !== 'document' || typeof event.data.html !== 'string') return;
+        removeEventListener('message', receive);
+        location.replace(URL.createObjectURL(new Blob([event.data.html], {type: 'text/html'})));
+    });
+    parent.postMessage({mapFrame: 'ready'}, '*');
+}
+</script>

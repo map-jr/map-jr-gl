@@ -4,7 +4,7 @@
 import type {Map} from '../page/map.ts';
 import type {MapDescription, MapInstance, ViewInput} from '../page/host.ts';
 import {createMap} from '../page/host.ts';
-import {ui, type Control} from './controls.ts';
+import {cls, ui, type Control} from './controls.ts';
 import {button, group, svg} from './controls-more.ts';
 import type {StylesOptions, StyleEntry} from '../control-specs.ts';
 import type {StyleSpecification} from '../compat/compat-types.ts';
@@ -58,11 +58,11 @@ const WAIT = 20000;
 const isStyle = (s: any) => !!s && typeof s === 'object' && 'version' in s && !!s.sources && typeof s.sources === 'object' && Array.isArray(s.layers);
 /**
  * The style of a picture (#1507): the style of the URL, loaded with `get` (the request path of the map: its protocols,
- * `transformRequest` and timeout) and with its URLs made absolute; with the overrides of `metadata["map-jr:ssr"]` unless
+ * `transformRequest` and timeout) and with its URLs made absolute; with the overrides of `metadata["map-jr:first-view"]` unless
  * `server` is false (hidden, filter, minzoom, maxzoom, paint and layout, never simplify or minSize); and then `transform`
  * of `preview.style`. A failure is an error whose message is the reason and what to do.
  */
-async function pictureStyle(given: unknown, server: boolean, transform: ((s: StyleSpecification) => StyleSpecification | void) | undefined, get: typeof fetch, signal: AbortSignal): Promise<unknown> {
+export async function pictureStyle(given: unknown, server: boolean, transform: ((s: StyleSpecification) => StyleSpecification | void) | undefined, get: typeof fetch, signal: AbortSignal): Promise<unknown> {
     if (!server && !transform) return given;
     let s: any = given;
     if (typeof given === 'string') {
@@ -76,7 +76,7 @@ async function pictureStyle(given: unknown, server: boolean, transform: ((s: Sty
         if (!isStyle(s)) throw new Error(`the answer of ${given} is not a style. Give the URL of a style JSON with "version", "sources" and "layers"`);
         s.sprite = Array.isArray(s.sprite) ? s.sprite.map((x: {url: string}) => ({...x, url: abs(x.url, base)})) : abs(s.sprite, base);
         s.glyphs = abs(s.glyphs, base);
-        for (const src of Object.values<any>(s.sources)) { src.url = abs(src.url, base); if (typeof src.data === 'string') src.data = abs(src.data, base); if (Array.isArray(src.tiles)) src.tiles = src.tiles.map((t: string) => abs(t, base)); }
+        for (const src of Object.values<any>(s.sources)) { if (typeof src.url === 'string') src.url = abs(src.url, base); if (typeof src.data === 'string') src.data = abs(src.data, base); if (Array.isArray(src.tiles)) src.tiles = src.tiles.map((t: string) => abs(t, base)); }
         for (const k of Object.keys(s)) if (s[k] === undefined) delete s[k];
     } else s = structuredClone(s);
     if (server && Array.isArray(s?.layers)) s.layers = applySSROverrides(s.layers as LayerJSON[]);
@@ -166,8 +166,8 @@ export class StylesControl implements Control {
     onAdd(map: Map) {
         const el = this.el = document.createElement('div'), instance = this.instance?.();
         if (__DEV__) import('../page/mistakes.ts').then(m => { for (const text of m.stylesOptionMistakes(this.options)) console.warn(text); }, () => {});
-        el.className = 'map-jr-ctrl maplibregl-ctrl map-jr-styles';
-        const g = el.appendChild(group());
+        el.className = cls(map, 'ctrl') + ' map-jr-styles';
+        const g = el.appendChild(group(map));
         const label = ui(map, 'StylesControl.Open', 'Choose a style');
         const t = this.trigger = button(g, 'styles', label, svg('<path d="M9 2 2 5.800 9 9.600l7-3.800zM2 9.200 9 13l7-3.800M2 12.600 9 16.400l7-3.800"/>'), () => this.toggle());
         t.setAttribute('aria-expanded', 'false');
@@ -379,7 +379,7 @@ export class StylesControl implements Control {
                 let given: unknown;
                 try {
                     given = await pictureStyle(styleFor(style, scheme === 'dark' || scheme === 'auto' && !!globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches),
-                        p?.ssr ?? true, transform && (s => transform(s, slots[i].entry)), get, (this.abort = new AbortController()).signal);
+                        p?.firstView ?? true, transform && (s => transform(s, slots[i].entry)), get, (this.abort = new AbortController()).signal);
                 } catch (e) { if (!this.removed) this.fail(slots[i].entry, (e as Error).message); continue; }
                 if (this.removed) break;
                 const spec: MapDescription = {...base, style: given as MapDescription['style'], colorScheme: scheme};

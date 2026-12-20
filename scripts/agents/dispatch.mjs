@@ -78,9 +78,12 @@ export const CLAIM = 'in progress';
 /** Labels that keep an issue from a worker of the coordinator. */
 export const HOLD = new Set(['parked', 'needs: owner', 'unverified', CLAIM, 'wontfix', 'duplicate', 'invalid', 'question']);
 /** Words of a title that name a device, a system or a browser that a worker cannot check on the cloud machine (it has Chromium only). */
-const DEVICE = /\b(iPhone|iPad|iOS|Safari|WebKit|Firefox|macOS|Windows|Android|Mac|M4|device)\b/i;
+const DEVICE = /\b(iPhone|iPad|iOS|Safari|WebKit|Firefox|macOS|Windows|Android|Mac|M4|Galaxy|Pixel(?= ?\d)|phones?|tablets?)\b/i;
 /** Files whose change is drawing, placement or a shader: their worker runs on Opus (the table of "The prompt of a worker"). */
 const DRAWING = /^src\/(?:[\w-]+\/)*(placement|shader|draw|terrain|layers|symbol|text|glyph|render|globe|sky|fill|line|raster|hillshade|heatmap)/;
+
+/** Whether a pull request is the draft of a parked proposal (branch `draft/…`). */
+const isDraft = p => !!p.branch?.startsWith('draft/');
 
 /** Whether a text names issue n (`#n` not followed by a digit). */
 const names = (text, n) => new RegExp(`#${n}(?!\\d)`).test(text ?? '');
@@ -92,7 +95,7 @@ const names = (text, n) => new RegExp(`#${n}(?!\\d)`).test(text ?? '');
 export function readyClusters(clusters, prs) {
     return clusters.map(c => {
         const naming = prs.filter(p => names(p.title, c.number) || names(p.body, c.number)).map(p => p.number);
-        const touching = prs.filter(p => c.files.some(f => p.files.includes(f))).map(p => p.number);
+        const touching = prs.filter(p => !isDraft(p) && c.files.some(f => p.files.includes(f))).map(p => p.number);
         const why = naming.length ? `named by #${naming.join(', #')}` : touching.length ? `files changed by #${touching.join(', #')}`
             : (c.labels ?? []).includes(CLAIM) ? `a worker has it (label "${CLAIM}")` : '';
         return {...c, ready: !why, why};
@@ -125,7 +128,8 @@ export function readyIssues(issues, clusters, prs) {
     // The files of a ready cluster, and of a cluster or an issue that a worker has (label CLAIM), are taken.
     const taken = new Set(clusters.filter(c => c.ready || (c.labels ?? []).includes(CLAIM)).flatMap(c => c.files));
     for (const i of issues) if (i.labels.includes(CLAIM)) for (const f of whereFiles(i.body)) taken.add(f);
-    for (const p of prs) for (const f of p.files) taken.add(f);
+    // A parked draft (branch `draft/…`) takes no file (#4811).
+    for (const p of prs) if (!isDraft(p)) for (const f of p.files) taken.add(f);
     const ready = [];
     const ranked = issues.filter(i => priority(i.labels) >= 0 && /\*\*Fault:\*\*/.test(i.body ?? '') && !parseCluster(i.body)
         && !symptoms.has(i.number) && !i.labels.some(l => HOLD.has(l)) && !DEVICE.test(i.title)
@@ -162,6 +166,7 @@ export function sessionId(body) {
 
 /** The action of an open pull request. */
 export function prAction(pr) {
+    if (pr.branch?.startsWith('draft/')) return 'parked draft: do not merge';
     if (pr.mergeable_state === 'dirty') return 'merge main';
     if (pr.ci.startsWith('failed')) return 'send the failure to its author';
     if (pr.queued) return 'in the merge queue';
@@ -169,6 +174,9 @@ export function prAction(pr) {
     if (pr.ci === 'green') return 'in the queue (auto-merge on)';
     return 'wait for CI';
 }
+
+// A draft pull request of a parked proposal (branch `draft/…`) does not count against the share of CI (#4708).
+export const freeSlots = (share, prs) => Math.max(0, share - prs.filter(p => !p.branch.startsWith('draft/')).length);
 
 function plan(repo) {
     const gh = path => JSON.parse(execFileSync('gh', ['api', path], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20}));
@@ -193,7 +201,7 @@ function plan(repo) {
     const ranked = readyClusters(clusters, prs);
     const singles = readyIssues(issues.map(i => ({number: i.number, title: i.title, body: i.body ?? '', labels: labels(i), created: i.created_at})), ranked, prs);
     const share = ciShare(issues.find(i => i.number === 2255)?.body);
-    const free = Math.max(0, share - prs.length);
+    const free = freeSlots(share, prs);
     const claimed = issues.filter(i => labels(i).includes(CLAIM)).map(i => {
         const events = api(`issues/${i.number}/events?per_page=100`).filter(e => e.event === 'labeled' && e.label?.name === CLAIM);
         return {number: i.number, title: i.title, labeledAt: events.at(-1)?.created_at ?? i.updated_at};

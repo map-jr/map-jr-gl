@@ -1,5 +1,5 @@
 // The module script of a page that has <div id="map" style="height: 500px"></div>. A dropdown below the map switches
-// between a sky and a light of the day and of the dusk.
+// between a sky and a light of the day, of the dusk and of the night.
 import {createMap} from '@map-jr/map-jr-gl';
 import {navigation} from '@map-jr/map-jr-gl/controls';
 
@@ -13,6 +13,12 @@ const times = {
   dusk: {
     sky: {'sky-color': '#2b2d5c', 'horizon-color': '#f59a5b', 'sky-horizon-blend': 0.8},
     light: {anchor: 'map', position: [1.15, 270, 80], color: '#ffb47a', intensity: 0.35},
+  },
+  // At night the sky-color is transparent, so the space-color and the stars of star-intensity show through the sky
+  // above the horizon.
+  night: {
+    sky: {'sky-color': 'rgba(0, 0, 0, 0)', 'horizon-color': '#26335c', 'sky-horizon-blend': 0.5, 'space-color': '#070b1c', 'star-intensity': 0.8},
+    light: {anchor: 'map', position: [1.15, 30, 50], color: '#9fb2e6', intensity: 0.15},
   },
 };
 

@@ -35,6 +35,17 @@ const map = createMap('map', {
 In `@map-jr/map-jr-gl/maplibre-compat`, `map.keyboard.disable()` turns the keys off. The main API has no setting that turns off only the keys.
 [`interactive: false`](../reference/description.md) of the description turns off the keys, the mouse and touch.
 
+## Move a draggable marker with the keyboard
+
+A marker that is draggable takes the keyboard focus. In `@map-jr/map-jr-gl`, this is an element that `overlay()` places
+with `draggable: true`. In `@map-jr/map-jr-gl/maplibre-compat`, it is a `Marker` with `draggable: true`, with the
+default pin or with an element of your own. With the focus on the element:
+
+- An arrow key moves it by 1 pixel, and an arrow key with Shift moves it by 10 pixels.
+- The first key calls `onDragStart` (the event `dragstart` of a `Marker`), and each key calls `onDrag` (`drag`).
+- `onDragEnd` (`dragend`) is called when the key is released or the focus leaves the element.
+- A key with Alt, Ctrl or Meta does nothing, and a key that bubbles from a child of the element belongs to that child.
+
 ## Names for assistive technology
 
 | Part | Name and role |
@@ -44,6 +55,8 @@ In `@map-jr/map-jr-gl/maplibre-compat`, `map.keyboard.disable()` turns the keys 
 | The close button of a popup | "Close popup". |
 | The default marker of `@map-jr/map-jr-gl/maplibre-compat` | `aria-label="Map marker"`. |
 | A marker with a popup in `@map-jr/map-jr-gl/maplibre-compat` | `role="button"` and `tabindex="0"`. Enter and the space bar open and close the popup. An element of your own keeps its own `role` and `tabindex`. |
+| A popup of `overlay()` in `@map-jr/map-jr-gl` | A box that you fill. It has no marker role. |
+| A draggable marker in either entry | `tabindex="0"` while it is draggable, unless the element has a `tabindex` of its own. The marker removes the `tabindex` that it set when it is no longer draggable and has no popup. |
 | The SVG of the server renderer | `role="img"` and the `aria-label` from the option `label`. The default is "Map". |
 
 To change the names of the controls, the popup and the marker, set [`locale`](../reference/description.md#locale) of the description, or the option
@@ -67,6 +80,27 @@ To move the focus into such a popup, give an element of its content `tabindex="0
 | `prefers-reduced-motion: reduce` | A camera animation with a `duration` shows the new view at once. The animation of a popup follows the same setting. In `@map-jr/map-jr-gl/maplibre-compat`, `essential: true` keeps the animation. |
 | `forced-colors: active` | The controls, the attribution, the scale and popups have a border in the system text color. A focused button has an outline in the system highlight color. |
 | `prefers-contrast: more` | The attribution has an opaque background, and the groups of controls have a black outline. |
+
+## Larger labels
+
+The map does not follow the text size of the browser or of the system, because its labels are drawn in the canvas.
+To show larger labels to a reader who asks for them, set [`scaleFactor`](../reference/description.md#scalefactor) of
+the description. It draws the text and the icons of every symbol layer that many times larger and places the labels
+again, so that larger labels do not overlap. A change does not load the style again.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const description = {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [-74.0065, 40.7085], zoom: 13.6},
+};
+const map = createMap('map', description);
+// For example, from a setting "Larger labels" of the page:
+map.update({...description, scaleFactor: 1.5});
+```
+
+In `@map-jr/map-jr-gl/maplibre-compat`, `map.setScaleFactor(1.5)` does the same.
 
 ## What the application must add
 

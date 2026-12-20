@@ -60,6 +60,7 @@ lists.
 | `onIdle` | `() => void` | | Called each time the camera is still and nothing loads. |
 | `onError` | `(error: Error, info: MapErrorInfo) => void` | | Called with each error of the map. |
 | [`firstView`](#firstview) | `string` | | The first view rendered on a server, as HTML: `html` of the result of `renderFirstView` from `@map-jr/map-jr-gl/server`. |
+| [`startOnVisible`](#startonvisible) | `boolean` | `false` | Whether the map starts when the element comes into the viewport, not when the component mounts. |
 | `className` | `string` | | A CSS class to add to the element, after the class `map-jr-react`. |
 | `style` | `CSSProperties` | | The CSS style of the element, merged over `{position: 'relative', width: '100%', height: '100%'}`. |
 | `children` | `ReactNode` | | Content over the map, and `MapOverlay` elements. |
@@ -155,9 +156,10 @@ Each event of the map has a prop: `on` and the name of the event with a capital 
 receives the event object of [`listen`](map.md#listen) of the map. See [Events](events.md#mapevents) for the list of
 events.
 
-`onLoad`, `onIdle`, `onError` and `onHover` are props of the table above, and `onClick` and `onViewChange` are
-fields of the description. These six props receive the value that their entry states, not an event object of
-`listen`.
+`onLoad`, `onIdle`, `onError` and `onHover` are props of the table above, and `onClick`, `onFeatureDrag` and
+`onViewChange` are fields of the description. These seven props receive the value that their entry states, not an
+event object of `listen`. `onFeatureDrag` receives a [`FeatureDrag`](description.md#onfeaturedrag) while the user
+drags a feature of a draggable entry of `interactiveLayers`.
 
 `onHover` receives `{point, lngLat, features}`, as `onClick` does. The position is that of the pointer. After the pointer
 leaves the map, `features` is `[]` and the position is the last one over the map.
@@ -203,6 +205,12 @@ export function ZoomToCity() {
   );
 }
 ```
+
+### `startOnVisible`
+
+With `startOnVisible`, the component starts the map when its element is in the viewport (an `IntersectionObserver` with its default
+margin), not when it mounts. The prop is read once, at the mount. The map then starts with the props of the last render.
+A browser without `IntersectionObserver` starts the map at once. Until the map starts, `useMap()` returns `null`.
 
 ### `firstView`
 

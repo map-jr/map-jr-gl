@@ -1,7 +1,7 @@
 // The development build checks styles against the style specification that the `overrides` of package.json pin
 // (`@maplibre/maplibre-gl-style-spec`), because scripts/style-spec-values.mjs and test/conformance/spec.mjs read it. The pin is
-// 27.1.0, one version ahead of the 27.0.0 that MapLibre GL JS 6.21 bundles, for the `fill-extrusion-roof-*` properties
-// (#3814, #3815). This test fails when the two differ in anything else: after an update of `maplibre-gl`, set the override
+// 27.3.0, ahead of the 27.0.0 that MapLibre GL JS 6.21 bundles, for the `fill-extrusion-roof-*` properties (#3814, #3815)
+// and the `fill-extrusion-ambient-occlusion-*` properties (#4501). This test fails when the two differ in anything else: after an update of `maplibre-gl`, set the override
 // to the version that its `dist/maplibre-gl-dev.mjs` bundles when that is newer, and shorten AHEAD.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,12 +12,13 @@ const require = createRequire(createRequire(import.meta.url).resolve('maplibre-g
 /** The properties that the pinned specification has and the bundled one does not, by layer type and group. */
 const AHEAD: Record<string, string[]> = {
     'layout_fill-extrusion': ['fill-extrusion-roof-shape', 'fill-extrusion-roof-direction'],
-    'paint_fill-extrusion': ['fill-extrusion-roof-color', 'fill-extrusion-roof-height'],
+    'paint_fill-extrusion': ['fill-extrusion-roof-color', 'fill-extrusion-roof-height', 'fill-extrusion-ambient-occlusion-wall-intensity', 'fill-extrusion-ambient-occlusion-wall-radius',
+        'fill-extrusion-ambient-occlusion-ground-intensity', 'fill-extrusion-ambient-occlusion-ground-radius'],
 };
 const strip = (o: unknown): unknown => Array.isArray(o) ? o.map(strip) : o && typeof o === 'object'
     ? Object.fromEntries(Object.entries(o).filter(([k]) => !['doc', 'sdk-support', 'example', 'syntax'].includes(k)).map(([k, v]) => [k, strip(v)])) : o;
 
-test('the style specification package that the repository reads is the one that maplibre-gl bundles, with the roof properties of 27.1.0', () => {
+test('the style specification package that the repository reads is the one that maplibre-gl bundles, with the properties of 27.3.0 that it does not have', () => {
     const bundle = readFileSync(require.resolve('maplibre-gl/package.json').replace(/package\.json$/, 'dist/maplibre-gl-dev.mjs'), 'utf8');
     const start = bundle.indexOf('var v8_default = ') + 'var v8_default = '.length;
     const end = bundle.indexOf('\n};\n// node_modules/@maplibre/maplibre-gl-style-spec/dist/reference/latest.mjs', start);
@@ -30,6 +31,10 @@ test('the style specification package that the repository reads is the one that 
         assert.ok(n in pkg[group], `${n} is missing in ${group}`);
         delete pkg[group][n];
     }
+    // (27.3.0 also has the filter parameter "distance-from-camera" and the light property "shadow-intensity".)
+    assert.equal(pkg.filter.expression.parameters.pop(), 'distance-from-camera');
+    assert.ok('shadow-intensity' in pkg.light);
+    delete pkg.light['shadow-intensity'];
     // (27.1.0 also raises the maximum of hillshade-illumination-direction from 359 to 360.)
     assert.equal(pkg.paint_hillshade['hillshade-illumination-direction'].maximum, 360);
     pkg.paint_hillshade['hillshade-illumination-direction'].maximum = 359;

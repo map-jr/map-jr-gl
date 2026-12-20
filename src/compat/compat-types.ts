@@ -61,8 +61,8 @@ export type MapEventType =
     & {styleimagemissing: MapStyleImageMissingEvent; terrain: MapEvent & {terrain: TerrainSpecification | null}; projectiontransition: MapProjectionEvent; error: ErrorEvent};
 /** The event of `projectiontransition`: `newProjection` is `mercator`, `globe` or `vertical-perspective`, as in MapLibre GL JS. */
 export type MapProjectionEvent = MapEvent & {newProjection: string};
-/** The event that a listener of `map.on(type, layerId, listener)` gets. The library fires these four names for a layer. */
-export type MapLayerEventType = Each<'click' | 'mousemove' | 'mouseenter' | 'mouseleave', MapLayerMouseEvent>;
+/** The event that a listener of `map.on(type, layerId, listener)` gets. The library fires these names for a layer. */
+export type MapLayerEventType = Each<'click' | 'dblclick' | 'contextmenu' | 'mousedown' | 'mouseup' | 'mousemove' | 'mouseenter' | 'mouseleave', MapLayerMouseEvent> & Each<'touchstart' | 'touchend', MapLayerTouchEvent>;
 
 /**
  * The options of `new Map(options)`. The options of MapLibre GL JS that are listed here and not in the main API are
@@ -176,8 +176,17 @@ export interface CustomLayerInterface {
 
 export type AnimationOptions = {duration?: number; around?: LngLatLike};
 export type JumpToOptions = Parameters<Map['jumpTo']>[0];
-/** `essential: true` animates the change also when the user asked the system for less motion. */
-export type EaseToOptions = CameraInput & {duration?: number; around?: LngLatLike; essential?: boolean; offset?: [number, number] | {x: number; y: number}; easing?: (t: number) => number};
+/** `preload` of a move, which MapLibre GL JS does not have (#4114). */
+export type PreloadOption = {
+    /**
+     * How long the camera waits at the start, in milliseconds, for the tiles of the end view (and, for a flight, the coarse
+     * tiles of its path); `true` waits up to 1000 ms, and `false` does not wait. A move that ends a running move or gesture does not wait.
+     * @default false
+     */
+    preload?: number | boolean;
+};
+/** `essential: true` animates the change also when the user asked the system for less motion. `preload` is not in MapLibre GL JS. */
+export type EaseToOptions = CameraInput & PreloadOption & {duration?: number; around?: LngLatLike; essential?: boolean; offset?: [number, number] | {x: number; y: number}; easing?: (t: number) => number};
 export type FlyToOptions = EaseToOptions;
 /**
  * The options of `map.fitBounds`, as in MapLibre GL JS: those of `flyTo`, `maxZoom`, and `linear`, which makes the fit ease as `easeTo`
@@ -223,13 +232,23 @@ export type SymbolLayerSpecification = LayerOf<'symbol', 'text' | 'icon', 'text'
  * The projection of a style: `{type: 'mercator'}`, `{type: 'globe'}`, `{type: 'vertical-perspective'}`, or an expression
  * of these names (see `projection` in docs/reference/description.md for what the globe draws).
  */
-export type ProjectionSpecification = {type?: PropertyValueSpecification<string>};
+export type ProjectionSpecification = {
+    type?: PropertyValueSpecification<string>;
+    /**
+     * For `albers` and `lambert-conformal-conic`: [longitude, latitude] of the origin, in degrees. The longitude is the
+     * central meridian, where north is up. Default: [-96, 37.5] in `albers` and [0, 30] in `lambert-conformal-conic`.
+     */
+    center?: [number, number];
+    /** For `albers` and `lambert-conformal-conic`: the two standard parallels, in degrees. Default: [29.5, 45.5] in `albers` and [30, 30] in `lambert-conformal-conic`. */
+    parallels?: [number, number];
+};
 export type SourceSpecification = {type: string; [key: string]: unknown};
 export type TerrainSpecification = {source: string; exaggeration?: number};
 export type LightSpecification = {anchor?: PropertyValueSpecification<'map' | 'viewport'>; position?: PropertyValueSpecification<[number, number, number]>; color?: PropertyValueSpecification<string>; intensity?: PropertyValueSpecification<number>};
 /**
  * The sky of a style: the gradient above the horizon, the fog on 3D terrain and the atmosphere of the globe, as in the
- * style specification, and `space-color`, `star-intensity` and `milky-way-intensity` for the space around the globe.
+ * style specification, and `space-color`, `star-intensity` and `milky-way-intensity` for space and the stars around the
+ * globe and above the horizon of Mercator.
  */
 export type SkySpecification = {
     'sky-color'?: PropertyValueSpecification<string>; 'horizon-color'?: PropertyValueSpecification<string>; 'fog-color'?: PropertyValueSpecification<string>;

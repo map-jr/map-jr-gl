@@ -181,7 +181,8 @@ export default async function cameraEvents({page, mode}) {
                 ['stop() during an ease in a drag', l => mouse(l, 'm.stop()')],
                 ['stop() during a drag', l => mouse(l, 'm.stop()', false)],
                 ['jumpTo() during an ease in a drag', l => mouse(l, 'm.jumpTo({center: [0, 0]})')],
-                ['a second easeTo() during an ease in a drag', l => mouse(l, 'm.easeTo({center: [40, 50], duration: 500})')],
+                // (The second ease has no zoom: a late report of the first ease starts no zoom again after the call, #3908.)
+                ['a second easeTo() during an ease in a drag', l => mouse(l, 'm.easeTo({center: [40, 50], duration: 500})'), log => /\|b [^|]*\|ret [^|]*\|up/.test(log) && !/\|b [^|]*\|ret [^|]*\bzoom/.test(log)],
                 ['a pinch whose center stays', l => pinch(l), log => !/\bdrag/.test(log)],
                 // (This library tests the center once a frame, after both fingers moved: where `dragstart` and `drag` fall among
                 // `move` and `zoom` differs, so the comparison leaves them out and the test asks for them in each log.)
@@ -521,6 +522,24 @@ export default async function cameraEvents({page, mode}) {
         // (The longitude at `dragend`, and the center at the end.)
         check(`[${mode}] a drag pan: a jumpTo from a drag listener moves the map as in MapLibre GL JS (#2140)`,
             jump2140.ml && jump2140.compat && jump2140.ml.every((v, i) => Math.abs(v - jump2140.compat[i]) < 0.01), JSON.stringify(jump2140));
+    }
+
+    // The browser delivers a pointer move to the point where it was sent, also in the lowest row of a page of the suite
+    // (1000 x 700). Headed Firefox on a screen of 1024 x 768 (the macOS runner, before .github/workflows/browsers.yml
+    // raised its resolution) showed 592 of the 700 px, and the first move of a page to its lowest row reached the page
+    // higher by the hidden part (#4254). The sizes of the window go into the detail.
+    {
+        const own = await browser.newPage({viewport: {width: 1000, height: 700}});
+        await own.setContent('<body style="margin:0">');
+        await own.evaluate(() => { window.seen = []; addEventListener('pointermove', e => window.seen.push(`${e.clientX},${e.clientY}`), true); });
+        const sent = ['500,699', '5,699', '500,5'];
+        for (const [i, at] of sent.entries()) {
+            await own.mouse.move(...at.split(',').map(Number));
+            await own.waitForFunction(n => window.seen.length >= n, i + 1, {timeout: 3000}).catch(() => {});
+        }
+        const seen = await own.evaluate(() => ({seen: window.seen, window: [outerWidth, outerHeight], inner: [innerWidth, innerHeight], screen: [screen.width, screen.height, screen.availHeight]}));
+        await own.close();
+        check(`[${mode}] a pointer move to the lowest row of a page of 1000 x 700 px reaches the page there (#4254)`, seen.seen.join(' ') === sent.join(' '), JSON.stringify({sent, ...seen}));
     }
 
     // Drag pan: the point under the cursor should follow it.

@@ -1,6 +1,6 @@
 // Fails when a markdown file of docs/ is outside the places that "Where a document goes" of docs/development.md
-// names (#2252). A design, a triage table or a handoff note that an agent writes otherwise lands at the root of docs/,
-// beside the folders of the user docs, and stays there after its work is done.
+// names (#2252). A design, a triage table or a handoff note that an agent writes otherwise lands in docs/ and stays there
+// after its work is done. A design goes into its issue, so docs/ has no place for one.
 //
 //   node scripts/docs-places.mjs
 //
@@ -27,7 +27,7 @@ export function misplaced(file) {
     const parts = file.split('/'), name = parts.at(-1);
     if (parts.length === 1) {
         return rootFiles.includes(name) ? undefined
-            : 'is at the root of docs/. A note for contributors goes into docs/development/, a design into docs/development/design/, and a fault or a decision into its issue.';
+            : 'is at the root of docs/. A note for contributors goes into docs/development/, and a design, a fault or a decision into its issue.';
     }
     if (userFolders.includes(parts[0])) return undefined;
     if (parts[0] === 'agents') {
@@ -35,10 +35,7 @@ export function misplaced(file) {
             : 'is a new file of docs/agents/. Write the lesson into a section of coordinating.md or worker-brief.md.';
     }
     if (parts[0] === 'development' && parts.length === 2) return undefined;
-    if (parts[0] === 'development' && parts[1] === 'design' && parts.length === 3) {
-        return /^\d+-[a-z0-9-]+\.md$/.test(name) ? undefined
-            : 'is a design without the number of its issue. Name it <issue>-<name>.md, for example 1740-globe-atmosphere.md.';
-    }
+    if (parts[0] === 'development' && parts[1] === 'design') return 'is a design. Put the design into the body of its issue, or of a tracking issue with one issue for each part, and delete the file.';
     return 'is in a folder that "Where a document goes" of docs/development.md does not name.';
 }
 

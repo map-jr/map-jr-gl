@@ -111,6 +111,13 @@ writeFileSync(path.join(app, '.npmrc'), 'fund=false\naudit=false\n');
 run('npm', ['install', '--no-package-lock', 'nuxt@^4', 'vue@^3', '@takumi-rs/core@^2.20.0', '@nuxt/fonts@^1.2.2', '@fontsource/noto-sans@^5.0.0', tarball], app);
 for (const weight of [400, 700]) cpSync(path.join(app, `node_modules/@fontsource/noto-sans/files/noto-sans-latin-${weight}-normal.woff2`), path.join(app, `public/fonts/noto-sans-${weight}.woff2`));
 {
+    // The page /lazy-overlay alone has `LazyMapJr` and a component that imports `MapOverlay` from `@map-jr/map-jr-gl/vue` (#4747).
+    const built = spawnSync('npx', ['nuxt', 'build'], {cwd: app, env: {...process.env, FIXTURE_ONLY: 'lazy-overlay'}, encoding: 'utf8', timeout: 480000});
+    if (built.status !== 0) throw new Error('nuxt build of /lazy-overlay failed:\n' + (built.stdout + built.stderr).slice(-2000));
+    const ineffective = /.*INEFFECTIVE_DYNAMIC_IMPORT.*map-jr-gl.*/.exec(built.stdout + built.stderr)?.[0];
+    check('nuxt build of LazyMapJr next to MapOverlay: no INEFFECTIVE_DYNAMIC_IMPORT for a file of the package', !ineffective, ineffective?.slice(0, 300));
+}
+{
     const built = spawnSync('npx', ['nuxt', 'build'], {cwd: app, encoding: 'utf8', timeout: 480000});
     if (built.status !== 0) throw new Error('nuxt build failed:\n' + (built.stdout + built.stderr).slice(-2000));
     check('nuxt build: no warning about the fonts of mapJr.image.fonts', !/E\d*3396/.test(built.stdout + built.stderr), (built.stdout + built.stderr).match(/.*E\d*3396.*/)?.[0]);
@@ -124,7 +131,7 @@ const imageFixture = createServer((req, res) => {
         res.end(JSON.stringify({version: 8, sources: {t: {type: 'vector', tiles: [`http://127.0.0.1:${imageFixture.address().port}/tiles/{z}/{x}/{y}.pbf`], minzoom: 14, maxzoom: 14,
             attribution: '© <a href="https://example.com/tiles">Fixture tiles</a><script>alert(1)</script>'}},
         layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f2efe9'}}, {id: 'water', type: 'fill', source: 't', 'source-layer': 'water', paint: {'fill-color': '#4a90d9'}},
-            {id: 'roads', type: 'line', source: 't', 'source-layer': 'transportation', paint: {'line-color': '#c33', 'line-width': 2}}]}));
+            {id: 'roads', type: 'line', source: 't', 'source-layer': 'transportation', paint: {'line-color': '#c33', 'line-width': 2}, metadata: {'map-jr:first-view': {hidden: true}}}]}));
     } else if (req.url === '/tiles/14/4823/6160.pbf') res.end(readFileSync(path.join(root, 'test/fixtures/14-4823-6160.pbf')));
     else { res.statusCode = 404; res.end(); }
 });
@@ -202,6 +209,21 @@ try {
         fontImages = {key, served};
     }
 
+    {
+        // <MapJrImage> draws the layers that the style hides for the first view, and the prop `first-view` hides them (#4577): the
+        // roads of the fixture (#c33) have `map-jr:first-view: {hidden: true}`.
+        const page = await fetch(origin + '/image-first-view').then(r => r.text()), keys = [...page.matchAll(/src="\/_map-jr\/([0-9a-f]{32})\.png"/g)].map(m => m[1]);
+        const red = [];
+        for (const key of keys) {
+            const res = await fetch(`${origin}/_map-jr/${key}.png`), png = res.ok ? PNG.sync.read(Buffer.from(await res.arrayBuffer())) : undefined;
+            let n = 0;
+            for (let i = 0; png && i < png.data.length; i += 4) if (png.data[i] > 150 && png.data[i + 1] < 100 && png.data[i + 2] < 100) n++;
+            red.push(png ? n : -1);
+        }
+        check('MapJrImage first-view: the image draws the roads that the style hides for the first view, and the prop first-view leaves them out',
+            keys.length === 2 && keys[0] !== keys[1] && red[0] > 200 && red[1] === 0, JSON.stringify({keys, red}));
+    }
+
     browser = await launch();
     const visit = async url => {
         const page = await browser.newPage();
@@ -212,7 +234,7 @@ try {
         await page.waitForFunction(() => document.getElementById('state')?.textContent === 'loaded', null, {timeout: 60000});
         // The map removes the first view of the server when it has drawn its first frame.
         await page.waitForFunction(() => !document.querySelector('#frame [data-map-jr-ssr]') && document.querySelector('#frame canvas'), null, {timeout: 60000}).catch(() => {});
-        const seen = await page.evaluate(() => ({canvas: !!document.querySelector('#frame canvas'), scale: !!document.querySelector('#frame .map-jr-ctrl-scale'), svg: !!document.querySelector('#frame [data-map-jr-ssr]')}));
+        const seen = await page.evaluate(() => ({canvas: !!document.querySelector('#frame canvas'), scale: !!document.querySelector('#frame .map-jr-ctrl-scale'), svg: !!document.querySelector('#frame [data-map-jr-ssr]'), pin: !!document.querySelector('#frame #pin')}));
         await page.close();
         return {seen, errors};
     };
@@ -221,6 +243,11 @@ try {
         check('browser: the map loads and draws a canvas', seen.canvas, JSON.stringify(seen));
         check('browser: the control of the module (scaleControl) is shown', seen.scale);
         check('browser: no error and no hydration warning', errors.length === 0, errors.join(' | '));
+    }
+    {
+        const {seen, errors} = await visit('/lazy-overlay');
+        check('LazyMapJr next to MapOverlay: the map draws a canvas and the overlay', seen.canvas && seen.pin, JSON.stringify(seen));
+        check('LazyMapJr next to MapOverlay: no error and no hydration warning', errors.length === 0, errors.join(' | '));
     }
     // The pages with the prop `ssr`: the server writes the SVG of the first view, and the map replaces it.
     for (const [url, name] of [['/ssr', 'MapJr ssr'], ['/ssr-lazy', 'LazyMapJr ssr hydrate-on-visible']]) {

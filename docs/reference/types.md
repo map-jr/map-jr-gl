@@ -84,11 +84,14 @@ interface GeoJSONFeature {
   id?: string | number;
   geometry: GeoJSONGeometry | null;
   properties: object | null;
+  trail?: readonly Position[];
 }
 ```
 
 `GeoJSONGeometry` is a `Point`, `MultiPoint`, `LineString`, `MultiLineString`, `Polygon`, `MultiPolygon` or
-`GeometryCollection`. `properties` accepts any object, so an interface of the application fits.
+`GeometryCollection`. `properties` accepts any object, so an interface of the application fits. `trail` is a member
+that only a source with `live.trail` reads: the past positions of a point, oldest first (see
+[The trail of a live point](description.md#the-trail-of-a-live-point)). Other sources ignore it.
 
 ## `LayerInput`
 
@@ -207,7 +210,7 @@ const map = createMap('map', {
 | `MapPointer` | The argument of [`onClick`](description.md#onclick), of `onHover` in React, of the event `hover` in Vue and of the event `map-hover` of `<map-jr>`. |
 | [`FeaturePlace`](map.md#featureplace) | A point, a position or a box of the screen, for a query. |
 | [`FeatureOptions`](map.md#featureoptions), [`SourceOptions`](map.md#sourceoptions) | The options of the queries. |
-| [`MoveToOptions`](map.md#movetooptions), [`MoveFlyOptions`](map.md#moveflyoptions), [`FlyOptions`](map.md#flyoptions) | The argument of `moveTo` and its flight. |
+| [`MoveToOptions`](map.md#movetooptions), [`FlyOptions`](map.md#flyoptions) | The argument of `moveTo` and its flight. |
 | [`OverlayOptions`](map.md#overlayoptions), [`MapOverlay`](map.md#mapoverlay), `Anchor`, `PopupOffset` | The options and the result of `overlay`. |
 | [`Readable`](state.md#readable), [`Store`](exports.md#createstore) | The stores of `map.state` and of `createStore`. |
 | `ControlSpec` | A control for [`controls`](description.md#controls). |

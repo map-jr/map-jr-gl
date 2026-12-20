@@ -7,7 +7,7 @@ import {renderFirstView} from '../../src/server.ts';
 
 const style = {version: 8, sources: {}, layers: [
     {id: 'roads', type: 'line', source: 'streets', 'source-layer': 'roads', maxzoom: 16},
-    {id: 'land', type: 'fill', source: 'streets', 'source-layer': 'land', metadata: {'map-jr:ssr': {maxzoom: 12}}},
+    {id: 'land', type: 'fill', source: 'streets', 'source-layer': 'land', metadata: {'map-jr:first-view': {maxzoom: 12}}},
     {id: 'relief', type: 'hillshade', source: 'dem'},
     {id: 'sky', type: 'background'},
 ]};
@@ -23,7 +23,7 @@ test('/ssr: every type of layer has the field maxzoom after minzoom (#3606)', ()
 test('/ssr: a maxzoom of the visitor is in the overrides and in the code to copy (#3606)', () => {
     const layers = layersOf(style);
     assert.equal(layers.find(layer => layer.id === 'roads')?.maxzoom, 16);
-    // A value that `map-jr:ssr` of the style has already is no change.
+    // A value that `map-jr:first-view` of the style has already is no change.
     const overrides = overridesOf(layers, {roads: {maxzoom: 14}, land: {maxzoom: 12}, sky: {maxzoom: 3}});
     assert.deepEqual(overrides, {roads: {maxzoom: 14}, sky: {maxzoom: 3}});
     const options = {style: 'https://example.com/style.json', center: [2.35, 48.85] as [number, number], zoom: 15, width: 800, height: 500, tileZoomOffset: 0, overrides, detail: 'style' as const, scheme: 'light' as const, flat: false, embed: false};
@@ -49,10 +49,10 @@ test('/ssr: a precision other than 1 is in each form of the code and in the addr
 });
 
 test('/ssr: an ignored layer takes the precision of the page, else that of the root of the style (#3735)', async () => {
-    // A ring with points at a third of a pixel at zoom 10, in a layer whose `map-jr:ssr` sets a precision of 3.
+    // A ring with points at a third of a pixel at zoom 10, in a layer whose `map-jr:first-view` sets a precision of 3.
     const px = 360 / 512 / 2 ** 10, ring = [[-50.3, -60.1], [40.7, -55.6], [30.2, -20.9], [-45.8, -25.4], [-50.3, -60.1]].map(([x, y]) => [x! * px, y! * px]);
-    const styled = (root?: object) => ({version: 8, ...root && {metadata: {'map-jr:ssr': root}}, sources: {g: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [ring]}}}},
-        layers: [{id: 'fill', type: 'fill', source: 'g', paint: {'fill-color': '#ff0000'}, metadata: {'map-jr:ssr': {precision: 3, simplify: 5}}}]});
+    const styled = (root?: object) => ({version: 8, ...root && {metadata: {'map-jr:first-view': root}}, sources: {g: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [ring]}}}},
+        layers: [{id: 'fill', type: 'fill', source: 'g', paint: {'fill-color': '#ff0000'}, metadata: {'map-jr:first-view': {precision: 3, simplify: 5}}}]});
     const ignored = (style: object, pagePrecision: number) => overridesOf(ignoring(layersOf(style), new Set(['fill'])), {}, layerDefaults(style, pagePrecision));
     // The step of the paths of the layer, as the page renders it (the option `precision` only when it is not 1): the scale of
     // the `matrix` of its group, in pixels for one path unit.

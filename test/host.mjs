@@ -2,17 +2,22 @@
 import {launch, browserName, noWorkerWebGLOn, workerRenders, inWorker, noWorkerRender} from './launch.mjs';
 import {watchdog} from './watchdog.mjs';
 import {guard} from './suite-guard.mjs';
+import {trackMoves} from './worker-moves.mjs';
 import {readdirSync, existsSync} from 'node:fs';
 import {PNG} from 'pngjs';
 import pixelmatch from 'pixelmatch';
 import {halvesPNG, sdfSheetPNG, solidPNG} from './png.mjs';
+import {workerExportNames} from '../scripts/worker-exports.mjs';
 
 const browser = await launch();
+// (A check named [worker] during which the watch moved a map to the main thread fails and says so: #4549.)
+const moves = trackMoves(browser);
 const origin = `http://localhost:${process.env.PORT || 8080}`; // (the demo server; PORT lets two runs use two servers)
 let failed = 0;
 // TIMINGS=1 prints, before each check, the seconds since the previous check (to find the slow ones).
 let lastCheck = performance.now();
 const check = (name, ok, detail = '') => {
+    [ok, detail] = moves.result(name, ok, detail);
     const s = process.env.TIMINGS ? `[${((performance.now() - lastCheck) / 1000).toFixed(1)} s] ` : '';
     lastCheck = performance.now();
     console.log(`${ok ? 'PASS' : 'FAIL'}  ${s}${name} ${detail}`); if (!ok) failed++;
@@ -21,7 +26,7 @@ const check = (name, ok, detail = '') => {
 const finished = watchdog(browser, message => { console.log(`FAIL  ${message}`); failed++; });
 const {counted, tally} = guard(message => { console.log(`FAIL  ${message}`); failed++; });
 // A check that cannot run in this browser prints SKIP with the reason; it is neither passed nor failed.
-const skip = (name, reason) => { console.log(`SKIP  ${name} (${reason})`); counted(); finished(name); };
+const skip = (name, reason) => { moves.skip(); console.log(`SKIP  ${name} (${reason})`); counted(); finished(name); };
 // Touch events through a CDP session (newCDPSession) exist in Chromium only.
 // Elevation tiles are decoded in the tile workers with OffscreenCanvas (#778): without it in a worker, a check of raster-dem
 // tiles prints SKIP (#3118).
@@ -55,6 +60,12 @@ for (const renderer of renderers) {
             // with the current value (#2905), so a wait that only subscribes hangs on a map that is already idle. Call it after
             // the step that makes the map busy (createMap, or update() with a new style: both set idle to false at once). It
             // rejects with a message after `ms`, so that a map that never gets idle fails the check and does not hang the run.
+            // t.gpuDone() returns when the GPU process has done the work that earlier maps sent it. Call it after the destroy of a map
+            // that drew in each frame (a loop of `animations`, a `follow`, an update in each frame). With WebGL in software (SwiftShader
+            // in CI and on this VM), the new WebGL context of the next map waited 3 to 4 s for that work, and the next map with the
+            // worker renderer then drew no frame within the 5 s of the watch and moved to the main thread (#4549). A new context
+            // waits for that work, so one small context here takes the wait outside the next check.
+            t.gpuDone = () => { const c = typeof OffscreenCanvas == 'function' ? new OffscreenCanvas(1, 1) : document.createElement('canvas'); c.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext(); };
             t.idle = (host, ms = 15000) => new Promise((resolve, reject) => {
                 if (host.state.get().idle) return resolve();
                 const timer = setTimeout(() => { off(); reject(new Error(`t.idle(): the map was not idle after ${ms} ms`)); }, ms);
@@ -65,15 +76,21 @@ for (const renderer of renderers) {
             t.sync = t.views.length; // (the first view comes after createMap returns)
             t.host.state.subscribe(s => s.loaded, loaded => t.seen.push('loaded:' + loaded));
             t.host.state.subscribe(s => s.view.zoom, zoom => t.seen.push('zoom'));
-            t.host.listen('load', () => t.seen.push('load:idle=' + t.host.state.get().idle));
+            t.host.listen('load', () => { t.seen.push('load:idle=' + t.host.state.get().idle); t.atLoad = t.host.state.get().sources; });
+            t.finalBefore = []; // (#4774: the sources whose `sourcedata` with `isSourceLoaded: true` came before `load`)
+            t.host.listen('sourcedata', e => { if (!t.atLoad && e.isSourceLoaded) t.finalBefore.push(e.sourceId); });
             t.host.listen('idle', () => t.seen.push('idle'));
             const before = t.host.state.get();
             await t.idle(t.host);
             const s = t.host.state.get();
-            return {before: before.loaded, loaded: s.loaded, renderer: s.renderer, zoom: s.view.zoom, seen: t.seen, canvas: !!el.querySelector('canvas')};
+            return {before: before.loaded, loaded: s.loaded, renderer: s.renderer, zoom: s.view.zoom, seen: t.seen, canvas: !!el.querySelector('canvas'), ids: Object.keys(style.sources), atLoad: t.atLoad, finalBefore: t.finalBefore};
         }, renderer);
         const startsInWorker = start.renderer === renderer || (renderer === 'worker' && start.renderer === 'main' && !await workerRenders(page)); // (a browser that cannot draw in a worker uses the main thread)
         check(`[${renderer}] createMap: the map loads, and the state says so`, !start.before && start.loaded && startsInWorker && start.zoom === 14.3 && start.seen.includes('loaded:true') && start.seen.indexOf('load:idle=false') >= 0 && start.seen.indexOf('load:idle=false') < start.seen.indexOf('idle') && start.canvas, JSON.stringify({...start, fellBack: fellBack.slice()}));
+        // #4774: as in MapLibre GL JS, `load` comes after the tiles of the first view have loaded: in the `load` listener, each
+        // source of the state has loaded, and `sourcedata` with `isSourceLoaded: true` has fired for each source.
+        check(`[${renderer}] createMap: at load, state.sources says that each source has loaded, and the final sourcedata of each source came before load (#4774)`,
+            start.ids.length > 0 && start.ids.every(id => start.atLoad?.[id]?.loaded === true && start.finalBefore.includes(id)), JSON.stringify({ids: start.ids, atLoad: start.atLoad, finalBefore: start.finalBefore}));
 
         // 1-. A map that moves from the worker to the main thread after `load` says so in `renderer` (#1840). The page
         // drops the questions of the watchdog (`ping`) after the first, so the engine in the worker misses them and the
@@ -81,6 +98,7 @@ for (const renderer of renderers) {
         if (renderer === 'worker') {
             const moved = await (async () => {
                 const p = await browser.newPage({viewport: {width: 600, height: 400}});
+                moves.expect(p); // (the move of this check is on purpose)
                 try {
                     await p.goto(`${origin}/bench`);
                     return await p.evaluate(async () => {
@@ -304,6 +322,22 @@ for (const renderer of renderers) {
         check(`[${renderer}] moveTo() with a duration: the state says moving and not idle when the call returns, a jump or destroy() ends it, and another map is not affected (#4060)`,
             early.after[0] && !early.after[1] && !early.otherAfter[0] && !early.jumped[0] && early.settled[0] === false && early.settled[1] && early.other[0] && !early.other[1] && !early.destroyed[0] && !early.ended[0] && early.ended[1], JSON.stringify(early));
 
+        // 2 (continued). A jump says `idle: false` when `moveTo()` returns, and the state is idle again when the engine reports, also for a jump to the view that the map has (#4538).
+        const jump = await page.evaluate(async () => {
+            const t = window.t, h = t.host, wait = ms => new Promise(r => setTimeout(r, ms)), settled = () => { const s = h.state.get(); return !s.moving && s.idle; };
+            const settle = async () => { for (let i = 0; i < 100 && !settled(); i++) await wait(100); return settled(); };
+            const out = {start: await settle()};
+            h.moveTo({zoom: h.state.get().view.zoom + 0.5});
+            out.jumped = h.state.get().idle;
+            out.jumpedEnd = await settle();
+            h.moveTo({zoom: h.state.get().view.zoom});
+            out.same = h.state.get().idle;
+            out.sameEnd = await settle();
+            return out;
+        });
+        check(`[${renderer}] moveTo() without a duration: the state says idle: false when the call returns and idle: true again at the report of the engine (#4538)`,
+            jump.start && jump.jumped === false && jump.jumpedEnd && jump.same === false && jump.sameEnd, JSON.stringify(jump));
+
         // 2b. update() with the description object that the map already has warns once in the development build (#1144); a new object does not.
         const same = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
@@ -320,26 +354,29 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] update() with the description object that the map has warns once in the development build (#1144)`, same.fresh === 0 && same.same === 1, JSON.stringify(same));
 
-        // 2a. moveTo with `fly` (#43) zooms out and back in on the way, as flyTo of MapLibre GL JS. (For these 1650 pixels
-        // at zoom 13.5 in a view of 900 pixels, the curve goes down by 1.07 zoom levels; the state sees some frames of it.)
+        // 2a. moveTo with `fly` (#43) zooms out and back in on the way, as flyTo of MapLibre GL JS. (For these 1960 pixels
+        // at zoom 13.75 in a view of 900 pixels, the curve goes down to zoom 12.33; the state sees the frames that the engine draws.)
         const fly = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
             // (The new view of check 2 can still be moving on a slow machine, and its end would replace the flight, #532.)
             for (let i = 0, last = ''; i < 100; i++) { const s = t.host.state.get(), now = s.view.center.join() + s.view.zoom; if (!s.moving && now === last) break; last = now; await wait(100); }
             const start = t.host.state.get().view;
-            let low = 99;
-            const off = t.host.state.subscribe(s => s.view.zoom, z => { low = Math.min(low, z); });
-            t.host.moveTo({center: [-73.9, 40.75], zoom: start.zoom, fly: {speed: 0.6}});
-            // (The state sees the flight when the engine has drawn its first frame, which on a slow machine without a GPU comes
-            // more than 200 ms after the command: wait for the start, as for the end, and report how long it took, #1335.)
+            // (The engine in a worker on a loaded machine without a GPU can draw no frame for more than a second while the
+            // tiles of the lower zoom arrive, and the flight goes on in that time: at the speed 0.6 (3.5 s) such a gap hid
+            // the lowest part of the flight from the state in CI (#4205). At the speed 0.2 the flight takes about 11 s, and the
+            // state sees zoom levels below 13.25 for about half of it. `gap` is the longest time without a view, in ms.)
+            let low = 99, views = 0, gap = 0, last = performance.now();
+            const off = t.host.state.subscribe(s => s.view.zoom, z => { const now = performance.now(); low = Math.min(low, z); views++; gap = Math.max(gap, now - last); last = now; });
+            t.host.moveTo({center: [-73.9, 40.75], zoom: start.zoom, fly: {speed: 0.2}});
+            // (`moving` can come with the first frame of the engine and not with the call: wait for it, and report how long it took, #1335.)
             const began = performance.now();
             for (let i = 0; i < 250 && !t.host.state.get().moving; i++) await wait(20);
             const first = Math.round(performance.now() - began);
-            for (let i = 0; i < 100 && t.host.state.get().moving; i++) await wait(100);
+            for (let i = 0; i < 300 && t.host.state.get().moving; i++) await wait(100);
             off();
             const end = t.host.state.get().view;
             t.host.moveTo({center: start.center, zoom: start.zoom});
-            return {low, start: start.zoom, end: [+end.center[0].toFixed(3), end.zoom], first};
+            return {low, start: start.zoom, end: [+end.center[0].toFixed(3), end.zoom], views, gap: Math.round(gap), first};
         });
         check(`[${renderer}] moveTo with fly zooms out on the way and ends at the view (#43)`,
             fly.low < fly.start - 0.5 && fly.end[0] === -73.9 && fly.end[1] === fly.start, JSON.stringify(fly));
@@ -509,29 +546,27 @@ for (const renderer of renderers) {
         // 2d. update() with the padding going from 0 to unset is no change, and does not cancel a running animation (#1351).
         const padKept = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
-            // (In a worker the engine can stall for 1 to 5 s on a machine without a GPU (#2303, sightings of #1418: `first`
-            // 5032 to 5060, `moving: false`), so that the animation is never reported. An attempt in which no move was
-            // seen shows nothing about the padding, and the check makes it again, up to three times. An attempt in which
-            // the move was seen and the update cancelled it fails.)
-            let end, first, atFirst, seen = false;
-            for (let n = 0; n < 3 && !seen; n++) {
-                t.host.update({...t.spec, padding: 0});
-                t.host.moveTo({center: [-74.01, 40.71], zoom: 3});
-                t.host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]], {duration: 800});
-                const began = performance.now();
-                for (let i = 0; i < 250 && !t.host.state.get().moving; i++) await wait(20);
-                first = Math.round(performance.now() - began); atFirst = t.host._map.getZoom();
-                seen = t.host.state.get().moving;
-                t.host.update({...t.spec});
-                for (let i = 0; i < 50 && t.host.state.get().moving; i++) await wait(100);
-                end = t.host._map.getZoom();
-                // (When this check fails, the map is put at the view that the fitBounds should have reached, so that the checks
-                // after it do not run at zoom 3 and fail too: four checks of the worker renderer failed with this one, #1418.)
-                if (end <= 12) t.host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]]);
-            }
-            return {end, first, atFirst, seen, moving: t.host.state.get().moving};
+            // (In a worker the report of the `moveTo` jump can come after the call of `fitBounds`. Before the fix of #4327 that report
+            // ended the move: `moving` was false and the zoom stayed at 3 (`end: 3`). The check "[worker] the report of a jump
+            // before a fitBounds does not end its move (#4327)" tests that cause. When the first frame of the engine after the
+            // `fitBounds` comes after its end, its camera is the one of the end of the `fitBounds` before: the engine sent no report
+            // then, with the same values (#4327, "a jump and an ease back before the next frame"). The state says `moving` from the
+            // call of `fitBounds` (`sent`), so the update comes during the move also when the engine has not drawn a frame yet.
+            // The engine can stall for 1 to 5 s on a machine without a GPU (#2303): the end of the move then comes late, and the
+            // check waits up to 15 s for it. An update that cancelled the move leaves the zoom at 3, #4638.)
+            t.host.update({...t.spec, padding: 0});
+            t.host.moveTo({center: [-74.01, 40.71], zoom: 3});
+            t.host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]], {duration: 800});
+            const sent = t.host.state.get().moving;
+            t.host.update({...t.spec});
+            for (let i = 0; i < 150 && t.host.state.get().moving; i++) await wait(100);
+            const end = t.host._map.getZoom();
+            // (When this check fails, the map is put at the view that the fitBounds should have reached, so that the checks
+            // after it do not run at zoom 3 and fail too: four checks of the worker renderer failed with this one, #1418.)
+            if (end <= 12) t.host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]]);
+            return {end, sent, moving: t.host.state.get().moving};
         });
-        check(`[${renderer}] update() with padding from 0 to unset does not cancel a running fitBounds (#1351)`, padKept.end > 12, JSON.stringify(padKept));
+        check(`[${renderer}] update() with padding from 0 to unset does not cancel a running fitBounds (#1351)`, padKept.sent && padKept.end > 12, JSON.stringify(padKept));
 
         // 3. A new style object: a layer is added and found by a query; with the old style again it is gone.
         const style = await page.evaluate(async () => {
@@ -787,18 +822,21 @@ for (const renderer of renderers) {
         })));
 
         // A new height of the ground under the camera is not a movement (#436). 3D terrain that is switched on gives the
-        // camera its height when the elevation data comes: the map is idle then, and not 200 to 400 ms later. The
-        // elevation tiles are one picture in the page (1000 m everywhere), so no network decides the time. The shortest
-        // of three tries is read.
+        // camera its height when the elevation data comes: the map is idle after the next frame or two, and does not go on
+        // drawing for the 200 ms of a camera that has just stopped. The check counts the frames that are drawn with the
+        // height before `idle`, and not the milliseconds: a loaded runner draws each frame later but not more frames, and
+        // a time read from the height came to 186 ms with the fault in one try, and to 150 ms without it in Firefox
+        // on a runner of CI (#3022). With the fault, 12 to 14 frames are drawn; without it, one or two. The elevation tiles are one
+        // picture in the page (1000 m everywhere), so no network decides the result. The fewest of three tries is read.
         // Elevation tiles are decoded in the tile workers, which needs OffscreenCanvas there (#778).
         const decodes = await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"');
         const drawsInWorker = renderer !== 'worker' || await workerRenders(page);
         const checkDraws = (name, ok, detail) => drawsInWorker ? check(name, ok, detail) : skip(name, noWorkerRender);
-        const terrainName = `[${renderer}] 3D terrain that is switched on: the map is idle when the elevation data has come, not 200 ms after the camera got its height (#436)`;
+        const terrainName = `[${renderer}] 3D terrain that is switched on: the map is idle within three frames after the camera got its height, and does not draw on for the 200 ms after a camera that has stopped (#436)`;
         if (!decodes || !drawsInWorker) skip(terrainName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
         else {
         const terrainIdle = await page.evaluate(async renderer => {
-            const t = window.t, times = [];
+            const t = window.t, frames = [], times = [];
             const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
             g.fillStyle = 'rgb(131,232,0)'; g.fillRect(0, 0, 256, 256); // 1000 m in the terrarium encoding
             for (let i = 0; i < 3; i++) {
@@ -808,22 +846,24 @@ for (const renderer of renderers) {
                 const host = t.lib.createMap(el, spec);
                 await new Promise(r => { if (host.state.get().idle) r(); else host.state.subscribe(s => s.idle, v => v && r()); });
                 await new Promise(r => setTimeout(r, 300));
-                // The time is read from the moment that the camera has its height (the elevation data has come, in the page
-                // and after the decoding in the tile workers), and not from the update: how long the decoding takes depends on the machine (#3113).
-                let high = 0;
-                const poll = setInterval(() => { if (!high && host._map.getCenterElevation() > 500) high = performance.now(); }, 2);
+                // The frames are counted from the first one whose camera has its height (the elevation data has come, in the
+                // page and after the decoding in the tile workers), and not from the update: how long the decoding takes
+                // depends on the machine (#3113). The engine sends the camera of a frame before its `render`.
+                let high = 0, drawn = 0;
+                const stop = host.listen('render', () => { if (host._map.getCenterElevation() > 500) { high ||= performance.now(); drawn++; } });
                 const done = new Promise(r => host._map.once('idle', () => r(performance.now())));
                 host.update({...spec, terrain: {source: 'dem'}});
                 const end = await done;
-                clearInterval(poll);
-                times.push(Math.round(end - (high || end))); // (the camera has its height at the idle or later: 0)
+                stop();
+                frames.push(drawn);
+                times.push(Math.round(end - (high || end))); // (for the detail only)
                 const ground = Math.round(await host.queryElevation([7.7, 46]));
                 host.destroy(); el.remove();
-                if (ground !== 1000) return [`the ground is at ${ground} m`];
+                if (ground !== 1000) return {error: `the ground is at ${ground} m`};
             }
-            return times;
+            return {frames, ms: times};
         }, renderer);
-        check(terrainName, Math.min(...terrainIdle) < 200, JSON.stringify(terrainIdle));
+        check(terrainName, !terrainIdle.error && Math.min(...terrainIdle.frames) <= 3, JSON.stringify(terrainIdle));
         }
 
         // #1430: 3D terrain is drawn on the globe too. The ground is 8000 m everywhere with an exaggeration of 20. The camera
@@ -1032,6 +1072,91 @@ for (const renderer of renderers) {
             named[0] === 1000 && named[1] === 2000 && (renderer === 'worker' ? named[2] === '[map-jr-gl] E1214 https://map-jr.org/e/1214 source="none"' : String(named[2]).includes('"none"')), JSON.stringify(named));
         }
 
+        // #4435: the standalone queryElevation of the main entry works on a page with a map: it reads the protocol that
+        // the page added with addProtocol, and gives the height that the map's queryElevation gives.
+        const standalone = await page.evaluate(async renderer => {
+            const lib = window.t.lib, c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+            g.fillStyle = 'rgb(131,232,0)'; g.fillRect(0, 0, 256, 256);
+            const png = await new Promise(r => c.toBlob(b => b.arrayBuffer().then(r), 'image/png'));
+            lib.addProtocol('demq', async () => ({data: png.slice(0)}));
+            const src = {type: 'raster-dem', tiles: ['demq://dem/{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, maxzoom: 10, attribution: '© DEM'};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const host = lib.createMap(el, {style: {version: 8, sources: {dem: src}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false});
+            try {
+                const {type, ...source} = src;
+                const profile = await lib.queryElevation(source, {type: 'LineString', coordinates: [[0, 0], [0.5, 0.1]]}, {spacing: 5000});
+                return [Math.round(await host.queryElevation([0, 0])), Math.round((await lib.queryElevation(source, [0, 0])).height), profile.positions.length, profile.attribution.join()];
+            } catch (e) { return String(e?.message ?? e); } finally { host.destroy(); el.remove(); lib.removeProtocol('demq'); }
+        }, renderer);
+        check(`[${renderer}] the standalone queryElevation of the main entry reads the page's protocol and agrees with the map's queryElevation (#4435)`,
+            Array.isArray(standalone) && standalone[0] === 1000 && standalone[1] === 1000 && standalone[2] === 13 && standalone[3] === '© DEM', JSON.stringify(standalone));
+
+        // #4438: the map's queryElevation takes a LineString and gives the profile of the standalone queryElevation on the
+        // same source. The route crosses DEM tiles outside the view; each tile has its own heights, which rise across it.
+        const route = await page.evaluate(async renderer => {
+            const lib = window.t.lib, asked = new Set();
+            lib.addProtocol('demr', async ({url}) => {
+                const [, z, x, y] = url.match(/(\d+)\/(\d+)\/(\d+)$/).map(Number), c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+                asked.add(`${z}/${x}/${y}`);
+                // Terrarium: (R * 256 + G + B / 256) - 32768 m, so a column of pixels is 1 m higher than the one before it and each tile column 256 m.
+                for (let i = 0; i < 256; i++) { g.fillStyle = `rgb(${128 + x % 8},${i},0)`; g.fillRect(i, 0, 1, 256); }
+                return {data: await new Promise(r => c.toBlob(b => b.arrayBuffer().then(r), 'image/png'))};
+            });
+            const src = {type: 'raster-dem', tiles: ['demr://dem/{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, maxzoom: 6, attribution: '© DEM'};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const host = lib.createMap(el, {style: {version: 8, sources: {other: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}, dem: src}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]}, initialView: {center: [0, 0], zoom: 6}, renderer, attribution: false});
+            try {
+                const line = {type: 'LineString', coordinates: [[0, 0], [9, 2], [20, 5]]};
+                const mine = await host.queryElevation(line, {spacing: 20000});
+                const {type, ...source} = src, theirs = await lib.queryElevation(source, line, {spacing: 20000});
+                const list = await host.queryElevation(line.coordinates);
+                const east = host.unproject([300, 100])[0], tiles = new Set(mine.positions.map(p => Math.floor((p[0] + 180) / 360 * 64)));
+                const unknown = await host.queryElevation(line, {source: 'none'}).then(() => 'resolved', e => String(e?.message ?? e));
+                return {same: JSON.stringify(mine) === JSON.stringify(theirs), samples: mine.positions.length, nulls: mine.positions.filter(p => p[2] === null).length,
+                    end: Math.round(mine.distances.at(-1)), ascent: Math.round(mine.ascent), tiles: tiles.size, east, far: asked.has('6/35/31'), zoom: mine.zoom, attribution: mine.attribution.join(),
+                    list: [...list].map(Math.round), vertices: [0, null, mine.positions.length - 1].map((i, k) => Math.round(k === 1 ? list[1] : mine.positions[i][2])), errors: mine.errors.length,
+                    point: Math.round(await host.queryElevation([0.5, 0])), unknown};
+            } catch (e) { return String(e?.stack ?? e); } finally { host.destroy(); el.remove(); lib.removeProtocol('demr'); }
+        }, renderer);
+        check(`[${renderer}] queryElevation of a map takes a LineString and gives the profile of the standalone queryElevation, with tiles outside the view (#4438)`,
+            route.same && route.samples > 100 && route.nulls === 0 && route.tiles >= 3 && route.east < 5 && route.far && route.zoom === 6 && route.attribution === '© DEM' && route.errors === 0
+            && route.list.length === 3 && route.list[0] === route.vertices[0] && route.list[2] === route.vertices[2] && typeof route.point === 'number' && String(route.unknown).startsWith('[map-jr-gl] E4438'), JSON.stringify(route));
+
+        // #4438: a style by URL in a subfolder has a relative `tiles`, which the map joins to the address of the style: the route form
+        // asks for the same tiles as the one-point form (a first version asked for them relative to the page). A style by URL that
+        // fails to load rejects the call, and a destroyed map aborts the requests of a call.
+        const demAsked = [];
+        await page.route('**/demsub/**', async r => {
+            const url = r.request().url();
+            if (url.endsWith('/missing.json')) return r.fulfill({status: 404, body: 'not found'});
+            if (url.endsWith('/style.json')) return r.fulfill({json: {version: 8, sources: {dem: {type: 'raster-dem', tiles: ['tiles/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 4}}, layers: [{id: 'bg', type: 'background'}]}});
+            demAsked.push(url);
+            return r.fulfill({body: Buffer.from(solidPNG(256, [130, 5, 0])), contentType: 'image/png'});
+        });
+        const relative = await page.evaluate(async renderer => {
+            const lib = window.t.lib, make = style => lib.createMap(document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'})), {style, initialView: {center: [0, 0], zoom: 3}, renderer, attribution: false});
+            const out = {}, wait = (p, ms = 6000) => Promise.race([p.then(v => ({ok: v}), e => ({err: String(e?.message ?? e)})), new Promise(r => setTimeout(() => r({err: 'timeout'}), ms))]);
+            const map = make('/demsub/style.json');
+            try {
+                out.route = await wait(map.queryElevation({type: 'LineString', coordinates: [[0, 0], [5, 5]]}));
+                out.one = await wait(map.queryElevation([0, 0]));
+                const slow = map.queryElevation({type: 'LineString', coordinates: [[0, 0], [60, 40]]}, {spacing: 50000});
+                map.destroy();
+                out.destroyed = await wait(slow);
+            } finally { map.destroy(); }
+            const failing = make('/demsub/missing.json');
+            out.failed = await wait(failing.queryElevation([[0, 0]]));
+            out.failedAgain = await wait(failing.queryElevation([[0, 0]]));
+            failing.destroy();
+            return out;
+        }, renderer);
+        await page.unroute('**/demsub/**');
+        const dsub = relative.route.ok?.positions?.map(p => Math.round(p[2]));
+        check(`[${renderer}] queryElevation of a map reads a relative "tiles" of a style by URL as the map does, and rejects for a style that failed (#4438)`,
+            dsub?.length >= 2 && dsub.every(h => h === 517) && relative.one.ok === 517 && demAsked.length > 0 && demAsked.every(u => u.includes('/demsub/tiles/'))
+            && String(relative.destroyed.err).startsWith('[map-jr-gl] E24438')
+            && [relative.failed, relative.failedAgain].every(r => String(r.err).startsWith('[map-jr-gl] E34438')), JSON.stringify({relative, asked: demAsked.slice(0, 4)}));
+
         // 3b. `projection` of the description (#463): it takes the place of the projection of the style, `null` gives the
         // projection of the style back, the same content does nothing, and the control `globe()` switches it.
         const projection = await page.evaluate(async renderer => {
@@ -1138,6 +1263,91 @@ for (const renderer of renderers) {
         check(flatName, flatOk, JSON.stringify(flat));
         }
 
+        // 3b1c. The conic projections `albers` and `lambert-conformal-conic` (#4107), on two maps of one page: a GeoJSON fill of
+        // the box of the contiguous United States (-125..-67, 25..49) is drawn at zoom 2 inside the outline that `project()` gives,
+        // and its north edge, the parallel 49, is an arc whose lowest point is at the central meridian -96. At zoom 10 the map is
+        // Mercator: the parallel 49 is a straight line, and the fill is drawn at the center.
+        const conicName = `[${renderer}] conic projections: albers and lambert-conformal-conic draw the box of the United States at zoom 2 with the parallel 49 as an arc, and Mercator at zoom 10 (#4107)`;
+        if (!decodes || !drawsInWorker) skip(conicName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
+        else {
+        const conic = await page.evaluate(async renderer => {
+            const t = window.t, out = {}, hosts = [];
+            const data = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-125, 25], [-67, 25], [-67, 49], [-125, 49], [-125, 25]]]}};
+            const style = {version: 8, sources: {g: {type: 'geojson', data}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'f', type: 'fill', source: 'g', paint: {'fill-color': '#ff0000', 'fill-antialias': false}}]};
+            try {
+                for (const type of ['albers', 'lambert-conformal-conic']) {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                    hosts.push([type, el, t.lib.createMap(el, {style, projection: {type, center: [-96, 37.5], parallels: [29.5, 45.5]}, initialView: {center: [-96, 37.5], zoom: 2}, renderer, attribution: false})]);
+                }
+                for (const [type, , host] of hosts) {
+                    for (const zoom of [2, 10]) {
+                        if (zoom === 10) { host.moveTo({center: [-96, 37.5], zoom: 10}); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); }
+                        await t.idle(host);
+                        const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                        c.drawImage(bmp, 0, 0);
+                        const k = bmp.width / 600, at = p => [...c.getImageData(Math.round(p.x * k), Math.round(p.y * k), 1, 1).data], y = lngLat => +host.project(lngLat).y.toFixed(1);
+                        out[`${type} ${zoom}`] = {zoom: +host.state.get().view.zoom.toFixed(2), center: at(host.project([-96, 37.5])), inside: zoom === 2 ? at(host.project([-120, 46])) : undefined, outside: zoom === 2 ? at(host.project([-96, 55])) : undefined,
+                            arc: y([-96, 49]) - y([-125, 49])};
+                    }
+                }
+            } catch (e) { out.error = String(e); }
+            for (const [, el, host] of hosts) { host.destroy(); el.remove(); }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        const red = px => Array.isArray(px) && Math.abs(px[0] - 255) <= 40 && px[1] <= 40 && px[2] <= 40, white = px => Array.isArray(px) && px.every(v => v >= 215);
+        // (The arc of the parallel 49 between -125 and -96 at zoom 2 on this map: about 21 px in these projections, and 0 in Mercator.)
+        const conicOk = !conic.error && ['albers', 'lambert-conformal-conic'].every(type => {
+            const a = conic[`${type} 2`], b = conic[`${type} 10`];
+            return a && b && a.zoom === 2 && red(a.center) && red(a.inside) && white(a.outside) && a.arc > 10 && b.zoom === 10 && red(b.center) && Math.abs(b.arc) < 0.5;
+        });
+        check(conicName, conicOk, JSON.stringify(conic));
+        }
+
+        // 3b1d. The Lambert conformal conic projection draws only the hemisphere of its parallels while the map is conic (#4250).
+        // A red fill of the whole world on a 390 × 600 view: at the lowest zoom no pixel south of the equator or above the ends
+        // of the fan is red, and the red fan fills the view along one axis without passing an edge; at zoom 6, where the map is half Mercator and the cut
+        // is at 45.8° S, and at zoom 9 (Mercator) the fill is drawn at the center of a view in the south.
+        const cutName = `[${renderer}] lambert-conformal-conic draws the hemisphere of its parallels: the fan fits a phone at the lowest zoom, and the south draws at zoom 6 and 9 (#4250)`;
+        if (!decodes || !drawsInWorker) skip(cutName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
+        else {
+        const cut = await page.evaluate(async renderer => {
+            const t = window.t, out = {}, W = 390, H = 600;
+            const data = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]]]}};
+            const style = {version: 8, sources: {g: {type: 'geojson', data}}, layers: [{id: 'f', type: 'fill', source: 'g', paint: {'fill-color': '#ff0000', 'fill-antialias': false}}]};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:absolute;left:-2000px;top:0;width:${W}px;height:${H}px`}));
+            const host = t.lib.createMap(el, {style, projection: {type: 'lambert-conformal-conic', center: [-96, 38], parallels: [33, 45]}, initialView: {center: [-96, 38], zoom: -2}, renderer, attribution: false});
+            const pixels = async () => {
+                await t.idle(host);
+                const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                const k = bmp.width / W, d = c.getImageData(0, 0, bmp.width, bmp.height).data;
+                return (x, y) => { const i = (Math.min(Math.round(y * k), bmp.height - 1) * bmp.width + Math.min(Math.round(x * k), bmp.width - 1)) * 4; return d[i] > 200 && d[i + 1] < 60 && d[i + 2] < 60 && d[i + 3] > 200; };
+            };
+            try {
+                let red = await pixels(), south = 0, x0 = W, x1 = 0, y0 = H, y1 = 0;
+                for (let y = 0; y <= H; y += 3) for (let x = 0; x <= W; x += 3) {
+                    if (!red(x, y)) continue;
+                    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+                    // (A pixel outside the fan gives a place of its edge, far in the south: no such pixel is red either.)
+                    if (host.unproject([x, y])[1] < -1) south++;
+                }
+                // (The top of the fan is at the ends of the equator; the copy of the world west of the meridian opposite the center
+                // was drawn above them, in the gap between the edges of the fan.)
+                out.lowest = {zoom: +host.state.get().view.zoom.toFixed(2), south, box: [x0, y0, x1, y1], top: Math.round(Math.min(host.project([83.9, 0]).y, host.project([-275.9, 0]).y)), nearEquator: red(...Object.values(host.project([-96, 2])))};
+                for (const [center, zoom] of [[[-60, -30], 6], [[-58.4, -34.6], 9]]) {
+                    host.moveTo({center, zoom});
+                    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                    red = await pixels();
+                    out[zoom] = {zoom: host.state.get().view.zoom, lat: +host.state.get().view.center[1].toFixed(2), center: red(W / 2, H / 2)};
+                }
+            } catch (e) { out.error = String(e); }
+            host.destroy(); el.remove();
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        const low = cut.lowest, fits = low && low.box[0] >= 0 && low.box[2] <= 390 && low.box[1] >= 0 && low.box[3] <= 600 && (low.box[0] <= 3 && low.box[2] >= 387 || low.box[1] <= 3 && low.box[3] >= 597);
+        check(cutName, !cut.error && low.south === 0 && low.box[1] >= low.top - 3 && low.nearEquator && fits && low.zoom > -2 && cut[6]?.center && cut[6].zoom === 6 && cut[9]?.center && cut[9].zoom === 9, JSON.stringify(cut));
+        }
+
         // 3b1. Space around the globe (#4108): `space-color` of `sky` fills the space around the sphere, `star-intensity`
         // draws stars there and not on the sphere, and a sky without them leaves the space transparent as before. The
         // left 120 px of a 600 by 400 view at zoom 1 are space; the middle is the sphere.
@@ -1168,6 +1378,74 @@ for (const renderer of renderers) {
             && space.stars?.bright > 20 && near(space.stars.middle, [0x40, 0x80, 0x60, 255]), JSON.stringify(space));
         }
 
+        // 3b1'. Space in Mercator (#4458): at pitch 75 `star-intensity` draws stars above the horizon of the sky, behind a
+        // transparent `sky-color`, and nothing below it; a translucent `sky-color` is drawn over space, premultiplied; and a
+        // view without the horizon draws no space. The view is 600 by 400; the top 60 px are sky, and 300 to 400 are ground.
+        const flatSpaceName = `[${renderer}] sky: in Mercator star-intensity draws stars above the horizon and none on the ground, and a translucent sky-color is drawn over space-color (#4458)`;
+        if (!drawsInWorker) skip(flatSpaceName, noWorkerRender);
+        else {
+        const flatSpace = await page.evaluate(async renderer => {
+            const out = {}, clear = 'rgba(0,0,0,0)';
+            for (const [name, sky, pitch] of [['none', {'sky-color': clear, 'horizon-color': clear}, 75], ['stars', {'sky-color': clear, 'horizon-color': clear, 'space-color': '#000000', 'star-intensity': 1}, 75],
+                ['translucent', {'sky-color': 'rgba(255,0,0,0.5)', 'horizon-color': 'rgba(255,0,0,0.5)', 'space-color': '#000000'}, 75], ['flat', {'sky-color': clear, 'space-color': '#000000', 'star-intensity': 1}, 0]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const style = {version: 8, sky, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#408060'}}]};
+                const host = t.lib.createMap(el, {style, initialView: {center: [-74.01, 40.71], zoom: 15, pitch}, maxPitch: 85, renderer, attribution: false});
+                try {
+                    await t.idle(host);
+                    const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                    c.drawImage(bmp, 0, 0);
+                    const k = bmp.width / 600, d = c.getImageData(0, 0, bmp.width, Math.round(60 * k)).data, g = c.getImageData(0, Math.round(300 * k), bmp.width, Math.round(100 * k)).data;
+                    let bright = 0, ground = 0;
+                    for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 300) bright++;
+                    for (let i = 0; i < g.length; i += 4) if (Math.abs(g[i] - 0x40) > 3 || Math.abs(g[i + 1] - 0x80) > 3 || Math.abs(g[i + 2] - 0x60) > 3) ground++;
+                    out[name] = {top: [...c.getImageData(2, 2, 1, 1).data], bright, ground};
+                } catch (e) { out[name] = String(e); }
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        const close = (px, want) => Array.isArray(px) && px.every((v, i) => Math.abs(v - want[i]) <= 3);
+        check(flatSpaceName, flatSpace.none?.top?.[3] === 0 && flatSpace.none.bright === 0 && flatSpace.stars?.bright > 20 && flatSpace.stars.ground === 0 && flatSpace.stars.top[3] === 255
+            && close(flatSpace.translucent?.top, [128, 0, 0, 255]) && close(flatSpace.flat?.top, [0x40, 0x80, 0x60, 255]) && flatSpace.flat.bright === 0, JSON.stringify(flatSpace));
+        }
+
+        // 3b1·. The edge of the globe against space (#4305): the mesh of the globe and the sphere of the space pass end
+        // within half a pixel of each other, and a pixel that neither covered stayed transparent, so that a white page
+        // showed through as dots along the edge. The map is put on white, as a page shows it, and no pixel may be
+        // brighter than its neighbors on both sides (left and right, or above and below), at zoom 1 and 2.5.
+        const edgeName = `[${renderer}] sky: space-color reaches under the edge of the globe, and no pixel along the edge is transparent or brighter than both its neighbors (#4305)`;
+        if (!drawsInWorker) skip(edgeName, noWorkerRender);
+        else {
+        const edge = await page.evaluate(async renderer => {
+            const out = {};
+            for (const zoom of [1, 2.5]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const style = {version: 8, projection: {type: 'globe'}, sky: {'space-color': '#102030', 'atmosphere-blend': 0}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#080810'}}]};
+                const host = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom}, renderer, attribution: false});
+                try {
+                    await t.idle(host);
+                    const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                    const raw = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                    raw.drawImage(bmp, 0, 0);
+                    c.fillStyle = '#fff'; c.fillRect(0, 0, bmp.width, bmp.height); c.drawImage(bmp, 0, 0);
+                    const w = bmp.width, h = bmp.height, a = raw.getImageData(0, 0, w, h).data, d = c.getImageData(0, 0, w, h).data;
+                    const L = (x, y) => d[(y * w + x) * 4] + d[(y * w + x) * 4 + 1] + d[(y * w + x) * 4 + 2];
+                    let transparent = 0, dots = 0;
+                    for (let i = 3; i < a.length; i += 4) if (a[i] < 255) transparent++;
+                    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+                        const v = L(x, y) - 60;
+                        if (v > L(x - 1, y) && v > L(x + 1, y) || v > L(x, y - 1) && v > L(x, y + 1)) dots++;
+                    }
+                    out[zoom] = {transparent, dots};
+                } catch (e) { out[zoom] = String(e); }
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(edgeName, [1, 2.5].every(z => edge[z]?.transparent === 0 && edge[z].dots === 0), JSON.stringify(edge));
+        }
+
         // 3b1a. In `identity` the world square is not stretched to fill a view that is larger (#2796): at zoom 0 the
         // 512 px world sits in the middle of an 800 by 300 px view, and the background is drawn on the square only, as in
         // MapLibre GL JS. (The pixels are read 20 px from the west edge of the view and in its middle, at the device ratio.)
@@ -1185,6 +1463,28 @@ for (const renderer of renderers) {
         check(`[${renderer}] projection identity: a view larger than the world square keeps zoom 0, and the background is drawn on the square only (#2796)`,
             JSON.stringify(square) === JSON.stringify({zoom: 0, outside: false, inside: true}), JSON.stringify(square));
 
+        // 3b1b. On a pitched map the background covers the world and not the area beyond its top and bottom edges, which
+        // stays transparent as in MapLibre GL JS (#4554). At zoom 1, pitch 60 and bearing 90 (the view of the render test
+        // debug/collision-pitched-wrapped), the top corners of a 500 by 500 px view are beyond the poles. With
+        // renderWorldCopies: false, at zoom 3, pitch 60 and bearing 90 about longitude 170, the middle of the top edge is past
+        // the antimeridian. The alpha is read at that point (3 px below the top edge) and in the middle, at the device ratio.
+        const poles = await page.evaluate(async renderer => {
+            const out = [];
+            for (const [extra, view, x] of [[{}, {center: [0, 0], zoom: 1}, 3], [{renderWorldCopies: false}, {center: [170, 0], zoom: 3}, 250]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:500px;height:500px'}));
+                const host = window.t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {...view, pitch: 60, bearing: 90}, renderer, attribution: false, ...extra});
+                await window.t.idle(host);
+                const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                const k = bmp.width / 500, alpha = (x, y) => g.getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data[3];
+                out.push({beyond: alpha(x, 3), middle: alpha(250, 250)});
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] pitched map: the area beyond the top edge of the world, and past the antimeridian without copies of the world, is transparent, as in MapLibre GL JS (#4554)`,
+            JSON.stringify(poles) === JSON.stringify([{beyond: 0, middle: 255}, {beyond: 0, middle: 255}]), JSON.stringify(poles));
+
         // 3b2. `globalState` of the description (#486): a value replaces the default in `state` of the style, a change in
         // update() changes the paint without a new request of the style, a name left out gives the default back, and a
         // new style gets the values.
@@ -1197,14 +1497,16 @@ for (const renderer of renderers) {
                 g.drawImage(bmp, 0, 0);
                 return '#' + [...g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data.slice(0, 3)].map(v => (v >> 4).toString(16)).join('');
             };
-            const fetches = () => performance.getEntriesByType('resource').length;
-            let spec = {style: make(1), globalState: {tone: '#00f'}, renderer, attribution: false};
+            // (Only the requests of this map count, through its transformRequest: a request of another map of the page,
+            // which a count of the page's resource entries also sees, must not fail the check, #4207.)
+            const sent = [], fetches = () => sent.length;
+            let spec = {style: make(1), globalState: {tone: '#00f'}, renderer, attribution: false, transformRequest: url => { sent.push(url); }};
             const host = t.lib.createMap(el, spec), out = {};
             await new Promise(r => host.state.subscribe(s => s.loaded, l => l && r()));
             out.start = await colour();
             const before = fetches();
             host.update(spec = {...spec, globalState: {tone: '#0f0'}}); out.changed = await colour();
-            out.requests = fetches() - before;
+            out.requests = fetches() - before; if (out.requests) out.urls = sent.slice(before);
             host.update(spec = {...spec, globalState: {}}); out.cleared = await colour();
             host.update(spec = {...spec, globalState: {tone: '#0f0'}, style: make(0.999)});
             await t.idle(host);
@@ -1219,13 +1521,14 @@ for (const renderer of renderers) {
         // light background and lighter than a dark one; `false` in update() takes them away, and a CSS color sets their color.
         // A map whose tiles are there (a GeoJSON source) and a map without sources draw none. The tiles of the source `v`
         // never answer, so the map is never idle and `toBlob` would wait: the map is read from screenshots of the page, once the
-        // corner has the color of the background (688 and 128 are the sums of its channels).
+        // corner has the color of the background (688 and 128 are the sums of its channels). The map is 10 pixels away from the
+        // corner of the page, because a screenshot of WebKit on Linux and Windows has a darker pixel at (0, 0) of the page (#4040).
         await page.route(/\/t3945\//, () => {});
         const loadingGrid = {};
         try {
             const grid = (bg, src) => page.evaluate(([renderer, bg, src]) => {
                 const t = window.t;
-                t.grid?.destroy(); t.gridEl ??= document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:160px;z-index:200;background:#000'}));
+                t.grid?.destroy(); t.gridEl ??= document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:10px;top:10px;width:200px;height:160px;z-index:200;background:#000'}));
                 const style = {version: 8, sources: src === undefined ? {v: {type: 'vector', tiles: [location.origin + '/t3945/{z}/{x}/{y}.pbf']}} : src ?? {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': bg}}, ...src === null ? [] : [{id: 'f', type: 'fill', source: src ? 'g' : 'v', ...src ? {} : {'source-layer': 'water'}, paint: {'fill-opacity': 0}}]]};
                 t.grid = t.lib.createMap(t.gridEl, t.gridSpec = {style, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false});
                 return src !== undefined && t.idle(t.grid);
@@ -1233,7 +1536,7 @@ for (const renderer of renderers) {
             const patch = loadingGrid => page.evaluate(g => window.t.grid.update(window.t.gridSpec = {...window.t.gridSpec, loadingGrid: g}), loadingGrid);
             // The pixels that differ from the background (the pixel in the corner), the sum of their mean color, and how much redder than green they are.
             const lines = async () => {
-                const {data: d} = PNG.sync.read(await page.screenshot({clip: {x: 0, y: 0, width: 200, height: 160}})), bg = d.slice(0, 3), sum = [0, 0, 0];
+                const {data: d} = PNG.sync.read(await page.screenshot({clip: {x: 10, y: 10, width: 200, height: 160}})), bg = d.slice(0, 3), sum = [0, 0, 0];
                 let n = 0;
                 for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 12) { n++; for (let k = 0; k < 3; k++) sum[k] += d[i + k]; }
                 return {n, bg: bg[0] + bg[1] + bg[2], line: n ? Math.round((sum[0] + sum[1] + sum[2]) / n) : 0, red: n ? Math.round((sum[0] - sum[1]) / n) : 0};
@@ -1253,11 +1556,36 @@ for (const renderer of renderers) {
             loadingGrid.tiles = (await lines()).n;
             await grid('#f0e8d8', null);
             loadingGrid.none = (await lines()).n;
+            // #4102: a tile of a hillshade source does not cover a slot while the vector tiles are missing, so the grid stays
+            // after the elevation tile has arrived. A map whose only source is the elevation source draws no grid once the
+            // tile is there. (The elevation tile is flat, and the hillshade draws nothing on it.)
+            for (const only of [false, true]) {
+                let served = false;
+                await page.route(/\/t4102\//, route => { const png = new PNG({width: 256, height: 256}); for (let i = 0; i < png.data.length; i += 4) png.data.set([128, 0, 0, 255], i); served = true; return route.fulfill({contentType: 'image/png', body: PNG.sync.write(png)}); });
+                await page.evaluate(([renderer, only]) => {
+                    const t = window.t;
+                    t.grid?.destroy();
+                    const sources = {dem: {type: 'raster-dem', tiles: [location.origin + '/t4102/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 1}, ...only ? {} : {v: {type: 'vector', tiles: [location.origin + '/t3945/{z}/{x}/{y}.pbf']}}};
+                    const layers = [{id: 'bg', type: 'background', paint: {'background-color': '#f0e8d8'}}, ...only ? [] : [{id: 'f', type: 'fill', source: 'v', 'source-layer': 'water', paint: {'fill-opacity': 0}}], {id: 'h', type: 'hillshade', source: 'dem'}];
+                    t.grid = t.lib.createMap(t.gridEl, t.gridSpec = {style: {version: 8, sources, layers}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false});
+                }, [renderer, only]);
+                for (const end = performance.now() + 6000; !served && performance.now() < end;) await new Promise(f => setTimeout(f, 100));
+                // (One reading 3 s after the elevation tile was served, so that the tile has been drawn: a reading before it
+                // would see the grid without the fix too.)
+                await new Promise(f => setTimeout(f, 3000));
+                loadingGrid[only ? 'hillOnly' : 'hillshade'] = !served ? 'not served' : only ? (await until(r => r.n === 0)).n : (await lines()).n > 100;
+                await page.unroute(/\/t4102\//);
+            }
         } catch (e) { loadingGrid.error = String(e); }
         await page.evaluate(() => { const t = window.t; t.grid?.destroy(); t.gridEl?.remove(); t.grid = t.gridEl = undefined; });
         await page.unroute(/\/t3945\//);
+        // (The part of #4102 is a check of its own: an elevation tile is decoded with OffscreenCanvas in a worker, and without
+        // it, as in WebKit on Windows, the tile never arrives and the grid stays: the check prints SKIP there; #4348.)
+        const {hillshade, hillOnly, ...grid3945} = loadingGrid;
         check(`[${renderer}] loadingGrid: a map without tiles draws the grid by default, darker on a light background and lighter on a dark one; false turns it off, a color sets it, and a map with its tiles or without sources draws none (#3945)`,
-            JSON.stringify(loadingGrid) === JSON.stringify({light: true, off: 0, red: true, dark: true, tiles: 0, none: 0}), JSON.stringify(loadingGrid));
+            JSON.stringify(grid3945) === JSON.stringify({light: true, off: 0, red: true, dark: true, tiles: 0, none: 0}), JSON.stringify(grid3945));
+        await checkDecoding(page, `[${renderer}] loadingGrid: a hillshade tile covers no slot while the map has another source, and a map whose only source is the elevation source draws no grid once its tile is there (#4102)`,
+            hillshade === true && hillOnly === 0, JSON.stringify({hillshade, hillOnly, ...loadingGrid.error && {error: loadingGrid.error}}));
         // #1085: in the main entry, a GeoJSON source without `buffer` keeps 16 pixels past the edges of a tile (the compat
         // entry keeps 128). A line 40 pixels right of a tile edge, 120 pixels wide, is cut at that edge: the tile to the
         // left does not have it. With buffer 128 the tile to the left draws its part.
@@ -1437,14 +1765,15 @@ for (const renderer of renderers) {
                 return '#' + [...g.getImageData(bmp.width * x | 0, bmp.height * y | 0, 1, 1).data.slice(0, 3)].map(v => (v >> 4).toString(16)).join('');
             };
             const both = async () => (await at(0.1, 0.1)) + ' ' + (await at(0.5, 0.5));
-            const fetches = () => performance.getEntriesByType('resource').length;
-            let spec = {style, colorScheme: 'light', images: {sq: '<svg viewBox="0 0 30 30"><rect width="30" height="30" fill="{{fill}}"/></svg>'}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false};
+            // (Only the requests of this map count, through its transformRequest, as in the check of globalState, #4207.)
+            const sent = [], fetches = () => sent.length;
+            let spec = {style, colorScheme: 'light', images: {sq: '<svg viewBox="0 0 30 30"><rect width="30" height="30" fill="{{fill}}"/></svg>'}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false, transformRequest: url => { sent.push(url); }};
             const host = t.lib.createMap(el, spec), out = {};
             await t.idle(host);
             out.light = await both();
             const before = fetches();
             host.update(spec = {...spec, colorScheme: 'dark'}); out.dark = await both();
-            out.requests = fetches() - before;
+            out.requests = fetches() - before; if (out.requests) out.urls = sent.slice(before);
             host.update(spec = {...spec, globalState: {'color-scheme': 'light'}}); out.forced = await both();
             host.update(spec = {...spec, globalState: {}}); out.back = await both();
             host.destroy(); el.remove();
@@ -1510,6 +1839,52 @@ for (const renderer of renderers) {
         }, renderer).catch(e => ({error: String(e)}));
         check(`[${renderer}] a new style drops the stale tiles that are not on screen, so that a zoom out after a change of the scheme of style: {light, dark} draws no tile of the style before (#550)`,
             JSON.stringify(staleScheme) === JSON.stringify({dropped: true, colour: '#00f'}), JSON.stringify(staleScheme));
+        // 3b2a2. A change of `colorScheme` with `style: {light, dark}` shows the old style in its old scheme until the other style
+        // is applied (#4113). The dark style arrives late; the light style reads the global state `color-scheme`.
+        const heldScheme = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:100px;height:80px'}));
+            const sky = fill => ({version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': fill}}]});
+            const light = sky(['case', ['==', ['global-state', 'color-scheme'], 'dark'], '#ff0000', '#ffffff']);
+            let open; const gate = new Promise(r => { open = r; });
+            const realFetch = window.fetch;
+            window.fetch = async (input, init) => {
+                const url = String(input?.url ?? input);
+                if (!url.includes('held-dark-4113')) return realFetch(input, init);
+                await gate;
+                return new Response(JSON.stringify(sky('#0000ff')), {headers: {'content-type': 'application/json'}});
+            };
+            const colour = async () => {
+                const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                return '#' + [...g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data.slice(0, 3)].map(v => (v >> 4).toString(16)).join('');
+            };
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const until = async (what, ms = 8000) => { for (let i = 0; i < ms / 50; i++) { if (await what()) return true; await wait(50); } return false; };
+            const dark = () => el.classList.contains('map-jr-dark');
+            const pair = {light, dark: location.origin + '/held-dark-4113.json'};
+            const spec = {style: pair, colorScheme: 'light', initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false};
+            const host = t.lib.createMap(el, spec), out = {seen: new Set()};
+            try {
+                await until(async () => host.state.get().idle && await colour() === '#fff');
+                host.update({...spec, colorScheme: 'dark'});
+                for (let i = 0; i < 12; i++) { await wait(30); out.seen.add(await colour() + (dark() ? ' dark' : ' light') + ' ' + host.state.get().colorScheme + ' ' + host.getResolvedDescription().globalState['color-scheme']); }
+                out.waiting = [...out.seen];
+                // A second change before the first style arrives: back to light.
+                host.update({...spec, colorScheme: 'light'});
+                await wait(300);
+                open();
+                await wait(300);
+                out.back = [await colour(), dark(), host.state.get().colorScheme, host.getResolvedDescription().globalState['color-scheme']];
+                // And a change to dark that arrives.
+                host.update({...spec, colorScheme: 'dark'});
+                out.arrived = await until(async () => await colour() === '#00f');
+                out.end = [dark(), host.state.get().colorScheme, host.getResolvedDescription().globalState['color-scheme']];
+            } finally { window.fetch = realFetch; host.destroy(); el.remove(); }
+            delete out.seen;
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] style: {light, dark}: a change of colorScheme keeps the old style in its old scheme (class, state, global state) until the other style is applied, and a second change before it arrives ends in the right state (#4113)`,
+            JSON.stringify(heldScheme) === JSON.stringify({waiting: ['#fff light light light'], back: ['#fff', false, 'light', 'light'], arrived: true, end: [true, 'dark', 'dark']}), JSON.stringify(heldScheme));
         // 3b2b. `state.idle` after a new style comes once the page shows the frame of the new style (#555). The worker
         // renderer sent `idle` with the frame, and the page could still show the frame before. (The canvas of the main
         // renderer cannot be read 1 s later: its drawing buffer is cleared once it is shown.)
@@ -1596,26 +1971,34 @@ for (const renderer of renderers) {
             // The browser clamps a canvas that is wider than the GPU allows (16384 pixels in Chromium and WebKit on the Mac):
             // `idle` does not wait for a size that the canvas cannot have. A strip of 6000 × 200 at pixel ratio 3 asks for
             // 18000 × 600, which is wider than that and small enough to allocate (#997: 6000 × 4000 crashed WebKit). The
-            // idle after setPixelRatio comes within 900 ms (an idle that waits for the size takes the whole second of the
-            // wait, while frames still come), and after a jump it comes within 300 ms of the last frame.
-            const clampName = '[worker] a canvas that the browser clamps: idle comes within 900 ms of setPixelRatio and 300 ms of the last frame (#950)';
+            // idle after setPixelRatio comes at most 2 frames of the page after the canvas has its clamped width: an idle
+            // that waits for 18000 waits for the whole second of its limit, while the page runs frames with the canvas at
+            // 16384. (A limit in ms failed on the macOS runner, where the canvas got its size up to a second late; #3811,
+            // #4232. An idle that comes before the canvas has its size counts 0 frames.) After a jump, idle comes within
+            // 300 ms of the last frame.
+            const clampName = '[worker] a canvas that the browser clamps: idle comes within 2 frames of the clamped size after setPixelRatio and 300 ms of the last frame (#950)';
             const clamped = await page.evaluate(async () => {
                 const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:6000px;height:200px;z-index:100'}));
                 const map = new mod.Map({container: el, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#8ac'}}]}, attributionControl: false});
                 const idle = () => new Promise(r => { map.once('idle', () => r(performance.now())); setTimeout(() => r(null), 10000); });
                 await idle();
-                const start = performance.now(), resized = idle();
-                map.setPixelRatio(3);
-                const after = await resized, ratio = after === null ? 'no idle' : Math.round(after - start);
+                // (The width of the canvas in each frame of the page from setPixelRatio until idle.)
+                const widths = []; let counting = true;
+                const count = () => { if (counting) { widths.push(map.getCanvas().width); requestAnimationFrame(count); } };
+                const resized = idle();
+                map.setPixelRatio(3); requestAnimationFrame(count);
+                const after = await resized; counting = false;
+                const atIdle = map.getCanvas().width;
                 let last = 0; map.on('render', () => { last = performance.now(); });
                 const gaps = [];
                 for (let i = 0; i < 3; i++) { const armed = idle(); map.jumpTo({zoom: 14.3 + (i + 1) * 0.0001}); const at = await armed; gaps.push(at === null ? 'no idle' : Math.round(at - last)); }
-                const canvas = [map.getCanvas().width, map.getCanvas().height];
+                const canvas = [map.getCanvas().width, map.getCanvas().height], seen = widths.indexOf(canvas[0]);
+                const late = after === null ? 'no idle' : seen < 0 ? 0 : widths.length - seen;
                 map.remove(); el.remove();
-                return {ratio, gaps, canvas};
+                return {late, frames: widths.length, atIdle, gaps, canvas};
             }).catch(e => ({error: String(e)}));
-            check(clampName, typeof clamped.ratio === 'number' && clamped.ratio < 900 && clamped.gaps?.every(g => typeof g === 'number' && g < 300)
+            check(clampName, typeof clamped.late === 'number' && clamped.late <= 2 && clamped.gaps?.every(g => typeof g === 'number' && g < 300)
                 && clamped.canvas[0] < 18000, JSON.stringify(clamped));
         }
         // 3b2. `patch` (#483): it keeps the fields that `part` leaves out, `undefined` removes a field, and `description` is the last description.
@@ -1660,7 +2043,7 @@ for (const renderer of renderers) {
                 if (again) { host.update(again); await idle(host); }
                 const m = host._map, v = host.state.get().view;
                 const out = {style: JSON.stringify(m.getStyle()), view: [v.center.map(n => n.toFixed(6)), v.zoom, v.bearing, v.pitch], limits: [m.getMinZoom(), m.getMaxZoom(), m.getMaxPitch(), m.getMaxBounds()],
-                    cursor: el.querySelector('canvas').style.cursor, controls: el.querySelectorAll('.maplibregl-ctrl').length, scheme: host.state.get().colorScheme, keys: Object.keys(host.description).sort()};
+                    cursor: el.querySelector('canvas').style.cursor, controls: el.querySelectorAll('.map-jr-ctrl').length, scheme: host.state.get().colorScheme, keys: Object.keys(host.description).sort()};
                 host.destroy(); el.remove();
                 return out;
             };
@@ -1832,16 +2215,20 @@ for (const renderer of renderers) {
         checkDraws(`[${renderer}] a part of the worker that failed to load once loads again, so that a later query finds features (#2950)`,
             (renderer === 'worker' ? queryPartTries.includes(false) : true) && afterFailedPart.at(-1) > 0, JSON.stringify({queryPartTries, afterFailedPart}));
 
-        // 3d. `radius` widens a query for what the style layers draw, as it widens a query of `querySource` (#12).
+        // 3d. `radius` widens a query for what the style layers draw, as it widens a query of `querySource` (#12). Its
+        // default is 0: a line and a circle are found where they are drawn and not beyond, as in MapLibre GL JS (#4745).
         const radius = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
-            // A line of 7 pixels through the centre of the map, from west to east, which is found within 3.5 pixels of its centre line (#2003). The questions are 6 pixels below it: the default radius of 3 finds the line there, and a radius of 2 or 0 does not.
+            // A line of 7 pixels through the centre of the map, from west to east, which is found within 3.5 pixels of its centre line (#2003). The questions are 6 pixels below it: a radius of 3 or more finds the line there, and the default radius of 0 or a radius of 2 does not.
+            // A circle of radius 3 at the centre is found 2 pixels from its center and not 5 pixels from it.
             const line = {type: 'Feature', properties: {name: 'line'}, geometry: {type: 'LineString', coordinates: [[-74.02, 40.7085], [-73.99, 40.7085]]}};
             const host = t.lib.createMap(el, {style: t.style, initialView: {center: [-74.0065, 40.7085], zoom: 14.3}, renderer, attribution: false,
-                sources: {own: {type: 'geojson', data: line}}, layers: [{id: 'own-line', type: 'line', source: 'own', paint: {'line-width': 7}}]});
+                sources: {own: {type: 'geojson', data: line}, dot: {type: 'geojson', data: {type: 'Point', coordinates: [-74.0065, 40.7085]}}},
+                layers: [{id: 'own-line', type: 'line', source: 'own', paint: {'line-width': 7}}, {id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 3}}]});
             await new Promise(r => { let at = host.state.get().idle ? performance.now() : 0; const off = host.state.subscribe(s => s.idle, v => { at = v ? performance.now() : 0; }), done = () => { clearInterval(timer); off(); r(); }, timer = setInterval(() => at && performance.now() - at > 500 && done(), 50); setTimeout(done, 8000); });
             const at = {x: 100, y: 81}, below = host.unproject(at), count = async (place, o) => (await host.queryFeatures(place, o)).length;
-            const out = {on: await count({x: 100, y: 75}, {layers: ['own-line']}), near: await count(at, {layers: ['own-line']}), nearZero: await count(at, {layers: ['own-line'], radius: 0}), small: await count(at, {layers: ['own-line'], radius: 2}), point: await count(at, {layers: ['own-line'], radius: 8}),
+            const out = {on: await count({x: 100, y: 75}, {layers: ['own-line']}), edge: await count({x: 100, y: 78}, {layers: ['own-line']}), near: await count(at, {layers: ['own-line']}), wide: await count(at, {layers: ['own-line'], radius: 3}),
+                dot: await count({x: 102, y: 75}, {layers: ['dot']}), pastDot: await count({x: 105, y: 75}, {layers: ['dot']}), nearZero: await count(at, {layers: ['own-line'], radius: 0}), small: await count(at, {layers: ['own-line'], radius: 2}), point: await count(at, {layers: ['own-line'], radius: 8}),
                 position: await count(below, {layers: ['own-line'], radius: 8}), data: (await host.querySource('own', at, {radius: 8})).length, dataDefault: (await host.querySource('own', at)).length,
                 layer: (await host.queryFeatures(at, {layers: ['own-line'], radius: 8}))[0]?.layer?.id,
                 // A query of the view gives `geometry` only with `geometry: true`, as a query at a place does (#1150).
@@ -1902,8 +2289,27 @@ for (const renderer of renderers) {
         check(`[${renderer}] queryFeatures and querySource give the string id of a GeoJSON feature and the number for a string of digits, and setFeatureState takes a string id (#528)`,
             textId.square.join('|') === '"square-a"|"square-a"|"square-a"|"square-a"' && textId.places.join('|') === '"louvre",12|"louvre",12' && textId.colour === 'red' && textId.state?.on === true
             && textId.digits === 'true' && textId.digitsRemoved === 'none', JSON.stringify(textId));
-        check(`[${renderer}] queryFeatures: radius widens a query for drawn features, its default is 3 as in querySource, and querySource of the view gives geometry only with geometry: true (#1150)`,
-            radius.on === 1 && radius.near === 1 && radius.nearZero === 0 && radius.viewGeometry === 'false' && radius.viewGeometryOn === 'LineString' && radius.small === 0 && radius.point === 1 && radius.position === 1 && radius.data === 1 && radius.dataDefault === 0 && radius.layer === 'own-line', JSON.stringify(radius));
+        check(`[${renderer}] queryFeatures: radius widens a query for drawn features, its default 0 finds a line and a circle where they are drawn (#4745), and querySource of the view gives geometry only with geometry: true (#1150)`,
+            radius.on === 1 && radius.edge === 1 && radius.near === 0 && radius.wide === 1 && radius.dot === 1 && radius.pastDot === 0 && radius.nearZero === 0 && radius.viewGeometry === 'false' && radius.viewGeometryOn === 'LineString' && radius.small === 0 && radius.point === 1 && radius.position === 1 && radius.data === 1 && radius.dataDefault === 0 && radius.layer === 'own-line', JSON.stringify(radius));
+        // 3d. A heatmap layer finds a feature within its `heatmap-radius`, here from a property, for queryFeatures and for state.hover (#4770).
+        await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'heat', style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:99'}));
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, onError: () => {},
+                initialView: {center: [0, 0], zoom: 5}, sources: {heat: {type: 'geojson', data: {type: 'Feature', id: 1, properties: {r: 20}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                layers: [{id: 'heat', type: 'heatmap', source: 'heat', paint: {'heatmap-radius': ['get', 'r']}}], interactiveLayers: ['heat']});
+            await new Promise(r => { host.state.subscribe(s => s.idle, v => v && r()); setTimeout(r, 8000); });
+            t.heatHost = host;
+        }, renderer);
+        const heatAt = dx => page.evaluate(async dx => (await window.t.heatHost.queryFeatures({x: 100 + dx, y: 75}, {layers: ['heat']})).map(f => f.layer.id + ':' + f.id).join(), dx);
+        const heatQuery = {at: await heatAt(0), near: await heatAt(15), far: await heatAt(25)};
+        await page.mouse.move(115, 75);
+        const heatHover = await page.waitForFunction(() => window.t.heatHost.state.get().hover.some(f => f.id === 1), null, {timeout: 10000}).then(() => 'hover', () => 'timed out: the hover never had the heatmap feature');
+        await page.mouse.move(125, 75);
+        const heatLeft = await page.waitForFunction(() => !window.t.heatHost.state.get().hover.length, null, {timeout: 10000}).then(() => 'none', () => 'timed out: the hover kept the heatmap feature');
+        await page.evaluate(() => { window.t.heatHost.destroy(); document.getElementById('heat').remove(); });
+        check(`[${renderer}] queryFeatures and state.hover find a heatmap feature within heatmap-radius, from a property (#4770)`,
+            heatQuery.at === 'heat:1' && heatQuery.near === 'heat:1' && heatQuery.far === '' && heatHover === 'hover' && heatLeft === 'none', JSON.stringify({heatQuery, heatHover, heatLeft}));
+
 
         // 3d. A GeoJSON line with longitudes past 180° is drawn on the far side of the antimeridian too, as in MapLibre (#197).
         const pastAntimeridian = await page.evaluate(async renderer => {
@@ -2109,12 +2515,15 @@ for (const renderer of renderers) {
             extendData.before === 0 && extendData.after === 1 && extendData.jumps === 0, JSON.stringify(extendData));
 
         // 3d. A worker renderer keeps drawing while the page sets 10,000 points in each frame for 1 s (#856): at least 5 frames,
-        // and no stretch of more than 400 ms without a frame. Without the fix, the engine worker drew no frame until the
-        // updates stopped, because each update filled its queue with copies of the data. The check measures that stretch and
-        // not the number of frames, because the frame rate depends on the machine: with CPU_THROTTLE=4 on 2026-11-18, the
-        // fix gave 45 to 49 frames with stretches of 36 to 68 ms, and without it 0 to 2 frames with stretches of 824 to
-        // 1000 ms. A CI runner drew 20 to 24 frames (about 50 ms each). The newest data that a query sees during the second
-        // is not checked: it was as high without the fix. A smaller map has few tiles to build and kept up in some runs.
+        // and at most one update of the source on its way to the engine at a time. Without the fix, each update went to the
+        // engine worker at once and filled its queue with copies of the data, so that the engine drew no frame until the
+        // updates stopped. The page counts the `geojson` messages that it sends to the engine worker and the `geojsonDone`
+        // answers. The number on the way does not depend on the speed of the machine: on 2026-12-11 on an M-series Mac
+        // without the fix, it rose to 23 to 46 in Firefox and to 3 in Chromium, where the map drew about one frame for each
+        // update and a check of time saw no fault. With the fix it is 1. (Until 2026-12-11 the check failed on a stretch of
+        // more than 400 ms without a frame. A Firefox runner of CI, whose page ran only 30 frames in that second, drew 9 to
+        // 16 frames with stretches of 473 to 775 ms with the fix, #4229.) The newest data that a query sees during the second
+        // is not checked: it was as high without the fix.
         const streamName = `[${renderer}] 10,000 points set in each frame for 1 s: the map draws new data during that second (#856)`;
         if (renderer === 'worker' && !await workerRenders(page)) skip(streamName, noWorkerRender);
         else if (renderer === 'worker') {
@@ -2124,8 +2533,18 @@ for (const renderer of renderers) {
                 const pre = Array.from({length: 70}, (_, i) => points(i));
                 const spec = {style: t.style, initialView: {center: [-74.0065, 40.7085], zoom: 13}, renderer, attribution: false,
                     sources: {v: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}, layers: [{id: 'v-dots', type: 'circle', source: 'v', paint: {'circle-radius': 3}}]};
-                const host = t.lib.createMap(el, spec);
-                await t.idle(host);
+                // (The page of /bench gives each worker its own `postMessage`: the counter wraps it. The map starts its engine
+                // worker after an `await`, so the wrapper stays until the map is idle.)
+                let sent = 0, done = 0, most = 0;
+                const Real = window.Worker;
+                window.Worker = function (...a) {
+                    const w = new Real(...a), post = w.postMessage.bind(w);
+                    w.addEventListener('message', e => { if (e.data?.type === 'geojsonDone') done++; });
+                    w.postMessage = (m, ...rest) => { if (m?.type === 'geojson') most = Math.max(most, ++sent - done); return post(m, ...rest); };
+                    return w;
+                };
+                let host;
+                try { host = t.lib.createMap(el, spec); await t.idle(host); } finally { window.Worker = Real; }
                 host.update({...spec, data: {v: pre[0]}});
                 await t.idle(host);
                 let frames = 0, newest = 0, asking = false, updates = 0, last = 0, gap = 0;
@@ -2138,10 +2557,11 @@ for (const renderer of renderers) {
                 gap = Math.round(Math.max(gap, 1000 - last));
                 const used = host.state.get().renderer;
                 off(); host.destroy(); el.remove();
-                return {frames, updates, gap, newest, used};
+                t.gpuDone();
+                return {frames, updates, gap, newest, used, sent, most};
             }, renderer);
             if (stream.used !== 'worker') skip(streamName, 'the map fell back to the main thread');
-            else check(streamName, stream.frames >= 5 && stream.gap <= 400, JSON.stringify(stream));
+            else check(streamName, stream.frames >= 5 && stream.sent > 1 && stream.most === 1, JSON.stringify(stream));
         }
 
         // 3d. setFeatureState and removeFeatureState of the host: queryFeatures reads the state, the fill draws it, and a new style keeps it (#485).
@@ -2173,6 +2593,1618 @@ for (const renderer of renderers) {
         check(`[${renderer}] setFeatureState of the host: queryFeatures reads the state, the fill draws it, and a new style keeps it`,
             featureState.set.state?.on === true && featureState.set.colour === 'red' && featureState.restyled.state?.on === true && featureState.restyled.colour === 'red'
             && featureState.removed.state?.on === undefined && featureState.removed.state?.n === 1 && featureState.removed.colour === 'blue' && featureState.after === 'none', JSON.stringify(featureState));
+
+        // 3d. The animations of the description (#1870): `animations` changes a color with no tile request or rebuild, a
+        // point of a `live` source glides between two positions of `data`, the camera of `follow` keeps it at the center
+        // while the map stays idle, and `moveTo` ends the follow and calls `onFollowEnd`.
+        const animations = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const idle = host => new Promise(r => { let at = host.state.get().idle ? performance.now() : 0; const off = host.state.subscribe(s => s.idle, v => { at = v ? performance.now() : 0; }), done = () => { clearInterval(timer); off(); r(); }, timer = setInterval(() => at && performance.now() - at > 300 && done(), 50); setTimeout(done, 8000); });
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const at = lng => ({type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [lng, 0]}}]});
+            let ended = 0;
+            const desc = {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                sources: {live: {type: 'geojson', live: {glide: 3000}}}, data: {dot: {type: 'Point', coordinates: [0, 0]}, live: {type: 'FeatureCollection', features: []}},
+                layers: [{id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 12, 'circle-color': '#f00'}}, {id: 'live', type: 'circle', source: 'live', paint: {'circle-radius': 6, 'circle-color': '#0c0'}}],
+                onFollowEnd: () => { ended++; }};
+            const host = t.lib.createMap(el, desc);
+            // The pixels of the canvas: the color at the center, and the columns of the middle row that are green.
+            const pixels = async () => {
+                const b = await host.toBlob(), i = await createImageBitmap(b), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                c.drawImage(i, 0, 0);
+                const row = c.getImageData(0, i.height >> 1, i.width, 1).data, k = i.width / 200, green = [];
+                for (let x = 0; x < i.width; x++) if (row[x * 4 + 1] > 150 && row[x * 4] < 100) green.push(x / k);
+                const m = (i.width >> 1) * 4;
+                return {centre: [row[m], row[m + 1], row[m + 2]], x: green.length ? +((green[0] + green[green.length - 1]) / 2).toFixed(1) : null};
+            };
+            await idle(host);
+            const tiles = [];
+            host._map._tileReport(true);
+            host._map.on('tile', e => { if (e.kind !== 'frame') tiles.push(e.step); });
+            const before = (await pixels()).centre;
+            const looping = {...desc, animations: [{layer: 'dot', paint: {'circle-color': ['#f00', '#00f']}, duration: 600, repeat: false}]};
+            host.update(looping);
+            await wait(900);
+            const after = (await pixels()).centre;
+            host._map._tileReport(false);
+            // A glide of 3 s from 8° west to 8° east, at zoom 2 about 46 px each way from the center. (A new id appears at once.)
+            host.update({...looping, data: {...desc.data, live: at(-8)}});
+            await wait(300);
+            const start = (await pixels()).x;
+            host.update({...looping, data: {...desc.data, live: at(8)}});
+            await wait(1000);
+            const mid1 = (await pixels()).x;
+            await wait(800);
+            const mid2 = (await pixels()).x;
+            await wait(1600);
+            const end = (await pixels()).x;
+            // The camera follows the point back to the west: the center moves with the point, the map stays idle, so that
+            // `toBlob` does not wait for the end of the glide, and the point ends at the center.
+            const following = {...looping, follow: {source: 'live', id: 1}, data: {...desc.data, live: at(-8)}};
+            host.update(following);
+            await wait(700);
+            const lng1 = host.state.get().view.center[0];
+            await wait(600);
+            const lng2 = host.state.get().view.center[0], idleWhile = host.state.get().idle;
+            await host.toBlob();
+            // (The image does not wait for the end of the glide: the camera is still on its way.)
+            const shot = host.state.get().view.center[0];
+            await wait(2200);
+            const follow = (await pixels()).x, lng3 = host.state.get().view.center[0], endedBefore = ended;
+            host.moveTo({center: [20, 0]});
+            await wait(300);
+            host.update({...following}); // (the same `follow`: the map does not follow again)
+            await wait(300);
+            const lng4 = host.state.get().view.center[0];
+            host.destroy(); el.remove();
+            return {before, after, tiles, start, mid1, mid2, end, lng1, lng2, idleWhile, shot, follow, lng3, endedBefore, ended, lng4};
+        }, renderer);
+        const a = animations;
+        check(`[${renderer}] animations, a live source and follow: a paint loop changes the color with no tile work, a live point glides, the camera follows it while the map is idle, and moveTo ends the follow (#1870)`,
+            a.before[0] > 200 && a.before[2] < 50 && a.after[2] > 200 && a.after[0] < 50 && a.tiles.length === 0
+            && Math.abs(a.start - 54) < 4 && Math.abs(a.end - 146) < 4 && a.mid1 > a.start + 10 && a.mid2 > a.mid1 + 10 && a.end > a.mid2 + 10
+            && a.lng1 < 7 && a.lng1 > -7 && a.lng2 < a.lng1 - 1 && a.lng2 > -7.5 && a.idleWhile && a.shot > -7 && Math.abs(a.lng3 + 8) < 0.01 && Math.abs(a.follow - 100) < 2
+            && a.endedBefore === 0 && a.ended === 1 && Math.abs(a.lng4 - 20) < 0.01, JSON.stringify(a));
+        // A paint loop stops while the page is hidden and runs again when it shows (`visibilitychange`, #688). The page is
+        // hidden by a replaced `document.hidden`, as the headless browser cannot hide a page. (The first frame after a hide
+        // can be one that was already on its way, so a count of 1 is allowed.)
+        const hiding = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:99'}));
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const set = h => { Object.defineProperty(document, 'hidden', {configurable: true, get: () => h}); document.dispatchEvent(new Event('visibilitychange')); };
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                data: {dot: {type: 'Point', coordinates: [0, 0]}}, layers: [{id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 12, 'circle-color': '#f00'}}],
+                animations: [{layer: 'dot', paint: {'circle-radius': [4, 14]}, duration: 400, repeat: 'alternate'}]});
+            let frames = 0;
+            host.listen('render', () => { frames++; });
+            // Waits for the count to grow by `n`, or for `ms`: a frame can come late on a loaded runner.
+            const grow = async (n, ms) => { const from = frames, end = performance.now() + ms; while (frames - from < n && performance.now() < end) await wait(50); return frames - from; };
+            await host.once('idle');
+            const running = await grow(5, 8000);
+            set(true);
+            await wait(500);
+            const hidden = await grow(5, 1500);
+            set(false);
+            const resumed = await grow(5, 8000);
+            set(true);
+            host.destroy(); // (a map that is removed while the page is hidden leaves no listener)
+            set(false); el.remove(); delete document.hidden;
+            return {running, hidden, resumed};
+        }, renderer);
+        check(`[${renderer}] a paint loop of animations draws no frame while the page is hidden and draws again when it shows (#688)`, hiding.running >= 5 && hiding.hidden <= 1 && hiding.resumed >= 5, JSON.stringify(hiding));
+        // The paint property line-dash-offset of this library (#4362), in line widths: a dashed line (width 8, dasharray
+        // [2, 2], a period of 32 px) moves its dashes toward the end of the line with no tile work, a transition moves them
+        // through the values between, and a loop of `animations` moves them. The compat entry draws it too (#4362, the owner's
+        // decision of 2026-12-12): it moves the dashes by the same distance and reports no error.
+        const dashOffset = await (async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            // The dark pixels of the middle row of the map, 300 × 60 CSS pixels at the top left of the page.
+            const row = async p => { const png = PNG.sync.read(await p.screenshot({clip: {x: 0, y: 30, width: 300, height: 1}})); return Array.from({length: png.width}, (_, x) => png.data[x * 4] < 128 ? 1 : 0); };
+            // How far the dashes of `b` are from those of `a`, in pixels toward the end of the line (0 to 31).
+            const shift = (a, b) => { let best = -1, at = null; for (let s = 0; s < 32; s++) { let n = 0; for (let x = 40; x < 260; x++) n += a[x] === b[x + s] ? 1 : 0; if (n > best) { best = n; at = s; } } return at; };
+            const line = {type: 'LineString', coordinates: [[-40, 0], [40, 0]]}, paint = {'line-color': '#000', 'line-width': 8, 'line-dasharray': [2, 2]};
+            const p = await browser.newPage({viewport: {width: 400, height: 300}});
+            const out = {};
+            try {
+                await p.goto(`${origin}/bench`);
+                await p.evaluate(async ([renderer, line, paint]) => {
+                    const lib = await import('/dist/map-jr-gl.dev.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:60px;z-index:99999'}));
+                    window.layer = own => ({id: 'dash', type: 'line', source: 'line', paint: {...paint, ...own}});
+                    window.spec = {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                        data: {line}, layers: [window.layer({'line-dash-offset': 0})]};
+                    window.warnings = [];
+                    const warn = console.warn; console.warn = (...a) => { window.warnings.push(a.join(' ')); warn(...a); };
+                    const host = window.host = lib.createMap(el, window.spec);
+                    // (Idle for 300 ms: the tiles of the line have all loaded.)
+                    await new Promise(r => { let at = host.state.get().idle ? performance.now() : 0; const off = host.state.subscribe(s => s.idle, v => { at = v ? performance.now() : 0; }), done = () => { clearInterval(timer); off(); r(); }, timer = setInterval(() => at && performance.now() - at > 300 && done(), 50); setTimeout(done, 8000); });
+                    window.tiles = [];
+                    host._map._tileReport(true);
+                    host._map.on('tile', e => { if (e.kind !== 'frame') window.tiles.push(e.step); });
+                }, [renderer, line, paint]);
+                const set = (own, more = {}) => p.evaluate(([own, more]) => window.host.update({...window.spec, ...more, layers: [window.layer(own)]}), [own, more]);
+                const a = await row(p);
+                out.dashes = a.filter(Boolean).length;
+                await set({'line-dash-offset': 1, 'line-dash-offset-transition': {duration: 0}});
+                await wait(400);
+                out.jump = shift(a, await row(p));
+                await set({'line-dash-offset': 3, 'line-dash-offset-transition': {duration: 2400}});
+                await wait(800); out.mid1 = shift(a, await row(p));
+                await wait(800); out.mid2 = shift(a, await row(p));
+                await wait(1600); out.end = shift(a, await row(p));
+                await set({}, {animations: [{layer: 'dash', paint: {'line-dash-offset': [0, 4]}, duration: 1000}]});
+                await wait(300); const l1 = shift(a, await row(p));
+                await wait(250); out.loop = [l1, shift(a, await row(p))];
+                Object.assign(out, await p.evaluate(() => ({tiles: window.tiles, warnings: window.warnings.filter(w => /dash-offset/.test(w))})));
+                // The compat entry, from a style with line-dash-offset after a style without it.
+                await p.goto(`${origin}/bench`);
+                await p.evaluate(async ([renderer, line, paint]) => {
+                    const m = await import('/dist/map-jr-gl-maplibre-compat.dev.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:60px;z-index:99999'}));
+                    window.style = own => ({version: 8, sources: {line: {type: 'geojson', data: line}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'dash', type: 'line', source: 'line', paint: {...paint, ...own}}]});
+                    const map = window.map = new m.Map({container: el, style: window.style({}), center: [0, 0], zoom: 2, attributionControl: false, renderer});
+                    window.errs = [];
+                    map.on('error', e => window.errs.push(String(e.error?.message ?? e.error)));
+                    await new Promise(r => { map.once('idle', r); setTimeout(r, 8000); });
+                }, [renderer, line, paint]);
+                await wait(300);
+                const c = await row(p);
+                await p.evaluate(() => new Promise(r => { window.map.setStyle(window.style({'line-dash-offset': 1})); setTimeout(() => { window.map.once('idle', r); setTimeout(r, 5000); }, 300); }));
+                await wait(300);
+                out.compat = shift(c, await row(p));
+                out.compatErrors = await p.evaluate(() => window.errs.filter(e => /line-dash-offset/.test(e)).length);
+            } catch (e) { out.error = String(e); }
+            await p.close();
+            return out;
+        })();
+        const d = dashOffset;
+        check(`[${renderer}] line-dash-offset moves the dashes toward the end of the line with no tile work, a transition moves them smoothly, animations loops them, and the compat entry moves them the same way with no error (#4362)`,
+            d.dashes > 80 && d.jump === 8 && d.mid1 > 8 && d.mid1 < d.mid2 && d.mid2 < 24 && d.end === 24 && d.loop?.[0] !== d.loop?.[1] && d.tiles?.length === 0 && d.warnings?.length === 0
+            && d.compat === 8 && d.compatErrors === 0, JSON.stringify(d));
+        // With a style of vector tiles and labels, a map that follows a live point fed once a second, with a loop, stays
+        // idle once loaded: the moves of the follow, the placement of labels and the new positions do not clear `idle` (#1870).
+        const followIdle = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px'}));
+            const FROM = [-74.0063, 40.7041], TO = [-74.0008, 40.7077];
+            let step = 0;
+            const located = () => { const k = step++ / 20; return {type: 'Feature', id: 'me', properties: {}, geometry: {type: 'Point', coordinates: [FROM[0] + (TO[0] - FROM[0]) * k, FROM[1] + (TO[1] - FROM[1]) * k]}}; };
+            const host = t.lib.createMap(el, {style: await (await fetch('/style.json')).json(), renderer, attribution: false, initialView: {center: FROM, zoom: 16}, sources: {me: {type: 'geojson', live: {glide: 1000}}},
+                layers: [{id: 'me', type: 'circle', source: 'me', paint: {'circle-color': '#2f7fd1'}}], animations: [{layer: 'me', paint: {'circle-radius': [8, 24]}, duration: 1500}],
+                data: {me: located()}, follow: {source: 'me', id: 'me'}});
+            await t.idle(host);
+            const timer = setInterval(() => host.patch({data: {me: located()}}), 1000), samples = [];
+            for (let i = 0; i < 20; i++) { await new Promise(r => setTimeout(r, 250)); samples.push(host.state.get().idle); }
+            clearInterval(timer);
+            const moved = host.state.get().view.center[0] - FROM[0];
+            host.destroy(); el.remove();
+            t.gpuDone();
+            return {notIdle: samples.filter(v => !v).length, moved};
+        }, renderer);
+        check(`[${renderer}] a map that follows a live point with a loop stays idle while new positions come (#1870)`, followIdle.notIdle === 0 && followIdle.moved > 0.0005, JSON.stringify(followIdle));
+        // With `extrapolate` (#4363), a point fed once a second with `speed` and `heading` moves on from each position: the
+        // camera of `follow`, which is the drawn point at each frame, is within 1 m of the true position of the point at the time
+        // of that frame. (Without it, the point is one interval, 5 m, behind.) A wrong `extrapolate`, and a feature with `speed`
+        // but no `heading`, warn.
+        const extrapolated = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            // A point that drives north at 5 m/s from 40° N. (M: meters per degree of latitude on the sphere of Web Mercator.)
+            const LNG = 10, LAT = 40, SPEED = 5, M = 40075016.686 / 360, warned = [], warn = console.warn;
+            let T0 = 0;
+            const truth = now => LAT + SPEED * (now - T0) / 1000 / M;
+            const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 0}, geometry: {type: 'Point', coordinates: [LNG, truth(performance.now())]}});
+            console.warn = (...a) => { warned.push(String(a[0])); warn(...a); };
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [LNG, LAT], zoom: 18},
+                sources: {car: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}, wrong: {type: 'geojson', live: {extrapolate: -1}}, half: {type: 'geojson', live: {extrapolate: 1000}}},
+                layers: [{id: 'car', type: 'circle', source: 'car', paint: {'circle-radius': 8, 'circle-color': '#0c0'}}],
+                data: {car: {type: 'FeatureCollection', features: []}, wrong: {type: 'FeatureCollection', features: []}, half: {type: 'Feature', id: 1, properties: {speed: 3}, geometry: {type: 'Point', coordinates: [0, 0]}}}, follow: {source: 'car', id: 'car'}});
+            await t.idle(host);
+            T0 = performance.now();
+            host.patch({data: {car: located()}});
+            const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), errors = [];
+            // (The error is measured at the time of the frame that the engine reports, not when the report reaches the page. That time
+            // is by the clock of the system, which the page and a worker share: `Date.now()` minus `performance.now()` turns it into the
+            // time of the page, #4492.)
+            const off = host.state.subscribe(s => s.view.center, c => { const at = host._map.cameraAt - Date.now() + performance.now(); if (at - T0 > 1000) errors.push(Math.hypot((c[1] - truth(at)) * M, (c[0] - LNG) * M * Math.cos(LAT * Math.PI / 180))); });
+            await new Promise(r => setTimeout(r, 4500));
+            // The dot is at the center of the canvas.
+            const b = await host.toBlob(), i = await createImageBitmap(b), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+            c.drawImage(i, 0, 0);
+            const centre = [...c.getImageData(i.width >> 1, i.height >> 1, 1, 1).data].slice(0, 3);
+            await new Promise(r => setTimeout(r, 1500));
+            clearInterval(timer); off(); console.warn = warn;
+            host.destroy(); el.remove();
+            return {frames: errors.length, most: +Math.max(...errors).toFixed(2), centre, wrong: warned.some(w => w.includes('E4363') && w.includes('"wrong"')), half: warned.some(w => w.includes('E14363') && w.includes('"half"')), car: warned.some(w => w.includes('"car"'))};
+        }, renderer);
+        check(`[${renderer}] a live point fed at 1 Hz with speed, heading and extrapolate is within 1 m of its true position at each frame, follow keeps it at the center, and a wrong extrapolate or a speed without heading warns (#4363)`,
+            extrapolated.frames > 30 && extrapolated.most < 1 && extrapolated.centre[1] > 150 && extrapolated.centre[0] < 100 && extrapolated.wrong && extrapolated.half && !extrapolated.car, JSON.stringify(extrapolated));
+        // `follow` with the options of `moveTo` (#4586): a follow with `duration` that starts about 200 km from a point that
+        // drives east at 250 m/s eases to it with no jump: no step of the reported center is longer than a quarter of the way,
+        // and the camera holds the point (within 50 m of its true place) from the end of the duration, at the zoom that the
+        // follow gives. The follow goes on after the move, so `onFollowEnd` is not called. A follow with `fly` of a point at rest
+        // flies to it with no jump, also when the engine is in a worker and draws a frame between two commands.
+        const followMove = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const LNG = 10, LAT = 40, SPEED = 250, DURATION = 2000, K = 360 / 40075016.686, M = 1 / K, cos = Math.cos(LAT * Math.PI / 180);
+            let T0 = performance.now(), ended = 0;
+            const truth = now => LNG + SPEED * (now - T0) / 1000 * K / cos;
+            const located = () => ({type: 'Feature', id: 'jet', properties: {speed: SPEED, heading: 90}, geometry: {type: 'Point', coordinates: [truth(performance.now()), LAT]}});
+            const desc = {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [LNG - 2.4, LAT], zoom: 7},
+                sources: {jet: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}}, data: {jet: located()},
+                layers: [{id: 'jet', type: 'circle', source: 'jet', paint: {'circle-radius': 8, 'circle-color': '#0c0'}}], onFollowEnd: () => ended++};
+            const host = t.lib.createMap(el, desc);
+            await t.idle(host);
+            const timer = setInterval(() => host.patch({data: {jet: located()}}), 1000), seen = [];
+            // (The time of each report is the time of its frame, by the clock that the page and a worker share; #4492.)
+            const off = host.state.subscribe(s => s.view, v => seen.push({at: host._map.cameraAt - Date.now() + performance.now(), c: v.center, zoom: v.zoom}));
+            // (The first step is from the view before the follow.)
+            const T1 = performance.now();
+            seen.push({at: T1, c: host.state.get().view.center, zoom: 7});
+            host.patch({follow: {source: 'jet', id: 'jet', duration: DURATION, zoom: 8}});
+            await new Promise(r => setTimeout(r, DURATION + 1500));
+            clearInterval(timer); off();
+            host.destroy();
+            // A follow with `fly` of a point at rest, on a new map that has not followed before, flies to it with no jump.
+            const spot = {...located(), properties: {}}, other = t.lib.createMap(el, {...desc, data: {jet: spot}});
+            await t.idle(other);
+            await new Promise(r => setTimeout(r, 1000));
+            const still = other.state.get().view.center, rest = [], fly = other.state.subscribe(s => s.view.center, c => rest.push(c));
+            other.patch({follow: {source: 'jet', id: 'jet', fly: true}});
+            await new Promise(r => setTimeout(r, 4000));
+            fly();
+            other.destroy(); el.remove();
+            const km = (a, b) => Math.hypot((a[0] - b[0]) * cos, a[1] - b[1]) * M / 1000;
+            const flown = {way: +km(still, spot.geometry.coordinates).toFixed(1), longest: +Math.max(...rest.map((c, i) => km(c, i ? rest[i - 1] : still))).toFixed(1), end: rest.length && +(km(rest.at(-1), spot.geometry.coordinates) * 1000).toFixed(1)};
+            const moving = seen.filter(s => s.at >= T1 && s.at < T1 + DURATION - 50), after = seen.filter(s => s.at > T1 + DURATION + 100);
+            const steps = moving.slice(1).map((s, i) => km(s.c, moving[i].c));
+            return {start: +km([LNG - 2.4, LAT], [truth(T1), LAT]).toFixed(1), frames: moving.length, longest: +Math.max(...steps).toFixed(1),
+                held: after.length, most: +Math.max(...after.map(s => km(s.c, [truth(s.at), LAT]) * 1000)).toFixed(1), zoom: after.at(-1)?.zoom, ended, flown};
+        }, renderer);
+        check(`[${renderer}] follow with duration and zoom eases from 200 km to a moving point with no jump and then holds it at that zoom (#4586)`,
+            followMove.start > 190 && followMove.frames >= 5 && followMove.longest < followMove.start / 4 && followMove.held >= 5 && followMove.most < 50 && Math.abs(followMove.zoom - 8) < 1e-6 && followMove.ended === 0
+            && followMove.flown.way > 190 && followMove.flown.longest < followMove.flown.way / 4 && followMove.flown.end < 50, JSON.stringify(followMove));
+        // A follow with `duration` of a point that has no data yet starts a move with no place to aim at. When the point comes
+        // into the data during the move, the camera does not jump by the part of the way that the move has made, and it holds
+        // the point at the end (#4586). Each frame puts the camera where the time of the frame puts it, as MapLibre GL JS does,
+        // so a late frame makes a longer step: the check measures the speed of each step (km per ms between the times of the
+        // two frames, at least 16 ms) and not its length. The move is at most about 0.45 km/ms fast. Without the fix the
+        // step at the arrival of the point is about 140 km long, which is more than 1 km/ms for frames up to about 200 ms
+        // apart. The frame after that arrival is the slowest of the move: 40 to 90 ms on a loaded machine (#4628).
+        const followLate = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const empty = {type: 'FeatureCollection', features: []}, cos = Math.cos(40 * Math.PI / 180), km = (a, b) => Math.hypot((a[0] - b[0]) * cos, a[1] - b[1]) * 111.19;
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [7.6, 40], zoom: 7},
+                sources: {late: {type: 'geojson', live: {glide: 0}}}, data: {late: empty}, layers: [{id: 'late', type: 'circle', source: 'late'}]});
+            await t.idle(host);
+            // (The time of each report is the time of its frame, by the clock that the page and a worker share; #4492.)
+            const at = () => host._map.cameraAt - Date.now() + performance.now();
+            const seen = [{c: host.state.get().view.center, at: at()}], off = host.state.subscribe(s => s.view.center, c => seen.push({c, at: at()}));
+            host.patch({follow: {source: 'late', id: 'late', duration: 2000, zoom: 8}});
+            await new Promise(r => setTimeout(r, 800));
+            host.patch({data: {late: {type: 'FeatureCollection', features: [{type: 'Feature', id: 'late', properties: {}, geometry: {type: 'Point', coordinates: [10, 40]}}]}}});
+            await new Promise(r => setTimeout(r, 2700));
+            off();
+            const end = host.state.get().view.center;
+            host.destroy(); el.remove();
+            const steps = seen.slice(1).map((s, i) => ({km: km(s.c, seen[i].c), ms: s.at - seen[i].at})), fastest = steps.reduce((a, s) => s.km / Math.max(16, s.ms) > a.km / Math.max(16, a.ms) ? s : a);
+            return {fastest: +(fastest.km / Math.max(16, fastest.ms)).toFixed(2), step: {km: +fastest.km.toFixed(1), ms: Math.round(fastest.ms)}, longest: +Math.max(...steps.map(s => s.km)).toFixed(1), end: +(km(end, [10, 40]) * 1000).toFixed(1), frames: seen.length};
+        }, renderer);
+        check(`[${renderer}] a follow of a point that comes into the data during the move reaches it with no jump (#4586)`,
+            followLate.frames > 20 && followLate.fastest < 1 && followLate.end < 50, JSON.stringify(followLate));
+        // The same with `fly`: a flight to a point that has no data when it starts has no way (the zoom alone changes), and a point
+        // that comes into the data during the flight is reached along the way that the flight then has, not by a jump at its
+        // end (#4598). The flight to zoom 12 lasts about 1.5 s, and the point arrives 200 ms after it starts.
+        const flyLate = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const empty = {type: 'FeatureCollection', features: []}, cos = Math.cos(40 * Math.PI / 180), km = (a, b) => Math.hypot((a[0] - b[0]) * cos, a[1] - b[1]) * 111.19;
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [7.6, 40], zoom: 7},
+                sources: {late: {type: 'geojson', live: {glide: 0}}}, data: {late: empty}, layers: [{id: 'late', type: 'circle', source: 'late'}]});
+            await t.idle(host);
+            const at = () => host._map.cameraAt - Date.now() + performance.now();
+            const seen = [{c: host.state.get().view.center, at: at()}], off = host.state.subscribe(s => s.view.center, c => seen.push({c, at: at()}));
+            host.patch({follow: {source: 'late', id: 'late', fly: true, zoom: 12}});
+            await new Promise(r => setTimeout(r, 200));
+            host.patch({data: {late: {type: 'FeatureCollection', features: [{type: 'Feature', id: 'late', properties: {}, geometry: {type: 'Point', coordinates: [10, 40]}}]}}});
+            await new Promise(r => setTimeout(r, 4000));
+            off();
+            const end = host.state.get().view.center;
+            host.destroy(); el.remove();
+            const steps = seen.slice(1).map((s, i) => ({km: km(s.c, seen[i].c), ms: s.at - seen[i].at})), fastest = steps.reduce((a, s) => s.km / Math.max(16, s.ms) > a.km / Math.max(16, a.ms) ? s : a);
+            return {fastest: +(fastest.km / Math.max(16, fastest.ms)).toFixed(2), step: {km: +fastest.km.toFixed(1), ms: Math.round(fastest.ms)}, longest: +Math.max(...steps.map(s => s.km)).toFixed(1), end: +(km(end, [10, 40]) * 1000).toFixed(1), frames: seen.length};
+        }, renderer);
+        check(`[${renderer}] a follow with fly of a point that comes into the data during the flight reaches it with no jump (#4598)`,
+            flyLate.frames > 20 && flyLate.fastest < 1 && flyLate.end < 50, JSON.stringify(flyLate));
+        // `padding` is not an option of `follow`: the development build warns that the padding of the description applies (E21147), and
+        // not with the text of a fit that names `fitPadding` (#4586).
+        const followPadding = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:200px'})), said = [], warn = console.warn;
+            console.warn = (...a) => { said.push(String(a[0])); };
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [0, 0], zoom: 3},
+                sources: {p: {type: 'geojson', live: {glide: 0}}}, data: {p: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [1, 1]}}}, layers: [{id: 'p', type: 'circle', source: 'p'}]});
+            await t.idle(host);
+            host.patch({follow: {source: 'p', id: 1, duration: 200, padding: 20}});
+            await new Promise(r => setTimeout(r, 500));
+            console.warn = warn;
+            host.destroy(); el.remove();
+            return said.filter(m => m.includes('"padding"'));
+        }, renderer);
+        check(`[${renderer}] follow with padding warns that padding is not an option of follow and does not name fitPadding (#4586)`,
+            followPadding.length === 1 && followPadding[0].includes('E21147') && followPadding[0].includes('not an option of follow') && !followPadding[0].includes('fitPadding'), JSON.stringify(followPadding));
+        // While the camera follows a live point, a scaled icon moves with the map by fractions of a pixel, as in an ease. Before,
+        // the frames of a follow were drawn as at rest: the icon stood at whole pixels, so it stepped against the map in every
+        // frame (#4565). The check reads the x of the icon in images of the follow: at whole pixels, its fraction is the same in
+        // each. When the point has stopped, the icon stays where it falls, as MapLibre GL JS draws a scaled icon: within 0.15 px of
+        // `project()` of its point (the centroid of the icon reads about 0.08 px off; snapped, it was 0.35 px off here), and the same in
+        // a second frame (#3968; before, a frame at rest put it on whole pixels).
+        const followGlide = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const LNG = 10, LAT = 40, SPEED = 2, K = 360 / 40075016.686 / Math.cos(LAT * Math.PI / 180);
+            let T0 = 0;
+            const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 90}, geometry: {type: 'Point', coordinates: [LNG + SPEED * (performance.now() - T0) / 1000 * K, LAT]}});
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [LNG, LAT], zoom: 19},
+                sources: {car: {type: 'geojson', live: {glide: 1000, extrapolate: 1000}}}, images: {red: '<svg viewBox="0 0 12 12"><rect width="12" height="12" fill="#f00"/></svg>'},
+                data: {car: {type: 'Feature', id: 'car', properties: {}, geometry: {type: 'Point', coordinates: [LNG, LAT]}}, pin: {type: 'Point', coordinates: [LNG - 0.00005, LAT + 0.00005]}},
+                layers: [{id: 'pin', type: 'symbol', source: 'pin', layout: {'icon-image': 'red', 'icon-size': 1.3, 'icon-allow-overlap': true}}],
+                follow: {source: 'car', id: 'car'}});
+            await t.idle(host);
+            // (The x of the red icon in an image of the map: the mean of the x of its pixels, weighted by how red each is.)
+            const iconX = async () => {
+                const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                c.drawImage(i, 0, 0);
+                const d = c.getImageData(0, 0, i.width, i.height).data;
+                let sx = 0, sw = 0;
+                for (let k = 0; k < d.length; k += 4) { const w = (255 - d[k + 1]) / 255; sx += (k / 4 % i.width + 0.5) * w; sw += w; }
+                return sx / sw * 400 / i.width;
+            };
+            const PIN = [LNG - 0.00005, LAT + 0.00005];
+            // (The x of the icon from the x of its point, in CSS pixels: 0 where the icon is centered on its point.)
+            const off = async () => { const x = await iconX(), p = host.project(PIN); return x - p.x; };
+            const fraction = x => (x - Math.floor(x)).toFixed(2);
+            T0 = performance.now();
+            host.patch({data: {car: located()}});
+            const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), xs = [];
+            await new Promise(r => setTimeout(r, 1200));
+            for (let n = 0; n < 12; n++) { xs.push(await iconX()); await new Promise(r => setTimeout(r, 80)); }
+            clearInterval(timer);
+            // (The point stops one second after its last position, when `extrapolate` ends.)
+            await new Promise(r => setTimeout(r, 2500));
+            const rest = await off(), rest2 = await off();
+            host.destroy(); el.remove();
+            return {moved: +(xs[0] - xs.at(-1)).toFixed(2), fractions: new Set(xs.map(fraction)).size, xs: xs.map(x => +x.toFixed(2)), rest: +rest.toFixed(3), rest2: +rest2.toFixed(3)};
+        }, renderer);
+        check(`[${renderer}] a scaled icon moves by fractions of a pixel while the camera follows a live point, and stays where it falls when the point stops (#4565, #3968)`,
+            followGlide.moved > 3 && followGlide.fractions >= 4 && Math.abs(followGlide.rest) < 0.15 && Math.abs(followGlide.rest2 - followGlide.rest) < 0.05, JSON.stringify(followGlide));
+        // The time of the frame in the camera report is the same on the page and in a worker when the clocks of the two threads
+        // disagree. A step of the system clock between the load of the page and the start of the worker does that, because
+        // each thread fixes its `performance.timeOrigin` when it starts: on loaded CI runners the clock of the page was 0.8 s
+        // ahead, which the check above read as an error of 4 m (#4492). Here the page's `timeOrigin` is put 800 ms ahead.
+        const skewed = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const LNG = 10, LAT = 40, SPEED = 5, M = 40075016.686 / 360, origin = performance.timeOrigin;
+            Object.defineProperty(performance, 'timeOrigin', {configurable: true, get: () => origin + 800});
+            let T0 = 0;
+            const truth = now => LAT + SPEED * (now - T0) / 1000 / M;
+            const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 0}, geometry: {type: 'Point', coordinates: [LNG, truth(performance.now())]}});
+            try {
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [LNG, LAT], zoom: 18},
+                    sources: {car: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}}, layers: [{id: 'car', type: 'circle', source: 'car', paint: {'circle-radius': 8}}],
+                    data: {car: {type: 'FeatureCollection', features: []}}, follow: {source: 'car', id: 'car'}});
+                await t.idle(host);
+                T0 = performance.now();
+                host.patch({data: {car: located()}});
+                const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), errors = [];
+                const off = host.state.subscribe(s => s.view.center, c => { const at = host._map.cameraAt - Date.now() + performance.now(); if (at - T0 > 1000) errors.push(Math.abs(c[1] - truth(at)) * M); });
+                await new Promise(r => setTimeout(r, 3500));
+                clearInterval(timer); off(); host.destroy();
+                return {frames: errors.length, most: +Math.max(...errors).toFixed(2)};
+            } catch (e) { return {error: String(e)}; } finally { delete performance.timeOrigin; el.remove(); }
+        }, renderer);
+        check(`[${renderer}] the camera report gives the time of its frame by the clock that the page and a worker share, so a follow of a live point is within 1 m when their performance.timeOrigin disagree by 0.8 s (#4492)`,
+            skewed.frames > 20 && skewed.most < 1, JSON.stringify(skewed));
+        // The same point when the messages with the positions are held for 500 ms on their way to the worker: the page stamps
+        // each patch with the time it made it, and the engine moves the point on from that time, so a late patch does not make
+        // the point lag (#4473). (The main renderer has no worker, so it only shows that the same point stays within 1 m.)
+        const lateLive = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const LNG = 10, LAT = 40, SPEED = 5, M = 40075016.686 / 360, W = window.Worker;
+            // (Each worker that the map starts holds the messages of live data for 500 ms. A subclass, because the library calls `postMessage` of the worker that `new Worker` gives it.)
+            window.Worker = class extends W { constructor(...a) { super(...a); const post = this.postMessage; this.postMessage = (m, ...r) => m?.type === 'live' ? void setTimeout(() => post.call(this, m, ...r), 500) : post.call(this, m, ...r); } };
+            let T0 = 0;
+            const truth = now => LAT + SPEED * (now - T0) / 1000 / M;
+            const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 0}, geometry: {type: 'Point', coordinates: [LNG, truth(performance.now())]}});
+            try {
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [LNG, LAT], zoom: 18},
+                    sources: {car: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}}, layers: [{id: 'car', type: 'circle', source: 'car', paint: {'circle-radius': 8}}],
+                    data: {car: {type: 'FeatureCollection', features: []}}, follow: {source: 'car', id: 'car'}});
+                await t.idle(host);
+                T0 = performance.now();
+                host.patch({data: {car: located()}});
+                const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), errors = [];
+                const off = host.state.subscribe(s => s.view.center, c => { const now = performance.now(); if (now - T0 > 2000) errors.push(Math.hypot((c[1] - truth(now)) * M, (c[0] - LNG) * M * Math.cos(LAT * Math.PI / 180))); });
+                await new Promise(r => setTimeout(r, 5000));
+                clearInterval(timer); off(); host.destroy(); el.remove();
+                return {frames: errors.length, most: +Math.max(...errors).toFixed(2)};
+            } finally { window.Worker = W; }
+        }, renderer);
+        check(`[${renderer}] a live point whose positions reach the engine 500 ms late is within 1 m of its true position (#4473)`, lateLive.frames > 30 && lateLive.most < 1, JSON.stringify(lateLive));
+        // The same point when the engine starts again while the camera follows the point (a lost WebGL context here; a move
+        // from the worker to the main thread does the same): the new engine gets the last position with the time that the page
+        // made it, so the point is not drawn behind by the age of that position (#4492). The context is lost 0.5 s after the
+        // second position, at a time that the check sets. (The main renderer, whose context the page can reach: the watchdog of
+        // a worker moves a map at a time that depends on the runner, and a worker that stalled makes the later maps of the page
+        // start on the main thread, #4196.)
+        if (renderer === 'main') {
+            const restarted = await page.evaluate(async () => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+                const LNG = 10, LAT = 40, SPEED = 5, M = 40075016.686 / 360;
+                let T0 = performance.now();
+                const truth = now => LAT + SPEED * (now - T0) / 1000 / M;
+                const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 0}, geometry: {type: 'Point', coordinates: [LNG, truth(performance.now())]}});
+                const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer: 'main', attribution: false, initialView: {center: [LNG, LAT], zoom: 18},
+                    sources: {car: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}}, layers: [{id: 'car', type: 'circle', source: 'car', paint: {'circle-radius': 8}}],
+                    data: {car: {type: 'FeatureCollection', features: []}}, follow: {source: 'car', id: 'car'}});
+                try {
+                    await t.idle(host);
+                    T0 = performance.now();
+                    host.patch({data: {car: located()}});
+                    const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), errors = [];
+                    let lostAt = null, restoredAt = null;
+                    host._map.once('webglcontextrestored', () => { restoredAt = Math.round(performance.now() - T0); });
+                    const off = host.state.subscribe(s => s.view.center, c => { const at = host._map.cameraAt - Date.now() + performance.now(); if (lostAt !== null && at - T0 > lostAt) errors.push(Math.abs(c[1] - truth(at)) * M); });
+                    await new Promise(r => setTimeout(r, 1500));
+                    lostAt = Math.round(performance.now() - T0);
+                    host._map.getCanvas().getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+                    await new Promise(r => setTimeout(r, 3000));
+                    clearInterval(timer); off();
+                    return {lostAt, restoredAt, after: errors.length, most: +Math.max(...errors).toFixed(2)};
+                } finally { host.destroy(); el.remove(); }
+            });
+            check(`[${renderer}] a live point that the camera follows is within 1 m of its true position after the engine starts again (#4492)`,
+                restarted.restoredAt > restarted.lostAt && restarted.after > 30 && restarted.most < 1, JSON.stringify(restarted));
+        }
+        // The geolocate control of the main entry draws its dot and its accuracy circle as a live point (#4364), with the
+        // position of the browser's geolocation emulation: a click locks on the position at zoom 15, a new position glides
+        // in 1 s while the camera follows the dot, a drag ends the lock and the follow, and a click turns tracking off.
+        // (A page of its own, with the permission `geolocation`.)
+        let geoPage;
+        try { geoPage = await browser.newPage({viewport: {width: 900, height: 600}, permissions: ['geolocation'], geolocation: {latitude: 40, longitude: 10, accuracy: 50}}); } catch (e) { skip(`[${renderer}] geolocate() draws a live dot (#4364)`, `no geolocation emulation: ${e.message.split('\n')[0]}`); }
+        if (geoPage) try {
+            await geoPage.goto(`${origin}/bench`);
+            await geoPage.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.dev.js'), {geolocate} = await import('/dist/controls.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:99'}));
+                const g = window.g = {ended: 0, el};
+                g.host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 10}, renderer, attribution: false,
+                    controls: [geolocate({trackUserLocation: true, zoom: 15})], onFollowEnd: () => { g.ended++; }});
+                await new Promise(r => { const off = g.host.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); if (g.host.state.get().idle) r(); });
+                // The middle row of the canvas: the columns of the dot (blue) and of the accuracy circle (any color but white).
+                g.row = async () => {
+                    const i = await createImageBitmap(await g.host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                    c.drawImage(i, 0, 0);
+                    const row = c.getImageData(0, i.height >> 1, i.width, 1).data, k = i.width / 600, dot = [], tint = [];
+                    for (let x = 0; x < i.width; x++) { const [r, gr, b] = row.slice(x * 4, x * 4 + 3); if (b > 200 && r < 120) dot.push(x / k); if (r < 245) tint.push(x / k); }
+                    const mid = a => a.length ? +((a[0] + a[a.length - 1]) / 2).toFixed(1) : null;
+                    return {dot: mid(dot), dotWidth: dot.length ? +(dot[dot.length - 1] - dot[0]).toFixed(1) : 0, circle: tint.length ? +((tint[tint.length - 1] - tint[0]) / 2).toFixed(1) : 0};
+                };
+                g.button = () => el.querySelector('button.map-jr-ctrl-geolocate');
+                g.state = () => [...g.button().classList].filter(c => c.startsWith('map-jr-ctrl-geolocate-')).join(' ');
+                g.lng = () => g.host.state.get().view.center[0];
+                g.glide = async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), out = []; await wait(400); out.push({lng: g.lng(), dot: (await g.row()).dot}); await wait(1300); out.push({lng: g.lng(), dot: (await g.row()).dot}); return {mid: out[0], end: out[1], state: g.state(), ended: g.ended}; };
+            }, renderer);
+            await geoPage.evaluate(() => g.button().click());
+            await geoPage.waitForFunction(() => Math.abs(g.lng() - 10) < 1e-6 && Math.abs(g.host.state.get().view.zoom - 15) < 1e-6 && g.host.state.get().idle, null, {timeout: 10000}).catch(() => {});
+            const first = await geoPage.evaluate(async () => ({state: g.state(), ...(await g.row()), elements: document.querySelectorAll('.map-jr-user-location-dot, .map-jr-user-location-accuracy-circle').length}));
+            await geoPage.context().setGeolocation({latitude: 40, longitude: 10.002, accuracy: 50});
+            const glide = await geoPage.evaluate(() => g.glide());
+            // (moveTo ends the lock and the follow of the control; the description has no `follow`, so its onFollowEnd is not called. A click locks again.)
+            const moved = await geoPage.evaluate(async () => { g.host.moveTo({center: [10.01, 40]}); await new Promise(r => setTimeout(r, 500)); const out = {state: g.state(), lng: g.lng(), ended: g.ended}; g.button().click(); return out; });
+            await geoPage.waitForFunction(() => Math.abs(g.lng() - 10.002) < 1e-6 && g.state() === 'map-jr-ctrl-geolocate-active' && g.host.state.get().idle, null, {timeout: 10000}).catch(() => {});
+            // (Inertia carries the drag on a little.)
+            await geoPage.mouse.move(300, 200); await geoPage.mouse.down(); await geoPage.mouse.move(250, 200, {steps: 5}); await geoPage.mouse.move(200, 200, {steps: 5}); await geoPage.mouse.up();
+            await geoPage.waitForTimeout(800);
+            const dragged = await geoPage.evaluate(async () => ({state: g.state(), lng: g.lng(), dot: (await g.row()).dot}));
+            await geoPage.context().setGeolocation({latitude: 40, longitude: 10.004, accuracy: 50});
+            const after = await geoPage.evaluate(() => g.glide());
+            await geoPage.evaluate(() => { g.button().click(); g.button().click(); });
+            await geoPage.waitForTimeout(300);
+            const off = await geoPage.evaluate(async () => ({state: g.state(), ...(await g.row())}));
+            await geoPage.evaluate(() => { g.host.destroy(); g.el.remove(); });
+            // 50 m at latitude 40 and zoom 15 is 27.3 px, and 0.002° of longitude at zoom 15 is 93.2 px.
+            const radius = 50 / (40075016.686 * Math.cos(40 * Math.PI / 180) / (512 * 2 ** 15)), step = 0.002 / 360 * 512 * 2 ** 15;
+            check(`[${renderer}] geolocate() draws the dot and the accuracy circle (50 m in px) in the canvas, the camera follows the dot as it glides, moveTo and a drag end the lock, and onFollowEnd of the description is not called (#4364)`,
+                first.state === 'map-jr-ctrl-geolocate-active' && Math.abs(first.dot - 300) < 1.5 && first.dotWidth > 10 && first.dotWidth < 16 && Math.abs(first.circle - radius) < 2 && first.elements === 0
+                && glide.mid.lng > 10.0002 && glide.mid.lng < 10.0018 && Math.abs(glide.end.lng - 10.002) < 1e-6 && Math.abs(glide.mid.dot - 300) < 2 && Math.abs(glide.end.dot - 300) < 1.5 && glide.state === 'map-jr-ctrl-geolocate-active'
+                && moved.state === 'map-jr-ctrl-geolocate-background' && Math.abs(moved.lng - 10.01) < 1e-6 && moved.ended === 0
+                && dragged.state === 'map-jr-ctrl-geolocate-background' && dragged.dot < 280 && dragged.dot > 150 && Math.abs(after.end.lng - dragged.lng) < 1e-9
+                && after.mid.dot > dragged.dot + 5 && after.mid.dot < dragged.dot + step - 5 && Math.abs(after.end.dot - dragged.dot - step) < 2 && after.ended === 0
+                && off.state === '' && off.dot === null && off.circle === 0,
+                JSON.stringify({first, glide, moved, dragged, after, off}));
+            // The control and a `follow` of the description take the camera from each other (#4364): the lock calls `onFollowEnd` of
+            // the description, a new `follow` ends the lock (the button leaves "active"), and a description that drops its old
+            // `follow` does not end the lock.
+            const swap = await geoPage.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.dev.js'), {geolocate} = await import('/dist/controls.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:99'}));
+                const feature = (id, x) => ({type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [x, 40]}});
+                let ended = 0;
+                const describe = (follow, ids) => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 10}, renderer, attribution: false,
+                    sources: {pts: {type: 'geojson', live: true, data: {type: 'FeatureCollection', features: ids.map(i => feature(i, 20 + i))}}}, layers: [{id: 'p', type: 'circle', source: 'pts'}],
+                    follow, onFollowEnd: () => { ended++; }, controls: [geolocate({trackUserLocation: true, zoom: 15})]});
+                const host = lib.createMap(el, describe({source: 'pts', id: 1}, [1, 2]));
+                await wait(1500);
+                const state = () => [...el.querySelector('button.map-jr-ctrl-geolocate').classList].filter(c => c.startsWith('map-jr-ctrl-geolocate-')).join(' '), out = {};
+                el.querySelector('button.map-jr-ctrl-geolocate').click();
+                await wait(2500);
+                out.locked = {ended, state: state()};
+                host.update(describe({source: 'pts', id: 2}, [1, 2]));
+                await wait(500);
+                out.taken = {ended, state: state()};
+                el.querySelector('button.map-jr-ctrl-geolocate').click();
+                await wait(2500);
+                out.relocked = {ended, state: state()};
+                host.update(describe(undefined, [1, 2]));
+                await wait(500);
+                out.dropped = {ended, state: state()};
+                host.destroy(); el.remove();
+                return out;
+            }, renderer);
+            check(`[${renderer}] the lock of geolocate() calls onFollowEnd of a description's follow, a new follow ends the lock, and dropping an old follow keeps it (#4364)`,
+                swap.locked.ended === 1 && swap.locked.state === 'map-jr-ctrl-geolocate-active' && swap.taken.ended === 1 && swap.taken.state === 'map-jr-ctrl-geolocate-background'
+                && swap.relocked.ended === 2 && swap.relocked.state === 'map-jr-ctrl-geolocate-active' && swap.dropped.ended === 2 && swap.dropped.state === 'map-jr-ctrl-geolocate-active', JSON.stringify(swap));
+        } finally { await geoPage.close(); }
+
+        // The points of a live source are in no tile: the queries, `onClick` and `state.hover` test them where they are drawn,
+        // with their properties of now (#4358).
+        const liveQuery = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:99'}));
+            const wait = ms => new Promise(r => setTimeout(r, ms)), clicks = [];
+            const point = (id, lng, name) => ({type: 'Feature', id, properties: {name}, geometry: {type: 'Point', coordinates: [lng, 0]}});
+            const desc = {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                sources: {live: {type: 'geojson', live: {glide: 0}}}, data: {dot: point('d', 12, 'tiled'), live: {type: 'FeatureCollection', features: [point(1, 0, 'one'), point(2, 8, 'two')]}},
+                layers: [{id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 12}}, {id: 'live', type: 'circle', source: 'live', paint: {'circle-radius': 6}}],
+                interactiveLayers: ['live'], onClick: e => clicks.push(e.features.map(f => f.properties.name))};
+            const host = t.lib.createMap(el, desc);
+            await t.idle(host);
+            const names = f => f.map(g => g.properties.name);
+            const out = {};
+            await wait(300);
+            out.hit = names(await host.queryFeatures({x: 100, y: 75}));
+            out.miss = names(await host.queryFeatures({x: 100, y: 120}));
+            out.layers = names(await host.queryFeatures({layers: ['live', 'dot']}));
+            out.filter = names(await host.queryFeatures({layers: ['live'], filter: ['==', ['get', 'name'], 'two']}));
+            out.geometry = (await host.queryFeatures({x: 100, y: 75}))[0]?.geometry?.type;
+            out.box = names(await host.queryFeatures([{x: 0, y: 0}, {x: 200, y: 150}], {layers: ['live']}));
+            // The properties of now: the point 1 has a new name.
+            host.update({...desc, data: {...desc.data, live: {type: 'FeatureCollection', features: [point(1, 0, 'renamed'), point(2, 8, 'two')]}}});
+            await wait(300);
+            out.renamed = names(await host.queryFeatures({x: 100, y: 75}));
+            window.liveHost = host; window.liveEl = el; window.liveClicks = clicks;
+            return out;
+        }, renderer);
+        await page.mouse.click(100, 75);
+        liveQuery.clicked = await page.evaluate(async () => { await new Promise(r => setTimeout(r, 300)); const c = window.liveClicks; window.liveHost.destroy(); window.liveEl.remove(); return c; });
+        check(`[${renderer}] queryFeatures finds the points of a live source with their properties of now (#4358)`,
+            JSON.stringify(liveQuery.hit) === '["one"]' && liveQuery.miss.length === 0 && JSON.stringify(liveQuery.layers.slice().sort()) === '["one","tiled","two"]' && JSON.stringify(liveQuery.filter) === '["two"]' && liveQuery.geometry === 'Point' && liveQuery.box.length === 2 && JSON.stringify(liveQuery.renamed) === '["renamed"]' && JSON.stringify(liveQuery.clicked) === '[["renamed"]]', JSON.stringify(liveQuery));
+        // A press has the features of `interactiveLayers` under it, and a listener that prevents it keeps the map from panning, with
+        // a mouse and with a touch (#4874). A press beside the feature has no feature, and the map pans.
+        for (const kind of cdpTouch ? ['mouse', 'touch'] : ['mouse']) {
+            const name = `[${renderer}] a ${kind === 'mouse' ? 'mousedown' : 'touchstart'} listener has the features under the press, and preventDefault() on a feature keeps the map from panning (#4874)`;
+            const at = await page.evaluate(async renderer => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+                const m = t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 3},
+                    sources: {d: {type: 'geojson'}}, data: {d: {type: 'Feature', id: 1, properties: {n: 'dot'}, geometry: {type: 'Point', coordinates: [0, 0]}}},
+                    layers: [{id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 20}}], interactiveLayers: ['dot']});
+                const c = window.pressCheck = {seen: [], host: m, el};
+                for (const type of ['mousedown', 'touchstart']) m.listen(type, e => { c.seen.push({type, names: e.features.map(f => f.properties.n)}); if (c.prevent && e.features.length) e.preventDefault(); });
+                await t.idle(m);
+                await new Promise(r => setTimeout(r, 300));
+                return null;
+            }, renderer);
+            const cdp = kind === 'touch' && await page.context().newCDPSession(page);
+            const drag = async (x, y) => {
+                // (Each drag starts with the dot under the press.)
+                await page.evaluate(() => window.pressCheck.host.moveTo({center: [0, 0], duration: 0}));
+                await page.waitForTimeout(400);
+                const before = await page.evaluate(() => window.pressCheck.host.state.get().view.center[0]);
+                if (kind === 'mouse') { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 50, y, {steps: 5}); await page.mouse.move(x + 100, y, {steps: 5}); await page.mouse.up(); }
+                else {
+                    const send = (type, dx = 0) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' ? [] : [{x: x + dx, y, id: 0}]});
+                    await send('touchStart'); for (let i = 1; i <= 10; i++) await send('touchMove', i * 10); await send('touchEnd');
+                }
+                await page.waitForTimeout(500);
+                return Math.abs(await page.evaluate(() => window.pressCheck.host.state.get().view.center[0]) - before);
+            };
+            const out = {};
+            await page.evaluate(() => { window.pressCheck.prevent = false; });
+            out.free = await drag(300, 200);
+            await page.evaluate(() => { window.pressCheck.prevent = true; });
+            out.held = await drag(300, 200);
+            out.beside = await drag(300, 350);
+            out.seen = await page.evaluate(() => { const c = window.pressCheck, seen = c.seen; c.host.destroy(); c.el.remove(); return seen; });
+            check(name, out.free > 0.5 && out.held === 0 && out.beside > 0.5 && out.seen.length === 3 && out.seen[0].names.join() === 'dot' && out.seen[1].names.join() === 'dot' && out.seen[2].names.length === 0, JSON.stringify(out));
+        }
+        // A draggable entry of `interactiveLayers` lets the user drag its features with a mouse and with a finger (#4875): `onFeatureDrag`
+        // has `start`, `move` and `end` with the id, the source, the layer and the new position, the application moves the point with
+        // `patch`, and the map does not pan. A press without a move is a click, and the cursor is `grab` over the feature.
+        for (const kind of cdpTouch ? ['mouse', 'touch'] : ['mouse']) {
+            const name = `[${renderer}] a draggable entry of interactiveLayers: a ${kind} drags the feature, onFeatureDrag has its id and position, and the map does not pan (#4875)`;
+            await page.evaluate(async renderer => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+                const dots = at => ({type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: at}}, {type: 'Feature', id: 2, properties: {}, geometry: {type: 'Point', coordinates: [-20, 0]}}]});
+                const c = window.dragCheck = {drags: [], clicks: [], el, dots};
+                c.host = t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 3},
+                    sources: {d: {type: 'geojson'}}, data: {d: dots([0, 0])}, layers: [{id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 20}}],
+                    interactiveLayers: [{layer: 'dot', draggable: true}],
+                    onFeatureDrag: e => { c.drags.push({phase: e.phase, id: e.id, source: e.source, layer: e.layer, lngLat: e.lngLat, start: e.startLngLat}); c.host.patch({data: {d: dots(e.lngLat)}}); },
+                    onClick: e => c.clicks.push(e.features.map(f => f.id))});
+                await t.idle(c.host);
+                await new Promise(r => setTimeout(r, 300));
+            }, renderer);
+            const cdp = kind === 'touch' && await page.context().newCDPSession(page);
+            const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' ? [] : [{x, y, id: 0}]});
+            const out = {};
+            if (kind === 'mouse') { await page.mouse.move(300, 200); await page.waitForTimeout(500); out.cursor = await page.evaluate(() => window.dragCheck.el.querySelector('canvas').style.cursor); }
+            // A press without a move is a click of the map, with the feature.
+            if (kind === 'mouse') await page.mouse.click(300, 200); else { await touch('touchStart', 300, 200); await touch('touchEnd'); }
+            await page.waitForTimeout(500);
+            out.clicks = await page.evaluate(() => [...window.dragCheck.clicks]);
+            // A drag of 100 px to the east.
+            if (kind === 'mouse') { await page.mouse.move(300, 200); await page.mouse.down(); await page.mouse.move(350, 200, {steps: 5}); await page.mouse.move(400, 200, {steps: 5}); await page.mouse.up(); }
+            else { await touch('touchStart', 300, 200); for (let i = 1; i <= 10; i++) await touch('touchMove', 300 + i * 10, 200); await touch('touchEnd'); }
+            await page.waitForTimeout(800);
+            Object.assign(out, await page.evaluate(async () => {
+                const c = window.dragCheck, h = c.host, found = await h.queryFeatures({x: 400, y: 200}, {layers: ['dot']}), expected = h.unproject({x: 400, y: 200});
+                const r = {drags: c.drags, clicksAfter: c.clicks.length, center: h.state.get().view.center, expected, moved: found.map(f => f.id)};
+                h.destroy(); c.el.remove();
+                return r;
+            }));
+            const d = out.drags, last = d[d.length - 1];
+            const ok = (kind === 'touch' || out.cursor === 'grab') && JSON.stringify(out.clicks) === '[[1]]' && out.clicksAfter === 1
+                && d.length >= 3 && d[0].phase === 'start' && last.phase === 'end' && d.slice(1, -1).every(e => e.phase === 'move')
+                && d.every(e => e.id === 1 && e.source === 'd' && e.layer === 'dot' && Math.abs(e.start[0]) < 0.5 && Math.abs(e.start[1]) < 0.5)
+                && Math.abs(last.lngLat[0] - out.expected[0]) < 0.5 && Math.abs(last.lngLat[1] - out.expected[1]) < 0.5
+                && out.center[0] === 0 && out.center[1] === 0 && JSON.stringify(out.moved) === '[1]';
+            check(name, ok, JSON.stringify({...out, drags: d.map(e => e.phase + ':' + e.lngLat.map(v => v.toFixed(2)))}));
+        }
+        // A double tap on a feature of a draggable entry zooms in, as a double tap on a feature of a plain entry does, and each tap is a click (#4875).
+        if (cdpTouch) {
+            await page.evaluate(async renderer => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+                const c = window.tapCheck = {clicks: 0, el};
+                c.host = t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 3},
+                    sources: {d: {type: 'geojson'}}, data: {d: {type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]}}, layers: [{id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 20}}],
+                    interactiveLayers: [{layer: 'dot', draggable: true}], onFeatureDrag: () => {}, onClick: () => c.clicks++});
+                await t.idle(c.host);
+                await new Promise(r => setTimeout(r, 300));
+            }, renderer);
+            const cdp = await page.context().newCDPSession(page);
+            const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' ? [] : [{x, y, id: 0}]});
+            await touch('touchStart', 300, 200); await touch('touchEnd'); await page.waitForTimeout(80); await touch('touchStart', 300, 200); await touch('touchEnd');
+            await page.waitForTimeout(1200);
+            const r = await page.evaluate(() => { const c = window.tapCheck, r = {clicks: c.clicks, zoom: c.host.state.get().view.zoom}; c.host.destroy(); c.el.remove(); return r; });
+            check(`[${renderer}] a double tap on a feature of a draggable entry zooms in and gives two clicks (#4875)`, r.clicks === 2 && Math.abs(r.zoom - 4) < 0.05, JSON.stringify(r));
+        }
+        // The mistakes of a draggable entry warn once each in the development build (#4875): a layer that the style does not have, a
+        // layer of a source that is not GeoJSON, a draggable entry without `onFeatureDrag`, and the drag of a feature with no id in a source of two.
+        {
+            const said = await page.evaluate(async renderer => {
+                const t = window.t, said = [], log = console.warn;
+                console.warn = (...a) => { const m = a.join(' '); if (/E\d*4875 /.test(m)) said.push(m); else log(...a); };
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+                const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+                const dots = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}, {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [-20, 0]}}]};
+                const spec = {renderer, attribution: false, initialView: {center: [0, 0], zoom: 3},
+                    style: {version: 8, sources: {img: {type: 'image', url: png, coordinates: [[-60, 40], [-40, 40], [-40, 20], [-60, 20]]}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'img', type: 'raster', source: 'img'}]},
+                    sources: {d: {type: 'geojson'}}, data: {d: dots}, layers: [{id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 20}}],
+                    interactiveLayers: [{layer: 'nope', draggable: true}, {layer: 'img', draggable: true}, {layer: 'dot', draggable: true}]};
+                const m = t.lib.createMap(el, spec);
+                await t.idle(m);
+                await new Promise(r => setTimeout(r, 300));
+                m.update({...spec, onFeatureDrag: () => {}});
+                window.dragMistakes = {m, el, said, log};
+                await new Promise(r => setTimeout(r, 300));
+            }, renderer);
+            await page.mouse.move(300, 200); await page.mouse.down(); await page.mouse.move(350, 200, {steps: 5}); await page.mouse.up();
+            await page.waitForTimeout(500);
+            const out = await page.evaluate(() => { const c = window.dragMistakes; c.m.destroy(); c.el.remove(); console.warn = c.log; return c.said; });
+            const expected = ['E4875 interactiveLayers: the draggable entry names the layer "nope"', 'E14875 interactiveLayers: the layer "img" of the draggable entry draws the source "img"',
+                'E24875 interactiveLayers: the entry of the layer "dot" is draggable', 'E34875 onFeatureDrag: a feature of the layer "dot" has no id'];
+            // A source of one feature with no id gives no warning E34875, and a drag of it works.
+            await page.evaluate(async renderer => {
+                const t = window.t, said = window.oneSaid = [], log = console.warn;
+                console.warn = (...a) => { const m = a.join(' '); if (/E34875 /.test(m)) said.push(m); else log(...a); };
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+                const one = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]};
+                const m = window.oneMap = t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 3},
+                    sources: {d: {type: 'geojson'}}, data: {d: one}, layers: [{id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 20}}], interactiveLayers: [{layer: 'dot', draggable: true}], onFeatureDrag: () => {}});
+                await t.idle(m);
+                await new Promise(r => setTimeout(r, 300));
+                window.oneLog = log; window.oneEl = el;
+            }, renderer);
+            await page.mouse.move(300, 200); await page.mouse.down(); await page.mouse.move(350, 200, {steps: 5}); await page.mouse.up();
+            await page.waitForTimeout(500);
+            const one = await page.evaluate(() => { window.oneMap.destroy(); window.oneEl.remove(); console.warn = window.oneLog; return window.oneSaid; });
+            check(`[${renderer}] a feature with no id in a source of one feature gives no warning when it is dragged (#4875)`, one.length === 0, JSON.stringify(one));
+            check(`[${renderer}] the mistakes of a draggable entry of interactiveLayers warn once each (#4875)`,
+                out.length === expected.length && expected.every(e => out.filter(w => w.startsWith('[map-jr-gl] ' + e)).length === 1), JSON.stringify(out));
+        }
+        // With 3D terrain a live point stands on the ground and the terrain in front hides it, as a circle of a tile (#4359):
+        // a red tiled circle and a green live one at the same distance from the camera have the same row on the screen. The
+        // terrain is 1792 m everywhere ("flat"), or 0 m in the first two columns of the elevation tile east of 0 degrees and
+        // 1792 m east of them ("step": the points are 3.6 pixels of that tile east of its corner, and the bearing 90 puts
+        // both at the same distance). In "ridge", a ridge of 2816 m in the first two rows of each elevation tile hides both
+        // points behind it (without the ridge, they are 10 px below the top of the map).
+        const liveGround = await page.evaluate(async renderer => {
+            const t = window.t, out = {};
+            for (const kind of ['flat', 'step', 'ridge']) {
+                const step = kind === 'step', ridge = kind === 'ridge';
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+                g.fillStyle = ridge ? 'rgb(128,0,0)' : 'rgb(135,0,0)'; g.fillRect(0, 0, 256, 256); // 0 m or 1792 m in the terrarium encoding
+                if (step) { g.fillStyle = 'rgb(128,0,0)'; g.fillRect(0, 0, 2, 256); } // 0 m
+                if (ridge) { g.fillStyle = 'rgb(139,0,0)'; g.fillRect(0, 0, 256, 2); } // 2816 m
+                const pt = d => ({type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: step ? [0.02, -d] : [d, ridge ? 0.006 : 0]}});
+                const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [step ? 0.02 : 0, ridge ? -0.03 : 0], zoom: 14, pitch: 60, bearing: step ? 90 : 0},
+                    style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 10}}, terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                    sources: {tiled: {type: 'geojson'}, live: {type: 'geojson', live: {glide: 0}}}, data: {tiled: pt(-0.002), live: pt(0.002)},
+                    layers: [{id: 'tiled', type: 'circle', source: 'tiled', paint: {'circle-radius': 8, 'circle-color': '#f00'}}, {id: 'live', type: 'circle', source: 'live', paint: {'circle-radius': 8, 'circle-color': '#0f0'}}]});
+                await t.idle(host).catch(() => {});
+                // The mean row of the red pixels and of the green pixels, once both are drawn (or after 5 s; 2 s in "ridge", where neither is).
+                let rows;
+                for (const end = performance.now() + (ridge ? 2000 : 5000); performance.now() < end; await new Promise(r => setTimeout(r, 100))) {
+                    const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                    cx.drawImage(i, 0, 0);
+                    const d = cx.getImageData(0, 0, i.width, i.height).data, sum = {r: [0, 0], g: [0, 0]};
+                    for (let p = 0; p < d.length; p += 4) {
+                        const k = d[p] > 200 && d[p + 1] < 80 && d[p + 2] < 80 ? 'r' : d[p + 1] > 200 && d[p] < 80 && d[p + 2] < 80 ? 'g' : '';
+                        if (k) { sum[k][0]++; sum[k][1] += Math.floor(p / 4 / i.width); }
+                    }
+                    rows = {red: sum.r[0] ? sum.r[1] / sum.r[0] : null, green: sum.g[0] ? sum.g[1] / sum.g[0] : null, height: i.height};
+                    if (rows.red !== null && rows.green !== null) break;
+                }
+                out[kind] = rows;
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer);
+        check(`[${renderer}] with 3D terrain a live point stands on the ground, as a circle of a tile does (#4359)`,
+            ['flat', 'step'].every(k => liveGround[k].red !== null && liveGround[k].green !== null && Math.abs(liveGround[k].red - liveGround[k].green) < 2 * liveGround[k].height / 400)
+            && liveGround.ridge.red === null && liveGround.ridge.green === null, JSON.stringify(liveGround));
+        // With 3D terrain the trail of a live point lies on the ground, as a line of a tile does (#4451): on terrain of 1792 m,
+        // a green trail north to the blue point has about the pixels and the last row of a red tiled line beside it, and it
+        // ends under the point.
+        const trailGround = await page.evaluate(async renderer => {
+            const t = window.t;
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+            const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+            g.fillStyle = 'rgb(135,0,0)'; g.fillRect(0, 0, 256, 256); // 1792 m in the terrarium encoding
+            const pt = lat => ({type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0.002, lat]}});
+            const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 14, pitch: 60},
+                style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 10}}, terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                sources: {tiled: {type: 'geojson'}, live: {type: 'geojson', live: {glide: 0, trail: {positions: 20}}}},
+                data: {tiled: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-0.002, -0.004], [-0.002, 0.002]]}}, live: pt(-0.004)},
+                layers: [{id: 'tiled', type: 'line', source: 'tiled', paint: {'line-width': 4, 'line-color': '#f00'}}, {id: 'trail', type: 'line', source: 'live', paint: {'line-width': 4, 'line-color': '#0f0'}},
+                    {id: 'dot', type: 'circle', source: 'live', paint: {'circle-radius': 5, 'circle-color': '#00f'}}]});
+            await t.idle(host).catch(() => {});
+            for (let k = 1; k <= 6; k++) { host.patch({data: {live: pt(-0.004 + k * 0.001)}}); await new Promise(r => setTimeout(r, 100)); }
+            await t.idle(host).catch(() => {});
+            // The count and the first and last rows of the red, green and blue pixels, once the trail is drawn (or after 5 s).
+            let rows;
+            for (const end = performance.now() + 5000; performance.now() < end; await new Promise(r => setTimeout(r, 100))) {
+                const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                cx.drawImage(i, 0, 0);
+                const d = cx.getImageData(0, 0, i.width, i.height).data, sum = {r: [0, 1e9, -1], g: [0, 1e9, -1], b: [0, 1e9, -1]};
+                for (let p = 0; p < d.length; p += 4) {
+                    const k = d[p] > 200 && d[p + 1] < 80 && d[p + 2] < 80 ? 'r' : d[p + 1] > 200 && d[p] < 80 && d[p + 2] < 80 ? 'g' : d[p + 2] > 200 && d[p] < 80 && d[p + 1] < 80 ? 'b' : '';
+                    if (k) { const y = Math.floor(p / 4 / i.width) * 400 / i.height; sum[k][0]++; sum[k][1] = Math.min(sum[k][1], y); sum[k][2] = Math.max(sum[k][2], y); }
+                }
+                rows = {red: sum.r, green: sum.g, blue: sum.b, k: i.height / 400};
+                if (sum.g[0] && sum.r[0] && sum.b[0]) break;
+            }
+            host.destroy(); el.remove();
+            return rows;
+        }, renderer);
+        check(`[${renderer}] with 3D terrain the trail of a live point is drawn on the ground up to the point, as a line of a tile is (#4451)`,
+            trailGround.green[0] > trailGround.red[0] * 0.8 && Math.abs(trailGround.green[2] - trailGround.red[2]) <= 2 && trailGround.green[1] >= trailGround.blue[1] && trailGround.green[1] <= trailGround.blue[2] + 2,
+            JSON.stringify(trailGround));
+        // A live source with `heightMode: 'absolute'` draws its trail at the third coordinate of each position (#4694): at pitch
+        // 60, a red trail at 400 m and a green trail with the same positions in a source without heightMode start at the
+        // same latitude, and the rows of the red one are far above those of the green one, from the past positions of the
+        // member `trail` to the last position.
+        const trailHeight = await page.evaluate(async renderer => {
+            const t = window.t;
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+            const pt = (lng, lat, past) => ({type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [lng, lat, 400]}, ...past && {trail: [[lng, -0.006, 400], [lng, -0.005, 400]]}});
+            const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 14, pitch: 60},
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                sources: {flat: {type: 'geojson', live: {glide: 0, trail: {positions: 20}}}, high: {type: 'geojson', heightMode: 'absolute', live: {glide: 0, trail: {positions: 20}}}},
+                data: {flat: pt(-0.002, -0.004, true), high: pt(0.002, -0.004, true)},
+                layers: [{id: 'flat', type: 'line', source: 'flat', paint: {'line-width': 4, 'line-color': '#0f0'}}, {id: 'high', type: 'line', source: 'high', paint: {'line-width': 4, 'line-color': '#f00'}}]});
+            await t.idle(host).catch(() => {});
+            for (let k = 1; k <= 4; k++) { host.patch({data: {flat: pt(-0.002, -0.004 + k * 0.001), high: pt(0.002, -0.004 + k * 0.001)}}); await new Promise(r => setTimeout(r, 100)); }
+            await t.idle(host).catch(() => {});
+            let rows;
+            for (const end = performance.now() + 5000; performance.now() < end; await new Promise(r => setTimeout(r, 100))) {
+                const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                cx.drawImage(i, 0, 0);
+                const d = cx.getImageData(0, 0, i.width, i.height).data, sum = {r: [0, 1e9, -1], g: [0, 1e9, -1]};
+                for (let p = 0; p < d.length; p += 4) {
+                    const k = d[p] > 200 && d[p + 1] < 80 && d[p + 2] < 80 ? 'r' : d[p + 1] > 200 && d[p] < 80 && d[p + 2] < 80 ? 'g' : '';
+                    if (k) { const y = Math.floor(p / 4 / i.width) * 400 / i.height; sum[k][0]++; sum[k][1] = Math.min(sum[k][1], y); sum[k][2] = Math.max(sum[k][2], y); }
+                }
+                rows = {red: sum.r, green: sum.g};
+                if (sum.g[0] && sum.r[0]) break;
+            }
+            host.destroy(); el.remove();
+            return rows;
+        }, renderer);
+        check(`[${renderer}] a live source with heightMode draws its trail at the third coordinate of its positions (#4694)`,
+            trailHeight.red[0] > 0 && trailHeight.green[0] > 0 && trailHeight.green[2] - trailHeight.red[2] > 30 && trailHeight.green[1] - trailHeight.red[1] > 30,
+            JSON.stringify(trailHeight));
+        // The camera of `follow` puts a point of a source with heightMode at the center of the screen, and not the ground under
+        // it (#4694): at pitch 60, a red circle at 400 m is within 3 px of the center while it is followed (the ground under it
+        // is about 50 px lower). When the follow ends, the center goes down to the ground and nothing moves on the screen.
+        const followHigh = await page.evaluate(async renderer => {
+            const t = window.t;
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+            const desc = {renderer, attribution: false, initialView: {center: [0, 0], zoom: 14, pitch: 60},
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                sources: {high: {type: 'geojson', heightMode: 'absolute', live: {glide: 0}}},
+                data: {high: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0.003, 0.002, 400]}}},
+                layers: [{id: 'high', type: 'circle', source: 'high', paint: {'circle-radius': 6, 'circle-color': '#f00'}}]};
+            const host = t.lib.createMap(el, {...desc, follow: {source: 'high', id: 1}});
+            const dot = async () => {
+                await t.idle(host).catch(() => {});
+                const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                cx.drawImage(i, 0, 0);
+                const d = cx.getImageData(0, 0, i.width, i.height).data;
+                let n = 0, sx = 0, sy = 0;
+                for (let p = 0; p < d.length; p += 4) if (d[p] > 200 && d[p + 1] < 80 && d[p + 2] < 80) { n++; sx += p / 4 % i.width; sy += Math.floor(p / 4 / i.width); }
+                return n ? [+(sx / n * 600 / i.width).toFixed(1), +(sy / n * 400 / i.height).toFixed(1)] : null;
+            };
+            await new Promise(r => setTimeout(r, 300));
+            const followed = await dot();
+            host.update(desc);
+            await new Promise(r => setTimeout(r, 300));
+            const after = await dot(), zoom = +host.state.get().view.zoom.toFixed(2);
+            host.destroy(); el.remove();
+            return {followed, after, zoom};
+        }, renderer);
+        check(`[${renderer}] follow puts a point of a source with heightMode at the center of the screen, and its end moves nothing (#4694)`,
+            !!followHigh.followed && !!followHigh.after && Math.hypot(followHigh.followed[0] - 300, followHigh.followed[1] - 200) < 3
+            && Math.hypot(followHigh.after[0] - followHigh.followed[0], followHigh.after[1] - followHigh.followed[1]) < 2, JSON.stringify(followHigh));
+        // The same over 3D terrain (#4710): a plateau at 1000 m. A point at 1400 m (`absolute`) and at 400 m above the ground
+        // (`ground`) is within 3 px of the center, and the end of the follow moves nothing, also once the map is idle again.
+        // A point at 200 m, below the ground, does not put the camera into it: the center rises above the point.
+        const followTerrainName = `[${renderer}] follow over 3D terrain puts a point of a source with heightMode at the center, its end moves nothing, and a point below the ground does not put the camera into it (#4710)`;
+        if (!decodes || !drawsInWorker) skip(followTerrainName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
+        else {
+            const followTerrain = await page.evaluate(async renderer => {
+                const t = window.t, c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+                g.fillStyle = 'rgb(131,232,0)'; g.fillRect(0, 0, 256, 256); // 1000 m in the terrarium encoding
+                const dem = c.toDataURL('image/png'), out = {};
+                for (const [name, mode, z, pitch, zoom] of [['absolute', 'absolute', 1400, 60, 14], ['ground', 'ground', 400, 60, 14], ['below', 'absolute', 200, 80, 18]]) {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                    const desc = {renderer, attribution: false, initialView: {center: [0, 0], zoom, pitch}, maxPitch: 85,
+                        style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [dem], encoding: 'terrarium', tileSize: 256, maxzoom: 6}}, terrain: {source: 'dem', exaggeration: 1}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                        sources: {high: {type: 'geojson', heightMode: mode, live: {glide: 0}}},
+                        data: {high: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0.0003, 0.0002, z]}}},
+                        layers: [{id: 'high', type: 'circle', source: 'high', paint: {'circle-radius': 6, 'circle-color': '#f00'}}]};
+                    const host = t.lib.createMap(el, {...desc, follow: {source: 'high', id: 1}});
+                    const dot = async () => {
+                        await t.idle(host).catch(() => {});
+                        const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                        cx.drawImage(i, 0, 0);
+                        const d = cx.getImageData(0, 0, i.width, i.height).data;
+                        let n = 0, sx = 0, sy = 0;
+                        for (let p = 0; p < d.length; p += 4) if (d[p] > 200 && d[p + 1] < 80 && d[p + 2] < 80) { n++; sx += p / 4 % i.width; sy += Math.floor(p / 4 / i.width); }
+                        return n ? [+(sx / n * 600 / i.width).toFixed(1), +(sy / n * 400 / i.height).toFixed(1)] : null;
+                    };
+                    // (The center takes its height when the elevation tile has arrived.)
+                    for (let i = 0; i < 30 && Math.abs(host._map.getCenterElevation() - (mode === 'ground' ? 1000 + z : z)) > 1 && name !== 'below'; i++) await new Promise(r => setTimeout(r, 100));
+                    await new Promise(r => setTimeout(r, 300));
+                    const followed = await dot(), height = Math.round(host._map.getCenterElevation());
+                    host.update(desc);
+                    await new Promise(r => setTimeout(r, 300));
+                    const after = await dot();
+                    await new Promise(r => setTimeout(r, 1000));
+                    const later = await dot();
+                    out[name] = {followed, after, later, height, landed: Math.round(host._map.getCenterElevation())};
+                    host.destroy(); el.remove();
+                }
+                return out;
+            }, renderer);
+            const still = r => !!r.followed && !!r.after && !!r.later && Math.hypot(r.after[0] - r.followed[0], r.after[1] - r.followed[1]) < 2 && Math.hypot(r.later[0] - r.followed[0], r.later[1] - r.followed[1]) < 2;
+            const centered = r => !!r.followed && Math.hypot(r.followed[0] - 300, r.followed[1] - 200) < 3;
+            check(followTerrainName, centered(followTerrain.absolute) && still(followTerrain.absolute) && centered(followTerrain.ground) && still(followTerrain.ground)
+                && followTerrain.absolute.landed === 1000 && followTerrain.below.height > 900, JSON.stringify(followTerrain));
+        }
+        // A finished block of a trail with heights keeps the top of a straight climb (#4694): at zoom 9 and pitch 60, a red trail
+        // whose 600 past positions go east in a straight line up to 20,000 m and down again reaches far above a green line on
+        // the ground at the same latitude. The top is the middle of the second block of 256 positions, whose ends are at about
+        // 13,000 m: the simplification of a finished block measures it on the ground and kept only its ends.
+        const trailPeak = await page.evaluate(async renderer => {
+            const t = window.t;
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+            const coords = Array.from({length: 600}, (_, i) => [-0.6 + i * 0.002, 0.05, i <= 384 ? 20000 * i / 384 : 20000 * (599 - i) / 215]);
+            const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 9, pitch: 60},
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                sources: {line: {type: 'geojson'}, live: {type: 'geojson', heightMode: 'absolute', live: {glide: 0, trail: {positions: 1000}}}},
+                data: {line: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[0.2, 0.05], [0.35, 0.05]]}},
+                    live: {type: 'Feature', id: 1, properties: {}, trail: coords.slice(0, -1), geometry: {type: 'Point', coordinates: coords.at(-1)}}},
+                layers: [{id: 'line', type: 'line', source: 'line', paint: {'line-width': 3, 'line-color': '#0f0'}}, {id: 'live', type: 'line', source: 'live', paint: {'line-width': 3, 'line-color': '#f00'}}]});
+            await t.idle(host).catch(() => {});
+            let rows;
+            for (const end = performance.now() + 5000; performance.now() < end; await new Promise(r => setTimeout(r, 200))) {
+                const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                cx.drawImage(i, 0, 0);
+                const d = cx.getImageData(0, 0, i.width, i.height).data, top = {r: 1e9, g: 1e9};
+                for (let p = 0; p < d.length; p += 4) {
+                    const k = d[p] > 200 && d[p + 1] < 80 && d[p + 2] < 80 ? 'r' : d[p + 1] > 200 && d[p] < 80 && d[p + 2] < 80 ? 'g' : '';
+                    if (k) top[k] = Math.min(top[k], Math.floor(p / 4 / i.width) * 400 / i.height);
+                }
+                rows = top;
+                if (top.r < 1e9 && top.g < 1e9 && top.g - top.r > 100) break;
+            }
+            host.destroy(); el.remove();
+            return rows;
+        }, renderer);
+        check(`[${renderer}] a finished block of a trail with heights keeps the top of a straight climb (#4694)`,
+            trailPeak.r < 1e9 && trailPeak.g < 1e9 && trailPeak.g - trailPeak.r > 100, JSON.stringify(trailPeak));
+        // A symbol of a live source is lifted by symbol-height-offset (#4694): at pitch 60, a red square lifted by 400 m is far
+        // above a green one on the ground at the same latitude. In the compat entry, addSource with heightMode draws a red
+        // line at 400 m far above a green one with the same coordinates in a source without it. The image comes from map.toBlob():
+        // with the main renderer (WebKit on Linux always falls back to it), getCanvas().toBlob() outside a frame reads a cleared
+        // drawing buffer, as maplibre-differences.md says (#4777).
+        const liftAndCompat = await page.evaluate(async renderer => {
+            const t = window.t, mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+            const rowsOf = async blob => {
+                const i = await createImageBitmap(blob), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                cx.drawImage(i, 0, 0);
+                const d = cx.getImageData(0, 0, i.width, i.height).data, sum = {r: [0, 1e9, -1], g: [0, 1e9, -1]};
+                for (let p = 0; p < d.length; p += 4) {
+                    const k = d[p] > 200 && d[p + 1] < 80 && d[p + 2] < 80 ? 'r' : d[p + 1] > 200 && d[p] < 80 && d[p + 2] < 80 ? 'g' : '';
+                    if (k) { const y = Math.floor(p / 4 / i.width) * 400 / i.height; sum[k][0]++; sum[k][1] = Math.min(sum[k][1], y); sum[k][2] = Math.max(sum[k][2], y); }
+                }
+                return {red: sum.r, green: sum.g};
+            };
+            const until = async (blob, ok) => { let r; for (const end = performance.now() + 5000; performance.now() < end; await new Promise(q => setTimeout(q, 100))) { r = await rowsOf(await blob()); if (ok(r)) break; } return r; };
+            const square = c => `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="${c}"/></svg>`;
+            const pt = (lng, h) => ({type: 'Feature', id: 1, properties: {h}, geometry: {type: 'Point', coordinates: [lng, 0]}});
+            const sym = (id, img) => ({id, type: 'symbol', source: id, layout: {'icon-image': img, 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-height-offset': ['get', 'h'], 'symbol-height-anchor': 'absolute'}});
+            const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 14, pitch: 60},
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                images: {red: square('#f00'), green: square('#0f0')},
+                sources: {up: {type: 'geojson', live: {glide: 0}}, down: {type: 'geojson', live: {glide: 0}}},
+                data: {up: pt(0.002, 400), down: pt(-0.002, 0)}, layers: [sym('up', 'red'), sym('down', 'green')]});
+            await t.idle(host).catch(() => {});
+            const lift = await until(() => host.toBlob(), r => r.red[0] && r.green[0]);
+            host.destroy();
+            const line = (lng, z) => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[lng, -0.004, z], [lng, 0.002, z]]}});
+            const map = new mod.Map({container: el, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, center: [0, 0], zoom: 14, pitch: 60, attributionControl: false, renderer});
+            await new Promise(r => map.on('load', r));
+            map.addSource('high', {type: 'geojson', heightMode: 'absolute', data: line(0.002, 400)});
+            map.addSource('flat', {type: 'geojson', data: line(-0.002, 400)});
+            map.addLayer({id: 'high', type: 'line', source: 'high', paint: {'line-width': 4, 'line-color': '#f00'}});
+            map.addLayer({id: 'flat', type: 'line', source: 'flat', paint: {'line-width': 4, 'line-color': '#0f0'}});
+            const compat = await until(() => map.toBlob(), r => r.red[0] && r.green[0]);
+            map.remove(); el.remove();
+            return {lift, compat};
+        }, renderer);
+        check(`[${renderer}] a symbol of a live source is lifted by symbol-height-offset (#4694)`,
+            liftAndCompat.lift.red[0] > 0 && liftAndCompat.lift.green[0] > 0 && liftAndCompat.lift.green[1] - liftAndCompat.lift.red[1] > 30, JSON.stringify(liftAndCompat.lift));
+        check(`[${renderer}] addSource of the compat entry with heightMode draws the line at its third coordinate (#4694)`,
+            liftAndCompat.compat.red[0] > 0 && liftAndCompat.compat.green[0] > 0 && liftAndCompat.compat.green[2] - liftAndCompat.compat.red[2] > 30, JSON.stringify(liftAndCompat.compat));
+        // With line-translate larger than a quarter of a tile, the trail is drawn where the translated line reaches (#4496): a green trail
+        // and a red tiled line, both moved 250 px west across the border of the ground tiles (at longitude 0), have about the same pixels. The trail starts
+        // about 140 px east of the border, beyond the quarter of a tile (128 px) that a trail is draped past its points.
+        const trailMoved = await page.evaluate(async renderer => {
+            const t = window.t;
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+            const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+            g.fillStyle = 'rgb(135,0,0)'; g.fillRect(0, 0, 256, 256);
+            const pt = lat => ({type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0.006, lat]}});
+            const host = t.lib.createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 14, pitch: 60},
+                style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 10}}, terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                sources: {tiled: {type: 'geojson'}, live: {type: 'geojson', live: {glide: 0, trail: {positions: 20}}}},
+                data: {tiled: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[0.008, -0.004], [0.008, 0.002]]}}, live: pt(-0.004)},
+                layers: [{id: 'tiled', type: 'line', source: 'tiled', paint: {'line-width': 4, 'line-color': '#f00', 'line-translate': [-250, 0]}}, {id: 'trail', type: 'line', source: 'live', paint: {'line-width': 4, 'line-color': '#0f0', 'line-translate': [-250, 0]}}]});
+            await t.idle(host).catch(() => {});
+            for (let k = 1; k <= 6; k++) { host.patch({data: {live: pt(-0.004 + k * 0.001)}}); await new Promise(r => setTimeout(r, 100)); }
+            await t.idle(host).catch(() => {});
+            // The count of red and green pixels, and the least column of the green ones (the border is at the middle, 300 px), once both are drawn (or after 5 s).
+            let rows;
+            for (const end = performance.now() + 5000; performance.now() < end; await new Promise(r => setTimeout(r, 100))) {
+                const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                cx.drawImage(i, 0, 0);
+                const d = cx.getImageData(0, 0, i.width, i.height).data, sum = {r: 0, g: 0, gx: 1e9};
+                for (let p = 0; p < d.length; p += 4) {
+                    if (d[p] > 200 && d[p + 1] < 80 && d[p + 2] < 80) sum.r++;
+                    else if (d[p + 1] > 200 && d[p] < 80 && d[p + 2] < 80) { sum.g++; sum.gx = Math.min(sum.gx, p / 4 % i.width * 600 / i.width); }
+                }
+                rows = sum;
+                if (sum.g && sum.r) break;
+            }
+            host.destroy(); el.remove();
+            return rows;
+        }, renderer);
+        check(`[${renderer}] with 3D terrain a trail with line-translate larger than a quarter of a tile is drawn across the border of the ground tiles (#4496)`,
+            trailMoved.r > 0 && trailMoved.g > trailMoved.r * 0.8 && trailMoved.gx < 290, JSON.stringify(trailMoved));
+        // In a projection of addProjection with a tile grid (a CRS, here plate carrée in kilometers of degrees), a live point
+        // is drawn where a circle of a tile at the same position is (#4360). The registry of projections is per page, so the
+        // check has a page of its own; a map in a CRS renders on the main thread.
+        {
+            const own = await browser.newPage();
+            await own.goto(`${origin}/bench`);
+            const liveCrs = await own.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.dev.js'), conv = 'const plate = {forward: ([lng, lat]) => [lng * 1000, lat * 1000], inverse: ([x, y]) => [x / 1000, y / 1000]};';
+                (0, eval)(conv + 'window.plate = plate;');
+                lib.addProjection({name: 'test:plate', definition: 'test:plate', projection: window.plate, tileMatrixSet: {origin: [-180000, 180000], extentAtZoom0: 360000}});
+                // (The tile workers make the converter from the definition, to cut the GeoJSON of the circle of a tile.)
+                await lib.importScriptInWorkers(URL.createObjectURL(new Blob([conv + 'self.setProjectionHandler(() => plate);'], {type: 'text/javascript'})));
+                const out = {};
+                for (const which of ['tiled', 'live']) {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                    const host = lib.createMap(el, {renderer, attribution: false, initialView: {center: [20, 40], zoom: 2},
+                        style: {version: 8, projection: {type: 'test:plate'}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                        sources: {p: which === 'live' ? {type: 'geojson', live: {glide: 0}} : {type: 'geojson'}}, data: {p: {type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [35, 30]}}},
+                        layers: [{id: 'p', type: 'circle', source: 'p', paint: {'circle-radius': 6, 'circle-color': '#0a0'}}]});
+                    // The mean place of the green pixels, once the circle is drawn (or after 5 s).
+                    let at = null;
+                    for (const end = performance.now() + 5000; !at && performance.now() < end; await new Promise(r => setTimeout(r, 100))) {
+                        const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                        cx.drawImage(i, 0, 0);
+                        const d = cx.getImageData(0, 0, i.width, i.height).data, k = i.width / 300;
+                        let n = 0, sx = 0, sy = 0;
+                        for (let p = 0; p < d.length; p += 4) if (d[p + 1] > 120 && d[p] < 80 && d[p + 2] < 80) { n++; sx += p / 4 % i.width; sy += Math.floor(p / 4 / i.width); }
+                        if (n > 50) at = [sx / n / k, sy / n / k];
+                    }
+                    out[which] = at;
+                    host.destroy(); el.remove();
+                }
+                return out;
+            }, renderer);
+            await own.close();
+            check(`[${renderer}] in a projection of addProjection with a tile grid, a live point is drawn where a circle of a tile is (#4360)`,
+                !!liveCrs.tiled && !!liveCrs.live && Math.hypot(liveCrs.tiled[0] - liveCrs.live[0], liveCrs.tiled[1] - liveCrs.live[1]) < 1.5, JSON.stringify(liveCrs));
+        }
+        // A symbol layer draws a live source (#4357): an icon whose `icon-rotate` turns the short way while the point glides,
+        // and text when `text-allow-overlap` and `text-ignore-placement` are true. The icon is a green bar from its anchor up,
+        // so the green pixels are above the anchor while the icon turns from 300° to 60° through 0°, and below it on the long
+        // way through 180°. Text that uses placement is left out with the message E4357, and the icon is still drawn.
+        const liveSymbols = await page.evaluate(async renderer => {
+            const t = window.t, warns = [], warn = console.warn;
+            console.warn = (...a) => { warns.push(a.join(' ')); warn(...a); };
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:100'}));
+            const arrow = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="8" y="0" width="8" height="12" fill="#00c000"/></svg>';
+            const pt = (lng, bearing) => ({type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {bearing, name: 'R7'}, geometry: {type: 'Point', coordinates: [lng, 0]}}]});
+            const text = {'text-field': ['get', 'name'], 'text-size': 20, 'text-offset': [0, 1.5], 'text-allow-overlap': true, 'text-ignore-placement': true};
+            const desc = (data, layout, bg = '#fff') => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': bg}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                images: {arrow}, sources: {v: {type: 'geojson', live: {glide: 4000}}}, data: {v: data},
+                layers: [{id: 'liveSymbols', type: 'symbol', source: 'v', layout: {'icon-image': 'arrow', 'icon-rotate': ['get', 'bearing'], 'icon-size': 2, ...layout}, paint: {'text-color': '#00f'}}]});
+            // The centroid of the green pixels in CSS pixels, and the count of the blue pixels of the text.
+            const pixels = async host => {
+                const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                c.drawImage(i, 0, 0);
+                const d = c.getImageData(0, 0, i.width, i.height).data, k = i.width / 300;
+                let n = 0, sx = 0, sy = 0, blue = 0;
+                for (let p = 0; p < d.length; p += 4) {
+                    if (d[p + 1] > 120 && d[p] < 100 && d[p + 2] < 100) { n++; sx += p / 4 % i.width; sy += Math.floor(p / 4 / i.width); }
+                    if (d[p + 2] > 150 && d[p] < 100 && d[p + 1] < 100) blue++;
+                }
+                return {green: n, x: n ? +(sx / n / k).toFixed(1) : null, y: n ? +(sy / n / k).toFixed(1) : null, blue};
+            };
+            // The first pixels that `ok` accepts, or the last ones after 8 s.
+            const until = async (host, ok) => { let px; for (const end = performance.now() + 8000; performance.now() < end; await new Promise(r => setTimeout(r, 50))) if (ok(px = await pixels(host))) break; return px; };
+            const host = t.lib.createMap(el, desc(pt(-8, 300), text));
+            // (At zoom 2, 8° is 45 px from the center, 150 and 100; the turned bar moves the centroid by up to 12 px.)
+            const still = await until(host, p => p.green > 50 && p.blue > 20);
+            host.update(desc(pt(8, 60), text));
+            const mid = await until(host, p => p.x > 140 && p.x < 160);
+            const end = await until(host, p => p.x > 185);
+            host.update(desc(pt(8, 0), {...text, 'text-allow-overlap': false}, '#fefefe'));
+            const placed = await until(host, p => p.blue === 0 && warns.some(w => w.includes('E4357')));
+            host.destroy(); el.remove();
+            console.warn = warn;
+            return {still, mid, end, placed, e4357: warns.some(w => w.includes('E4357'))};
+        }, renderer);
+        check(`[${renderer}] a symbol layer draws the icon and the text of a live point, both glide, icon-rotate turns the short way, and text that uses placement gets E4357 (#4357)`,
+            liveSymbols.still.green > 50 && liveSymbols.still.x < 120 && liveSymbols.still.blue > 20
+            && liveSymbols.mid.x > 140 && liveSymbols.mid.x < 160 && liveSymbols.mid.y < 100 && liveSymbols.mid.blue > 20
+            && liveSymbols.end.x > 185 && liveSymbols.end.blue > 20 && liveSymbols.placed.green > 50 && liveSymbols.placed.blue === 0 && liveSymbols.e4357, JSON.stringify(liveSymbols));
+        // A live point that a symbol layer draws is found on the box of its icon (and its text) where it is drawn now, with its
+        // current properties: by `queryFeatures` and by `onClick` (#4472). The icon is 24 px with `icon-size` 2: 48 px around the point.
+        const liveSymbolQuery = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), clicks = [];
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:100'}));
+            const arrow = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="8" y="0" width="8" height="12" fill="#00c000"/></svg>';
+            const pt = (lng, name) => ({type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {name}, geometry: {type: 'Point', coordinates: [lng, 0]}}]});
+            const onClick = e => clicks.push(e.features.map(f => f.layer.id + ':' + f.properties.name));
+            const desc = data => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                images: {arrow}, sources: {v: {type: 'geojson', live: {glide: 0}}}, data: {v: data}, interactiveLayers: ['liveArrow'], onClick,
+                layers: [{id: 'liveArrow', type: 'symbol', source: 'v', layout: {'icon-image': 'arrow', 'icon-size': 2}}]});
+            const host = t.lib.createMap(el, desc(pt(0, 'one')));
+            await t.idle(host);
+            await wait(300);
+            const names = async (...q) => (await host.queryFeatures(...q)).map(f => f.layer.id + ':' + f.properties.name);
+            const out = {};
+            out.hit = await names({x: 150, y: 100});
+            out.edge = await names({x: 150 + 20, y: 100 - 20});
+            out.miss = await names({x: 150 + 40, y: 100});
+            out.byLayer = await names({layers: ['liveArrow']});
+            out.geometry = (await host.queryFeatures({x: 150, y: 100}, {geometry: true}))[0]?.geometry?.type;
+            host.update(desc(pt(8, 'two')));
+            await wait(400);
+            out.movedOld = await names({x: 150, y: 100});
+            out.moved = await names({x: 150 + 45, y: 100});
+            window.symbolHost = host; window.symbolEl = el; window.symbolClicks = clicks;
+            return out;
+        }, renderer);
+        await page.mouse.click(150 + 45, 100);
+        liveSymbolQuery.clicked = await page.evaluate(async () => { await new Promise(r => setTimeout(r, 300)); const c = window.symbolClicks; window.symbolHost.destroy(); window.symbolEl.remove(); return c; });
+        check(`[${renderer}] queryFeatures and onClick find a live point where a symbol layer draws its icon now, with its current properties (#4472)`,
+            JSON.stringify(liveSymbolQuery.hit) === '["liveArrow:one"]' && JSON.stringify(liveSymbolQuery.edge) === '["liveArrow:one"]' && liveSymbolQuery.miss.length === 0 && JSON.stringify(liveSymbolQuery.byLayer) === '["liveArrow:one"]'
+            && liveSymbolQuery.geometry === 'Point' && liveSymbolQuery.movedOld.length === 0 && JSON.stringify(liveSymbolQuery.moved) === '["liveArrow:two"]' && JSON.stringify(liveSymbolQuery.clicked) === '[["liveArrow:two"]]', JSON.stringify(liveSymbolQuery));
+        // The image of a live icon that the map does not have is asked for with `styleimagemissing`, as for an icon of a tile, and
+        // the icon is drawn when the image arrives (#4357). (The listener gives the image 300 ms later, after the first frames.)
+        const liveMissing = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:100'}));
+            const late = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="#00c000"/></svg>', asked = [];
+            const desc = images => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                images, sources: {v: {type: 'geojson', live: {}}}, data: {v: {type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]}},
+                layers: [{id: 'liveMissing', type: 'symbol', source: 'v', layout: {'icon-image': 'late-4357'}}]});
+            const host = t.lib.createMap(el, desc({}));
+            host.listen('styleimagemissing', e => { asked.push(e.id); if (e.id === 'late-4357') setTimeout(() => host.update(desc({'late-4357': late})), 300); });
+            const green = async () => {
+                const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                c.drawImage(i, 0, 0);
+                const d = c.getImageData(0, 0, i.width, i.height).data;
+                let n = 0;
+                for (let p = 0; p < d.length; p += 4) if (d[p + 1] > 120 && d[p] < 100 && d[p + 2] < 100) n++;
+                return n;
+            };
+            let n = 0;
+            for (const end = performance.now() + 8000; performance.now() < end && !(n = await green());) await new Promise(r => setTimeout(r, 100));
+            host.destroy(); el.remove();
+            return {asked, green: n};
+        }, renderer);
+        check(`[${renderer}] the missing image of a live icon is asked for with styleimagemissing, and the icon is drawn when it arrives (#4357)`,
+            liveMissing.asked.includes('late-4357') && liveMissing.green > 100, JSON.stringify(liveMissing));
+        // An icon of a live point whose image is an SVG template gets the value of its slot from the property of the point, or
+        // from `params`, as an icon of a tile does, and a new value of the property changes its color (#4585).
+        const liveTemplate = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:100'}));
+            const jet = '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><circle cx="14" cy="14" r="12" fill="{{color}}"/></svg>';
+            const pt = color => ({type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {color}, geometry: {type: 'Point', coordinates: [0, 0]}}]});
+            const desc = (image, data) => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}}]}, initialView: {center: [0, 0], zoom: 5}, renderer, attribution: false,
+                images: {jet}, sources: {v: {type: 'geojson', live: {glide: 0}}}, data: {v: data}, layers: [{id: 'liveJet', type: 'symbol', source: 'v', layout: {'icon-image': image}}]});
+            // (The count of the green and of the blue pixels.)
+            const pixels = async host => {
+                const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                c.drawImage(i, 0, 0);
+                const d = c.getImageData(0, 0, i.width, i.height).data;
+                let green = 0, blue = 0;
+                for (let p = 0; p < d.length; p += 4) { if (d[p + 1] > 150 && d[p] < 100 && d[p + 2] < 100) green++; if (d[p + 2] > 150 && d[p] < 100 && d[p + 1] < 100) blue++; }
+                return {green, blue};
+            };
+            const until = async (host, ok) => { let px; for (const end = performance.now() + 8000; performance.now() < end; await new Promise(r => setTimeout(r, 100))) if (ok(px = await pixels(host))) break; return px; };
+            const out = {};
+            for (const [name, image] of [['slot', ['image', 'jet']], ['params', ['image', 'jet', {params: {color: ['get', 'color']}}]]]) {
+                const host = t.lib.createMap(el, desc(image, pt('#0f0')));
+                const green = await until(host, p => p.green > 100);
+                const found = (await host.queryFeatures({layers: ['liveJet']})).length;
+                host.update(desc(image, pt('#00f')));
+                const blue = await until(host, p => p.blue > 100 && p.green === 0);
+                out[name] = {green, found, blue};
+                host.destroy();
+            }
+            el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] an icon of a live point whose image is an SVG template fills its slot from the property or from params, and a new value changes its color (#4585)`,
+            ['slot', 'params'].every(k => liveTemplate[k].green.green > 100 && liveTemplate[k].found === 1 && liveTemplate[k].blue.blue > 100 && liveTemplate[k].blue.green === 0), JSON.stringify(liveTemplate));
+        // `icon-allow-overlap` or `icon-ignore-placement` set to false has no effect on a symbol layer of a live source, whose icons
+        // are drawn without collision: the development build warns once for each property (E14357), and not for a source without "live".
+        const liveCollision = await page.evaluate(async renderer => {
+            const t = window.t, warns = [], warn = console.warn;
+            console.warn = (...a) => { warns.push(a.join(' ')); warn(...a); };
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:100'}));
+            const desc = (layout, live = true) => ({style: {version: 8, sources: {}, layers: []}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false,
+                images: {a: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="#0c0"/></svg>'},
+                sources: {v: {type: 'geojson', ...live && {live: {}}}}, data: {v: {type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]}},
+                layers: [{id: 'liveCollision', type: 'symbol', source: 'v', layout: {'icon-image': 'a', ...layout}}]});
+            const settle = async host => { await new Promise(r => setTimeout(r, 300)); await t.idle(host); await new Promise(r => setTimeout(r, 300)); };
+            const e14357 = () => warns.filter(w => w.includes('E14357'));
+            const host = t.lib.createMap(el, desc({'icon-allow-overlap': true, 'icon-ignore-placement': true}));
+            await settle(host);
+            const none = e14357().length;
+            host.update(desc({'icon-allow-overlap': false, 'icon-ignore-placement': false}));
+            await settle(host);
+            host.update(desc({'icon-allow-overlap': false, 'icon-ignore-placement': false, 'icon-size': 2}));
+            await settle(host);
+            const live = e14357();
+            warns.length = 0;
+            host.update(desc({'icon-allow-overlap': false}, false));
+            await settle(host);
+            const tiled = e14357().length;
+            host.destroy(); el.remove();
+            console.warn = warn;
+            return {none, live, tiled};
+        }, renderer);
+        check(`[${renderer}] icon-allow-overlap and icon-ignore-placement set to false on a layer of a live source warn once each (E14357), and not without "live" (#4357)`,
+            liveCollision.none === 0 && liveCollision.live.length === 2 && liveCollision.live.some(w => w.includes('"icon-allow-overlap" has no effect')) && liveCollision.live.some(w => w.includes('"icon-ignore-placement" has no effect')) && liveCollision.tiled === 0,
+            JSON.stringify(liveCollision));
+        // The trail of a live point (`live.trail`, #4361): a line layer on the live source draws the last positions of each point
+        // as a line that ends at the point in every frame, with no gap behind it and nothing ahead of it, through a turn. Each
+        // new position builds the last block of 256 positions and not the whole history (the builds that `_tileReport` sends),
+        // a finished block has fewer vertices at a low zoom, and more than 10,000 positions, a `line-gradient` and positions
+        // that are not a whole number give their messages.
+        const trailWarned = [], onTrailWarn = m => { if (/E\d*(4361|4587|4603)\b/.test(m.text())) trailWarned.push(m.text()); };
+        page.on('console', onTrailWarn);
+        const trail = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), frame = () => new Promise(r => requestAnimationFrame(r));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+            const bg = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+            const pt = (lng, lat, id = 'car') => ({type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [lng, lat]}});
+            const line = {id: 'trail', type: 'line', source: 'car', paint: {'line-color': '#f00', 'line-width': 3}};
+            const make = (positions, zoom, center, more = {}) => t.lib.createMap(el, {style: bg, renderer, attribution: false, initialView: {center, zoom},
+                sources: {car: {type: 'geojson', live: {glide: 0, trail: {positions}}}}, layers: [line], data: {car: pt(0, 0)}, ...more});
+            const out = {};
+            // A path east and then north, with each position after the glide of the one before has ended. In each frame the
+            // points of the path up to the green dot at 1.5 px steps are red or green, and the points 8 and 10 px ahead of the
+            // dot are white. (A pixel where the dot and the line blend counts as a point of the line.)
+            {
+                const S = 0.00018, path = [];
+                for (let i = 0; i <= 5; i++) path.push([-0.0008 + i * S, -0.0004]);
+                for (let i = 1; i <= 4; i++) path.push([-0.0008 + 5 * S, -0.0004 + i * S]);
+                const host = make(100, 16, [0, 0], {sources: {car: {type: 'geojson', live: {glide: 500, trail: {positions: 100}}}}, data: {car: pt(...path[0])},
+                    layers: [{...line, layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-color': '#f00', 'line-width': 8}}, {id: 'dot', type: 'circle', source: 'car', paint: {'circle-radius': 3, 'circle-color': '#0f0'}}]});
+                await t.idle(host);
+                const frames = [];
+                const sample = async from => {
+                    const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d', {willReadFrequently: true});
+                    c.drawImage(i, 0, 0);
+                    const k = i.width / 400, d = c.getImageData(0, 0, i.width, i.height).data, px = (x, y) => { const o = (Math.round(y * k) * i.width + Math.round(x * k)) * 4; return [d[o], d[o + 1], d[o + 2]]; };
+                    let gx = 0, gy = 0, gn = 0;
+                    for (let o = 0; o < d.length; o += 4) if (d[o + 1] > 200 && d[o] < 100) { gx += o / 4 % i.width; gy += Math.floor(o / 4 / i.width); gn++; }
+                    if (!gn) return {noDot: true};
+                    const C = [gx / gn / k, gy / gn / k], pts = [...path.slice(0, from + 1).map(p => { const q = host.project(p); return [q.x, q.y]; }), C];
+                    let gaps = 0;
+                    for (let s = 1; s < pts.length; s++) {
+                        const [ax, ay] = pts[s - 1], [bx, by] = pts[s], len = Math.hypot(bx - ax, by - ay);
+                        for (let u = 0; u <= len; u += 1.5) { const [, g, b] = px(ax + (bx - ax) * u / len, ay + (by - ay) * u / len); if (g > 150 && b > 150) gaps++; }
+                    }
+                    const last = pts[pts.length - 2], q = host.project(path[Math.min(from + 1, path.length - 1)]), dir = from + 1 < path.length ? [q.x - last[0], q.y - last[1]] : [C[0] - last[0], C[1] - last[1]], dl = Math.hypot(...dir) || 1;
+                    const ahead = [8, 10].filter(a => px(C[0] + dir[0] / dl * a, C[1] + dir[1] / dl * a).some(v => v < 230)).length;
+                    return gaps || ahead ? {from, gaps, ahead, C} : null;
+                };
+                for (let i = 1; i < path.length; i++) {
+                    host.patch({data: {car: pt(...path[i])}});
+                    for (const t0 = performance.now(); performance.now() - t0 < 650;) frames.push(await sample(i - 1));
+                }
+                out.gap = {frames: frames.length, bad: frames.filter(Boolean).slice(0, 4)};
+                host.destroy();
+            }
+            // Two maps on one page with a source "car" each: each draws its own trail (the one at the right dashed), and a new
+            // `positions` of the left one shortens its trail at once.
+            {
+                const half = left => document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:${left}px;top:0;width:200px;height:200px`}));
+                const els = [half(0), half(200)], lineOf = dash => ({id: 'trail', type: 'line', source: 'car', paint: {'line-color': '#f00', 'line-width': 6, ...dash ? {'line-dasharray': [2, 1]} : {}}});
+                const descOf = (lat, positions, dash) => ({style: bg, renderer, attribution: false, initialView: {center: [0, 0], zoom: 16}, sources: {car: {type: 'geojson', live: {glide: 0, trail: {positions}}}}, layers: [lineOf(dash)], data: {car: pt(-0.0006, lat)}});
+                const hosts = [t.lib.createMap(els[0], descOf(0.0003, 100)), t.lib.createMap(els[1], descOf(-0.0003, 100, true))];
+                await Promise.all(hosts.map(h => t.idle(h)));
+                for (let i = 1; i <= 6; i++) { hosts.forEach((h, k) => h.patch({data: {car: pt(-0.0006 + i * 0.0002, k ? -0.0003 : 0.0003)}})); await wait(100); }
+                await wait(300);
+                // The red pixels of the rows of the two paths (above and below the center), in thirds of the width.
+                const rows = async h => {
+                    const i = await createImageBitmap(await h.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                    c.drawImage(i, 0, 0);
+                    const red = y => { const d = c.getImageData(0, Math.round(h.project([0, y]).y * i.height / 200), i.width, 1).data, out = [0, 0, 0]; for (let x = 0; x < i.width; x++) if (d[x * 4] > 200 && d[x * 4 + 1] < 100) out[Math.min(2, Math.floor(x * 3 / i.width))]++; return out; };
+                    return {own: red(h === hosts[0] ? 0.0003 : -0.0003), other: red(h === hosts[0] ? -0.0003 : 0.0003)};
+                };
+                out.two = {left: await rows(hosts[0]), right: await rows(hosts[1])};
+                hosts[0].patch({sources: {car: {type: 'geojson', live: {glide: 0, trail: {positions: 2}}}}});
+                await wait(500);
+                out.two.shorter = await rows(hosts[0]);
+                hosts.forEach(h => h.destroy()); els.forEach(e => e.remove());
+            }
+            const builds = async (host, step, kinds = ['trail']) => {
+                const list = [], on = e => { if (kinds.includes(e.kind)) list.push(e.n); };
+                host._map._tileReport(true); host._map.on('tile', on);
+                await step();
+                host._map._tileReport(false); host._map.off('tile', on);
+                return list;
+            };
+            // A new point with 50 past positions in the feature member `trail` (#4587) draws them at once, joined to the point,
+            // and a later patch with another `trail` does not replace them. 8 points with 10,000 past positions each are built
+            // over several frames, and a `trail` that is not a list of positions and one in a source without `live.trail` warn.
+            {
+                const red = async (host, a, b) => {
+                    const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d', {willReadFrequently: true});
+                    c.drawImage(i, 0, 0);
+                    const k = i.width / 400, d = c.getImageData(0, 0, i.width, i.height).data, A = host.project(a), B = host.project(b), len = Math.hypot(B.x - A.x, B.y - A.y);
+                    let n = 0, all = 0;
+                    for (let u = 0; u <= len; u += 1.5, all++) { const o = (Math.round((A.y + (B.y - A.y) * u / len) * k) * i.width + Math.round((A.x + (B.x - A.x) * u / len) * k)) * 4; if (d[o] > 200 && d[o + 1] < 100) n++; }
+                    return [n, all];
+                };
+                const past = Array.from({length: 50}, (_, i) => [-0.0015 + i * 0.00003, 0]);
+                const host = make(100, 16, [0, 0], {data: {car: {...pt(0, 0), trail: past}}});
+                await t.idle(host);
+                const history = {drawn: await red(host, [-0.0014, 0], [-0.0001, 0])};
+                host.patch({data: {car: {...pt(0.0002, 0), trail: [[-0.0015, 0.0005], [-0.0001, 0.0005]]}}});
+                await wait(500);
+                history.kept = await red(host, [-0.0014, 0], [0.00015, 0]);
+                history.other = await red(host, [-0.0014, 0.0005], [-0.0002, 0.0005]);
+                host.destroy();
+                // (The frames that build the 80,000 past positions, in 40 blocks of 256 for each point.)
+                const many = {type: 'FeatureCollection', features: Array.from({length: 8}, (_, k) => ({...pt(0, k * 0.0001, k), trail: Array.from({length: 10000}, (_, i) => [-0.1 + i * 0.00001, k * 0.0001 + Math.sin(i / 9) * 0.000003])}))};
+                const long = make(10000, 16, [0, 0], {sources: {car: {type: 'geojson', live: {glide: 0, trail: {positions: 10000}}}, bus: {type: 'geojson', live: {}}}, data: {car: {type: 'FeatureCollection', features: []}}});
+                await t.idle(long);
+                let frameNo = 0;
+                const perFrame = new Map(), offR = long.listen('render', () => frameNo++);
+                history.long = (await builds(long, async () => { long._map.on('tile', e => { if (e.kind === 'trail') perFrame.set(frameNo, (perFrame.get(frameNo) ?? 0) + 1); }); long.patch({data: {car: many}}); await wait(1500); })).length;
+                offR();
+                history.frames = perFrame.size;
+                history.longDrawn = await red(long, [-0.0014, 0], [-0.0001, 0]);
+                long.patch({data: {car: {...pt(0, 0, 'x'), trail: [[0, 0], 'north']}, bus: {...pt(0, 0, 'b'), trail: [[0, 0]]}}});
+                await wait(300);
+                // The page cuts a long "trail" to `live.trail.positions` before the post and before it keeps the data for a repost (#4604),
+                // and a source without `live.trail` keeps none. The array of the caller stays as it was.
+                {
+                    const big = Array.from({length: 20000}, (_, i) => [-0.1 + i * 0.00001, 0]), mine = {...pt(0, 0, 'c'), trail: big};
+                    long.patch({data: {car: {type: 'FeatureCollection', features: [mine]}, bus: {...pt(0, 0, 'd'), trail: big}}});
+                    await wait(300);
+                    const kept = long._map.livePoints;
+                    history.cut = {car: kept.car?.data.features[0].trail.length, bus: kept.bus?.data.trail.length, mine: big.length, same: mine.trail === big};
+                }
+                long.destroy();
+                // A `trail` entry that is not a number (null, a string, a boolean) or a longitude of 1e308 is not drawn, and a Point
+                // whose coordinates are not numbers is left out with a message (#4603). The line layer draws only the trails.
+                history.bad = {};
+                const redAll = async host => {
+                    const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d', {willReadFrequently: true});
+                    c.drawImage(i, 0, 0);
+                    const d = c.getImageData(0, 0, i.width, i.height).data; let n = 0;
+                    for (let o = 0; o < d.length; o += 4) if (d[o] > 200 && d[o + 1] < 100) n++;
+                    return n;
+                };
+                for (const [name, trail, coordinates] of [['null', [[null, null]], [4, 4]], ['string', [['2', '2']], [4, 4]], ['bool', [[true, true]], [4, 4]], ['huge', [[1e308, 3]], [4, 4]], ['ok', [[2, 2]], [4, 4]], ['point', [[2, 2]], [null, null]]]) {
+                    const host = make(100, 5, [3, 3], {data: {car: {...pt(0, 0), geometry: {type: 'Point', coordinates}, trail}}});
+                    await t.idle(host); await wait(300);
+                    history.bad[name] = await redAll(host);
+                    host.destroy();
+                }
+                out.history = history;
+            }
+            // 200 gliding points with trails, one in the view and 199 of them about 5 km east of it (#4589): a frame builds the
+            // tail of the point in view and not the tails of the others. After the glides, a jump to the others draws their tails.
+            {
+                const all = dx => ({type: 'FeatureCollection', features: Array.from({length: 200}, (_, i) => pt((i ? 0.05 + i * 0.0001 : 0) + dx, 0, i))});
+                const host = make(10, 16, [0, 0], {sources: {car: {type: 'geojson', live: {glide: 1000, trail: {positions: 10}}}}, data: {car: all(0)}});
+                await t.idle(host);
+                const list = await builds(host, async () => { host.patch({data: {car: all(0.0002)}}); await wait(600); }, ['tail']);
+                await wait(800);
+                host.moveTo({center: [0.06, 0]});
+                await wait(500);
+                const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                c.drawImage(i, 0, 0);
+                // (The last piece of the trail of the point 100 goes from the middle of its two positions to the point.)
+                const q = host.project([0.06 + 0.0002 - 0.00004, 0]), d = c.getImageData(Math.round(q.x * i.width / 400), Math.round(q.y * i.height / 300), 1, 1).data;
+                out.far = {builds: list.length, largest: Math.max(...list), red: d[0] > 200 && d[1] < 100};
+                host.destroy();
+            }
+            // 600 points with trails of 150 positions, every 16th in a row of the view and the others out of it, and then a new
+            // position for each (#4590): the groups of trails are built over several frames (counted by the render events), no
+            // frame builds more than 60% of their vertices, and no trail in the view has a gap while it waits (read from the
+            // canvas in each render event of the main renderer, as the frames between two builds are few). A trail adds the
+            // position where a glide starts, so the new position of the trail is x(149), and a tail that started after it
+            // would leave the line from x(147.5) to x(148.5) to a block that waits.
+            {
+                const N = 600, x = i => -0.0015 + i * 0.00002, y = k => k % 16 ? 0.01 + k * 0.00002 : (k / 16 - 18.5) * 0.00006;
+                const all = (i, jump = 0) => ({type: 'FeatureCollection', features: Array.from({length: N}, (_, k) => pt(x(i) + jump, y(k), k))});
+                const host = make(150, 16, [0, 0], {sources: {car: {type: 'geojson', live: {glide: 0, trail: {positions: 150}}}}, data: {car: all(0)}});
+                await t.idle(host);
+                for (let i = 1; i < 150; i++) host.patch({data: {car: all(i)}});
+                await wait(3000);
+                const rows = Array.from({length: N / 16}, (_, r) => [host.project([x(147), y(r * 16)]), host.project([x(149), y(r * 16)])]), gaps = [], gl = el.querySelector('canvas');
+                const c = Object.assign(document.createElement('canvas'), {width: gl.width, height: gl.height}).getContext('2d', {willReadFrequently: true});
+                let frameNo = 0, read = 0;
+                const perFrame = new Map(), on = e => { if (e.kind === 'trail') perFrame.set(frameNo, (perFrame.get(frameNo) ?? 0) + e.n); };
+                const offRender = host.listen('render', () => {
+                    frameNo++;
+                    if (renderer !== 'main' || frameNo > 30) return;
+                    read++;
+                    c.drawImage(gl, 0, 0);
+                    for (const [a, b] of rows) {
+                        const k = gl.width / 400, x0 = Math.round(a.x * k), d = c.getImageData(x0, Math.round(a.y * k), Math.round(b.x * k) - x0, 1).data;
+                        for (let o = 0; o < d.length; o += 4) if (d[o + 1] > 150) { gaps.push([frameNo, Math.round(a.y), x0 + o / 4]); break; }
+                    }
+                });
+                host._map._tileReport(true); host._map.on('tile', on);
+                host.patch({data: {car: all(150)}});
+                await wait(1500);
+                host._map._tileReport(false); host._map.off('tile', on); offRender();
+                const n = [...perFrame.values()], total = n.reduce((a, b) => a + b, 0);
+                out.budget = {frames: n.length, share: +(Math.max(...n) / total).toFixed(2), total, read, gaps: gaps.slice(0, 3)};
+                host.destroy();
+            }
+            // 800 positions, some in the same frame.
+            {
+                const host = make(3000, 14, [0.004, 0]);
+                await t.idle(host);
+                const list = await builds(host, async () => { for (let i = 1; i <= 800; i++) { host.patch({data: {car: pt(i * 0.00001, Math.sin(i / 7) * 0.00002)}}); if (i % 4 === 0) await frame(); } await wait(500); });
+                out.work = {builds: list.length, largest: Math.max(...list), total: list.reduce((a, b) => a + b, 0)};
+                host.destroy();
+            }
+            // A jump of 30° at zoom 20 and of 10° at zoom 22. A segment longer than a few tiles is built only around the view,
+            // in the tail and in the block, so the jump builds a few thousand vertices and not one for each tile of the way (87,000 and 116,000 before,
+            // in frames of 5 and 6 s), and the line shows east of its start, and in the middle of the way after a move there.
+            {
+                out.jump = [];
+                const redAt = async (host, x) => {
+                    const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                    c.drawImage(i, 0, 0);
+                    const d = c.getImageData(Math.round(x * i.width / 400), i.height >> 1, 1, 1).data;
+                    return d[0] > 200 && d[1] < 100;
+                };
+                for (const [lng, zoom] of [[30, 20], [10, 22]]) {
+                    const host = make(50, zoom, [0, 0]);
+                    await t.idle(host);
+                    let gap = 0, last = performance.now(), on = true;
+                    const tick = () => { const now = performance.now(); gap = Math.max(gap, now - last); last = now; if (on) requestAnimationFrame(tick); };
+                    requestAnimationFrame(tick);
+                    // (The second position makes the long segment a part of the block before the tail.)
+                    const list = await builds(host, async () => { host.patch({data: {car: pt(lng, 0)}}); await wait(300); host.patch({data: {car: pt(lng, 0.001)}}); await wait(300); }, ['trail', 'tail']);
+                    on = false;
+                    const j = {lng, zoom, n: list.reduce((a, b) => a + b, 0), gap: Math.round(gap), east: await redAt(host, 330), west: await redAt(host, 70)};
+                    host.moveTo({center: [lng / 2, 0]});
+                    await wait(500);
+                    j.middle = await redAt(host, 200);
+                    out.jump.push(j);
+                    host.destroy();
+                }
+            }
+            // A walk of 1,200 positions, 1.4 m a second east with noise of about 2 m, built again at zoom 12 and at zoom 18.
+            {
+                let seed = 7;
+                const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 - 0.5, host = make(2000, 18, [0.0075, 0]);
+                await t.idle(host);
+                for (let i = 1; i <= 1200; i++) { host.patch({data: {car: pt(i * 0.0000126 + rnd() * 0.00002, rnd() * 0.00002)}}); if (i % 8 === 0) await frame(); }
+                await wait(500);
+                const at = async zoom => (await builds(host, async () => { host.moveTo({zoom}); await wait(800); })).reduce((a, b) => a + b, 0);
+                out.simplify = {z12: await at(12), z18: await at(18)};
+                host.destroy();
+            }
+            {
+                const host = t.lib.createMap(el, {style: bg, renderer, attribution: false, initialView: {center: [0, 0], zoom: 16},
+                    sources: {car: {type: 'geojson', lineMetrics: true, live: {glide: 0, trail: {positions: 20000}}}, bus: {type: 'geojson', live: {trail: {positions: 1.5}}}},
+                    layers: [{id: 'grad', type: 'line', source: 'car', paint: {'line-width': 8, 'line-color': '#00f', 'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, '#f00', 1, '#0f0']}}],
+                    data: {car: pt(-0.0005, 0), bus: pt(0, 0, 'bus')}});
+                await t.idle(host);
+                host.patch({data: {car: pt(0.0005, 0)}});
+                await wait(600);
+                const i = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                c.drawImage(i, 0, 0);
+                out.gradient = [...c.getImageData(i.width >> 1, i.height >> 1, 1, 1).data].slice(0, 3);
+                host.destroy();
+            }
+            el.remove();
+            return out;
+        }, renderer);
+        page.off('console', onTrailWarn);
+        check(`[${renderer}] a live trail ends at the gliding point with no gap and nothing ahead of it in each sampled frame (#4361)`, trail.gap.frames > 20 && !trail.gap.bad.length, JSON.stringify(trail.gap));
+        const two = trail.two, sum = a => a[0] + a[1] + a[2];
+        check(`[${renderer}] two maps with a live trail each draw their own trail, a dashed one too, and a new "positions" shortens a trail at once (#4361)`,
+            two.left.own.every(n => n > 5) && sum(two.left.other) === 0 && two.right.own.every(n => n > 3) && sum(two.right.own) < sum(two.left.own) && sum(two.right.other) === 0
+            && two.shorter.own[0] === 0 && two.shorter.own[2] > 5, JSON.stringify(two));
+        const history = trail.history;
+        check(`[${renderer}] a new live point with 50 past positions in "trail" draws them at once, joined to the point, and a later "trail" does not replace them (#4587)`,
+            history.drawn[0] >= history.drawn[1] - 1 && history.kept[0] >= history.kept[1] - 1 && history.other[0] === 0, JSON.stringify(history));
+        check(`[${renderer}] 8 new live points with 10,000 past positions each build their trails over several frames, and a malformed "trail" or one without "live.trail" warns (#4587)`,
+            history.frames >= 2 && history.longDrawn[0] >= history.longDrawn[1] - 1 && ['E14587', 'E24587'].every(code => trailWarned.some(m => m.includes(`] ${code} `))), JSON.stringify({history, trailWarned}));
+        check(`[${renderer}] the page keeps and posts only the last "live.trail.positions" entries of a "trail", and none without "live.trail" (#4604)`,
+            history.cut.car === 10000 && history.cut.bus === 0 && history.cut.mine === 20000 && history.cut.same, JSON.stringify(history.cut));
+        check(`[${renderer}] a "trail" entry with null, a string, a boolean or a longitude of 1e308 draws nothing and warns, a good one draws, and a Point with null coordinates is left out with a message (#4603)`,
+            ['null', 'string', 'bool', 'huge', 'point'].every(k => history.bad[k] === 0) && history.bad.ok > 100 && trailWarned.some(m => m.includes('] E24587 ')) && trailWarned.some(m => m.includes('] E14603 ')), JSON.stringify({bad: history.bad, trailWarned}));
+        check(`[${renderer}] a frame builds the tails of the live trails in the view and not those far out of it, and a jump to those draws their tails (#4589)`,
+            trail.far.builds > 3 && trail.far.largest < 100 && trail.far.red, JSON.stringify(trail.far));
+        check(`[${renderer}] new positions of 600 live points with trails build their groups over several frames, and a trail that waits has no gap (#4590)`,
+            trail.budget.frames >= 2 && trail.budget.share <= 0.6 && (renderer !== 'main' || trail.budget.read > 2) && !trail.budget.gaps.length, JSON.stringify(trail.budget));
+        check(`[${renderer}] each new position of a live trail builds its last block and not the whole history, and a finished block has fewer vertices at zoom 12 (#4361)`,
+            trail.work.builds > 0 && trail.work.largest <= 300 && trail.work.total < 800 * 260 && trail.simplify.z18 > 1200 && trail.simplify.z12 < trail.simplify.z18 * 0.2, JSON.stringify({work: trail.work, simplify: trail.simplify}));
+        check(`[${renderer}] a jump of a live trail of 30° at zoom 20 and of 10° at zoom 22 builds fewer than 5,000 vertices, and the line shows in the view (#4361)`,
+            trail.jump.length === 2 && trail.jump.every(j => j.n < 5000 && j.east && !j.west && j.middle), JSON.stringify(trail.jump));
+        check(`[${renderer}] a live trail of more than 10,000 positions, with a line-gradient or with positions that are not whole gives a message, and draws line-color (#4361)`,
+            ['E14361', 'E24361', 'E4361'].every(code => trailWarned.some(m => m.includes(`] ${code} `))) && trail.gradient[2] > 200 && trail.gradient[0] < 50, JSON.stringify({trailWarned, gradient: trail.gradient}));
+        // In a projection of addProjection with a tile grid (plate carrée in kilometers of degrees, as in the check of #4360)
+        // and in `identity`, the trail of a live point is drawn on a tiled line through the same positions and ends at the point
+        // (#4453). The registry of projections is per page, so the check has a page of its own.
+        {
+            const own = await browser.newPage();
+            await own.goto(`${origin}/bench`);
+            const trailCrs = await own.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.dev.js'), conv = 'const plate = {forward: ([lng, lat]) => [lng * 1000, lat * 1000], inverse: ([x, y]) => [x / 1000, y / 1000]};';
+                (0, eval)(conv + 'window.plate = plate;');
+                lib.addProjection({name: 'test:plate', definition: 'test:plate', projection: window.plate, tileMatrixSet: {origin: [-180000, 180000], extentAtZoom0: 360000}});
+                await lib.importScriptInWorkers(URL.createObjectURL(new Blob([conv + 'self.setProjectionHandler(() => plate);'], {type: 'text/javascript'})));
+                const path = [[0, 50], [10, 55], [20, 60], [30, 65]], wait = ms => new Promise(r => setTimeout(r, ms));
+                const pt = c => ({type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: c}});
+                // The count, the mean place and the box of the red pixels, in CSS pixels.
+                const red = async host => {
+                    const i = await createImageBitmap(await host.toBlob()), cx = Object.assign(document.createElement('canvas'), {width: i.width, height: i.height}).getContext('2d');
+                    cx.drawImage(i, 0, 0);
+                    const d = cx.getImageData(0, 0, i.width, i.height).data, k = i.width / 300;
+                    let n = 0, sx = 0, sy = 0, x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+                    for (let p = 0; p < d.length; p += 4) if (d[p] > 150 && d[p + 1] < 100) { n++; const x = p / 4 % i.width / k, y = Math.floor(p / 4 / i.width) / k; sx += x; sy += y; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+                    return {n, c: n ? [sx / n, sy / n] : null, box: [x0, y0, x1, y1]};
+                };
+                const out = {};
+                for (const proj of ['test:plate', 'identity']) {
+                    const r = out[proj] = {};
+                    for (const which of ['tiled', 'live']) {
+                        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                        const host = lib.createMap(el, {renderer, attribution: false, initialView: {center: [15, 57], zoom: 2},
+                            style: {version: 8, projection: {type: proj}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+                            sources: {p: which === 'live' ? {type: 'geojson', live: {glide: 0, trail: {positions: 10}}} : {type: 'geojson'}},
+                            data: {p: which === 'live' ? pt(path[0]) : {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: path}}},
+                            layers: [{id: 'l', type: 'line', source: 'p', paint: {'line-color': '#f00', 'line-width': 4}}]});
+                        if (which === 'live') { for (let i = 0; i < 200 && !host.state.get().loaded; i++) await wait(50); for (const c of path.slice(1)) { await wait(300); host.patch({data: {p: pt(c)}}); } }
+                        // (Until the red pixels reach those of the tiled line, or for 5 s.)
+                        for (const end = performance.now() + 5000; performance.now() < end; await wait(100)) {
+                            r[which] = await red(host);
+                            if (which === 'tiled' ? r.tiled.n > 200 : r.live.n >= r.tiled.n * 0.9) break;
+                        }
+                        host.destroy(); el.remove();
+                    }
+                }
+                return out;
+            }, renderer);
+            await own.close();
+            check(`[${renderer}] in a projection of addProjection with a tile grid and in identity, a live trail is drawn on the line through its positions and ends at the point (#4453)`,
+                Object.values(trailCrs).every(({tiled, live}) => tiled?.c && live?.c && Math.hypot(tiled.c[0] - live.c[0], tiled.c[1] - live.c[1]) < 1.5
+                    && live.n > tiled.n * 0.9 && tiled.box.every((v, i) => Math.abs(v - live.box[i]) < 2)), JSON.stringify(trailCrs));
+        }
+        // The code of the animations is the part `animate`, which loads on demand (#1870). A map without animations does not
+        // request it, and the first description with them requests it once for the map; the live point is then drawn. With
+        // reduced motion, a loop keeps its first value, and a feature without an id gets a message. (A new page: the page
+        // above has loaded the part.)
+        const animPage = await browser.newPage({viewport: {width: 900, height: 600}, reducedMotion: 'reduce'});
+        try {
+            const asked = [], warned = [], file = /map-jr-gl-(worker-animate|animate-[\w-]+)\.js/;
+            animPage.context().on('request', r => { if (file.test(r.url())) asked.push(r.url()); });
+            animPage.on('console', m => { if (/E31870/.test(m.text())) warned.push(m.text()); });
+            await animPage.goto(origin + '/bench');
+            const step = what => animPage.evaluate(async ({renderer, what}) => {
+                const lib = await import('/dist/map-jr-gl.js'), until = async (f, ms) => { for (let t = 0; t < ms && !f(); t += 50) await new Promise(r => setTimeout(r, 50)); return f(); };
+                const desc = {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false,
+                    sources: {live: {type: 'geojson', live: {glide: 200}}}, data: {live: {type: 'FeatureCollection', features: []}}, layers: [{id: 'live', type: 'circle', source: 'live', paint: {'circle-radius': 10, 'circle-color': '#0c0'}}], onError: e => window.animErrors.push(e.message)};
+                if (what === 'none') {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'}));
+                    window.animErrors = [];
+                    // (A source without the option `live`: the map uses no animation.)
+                    const host = window.animHost = lib.createMap(el, {...desc, sources: {live: {type: 'geojson'}}});
+                    const idle = await until(() => host.state.get().idle, 15000);
+                    // (A map that has been idle a while: the queries and the overview tiles have loaded after the first idle.)
+                    await new Promise(r => setTimeout(r, 1500));
+                    return {idle};
+                }
+                const host = window.animHost, point = (id, lng) => ({type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [lng, 0]}});
+                const next = {...desc, animations: [{layer: 'live', paint: {'circle-color': ['#0c0', '#f00']}, duration: 300, repeat: false}], follow: {source: 'live', id: 1}, data: {live: {type: 'FeatureCollection', features: [point(1, 0), point(undefined, 5)]}}};
+                host.update(next);
+                host.update({...next, data: {live: {type: 'FeatureCollection', features: [point(1, 1)]}}});
+                await new Promise(r => setTimeout(r, 1500));
+                const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                const [r, g, b] = c.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data, used = host.state.get().renderer;
+                host.destroy();
+                return {centre: [r, g, b], used, errors: window.animErrors};
+            }, {renderer, what});
+            const none = await step('none'), noneAsked = asked.splice(0);
+            const called = await step('call'), calledAsked = asked.splice(0);
+            const animName = `[${renderer}] a map without animations does not request the part animate, the first description with them requests it once and draws the live point, reduced motion keeps the first color, and a feature without an id gets a message (#1870)`;
+            // (A browser whose worker cannot draw runs the map on the main renderer, so `used` is never `worker`; #4674.)
+            if (renderer === 'worker' && !await workerRenders(page)) skip(animName, noWorkerRender);
+            else check(animName,
+                none.idle && noneAsked.length === 0 && calledAsked.length === 1 && called.centre[1] > 150 && called.centre[0] < 100 && !called.errors.length && called.used === renderer && warned.length === 1, JSON.stringify({none, noneAsked, called, calledAsked, warned}));
+        } finally { await animPage.close(); }
 
         // 3d. toBlob right after a new style URL waits for that style, also while its answer is late (#1167).
         await page.route(/\/test-style-1167\//, async route => {
@@ -2308,6 +4340,24 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a line-width of -1 and an unknown line-cap in the description warn once each in the development build (#3830)`,
             badValues.length === 2 && badValues[0].startsWith('[map-jr-gl] E3830 the layer "p-line", paint.line-width: ') && badValues[1].startsWith('[map-jr-gl] E3830 the layer "p-line", layout.line-cap: '), JSON.stringify(badValues));
+
+        // 3d''. An update() that replaces a source with one of another type, so that a layer no longer fits it, warns once in the development build (#4771).
+        const sourceTyped = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const said = [], warn = console.warn;
+            console.warn = (...a) => { said.push(String(a[0])); warn(...a); };
+            const spec = {style: {version: 8, sources: {}, layers: []}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false,
+                sources: {s: {type: 'vector', tiles: ['http://localhost:1/{z}/{x}/{y}.pbf']}},
+                layers: [{id: 'w', type: 'fill', source: 's', 'source-layer': 'water'}]};
+            const host = t.lib.createMap(el, spec);
+            await t.idle(host);
+            host.update({...spec, sources: {s: {type: 'raster', tiles: ['http://localhost:1/{z}/{x}/{y}.png'], tileSize: 256}}});
+            await new Promise(r => setTimeout(r, 500));
+            console.warn = warn; host.destroy(); el.remove();
+            return said.filter(w => w.includes('E3830'));
+        }, renderer);
+        check(`[${renderer}] update() that makes the source of a fill layer with a source-layer a raster source warns once in the development build (#4771)`,
+            sourceTyped.length === 1 && sourceTyped[0].includes('"w"') && sourceTyped[0].includes('vector source'), JSON.stringify(sourceTyped));
 
         // 3d. A layer that an update() adds as an edit is checked at the update() call, before the map is next idle: its
         // unknown property (#1139) and its zoom curve (#1087) warn then, once each (#1684).
@@ -2626,6 +4676,53 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] data for a source of sources: the source object of the description is unchanged, and an update with an equal description is no new style (#857)`,
             declared.restyled === 0 && declared.unchanged, JSON.stringify(declared));
+
+        // A changed source of `sources` is replaced in place, with no new style (#4741): the `tiles` and the TileJSON `url`
+        // of a vector source, the `multiplier` of a contour source and the `data` of a GeoJSON source. The map loads the new
+        // tiles, and the contours and the points have the new values.
+        {
+            const asked = [], seen = q => asked.push(q.url());
+            await page.route(/\/t4741\/\w+\.json$/, r => r.fulfill({contentType: 'application/json', body: JSON.stringify({tilejson: '3.0.0', tiles: [`${origin}/tiles/{z}/{x}/{y}.pbf?tj=${/(\w+)\.json$/.exec(r.request().url())[1]}`], maxzoom: 14})}));
+            page.on('request', seen);
+            const replaced = await page.evaluate(async ({renderer, origin}) => {
+                const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), box = [{x: 0, y: 0}, {x: 600, y: 400}];
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px'}));
+                // An elevation tile of 4 bands (0, 100, 200 and 300 m) for each tile up to zoom 12: each contour tile has lines.
+                const c = document.createElement('canvas'), g = c.getContext('2d');
+                c.width = c.height = 256;
+                for (let i = 0; i < 4; i++) { const h = i * 100 + 32768; g.fillStyle = `rgb(${h >> 8},${h & 255},0)`; g.fillRect(i * 64, 0, 64, 256); }
+                const point = n => ({type: 'FeatureCollection', features: [{type: 'Feature', properties: {n}, geometry: {type: 'Point', coordinates: [-74.0065, 40.7085]}}]});
+                const contour = multiplier => ({type: 'contour', source: 'dem', thresholds: {0: [50, 100]}, multiplier, maxzoom: 10});
+                let spec = {style: {version: 8, sources: {}, layers: []}, renderer, attribution: false, initialView: {center: [-74.0065, 40.7085], zoom: 13},
+                    sources: {v: {type: 'vector', tiles: [`${origin}/tiles/{z}/{x}/{y}.pbf?t4741=1`], maxzoom: 14}, u: {type: 'vector', url: `${origin}/t4741/one.json`},
+                        dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 12}, c: contour(1), g: {type: 'geojson', data: point(1)}},
+                    layers: [{id: 'v', type: 'fill', source: 'v', 'source-layer': 'water'}, {id: 'u', type: 'fill', source: 'u', 'source-layer': 'water'},
+                        {id: 'c', type: 'line', source: 'c', 'source-layer': 'contours'}, {id: 'g', type: 'circle', source: 'g'}]};
+                const host = t.lib.createMap(el, spec), map = host._map;
+                const settle = async () => { await wait(300); await t.idle(host, 20000).catch(() => {}); };
+                const eles = async () => [...new Set((await host.queryFeatures(box, {layers: ['c']})).map(f => f.properties.ele))].sort((a, b) => a - b).join();
+                const water = async id => (await host.queryFeatures(box, {layers: [id]})).length;
+                await settle();
+                const before = {v: await water('v'), u: await water('u'), eles: await eles()};
+                let loads = 0;
+                map.on('style.load', () => loads++);
+                const change = async sources => { host.update(spec = {...spec, sources: {...spec.sources, ...sources}}); await settle(); };
+                await change({v: {...spec.sources.v, tiles: [`${origin}/tiles/{z}/{x}/{y}.pbf?t4741=2`]}});
+                await change({u: {type: 'vector', url: `${origin}/t4741/two.json`}});
+                await change({c: contour(2)});
+                await change({g: {type: 'geojson', data: point(2)}});
+                const after = {v: await water('v'), u: await water('u'), eles: await eles(), n: (await host.querySource('g')).map(f => f.properties.n).join()};
+                host.destroy(); el.remove(); t.gpuDone();
+                return {before, after, loads};
+            }, {renderer, origin});
+            page.off('request', seen);
+            await page.unroute(/\/t4741\/\w+\.json$/);
+            const count = part => asked.filter(u => u.includes(part)).length;
+            Object.assign(replaced, {tiles2: count('?t4741=2'), url2: count('?tj=two')});
+            check(`[${renderer}] update() with a changed source (tiles, the url of a TileJSON, an option of a contour source, the data of a GeoJSON source) replaces it in place: no style.load, and the map shows the new tiles and values (#4741)`,
+                replaced.loads === 0 && replaced.tiles2 > 0 && replaced.url2 > 0 && replaced.before.v > 0 && replaced.after.v > 0 && replaced.after.u > 0
+                && replaced.before.eles === '250,300' && replaced.after.eles === '450,500,550,600' && replaced.after.n === '2', JSON.stringify(replaced));
+        }
 
         {
         // Images: added, replaced and removed by the description. A symbol layer draws a square of 40 pixels at the centre.
@@ -3024,6 +5121,44 @@ for (const renderer of renderers) {
             && replaced30.full === 0 && replaced30.asked === 0 && replaced30.broken.length === 1 && replaced30.broken[0].startsWith('[map-jr-gl] E40121 The image "tile" cannot be drawn with the values of its slots'),
             JSON.stringify({fromProperties, fromParams, otherTemplate, stateOff, stateOn, unsafe, many, replaced30}));
 
+        // #4541: many variants that load at once are drawn within a budget of time per frame (2 ms). The map draws while
+        // the drawings since its last frame took less than the budget, so one drawing can start under the budget and end
+        // over it. Each drawing of a variant takes at least 3 ms here, more than the budget, so a frame of the map draws
+        // one variant, however fast the machine is. The drawings are counted between two callbacks of requestAnimationFrame
+        // of the check. (A count of up to 2 passes: the callback of the check and that of the map share a frame in either
+        // order, so one interval of the check can hold the drawings of two frames of the map.) Several drawings in one task
+        // are allowed: a fast drawing leaves room in the budget. Before, the variants were drawn as they loaded, many
+        // between two frames.
+        const burst = await page.evaluate(async () => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), c = t.host.unproject({x: 450, y: 300});
+            const features = Array.from({length: 24}, (_, i) => ({type: 'Feature', id: i, properties: {n: i}, geometry: {type: 'Point', coordinates: [c[0] + (i % 6) * 1e-4, c[1] + Math.floor(i / 6) * 1e-4]}}));
+            const style = {...t.style, sources: {...t.style.sources, burst: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+                layers: [...t.style.layers, {id: 'burst', type: 'symbol', source: 'burst', layout: {'icon-image': 'burst', 'icon-allow-overlap': true, 'icon-ignore-placement': true}}]};
+            const frames = [], proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage;
+            let frame = null, counting = true;
+            const tick = () => { frame = null; if (counting) requestAnimationFrame(tick); };
+            requestAnimationFrame(tick);
+            proto.drawImage = function (image, ...rest) {
+                if (String(image?.src).includes('burst-4541')) {
+                    if (!frame) frames.push(frame = {n: 0});
+                    frame.n++;
+                    for (const end = performance.now() + 3; performance.now() < end;);
+                }
+                return draw.call(this, image, ...rest);
+            };
+            try {
+                t.host.update(t.spec = {...t.spec, style, images: {burst: '<svg viewBox="0 0 4 4"><rect width="4" height="4" fill="#000" data-test="burst-4541" data-n="{{n}}"/></svg>'}});
+                for (let i = 0; i < 100 && frames.reduce((sum, x) => sum + x.n, 0) < 24; i++) await wait(100);
+            } finally {
+                proto.drawImage = draw; counting = false;
+                const {images: _, ...rest} = t.spec;
+                t.host.update(t.spec = {...rest, style: t.style});
+            }
+            return frames.map(x => x.n);
+        });
+        check(`[${renderer}] variants of a template that load at once are drawn within a budget of time per frame (#4541)`,
+            burst.reduce((sum, n) => sum + n, 0) === 24 && Math.max(...burst) <= 2, JSON.stringify(burst));
+
         // Icons that need no place among the labels are drawn from buffers of the tiles. The picture is the same as for
         // icons that are placed with the labels (a sort key makes the layer use that way). The style has no labels here:
         // a label is drawn over a placed icon.
@@ -3168,6 +5303,28 @@ for (const renderer of renderers) {
         }, bufferedPng);
         check(`[${renderer}] an icon that the tiles have in buffers hides the text of an earlier layer when a later layer has labels (#2754)`,
             bufferedCount.magenta > 1000 && bufferedCount.green === 0, JSON.stringify(bufferedCount));
+        // A fill layer after a symbol layer of buffered icons is drawn over the icons when a later layer has labels, as
+        // in MapLibre GL JS (#4422): the blue fill covers 200 pixels around the square, and the label is 200 pixels to the right.
+        await page.evaluate(async () => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), style = t.spot({'icon-ignore-placement': true}, false);
+            const ring = [[350, 200], [550, 200], [550, 400], [350, 400], [350, 200]].map(([x, y]) => t.host.unproject({x, y}));
+            style.sources.cover = {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [ring]}}};
+            style.sources.far = {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: t.host.unproject({x: 650, y: 300})}}};
+            style.layers.push({id: 'cover', type: 'fill', source: 'cover', paint: {'fill-color': '#00f'}}, {id: 'far-text', type: 'symbol', source: 'far', layout: {'text-field': 'Far', 'text-size': 14}});
+            t.host.update(t.spec = {...t.spec, style, images: {square: t.square('#f0f')}});
+            await wait(300); await t.settle();
+        });
+        const coveredPng = (await page.screenshot()).toString('base64');
+        const covered = await page.evaluate(async png => {
+            const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bitmap.width, height: bitmap.height}).getContext('2d');
+            c.drawImage(bitmap, 0, 0);
+            const d = c.getImageData(0, 0, bitmap.width, bitmap.height).data;
+            let blue = 0, magenta = 0;
+            for (let i = 0; i < d.length; i += 4) { if (d[i] < 60 && d[i + 1] < 60 && d[i + 2] > 200) blue++; if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] > 200) magenta++; }
+            return {blue, magenta};
+        }, coveredPng);
+        check(`[${renderer}] a fill layer after a symbol layer of buffered icons is drawn over the icons when a later layer has labels (#4422)`,
+            covered.blue > 20000 && covered.magenta === 0, JSON.stringify(covered));
 
         // An icon is found on its collision box, which has `icon-padding` around the picture, as in MapLibre GL JS (#2038).
         // The square of 40 pixels stands on its point: its sides are 20 pixels left and right of the point.
@@ -3556,7 +5713,7 @@ for (const renderer of renderers) {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'lit', style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:99'}));
             const square = (id, w) => ({type: 'Feature', id, properties: {}, geometry: {type: 'Polygon', coordinates: [[[w, -1], [w + 1, -1], [w + 1, 1], [w, 1], [w, -1]]]}});
             const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, onError: () => {},
-                initialView: {center: [0, 0], zoom: 5}, sources: {sq: {type: 'geojson', data: {type: 'FeatureCollection', features: [square(1, -1), square(2, 0), square(undefined, 1)]}}},
+                initialView: {center: [0, 0], zoom: 5}, sources: {sq: {type: 'geojson', data: {type: 'FeatureCollection', features: [square(1, -1), square(2, 0), square(undefined, 1), square(undefined, 2)]}}},
                 layers: [{id: 'sq', type: 'fill', source: 'sq', paint: {'fill-color': '#00f', 'fill-opacity': ['case', ['boolean', ['feature-state', 'hover'], false], 0.9, 0.5]}}], interactiveLayers: ['sq'], hoverState: true});
             await new Promise(r => { host.state.subscribe(s => s.idle, v => v && r()); setTimeout(r, 8000); });
             t.litHost = host; t.litSaid = []; t.litLog = console.warn; console.warn = (...a) => { t.litSaid.push(a.join(' ')); t.litLog(...a); };
@@ -3567,6 +5724,15 @@ for (const renderer of renderers) {
         const onA = await states();
         await page.mouse.move(130, 75); await page.waitForTimeout(400);
         const onB = await states();
+        // 1 pixel inside the square 1, next to the square 2, the pointer is over the square 1 only, as a query at the point is (#4745).
+        await page.mouse.move(99, 75);
+        const edgeRead = await page.waitForFunction(() => window.t.litHost.state.get().hover.some(f => f.id === 1), null, {timeout: 10000}).then(() => true, () => false);
+        const edge = await page.evaluate(async read => ({read: read ? 'yes' : 'timed out: the hover never had the square 1', hover: window.t.litHost.state.get().hover.map(f => f.id ?? 'none').join(), query: (await window.t.litHost.queryFeatures({x: 99, y: 75}, {layers: ['sq']})).map(f => f.id ?? 'none').join()}), edgeRead);
+        // The pointer moves from one fill with no id to the fill next to it in the same layer: the hover changes (#4767).
+        await page.mouse.move(170, 75);
+        const noIdLeft = await page.waitForFunction(() => window.t.litHost.state.get().hover.some(f => f.id == null && Math.round(Math.min(...f.geometry.coordinates[0].map(c => c[0]))) === 1), null, {timeout: 10000}).then(() => 'yes', () => 'timed out: the hover never had the first fill with no id');
+        await page.mouse.move(195, 75);
+        const noIdRight = await page.waitForFunction(() => window.t.litHost.state.get().hover.some(f => f.id == null && Math.round(Math.min(...f.geometry.coordinates[0].map(c => c[0]))) === 2), null, {timeout: 10000}).then(() => 'yes', () => 'timed out: the hover stayed on the first fill with no id');
         // (A feature with no id gets no state, and the development build warns once for the layer.)
         for (const x of [170, 175, 130, 170]) { await page.mouse.move(x, 75); await page.waitForTimeout(300); }
         const noId = await page.evaluate(() => { const t = window.t; console.warn = t.litLog; return t.litSaid.filter(w => w.startsWith('[map-jr-gl] E30 hoverState: a feature of the layer "sq" has no id')).length; });
@@ -3608,8 +5774,23 @@ for (const renderer of renderers) {
         check(`[${renderer}] a sweep of the pointer for 1 s asks the engine at most once in a frame, and the hover is the feature at the last position (#694)`,
             sweep.queries > 0 && sweep.queries <= sweep.frames + 2 && sweep.top === 2, JSON.stringify(sweep));
         await page.evaluate(() => { window.t.litHost.destroy(); document.getElementById('lit').remove(); });
+        await page.evaluate(() => window.t.gpuDone());
+        // One fill with no id across the edge of two tiles: the pointer moves over the edge, and the hover has the fill all the time. A tile clips the fill, so the hover can be set once more at the edge, and no more than once (#4767).
+        await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'tile-edge', style: 'position:fixed;left:300px;top:0;width:200px;height:150px;z-index:99'}));
+            const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, onError: () => {},
+                initialView: {center: [0, 0], zoom: 5}, sources: {big: {type: 'geojson', data: {type: 'Feature', properties: {name: 'big'}, geometry: {type: 'Polygon', coordinates: [[[-20, -20], [20, -20], [20, 20], [-20, 20], [-20, -20]]]}}}},
+                layers: [{id: 'big', type: 'fill', source: 'big', paint: {'fill-color': '#0a0'}}], interactiveLayers: ['big']});
+            await new Promise(r => { host.state.subscribe(s => s.idle, v => v && r()); setTimeout(r, 8000); });
+            t.edgeHost = host; t.edgeSeen = []; host.state.subscribe(s => s.hover, h => t.edgeSeen.push(h.length));
+        }, renderer);
+        for (const x of [330, 350, 380, 395, 405, 420, 450, 470]) { await page.mouse.move(x, 75); await page.waitForTimeout(250); }
+        const tileEdge = await page.evaluate(() => { const t = window.t, seen = t.edgeSeen.join(); t.edgeHost.destroy(); document.getElementById('tile-edge').remove(); return seen; });
+        check(`[${renderer}] state.hover keeps a fill with no id across a tile edge, and is set at most once more there (#4767)`, /^1(,1)?$/.test(tileEdge), tileEdge);
         check(`[${renderer}] hoverState gives the feature under the pointer the feature state hover, takes it away when the pointer leaves it, and warns once for a feature with no id`,
             onA[1] === true && onA[2] === false && onB[1] === false && onB[2] === true && litGone[1] === false && litGone[2] === false && noId === 1, JSON.stringify({onA, onB, litGone, noId}));
+        check(`[${renderer}] state.hover changes when the pointer moves between two fills with no id in one layer (#4767)`, noIdLeft === 'yes' && noIdRight === 'yes', JSON.stringify({noIdLeft, noIdRight}));
+        check(`[${renderer}] state.hover and queryFeatures 1 pixel inside a fill next to another fill have the fill under the pointer only (#4745)`, edge.read === 'yes' && edge.hover === '1' && edge.query === '1', JSON.stringify(edge));
         // A click on an overlay does not call onClick (#198).
         await page.evaluate(() => { const t = window.t, el = Object.assign(document.createElement('div'), {style: 'width:20px;height:20px;background:#c00'}); t.ov = t.host.overlay(el, {lngLat: t.host.unproject({x: 200, y: 200})}); t.clicks.length = 0; });
         const ovBox = await page.evaluate(() => { const r = document.querySelector('.map-jr-marker').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; });
@@ -3659,7 +5840,7 @@ for (const renderer of renderers) {
             } finally { console.warn = log; }
             return said; });
         check(`[${renderer}] an unknown option of overlay(), update() and patch() gives one warning for each option, which names the option and the known options`,
-            overlayUnknown.length === 3 && overlayUnknown[0] === '[map-jr-gl] E1647 overlay(): "lnglat" is not an option of an overlay, so it has no effect. Write "lngLat". The options are lngLat, anchor, offset, popup, onClose, closeButton, closeOnClick, draggable, onDragStart, onDrag, onDragEnd.'
+            overlayUnknown.length === 3 && overlayUnknown[0] === '[map-jr-gl] E1647 overlay(): "lnglat" is not an option of an overlay, so it has no effect. Write "lngLat". The options are lngLat, anchor, offset, popup, onClose, closeButton, closeOnClick, draggable, onDragStart, onDrag, onDragEnd, occludedOpacity.'
             && overlayUnknown[1].startsWith('[map-jr-gl] E1647 update(): "colour" is not an option of an overlay, so it has no effect. The options are')
             && overlayUnknown[2].startsWith('[map-jr-gl] E1647 patch(): "Anchor" is not an option of an overlay, so it has no effect. Write "anchor".'), JSON.stringify(overlayUnknown));
         // A draggable overlay (#167): a click is a click, a drag starts after a move, the map does not pan under it, and
@@ -3724,6 +5905,25 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] the development build warns for each wrong centerElevation, padding or renderWorldCopies, and not for a right one (#3244)`,
             viewWarned.length === 4 && ['centerElevation: -10000000', 'padding: {"left":null}', 'padding: -100', 'renderWorldCopies: "false"'].every(m => viewWarned.some(w => w.includes(' ' + m + ' is not'))), JSON.stringify(viewWarned));
+        // A `projection` that is a string warns once, in createMap and in update, and names the object to write (#4171).
+        const projString = await page.evaluate(async renderer => {
+            const t = window.t, warned = [], warn = console.warn;
+            console.warn = (...a) => warned.push(a.join(' '));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const style = {version: 8, sources: {}, layers: []};
+            const m = t.lib.createMap(el, {style, projection: 'globe', renderer, attribution: false});
+            await new Promise(r => setTimeout(r, 500));
+            const first = warned.filter(w => w.includes('E4171')).length;
+            m.update({style, projection: 'equal-earth', renderer, attribution: false});
+            m.update({style, projection: 'equal-earth', renderer, attribution: false});
+            m.update({style, projection: {type: 'globe'}, renderer, attribution: false});
+            await new Promise(r => setTimeout(r, 500));
+            m.destroy(); el.remove();
+            console.warn = warn;
+            return {first, said: warned.filter(w => w.includes('E4171'))};
+        }, renderer);
+        check(`[${renderer}] a string projection warns once in createMap and in update, and an object does not (#4171)`,
+            projString.first === 1 && projString.said.length === 2 && projString.said[0].includes('E4171 createMap(): "projection" is the string "globe"') && projString.said[0].includes("Write {type: 'globe'}.") && projString.said[1].includes('E4171 update(): ') && projString.said[1].includes("{type: 'equal-earth'}"), JSON.stringify(projString));
         // `cooperativeGestures` (#41): a plain wheel does not zoom and shows the hint; Ctrl + wheel zooms; update() turns it off.
         const zoomNow = () => page.evaluate(() => window.t.host.state.get().view.zoom);
         // (The library asks for ⌘ instead of Ctrl when the user agent says Mac, as MapLibre GL JS does.)
@@ -3890,8 +6090,9 @@ for (const renderer of renderers) {
         check(`[${renderer}] darkModeSelector: with 'auto' the class of an ancestor sets the scheme of two maps (class, state, global state, style of a pair) in a dark browser, a toggle of the class moves each map, also after a move to another parent and out of a shadow root, 'light' keeps light and warns, an unreadable or too long selector is light and warns, and a removed map stops following`,
             JSON.stringify(selected) === JSON.stringify({start: ['class dark dark dark', '- light light light'], toggled: ['- light light light', 'class dark dark dark'], root: 'class dark dark dark', rootOff: '- light light light',
                 moved: '- light light light', movedOn: 'class dark dark dark', back: 'class dark dark dark', shadow: '- light light light', shadowOut: 'class dark dark dark', fixed: '- light light light', unreadable: ['- light light light', '- light light light', '- light light light'], warned:['[map-jr-gl] E13232', '[map-jr-gl] E3232 '], removed: false}), JSON.stringify(selected));
-        // The look of the main API (#541): the class map-jr-glass gives the controls a blur. A rule of the page still wins
-        // (the CSS of MapLibre GL JS on /bench sets the radius of a group to 4px), and a map of the compat entry has neither.
+        // The look of the main API (#541): the class map-jr-glass gives the controls a blur. A rule of the page with one
+        // class still wins, and a map of the compat entry has neither. The CSS of MapLibre GL JS on /bench (a radius of 4px
+        // for `.maplibregl-ctrl-group`) does not reach a map of the main API, whose elements have no maplibregl-* names (#722).
         const glass = await page.evaluate(async () => {
             const t = window.t, {navigation} = await import('/dist/controls.js'), mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             t.host.update({...t.spec, controls: [navigation()]});
@@ -3902,6 +6103,9 @@ for (const renderer of renderers) {
             await new Promise(r => requestAnimationFrame(r));
             const css = e => e ? getComputedStyle(e) : {};
             const s = css(document.querySelector('#host .map-jr-ctrl-group')), group = {backdropFilter: s.backdropFilter ?? null, borderTopLeftRadius: s.borderTopLeftRadius ?? null};
+            const rule = document.head.appendChild(Object.assign(document.createElement('style'), {textContent: '.map-jr-ctrl-group{border-radius:4px}'}));
+            group.pageRadius = s.borderTopLeftRadius ?? null;
+            rule.remove();
             const el = Object.assign(document.createElement('div'), {style: 'width:100px;height:80px'});
             document.body.appendChild(el);
             const m = new mod.Map({container: el, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: []}});
@@ -3925,10 +6129,10 @@ for (const renderer of renderers) {
             // (The compass follows the event move, which can come a few frames later with the worker renderer.)
             for (const [bearing, face] of [[90, 'E'], [-135, 'W'], [0, 'N']]) { map.jumpTo({bearing}); for (let i = 0; i < 40 && letter() !== face; i++) await new Promise(r => setTimeout(r, 25)); faces.push(letter() + (map.getBearing() === bearing ? '' : '@' + map.getBearing()) + document.querySelectorAll('#host .map-jr-ctrl-compass').length); }
             t.host.update(t.spec);
-            return {main: host.classList.contains('map-jr-glass'), blur: group.backdropFilter, radius: group.borderTopLeftRadius, compat, compatClass: el.classList.contains('map-jr-glass'), popupDefault, popupSet, faces: faces.join(' ')};
+            return {main: host.classList.contains('map-jr-glass'), blur: group.backdropFilter, radius: group.borderTopLeftRadius, pageRadius: group.pageRadius, compat, compatClass: el.classList.contains('map-jr-glass'), popupDefault, popupSet, faces: faces.join(' ')};
         });
         check(`[${renderer}] the controls of the main API have a blur, a rule of the page still wins, --map-control-opacity and --map-control-radius reach the popup, the compass names the nearest of N, E, S and W, and a map of the compat entry keeps the look of MapLibre GL JS`,
-            glass.main && glass.blur === 'blur(5px)' && glass.radius === '4px' && glass.compat === 'none' && !glass.compatClass
+            glass.main && glass.blur === 'blur(5px)' && glass.radius !== '4px' && glass.pageRadius === '4px' && glass.compat === 'none' && !glass.compatClass
             && glass.popupDefault === 'rgba(255, 255, 255, 0.65) 12px' && glass.popupSet === 'rgba(255, 255, 255, 0.4) 6px' && glass.faces === 'N E1 W1 N1', JSON.stringify(glass));
         // #709: Escape closes a popup of overlay() that has `onClose` and holds the focus. A popup without `onClose` stays open.
         const escape = await page.evaluate(async () => {
@@ -4011,6 +6215,23 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] a popup of overlay() takes offset as a number, a pair, and a pair for each anchor, and a marker with a number warns`,
             popupOffset.up.join() === '20,10,30,0' && popupOffset.warned.length === 1 && popupOffset.warned[0].includes('E214') && popupOffset.warned[0].includes('overlay()'), JSON.stringify(popupOffset));
+        // #4104: `occludedOpacity` is an option of a marker: a marker takes it without a warning, a popup with it warns once, and a
+        // value outside 0 to 1 warns.
+        const occluded = await page.evaluate(async () => {
+            const t = window.t, lngLat = t.host.state.get().view.center, warned = [], log = console.warn, made = [];
+            console.warn = m => { warned.push(String(m)); log(m); };
+            // (The check of the development build loads on demand.)
+            try {
+                for (const popup of [false, true, true]) made.push(t.host.overlay(Object.assign(document.createElement('div'), {textContent: 'z'}), {lngLat, popup, occludedOpacity: 0.5}));
+                made.push(t.host.overlay(Object.assign(document.createElement('div'), {textContent: 'z'}), {lngLat, occludedOpacity: 20}));
+                await new Promise(r => setTimeout(r, 500));
+            } finally { console.warn = log; }
+            for (const o of made) o.remove();
+            return warned.filter(m => m.includes('occludedOpacity'));
+        });
+        check(`[${renderer}] occludedOpacity of overlay(): a marker takes it without a warning, a popup with it warns once (E4104), and 20 warns (E14104)`,
+            occluded.length === 2 && occluded[0].includes('E4104') && occluded[0].includes('overlay()')
+            && occluded[1] === '[map-jr-gl] E14104 overlay(): "occludedOpacity" is 20, which is not a number from 0 to 1. Write for example occludedOpacity: 0.2, or occludedOpacity: 1 to keep the marker fully shown.', JSON.stringify(occluded));
         const closeOnClick = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), lngLat = t.host.state.get().view.center, closes = [];
             const make = (name, options) => { const el = document.createElement('div'); el.textContent = name; const o = t.host.overlay(el, {lngLat, popup: true, anchor: 'bottom', onClose: () => closes.push(name), ...options}); return {el, o}; };
@@ -4248,12 +6469,12 @@ for (const renderer of renderers) {
         });
         await page.emulateMedia({reducedMotion: null});
         check(`[${renderer}] a picture of the control styles() does not fade in with prefers-reduced-motion`, stillFade === 'none', stillFade);
-        // preview.style of styles() changes the style of the pictures only, and the pictures apply map-jr:ssr unless preview.ssr is false (#1507).
+        // preview.style of styles() changes the style of the pictures only, and the pictures apply map-jr:first-view unless preview.firstView is false (#1507).
         const pictureOnly = await page.evaluate(async renderer => {
             const t = window.t, {styles} = await import('/dist/controls.js'), seen = [];
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:100'}));
             const bg = (id, color, metadata) => ({id, type: 'background', paint: {'background-color': color}, ...(metadata && {metadata})});
-            const hidden = {version: 8, sources: {}, layers: [bg('bg', '#ff0000'), bg('cover', '#00ff00', {'map-jr:ssr': {hidden: true}})]};
+            const hidden = {version: 8, sources: {}, layers: [bg('bg', '#ff0000'), bg('cover', '#00ff00', {'map-jr:first-view': {hidden: true}})]};
             const red = {version: 8, sources: {}, layers: [bg('bg', '#ff0000')]};
             const entries = [{label: 'Hidden', style: hidden}, {label: 'Blue', style: red}, {label: 'URL', style: '/style.json'}];
             const preview = {style: (s, e) => {
@@ -4273,15 +6494,15 @@ for (const renderer of renderers) {
             out.entryColor = red.layers[0].paint['background-color'];
             host.destroy();
             el.replaceChildren();
-            // With preview.ssr false, the layer that map-jr:ssr hides is in the picture.
-            const off = t.lib.createMap(el, {style: red, renderer, attribution: false, controls: [styles({entries: [entries[0]], preview: {ssr: false}})]});
+            // With preview.firstView false, the layer that map-jr:first-view hides is in the picture.
+            const off = t.lib.createMap(el, {style: red, renderer, attribution: false, controls: [styles({entries: [entries[0]], preview: {firstView: false}})]});
             await until(() => imgs().length === 1);
             out.off = await pixel(imgs()[0]);
             off.destroy();
             el.remove();
             return out;
         }, renderer);
-        check(`[${renderer}] preview.style and the default preview.ssr of styles() change the style of the pictures only, preview.ssr false draws the full style, and a style of a URL comes to preview.style with absolute URLs`,
+        check(`[${renderer}] preview.style and the default preview.firstView of styles() change the style of the pictures only, preview.firstView false draws the full style, and a style of a URL comes to preview.style with absolute URLs`,
             pictureOnly.count === 3 && pictureOnly.colors === 'rb' && pictureOnly.off === 'g' && pictureOnly.seen === 'Hidden:1,Blue:1,URL:true' && pictureOnly.mapColor === '#ff0000' && pictureOnly.entryColor === '#ff0000', JSON.stringify(pictureOnly));
         // Without preview, a picture of styles() shows the area of the shorter side of the map, not a small window at its center (#2822).
         const area = await page.evaluate(async renderer => {
@@ -4695,6 +6916,50 @@ for (const renderer of renderers) {
         check(`[${renderer}] queryFeatures and querySource: a point, a position, a rectangle or the whole map, options in the place of at; watchFeatures and watchSource follow the map`,
             found.drawnInLayer > 0 && found.drawnInLayer === found.drawnInLayerToo && found.inLayer && found.sourceFirst > 0 && found.sourceMoved >= 2 && found.sourceAfter === found.sourceMoved && found.drawnAtPoint > 0 && found.drawnAtPosition > 0 && found.drawnAll > found.drawnAtPoint && found.dataAtPosition > 0 && found.dataInBox > 0 && found.dataAll >= found.dataInBox && found.layer === 'object'
             && found.first === 1 && found.moved >= 2 && found.after === found.moved, JSON.stringify(found));
+        // 5a. The short forms of watchFeatures and watchSource, and a call with no listener (#4345).
+        const watchForms = await page.evaluate(async () => {
+            const h = window.t.host, wait = ms => new Promise(r => setTimeout(r, ms));
+            const sources = Object.keys(window.t.spec.style.sources).filter(id => window.t.spec.style.sources[id].type === 'vector');
+            const n = {}, stops = [], errors = [];
+            h._map.on('error', e => errors.push(String(e.error?.message)));
+            stops.push(h.watchFeatures(f => { n.features = f.length; }));
+            stops.push(h.watchFeatures({layers: []}, f => { n.options = f.length; }));
+            stops.push(h.watchFeatures({x: 450, y: 300}, {}, f => { n.at = f.length; }));
+            stops.push(h.watchSource(sources[0], f => { n.source = f.length; }));
+            stops.push(h.watchSource(sources[0], {radius: 30}, f => { n.sourceOptions = f.length; }));
+            stops.push(h.watchSource(sources[0], undefined, {}, f => { n.sourceAt = f.length; }));
+            const none = h.watchFeatures({layers: ['a']});
+            await wait(1500);
+            stops.forEach(stop => stop());
+            return {n, errors, none: typeof none};
+        });
+        check(`[${renderer}] watchFeatures and watchSource take a listener alone, options and a listener, or all of the arguments; no listener is an error of the map`,
+            ['features', 'options', 'at', 'source', 'sourceOptions', 'sourceAt'].every(k => typeof watchForms.n[k] === 'number') && watchForms.n.options === 0 && watchForms.none === 'function'
+            && watchForms.errors.length === 1 && watchForms.errors[0].includes('watchFeatures(): the last argument is not the listener function'), JSON.stringify(watchForms));
+
+        // 5a2. `state.sources[id].loaded` is true when the tiles of the view are there, and watchSource calls its listener when it changes (#4740, #4742).
+        const loadedState = await page.evaluate(async () => {
+            const h = window.t.host, wait = ms => new Promise(r => setTimeout(r, ms));
+            const vector = Object.keys(window.t.spec.style.sources).find(id => window.t.spec.style.sources[id].type === 'vector');
+            const until = async (f, end = Date.now() + 15000) => { while (!f() && Date.now() < end) await wait(30); return f(); };
+            const at = () => h.state.get().sources[vector]?.loaded, start = window.t.spec.initialView, out = {};
+            h.moveTo({center: start.center, zoom: start.zoom, bearing: 0, pitch: 0, duration: 0});
+            out.first = await until(() => at() === true && h.state.get().idle);
+            const seen = [], calls = [];
+            const off = h.state.subscribe(s => s.sources[vector], v => seen.push(v.loaded));
+            const stop = h.watchSource(vector, f => calls.push([f.length, at()]));
+            await wait(300);
+            h.moveTo({center: [start.center[0] + 0.3, start.center[1] + 0.2], zoom: start.zoom, duration: 0});
+            out.back = await until(() => seen.length > 0 && at() === true && h.state.get().idle);
+            out.told = await until(() => calls.length > 1 && calls[calls.length - 1][1] === true);
+            stop(); off();
+            h.moveTo({center: start.center, zoom: start.zoom, duration: 0});
+            await until(() => at() === true && h.state.get().idle);
+            // A call of the listener that has `loaded: true` follows each `false`, so that an app sees when a result is final.
+            return {...out, seen: seen.join(), shape: Object.keys(h.state.get().sources).includes(vector)};
+        });
+        check(`[${renderer}] state.sources[id].loaded goes false when the view needs new tiles and true when they are there; watchSource calls its listener again then`,
+            loadedState.first && loadedState.back && loadedState.seen.startsWith('false') && loadedState.seen.endsWith('true') && loadedState.told && loadedState.shape, JSON.stringify(loadedState));
 
         // 5b. A listener that throws stops neither the watch nor the other listeners of the event (#22).
         const thrown = await page.evaluate(async () => {
@@ -5217,16 +7482,17 @@ for (const renderer of ['worker', 'main']) {
         const parts = [];
         page.context().on('request', r => { const m = /map-jr-gl-worker-(\w+)\.js/.exec(r.url()); if (m) parts.push(m[1]); });
         await page.goto(origin + '/bench');
-        const names = await page.evaluate(() => new Promise(resolve => {
+        // (The worker file exports `parseColor` under a short name: scripts/worker-exports.mjs, #4686.)
+        const names = await page.evaluate(parseColor => new Promise(resolve => {
             const files = ['map-jr-gl-worker.js', 'map-jr-gl-worker-colors.js'].map(f => JSON.stringify(`${location.origin}/dist/${f}`));
-            const code = `importScripts(${files.join()}); const table = MapJrPart.NAMED, p = MapJrWorker.parseColor, wrong = [], refused = [];
+            const code = `importScripts(${files.join()}); const table = MapJrPart.NAMED, p = MapJrWorker.${parseColor}, wrong = [], refused = [];
                 for (const name in table) if (JSON.stringify(p(name)) !== JSON.stringify(p(table[name])) || JSON.stringify(p(name.toUpperCase())) !== JSON.stringify(p(table[name]))) wrong.push(name + '=' + JSON.stringify(p(name)));
                 for (const name of ['canvas', 'buttontext', 'highlight', 'currentcolor', 'window', 'menu', 'redd']) if (p(name) !== null) refused.push(name);
                 postMessage({count: Object.keys(table).length, wrong, refused, canvas: typeof OffscreenCanvas});`;
             const w = new Worker(URL.createObjectURL(new Blob([code], {type: 'text/javascript'})));
             w.onmessage = e => { if (e.data.count !== undefined) { resolve(e.data); w.terminate(); } };
             w.onerror = e => { e.preventDefault(); resolve({error: e.message}); };
-        }));
+        }), workerExportNames().get('parseColor'));
         const colorsName = '[worker] each of the 148 CSS color names gives the value of the table in a worker that asks the browser, and system colors are not colors (#72)';
         // (A worker without OffscreenCanvas cannot ask the browser; the fallback below checks that case, #2875.)
         if (names.canvas === 'undefined') skip(colorsName, 'no OffscreenCanvas in workers');
@@ -5481,6 +7747,40 @@ for (const renderer of renderers) {
             return answer;
         }, renderer);
         check(`[${renderer}] a querySource asked right after createMap is answered, also when the engine falls back to the main thread (#3805)`, got === true, String(got));
+    } finally { await page.close(); }
+}
+// The engine worker cannot get WebGL (as in WebKit on Linux), and the observer of the container reports a new size to it
+// before it says so: the main engine that takes over starts at that size, with a drawing buffer of it (#4796). The page
+// calls the observer by hand and no other call reaches it, so that only the size at the fall back decides.
+if (!only || only === 'worker') {
+    const page = await browser.newPage({viewport: {width: 800, height: 700}});
+    if (!process.env.NO_WORKER_WEBGL) await noWorkerWebGLOn(page); // (the variable already does it)
+    try {
+        await page.goto(origin + '/bench');
+        const got = await page.evaluate(async () => {
+            const observers = [];
+            window.ResizeObserver = class { constructor(cb) { observers.push(cb); } observe() {} unobserve() {} disconnect() {} };
+            let resized = false, el, stage;
+            const transfer = HTMLCanvasElement.prototype.transferControlToOffscreen;
+            HTMLCanvasElement.prototype.transferControlToOffscreen = function () {
+                setTimeout(() => { el.style.height = '100%'; stage.append(el); for (const cb of observers) cb([]); resized = true; }, 0);
+                return transfer.call(this);
+            };
+            const lib = await import('/dist/map-jr-gl.js');
+            const all = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-179, -85], [179, -85], [179, 85], [-179, 85], [-179, -85]]]}};
+            const style = {version: 8, sources: {s: {type: 'geojson', data: all}}, layers: [{id: 'f', type: 'fill', source: 's', paint: {'fill-color': '#f00'}}]};
+            stage = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:400px;height:520px'}));
+            el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:400px;height:500px'}));
+            const map = lib.createMap(el, {style, renderer: 'worker', attribution: false, initialView: {center: [0, 0], zoom: 3}});
+            for (const end = Date.now() + 20000; !(resized && map.state.get().idle) && Date.now() < end; ) await new Promise(r => setTimeout(r, 50));
+            await new Promise(r => setTimeout(r, 300));
+            const canvas = el.querySelector('canvas'), dpr = devicePixelRatio;
+            const hits = await map.queryFeatures({x: 200, y: 515}, {layers: ['f']}).then(f => f.length, () => -1);
+            const out = {renderer: map.state.get().renderer, resized, width: canvas.width / dpr, height: canvas.height / dpr, hits};
+            map.destroy(); el.remove(); stage.remove();
+            return out;
+        });
+        check('[worker] the engine that takes over from a worker without WebGL starts at the size that the container has now (#4796)', got.resized && got.width === 400 && got.height === 520 && got.hits === 1, JSON.stringify(got));
     } finally { await page.close(); }
 }
 // The tile workers serve every map of the page. A warning of a live map still comes after another map was removed (#1141).
@@ -5791,10 +8091,13 @@ const glyphAtlasRenderer = await appleSoftware();
 const glyphAtlasSkip = glyphAtlasRenderer.includes('Apple Software Renderer') ? `WebGL is "${glyphAtlasRenderer}": each fill of the glyph atlas takes about 70 s there (#4050)` : '';
 
 // Text of one view that needs more glyphs than the glyph atlas holds (#3046): 9000 different ideographs, about two and
-// a half atlases. The map shows the labels whose text fits, warns once, and is idle. After a pan away and back, the view
-// is the same to the pixel. (Before, the atlas was emptied twice in each placement, and the first labels of the result
-// pointed at glyphs that it no longer had: what they showed depended on what the atlas held before.) About three
-// quarters of the cells of 30 × 30 pixels have text.
+// a half atlases. The map shows the labels whose text fits, warns once, and is idle. After each of three pans away and
+// back, the view is the same to the pixel. (Before, the atlas was emptied twice in each placement, and the first labels of
+// the result pointed at glyphs that it no longer had: what they showed depended on what the atlas held before. Until
+// #3919, the labels just outside the view took places in the atlas in the first placement of a view and not in a later
+// one, and a placement in slices that ended as the camera stopped was kept with the glyphs of the view before: the view
+// changed after the second pan in Chromium and often after the first in WebKit.) About three quarters of the cells of
+// 30 × 30 pixels have text.
 if (glyphAtlasSkip) skip('text of one view that needs more than the glyph atlas (#3046)', glyphAtlasSkip);
 else {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
@@ -5828,23 +8131,29 @@ else {
                 }
                 return +(ink / cells).toFixed(2);
             };
-            // (Waits until the state has the new center, and then until the map is idle.)
-            const go = async center => {
+            // (Waits until the state has the new center and is idle, or gives false after 120 s. Until the map draws the first
+            // frame of the jump, the state keeps the old view and its `idle`. With WebGL in software on a loaded runner, that frame
+            // came up to 27 s after `moveTo`: the wait of 5 s for the center that this check had before ran out, and the picture
+            // was taken of the labels of the view away, carried back to the center (#4497).)
+            const go = center => {
                 host.moveTo({center, zoom: 12});
-                for (let i = 0; i < 100 && Math.hypot(host.state.get().view.center[0] - center[0], host.state.get().view.center[1] - center[1]) > 1e-9; i++) await new Promise(r => setTimeout(r, 50));
-                await new Promise(r => setTimeout(r, 100));
-                return idle();
+                const there = s => s.idle && Math.hypot(s.view.center[0] - center[0], s.view.center[1] - center[1]) <= 1e-9;
+                return Promise.race([new Promise(r => { if (there(host.state.get())) r(true); const off = host.state.subscribe(s => there(s), v => { if (v) { off(); r(true); } }); }), new Promise(r => setTimeout(() => r(false), 120000))]);
             };
-            const first = await idle(), before = await pixels();
+            const first = await idle(), before = await pixels(), idles = [], changed = [];
             // (Each placement of a view that does not fit empties the atlas: the warning comes once all the same.)
-            const away = await go([0.03, 0.02]), back = await go([0, 0]), after = await pixels();
-            let changed = 0;
-            for (let i = 0; i < before.data.length; i += 4) if (before.data[i] !== after.data[i]) changed++;
+            for (let k = 0; k < 3; k++) {
+                idles.push(await go([0.03, 0.02]), await go([0, 0]));
+                const after = await pixels();
+                let n = 0;
+                for (let i = 0; i < before.data.length; i += 4) if (before.data[i] !== after.data[i]) n++;
+                changed.push(n);
+            }
             host.destroy(); el.remove();
-            return {first, away, back, share: inked(before), changed};
+            return {first, idles, share: inked(before), changed};
         });
-        check('text of one view that needs more than the glyph atlas: the map is idle, the labels that fit are drawn and are the same after a pan away and back, and one warning says why (#3046)',
-            r.first && r.away && r.back && r.share > 0.5 && r.changed === 0 && warnings.length === 1 && warnings[0].startsWith('[map-jr-gl] E3046 '), JSON.stringify({...r, warnings}));
+        check('text of one view that needs more than the glyph atlas: the map is idle, the labels that fit are drawn and are the same after each of three pans away and back, and one warning says why (#3046, #3919)',
+            r.first && r.idles.every(Boolean) && r.share > 0.5 && r.changed.every(n => n === 0) && warnings.length === 1 && warnings[0].startsWith('[map-jr-gl] E3046 '), JSON.stringify({...r, warnings: warnings.map(w => w.slice(0, 40))}));
     } catch (e) { check('text of one view that needs more than the glyph atlas: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
@@ -5891,6 +8200,148 @@ else {
     } catch (e) { check('a slow zoom over text that needs more than the glyph atlas: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+
+// A first visit to a view whose text does not fit in the glyph atlas (#4904) fills the atlas once. Its first placement,
+// with the first tiles, fills it from empty, and the placement after the rest of its tiles have come keeps those glyphs.
+// (Before, the second placement emptied the atlas and filled it again for the same view: the first visit drew about 6950
+// glyphs and a later visit about 3750.) The count is of the calls of `fillText` from `moveTo` until the map is idle there.
+// A later visit can draw a few more than a first one: a placement before the camera counts as stopped draws some glyphs
+// that the next one drops.
+if (glyphAtlasSkip) skip('a first visit to text that needs more than the glyph atlas (#4904)', glyphAtlasSkip);
+else {
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        const r = await page.evaluate(async () => {
+            let drawn = 0;
+            for (const C of [globalThis.CanvasRenderingContext2D, globalThis.OffscreenCanvasRenderingContext2D]) {
+                if (!C) continue;
+                const fill = C.prototype.fillText;
+                C.prototype.fillText = function (...a) { drawn++; return fill.apply(this, a); };
+            }
+            const lib = await import('/dist/map-jr-gl.dev.js'), features = [];
+            for (let i = 0; i < 900; i++) {
+                let text = '';
+                for (let k = 0; k < 10; k++) text += String.fromCodePoint(0x4E00 + i * 10 + k);
+                features.push({type: 'Feature', properties: {t: text}, geometry: {type: 'Point', coordinates: [(i % 25 - 12) * 0.012, (Math.floor(i / 25) - 18) * 0.006]}});
+            }
+            const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type: 'symbol', source: 'p', layout: {'text-field': ['get', 't'], 'text-size': 10, 'text-allow-overlap': true, 'text-ignore-placement': true}}]};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
+            const host = lib.createMap(el, {style, renderer: 'main', initialView: {center: [0, 0], zoom: 12}, attribution: false});
+            // (Waits until the state has the new center and is idle, or gives false after 120 s: see the check of #3046.)
+            const go = center => {
+                if (center) host.moveTo({center, zoom: 12});
+                const there = s => s.idle && (!center || Math.hypot(s.view.center[0] - center[0], s.view.center[1] - center[1]) <= 1e-9);
+                return Promise.race([new Promise(r => { if (there(host.state.get())) r(true); const off = host.state.subscribe(s => there(s), v => { if (v) { off(); r(true); } }); }), new Promise(r => setTimeout(() => r(false), 120000))]);
+            };
+            const idles = [await go()], counts = [];
+            for (const center of [[0.03, 0.02], [0, 0], [0.03, 0.02]]) { drawn = 0; idles.push(await go(center)); counts.push(drawn); }
+            host.destroy(); el.remove();
+            return {idles, first: counts[0], later: counts[2]};
+        });
+        check('a first visit to text that needs more than the glyph atlas fills the atlas once: it draws no more glyphs than a later visit (#4904)',
+            r.idles.every(Boolean) && r.later > 3000 && r.first <= r.later * 1.1, JSON.stringify(r));
+    } catch (e) { check('a first visit to text that needs more than the glyph atlas: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
+// A change of the text of a view whose text does not fit in the glyph atlas (#4907): a new `text-field`, new data and a
+// new font each show labels at idle, without a camera move. (Before, the atlas kept the glyphs of the old text, and the
+// new text waited for room until the camera moved: the map was idle with no label.) The check reads the share of cells
+// of 30 px with ink, until it is at least half of the share before the change, or for 30 s.
+if (glyphAtlasSkip) skip('a change of the text of a view that needs more than the glyph atlas (#4907)', glyphAtlasSkip);
+else for (const renderer of ['main', 'worker']) {
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        const r = await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.dev.js');
+            const features = salt => {
+                const list = [];
+                for (let i = 0; i < 900; i++) {
+                    let text = '';
+                    for (let k = 0; k < 10; k++) text += String.fromCodePoint(0x4E00 + i * 10 + k + salt);
+                    list.push({type: 'Feature', properties: {t: text}, geometry: {type: 'Point', coordinates: [(i % 25 - 12) * 0.004, (Math.floor(i / 25) - 18) * 0.002]}});
+                }
+                return {type: 'FeatureCollection', features: list};
+            };
+            const style = (salt, layout) => ({version: 8, sources: {p: {type: 'geojson', data: features(salt)}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type: 'symbol', source: 'p', layout: {'text-field': ['get', 't'], 'text-size': 10, 'text-padding': 2, ...layout}}]});
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
+            const spec = {style: style(0, {}), renderer, initialView: {center: [0, 0], zoom: 12}, attribution: false};
+            const host = lib.createMap(el, spec);
+            const idle = () => Promise.race([new Promise(r => { if (host.state.get().idle) r(true); const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(true); } }); }), new Promise(r => setTimeout(() => r(false), 60000))]);
+            const inked = async () => {
+                const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                const {data: d, width, height} = g.getImageData(0, 0, bmp.width, bmp.height);
+                let cells = 0, ink = 0;
+                for (let y = 0; y + 30 <= height; y += 30) for (let x = 0; x + 30 <= width; x += 30) {
+                    cells++;
+                    find: for (let yy = y; yy < y + 30; yy++) for (let xx = x; xx < x + 30; xx++) if (d[(yy * width + xx) * 4] < 128) { ink++; break find; }
+                }
+                return +(ink / cells).toFixed(2);
+            };
+            const first = await idle(), before = await inked(), after = {};
+            // (Each change has new glyphs: two letters after each label, then other ideographs, then another font.)
+            for (const [name, changed] of [['text-field', style(0, {'text-field': ['concat', ['get', 't'], 'ab']})], ['data', style(9000, {})], ['font', style(9000, {'text-font': ['serif']})]]) {
+                host.update({...spec, style: changed});
+                const end = performance.now() + 30000;
+                let ink = 0;
+                while (performance.now() < end && (ink = await inked()) < before / 2) await new Promise(r => setTimeout(r, 200));
+                after[name] = {ink, idle: await idle()};
+            }
+            host.destroy(); el.remove();
+            return {first, before, after};
+        }, renderer);
+        check(`[${renderer}] a new text-field, new data and a new font in a view whose text needs more than the glyph atlas each show labels without a camera move (#4907)`,
+            r.first && r.before > 0.2 && Object.values(r.after).every(a => a.idle && a.ink >= r.before / 2), JSON.stringify(r));
+    } catch (e) { check(`[${renderer}] a change of the text of a view that needs more than the glyph atlas: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
+// A dense view of labels in Arabic script (#4504): 3000 different names on points that overlap, of which a few dozen win
+// the collision test. A run that the browser shapes is one entry of the glyph atlas for each label line, so it takes
+// its place only when a label that shows it is placed. (Before, every run that a placement shaped took one: the text of
+// the view needed about four atlases, the map warned E3046, and each placement emptied the atlas several times and drew
+// every run again. At Cairo on the home page past zoom 14 a drag then showed no new picture for seconds.) The counts are
+// of the calls of `fillText` until the first `idle` and during a pan of 1 s.
+if (glyphAtlasSkip) skip('a dense view of labels in Arabic script (#4504)', glyphAtlasSkip);
+else {
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    const warnings = [];
+    page.on('console', m => { if (m.text().includes('E3046')) warnings.push(m.text()); });
+    try {
+        await page.goto(`${origin}/style.json`);
+        const r = await page.evaluate(async () => {
+            let drawn = 0;
+            for (const C of [globalThis.CanvasRenderingContext2D, globalThis.OffscreenCanvasRenderingContext2D]) {
+                if (!C) continue;
+                const fill = C.prototype.fillText;
+                C.prototype.fillText = function (...a) { drawn++; return fill.apply(this, a); };
+            }
+            const lib = await import('/dist/map-jr-gl.dev.js'), features = [];
+            // (Three words of four letters of U+0628 to U+064A each, from the digits of the number of the label.)
+            const word = n => Array.from({length: 4}, (_, k) => String.fromCharCode(0x0628 + Math.floor(n / 35 ** k) % 35)).join('');
+            for (let i = 0; i < 3000; i++) features.push({type: 'Feature', properties: {t: `${word(i)} ${word(i * 7 + 3)} ${word(i * 13 + 5)}`}, geometry: {type: 'Point', coordinates: [(i % 60 - 30) * 0.0005, (Math.floor(i / 60) - 25) * 0.0004]}});
+            const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type: 'symbol', source: 'p', layout: {'text-field': ['get', 't'], 'text-size': 14}}]};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
+            const host = lib.createMap(el, {style, renderer: 'main', initialView: {center: [0, 0], zoom: 14}, attribution: false});
+            const idle = () => Promise.race([new Promise(r => { if (host.state.get().idle) r(true); const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(true); } }); }), new Promise(r => setTimeout(() => r(false), 30000))]);
+            const first = await idle(), toIdle = drawn, shown = (await host.queryFeatures({layers: ['l']})).length;
+            host.moveTo({center: [0.004, 0.003], duration: 1000});
+            await new Promise(r => setTimeout(r, 1300));
+            const end = await idle(), pan = drawn - toIdle;
+            host.destroy(); el.remove();
+            return {first, end, shown, toIdle, pan};
+        });
+        check('a dense view of labels in Arabic script draws only the text of the labels that it shows into the glyph atlas, and does not empty it (#4504)',
+            r.first && r.end && r.shown > 10 && r.toIdle < 1000 && r.pan < 1000 && warnings.length === 0, JSON.stringify({...r, warnings: warnings.length}));
+    } catch (e) { check('a dense view of labels in Arabic script: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // Web fonts of the description (#494): `fonts` in the shape of `font-faces` follows update(). A font that is added draws
 // the labels again with it, and a font file that does not load is an error that names the font.
 {
@@ -5927,6 +8378,47 @@ else {
         check('fonts of the description: a font added in update() is fetched and the labels are drawn again with it; a font that does not load is an error with its name and the HTTP status (#1193)',
             asked.includes('/test-fonts/square.ttf') && after > before * 1.5 && failed, JSON.stringify({asked, before, after, errors}));
     } catch (e) { check('fonts of the description: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+// `scaleFactor` of the description (#4105): at 1.5 the text is 1.5 times as wide, the style does not load again, and the
+// labels are placed again at the new size: two labels one above the other that fit at 1 collide at 1.5, so one is hidden.
+{
+    const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    try {
+        const {squareFont} = await import('./fixtures/square-font.mjs');
+        await page.route(/\/test-fonts\//, route => route.fulfill({status: 200, contentType: 'font/ttf', body: squareFont()}));
+        await page.goto(`${origin}/style.json`);
+        await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+            // (At zoom 2 near the equator a degree is about 5.7 pixels: the anchors are about 30 pixels apart.)
+            const points = {type: 'FeatureCollection', features: [[0, 2.64], [0, -2.64]].map(c => ({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: c}}))};
+            window.spec = {style, attribution: false, initialView: {center: [0, 0], zoom: 2}, fonts: {'Test Square Regular': '/test-fonts/square.ttf'},
+                sources: {p: {type: 'geojson', data: points}},
+                layers: [{id: 'label', type: 'symbol', source: 'p', layout: {'text-field': 'HELLO', 'text-font': ['Test Square Regular'], 'text-size': 16}, paint: {'text-color': '#000'}}]};
+            window.host = lib.createMap(el, window.spec);
+            window.loads = 0;
+            window.host._map.on('styledataloading', () => window.loads++);
+            window.settle = () => new Promise(r => { const t = setTimeout(r, 15000); const un = window.host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(t); setTimeout(r, 300); un?.(); } }); if (window.host.state.get().idle) setTimeout(r, 300); });
+            await window.settle();
+        });
+        // The width of the dark pixels and the number of runs of rows with dark pixels (one for each label shown).
+        const look = async () => { const png = await page.screenshot(); return page.evaluate(async b64 => {
+            const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+            const c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}).getContext('2d'); c.drawImage(img, 0, 0);
+            const d = c.getImageData(0, 0, img.width, img.height).data, rows = new Set(); let a = 1e9, b = -1;
+            for (let i = 0; i < d.length; i += 4) if (d[i] < 100) { const x = (i / 4) % img.width; a = Math.min(a, x); b = Math.max(b, x); rows.add(Math.floor(i / 4 / img.width)); }
+            let runs = 0; for (const y of rows) if (!rows.has(y - 1)) runs++;
+            return {width: b - a, labels: runs};
+        }, png.toString('base64')); };
+        const one = await look();
+        await page.evaluate(async () => { window.host.update({...window.spec, scaleFactor: 1.5}); await new Promise(r => setTimeout(r, 200)); await window.settle(); });
+        const big = await look(), loads = await page.evaluate(() => window.loads);
+        await page.evaluate(() => window.host.destroy());
+        check('scaleFactor 1.5 of the description draws the text 1.5 times as wide and places the labels again, without loading the style again (#4105)',
+            one.labels === 2 && one.width > 40 && Math.abs(big.width / one.width - 1.5) < 0.1 && big.labels === 1 && loads === 0, JSON.stringify({one, big, loads}));
+    } catch (e) { check('scaleFactor: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 // A changed font of the description wins after a restart of the engine (#1657). The old face of the name is in the first
@@ -6007,6 +8499,47 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
         await page.evaluate(() => window.host.destroy());
         check('format sections: the text-color of a section is drawn on a label along a line (#2173)', n.red > 200 && n.blue > 200, JSON.stringify(n));
     } catch (e) { check('format sections on a line label: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+// A fast pan of a tilted map carries labels along a line below the map, toward the camera, before the next placement. Their
+// glyphs lie on the ground and grew there, so that one glyph covered most of the map for a frame (#4337). The lines run at an
+// angle, as the streets of Manhattan do on a map that faces north. Each frame of four pans is read in its `render` event
+// (main renderer), and the share of the text color stays that of the labels (under 1%; 11% to 28% with the fault).
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 400}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        const pans = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const lines = {type: 'FeatureCollection', features: Array.from({length: 201}, (_, i) => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-1, -1.1 + i * 0.006], [1, -0.1 + i * 0.006]]}}))};
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+            const c2 = Object.assign(document.createElement('canvas'), {width: 100, height: 100}).getContext('2d', {willReadFrequently: true});
+            const frame = () => new Promise(r => requestAnimationFrame(r)), pans = [];
+            // (Steps of 0.03 to 0.06 degrees to the north, 44 to 87 pixels of the world at zoom 10, one in each frame: a
+            // placement comes every 250 ms only. Each pan has a new map.)
+            for (const step of [0.03, 0.04, 0.05, 0.06]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+                const host = lib.createMap(el, {style, renderer: 'main', attribution: false, initialView: {center: [0, -0.5], zoom: 10, pitch: 60}, fonts: {'Test Square Regular': '/test-fonts/square.ttf'},
+                    sources: {l: {type: 'geojson', data: lines}},
+                    layers: [{id: 'label', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line', 'text-field': 'AAAA', 'text-font': ['Test Square Regular'], 'text-size': 20, 'text-allow-overlap': true}, paint: {'text-color': '#000'}}]});
+                await new Promise(r => { const t = setTimeout(r, 15000); host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(t); setTimeout(r, 300); } }); });
+                const canvas = el.querySelector('canvas'), out = [];
+                const off = host.listen('render', () => {
+                    c2.clearRect(0, 0, 100, 100); c2.drawImage(canvas, 0, 0, 100, 100);
+                    const d = c2.getImageData(0, 0, 100, 100).data; let n = 0;
+                    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200 && d[i] < 80 && d[i + 1] < 80 && d[i + 2] < 80) n++;
+                    out.push(n / 1e4);
+                });
+                for (let k = 0; k < 20; k++) { const v = host.state.get().view; host.moveTo({center: [v.center[0], v.center[1] + step], duration: 0}); await frame(); }
+                for (let k = 0; k < 10; k++) await frame();
+                off(); host.destroy(); el.remove();
+                pans.push({step, frames: out.length, max: Math.max(...out)});
+            }
+            return pans;
+        });
+        check('labels along a line: a fast pan of a tilted map draws no glyph that covers the map before the next placement (#4337)',
+            pans.every(p => p.frames >= 20 && p.max < 0.05), JSON.stringify(pans));
+    } catch (e) { check('labels along a line in a fast pan of a tilted map: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 // A `fill-extrusion-color` of the zoom and of the feature (composite) builds the tiles of its source for the zoom of the map
@@ -6178,6 +8711,90 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
         check('fill-extrusion-roof-height: a change of a constant value at run time shows at once and builds no tile again (#3814)',
             JSON.stringify(raised) !== JSON.stringify(low) && !changed.rebuild && !changed.req && (zeroed.rebuild ?? 0) > 0, JSON.stringify({low, raised, changed, zeroed}));
     } catch (e) { check('fill-extrusion-roof-shape: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+// A `step` `line-gradient` on `line-progress` that moves each frame trims a route (#4409): the stop is a paint value of the whole
+// layer, so a change of it builds no tile again and the cut moves; to set or to remove the gradient builds the tiles (the positive
+// control, because the report could be empty). The route has 5000 vertices, and a rebuild of each tile in each frame stalls the map.
+for (const renderer of ['worker', 'main']) {
+    const page = await browser.newPage({viewport: {width: 400, height: 400}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            const route = [];
+            for (let i = 0; i < 5000; i++) { const t = i / 4999; route.push([-0.004 + 0.008 * t, 0]); }
+            const trim = p => ['step', ['line-progress'], 'rgba(0,0,0,0)', Math.max(p, 1e-6), '#3887be'];
+            let host, spec;
+            const idle = () => new Promise((resolve, reject) => {
+                const ok = s => s.loaded && s.idle;
+                if (ok(host.state.get())) return resolve();
+                const timer = setTimeout(() => { off(); reject(new Error('the map was not idle after 15000 ms')); }, 15000);
+                const off = host.state.subscribe(ok, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
+            });
+            const make = paint => ({style: {version: 8, sources: {g: {type: 'geojson', lineMetrics: true, data: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: route}}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type: 'line', source: 'g', paint: {'line-color': '#0000ff', 'line-width': 6, ...paint}}]},
+                initialView: {center: [0, 0], zoom: 15}, renderer, attribution: false});
+            window.trimMap = async paint => {
+                host?.destroy(); spec = make(paint); host = lib.createMap(el, spec);
+                await new Promise(r => setTimeout(r, 500)); await idle(); await new Promise(r => setTimeout(r, 300));
+            };
+            // Sets the paint of the layer 'l' (a value of undefined removes it), and counts the tile steps that follow.
+            window.trimPaint = async (name, value, wait = 1200) => {
+                const steps = {};
+                host._map._tileReport(true);
+                host._map.on('tile', e => { if (e.kind !== 'frame') steps[e.kind] = (steps[e.kind] ?? 0) + 1; });
+                const paint = {...spec.style.layers[1].paint}; if (value === undefined) delete paint[name]; else paint[name] = value;
+                spec = {...spec, style: {...spec.style, layers: spec.style.layers.map(l => l.id === 'l' ? {...l, paint} : l)}};
+                host.update(spec);
+                await new Promise(r => setTimeout(r, wait)); await idle(); await new Promise(r => setTimeout(r, 300));
+                return steps;
+            };
+            // Moves the stop from 0 to 1 over 3 s with one update() in each frame.
+            window.trimRun = () => new Promise(resolve => {
+                const steps = {}; let frames = 0; const t0 = performance.now();
+                host._map._tileReport(true);
+                host._map.on('tile', e => { if (e.kind !== 'frame') steps[e.kind] = (steps[e.kind] ?? 0) + 1; });
+                const frame = () => {
+                    const p = Math.min(1, (performance.now() - t0) / 3000); frames++;
+                    const paint = {...spec.style.layers[1].paint, 'line-gradient': trim(p)};
+                    spec = {...spec, style: {...spec.style, layers: spec.style.layers.map(l => l.id === 'l' ? {...l, paint} : l)}};
+                    host.update(spec);
+                    if (p < 1) requestAnimationFrame(frame); else setTimeout(() => resolve({frames, steps}), 500);
+                };
+                requestAnimationFrame(frame);
+            });
+            window.trimExpr = trim;
+        }, renderer);
+        // The blue pixels of the middle row (the step shows the line from its stop on; the first blue pixel is the cut) (the line is 6 px wide, so the row is inside it).
+        const shot = async () => {
+            const b64 = (await page.screenshot()).toString('base64');
+            return page.evaluate(async b64 => {
+                const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+                const c = Object.assign(document.createElement('canvas'), {width: 400, height: 400}).getContext('2d'); c.drawImage(img, 0, 0, 400, 400);
+                const d = c.getImageData(0, 200, 400, 1).data, xs = [];
+                for (let x = 0; x < 400; x++) if (d[x * 4 + 2] > 100 && d[x * 4] < 150 && d[x * 4 + 2] - d[x * 4] > 60) xs.push(x);
+                return {from: xs[0] ?? -1, to: xs.at(-1) ?? -1, n: xs.length};
+            }, b64);
+        };
+        const tag = `line-gradient (${renderer})`;
+        await page.evaluate(() => window.trimMap({}));
+        const whole = await shot();
+        const set = await page.evaluate(() => window.trimPaint('line-gradient', window.trimExpr(0.5)));
+        const half = await shot();
+        const moved = await page.evaluate(() => window.trimPaint('line-gradient', window.trimExpr(0.75)));
+        const quarter = await shot();
+        const run = await page.evaluate(() => window.trimRun());
+        const end = await shot();
+        const removed = await page.evaluate(() => window.trimPaint('line-gradient', undefined));
+        const back = await shot();
+        const detail = JSON.stringify({whole, half, quarter, end, back, set, moved, run, removed});
+        check(`${tag}: to set the gradient builds the tiles again and cuts the line at its stop (#4409)`, (set.rebuild ?? 0) > 0 && whole.n > 300 && half.n < whole.n * 0.65 && half.n > whole.n * 0.35, detail);
+        check(`${tag}: a stop that moves to another value shows at once and builds no tile again (#4409)`, !moved.rebuild && !moved.req && quarter.n < half.n - 30, detail);
+        check(`${tag}: a stop that moves in each frame for 3 s builds no tile again, and the line ends cut at 1 (#4409)`, run.frames > 10 && !run.steps.rebuild && !run.steps.req && end.n < 20, detail);
+        check(`${tag}: to remove the gradient builds the tiles again and draws the whole line (#4409)`, (removed.rebuild ?? 0) > 0 && back.n === whole.n, detail);
+    } catch (e) { check(`line-gradient (${renderer}): the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 // fill-extrusion-roof-shape on a building that a tile edge cuts (#3814): the roof is sloped on both sides of the edge (not the
@@ -6371,6 +8988,60 @@ for (const [entry, renderer, first] of [['main API', 'worker'], ['main API', 'ma
             able === true && none.supported === false && none.errors.length === 1 && none.errors[0] === text && none.error === text && none.loaded === false && none.text === 'This browser cannot show the map.' && none.count === 1
             && none.children === 0 && none.covers && none.shows && none.hidden && none.after === 0 && !none.unhandled.length, JSON.stringify({able, ...none}));
     } catch (e) { check(`no WebGL2 (${entry}, ${renderer}${first ? ", first view" : ""}): the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
+// With `bounds`, the map takes the camera of the first view from the server (#4744): the first view of 800 x 500 is scaled
+// to cover the element, and the map starts at the center and the zoom that it shows, in an element narrower (512, 622)
+// and wider (1000) than the render, also with a padding on one side. A dot off the center of the bounds is at the same
+// place in the first view and in the map. A new size after the hand-off fits `bounds` to the element, as a map without a
+// first view fits them at that size; after a movement, a new size keeps the camera.
+{
+    const page = await browser.newPage({viewport: {width: 1100, height: 600}});
+    try {
+        await page.goto(`${origin}/bench`);
+        const style = {version: 8, sources: {dot: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [6, 3]}}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#eeeeee'}}, {id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 6, 'circle-color': '#123456'}}]};
+        const {renderFirstView, firstViewOptions} = await import('../dist/server.js'), out = [];
+        for (const [width, padding] of [[512], [622], [1000], [1000, {left: 80, top: 40}]]) {
+            const description = {style, initialView: {bounds: [[-10, -5], [10, 5]]}, attribution: false, ...padding && {padding}};
+            const {html} = await renderFirstView(firstViewOptions(description, {width: 800, height: 500}));
+            out.push(await page.evaluate(async ([html, description, width]) => {
+                document.body.replaceChildren();
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:relative;width:${width}px;height:500px`}));
+                el.innerHTML = html;
+                const box = el.getBoundingClientRect(), r = el.querySelector('svg[data-map-jr-ssr] [fill="#123456"]').getBoundingClientRect();
+                const drawn = [r.x + r.width / 2 - box.x, r.y + r.height / 2 - box.y];
+                const {createMap} = await import('/dist/map-jr-gl.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+                const host = createMap(el, description);
+                for (let i = 0; i < 300 && !(host.state.get().loaded && !el.querySelector('[data-map-jr-ssr]')); i++) await wait(100);
+                const p = host.project([6, 3]), live = [p.x, p.y], o = {width, padding: !!description.padding, drawn: drawn.map(Math.round), live: live.map(Math.round), off: +Math.hypot(drawn[0] - live[0], drawn[1] - live[1]).toFixed(1), loaded: host.state.get().loaded};
+                if (width === 512 && !description.padding) {
+                    // A new size: the fit of a map without a first view at that size.
+                    const zoomAt = async w => {
+                        const other = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:relative;width:${w}px;height:500px`}));
+                        const m = createMap(other, {...description, style: {version: 8, sources: {}, layers: []}});
+                        const z = m.state.get().view.zoom;
+                        m.destroy(); other.remove();
+                        return z;
+                    };
+                    const want = await zoomAt(700), before = host.state.get().view.zoom;
+                    el.style.width = '700px';
+                    for (let i = 0; i < 100 && host.state.get().view.zoom === before; i++) await wait(100);
+                    o.resized = {want: +want.toFixed(3), got: +host.state.get().view.zoom.toFixed(3)};
+                    host.moveTo({zoom: 3});
+                    for (let i = 0; i < 100 && Math.abs(host.state.get().view.zoom - 3) > 1e-6; i++) await wait(100);
+                    el.style.width = '600px';
+                    await wait(1500);
+                    o.moved = +host.state.get().view.zoom.toFixed(3);
+                }
+                host.destroy();
+                return o;
+            }, [html, description, width]));
+        }
+        check('ssr with bounds: the map starts at the view of the first view in elements of 512, 622 and 1000 px for a render of 800 px, a new size after the hand-off fits bounds, and a new size after a movement keeps the camera (#4744)',
+            out.every(o => o.loaded && o.off <= 2) && Math.abs(out[0].resized.got - out[0].resized.want) < 0.01 && out[0].moved === 3, JSON.stringify(out));
+    } catch (e) { check('ssr with bounds: the test run was completed (#4744)', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 
@@ -6690,13 +9361,13 @@ for (const visualizePitch of [undefined, true]) {
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:300px;z-index:99'}));
             const host = window.compassHost = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, initialView: {center: [0, 0], zoom: 2, pitch: 20}, controls: [navigation(visualizePitch ? {visualizePitch} : {})], attribution: false});
             await new Promise(r => host.state.subscribe(s => s.loaded, v => v && r()));
-            for (let i = 0; i < 50 && !el.querySelector('.maplibregl-ctrl-compass'); i++) await new Promise(r => setTimeout(r, 100));
+            for (let i = 0; i < 50 && !el.querySelector('.map-jr-ctrl-compass'); i++) await new Promise(r => setTimeout(r, 100));
         }, visualizePitch);
-        const box = await page.evaluate(() => { const r = document.querySelector('.maplibregl-ctrl-compass').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; });
+        const box = await page.evaluate(() => { const r = document.querySelector('.map-jr-ctrl-compass').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; });
         await page.mouse.move(box.x, box.y); await page.mouse.down();
         for (let i = 1; i <= 6; i++) await page.mouse.move(box.x + i * 8, box.y - i * 4);
         await page.mouse.up(); await page.waitForTimeout(300);
-        const view = () => page.evaluate(() => { const v = window.compassHost.state.get().view; return {bearing: v.bearing, pitch: v.pitch, needle: document.querySelector('.maplibregl-ctrl-compass svg g').style.transform}; });
+        const view = () => page.evaluate(() => { const v = window.compassHost.state.get().view; return {bearing: v.bearing, pitch: v.pitch, needle: document.querySelector('.map-jr-ctrl-compass svg g').style.transform}; });
         const dragged = await view();
         await page.mouse.click(box.x, box.y); await page.waitForTimeout(1200);
         const clicked = await view();
@@ -6745,6 +9416,64 @@ for (const visualizePitch of [undefined, true]) {
     await page.close();
 }
 
+// #4327: with the worker renderer, the report of a `moveTo` jump that comes after the call of a `fitBounds` does not end the
+// move of the `fitBounds`. The page holds the `ease` command for 400 ms on its way to the worker, so that the engine reports
+// the jump first, as a loaded machine does: `moving` was then false for the whole flight, and the camera stayed at the jump.
+if (renderers.includes('worker')) {
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        const flight = await page.evaluate(async () => {
+            const W = window.Worker, wait = ms => new Promise(r => setTimeout(r, ms));
+            window.Worker = class extends W { postMessage(m, ...rest) { if (m?.type === 'ease') setTimeout(() => super.postMessage(m, ...rest), 400); else super.postMessage(m, ...rest); } };
+            const lib = await import('/dist/map-jr-gl.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:600px;z-index:99'}));
+            const host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer: 'worker', attribution: false, initialView: {center: [-74, 40.7], zoom: 14}});
+            await new Promise(r => host.state.subscribe(s => s.loaded, v => v && r()));
+            await wait(500);
+            host.moveTo({center: [-74.01, 40.71], zoom: 3});
+            host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]], {duration: 1500});
+            const early = [];
+            for (let i = 0; i < 6; i++) { await wait(60); early.push(host.state.get().moving); }
+            await wait(1800);
+            return {early, end: host.state.get().view.zoom, moving: host.state.get().moving};
+        });
+        check('[worker] the report of a jump before a fitBounds does not end its move (#4327)', flight.early.every(Boolean) && flight.end > 12, JSON.stringify(flight));
+    } catch (e) { check('[worker] a jump before a fitBounds: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
+// #4327: a jump and an ease back to the camera before it, which the engine gets before its next frame. With 1 ms, that frame
+// comes after the end of the ease, as a frame 1 to 2 s late does on a loaded machine without a GPU: the camera of the frame is
+// the one that the engine reported last. The engine reports it all the same, so that the page has the end of the ease and its
+// `moveend`. Before, the page kept the zoom of the jump (3) while the map showed the old view, and `moving` was true until `idle`.
+for (const renderer of renderers) {
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        const back = await page.evaluate(async renderer => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const lib = await import('/dist/map-jr-gl.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:600px;z-index:99'}));
+            const host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer, attribution: false, initialView: {center: [-74, 40.7], zoom: 14}});
+            await new Promise(r => host.state.subscribe(s => s.idle, v => v && r()));
+            let ends = 0;
+            host.listen('moveend', () => ends++);
+            const runs = [];
+            for (let n = 0; n < 3; n++) {
+                const before = ends;
+                host.moveTo({center: [-74.01, 40.71], zoom: 3});
+                host.moveTo({center: [-74, 40.7], zoom: 14, duration: 1});
+                for (let i = 0; i < 50 && (ends === before || host.state.get().moving); i++) await wait(100);
+                runs.push({zoom: +host._map.getZoom().toFixed(2), view: +host.state.get().view.zoom.toFixed(2), ended: ends > before, moving: host.state.get().moving});
+            }
+            host.destroy(); el.remove();
+            return runs;
+        }, renderer);
+        check(`[${renderer}] a jump and an ease back before the next frame end at the camera of the ease, with moveend (#4327)`,
+            back.every(r => r.zoom === 14 && r.view === 14 && r.ended && !r.moving), JSON.stringify(back));
+    } catch (e) { check(`[${renderer}] a jump and an ease back: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
 // #548: a fast drag that starts on the compass and crosses the map ends at the same bearing as a slow one, with the
 // mouse and with a finger and with either renderer: the drag adds up its own bearing. (It read getBearing() back at each
 // move, and with the worker renderer that is the camera that the engine last reported, so a fast drag lost turns.)
@@ -6760,9 +9489,9 @@ for (const renderer of renderers) {
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:600px;z-index:99'}));
             const host = window.fastHost = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer, controls: [navigation()], attribution: false});
             await new Promise(r => host.state.subscribe(s => s.loaded, v => v && r()));
-            for (let i = 0; i < 50 && !el.querySelector('.maplibregl-ctrl-compass'); i++) await new Promise(r => setTimeout(r, 100));
+            for (let i = 0; i < 50 && !el.querySelector('.map-jr-ctrl-compass'); i++) await new Promise(r => setTimeout(r, 100));
         }, renderer);
-        const box = await page.evaluate(() => { const r = document.querySelector('.maplibregl-ctrl-compass').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; });
+        const box = await page.evaluate(() => { const r = document.querySelector('.map-jr-ctrl-compass').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; });
         const cdp = cdpTouch && await page.context().newCDPSession(page), ends = {}, steps = {}, letters = {};
         if (!cdpTouch) skip(`[${renderer}] a fast drag from the compass with the touch`, noCDP);
         const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' ? [] : [{x, y}]});
@@ -6770,7 +9499,7 @@ for (const renderer of renderers) {
             await page.evaluate(() => window.fastHost.moveTo({bearing: 0, duration: 0}));
             await page.waitForTimeout(200);
             await page.evaluate(() => {
-                const f = window.seen = [], m = window.fastHost._map, needle = document.querySelector('.maplibregl-ctrl-compass svg g');
+                const f = window.seen = [], m = window.fastHost._map, needle = document.querySelector('.map-jr-ctrl-compass svg g');
                 window.drawn.length = 0; window.recording = true;
                 const tick = () => { f.push([m.getBearing(), -parseFloat(/rotate\((-?[\d.e-]+)deg\)\s*$/.exec(needle.style.transform)?.[1] ?? 'NaN')]); if (window.recording) requestAnimationFrame(tick); };
                 requestAnimationFrame(tick);
@@ -6788,7 +9517,7 @@ for (const renderer of renderers) {
             if (kind === 'touch') await touch('touchEnd'); else await page.mouse.up();
             await page.waitForTimeout(400);
             ends[`${kind} ${moves}`] = Math.round(await page.evaluate(() => window.fastHost._map.getBearing()) * 10) / 10;
-            letters[`${kind} ${moves}`] = await page.evaluate(() => document.querySelector('.maplibregl-ctrl-compass text')?.textContent);
+            letters[`${kind} ${moves}`] = await page.evaluate(() => document.querySelector('.map-jr-ctrl-compass text')?.textContent);
             // A step against the drag (a drag to the left turns the bearing up, modulo 360) in getBearing(), the needle or the
             // drawn camera.
             const r = await page.evaluate(() => { window.recording = false; return {seen: window.seen, drawn: window.drawn}; });
@@ -6968,6 +9697,24 @@ for (const code of ['core', 'compat', 'svelte', 'element']) {
     } catch (e) { check('examples, harness page (#1114): the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// The slider of the example trim-route works in each framework form on the harness page (#4413). The harness moves the
+// controls of a form into `.actions`, and a React form listens for events at its root element, so a control that left
+// that element did nothing. Moving the slider must change the stop of the step of the line gradient.
+for (const form of ['react', 'vue', 'svelte', 'element']) {
+    const page = await browser.newPage({viewport: {width: 1200, height: 800}});
+    try {
+        await page.goto(`${origin}/site/examples/run.html?id=trim-route&form=${form}`);
+        await page.waitForFunction(() => window.exampleError || window.maps?.['trim-route']?.state.get().idle, null, {timeout: 40000});
+        const stop = () => page.evaluate(() => window.maps['trim-route'].description.layers[0].paint['line-gradient'][3]);
+        const before = await stop();
+        await page.locator('.actions input').fill('0.3');
+        await page.waitForFunction(() => window.maps['trim-route'].description.layers[0].paint['line-gradient'][3] === 0.3, null, {timeout: 5000}).catch(() => {});
+        await page.locator('.actions input').fill('0.6');
+        await page.waitForFunction(() => window.maps['trim-route'].description.layers[0].paint['line-gradient'][3] === 0.6, null, {timeout: 5000}).catch(() => {});
+        check(`examples, harness page: the slider of trim-route in the ${form} form changes the map (#4413)`, before === 1 && await stop() === 0.6, `stop ${before} then ${await stop()}`);
+    } catch (e) { check(`examples, harness page (#4413): the test run of the ${form} form was completed`, false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // The Svelte and <map-jr> forms of each example run on the harness page and reach idle, with their line of text in
 // .readout and their buttons in .actions (#1115).
 for (const form of ['svelte', 'element']) {
@@ -6989,10 +9736,13 @@ for (const form of ['svelte', 'element']) {
 // The Vue and React forms of each example run on the harness page (#720) and draw what the plain form draws: the
 // image of the map, at idle, differs from the image of the `.js` form by at most 1% of its pixels. (A Nuxt form needs a
 // Nuxt app, so it is checked by test/examples.mjs only.) `markers` is not compared with it, because it places its
-// markers at random.
+// markers at random, and `animation` is not, because its dot, the camera that follows it and the halo move with time.
 {
-    const looks = {markers: Infinity};
-    const ids = readdirSync(new URL('../examples/', import.meta.url)).filter(f => /^[\w-]+\.vue$/.test(f) && !f.endsWith('.nuxt.vue')).map(f => f.slice(0, -4)).sort();
+    const looks = {markers: Infinity, animation: Infinity};
+    // (`route-profile` makes no map: it draws the profile of a route that queryElevation reads with no map, #4435. Its
+    // forms are compiled by test/examples.mjs, and the query by test/unit/standalone-query.test.ts.)
+    const noMap = new Set(['route-profile']);
+    const ids = readdirSync(new URL('../examples/', import.meta.url)).filter(f => /^[\w-]+\.vue$/.test(f) && !f.endsWith('.nuxt.vue')).map(f => f.slice(0, -4)).filter(id => !noMap.has(id)).sort();
     const missing = ids.filter(id => !existsSync(new URL(`../examples/${id}.jsx`, import.meta.url)) || !existsSync(new URL(`../examples/${id}.js`, import.meta.url)));
     const shot = async (id, form) => {
         const page = await browser.newPage({viewport: {width: 800, height: 600}}), errors = [];
@@ -7103,8 +9853,8 @@ for (const method of ['easeTo', 'flyTo']) {
 // top is set by `minZoom`. The view stays above zoom 12 in the first 500 ms, so its own tiles and their overview are of
 // zoom 9 and more there. (1) With `minZoom` 7 the flight zooms out by 6 levels: tiles of zoom 7 and less are requested
 // at its start, at most 20. (2) With `minZoom` 9.5 it zooms out by 3.5 levels: nothing of zoom 8 and less is requested.
-// (3) `fly.preload` holds the camera until the coarse tiles (held back here) have arrived, (4) at most that long, and
-// (5) a newer `moveTo` ends the wait. (6) `preload: true` waits up to 2000 ms.
+// (3) `preload` of `moveTo` holds a flight until the coarse tiles (held back here) have arrived, (4) at most that long, and
+// (5) a newer `moveTo` ends the wait. (6) `preload: true` waits up to 1000 ms (#4114).
 const flightPage = async (late = 0) => {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     const asked = [], released = [];
@@ -7147,7 +9897,7 @@ for (const how of ['waits', 'bounded', 'replaced', 'true']) {
     try {
         const p = await flightPage(how === 'waits' ? 1000 : 4000); page = p.page;
         const before = p.asked.length, t0 = Date.now();
-        await page.evaluate(([east, lat, preload]) => window.host.moveTo({center: [east, lat], zoom: 13, duration: 3000, fly: {minZoom: 7, preload}}), [east, from[1], how === 'bounded' ? 400 : how === 'true' ? true : 10000]);
+        await page.evaluate(([east, lat, preload]) => window.host.moveTo({center: [east, lat], zoom: 13, duration: 3000, fly: {minZoom: 7}, preload}), [east, from[1], how === 'bounded' ? 400 : how === 'true' ? true : 10000]);
         if (how === 'replaced') {
             await page.waitForTimeout(300);
             await page.evaluate(lng => window.host.moveTo({center: [lng, 40.7], zoom: 12}), from[0]);
@@ -7159,11 +9909,162 @@ for (const how of ['waits', 'bounded', 'replaced', 'true']) {
         // (`last`: the last of the tiles requested before the camera moved, which are those of the path.)
         const first = Math.min(...p.released.map(r => r[1])), last = Math.max(...p.released.filter(r => !moved || r[0] < moved).map(r => r[1]));
         const r = {coarse: coarse(), released: p.released.length, moved: moved && moved - t0, first: first - t0, last: last - t0, view: [+view.center[0].toFixed(4), view.zoom]};
-        if (how === 'waits') check('flight path: fly.preload of moveTo holds the camera until the coarse tiles of the path have arrived (#3936)', r.coarse > 0 && moved >= last, JSON.stringify(r));
-        if (how === 'bounded') check('flight path: fly.preload of moveTo holds the camera at most that long (#3936)', r.coarse > 0 && moved > 0 && (!p.released.length || moved < first), JSON.stringify(r));
-        if (how === 'true') check('flight path: fly.preload true of moveTo holds the camera for 2000 ms when the coarse tiles of the path do not arrive (#3936)', r.coarse > 0 && r.moved >= 1900 && (!p.released.length || moved < first), JSON.stringify(r));
-        if (how === 'replaced') check('flight path: a newer moveTo ends the wait of fly.preload, and the flight does not start (#3936)', r.coarse > 0 && !moved && r.view[0] === +from[0].toFixed(4) && r.view[1] === 12, JSON.stringify(r));
+        if (how === 'waits') check('flight path: preload of moveTo holds the camera until the coarse tiles of the path have arrived (#3936)', r.coarse > 0 && r.released > 0 && moved >= last, JSON.stringify(r));
+        if (how === 'bounded') check('flight path: preload of moveTo holds the camera at most that long (#3936)', r.coarse > 0 && r.moved >= 300 && (!p.released.length || moved < first), JSON.stringify(r));
+        if (how === 'true') check('flight path: preload true of moveTo holds the camera for 1000 ms when the coarse tiles of the path do not arrive (#4114)', r.coarse > 0 && r.moved >= 900 && (!p.released.length || moved < first), JSON.stringify(r));
+        if (how === 'replaced') check('flight path: a newer moveTo ends the wait of preload, and the flight does not start (#3936)', r.coarse > 0 && !moved && r.view[0] === +from[0].toFixed(4) && r.view[1] === 12, JSON.stringify(r));
     } catch (e) { check(`flight path, ${how}: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page?.close();
+}
+// `preload` of the main API (#4114), in both renderers: the method `preload` and the option `preload` of a move. Each tile
+// answers `p.late` ms late, and `Infinity` holds it until `p.open()`. (1) After `preload` of a view has resolved `true`, a
+// jump there requests no tile before `idle`. (2) A newer `preload` resolves the older one `false`. (3) A movement by `moveTo`
+// resolves a `preload` whose tiles are on their way `false`. (4) A jump and (5) an ease with `preload` start when the tiles of
+// their end view have arrived, and a jump requests no tile after it. (6) `preload: true` waits 1000 ms for tiles that do not
+// arrive. A move with `preload` during (7) an ease or (8) a drag starts at once. (9) `preload` requests the tiles of `raster`
+// and `raster-dem` sources too.
+const preloadPage = async (renderer, raster = false) => {
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    const p = {page, late: 600, asked: [], released: [], gates: [], open() { for (const g of p.gates.splice(0)) g(); }};
+    await page.goto(`${origin}/bench`);
+    const hold = async () => { await new Promise(r => { if (p.late === Infinity) p.gates.push(r); else setTimeout(r, p.late); }); p.released.push(Date.now()); };
+    await page.route(/\/tiles\/\d+\/\d+\/\d+\.pbf/, async route => { p.asked.push(['pbf', Date.now()]); await hold(); route.continue().catch(() => {}); });
+    await page.route(/\/t4114\/[rd]\//, async route => { p.asked.push([new URL(route.request().url()).pathname.split('/')[2], Date.now()]); await hold(); route.fulfill({contentType: 'image/png', body: solidPNG(256, [128, 0, 0])}).catch(() => {}); });
+    await page.evaluate(async ([from, renderer, raster]) => {
+        const lib = await import('/dist/map-jr-gl.js'), style = await (await fetch('/style.json')).json();
+        if (raster) {
+            Object.assign(style.sources, {r: {type: 'raster', tiles: [location.origin + '/t4114/r/{z}/{x}/{y}.png'], tileSize: 256}, d: {type: 'raster-dem', tiles: [location.origin + '/t4114/d/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 12}});
+            style.layers.push({id: 'r', type: 'raster', source: 'r', paint: {'raster-opacity': 0.3}}, {id: 'h', type: 'hillshade', source: 'd'});
+        }
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+        window.host = lib.createMap(el, {style, initialView: {center: from, zoom: 13}, renderer, attribution: false});
+        window.idle = () => new Promise(r => { const s = window.host.state; if (s.get().idle) r(); else { const off = s.subscribe(x => x.idle, idle => idle && (off(), r())); } });
+        await window.idle();
+        // (Idle at the view `t`: the state has the view of the jump and `idle` after it.)
+        window.there = t => new Promise(r => { const ok = x => Math.abs(x.view.center[0] - t.center[0]) < 1e-6 && x.idle, s = window.host.state; if (ok(s.get())) r(); else { const off = s.subscribe(ok, v => v && (off(), r())); } });
+        // (`moved`: the time, as Date.now() of the test, at which the center first leaves where it was at `watch`; `arrived`, at which it reaches `lng`.)
+        window.watch = lng => { const s = window.host.state, at = s.get().view.center[0]; window.moved = window.arrived = 0; window.off?.(); window.off = s.subscribe(x => x.view.center[0], c => { if (!window.moved && Math.abs(c - at) > 1e-6) window.moved = Date.now(); if (!window.arrived && Math.abs(c - lng) < 1e-6) window.arrived = Date.now(); }); };
+    }, [from, renderer, raster]);
+    return p;
+};
+const poll4114 = async (page, what, ms = 15000) => { for (const end = Date.now() + ms; Date.now() < end && !(await page.evaluate(what)); ) await page.waitForTimeout(25); return page.evaluate(what); };
+for (const renderer of ['main', 'worker']) {
+    let p;
+    try {
+        p = await preloadPage(renderer); const {page, asked} = p;
+        const target = {center: [from[0] + 1, from[1]], zoom: 13};
+        const got = await page.evaluate(t => window.host.preload(t, {timeout: 20000}), target);
+        const before = asked.length;
+        await page.evaluate(async t => { window.host.moveTo(t); await window.there(t); }, target);
+        check(`preload (${renderer}): after preload resolves, a jump to its view requests no tile (#4114)`, got === true && before > 0 && asked.length === before, JSON.stringify({got, preloaded: before, after: asked.length - before}));
+        const [older, newer] = await page.evaluate(([a, b]) => Promise.all([window.host.preload(a), window.host.preload(b)]), [{center: [from[0] + 2, from[1]], zoom: 13}, {center: [from[0] + 3, from[1]], zoom: 13}]);
+        check(`preload (${renderer}): a newer preload resolves the older one false (#4114)`, older === false && newer === true, JSON.stringify({older, newer}));
+        const moved = await page.evaluate(([a, b]) => { const p = window.host.preload(a); window.host.moveTo(b); return p; }, [{center: [from[0] + 4, from[1]], zoom: 13}, {center: from, zoom: 12}]);
+        check(`preload (${renderer}): a moveTo before the tiles arrive resolves preload false (#4114)`, moved === false, JSON.stringify({moved}));
+        await page.evaluate(t => window.there(t), {center: from});
+        // (4, 5) The camera moves after the last tile requested before it moved has arrived; a jump requests nothing after it.
+        for (const [lng, duration] of [[from[0] + 5, 0], [from[0] + 6, 300]]) {
+            const t = {center: [lng, from[1]], zoom: 13, duration, preload: 10000};
+            await page.evaluate(t => window.watch(t.center[0]), t);
+            const t0 = Date.now(), n0 = asked.length, r0 = p.released.length;
+            await page.evaluate(t => window.host.moveTo(t), t);
+            const at = await poll4114(page, () => window.moved);
+            await page.evaluate(t => window.there(t), t);
+            const ahead = asked.slice(n0).filter(a => !at || a[1] < at).length, released = p.released.slice(r0, r0 + ahead), after = asked.slice(n0).filter(a => at && a[1] >= at).length;
+            const r = {moved: at && at - t0, ahead, lastArrived: Math.max(0, ...released) - t0, after};
+            check(`preload (${renderer}): ${duration ? 'an ease' : 'a jump'} with preload starts when the tiles of its end view have arrived${duration ? '' : ', and requests no tile after it'} (#4114)`, at > 0 && ahead > 0 && at >= Math.max(...released) && (duration || !after), JSON.stringify(r));
+        }
+        // (6) preload: true waits 1000 ms for tiles that do not arrive.
+        p.late = Infinity;
+        {
+            const t = {center: [from[0] + 7, from[1]], zoom: 13, preload: true}, r0 = p.released.length;
+            await page.evaluate(t => window.watch(t.center[0]), t);
+            const t0 = Date.now();
+            await page.evaluate(t => window.host.moveTo(t), t);
+            const at = await poll4114(page, () => window.arrived);
+            const r = {arrived: at && at - t0, released: p.released.length - r0};
+            check(`preload (${renderer}): preload true of moveTo waits 1000 ms when the tiles do not arrive (#4114)`, at - t0 >= 900 && !r.released, JSON.stringify(r));
+        }
+        // (6b) A value that is not true, false or a number does not wait, as its warning says.
+        {
+            const t = {center: [from[0] + 11, from[1]], zoom: 13, preload: '10000'}, r0 = p.released.length;
+            await page.evaluate(t => window.watch(t.center[0]), t);
+            const t0 = Date.now();
+            await page.evaluate(t => window.host.moveTo(t), t);
+            const at = await poll4114(page, () => window.arrived, 5000);
+            check(`preload (${renderer}): a string value of preload does not wait (#4114)`, at > 0 && at - t0 < 800 && !(p.released.length - r0), JSON.stringify({arrived: at && at - t0}));
+        }
+        // (7, 8) A move that ends a running ease, or that comes during a drag, does not wait.
+        for (const during of ['ease', 'drag']) {
+            const t = {center: [from[0] + (during === 'ease' ? 9 : 10), from[1]], zoom: 13, preload: 10000}, r0 = p.released.length;
+            if (during === 'ease') await page.evaluate(lng => window.host.moveTo({center: [lng, 40.7], zoom: 13, duration: 4000}), from[0] + 8);
+            else { await page.mouse.move(600, 300); await page.mouse.down(); for (let i = 1; i <= 8; i++) { await page.mouse.move(600 - i * 20, 300); await page.waitForTimeout(30); } }
+            await page.waitForTimeout(300);
+            await page.evaluate(t => window.watch(t.center[0]), t);
+            const t0 = Date.now();
+            await page.evaluate(t => window.host.moveTo(t), t);
+            const at = await poll4114(page, () => window.arrived, 5000);
+            if (during === 'drag') await page.mouse.up();
+            const r = {arrived: at && at - t0, released: p.released.length - r0};
+            check(`preload (${renderer}): a moveTo with preload during ${during === 'ease' ? 'an ease' : 'a drag'} starts at once (#4114)`, at > 0 && !r.released, JSON.stringify(r));
+        }
+    } catch (e) { check(`preload (${renderer}): the test run was completed`, false, String(e.message).split('\n')[0]); }
+    p?.open();
+    await p?.page.close();
+}
+// (9) Raster and elevation tiles. (An elevation tile is decoded with OffscreenCanvas in a worker; the check counts requests only.)
+for (const renderer of ['main', 'worker']) {
+    let p;
+    try {
+        p = await preloadPage(renderer, true); p.late = 300; const {page, asked} = p;
+        const target = {center: [from[0] + 1, from[1]], zoom: 13};
+        await page.evaluate(t => window.host.preload(t, {timeout: 5000}), target);
+        const kinds = k => asked.filter(a => a[0] === k).length, before = {r: kinds('r'), d: kinds('d')};
+        await page.evaluate(t => window.host.moveTo(t), target);
+        await page.waitForTimeout(1500);
+        const after = {r: kinds('r') - before.r, d: kinds('d') - before.d};
+        check(`preload (${renderer}): preload requests the tiles of raster and raster-dem sources, and a jump to its view requests none of them (#4114)`, before.r > 0 && before.d > 0 && !after.r && !after.d, JSON.stringify({before, after}));
+    } catch (e) { check(`preload, raster (${renderer}): the test run was completed`, false, String(e.message).split('\n')[0]); }
+    p?.open();
+    await p?.page.close();
+}
+// `preload: true` of a source (#4862), in both renderers: a source whose layers are all hidden loads and builds the tiles of
+// the view, so that showing a layer later draws it with no request. A vector source and a raster source, each with one hidden
+// layer, and tiles that answer 200 ms late. A change of `preload` afterwards loads nothing again.
+for (const renderer of ['main', 'worker']) {
+    let page;
+    try {
+        page = await browser.newPage({viewport: {width: 900, height: 600}});
+        const asked = [];
+        await page.goto(`${origin}/bench`);
+        await page.exposeFunction('asked4862', () => asked.join(''));
+        await page.route(/\/t4862\/v\//, async route => { asked.push('v'); await new Promise(r => setTimeout(r, 200)); const [z, x, y] = new URL(route.request().url()).pathname.split('/').slice(3); route.fulfill({response: await route.fetch({url: `${origin}/tiles/${z}/${x}/${y}`})}).catch(() => {}); });
+        await page.route(/\/t4862\/r\//, async route => { asked.push('r'); await new Promise(r => setTimeout(r, 200)); route.fulfill({contentType: 'image/png', body: solidPNG(256, [0, 128, 0])}).catch(() => {}); });
+        const r = await page.evaluate(async ([from, renderer]) => {
+            const lib = await import('/dist/map-jr-gl.js'), style = await (await fetch('/style.json')).json();
+            const layers = visibility => [
+                {id: 'pv', type: 'line', source: 'pv', 'source-layer': 'transportation', layout: {visibility}, paint: {'line-color': '#f0f', 'line-width': 4}},
+                {id: 'pr', type: 'raster', source: 'pr', layout: {visibility}, paint: {'raster-opacity': 0.3}},
+            ];
+            const desc = (visibility, preload = true) => ({style, initialView: {center: from, zoom: 14.3}, renderer, attribution: false, layers: layers(visibility), sources: {
+                pv: {type: 'vector', tiles: [location.origin + '/t4862/v/{z}/{x}/{y}.pbf'], maxzoom: 14, preload},
+                pr: {type: 'raster', tiles: [location.origin + '/t4862/r/{z}/{x}/{y}.png'], tileSize: 256, preload},
+            }});
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            const h = window.host = lib.createMap(el, desc('none'));
+            await h.once('idle');
+            // (The preloaded tiles come after the first `idle`: wait until no request has started for 1 s.)
+            for (let n; n !== await window.asked4862(); ) { n = await window.asked4862(); await new Promise(r => setTimeout(r, 1000)); }
+            const before = await window.asked4862(), t0 = performance.now(), idle = h.once('idle');
+            h.update(desc('visible'));
+            await Promise.race([idle, new Promise(r => setTimeout(r, 15000))]);
+            const shown = Math.round(performance.now() - t0), after = (await window.asked4862()).slice(before.length), drawn = (await h.queryFeatures(undefined, {layers: ['pv']})).length;
+            h.update(desc('visible', false));
+            await Promise.race([h.once('idle'), new Promise(r => setTimeout(r, 5000))]);
+            return {before, shown, after, drawn, changed: (await window.asked4862()).slice(before.length + after.length)};
+        }, [from, renderer]).catch(e => ({error: String(e.message).split('\n')[0]}));
+        check(`source preload (${renderer}): a source with preload loads its tiles while its layers are hidden, a layer shown later draws with no request, and a change of preload loads nothing (#4862)`, r.before?.includes('v') && r.before.includes('r') && r.after === '' && r.drawn > 0 && r.changed === '', JSON.stringify({...r, before: r.before && {v: r.before.split('v').length - 1, r: r.before.split('r').length - 1}}));
+    } catch (e) { check(`source preload (${renderer}): the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page?.close();
 }
 // A flight requests only the tiles that the view still draws when they arrive (#3937). Each tile answers 600 ms late, and
@@ -7497,12 +10398,17 @@ for (const renderer of renderers) for (const [name, host, meta] of [['the same o
 // in MapLibre GL JS (#687). The vector tiles of the demo and the tiles of a raster source answer with that header here.
 // In 8 s a tile of each source is requested at least three times, and the map fires `idle` again after each reload. A
 // tile with the usual `max-age=3600` of the demo server is requested once in that time. Both renderers run at once.
+// Firefox on Linux (X11) runs no animation frames in a window that another window covers in full, and the window of
+// each new page opens at the same place, so a map on the main thread there never draws nor fires `idle` (#3015). The
+// pages of these runs open one after another, each smaller than the one before, so that no window covers another.
+const stackedPages = async (pages, n) => {
+    for (let i = 0; i < n; i++) pages.push(await browser.newPage({viewport: {width: 600 - 60 * i, height: 400 - 40 * i}}));
+    return pages.slice(-n);
+};
 {
     const pages = [];
     try {
-        const run = async (renderer, short) => {
-            const page = await browser.newPage({viewport: {width: 600, height: 400}});
-            pages.push(page);
+        const run = async (page, renderer, short) => {
             const seen = new Map(), png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
             await page.goto(`${origin}/bench`);
             await page.route(/\/tiles\/\d+\/\d+\/\d+\.pbf|\/exp687\//, async route => {
@@ -7529,7 +10435,8 @@ for (const renderer of renderers) for (const [name, host, meta] of [['the same o
             }, {from, renderer});
             return {...out, seen};
         };
-        const [main, worker, usual] = await Promise.all([run('main', true), run('worker', true), run('main', false)]);
+        const [one, two, three] = await stackedPages(pages, 3);
+        const [main, worker, usual] = await Promise.all([run(one, 'main', true), run(two, 'worker', true), run(three, 'main', false)]);
         for (const [name, r] of [['main', main], ['worker', worker]]) {
             const vector = [...r.seen].filter(([k]) => k.startsWith('/tiles/')), raster = [...r.seen].filter(([k]) => k.startsWith('/exp687/'));
             const most = (list) => Math.max(0, ...list.map(([, n]) => n));
@@ -7595,9 +10502,7 @@ for (const renderer of renderers) for (const [name, host, meta] of [['the same o
 {
     const pages = [];
     try {
-        const run = async (renderer, short) => {
-            const page = await browser.newPage({viewport: {width: 600, height: 400}});
-            pages.push(page);
+        const run = async (page, renderer, short) => {
             const seen = new Map();
             await page.goto(`${origin}/bench`);
             await page.route(/\/dem1988\//, route => {
@@ -7612,7 +10517,8 @@ for (const renderer of renderers) for (const [name, host, meta] of [['the same o
                     terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]};
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
                 const host = lib.createMap(el, {style, initialView: {center: [10, 45], zoom: 6, pitch: 60}, renderer, attribution: false});
-                await new Promise(r => host.listen('idle', r));
+                // (A map that is not idle in 30 s gives no points, which fails the check.)
+                if (!await new Promise(r => { host.listen('idle', () => r(true)); setTimeout(() => r(false), 30000); })) { host.destroy(); return []; }
                 const ys = [];
                 for (const end = performance.now() + 8000; performance.now() < end;) { ys.push(Math.round(host.project([10, 45.05]).y * 10) / 10); await new Promise(r => setTimeout(r, 50)); }
                 host.destroy();
@@ -7620,7 +10526,8 @@ for (const renderer of renderers) for (const [name, host, meta] of [['the same o
             }, renderer);
             return {ys: out, seen};
         };
-        const [main, worker, usual] = await Promise.all([run('main', true), run('worker', true), run('main', false)]);
+        const [one, two, three] = await stackedPages(pages, 3);
+        const [main, worker, usual] = await Promise.all([run(one, 'main', true), run(two, 'worker', true), run(three, 'main', false)]);
         for (const [name, r] of [['main', main], ['worker', worker]]) {
             const most = Math.max(0, ...r.seen.values()), steps = r.ys.slice(1).map((y, i) => Math.sign(y - r.ys[i])).filter(Boolean);
             await checkDecoding(pages[0], `[${name}] an elevation tile with max-age=2 is requested again, and the terrain keeps the old tile until the new one is there (#1988)`,
@@ -8561,16 +11468,16 @@ for (const renderer of renderers) {
         await page.evaluate(async renderer => {
             const lib = await import('/dist/map-jr-gl.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
-            const spec = font => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
+            const spec = (font, field = 'iiiiiiiiiiii', spacing = 0) => ({style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]},
                 data: {pts: {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]}},
-                layers: [{id: 'l', type: 'symbol', source: 'pts', layout: {'text-field': 'iiiiiiiiiiii', 'text-font': font, 'text-size': 20}, paint: {'text-color': '#000'}}],
+                layers: [{id: 'l', type: 'symbol', source: 'pts', layout: {'text-field': field, 'text-font': font, 'text-size': 20, 'text-letter-spacing': spacing}, paint: {'text-color': '#000'}}],
                 initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false, fontFamily: 'sans-serif'});
             const host = lib.createMap(el, spec(['No Such Font A']));
             const idle = () => new Promise(r => { const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); setTimeout(r, 15000); });
-            window.label = async font => { host.update(spec(font)); await new Promise(r => setTimeout(r, 300)); await idle(); await new Promise(r => setTimeout(r, 300)); };
+            window.label = async (font, field, spacing) => { host.update(spec(font, field, spacing)); await new Promise(r => setTimeout(r, 300)); await idle(); await new Promise(r => setTimeout(r, 300)); };
         }, renderer);
-        const width = async font => {
-            await page.evaluate(font => window.label(font), font);
+        const width = async (font, field, spacing) => {
+            await page.evaluate(a => window.label(...a), [font, field, spacing]);
             const b64 = (await page.screenshot({clip: {x: 0, y: 0, width: 400, height: 300}})).toString('base64');
             return page.evaluate(async b64 => {
                 const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
@@ -8584,10 +11491,32 @@ for (const renderer of renderers) {
         const sans = await width(['No Such Font A']), mono = await width(['monospace']), stack = await width(['No Such Font A', 'No Such Font B Bold', 'monospace']);
         check(`[${renderer}] text-font: an unquoted generic family and the later names of a stack are used before fontFamily (#927)`,
             sans > 10 && mono > sans * 1.5 && Math.abs(stack - mono) <= 3, JSON.stringify({sans, mono, stack}));
+        // text-letter-spacing goes after each grapheme of a script that the canvas shapes, and not only of Latin, as in MapLibre
+        // GL JS (#4322, #4379). At 20 px, 0.5 em is 10 px for each gap: Thai has 12 graphemes, Devanagari 3 and Hebrew 7.
+        const gain = {};
+        for (const [name, text, gaps] of [['thai', 'กรุงเทพมหานคร', 11], ['devanagari', 'नमस्ते', 2], ['hebrew', 'ירושלים', 6]]) {
+            const plain = await width(['sans-serif'], text, 0), spaced = await width(['sans-serif'], text, 0.5);
+            gain[name] = {plain, spaced, want: gaps * 10, ok: plain > 10 && Math.abs(spaced - plain - gaps * 10) <= 4};
+        }
+        check(`[${renderer}] text-letter-spacing spaces the graphemes of Thai, Devanagari and Hebrew, as in MapLibre GL JS (#4322, #4379)`,
+            Object.values(gain).every(g => g.ok), JSON.stringify(gain));
+        // destroy() before the map has loaded: toBlob() and queryFeatures() reject, as after the load (#4263).
+        const early = await page.evaluate(async renderer => {
+            // (This page has no window.t: it is the one of the text-font checks.)
+            const lib = await import('/dist/map-jr-gl.dev.js'), style = await (await fetch('/style.json')).json();
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const h = lib.createMap(el, {style, renderer, attribution: false});
+            h.destroy(); el.remove();
+            const limit = new Promise(r => setTimeout(r, 3000, 'pending'));
+            const settle = p => Promise.race([p.then(() => 'resolved', e => String(e.message).slice(0, 40)), limit]);
+            return {blob: await settle(h.toBlob()), query: await settle(h.queryFeatures())};
+        }, renderer);
+        check(`[${renderer}] toBlob() and queryFeatures() after destroy() before load reject (#4263)`,
+            early.blob.startsWith('[map-jr-gl] E10044') && early.query.startsWith('[map-jr-gl] E10022'), JSON.stringify(early));
     } catch (e) { check(`[${renderer}] the text-font stack was checked`, false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
 // (Chromium on 2026-11-19 printed 158 results with RENDERER=main and 94 with RENDERER=worker.)
-tally((renderers.includes('main') ? 147 : 0) + (renderers.includes('worker') ? 86 : 0));
+tally((renderers.includes('main') ? 150 : 0) + (renderers.includes('worker') ? 89 : 0));
 await browser.close();
 process.exit(failed ? 1 : 0);

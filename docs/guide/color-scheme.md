@@ -634,6 +634,9 @@ The map draws the style of the scheme that it shows.
 
 - A change of the scheme loads the other style: the map requests it and draws the map from the start. The view, and
   the `sources`, `layers`, `data` and `images` of the description, stay.
+- The map shows the old style in the old scheme until the other style has loaded. `colorScheme` of the state and the
+  class `map-jr-dark` change when the map applies the other style, so code that reads them right after the change
+  still gets the old scheme.
 - A style that reads `color-scheme` changes its colors without a request. Prefer it when you can write or edit the
   style.
 - A pair with only one of the two values uses that style for both schemes.

@@ -3,9 +3,9 @@
 // page renders in the browser with `renderFirstView` of `@map-jr/map-jr-gl/server`. Nothing here needs a browser, so
 // the functions also run in Node.
 
-/** The changes of one layer for the server render, as `SSROverrides` of the reference (the keys that the page edits). */
+/** The changes of one layer for the server render, as `FirstViewOverrides` of the reference (the keys that the page edits). */
 /**
- * A change of one layer. The visitor edits the first six keys. The others only undo a key of `map-jr:ssr` of the style
+ * A change of one layer. The visitor edits the first six keys. The others only undo a key of `map-jr:first-view` of the style
  * (see `withoutStyle`): `filter: null` removes its filter, and an empty `paint` or `layout` removes its paint or layout.
  */
 export type Change = {
@@ -23,9 +23,9 @@ export type LayerInfo = {
     /** The `minzoom` and `maxzoom` of the layer in the style. */
     minzoom?: number;
     maxzoom?: number;
-    /** The `map-jr:ssr` of the layer in the style, or `{}` while the page ignores it. */
+    /** The `map-jr:first-view` of the layer in the style, or `{}` while the page ignores it. */
     style: Change & Record<string, unknown>;
-    /** The `map-jr:ssr` of the layer in the style while the page ignores it. */
+    /** The `map-jr:first-view` of the layer in the style while the page ignores it. */
     ignored?: Record<string, unknown>;
 };
 
@@ -68,7 +68,7 @@ export const presetStyles = [
 const finite = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 const text = (value: unknown): string | undefined => typeof value === 'string' ? value.slice(0, 200) : undefined;
 
-/** The layers of a style object, with their `map-jr:ssr`. A style comes from anyone, so each value is checked. */
+/** The layers of a style object, with their `map-jr:first-view`. A style comes from anyone, so each value is checked. */
 export function layersOf(style: unknown): LayerInfo[] {
     const layers = (style as {layers?: unknown})?.layers;
     if (!Array.isArray(layers)) return [];
@@ -79,7 +79,7 @@ export function layersOf(style: unknown): LayerInfo[] {
         // The page keeps the changes in objects keyed by the id, where "__proto__" would set the prototype.
         if (!id || id === '__proto__' || seen.has(id)) continue;
         seen.add(id);
-        const ssr = layer?.metadata?.['map-jr:ssr'];
+        const ssr = layer?.metadata?.['map-jr:first-view'];
         result.push({
             id,
             type: text(layer.type) ?? 'unknown',
@@ -100,15 +100,15 @@ export function firstViewDefault(type: string, key: 'simplify' | 'minSize'): num
 }
 
 /**
- * The values that a layer without `map-jr:ssr` gets in a first view of the page: `precision` is that of the page when it
- * is not 1 (the option `precision` replaces that of the style), else that of `map-jr:ssr` at the root of the style, else 1.
+ * The values that a layer without `map-jr:first-view` gets in a first view of the page: `precision` is that of the page when it
+ * is not 1 (the option `precision` replaces that of the style), else that of `map-jr:first-view` at the root of the style, else 1.
  * `simplify` and `minSize` are those of the root, when it sets them.
  */
 export type LayerDefaults = {precision: number; simplify?: number; minSize?: number};
 
 /** The `LayerDefaults` of a style object for a precision of the page. A style comes from anyone, so each value is checked. */
 export function layerDefaults(style: unknown, pagePrecision: number): LayerDefaults {
-    const root = (style as {metadata?: Record<string, unknown>})?.metadata?.['map-jr:ssr'] as Record<string, unknown> | undefined;
+    const root = (style as {metadata?: Record<string, unknown>})?.metadata?.['map-jr:first-view'] as Record<string, unknown> | undefined;
     const own = root && typeof root === 'object' && !Array.isArray(root) ? root : {};
     // (The render ignores a `precision` outside 0.01 to 10, with a warning.)
     const rootPrecision = finite(own.precision), precision = pagePrecision !== 1 ? pagePrecision : rootPrecision !== undefined && rootPrecision >= 0.01 && rootPrecision <= 10 ? rootPrecision : 1;
@@ -116,10 +116,10 @@ export function layerDefaults(style: unknown, pagePrecision: number): LayerDefau
 }
 
 /**
- * The change that undoes `map-jr:ssr` of the style for one layer: each key that the style sets goes back to the value
+ * The change that undoes `map-jr:first-view` of the style for one layer: each key that the style sets goes back to the value
  * that the first view uses for a layer without it (`defaults`, else the default of a first view). The render of the
  * result is the same as with `overrides: false` for that layer, because a key of `overrides` replaces the same key of
- * `map-jr:ssr`.
+ * `map-jr:first-view`.
  */
 export function withoutStyle(layer: LayerInfo, style: Record<string, unknown>, defaults: LayerDefaults = {precision: 1}): Change {
     const change: Change = {};
@@ -136,12 +136,12 @@ export function withoutStyle(layer: LayerInfo, style: Record<string, unknown>, d
     return change;
 }
 
-/** The layers, where the page ignores `map-jr:ssr` of the style for the layers of `ids`. */
+/** The layers, where the page ignores `map-jr:first-view` of the style for the layers of `ids`. */
 export function ignoring(layers: LayerInfo[], ids: ReadonlySet<string>): LayerInfo[] {
     return ids.size ? layers.map(layer => ids.has(layer.id) && Object.keys(layer.style).length ? {...layer, style: {}, ignored: layer.style} : layer) : layers;
 }
 
-/** The value of a key that the render uses: the change of the visitor, else `map-jr:ssr` of the style. */
+/** The value of a key that the render uses: the change of the visitor, else `map-jr:first-view` of the style. */
 export function effective(layer: LayerInfo, changes: Record<string, Change>, key: ChangeKey): Change[ChangeKey] {
     const own = changes[layer.id]?.[key];
     return own !== undefined ? own : layer.style[key] as Change[ChangeKey];
@@ -149,13 +149,13 @@ export function effective(layer: LayerInfo, changes: Record<string, Change>, key
 
 /**
  * The `overrides` for the render and for the code: for each layer, the changes of the visitor whose value differs from
- * `map-jr:ssr` of the style. A layer without such a change is not in the result.
+ * `map-jr:first-view` of the style. A layer without such a change is not in the result.
  */
 export function overridesOf(layers: LayerInfo[], changes: Record<string, Change>, defaults?: LayerDefaults): Record<string, Change> {
     const result: Record<string, Change> = {};
     for (const layer of layers) {
         const own = changes[layer.id];
-        // A layer whose `map-jr:ssr` the page ignores gets the change that undoes it, under the changes of the visitor.
+        // A layer whose `map-jr:first-view` the page ignores gets the change that undoes it, under the changes of the visitor.
         const reset = layer.ignored ? withoutStyle(layer, layer.ignored, defaults) : undefined;
         if (!own) { if (reset) result[layer.id] = reset; continue; }
         const entry: Change = {...reset};
@@ -410,7 +410,7 @@ ${lines([`style: ${toCode(options.style)}`, `center: ${center}`, `zoom: ${zoom}`
 }
 
 /**
- * `map-jr:ssr` of a layer with a change: a key that the change sets replaces the key of `before`. A change that undoes
+ * `map-jr:first-view` of a layer with a change: a key that the change sets replaces the key of `before`. A change that undoes
  * a key of the style (see `withoutStyle`) leaves the key out: `hidden: false`, `filter: null`, and an empty `paint` or
  * `layout`.
  */
@@ -423,8 +423,8 @@ export function ssrWithChange(before: unknown, change: Change): Record<string, u
 }
 
 /**
- * The style with each change in `metadata["map-jr:ssr"]` of its layer, for a style that the visitor writes. A key that
- * the change sets replaces the key of the style, and the other keys of `map-jr:ssr` stay.
+ * The style with each change in `metadata["map-jr:first-view"]` of its layer, for a style that the visitor writes. A key that
+ * the change sets replaces the key of the style, and the other keys of `map-jr:first-view` stay.
  */
 export function styleWithChanges(style: unknown, overrides: Record<string, Change>): unknown {
     const copy = structuredClone(style) as {layers?: {id?: string; metadata?: Record<string, unknown>}[]};
@@ -432,18 +432,18 @@ export function styleWithChanges(style: unknown, overrides: Record<string, Chang
         const change = layer.id ? overrides[layer.id] : undefined;
         if (!change) continue;
         const metadata = layer.metadata && typeof layer.metadata === 'object' ? layer.metadata : {};
-        layer.metadata = {...metadata, 'map-jr:ssr': ssrWithChange(metadata['map-jr:ssr'], change)};
+        layer.metadata = {...metadata, 'map-jr:first-view': ssrWithChange(metadata['map-jr:first-view'], change)};
     }
     return copy;
 }
 
 /**
  * The general levels of detail. A level sets `simplify` and `minSize` for every fill and line layer of the style. It
- * never makes a layer more detailed than its `map-jr:ssr` in the style or the defaults of `renderFirstView`, and a
+ * never makes a layer more detailed than its `map-jr:first-view` in the style or the defaults of `renderFirstView`, and a
  * change of one layer by the visitor takes the place of the level for that layer.
  */
 export const detailLevels = [
-    {id: 'style', label: 'As styled', text: 'The defaults of the first view and the map-jr:ssr of the style.', fill: undefined, line: undefined},
+    {id: 'style', label: 'As styled', text: 'The defaults of the first view and the map-jr:first-view of the style.', fill: undefined, line: undefined},
     {id: 'lighter', label: 'Lighter', text: 'Fills simplify 4, no areas under 16 px; lines simplify 3.', fill: {simplify: 4, minSize: 16}, line: {simplify: 3}},
     {id: 'light', label: 'Light', text: 'Fills simplify 6, no areas under 40 px; lines simplify 4.', fill: {simplify: 6, minSize: 40}, line: {simplify: 4}},
     {id: 'minimal', label: 'Minimal', text: 'Fills simplify 10, no areas under 100 px; lines simplify 6.', fill: {simplify: 10, minSize: 100}, line: {simplify: 6}},

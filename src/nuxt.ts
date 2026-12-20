@@ -36,7 +36,11 @@ const nuxtModule: any = defineNuxtModule({
         // Vite 5 in development must not pre-bundle the package, or the tile worker file is missing (docs/guide/loading.md). Vite 8 needs no entry; it stays for older versions.
         const deps = ((nuxt.options.vite ||= {}).optimizeDeps ||= {});
         deps.exclude = [...(deps.exclude || []), '@map-jr/map-jr-gl', vue, controls];
-        for (const name of ['MapJr', 'MapOverlay', 'MapImage']) addComponent({name, export: name, filePath: vue});
+        // `MapJr` and `LazyMapJr` come from dist/nuxt-map-jr.js, which only passes `MapJr` of `@map-jr/map-jr-gl/vue` on (build.mjs writes it). With the
+        // file of `@map-jr/map-jr-gl/vue` itself, a page that also imports `MapOverlay`, `MapImage` or a composable gets the warning
+        // INEFFECTIVE_DYNAMIC_IMPORT from the bundler (#4747). (The code of the map loads with `import()` in both cases.)
+        addComponent({name: 'MapJr', export: 'MapJr', filePath: join(here, 'nuxt-map-jr.js')});
+        for (const name of ['MapOverlay', 'MapImage']) addComponent({name, export: name, filePath: vue});
         addImports(['useMapJr', 'useMapInstance', 'useMapFeatures', 'useMapSource'].map(name => ({name, from: vue})));
         addImports(['navigation', 'scale', 'fullscreen', 'geolocate', 'terrain', 'globe', 'colorScheme', 'styles', 'custom'].map(name => ({name, as: name + 'Control', from: controls})));
 

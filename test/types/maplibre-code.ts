@@ -43,6 +43,11 @@ console.log(map.querySourceFeatures('places', {sourceLayer: 'x'})[0]?.properties
 // `queryFeatures` and `querySource` are additions of this library. They have the meaning that they have in `@map-jr/map-jr-gl`.
 map.on('click', e => map.querySource('places', e.lngLat, {radius: 8}).then(found => console.log(found[0]?.sourceLayer.length)));
 map.queryFeatures({x: 10, y: 10}, {radius: 8}).then(found => console.log(found[0]?.layer.id));
+// `preload` of a move and `map.preload` are additions of this library (#4114).
+map.zoomTo(12, {duration: 800, preload: true}); map.panTo([2, 48], {preload: 500}); map.rotateTo(90, {preload: false}); map.resetNorth({preload: true});
+map.preload({center: [2, 48], zoom: 12}, {timeout: 3000}).then(ok => ok.valueOf());
+// @ts-expect-error `preload` is a number of milliseconds or a boolean
+map.zoomTo(12, {preload: 'yes'});
 
 // The types are not `any`: each of these lines must be an error.
 // @ts-expect-error a mouse event has no `sourceId`

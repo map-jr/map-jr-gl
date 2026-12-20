@@ -13,7 +13,8 @@ pnpm install
 | Command | What it does |
 |---|---|
 | `pnpm build` | Checks the types and builds the library into `dist` with Vite. `node build.mjs` is the same without the type check. Both write the type declarations into `dist/types` and a source map beside each built file. |
-| `pnpm demo` | Builds the library and the pages of `site-dist`. Then starts a server at `http://localhost:8080`. |
+| `pnpm demo` | Builds the library and the pages of `site-dist`. Then starts a server at `http://localhost:8080`. With `HTTPS_CERT` and `HTTPS_KEY` it also serves https on port 8443 (see [Opening the demo on a phone over https](#opening-the-demo-on-a-phone-over-https)). |
+| `node scripts/local-ca.mjs` | Creates a local certificate authority and a certificate for the demo server in `~/.map-jr-dev-ca/`, and prints how to install the authority on a phone. |
 | `pnpm site` | Builds into `site-dist` the harness page of the examples, the benchmark page that the docs site publishes at `/bench/`, and the picture of the server renderer (`ssr.jpg`). |
 | `pnpm test` | Runs the unit tests, the MapLibre expression tests and the API check |
 | `pnpm test:browser` | Drives the map in a browser. Start `pnpm demo` first. Both commands read the port from the environment variable `PORT` (default 8080), so two checkouts can run their tests at the same time. |
@@ -24,7 +25,10 @@ pnpm install
 | `pnpm test:frameworks` | Builds a Next.js application with the React adapter (`test/next-fixture/`) and a SvelteKit application with the Svelte action (`test/sveltekit-fixture/`), renders the page of each on the server and loads it in Chromium (#701). `node test/frameworks.mjs next` or `node test/frameworks.mjs sveltekit` runs one of them. Run `pnpm build` first. It installs each framework from npm into a folder outside the repository, so it needs the network. CI runs it only if the job `frameworks` is kept. |
 | `pnpm test:render` | Runs the MapLibre render tests. This takes about 10 minutes. |
 | `pnpm test:render-server` | Compares the server render with the map for each render-test fixture that is a first view. This takes about 3 minutes. See [The server render against the map](#the-server-render-against-the-map). |
-| `pnpm test:size` | Prints the bytes (gzip) of each built file, and how far the page script and the worker file together are from their target, a third of what MapLibre GL JS downloads (#2596). The target of `@map-jr/map-jr-gl/maplibre-compat` is that third plus 9.5 KB for the page script that only the compat entry loads (#3166). Fails if they are more than 40% of it (for the compat entry, 40% plus the same 9.5 KB, #4130), or if another built file is larger than its ceiling in `scripts/size-check.mjs`. Run `pnpm build` first. |
+| `pnpm test:size` | Prints the bytes (gzip) of each built file. Fails if the page script and the worker file together are more than 42% of what MapLibre GL JS downloads (for `@map-jr/map-jr-gl/maplibre-compat`, 42% plus 11 KB for the page script that only the compat entry loads, #4130 and #4656), or if another built file is larger than its ceiling in `scripts/size-check.mjs`. Run `pnpm build` first. |
+| `node scripts/size-by-function.mjs` | Prints the bytes of a built file for each function of `src/`, from the source map beside the file (`pnpm test:size` gives the size of the file only). Run `pnpm build` first. The first argument is a file of `dist/` or a group: `worker` (the default), `page` (the files that `map-jr-gl.js` loads up front) or `compat`. `--by=file` prints one line for each source file. `--base=<folder>` compares with the `dist/` of another commit and prints the functions that grew the most. `--without=<regex>` prints the gzip bytes that the file loses without the functions that match, which is what moving them out of the file can save at most. "min" is characters of minified code. "gzip alone" is the gzip size of that code on its own, so the "gzip alone" values of several lines do not add up to the gzip size of the file (#4426). |
+| `node scripts/unused-code.mjs` | Runs a map with the Liberty style of OpenFreeMap in Chromium (a load, then the wheel, a drag, `moveTo`, a tilt, the navigation control, keys and a resize) and prints the code of each built file that never ran, on the page and in each worker, for each function. Run `pnpm build` first. It needs the network for the first run and saves the answers in `.cache/unused-code`. `--load` leaves out the session, `--style=<url>` takes another style, and `--renderer=main` draws on the page. Code for an error, for a method that the session does not call or for a layer type that the style does not have counts as never run, so the result is an upper bound and says where to look (#4426). |
+| `node scripts/repeated-code.mjs` | Finds code of `src/` that is written more than once: functions, statements and runs of statements that are the same when the names of their local variables are ignored. Types do not count. `--min=<n>` sets the shortest piece in characters (160), and `--filter=<regex>` takes other files than those that a page or a worker loads (#4426). |
 | `pnpm test:package` | Packs the tarball with `pnpm pack` into `.cache/package` and runs `publint` and `arethetypeswrong` (profile `esm-only`) on it. Then it unpacks the tarball into `node_modules` of a copy of the application in `test/consumer`, which imports `@map-jr/map-jr-gl`, `@map-jr/map-jr-gl/controls` and `@map-jr/map-jr-gl/maplibre-compat`, and builds that application with Vite in production mode. This step needs no network. Fails if the build of the application fails, if a file that `package.json` names is not in the tarball, if a source map points at the wrong lines of `src/`, if an image is in the tarball, or if `README.md` shows an image by a relative path (npm shows the README without the images of the repository, so the README uses `https://raw.githubusercontent.com/map-jr/map-jr-gl/main/docs/images/...`). Run `pnpm build` first. |
 | `node test/conformance/ecosystem.mjs --write` | Reads the plugins and frameworks for MapLibre GL JS of the catalog of Make with MapLibre, and the packages of `EXTRA` in the script, from npm and writes which parts of the MapLibre API they use that the entry `@map-jr/map-jr-gl/maplibre-compat` does not have, or accepts with no effect (`docs/ecosystem.md`). It reads that entry with `test/conformance/compat-surface.mjs`. |
 | `node test/conformance/plugins.mjs --write` | Runs plugins with the library in a browser, each in a short scenario. The plugins come from the catalog of Make with MapLibre (`test/conformance/catalog.mjs`, downloaded into `.cache/catalog` and kept for a day); `NOT_RUN` in the script lists those that it does not run, with the reason. `--uncovered` prints the entries of the catalog for MapLibre GL JS that no tool covers. |
@@ -33,19 +37,19 @@ pnpm install
 | `node test/conformance/styles.mjs --write` | Draws the free styles of the catalog of Make with MapLibre and those of `EXTRA` in the script with MapLibre GL JS and with the library, side by side, and writes how much each pair of images differs into `docs/ecosystem.md`. Start `pnpm demo` first. |
 | `pnpm status` | Writes the test results, the sizes and the speed into the README, and the same figures to `docs/status.json`, which the docs site can read. The package on npm does not have that file. Run it two times after a change of `scripts/status-tables.mjs`, because a unit test compares the README with the file. |
 | `pnpm screenshots` | Takes the screenshots in `docs/images` from the harness page of the examples. Start `pnpm demo` first. |
-| `pnpm bench` | Measures the library in the common uses of a web map (load, first visit, pan, zoom, turn and tilt, a flight, a pan over 3D terrain, mouse drag, wheel, data layers, `setData` in each frame, hover with feature state, restyle, filter, queries, resize, two maps, make and remove), against MapLibre GL JS, with both renderers. It starts its own demo servers and needs `pnpm build`. `--base=<folder>` adds another build of the library (a copy of `dist/` of the commit to compare with) and the change from it; `--gl=software` is WebGL without a GPU, `--gl=gpu` the GPU of the machine with the frame rate not held to the screen's; `--only=<regex>` chooses scenarios, `--runs=<n>` the runs (3), `--net=fast4g` throttles every request of the page, the cached answers and the workers included, to 9 Mbit/s and 60 ms of latency (without it the network has no delay, so a change that adds a request does not show), `--profile=<folder>` records CPU profiles. Each camera move has a line "worst time between frames" next to the 95th percentile, because one long frame in a move does not change the percentile. The scenario `setdata` counts the frames that show a tile of the new data, and sends the next one without waiting for a frame of the page, because Chromium holds a frame that draws nothing when the frame rate is unlimited. The libraries take turns within each run, because the speed of a machine drifts: compare the columns of one table. The head of `test/bench/compare.mjs` has every option. |
+| `pnpm bench` | Measures the library in the common uses of a web map (load, first visit, pan, zoom, turn and tilt, a flight, a pan over 3D terrain, mouse drag, a drag that starts before idle, wheel, data layers, `setData` in each frame, hover with feature state, restyle, filter, queries, resize, two maps, make and remove), against MapLibre GL JS, with both renderers. It starts its own demo servers and needs `pnpm build`. `--base=<folder>` adds another build of the library (a copy of `dist/` of the commit to compare with) and the change from it; `--gl=software` is WebGL without a GPU, `--gl=gpu` the GPU of the machine with the frame rate not held to the screen's; `--only=<regex>` chooses scenarios, `--runs=<n>` the runs (3), `--dpr=<n>` the device pixel ratio of the page (1; `--dpr=2` measures text and symbols at the size of a Retina screen), `--net=fast4g` throttles every request of the page, the cached answers and the workers included, to 9 Mbit/s and 60 ms of latency (without it the network has no delay, so a change that adds a request does not show), `--profile=<folder>` records CPU profiles. The scenario `earlydrag` presses the mouse at the first frame of the map, which is before idle, moves it until the center moves, and reports the time from the press to the first frame that moved the center (run `--only=earlydrag`, with and without `--net=fast4g`). Each camera move has a line "worst time between frames" next to the 95th percentile, because one long frame in a move does not change the percentile. The scenario `setdata` counts the frames that show a tile of the new data, and sends the next one without waiting for a frame of the page, because Chromium holds a frame that draws nothing when the frame rate is unlimited. The libraries take turns within each run, because the speed of a machine drifts: compare the columns of one table. The head of `test/bench/compare.mjs` has every option. |
 | `BROWSER=webkit node test/bench/browsers.mjs out` | Runs the benchmark page and a short check in one browser (`chromium`, `firefox` or `webkit`). Start `pnpm demo` first. Every tool that starts a browser through `test/launch.mjs` reads `BROWSER` this way; any other value, such as the `BROWSER=open` of macOS, uses `chromium` and prints one line that says so. |
 | `COMPILE_HINTS=page pnpm demo` | Builds with the explicit compile hint of V8 (`//# allFunctionsCalledOnLoad`) as the first line of each file that the page loads up front, for both entries (not the worker file), and starts the demo server. Chromium then compiles the functions of those files on a background thread when the file loads. The published files do not have the hint. To compare, open `/bench` once on a build without the variable and once on a build with it, on the same device, and compare the time to idle of the scenarios ([issue 1688](https://github.com/map-jr/map-jr-gl/issues/1688)). Other browsers ignore the comment. `node build.mjs` and `pnpm build` read the variable too. |
 | `PW_CHROMIUM=/path/to/chrome` | Names the Chromium executable that the tests, the benchmarks and `website/scripts/check.mjs` start (through `chromiumOptions()` in `test/launch.mjs`). Without it they use the build that Playwright pins (`pnpm exec playwright install chromium`, as CI does). When that build is missing and `/opt/pw-browsers/chromium` exists, as on the image of the cloud VM, they use that file. Firefox and WebKit are not affected. |
 | `WD_URL=http://localhost:4444 node test/bench/webdriver.mjs out` | The same through a WebDriver server, for a browser that Playwright cannot drive: Safari (`safaridriver -p 4444` on macOS), or a phone on a device farm. `WD_CAPS` has the capabilities as JSON. Start `pnpm demo` first, or give the page of the docs site (`https://map-jr.org/bench/`) with `BENCH_URL`. A device farm needs credentials: give `WD_USER` and `WD_KEY`, or the user part of `WD_URL` (`https://user:key@hub.example.com/wd/hub`). The script sends them as basic authentication, and it cuts the key out of error messages, of the capabilities in the result files and of `driver`. Keep the key in the environment of your shell (a GitHub secret in a workflow), never in a file of the repository. The capabilities of a service go in `WD_CAPS` (see the two examples below this table). |
 
-Two examples of a phone on a device farm follow. They use only names that the services document. For the options that turn off video and logs, and for the hub of the data center of your account, use the capability generator of the service ([BrowserStack](https://www.browserstack.com/automate/capabilities), [Sauce Labs](https://docs.saucelabs.com/dev/test-configuration-options)). Turn video off, and set an idle timeout above the length of one run of `/bench` (about 7 minutes) where the service has one; the BrowserStack example sets `idleTimeout` in seconds. The page is https, because Safari on iOS 27 runs JavaScript without the JIT on an http page (#3069). The device names are examples: take them from the list of the service. These examples were not run against either service.
+Two examples of a phone on a device farm follow. They use only names that the services document. For the options that turn off video and logs, and for the hub of the data center of your account, use the capability generator of the service ([BrowserStack](https://www.browserstack.com/automate/capabilities), [Sauce Labs](https://docs.saucelabs.com/dev/test-configuration-options)). Turn video off, and set an idle timeout above the length of one run of `/bench` (341 s in headless Chromium on an Apple M4 on 2026-12-14, and longer on a phone) where the service has one; the BrowserStack example sets `idleTimeout` in seconds. The page is https, because Safari on iOS 27 runs JavaScript without the JIT on an http page (#3069). The device names are examples: take them from the list of the service. These examples were not run against either service.
 
 ```sh
 # BrowserStack (capabilities in "bstack:options")
 export WD_USER=<user name> WD_KEY=<access key>
 WD_URL=https://hub-cloud.browserstack.com/wd/hub BENCH_URL=https://map-jr.org/bench \
-WD_NAME=iphone-16 WD_CAPS='{"browserName":"safari","bstack:options":{"deviceName":"iPhone 16","osVersion":"18","idleTimeout":500}}' \
+WD_NAME=iphone-16 WD_CAPS='{"browserName":"safari","bstack:options":{"deviceName":"iPhone 16","osVersion":"18","idleTimeout":600}}' \
 node test/bench/webdriver.mjs out
 
 # Sauce Labs (capabilities in "sauce:options", which marks the session as W3C)
@@ -103,6 +107,7 @@ most 400 entries. `test/bench/webdriver.mjs` prints it for a renderer that did n
 | `/bench` | A speed comparison with MapLibre GL JS that runs in your browser. The docs site has the same page at [`/bench/`](https://map-jr.org/bench/), so a phone can open it with no server. `?auto` starts it. |
 | `/ssr` | A page with a server-rendered map that the live map replaces |
 | `/static` | The server-rendered map only |
+| `/tiles/{z}/{x}/{y}.pbf?delay=2000` | A tile that the server answers after 2000 ms (at most 60000). `/style.json?delay=2000` adds the delay to every tile URL of the style, so `/?style=/style.json?delay=2000` is a map whose tiles arrive late. A check uses this to see tiles still loading: `page.route` and `context.route` of Playwright do not catch the requests of the tile workers, and the delay of the server does. |
 
 ## Tests against MapLibre GL JS
 
@@ -263,7 +268,7 @@ test.
 like the map that replaces it (#3301). It draws each fixture of the render tests twice in Chromium, at the size, the
 camera and the pixel ratio of the fixture:
 
-- the SVG of `renderToSVG` of `dist/server.js`, which runs in Node and loads the style, the tiles and the sprite from
+- the SVG of `renderToSVG` of `dist/server.js` with `inlineImages: true` (the raster tiles and icons are embedded in the SVG), which runs in Node and loads the style, the tiles and the sprite from
   the server of the render tests (`test/conformance/render-fixtures.mjs`, which `render.mjs` uses too);
 - the map of the entry `@map-jr/map-jr-gl` (`createMap` of `dist/map-jr-gl.js`) with the same style, until `idle`.
 
@@ -336,10 +341,15 @@ with all three after a change of the map frames or of the editor.
 
 The maps of the recipes and of `/play` run code that the reader can change:
 
-- `website/app/components/MapFrame.vue` runs the code in an iframe with the sandbox `allow-scripts`
-  (`website/app/utils/map-frame.ts`). The iframe has an opaque origin, so the code cannot reach the site. An import
-  map gives it the development build of the library of this commit, which `website/build/library.ts` copies to
-  `/lib/`. `website/public/_headers` gives those files the CORS header that the opaque origin needs.
+- `website/app/components/MapFrame.vue` runs the code in an iframe that loads the frame page of `website/sandbox/`
+  from another host, `https://sandbox.map-jr.org` (`website/app/utils/sandbox.ts`). The page of the site sends the
+  document of the frame (`website/app/utils/map-frame.ts`) to the frame page with `postMessage`, so the frame page is
+  the same for every version of the site, and the previews of pull requests use it too. The iframe has the sandbox
+  `allow-scripts allow-same-origin`, so the code runs at the origin of the frame host: it is not opaque, as
+  geolocation in WebKit needs (#4459), and the code cannot reach the page, the storage or the cookies of the site.
+  `pnpm dev` and `website/scripts/serve.mjs` serve the frame page at `http://127.0.0.1:<port of the site + 1>/`. An
+  import map gives the code the development build of the library of this commit, which `website/build/library.ts`
+  copies to `/lib/`. `website/public/_headers` gives those files the CORS header that the frame origin needs.
 - `website/app/components/content/LiveExample.vue` shows the map of the code of an example above the code.
   `website/build/markdown.ts` makes it from the marks `example:<id>:start` and `example:<id>:end` of a recipe.
   An example whose only form is a Nuxt page with `<MapJrImage>` (`static-image`) has `website/app/components/ImageExample.vue` (it renders `examples/static-image.nuxt.vue` itself) in the
@@ -351,12 +361,20 @@ The maps of the recipes and of `/play` run code that the reader can change:
 
 The home page is `website/app/pages/index.vue` with the components of `website/app/components/home/`:
 
-- It has one live map (`HomeMap.vue`) and a panel of demos beside it (`HomeDemo.vue`). Each choice of the panel changes
-  the props of the map, and `website/app/utils/home-scenes.ts` has the props, the camera and the code of each demo.
-  A demo that reads the map (the view, a query, a picture) calls the map that `HomeMap.vue` exposes.
+- It has one live map (`HomeMap.vue`) and a panel beside it (`HomeDemo.vue`). The panel is a list of sections (the
+  style and its global state, the view, the stars, 3D terrain, buildings, markers, the click, the server render and
+  the worker), and every control changes one value of one scene. `website/app/utils/home-scenes.ts` has the state of the
+  scene, the props of the map that it gives, and its code. The camera moves only for a projection, a style on a globe or
+  a place of "Fly to". A control that reads the map (the view, a picture) calls the map that `HomeMap.vue` exposes, and a
+  click on the map shows a popup of `HomeMap.vue` with the features and the elevation at the point.
+- The map has `cooperativeGestures` until the visitor uses a control of the panel. It has the control `styles()`, and a
+  choice there sets the style of the panel. The server renderer does not draw that control yet (#4332), so the first
+  paint has the navigation where the map later has the button of the styles.
+- `components/SegmentedControl.vue` (the rounded toggles), `components/PlaceChips.vue` (the places of /ssr and of
+  "Fly to") and `components/OptionCards.vue` (the cards of /ssr) are shared by the pages.
 - `HomeCode.vue` draws the code of the page with the colors of the code blocks of the docs
   (`website/app/utils/highlight.ts`).
-- The switch "Live map | Server render" shows `HomeServerRender.vue`: the SVG of `renderToSVG` for the scene of the
+- The section "Server render" of the panel shows `HomeServerRender.vue`: the SVG of `renderToSVG` for the scene of the
   panel, as an `<img>`. It loads the server renderer with `import()`, and `website/nuxt.config.ts` leaves that file out
   of the prefetch of the site, so the page loads it only when a visitor uses the switch.
   It keeps the two renders of the current scene (with and without the settings of the style for the server) in a cache.
@@ -364,9 +382,10 @@ The home page is `website/app/pages/index.vue` with the components of `website/a
   view of `home-scenes.ts` changes.
 - `HomeStyles.vue` shows pictures of a style in the light and the dark scheme. They are SVG files of the server
   renderer in `website/public/home/`, which `pnpm style-previews` writes. Run it again when the styles change.
-- The sections below the map share one scale of text and spacing: the classes `home-title`, `home-lead`,
-  `home-heading`, `home-text`, `home-note` and `home-gap` of `index.vue`. A new section uses them and sets no size of its
-  own, and `website/scripts/check.mjs` checks the sizes and the widths at 375, 768 and 1440 px.
+- The sections below the map share one scale of text: the Tailwind utilities `home-title`, `home-lead`,
+  `home-heading`, `home-text`, `home-note` and `home-card` of `website/app/assets/css/main.css`. The constant `gap` of
+  `index.vue` is the space between the sections. A new section uses them and sets no size of its own, and
+  `website/scripts/check.mjs` checks the sizes and the widths at 375, 768 and 1440 px.
 - `HomeCopyPrompt.vue` is the button "Copy prompt" of the migration prompt, which the compat section and the install
   block show. It and the copy of the install command use `useCopy()` of `website/app/composables/useCopy.ts`.
 - The page measures nothing. Each figure of the cards comes from `docs/status.json` through `site.home` of the app
@@ -407,7 +426,9 @@ delete that folder, or the pages keep the old result.
 The workflow builds the library and the site for each pull request that changes `website/`, `docs/`, `examples/`,
 the root `package.json` or the workflow, runs `pnpm check --no-map`, and keeps the output as the artifact `site`. On
 `main` it then runs `wrangler deploy` with `website/wrangler.jsonc`, which publishes the output as static assets of
-the Cloudflare Worker `map-jr-site` with the custom domain `map-jr.org`. The deploy needs the repository secrets
+the Cloudflare Worker `map-jr-site` with the custom domain `map-jr.org`. Before that it runs `wrangler deploy` with
+`website/sandbox/wrangler.jsonc`, which publishes the frame page of the map frames as the Worker `map-jr-sandbox`
+with the custom domain `sandbox.map-jr.org`. The deploy needs the repository secrets
 `CLOUDFLARE_API_TOKEN` (a token with the permission "Edit Cloudflare Workers") and `CLOUDFLARE_ACCOUNT_ID`, and the
 zone `map-jr.org` in that account. Without the secrets, the step writes a notice and the job passes.
 
@@ -514,6 +535,7 @@ part of the library that they belong to (#104):
 | `src/labels/placement.ts` | The placement of labels |
 | `src/labels/collision.ts` | The boxes and circles of placed labels in a grid |
 | `src/geo/geo.ts` | Camera and projection calculations |
+| `src/geo/engine-transform.ts` | The camera of the engine (`EngineTransform`): the methods of `Transform` that the page does not call, so that the page script does not contain them (#4424) |
 | `src/geo/globe.ts` | The globe projection and its GLSL (`GLOBE_GLSL`, `HALO`), which load on demand as the part `globe` |
 | `src/geo/crs.ts` | The projection of a coordinate reference system of `addProjection` |
 | `src/geo/lnglat.ts` | `LngLat` and `LngLatBounds` |
@@ -588,6 +610,13 @@ because they read few such members. The build
 stops when a file of the worker reads `Math.floor` and also has the name `Math_floor`, and when a file assigns to a
 member of `Math`. Do not give a variable a name that starts with `Math_` or `Array_`.
 
+The plugins `worker-export-names` of `build.mjs` give each export of `src/worker.ts` a short name of one or two letters,
+which the worker file sets on `MapJrWorker` and each part of the worker reads (`scripts/worker-exports.mjs`, #4686).
+A test that reads a module of the worker file from `MapJrWorker` takes the short name from `workerExportNames()` of that
+script. `src/worker.ts` exports only in the form `export {name} from './file.ts'`, and a part imports each name from a
+module of the worker file (`import {name} from`): the build stops at `import * as` or at `export {name} from` of such a
+module in a part.
+
 The plugin `server-browser-only` of `build.mjs` leaves out of `server.js` the methods of the classes that the map and
 the server renderer share and that only the map calls, such as `project` of `Transform` and `query` of `TileBuilder`
 (the list `serverDrops`), and the decoding of images by a browser in `src/tiles/exact-pixels.ts` (#2041). The minifier keeps
@@ -608,6 +637,12 @@ page in Safari itself on macOS through `safaridriver` (`test/bench/webdriver.mjs
 build of the engine, and it does not behave as Safari in each case. The results say whether a worker has
 `OffscreenCanvas` and its WebGL2 and 2D contexts, and which renderer the map took. Run it when a change touches the
 choice of the renderer, the workers or the canvas, and after a new version of Safari.
+
+In some runs Safari stops answering WebDriver, or ends the session, while the benchmark page runs (#3926). Each
+command of `webdriver.mjs` then fails after 120 seconds (`WD_TIMEOUT_S`), and the benchmark ends with a failure.
+The file `results/<name>-failed.txt`, the summary of the job and the field `stopped` of the JSON file name the status
+line of the page at the last answer, which gives the scenario, the library and the run. The job starts Safari and
+`safaridriver` again before its second benchmark, so that one stop does not fail both.
 
 | Input of a start by hand | Effect |
 |---|---|
@@ -688,6 +723,26 @@ the loop for the main renderer and every check after it. Without the variable a 
 `pnpm test:browser` is the same as before. Another value fails the suite with a message. A suite that fails is run one more
 time, because the tiles come from the live network. A test that fails two times fails the job.
 
+### Jobs started by a label
+
+A pull request does not run `render`, the browser jobs or Safari by itself. A label on the pull request starts one run of
+such a job (the workflow `On demand`, `.github/workflows/on-demand.yml`, #4416, #4417):
+
+| Label | Runs | Add it when the change touches |
+|---|---|---|
+| `run: render` | The job `render` of `CI`: `pnpm test:render` and `pnpm test:render-server` (9.5 minutes on 2026-12-12) | what a map draws, text, or `src/server/` |
+| `run: safari` | The job `safari` of `Browsers` on the macOS runner, as a start by hand with `safari_only`; it does not write `bench-results` | the choice of the renderer, the workers or the canvas |
+| `run: interact` | The jobs `browser-interact-main`, `browser-interact-main-slow` and `browser-interact-worker` of `CI` | a check of `test/interact.mjs`, or a fix of a check that fails in some runs |
+| `run: host` | The jobs `browser-host-main` and `browser-host-worker` of `CI` | a check of `test/host.mjs`, `test/vue.mjs`, `test/react.mjs` or `test/loading.mjs` |
+| `run: firefox` | The job `tests` of `Browsers` in Firefox on Linux, macOS and Windows, as a start by hand with `only_browser`; it does not write `bench-results` | a change that can behave differently in Firefox |
+| `run: webkit` | The same in WebKit | a change that can behave differently in WebKit |
+
+The workflow removes the label when it starts, so each time the label is added starts one run; add it again after a
+new push. A label adds nothing to the required checks: its checks are named `run render / render`,
+`run safari / safari`, `run interact / browser-interact-main` and so on, and its runs have concurrency groups of their own, so they neither cancel `CI` nor stand in
+for `checks`, `browser` or `render`. The jobs run on the merge of the pull request with `main`. Only a branch of this
+repository runs them. Add a label with `gh api repos/map-jr/map-jr-gl/issues/<number>/labels -f 'labels[]=run: render'`.
+
 ### Where a check of `test/interact.mjs` goes
 
 `test/interact.mjs` runs the checks of the files of `test/interact/`, one file for each area (#1864). An area is a
@@ -704,6 +759,14 @@ areas that it names, also through `node scripts/agents/suite.mjs test/interact.m
 with `--area` has no floor of results. A run that fails ends with the line `AREAS-FAILED: <areas>` (the areas that printed a
 FAIL, or `all` when a failure belongs to no area, such as the floor). The second run of the CI job (#3053) runs only
 those areas; with `all`, or with no such line (a crash), it runs the whole suite again.
+
+On a loaded runner, the watch of a map can move a slow but working engine worker to the main thread (E798, #4549), and
+each later map of that page then starts on the main thread (#4196). In `test/interact.mjs` and `test/host.mjs`, a check
+named `[worker]` during which such a move came fails, and its detail names the move (`test/worker-moves.mjs`). A check
+that moves a map on purpose on a page of its own calls `moves.expect(page)`. In `test/interact.mjs`, the next area then
+runs on a new page. The area `raster` runs each block of its checks in the worker renderer through `fresh`
+(`freshRuns` in `test/worker-moves.mjs`, #3612): a block in which a map moved runs again, with three runs at most in
+all, and the next run and the later blocks of the area use a new page of the demo (#4679).
 
 A new check goes into the file of its feature, next to the checks of the same feature. An area does not depend on
 what another area did on its page, because `--area` and the page after a failure start it on a new page: a check that
@@ -756,8 +819,10 @@ the browser and render jobs, because the squash merge puts on `main` the tree th
 `pnpm test:consistency` (`scripts/check-consistency.mjs`) fails when a field of the description has no Vue prop or no
 documentation, when a field, a member, an export or an event of the main API is not in its page of `docs/reference/`,
 when an example lacks one of its seven forms, when no document names an entry of the package, when a link between
-documents is broken, when a number of a text or of a kind of check in `src/page/mistakes.ts` is taken twice, or when a
-document, a script or a file of `src/` names a path `src/….ts` that does not exist (#104).
+documents is broken, when a number of a text or of a kind of check in `src/page/mistakes.ts` is taken twice, when a
+document, a script or a file of `src/` names a path `src/….ts` that does not exist (#104), or when a file of `src/engine/`, `src/tiles/`,
+`src/style/`, `src/labels/` or `src/geo/` imports a value (not a type) from `src/page/`, `src/controls/` or `src/compat/`, or a file
+other than `src/maplibre-compat.ts` imports a value from `src/compat/` (#3048).
 
 The same command runs `node scripts/docs-lint.mjs --strict`, which fails on any finding in the user docs (a table
 cell of more than 200 characters, a block without its import, a line of code that is too long, a broken link).
@@ -813,17 +878,15 @@ A document that is not a page of the user docs has one place, by its kind. `pnpm
 | Kind | Place |
 |---|---|
 | A fault, a decision or a short proposal | Its issue. The body is the current state. |
-| A design that is too long for an issue | `docs/development/design/<issue>-<name>.md`. The pull request that adds it names the issue. |
+| A design | The body of its issue. A design with several parts goes into a tracking issue, with one issue for each part. It is never a file. |
 | Measurements or a triage table | The pull request. A table that a script or a page of `docs/` reads is a file of `docs/development/`. |
 | A note for contributors (a tool, a process, a format) | `docs/development.md`, or a file of `docs/development/` when it is longer than a section. |
 | The state of a coordinator, or a handoff | The coordination issue. It is never a file. |
 | Scratch (a draft, a log, a plan of one session) | The scratchpad of the session or `.cache/agents/`. It is never committed. |
 | A lesson for agents | A section of `docs/agents/coordinating.md` or `docs/agents/worker-brief.md`. `docs/agents/` gets no new file. |
 
-A design is deleted when its feature ships. The pull request that ships the last part moves what stays true into
-`docs/reference/` and `docs/development.md`, and deletes the file; the history is in git and in the issue. A design
-whose issue is closed as not planned is deleted in the pull request that closes it. After a batch, the coordinator
-lists the files of `docs/development/design/` and files an issue for each one whose issue is closed.
+When a feature ships, its pull request moves what stays true from the design into `docs/reference/` and
+`docs/development.md`.
 
 A new markdown file at the root of `docs/`, a new folder of `docs/` and a new file of `docs/agents/` need the owner,
 because each one changes the lists of `scripts/docs-places.mjs`.
@@ -893,23 +956,56 @@ owner when a case is unclear.
 
 To show the owner a branch on a phone, link to the preview of the docs site of its pull request, where
 possible with the code to try in the playground. The workflow `Docs site` builds a preview for each pull request
-with the library of that pull request, and its comment on the pull request gives the address
-(`https://pr-<number>-map-jr-site.belabor.workers.dev`).
+that changes a file of the site, with the library of that pull request, and its comment on the pull request gives
+the address (`https://pr-<number>-map-jr-site.belabor.workers.dev`). For a pull request that changes only `src/`, add
+the label `preview` (`gh pr edit <number> --add-label preview`): the workflow then builds the preview at once and
+again after each push, until the label is removed.
 - Write the code to try as a module of the playground (imports from `@map-jr/map-jr-gl` or the compat entry, a map
   in the element with the id `map`), then `node scripts/agents/play-link.mjs <file> --pr <number>` prints the link to
   `/play` of the preview with that code in it. Without `--pr`, the link goes to `https://map-jr.org/play`.
 - Say in the message what to try on the phone, step by step.
 - The pages of the demo (`/?sky&pitch=85`, `/bench`) are not on the docs site. For those, the owner runs the demo on
-  the Mac and opens it through a quick tunnel (`cloudflared tunnel --url http://localhost:8000`). A cloud session cannot
-  open a tunnel: its network does not reach the tunnel servers (tried on 2026-11-24).
+  the Mac with https and opens it on the phone over the local network (see the next section). A cloud session cannot
+  reach the owner's network.
 - A phone measures over https. Safari on iOS 27 runs JavaScript without the JIT on an http page whose address is not
   `localhost` (WebKit bug 324968), and the sky scenario then gave 44 / 40 / 57 fps instead of 60 / 60 / 60 on an
-  iPhone 12 mini (#3069). Use the tunnel (it is https) or `https://map-jr.org/bench/`. The results of the page say
+  iPhone 12 mini (#3069). Use the https server of the demo (next section) or `https://map-jr.org/bench/`. The results of the page say
   "secure context: no" for an http page, and `test/bench/webdriver.mjs` stops with a `[bench]` message for a phone
   on an http address.
 
+### Opening the demo on a phone over https
+
+The demo server serves https with a certificate of a local certificate authority. Each phone installs that authority
+once, and then opens the demo and `/bench` from the Mac over the Wi-Fi, with no public tunnel.
+
+1. Create the certificates on the Mac: `node scripts/local-ca.mjs`. The script writes into `~/.map-jr-dev-ca/`
+   (`--dir` or `MAP_JR_DEV_CA` changes the folder; a folder inside the repository is refused):
+   - `ca.crt` and `ca.key`: the authority, valid for 824 days. A second run keeps it, so that the phones keep trusting
+     it. `--force-ca` makes a new one, which each phone must then install again.
+   - `ca.mobileconfig`: `ca.crt` as a configuration profile for iOS.
+   - `server.crt` and `server.key`: the certificate of the server, valid for 824 days (iOS accepts at most 825),
+     for `localhost`, `127.0.0.1`, the IPv4 addresses of the Mac on its networks and its `.local` name. Run the script
+     again when the Mac gets another address on the Wi-Fi: it makes this certificate again and keeps the authority.
+
+   The script prints the commands and the addresses of the next steps.
+2. Start the demo with the certificate:
+   `HTTPS_CERT=~/.map-jr-dev-ca/server.crt HTTPS_KEY=~/.map-jr-dev-ca/server.key pnpm demo`. The server keeps http on
+   port 8080 and adds https on port 8443 (`PORT` and `HTTPS_PORT` change them). Both listen on every interface. The
+   http server also serves the public certificate of the authority at `/ca.crt` and `/ca.mobileconfig` (from
+   `ca.crt` next to `HTTPS_CERT`, or the file that `HTTPS_CA` names). It never serves a key.
+3. Install the authority on each phone, which is on the same Wi-Fi as the Mac:
+   - iPhone: open `http://<address of the Mac>:8080/ca.mobileconfig` in Safari and allow the download. Then go to
+     Settings > General > VPN & Device Management, choose "Map Jr. GL development CA", and install it. Then go to
+     Settings > General > About > Certificate Trust Settings and turn on full trust for it.
+   - Android: open `http://<address of the Mac>:8080/ca.crt` in Chrome. Then go to Settings > Security >
+     More security settings > Encryption & credentials > Install a certificate > CA certificate, and choose the file.
+     The names of the menus differ between makers.
+4. Open `https://<address of the Mac>:8443/bench` on the phone (or `https://<name>.local:8443/bench`). The results of
+   the page say "secure context: yes". `test/bench/webdriver.mjs` takes the same address in `BENCH_URL`.
+
 The workflow `Browsers` can run Safari itself on a macOS runner, but only when it is started by hand (the inputs
-`safari`, `safari_only` and `simulator`). Start it when a change touches the choice of
+`safari`, `safari_only` and `simulator`) or by the label `run: safari` of a pull request (see "Jobs started by a
+label"). Start it when a change touches the choice of
 the renderer, the workers or the canvas, and read its results before you ask the owner to test in Safari. On that
 runner the worker renderer loads but takes several seconds to reach `idle` (5.8 s against 1.25 s on the main
 thread on 2026-11-14), while an iPhone shows no such gap, and the frame rates mean little: a slow or failing worker

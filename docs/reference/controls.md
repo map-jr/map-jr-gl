@@ -77,6 +77,9 @@ compass changes the bearing. With `visualizePitch: true`, the compass tilts with
 it changes the pitch. The zoom in button is
 disabled at the largest zoom level of the map, and the zoom out button at the smallest.
 
+While the camera follows a live point ([`follow`](description.md#follow-and-onfollowend)), the buttons and the compass
+zoom and turn the map around the point and keep the follow.
+
 The compass turns with the roll of the camera as well as with the bearing, as in MapLibre GL JS. With
 `visualizeRoll: false`, it turns with the bearing only.
 
@@ -133,8 +136,12 @@ Creates a button that moves the map to the position of the user.
 geolocate(options?: GeolocateOptions): ControlSpec
 ```
 
-When the browser returns a position, the map moves to it and zooms in to `zoom`. A map that is zoomed in further
-keeps its zoom. The map fires these events of [`MapEvents`](events.md#mapevents), which `map.listen` receives:
+When the browser returns a position, the map moves to it. With `zoom`, the map zooms in to that level, and a map that is
+zoomed in further keeps its zoom. Without `zoom`, which has no default value, the map fits the circle of the accuracy of
+the position (`coords.accuracy`) to a zoom of at most 15, so a position with an accuracy of 50 m gives zoom 15 and one
+of 2000 m gives a lower zoom, about 13.
+
+The map fires these events of [`MapEvents`](events.md#mapevents), which `map.listen` receives:
 
 | Event | Fields |
 |---|---|
@@ -143,15 +150,43 @@ keeps its zoom. The map fires these events of [`MapEvents`](events.md#mapevents)
 
 For a position outside of [`maxBounds`](description.md#maxbounds), the map does not move and fires no event.
 
+With `trackUserLocation: true`, a click turns tracking on, and the map moves to the position and locks on it. The map
+draws the position as a point of a [`live`](description.md#live) source, in the canvas and not as page elements, so
+the image of `toBlob` has it:
+
+- The dot is blue, 15 px wide, with a white ring. It is gray while the browser reports an error.
+- The accuracy circle has a radius of `coords.accuracy` in meters, and it lies flat on the map.
+- Each new position glides from the last one in 1 second.
+
+While tracking is locked, the center of the camera follows the dot, as [`follow`](description.md#follow-and-onfollowend)
+does, and the map stays idle. The first position moves the camera with `zoom` or the fit of the accuracy circle, and
+later positions move only the center, so the lock keeps the zoom of that first move. Zoom, bearing and pitch stay free.
+
+A drag, a camera move by `moveTo` and any other move of the center end the lock. The button then shows the state
+"background", and the dot glides to each new position while the camera stays. A click locks on the position again,
+and the next click turns tracking off and removes the dot. With `showUserLocation: false`, the map draws neither the
+dot nor the circle, and the camera still follows the position.
+
+A pinch near the dot keeps the lock and zooms around the dot, as a pinch near the point of
+[`follow`](description.md#follow-and-onfollowend) does.
+
+The control adds the source `map-jr-geolocate` and the circle layers `map-jr-geolocate-accuracy`,
+`map-jr-geolocate-shadow` and `map-jr-geolocate-dot` on top of the layers of the style while tracking is on, and adds
+them again after a new style. A layer of `layers` that the map adds later is drawn above them.
+
+The camera follows one live point at a time. When the lock takes the camera from a `follow` of the description, the map
+calls `onFollowEnd` of the description. When a `follow` of the description takes the camera from the lock, the button
+leaves the state "active" and shows "background".
+
 ### `GeolocateOptions`
 
 <!-- ref:GeolocateOptions:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `zoom` | `number` | `14` | The zoom level that the map moves to when it finds the position. |
+| `zoom` | `number` | | The zoom level that the map moves to when it finds the position. |
 | `positionOptions` | `PositionOptions` | | The options that the control passes to `navigator.geolocation`. |
 | `trackUserLocation` | `boolean` | `false` | Whether the button turns tracking of the position on and off, instead of moving the map once. |
-| `showUserLocation` | `boolean` | `true` | Whether the map shows a dot at the position of the user while it tracks the position. |
+| `showUserLocation` | `boolean` | `true` | Whether the map draws a dot at the position of the user and a circle of its accuracy while it tracks the position. |
 <!-- ref:GeolocateOptions:end -->
 
 ## `terrain()`
@@ -281,7 +316,7 @@ const map = createMap('map', {
 |---|---|---|
 | `center`, `zoom` | `Position`, `number` | The center and the zoom of the pictures, both together. Without them, the pictures show the area of the shorter side of the map around its center: see "What the pictures show" below. |
 | `style` | `(style: StyleSpecification, entry: StyleEntry) => StyleSpecification \| void` | Changes the style of a picture only. It gets a copy of the style of the entry with absolute URLs, and changes it in place or returns another style. The map keeps the style of the entry. |
-| `ssr` | `boolean` | Applies the overrides of `metadata["map-jr:ssr"]` of each layer to the pictures, before `style`: `hidden`, `filter`, `minzoom`, `maxzoom`, `paint` and `layout`. Default `true`. |
+| `firstView` | `boolean` | Applies the overrides of `metadata["map-jr:first-view"]` of each layer to the pictures, before `style`: `hidden`, `filter`, `minzoom`, `maxzoom`, `paint` and `layout`. Default `true`. |
 
 The pictures request their styles and tiles with the protocols of [`addProtocol`](exports.md#addprotocol) and the
 `transformRequest` of the description. The picture of a `{light, dark}` entry uses `light` for the button "Light"
@@ -300,7 +335,7 @@ A picture that takes more than 20 seconds to draw ends with no warning, and its 
 A `preview` with `center` and no `zoom`, or `zoom` and no `center`, warns, and the pictures show the view of the map.
 
 In the official styles, the overrides hide most labels, the buildings and most roads at zoom 14, and the dark style
-draws as an almost even dark area. The overrides also make the pictures faster to draw. With `ssr: false`, the
+draws as an almost even dark area. The overrides also make the pictures faster to draw. With `firstView: false`, the
 pictures show the full style.
 
 This example hides the labels and the icons of the pictures:

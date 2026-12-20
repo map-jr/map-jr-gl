@@ -74,20 +74,21 @@ test('centerElevation keeps the height of the center, as in the map', async () =
 
 test('the center is on the ground at the level of the elevation tiles that the map reads (#3586)', async () => {
     // Each level of the elevation tiles is flat at 100 m for each level (level 11 at 1100 m), so that the height of the center
-    // says which level was read. At zoom 12.5 the map reads level 11 (`demLevel`), and a pitched view asks for no level above 12
-    // (the nearest ground tiles are of level 13). Before, the server read level 13 at this view.
-    // Where the source has no tile of level 11 (404), level 10 stands in, as in the map.
-    for (const missing of [null, 11]) {
+    // says which level was read. At zoom 12.5 and pitch 50 the cover at the center has level 13 once the heights are known
+    // (`coverLevel` of the engine with `heightAt`), so the map reads level 12 (`demLevel`). The first choice of the server has
+    // no heights and gives 12 there, which read level 11 before #4860. A pitched view asks for no level above 12.
+    // Where the source has no tile of level 12 (404), level 11 stands in, as in the map.
+    for (const missing of [null, 12]) {
         const levels = new Set<number>();
         const flatFetch = (async (input: RequestInfo | URL) => {
             const z = +/(\d+)\/\d+\/\d+\.png$/.exec(String(input))![1], e = 100 * z + 32768;
             levels.add(z);
             return z === missing ? new Response('', {status: 404}) : new Response(png(8, 8, () => [Math.floor(e / 256), e % 256, 0]) as BodyInit);
         }) as typeof fetch;
-        const at = {...view, zoom: 12.5, fetch: flatFetch}, want = missing ? 1000 : 1100;
+        const at = {...view, zoom: 12.5, fetch: flatFetch}, want = missing ? 1100 : 1200;
         const ground = circleY((await renderToSVG(at)).svg), held = circleY((await renderToSVG({...at, centerElevation: want})).svg);
         assert.ok(Math.abs(held - ground) < 0.01, `center on the ground ${ground}, center at ${want} m ${held}`);
-        assert.ok(Math.max(...levels) <= 12 && levels.has(11), `levels ${[...levels]}`);
+        assert.ok(Math.max(...levels) <= 12 && levels.has(12 - +!!missing), `levels ${[...levels]}`);
     }
 });
 
@@ -262,7 +263,7 @@ test('a fill and a line behind a mountain are hidden where the mountain covers t
     }
 });
 
-test('a circle and a label behind a mountain are left out, and those in front of it and beyond it are drawn', async () => {
+test('a circle and a label behind a mountain are left out, and those in front of it and beyond it are drawn (#4588)', async () => {
     // Points 150 m, 300 m and 450 m behind the top of the mountain, seen from the south, are covered by it (see the test
     // above); a point on the near slope and a point 2.4 km behind the top are not. Each point has a circle and a label.
     const pt = (lat: number, k: string) => ({type: 'Feature', properties: {k}, geometry: {type: 'Point', coordinates: [10, lat]}});
@@ -272,6 +273,9 @@ test('a circle and a label behind a mountain are left out, and those in front of
     for (const v of [{pitch: 65}, {pitch: 70, width: 600}]) {
         const {svg} = await renderToSVG({...view, ...v, style: behind, fetch: demFetch});
         assert.equal(svg.match(/<circle [^>]*fill="#0000ff"/g)?.length, 2, `${JSON.stringify(v)}: ${svg.match(/<circle [^>]*>/g)}`);
-        assert.deepEqual([...svg.matchAll(/<text[^>]*>([^<]*)</g)].map(m => m[1]).sort(), ['Far', 'Near'], JSON.stringify(v));
+        // (As in MapLibre GL JS, a label a little behind the ground at its pixel is drawn faint: B1 can be, at most at 0.9.)
+        const texts = [...svg.matchAll(/<text([^>]*)>([^<]*)</g)].map(m => [m[2], +(/fill-opacity="([\d.]+)"/.exec(m[1])?.[1] ?? 1)] as const);
+        assert.deepEqual(texts.filter(t => t[1] > 0.9).map(t => t[0]).sort(), ['Far', 'Near'], JSON.stringify([v, texts]));
+        assert.ok(texts.every(t => t[0] !== 'B2' && t[0] !== 'B3'), JSON.stringify([v, texts]));
     }
 });

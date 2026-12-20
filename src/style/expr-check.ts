@@ -456,6 +456,6 @@ export function expressionErrors(e: unknown, code: string, layout?: boolean | 'f
     if (curve(e).startsWith('interpolate') && !flags.includes('i')) return one('"interpolate" expressions cannot be used with this property');
     if (layout === 'cluster' && (n.z || n.s)) return one('"zoom" and "feature-state" expressions are not supported with cluster properties.');
     if (layout && n.s) return one(`"feature-state" data expressions are not supported with ${layout === true ? 'layout properties' : 'filters'}.`);
-    if (n.c && layout !== 'symbol filter') return one('"pitch" and "bearing" expressions are only supported in symbol layer filters.');
+    if (n.c && layout !== 'symbol filter') return one('"pitch", "bearing" and "distance-from-camera" expressions are only supported in symbol layer filters.');
     return [];
 }

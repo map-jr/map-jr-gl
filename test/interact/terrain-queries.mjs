@@ -45,10 +45,68 @@ export default async function terrainQueries({page, mode, decodes}) {
         }, mode);
         check(`[${mode}] 3D terrain: a circle behind a ridge is hidden, and a circle in front of it is whole (#1430)`, r.behind === 0 && r.front > 1100, JSON.stringify(r));
     }
+    // #4104: a marker behind the same ridge takes `occludedOpacity` of overlay() in the main API (here 0.5, and 1 after
+    // patch), and `opacityWhenCovered` (default 0.2) of the compat Marker, as in MapLibre GL JS. A marker in front of the
+    // ridge keeps its full opacity. (Before #4104 3D terrain covered no marker: all four were 1.) The elevation tiles under
+    // the markers (the quarter east and south of lng 0, lat 0) come 1.5 s after the others: until they arrive the height of
+    // the markers is not known, and the marker in front stays whole all the time (`frontMin`; it took 0.5 then, #4386).
+    if (!decodes) skip(`[${mode}] 3D terrain: a marker behind a ridge takes occludedOpacity (main API) and opacityWhenCovered (compat), one in front is whole (#4104)`, 'no OffscreenCanvas in the page or in workers');
+    else {
+        const r = await page.evaluate(async renderer => {
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js'), main = await import('/dist/map-jr-gl.js'), proto = 'ridgemarker' + renderer;
+            const ridge = async p => {
+                const [z, x, y] = p.url.split('://')[1].split('/').map(Number);
+                if (2 * x >= 2 ** z && 2 * y >= 2 ** z) await new Promise(r => setTimeout(r, 1500));
+                const c = new OffscreenCanvas(256, 256), g = c.getContext('2d'), img = g.createImageData(256, 256);
+                for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) {
+                    const lng = (x + (i + 0.5) / 256) / 2 ** z * 360 - 180, v = 1000 + 1500 * Math.exp(-(((lng - 0.01) / 0.003) ** 2)) + 32768, k = (j * 256 + i) * 4;
+                    img.data[k] = Math.floor(v / 256); img.data[k + 1] = Math.floor(v % 256); img.data[k + 2] = Math.round(v % 1 * 256); img.data[k + 3] = 255;
+                }
+                g.putImageData(img, 0, 0);
+                return {data: await (await c.convertToBlob({type: 'image/png'})).arrayBuffer()};
+            };
+            compat.addProtocol(proto, ridge); main.addProtocol(proto, ridge);
+            const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: [proto + '://{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, maxzoom: 12}},
+                terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+            const view = {center: [0, 0], bearing: 90, zoom: 14, pitch: 80}, box = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:700px;z-index:60'}));
+            const opacity = el => getComputedStyle(el).opacity, frame = () => new Promise(r => requestAnimationFrame(() => r()));
+            // (Waits for the values of both markers together: the ridge has its height when its elevation tile has arrived, and
+            // the marker in front can be covered for a moment while only some elevation tiles have arrived.)
+            const until = async (f, want) => { let v; for (let t = 0; t < 100; t++) { v = f(); if (v === want) break; await new Promise(r => setTimeout(r, 100)); } return v; };
+            const out = {};
+            {
+                const el = box(), map = main.createMap(el, {style, renderer, initialView: view});
+                try {
+                    const [behind, front] = [0, 1].map(() => Object.assign(document.createElement('div'), {style: 'width:20px;height:20px;background:red'}));
+                    let frontMin = 1;
+                    const seen = new MutationObserver(() => { frontMin = Math.min(frontMin, +(front.style.opacity || 1)); });
+                    seen.observe(front, {attributes: true, attributeFilter: ['style']});
+                    const o = map.overlay(behind, {lngLat: [0.02, 0], occludedOpacity: 0.5}); map.overlay(front, {lngLat: [0, 0], occludedOpacity: 0.5});
+                    out.main = (await until(() => opacity(behind) + ',' + opacity(front), '0.5,1')).split(',');
+                    seen.disconnect(); out.frontMin = frontMin;
+                    o.patch({occludedOpacity: 1}); await frame();
+                    out.patched = opacity(behind);
+                } finally { map.destroy(); el.remove(); }
+            }
+            {
+                const el = box(), map = new compat.Map({container: el, style, ...view, renderer, attributionControl: false});
+                try {
+                    const behind = new compat.Marker().setLngLat([0.02, 0]).addTo(map), front = new compat.Marker().setLngLat([0, 0]).addTo(map);
+                    out.compat = (await until(() => [opacity(behind.getElement()), opacity(front.getElement()), behind.getElement().classList.contains('maplibregl-marker-covered')].join(), '0.2,1,true')).split(',').map(v => v === 'true' || v);
+                } finally { map.remove(); el.remove(); }
+            }
+            return out;
+        }, mode);
+        check(`[${mode}] 3D terrain: a marker behind a ridge takes occludedOpacity (main API) and opacityWhenCovered (compat), one in front is whole (#4104)`,
+            JSON.stringify(r) === '{"main":["0.5","1"],"frontMin":1,"patched":"1","compat":["0.2","1",true]}', JSON.stringify(r));
+    }
     // #2946, #2952: the camera, the queries and the first elevation requests use the level that the mesh of the ground draws
     // from (one level above the ground tile). The terrain has ridges of about 2 pixels of a tile of level 11, so that each level
-    // has other heights. At zoom 12.5 and pitch 60, the height at the center is that of the bilinear read of the tile of level 11
-    // (not of a deeper level), the center has that height when the map is idle and not 0 (the elevation tiles of level 11 and the levels above it (coarser ones) come 800 ms late), and no elevation tile of a level above 12 is requested: the nearest ground tiles are of level 13 and read level 12, and the tiles of the level of the view (13 there) that `demFirst` asked for before are not read.
+    // has other heights. At zoom 12.5 and pitch 60, the ground tile at the center is of level 13, as the tile of MapLibre GL JS
+    // there is (#4849), so the height at the center is that of the bilinear read of the tile of level 12. The center has that
+    // height when the map is idle (the elevation tiles of level 12 come 800 ms late, and the coarser ones at once), and no
+    // elevation tile of a level above 12 is requested: the tiles of the level of the view (13 there) that `demFirst` asked for
+    // before are not read.
     if (!decodes) skip(`[${mode}] 3D terrain: the height at the center and the requested tiles are those of the level that the mesh reads (#2946, #2952)`, 'no OffscreenCanvas in the page or in workers');
     else {
         // The code of 3D terrain arrives 1.5 s late, so that the requests that the map makes before it has it (`demFirst`) are the same in each run.
@@ -65,8 +123,8 @@ export default async function terrainQueries({page, mode, decodes}) {
             mod.addProtocol(proto, async p => {
                 const [z, x, y] = p.url.split('://')[1].split('/').map(Number), c = new OffscreenCanvas(256, 256), g = c.getContext('2d'), img = g.createImageData(256, 256);
                 asked.set(z, (asked.get(z) ?? 0) + 1);
-                // The tiles that the mesh reads come after the deeper ones, so that the center must wait for them (#820, #3056, #2946).
-                if (z <= 11) await new Promise(r => setTimeout(r, 800));
+                // The tiles that the mesh reads at the center come after the coarser ones, so that the center must wait for them (#820, #3056, #2946).
+                if (z === 12) await new Promise(r => setTimeout(r, 800));
                 for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) {
                     const q = Math.round((f(lngAt(z, x, i + 0.5), latAt(z, y, j + 0.5)) + 32768) * 256), k = (j * 256 + i) * 4;
                     img.data[k] = q >> 16; img.data[k + 1] = (q >> 8) & 255; img.data[k + 2] = q & 255; img.data[k + 3] = 255;
@@ -81,12 +139,12 @@ export default async function terrainQueries({page, mode, decodes}) {
             try {
                 await new Promise((r, j) => { map.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "3D terrain: the height at the center and the requested tiles are those of the level that the mesh reads"')), 30000); });
                 const atIdle = map.getCenterElevation();
-                // The bilinear read of the tile of level 11 at the center, as the mesh reads it.
-                const n = 2 ** 11, mx = (center[0] + 180) / 360, my = (1 - Math.log(Math.tan(Math.PI / 4 + center[1] * Math.PI / 360)) / Math.PI) / 2;
+                // The bilinear read of the tile of level 12 at the center, as the mesh reads it.
+                const n = 2 ** 12, mx = (center[0] + 180) / 360, my = (1 - Math.log(Math.tan(Math.PI / 4 + center[1] * Math.PI / 360)) / Math.PI) / 2;
                 const tx = Math.floor(mx * n), ty = Math.floor(my * n), fx = (mx * n - tx) * 256 - 0.5, fy = (my * n - ty) * 256 - 0.5, x0 = Math.floor(fx), y0 = Math.floor(fy), ax = fx - x0, ay = fy - y0;
-                const cl = v => Math.min(255, Math.max(0, v)), H = (i, j) => f(lngAt(11, tx, cl(i) + 0.5), latAt(11, ty, cl(j) + 0.5)); // (a read past the edge of the tile takes the sample on the edge)
+                const cl = v => Math.min(255, Math.max(0, v)), H = (i, j) => f(lngAt(12, tx, cl(i) + 0.5), latAt(12, ty, cl(j) + 0.5)); // (a read past the edge of the tile takes the sample on the edge)
                 const want = (H(x0, y0) * (1 - ax) + H(x0 + 1, y0) * ax) * (1 - ay) + (H(x0, y0 + 1) * (1 - ax) + H(x0 + 1, y0 + 1) * ax) * ay;
-                // The height reaches the value that is wanted (the elevation tile of level 11 is loaded) for up to 10 s.
+                // The height reaches the value that is wanted (the elevation tile of level 12 is loaded) for up to 10 s.
                 let got = null;
                 for (let t = 0; t < 50; t++) { got = map.queryTerrainElevation(center); if (got !== null && Math.abs(got - want) < 0.05) break; await new Promise(r => setTimeout(r, 200)); }
                 return {got, want, atIdle, requests: [...asked.values()].reduce((a, b) => a + b, 0), levels: Object.fromEntries([...asked].sort((a, b) => a[0] - b[0]))};
@@ -95,6 +153,35 @@ export default async function terrainQueries({page, mode, decodes}) {
         await fresh.close();
         check(`[${mode}] 3D terrain: the height at the center and the requested tiles are those of the level that the mesh reads (#2946, #2952)`,
             r.got !== null && Math.abs(r.got - r.want) < 0.05 && Math.abs(r.atIdle - r.want) < 0.5 && Math.max(...Object.keys(r.levels)) <= 12, JSON.stringify(r));
+    }
+    // #4857: queryTerrainElevation reads the elevation tile that is drawn at the point, as MapLibre GL JS does: with a steep
+    // pitch the ground near the horizon is drawn from a coarser level than the center. Each elevation tile here is flat at
+    // 10 m times its level, so a height says which level was read. (The same map in MapLibre GL JS gives 100 at the center and
+    // 80 near the horizon; before the fix it was 90, the level of a tile that was loaded further up.)
+    if (!decodes) skip(`[${mode}] 3D terrain: queryTerrainElevation near the horizon reads the coarser level that is drawn there (#4857)`, 'no OffscreenCanvas in the page or in workers');
+    else {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), proto = 'levels' + renderer;
+            mod.addProtocol(proto, async p => {
+                const z = +p.url.split('://')[1].split('/')[0], c = new OffscreenCanvas(256, 256), g = c.getContext('2d'), img = g.createImageData(256, 256), q = (z * 10 + 32768) * 256;
+                for (let k = 0; k < 256 * 256 * 4; k += 4) { img.data[k] = q >> 16; img.data[k + 1] = (q >> 8) & 255; img.data[k + 2] = q & 255; img.data[k + 3] = 255; }
+                g.putImageData(img, 0, 0);
+                return {data: await (await c.convertToBlob({type: 'image/png'})).arrayBuffer()};
+            });
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:60'}));
+            const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: [proto + '://{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 512, maxzoom: 12}}, terrain: {source: 'dem'},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}]};
+            const map = new mod.Map({container: el, style, center: [7.6586, 45.9763], zoom: 12.4, pitch: 75, renderer, attributionControl: false});
+            try {
+                await new Promise((r, j) => { map.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "3D terrain: queryTerrainElevation near the horizon reads the coarser level"')), 30000); });
+                const at = [map.unproject([400, 300]), map.unproject([400, 20])];
+                // Read when the coarse and the fine tiles are both loaded (the heights are 100 and 80), for up to 10 s.
+                let got = [null, null];
+                for (let t = 0; t < 50; t++) { got = at.map(ll => map.queryTerrainElevation(ll)); if (got[0] === 100 && got[1] === 80) break; await new Promise(r => setTimeout(r, 200)); }
+                return got;
+            } finally { map.remove(); el.remove(); }
+        }, mode);
+        check(`[${mode}] 3D terrain: queryTerrainElevation near the horizon reads the coarser level that is drawn there (#4857)`, r[0] === 100 && r[1] === 80, JSON.stringify(r));
     }
     // #2954: below the `minzoom` of the terrain source (zoom 3, minzoom 5) no elevation tile is requested and the ground is
     // flat, so the map is idle as soon as its other tiles are drawn. Before, it waited 3 s for a center height that never came.

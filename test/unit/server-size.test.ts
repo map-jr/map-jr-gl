@@ -43,3 +43,16 @@ test('line-cap, line-join and line-miter-limit of the style do not add attribute
     const round = (await renderToSVG({style: line({'line-cap': 'round', 'line-join': 'bevel'}), width: 100, height: 100, center: [0, 0], zoom: 2} as any)).svg;
     assert.match(round, /stroke-linecap="round" stroke-linejoin="bevel"/);
 });
+
+test('renderToImage: the device size is a whole number and a quality out of range gets a message (#4261)', async () => {
+    const seen: any[] = [];
+    const recorder = {render: async (_: string, o: any) => { seen.push(o); return new Uint8Array(); }};
+    await renderToImage({rasteriser: recorder, ...view, width: 333, height: 100.6, pixelRatio: 1.5, quality: 80.4} as any);
+    assert.equal(seen[0].width, 500);
+    assert.equal(seen[0].height, 151);
+    assert.equal(seen[0].quality, 80);
+    for (const bad of [500, -1, NaN, '80', Infinity]) {
+        await assert.rejects(renderToImage({rasteriser: recorder, ...view, width: 100, height: 100, quality: bad} as any),
+            {message: /^\[map-jr-gl\] E4261 renderToImage\(\): "quality" is .*\. Pass a number from 0 to 100/}, String(bad));
+    }
+});

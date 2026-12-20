@@ -34,6 +34,33 @@ export default async function lostContext({page, mode, workerCan}) {
             return events;
         });
         check(`[${mode}] a lost WebGL context, compat entry: movestart, move, resize and moveend fire before webglcontextrestored (#3159)`, compat.join() === 'webglcontextlost,movestart,move,resize,moveend,webglcontextrestored', compat.join());
+        // A click while the map starts again reaches it: the input listens again on the new canvas at once (#4721). The page
+        // clicks each few milliseconds from before the loss until the restart has ended, and counts the answers.
+        await page.evaluate(async () => {
+            const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = Object.assign(document.createElement('div'), {id: 'map4721'});
+            el.style.cssText = 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999';
+            document.body.appendChild(el);
+            window.s4721 = {clicks: 0, restored: false};
+            window.m4721 = new Map({container: el, renderer: 'main', fadeDuration: 0, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            m4721.on('click', () => s4721.clicks++);
+            m4721.on('webglcontextrestored', () => { s4721.restored = true; });
+            await new Promise(r => m4721.once('load', r));
+        });
+        // (Synthetic presses and releases on the current canvas every millisecond: the restart has no wait that a mouse of the browser could hit reliably.)
+        await page.evaluate(async () => {
+            const m = m4721;
+            let sent = 0;
+            const timer = setInterval(() => { for (const type of ['pointerdown', 'pointerup']) m.getCanvas().dispatchEvent(new PointerEvent(type, {bubbles: true, pointerId: 7, pointerType: 'mouse', button: 0, buttons: type === 'pointerdown' ? 1 : 0, clientX: 200, clientY: 150})); sent++; }, 1);
+            await new Promise(r => setTimeout(r, 20));
+            m.getCanvas().getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+            for (let i = 0; i < 100 && !s4721.restored; i++) await new Promise(r => setTimeout(r, 20));
+            clearInterval(timer);
+            s4721.sent = sent;
+        });
+        const got4721 = await page.evaluate(() => ({...s4721}));
+        check(`[${mode}] a click while the map starts again after a lost WebGL context reaches the map (#4721)`, got4721.restored && got4721.clicks === got4721.sent && got4721.sent > 5, JSON.stringify(got4721));
+        await page.evaluate(() => { m4721.remove(); document.getElementById('map4721').remove(); });
     }
 
     // A lost WebGL context during an `easeTo`: the new engine runs the animation for the time that is left, so the camera
@@ -69,6 +96,10 @@ export default async function lostContext({page, mode, workerCan}) {
     // machine): the camera still ends at the target, and not where the old engine stopped (#1757). The page is busy for
     // 1500 ms, which is longer than the 1000 ms of the ease: at the loss, or before the loss is seen (`loseContext()`
     // can block that long on software WebGL, so the time of the ease runs out while the old engine still has it).
+    // When the page was blocked before the loss is seen, a frame can run before the event `webglcontextlost`: in WebKit
+    // its time is after the end of the ease, so the old engine ends the ease at the target with `moveend`, and the restart
+    // finds the map at rest, so `resize()` fires `moveend` once more before `webglcontextrestored`, as MapLibre GL JS does
+    // (#3159). In Chromium the time of that frame is from before the block, and the new engine ends the ease (#4047).
     if (mode === 'main') for (const before of [false, true]) {
         const slow = await page.evaluate(async before => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
@@ -87,6 +118,6 @@ export default async function lostContext({page, mode, workerCan}) {
             return out;
         }, before);
         check(`[${mode}] a lost WebGL context during an easeTo and a restart slower than the ease${before ? ', with the page blocked before the loss is seen' : ''}: the camera ends at the target (#1757)`,
-            slow.events.includes('webglcontextrestored') && slow.events.filter(e => e === 'moveend').length === 1 && Math.abs(slow.lng - 20) < 1e-6 && Math.abs(slow.lat - 10) < 1e-6 && Math.abs(slow.zoom - 4) < 1e-6, JSON.stringify(slow));
+            (slow.events.join() === 'webglcontextlost,webglcontextrestored,moveend' || before && slow.events.join() === 'moveend,webglcontextlost,moveend,webglcontextrestored') && Math.abs(slow.lng - 20) < 1e-6 && Math.abs(slow.lat - 10) < 1e-6 && Math.abs(slow.zoom - 4) < 1e-6, JSON.stringify(slow));
     }
 }
