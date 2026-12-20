@@ -2745,6 +2745,22 @@ The canvas source "<id>": the page has no <canvas> with the id "<key>". Give the
 The canvas source "<id>": "canvas" is not a <canvas> element. Give the id of a <canvas> of the page, or the element.
 ```
 
+## E4753
+
+`Warning` `Vue component`
+
+`Production build`
+
+```text
+[map-jr-gl] E4753 https://map-jr.org/e/4753 ssrValue=…
+```
+
+`Development build`
+
+```text
+<MapJr>: the prop "ssr" is <ssrValue>, so the server renders no first view. Write ssr for the first view with its picture, ssr="controls" for the controls and the attribution only, or :ssr="{…}" for options.
+```
+
 ## E654
 
 `Error` `Server renderer`

@@ -452,11 +452,11 @@ const warnedOptions = new Set<string>();
 const RENDER_OPTIONS = ['style', 'colorScheme', 'globalState', 'center', 'zoom', 'bearing', 'pitch', 'maxPitch', 'scaleFactor', 'roll', 'bounds', 'padding', 'fitMaxZoom', 'viewPadding', 'renderWorldCopies', 'maxBounds', 'centerElevation',
     'width', 'height', 'images', 'fontFamily', 'fonts', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'firstView', 'sources', 'layers', 'sprite', 'terrain', 'sky', 'light', 'data', 'fetch', 'timeout', 'requestTimeout',
     'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset', 'precision'];
-const FIRST_VIEW_OPTIONS = [...RENDER_OPTIONS, 'attribution', 'controls', 'locale', 'nonce', 'minZoom', 'maxZoom', 'projection', 'attributionOptions', 'darkModeSelector'];
+const FIRST_VIEW_OPTIONS = [...RENDER_OPTIONS, 'attribution', 'controls', 'locale', 'nonce', 'minZoom', 'maxZoom', 'projection', 'attributionOptions', 'darkModeSelector', 'picture'];
 // ("inlineImages" is not an option of `renderToImage`, but it has its own warning, E1582.)
 const IMAGE_OPTIONS = [...RENDER_OPTIONS, 'rasteriser', 'format', 'quality', 'pixelRatio', 'projection'];
 const ELEMENT_OPTIONS = ['maxPitch', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'firstView', 'fetch', 'timeout', 'requestTimeout', 'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset', 'precision',
-    'width', 'height', 'attribution', 'terrain', 'attributes'];
+    'width', 'height', 'attribution', 'terrain', 'attributes', 'picture'];
 // Objects that a render function made from options that were already checked, so that the inner call does not warn again.
 const checkedOptions = new WeakSet<object>();
 
@@ -619,6 +619,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     if (overProjection?.type != null) full = {...full, projection: overProjection};
     // The `sky` and the `light` of the options take the place of those of the style, and `null` removes them, as in the map (#4136).
     for (const k of ['sky', 'light'] as const) if (o[k] !== undefined) { full = {...full}; if (o[k]) full[k] = o[k]; else delete full[k]; }
+    // Without the picture (`picture: false`, #4753), the render needs the credits of the sources and the view: the data of a GeoJSON
+    // source, which has no credits, is not fetched, and no tile is requested (see below).
+    const noPicture = firstView && (o as FirstViewOptionsBase).picture === false;
+    if (noPicture) full = {...full, sources: Object.fromEntries(Object.entries<any>(full.sources ?? {}).map(([id, s]) => [id, s?.type === 'geojson' && typeof s.data === 'string' ? {...s, data: {type: 'FeatureCollection', features: []}} : s]))};
     // A cache of its own: the data of a GeoJSON source is fetched again for each render, within the limits of that render (#3219).
     const style = await resolveStyle(full, request('source'), base, undefined, undefined, undefined, undefined, new WeakMap());
     // A custom encoding with a factor that is not finite is read as `mapbox`, as in the map (E590 there), with one warning for each source.
@@ -687,6 +691,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // The map keeps its first camera inside `maxBounds` as if it had no padding, and then again with the padding, which
     // comes later (MapLibre GL JS does the same with a padding that `jumpTo` sets after the start).
     if (f.padding) { tr.padding = sides(f.padding) as Transform['padding']; tr.constrain(); }
+    if (noPicture) return {svg: '', parts: undefined as unknown as SVGParts, fonts: [], tiles: [], resources: spriteFiles(style.sprite), attribution: credited(style, layers, tr.zoom), view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll}};
     // The server render draws the flat projections in Mercator (#3208): it warns once per process, as E395 does.
     // (The name in the warning is one of these, never text of the style. Another name is a projection of `addProjection`, flat as `equal-earth` is.)
     const known = ['equal-earth', 'equirectangular', 'albers', 'lambert-conformal-conic'].find(n => text.includes(`"${n}"`));
@@ -1219,11 +1224,25 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // and the sprite at both pixel ratios. (Preload links for the style and the TileJSON files did not make the map idle sooner.)
     const resources: FirstViewResource[] = [];
     for (const f of shaper.files.values()) if (f[3]) resources.push({url: f[3], type: 'Glyphs'});
-    if (style.sprite) for (const {url} of style.sprite[0] === '[' ? JSON.parse(style.sprite) as {url: string}[] : [{url: style.sprite}]) for (const pixelRatio of [1, 2] as const) {
-        for (const [ext, type] of [['.json', 'SpriteJSON'], ['.png', 'SpriteImage']] as const) resources.push({url: url + (pixelRatio > 1 ? '@2x' : '') + ext, type, pixelRatio});
+    resources.push(...spriteFiles(style.sprite));
+    return {svg: joinSVG(parts), parts, fonts: [...(style.fonts ?? []), ...fontFaces(o.fonts)], tiles: urls, resources, attribution: credited(style, layers, tr.zoom), view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll}};
+}
+
+/** The sprite files at both pixel ratios, for `resources` of a first view. */
+function spriteFiles(sprite: string | undefined): FirstViewResource[] {
+    const files: FirstViewResource[] = [];
+    if (sprite) for (const {url} of sprite[0] === '[' ? JSON.parse(sprite) as {url: string}[] : [{url: sprite}]) for (const pixelRatio of [1, 2] as const) {
+        for (const [ext, type] of [['.json', 'SpriteJSON'], ['.png', 'SpriteImage']] as const) files.push({url: url + (pixelRatio > 1 ? '@2x' : '') + ext, type, pixelRatio});
     }
-    // (The credits are those of `getAttributions` of the map: only the sources that a visible layer uses at this zoom, so that they do not change when the map takes over.)
-    return {svg: joinSVG(parts), parts, fonts: [...(style.fonts ?? []), ...fontFaces(o.fonts)], tiles: urls, resources, attribution: [...new Set(Object.entries(style.sources).filter(([id]) => layers.some(l => l.source === id && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)).map(([, s]) => s.attribution?.trim()).filter((a): a is string => !!a).map(cleanCredits).filter(Boolean))], view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll}};
+    return files;
+}
+
+/**
+ * The credits of a render. They are those of `getAttributions` of the map: only the sources that a visible layer uses at this zoom,
+ * so that they do not change when the map takes over.
+ */
+function credited(style: Awaited<ReturnType<typeof resolveStyle>>, layers: CompiledLayer[], zoom: number): string[] {
+    return [...new Set(Object.entries(style.sources).filter(([id]) => layers.some(l => l.source === id && l.visible && zoom >= l.minzoom && zoom < l.maxzoom)).map(([, s]) => s.attribution?.trim()).filter((a): a is string => !!a).map(cleanCredits).filter(Boolean))];
 }
 
 /**
@@ -1290,6 +1309,13 @@ export interface FirstViewOptionsBase extends RenderOptionsBase {
      * A control from `custom()` is left out. Without the option, the first view has a plain element for the credits and no controls.
      */
     controls?: ControlSpec[];
+    /**
+     * Whether the first view has the picture of the view. With `false`, it has only the attribution and, with `controls`, the
+     * controls, with their style sheet: the render reads the style and the TileJSON of its sources for the credits, and requests no
+     * tile and no GeoJSON file. `tiles` of the result is then empty.
+     * @default true
+     */
+    picture?: boolean;
     /** The texts of the controls, as `locale` of the description. It has an effect with `controls`. */
     locale?: Record<string, string> | null;
     /** The nonce of a Content Security Policy with `style-src 'nonce-…'`, for the style sheet of the first view, as `nonce` of the description. Without it, the first view has `style` attributes. */
@@ -1380,12 +1406,15 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
     // requests, so the second one fetches only what the first did not; each has the whole of `timeout`. A warning that both give is written once.
     const told = new Set<string>(), warn = (message: string) => { if (!told.has(message)) { told.add(message); console.warn(message); } };
     const shared: Shared | undefined = auto ? new Map() : undefined;
-    const rootAttrs = `data-map-jr-ssr="" preserveAspectRatio="xMidYMid slice" ${st(o.bounds ? 'p' : 'p' + wh, `position:absolute;${o.bounds ? 'inset:0;width:100%;height:100%' : `left:50%;top:50%;width:max(100%,${o.width}px);height:max(100%,${o.height}px);transform:translate(-50%,-50%)`};max-width:none;max-height:none`)}`;
+    // Without the picture (`picture: false`, #4753), the first view has the controls and the credits only, and no rule of the picture.
+    const picture = o.picture !== false;
+    const rootAttrs = !picture ? '' : `data-map-jr-ssr="" preserveAspectRatio="xMidYMid slice" ${st(o.bounds ? 'p' : 'p' + wh, `position:absolute;${o.bounds ? 'inset:0;width:100%;height:100%' : `left:50%;top:50%;width:max(100%,${o.width}px);height:max(100%,${o.height}px);transform:translate(-50%,-50%)`};max-width:none;max-height:none`)}`;
     const made = await renderView(o, rootAttrs, warn, shared, true);
     let scope = '', rule = '';
     // (A global state `color-scheme` of the options sets both schemes of one style, so the second render would be the first.)
+    // (Without the picture, the second render gives its credits and its files only.)
     if (auto && (o.globalState?.['color-scheme'] == null || isStylePair(o.style))) {
-        const dark = await renderView({...o, colorScheme: 'dark'}, rootAttrs, warn, shared, true), merged = mergeSchemes(made.parts, dark.parts);
+        const dark = await renderView({...o, colorScheme: 'dark'}, rootAttrs, warn, shared, true), merged = picture ? mergeSchemes(made.parts, dark.parts) : {svg: '', dark: ''};
         made.svg = merged.svg;
         made.tiles = [...new Set([...made.tiles, ...dark.tiles])];
         made.resources = [...made.resources, ...dark.resources.filter(r => !made.resources.some(m => m.url === r.url))];
@@ -1402,8 +1431,10 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
     }
     // The ids of the SVG start with `m` and two characters made from its content (1,296 values), so that two maps on one page do not
     // refer to each other's definitions (#3188). A longer name adds a few kilobytes to a large SVG (the decision in #3188).
-    made.svg = scopeIds(made.svg, idPrefix(made.svg));
-    made.svg = `<div data-map-jr-ssr=""${scope} ${st('w', 'position:absolute;inset:0;overflow:hidden')}>${made.svg}</div>`;
+    if (picture) {
+        made.svg = scopeIds(made.svg, idPrefix(made.svg));
+        made.svg = `<div data-map-jr-ssr=""${scope} ${st('w', 'position:absolute;inset:0;overflow:hidden')}>${made.svg}</div>`;
+    }
     // `html` is one `<style>` element with every rule, and then the markup. (Without a `nonce` the sheet is empty, and the positions are `style` attributes.)
     const result = (markup: string, more = ''): FirstViewResult => {
         const css = sheet.join('') + rule + more;
@@ -1448,6 +1479,8 @@ export interface ElementRenderOptions extends Omit<RenderOptionsBase, 'style' | 
     height?: number;
     /** The credits to show, when the server must not take them from the sources of the style. */
     attribution?: string | string[];
+    /** Whether the first view has the picture of the view, as `picture` of `renderFirstView`. `false` renders only the attribution and the controls. @default true */
+    picture?: boolean;
     /**
      * 3D terrain of the first view, as `terrain` of `renderFirstView`. `null` renders the first view flat, while the map keeps the terrain of the
      * description. When it is absent, the first view takes the `terrain` of the description.
