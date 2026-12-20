@@ -548,7 +548,11 @@ export class Engine {
     private placeJob: PlaceJob | null = null;
     /** Whether the map has warned that the text of a view does not fit in the glyph atlas (#3046). */
     private toldGlyphsFull = false;
-    /** The camera of the last placement from an empty atlas that did not fit (see `placeAgain`). */
+    /**
+     * The `resets` of the atlas and the camera of the last placement from an empty atlas that did not fit (see `placeAgain`).
+     * An atlas that has been emptied since does not hold the glyphs of that view, also when a placement while the camera
+     * moves to that view fills it again and sets `keep` (#4954).
+     */
     private fittedCamera = '';
     /**
      * The camera and the layers of the placements that put the glyphs into the atlas since it was last emptied (`at` is
@@ -754,7 +758,7 @@ export class Engine {
 
     /** The atlas keeps the glyphs of the view of `job`, and the text that needs more waits (see `keep` of the atlas). */
     private fitted(job: PlaceJob) {
-        this.atlas.keep = true; this.fittedCamera = job.camera;
+        this.atlas.keep = true; this.fittedCamera = this.atlas.resets + '|' + job.camera;
         if (!this.toldGlyphsFull) {
             this.toldGlyphsFull = true;
             // E3046: The text of every label that the map places at one time must fit in one glyph atlas of 2048 × 2048
@@ -2953,7 +2957,7 @@ export class Engine {
                 // placed again after the stop, or the labels whose glyphs did not fit would wait until the next movement; #3919.
                 // So is the atlas of the same view when its text has changed, by a new style, new data or new tiles: the atlas
                 // holds the glyphs of the old text, and the new text would wait until the camera moves, #4907.)
-                else if (placed && atlas.keep && (job.camera !== this.fittedCamera || f.camera === job.camera && !starts(placed))) { if (!sliced) placed = this.placeAgain(job); else this.placeDirty = true; }
+                else if (placed && atlas.keep && (atlas.resets + '|' + job.camera !== this.fittedCamera || f.camera === job.camera && !starts(placed))) { if (!sliced) placed = this.placeAgain(job); else this.placeDirty = true; }
                 // (An atlas that this placement emptied holds the glyphs of its view. A placement of another view, or of other
                 // text, adds its own.)
                 if (atlas.resets !== f.at) { f.camera = job.camera; f.layers = job.layers; f.at = atlas.resets; } else if (f.camera !== job.camera || f.layers !== job.layers && !(placed && starts(placed))) f.camera = '';

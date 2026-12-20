@@ -8303,7 +8303,10 @@ for (const renderer of renderers) {
 // (Before, the second placement emptied the atlas and filled it again for the same view: the first visit drew about 6950
 // glyphs and a later visit about 3750.) The count is of the calls of `fillText` from `moveTo` until the map is idle there.
 // A later visit can draw a few more than a first one: a placement before the camera counts as stopped draws some glyphs
-// that the next one drops.
+// that the next one drops. Both visits move slowly, so that the placements while the camera moves fill the atlas with
+// glyphs of the view, and they end at the same camera. The atlas of the view between them, whose text fits, does not hold
+// the glyphs of the later visit, and the map fills it again for that view when the camera stops. (Before, it kept the
+// atlas as fitted for that camera: the later visit drew 281 glyphs and left out labels, #4954.)
 {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     try {
@@ -8326,18 +8329,21 @@ for (const renderer of renderers) {
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
             const host = lib.createMap(el, {style, renderer: 'main', initialView: {center: [0, 0], zoom: 12}, attribution: false});
             // (Waits until the state has the new center and is idle, or gives false after 120 s: see the check of #3046.)
-            const go = center => {
-                if (center) host.moveTo({center, zoom: 12});
+            const go = (center, duration) => {
+                if (center) host.moveTo({center, zoom: 12, duration});
                 const there = s => s.idle && (!center || Math.hypot(s.view.center[0] - center[0], s.view.center[1] - center[1]) <= 1e-9);
                 return Promise.race([new Promise(r => { if (there(host.state.get())) r(true); const off = host.state.subscribe(s => there(s), v => { if (v) { off(); r(true); } }); }), new Promise(r => setTimeout(() => r(false), 120000))]);
             };
-            const idles = [await go()], counts = [];
-            for (const center of [[0.03, 0.02], [0, 0], [0.03, 0.02]]) { drawn = 0; idles.push(await go(center)); counts.push(drawn); }
+            const idles = [await go()], counts = [], shown = [];
+            for (const [center, duration] of [[[0.03, 0.02], 4000], [[0, 0]], [[0.03, 0.02], 4000]]) {
+                drawn = 0; idles.push(await go(center, duration)); counts.push(drawn);
+                shown.push((await host.queryFeatures({layers: ['l']})).length);
+            }
             host.destroy(); el.remove();
-            return {idles, first: counts[0], later: counts[2]};
+            return {idles, first: counts[0], later: counts[2], shown: [shown[0], shown[2]]};
         });
-        check('a first visit to text that needs more than the glyph atlas fills the atlas once: it draws no more glyphs than a later visit (#4904)',
-            r.idles.every(Boolean) && r.later > 3000 && r.first <= r.later * 1.1, JSON.stringify(r));
+        check('a first visit to text that needs more than the glyph atlas fills the atlas once: it draws no more glyphs than a later visit, which shows the same labels (#4904, #4954)',
+            r.idles.every(Boolean) && r.later > 3000 && r.first <= r.later * 1.1 && r.shown[0] > 0 && r.shown[1] === r.shown[0], JSON.stringify(r));
     } catch (e) { check('a first visit to text that needs more than the glyph atlas: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
