@@ -285,7 +285,22 @@ jobs:
           key: render-server-fonts-${{ hashFiles('test/conformance/script-fonts.mjs') }}
       - run: node build.mjs
       # (`shell: bash` sets pipefail, so a failing run fails the step and not only `tee`; #1481.)
-      - run: pnpm test:render | tee render.txt
+      # DIAG #3960 (a draft that is not for merge): the widths that measureText gives in this job, and the test under three fontconfigs.
+      - name: Diagnose 3960
+        shell: bash
+        run: |
+          cat /etc/os-release | head -2; fc-match -v sans | grep -E "hint|antialias|rgba|lcdfilter|autohint" || true
+          fc-conflist 2>/dev/null | grep -E "^\+" | head -40 || true
+          for mode in default none slight full; do
+            echo "=== fontconfig: $mode"
+            if [ "$mode" = default ]; then unset FONTCONFIG_FILE; else
+              f="$RUNNER_TEMP/fc-$mode.conf"
+              printf '<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "fonts.dtd">\n<fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><match target="font"><edit name="hinting" mode="assign"><bool>%s</bool></edit><edit name="hintstyle" mode="assign"><const>hint%s</const></edit></match></fontconfig>\n' "$([ $mode = none ] && echo false || echo true)" "$mode" > "$f"
+              export FONTCONFIG_FILE="$f"; fc-match -v sans | grep -E "hintstyle|hinting" || true
+            fi
+            RENDER_DEBUG=1 node test/conformance/render.mjs --filter='^text-field/formatted-grapheme-sections$' --list 2>&1 | grep -E "DIAG|WORSE|BETTER|CHANGED|tests:" || true
+          done
+      - run: pnpm test:render --filter='^text-' | tee render.txt
         shell: bash
       - run: (head -2 render.txt; grep -E '^(WORSE|BETTER|FAIL):' render.txt || true) >> "$GITHUB_STEP_SUMMARY"
         if: always()

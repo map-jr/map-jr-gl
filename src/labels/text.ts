@@ -1094,6 +1094,7 @@ export class GlyphAtlas extends BaseShaper {
                 const m = ctx.measureText(text);
                 this.seen(text);
                 width = m.width / r;
+                console.log('DIAG3960 measure ' + JSON.stringify({text, css, r, w: m.width, l: m.actualBoundingBoxLeft, rt: m.actualBoundingBoxRight, a: m.actualBoundingBoxAscent, d: m.actualBoundingBoxDescent, worker: typeof document === 'undefined'}));
                 left = Math.ceil(m.actualBoundingBoxLeft); top = Math.ceil(m.actualBoundingBoxAscent);
                 gw = Math.max(0, left + Math.ceil(m.actualBoundingBoxRight)); gh = Math.max(0, top + Math.ceil(m.actualBoundingBoxDescent));
                 // Keep only the numbers and font, never the browser's TextMetrics or a place in the atlas.
