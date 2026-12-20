@@ -186,6 +186,19 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
         });
         check('maplibre-compat: addSourceType is exported, resolves, and warns once in the development build (#1925)', r.type === 'function' && r.warns === 1 && r.all === 1, JSON.stringify(r));
     }
+    // #4934: a wrapper that overrides getProjection() as this.style.getProjection() (`@maptiler/sdk`) must not recurse through the style getter.
+    {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
+            class Wrapped extends mod.Map { getProjection() { return this.style.getProjection(); } }
+            const m = new Wrapped({container: el, attributionControl: false, style: {version: 8, sources: {}, layers: [], projection: {type: 'globe'}}}), out = {};
+            try { out.type = m.getProjection()?.type; out.granularity = typeof m.style.projection.subdivisionGranularity.fill.getGranularityForZoomLevel(2); } catch (e) { out.error = e.message; }
+            m.remove(); el.remove();
+            return out;
+        });
+        check('maplibre-compat: the style getter does not recurse into an overridden getProjection, and map.style.getProjection() returns the projection (#4934)', r.type === 'globe' && r.granularity === 'number', JSON.stringify(r));
+    }
     // #3136: fire() leaves the `points` of a custom event as they are when they are not coordinates (mapbox-gl-draw fires
     // `draw.selectionchange` with GeoJSON features), and still turns a list of [x, y] into Points.
     {
