@@ -140,6 +140,26 @@ const line = cells => '|' + cells.map(c => c ? ` ${c} ` : ' ').join('|') + '|';
 const code = text => text.includes('`') ? '`` ' + text + ' ``' : '`' + text + '`';
 const docOf = member => checker.getDocumentationCommentOfSymbol(member).replace(/\s*\n\s*/g, ' ').trim();
 const tagsOf = member => checker.getJsDocTagsOfSymbol(member);
+/**
+ * The TSDoc comment of one overload, read from the text of the source: `{text, tags}` as `docOf` and `tagsOf` give them for the
+ * member, or null when the signature has no comment of its own (the form then takes the comment of the member).
+ */
+const sourceTexts = new Map();
+function ownDoc(handle, node) {
+    if (!node?.getText) return null;
+    const file = String(handle.path);
+    if (!sourceTexts.has(file)) sourceTexts.set(file, readFileSync(file, 'utf8'));
+    const text = sourceTexts.get(file), start = node.end - node.getText().length, lead = text.slice(node.pos, start);
+    const comment = [...lead.matchAll(/\/\*\*([\s\S]*?)\*\//g)].at(-1)?.[1];
+    if (!comment) return null;
+    const lines = comment.split('\n').map(l => l.replace(/^\s*\*? ?/, '').trimEnd()), tags = [];
+    let body = [];
+    for (const l of lines) {
+        const tag = /^@(\w+)\s*(.*)$/.exec(l);
+        if (tag) tags.push({name: tag[1], text: tag[2]}); else if (tags.length) tags.at(-1).text += ' ' + l.trim(); else body.push(l);
+    }
+    return {text: body.join(' ').replace(/\s+/g, ' ').trim(), tags: tags.map(t => ({name: t.name, text: t.text.trim()}))};
+}
 /** The first sentence: up to a full stop that a space and a capital letter or a backtick follow. */
 const firstSentence = text => /^.*?[.!?](?=\s+[A-Z`(]|$)/.exec(text)?.[0] ?? text;
 /** The type as the source writes it, or as the checker prints it where the source has no annotation (a prop of Vue). */
@@ -309,8 +329,14 @@ function table(name, links, page) {
         const label = code(member.name), linked = links.has(key) ? `[${label}](${links.get(key)})` : label;
         const marks = [input && !optional && !method && !readonly ? ' **required**' : '', readonly ? ' (read only)' : ''].join('');
         const fallback = defaultOf(member);
-        const {type, note} = shortType(typeText(member, optional, node, getter), page, self, node), description = withNote(describe(firstSentence(doc), page), note);
-        rows.push(line(input ? [linked + marks, type, fallback ? cell(/^`.*`$/.test(fallback) || /\s/.test(fallback.replace(/'[^']*'/g, '')) ? fallback : code(fallback)) : '', description] : [linked + marks, type, description]));
+        // (A method with overloads has one row for each form, so that the table shows every form, #4372.)
+        const forms = method ? member.declarations.map(d => d.resolve(project)).filter(n => n?.parameters) : [];
+        const formDoc = new Map(member.declarations.map(d => [d.resolve(project), method ? ownDoc(d, d.resolve(project))?.text : null]));
+        if (forms.some(n => !n.body && !formDoc.get(n))) formDoc.clear();
+        for (const form of forms.length > 1 ? forms.filter(n => !n.body) : [node]) {
+            const {type, note} = shortType(typeText(member, optional, form, getter), page, self, form), description = withNote(describe(firstSentence(formDoc.get(form) || doc), page), note);
+            rows.push(line(input ? [linked + marks, type, fallback ? cell(/^`.*`$/.test(fallback) || /\s/.test(fallback.replace(/'[^']*'/g, '')) ? fallback : code(fallback)) : '', description] : [linked + marks, type, description]));
+        }
     }
     return rows.join('\n');
 }
@@ -322,12 +348,19 @@ function method(name, page) {
     // (Each declaration is one signature: an overload, or the method itself. A body of a class is not a signature.)
     const {member} = entry, all = member.declarations.map(d => d.resolve(project)).filter(n => n?.parameters);
     const signatures = all.length > 1 ? all.filter(n => !n.body) : all;
+    // (An overload can have a TSDoc comment of its own: its parameters and its result then come from it, #4438.)
+    // (Only when every form has one: the comment of one form of several is the comment of the method.)
+    const own = new Map(member.declarations.map(d => [d.resolve(project), ownDoc(d, d.resolve(project))]));
+    if (signatures.some(n => !own.get(n))) own.clear();
     if (!signatures.length) return problems.push(`ref:${name}: \`${key}\` is not a method.`), null;
-    const tags = tagsOf(member), doc = docOf(member);
+    const doc = docOf(member);
     if (!doc) problems.push(`ref:${name}: the method has no TSDoc comment.`);
     const flat = text => text.replace(/\s*\n\s*/g, ' ');
     const out = [];
+    // (A form with a comment of its own has its line Returns after its table; the other forms share the one line at the end.)
+    const result = signature => flat(signature.type?.getText() ?? 'void');
     for (const signature of signatures) {
+        const tags = own.get(signature)?.tags ?? tagsOf(member), mine = own.get(signature) && tags.find(t => t.name === 'returns')?.text?.trim();
         const params = signature.parameters.map(p => ({name: p.name.getText(), optional: !!p.questionToken || !!p.initializer, type: p.type ? flat(p.type.getText()) : 'unknown'}));
         out.push('```ts\n' + flat(`${key}(${params.map(p => `${p.name}${p.optional ? '?' : ''}: ${p.type}`).join(', ')}): ${signature.type?.getText() ?? 'void'}`) + '\n```');
         if (params.length) {
@@ -338,10 +371,12 @@ function method(name, page) {
                 return line([code(p.name) + (p.optional ? '' : ' **required**'), type, '', withNote(describe(firstSentence(text), page), note)]);
             }).join('\n'));
         }
+        if (own.get(signature)) out.push(`**Returns:** ${typeCell(result(signature), page, '', signature)}${mine ? '. ' + describe(mine, page) : '.'}`);
     }
-    const returns = tags.find(t => t.name === 'returns')?.text?.trim();
-    const result = flat(signatures[0].type?.getText() ?? 'void');
-    out.push(`**Returns:** ${typeCell(result, page, '', signatures[0])}${returns ? '. ' + describe(returns, page) : '.'}`);
+    if (signatures.some(s => !own.get(s))) {
+        const returns = tagsOf(member).find(t => t.name === 'returns')?.text?.trim();
+        out.push(`**Returns:** ${typeCell(result(signatures[0]), page, '', signatures[0])}${returns ? '. ' + describe(returns, page) : '.'}`);
+    }
     return out.join('\n\n');
 }
 

@@ -6,7 +6,8 @@
  * methods of the renderer: each is called with `fn.call(this, ...)` and reads the members of the renderer (see
  * terrain.ts).
  */
-import {EXTENT, TILE_SIZE, type Transform} from '../geo/geo.ts';
+import {EXTENT, TILE_SIZE} from '../geo/geo.ts';
+import {type EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {SHADERS, VS_COMMON, FS_CLIP_SCREEN, TERRAIN_GLSL, type GLTile, type Scene} from './gl.ts';
 import type {CompiledLayer} from '../style/style.ts';
 import {paintT, colorRamp} from '../style/expr.ts';

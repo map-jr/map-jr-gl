@@ -1,26 +1,29 @@
 // The checks of DOM marker and popup, PMTiles, resize, padding, feature state, setFilter, map events and handlers,
 // dblclick, taps, the time of a click. test/interact.mjs runs them in each renderer, on the page of the demo (see
 // docs/development.md).
-import {check, settle, idle} from './setup.mjs';
+import {check, skip, settle, idle} from './setup.mjs';
+import {noWorkerRender} from '../launch.mjs';
 
-export default async function events({page, mode}) {
+export default async function events({page, mode, workerCan}) {
     // DOM marker and popup with MapLibre's API.
     const dom = await page.evaluate(async () => {
         const {Marker, Popup, Point} = await import('/dist/map-jr-gl-maplibre-compat.js'), m = window.map;
         const marker = new Marker({color: '#c00'}).setLngLat([-74.0065, 40.7085]).setPopup(new Popup({offset: 30}).setText('Hello')).addTo(m);
         marker.togglePopup();
-        const tip = marker.getElement().getBoundingClientRect(), at = m.project([-74.0065, 40.7085]);
+        // The default pin of the compat entry has its tip 35 of 41 pixels from the top of its box, as in MapLibre GL JS (#4312).
+        const box = marker.getElement().getBoundingClientRect(), tip = {left: box.left, right: box.right, bottom: box.top + box.height * 35 / 41}, at = m.project([-74.0065, 40.7085]);
         const open = document.querySelector('.maplibregl-popup-content')?.textContent;
-        // `offset` is a `PointLike`: `{x, y}` moves the marker as `[x, y]` does (#208).
+        // `offset` is a `PointLike`: `{x, y}` moves the marker as `[x, y]` does (#208). It replaces the default offset
+        // [0, -14] of the pin, as in MapLibre GL JS, so the marker moves by [7, -5] - [0, -14] = [7, 9].
         const moved = new Marker({color: '#c00', offset: {x: 7, y: -5}}).setLngLat([-74.0065, 40.7085]).addTo(m), r = moved.getElement().getBoundingClientRect();
-        const shift = [(r.left + r.right) / 2 - (tip.left + tip.right) / 2, r.bottom - tip.bottom], got = moved.setOffset([3, 4]).getOffset(), isPoint = got instanceof Point;
+        const shift = [(r.left + r.right) / 2 - (box.left + box.right) / 2, r.bottom - box.bottom], got = moved.setOffset([3, 4]).getOffset(), isPoint = got instanceof Point;
         moved.remove();
         marker.remove();
         // The popup plays a short closing animation before it is removed. (A slow machine can take longer than the animation.)
         for (let i = 0; i < 30 && document.querySelector('.maplibregl-marker, .maplibregl-popup'); i++) await new Promise(r => setTimeout(r, 100));
         return {dx: Math.abs((tip.left + tip.right) / 2 - at.x), dy: Math.abs(tip.bottom - at.y), shift, got, isPoint, open, gone: !document.querySelector('.maplibregl-marker, .maplibregl-popup')};
     });
-    check(`[${mode}] DOM Marker and Popup`, dom.dx < 1 && dom.dy < 1 && Math.abs(dom.shift[0] - 7) < 1 && Math.abs(dom.shift[1] + 5) < 1 && dom.got.x === 3 && dom.got.y === 4 && dom.isPoint && dom.open.startsWith('Hello') && dom.gone, JSON.stringify(dom));
+    check(`[${mode}] DOM Marker and Popup`, dom.dx < 1 && dom.dy < 1 && Math.abs(dom.shift[0] - 7) < 1 && Math.abs(dom.shift[1] - 9) < 1 && dom.got.x === 3 && dom.got.y === 4 && dom.isPoint && dom.open.startsWith('Hello') && dom.gone, JSON.stringify(dom));
     // #672: a popup `offset` that is `{x, y}`, a `Point` or a point per anchor moves the popup as `[x, y]` does.
     const popOffset = await page.evaluate(async () => {
         const {Popup, Point} = await import('/dist/map-jr-gl-maplibre-compat.js'), m = window.map;
@@ -116,6 +119,43 @@ export default async function events({page, mode}) {
         return {renders, resizes, idle, same: cv.width === size[0] && cv.height === size[1]};
     });
     check(`[${mode}] five calls of resize() for an unchanged size do not draw a frame each`, sameSize.idle && sameSize.resizes === 5 && sameSize.same && sameSize.renders >= 1 && sameSize.renders <= 3, JSON.stringify(sameSize));
+    // #4617: the engine worker reports each frame, and waits for the page's answer, only while a `render` listener
+    // remains. The page answers a report with a number (its time, #4621); this counts the answers over a few repaints after each
+    // way of adding and removing a listener.
+    // (A browser whose worker cannot draw runs the map on the main thread, where no engine worker reports frames; #4674.)
+    if (mode === 'worker' && !workerCan) skip(`[${mode}] the engine stops reporting frames after the last render listener goes by off, once or unsubscribe (#4617)`, noWorkerRender);
+    else if (mode === 'worker') {
+        await idle(page);
+        const answers = await page.evaluate(async () => {
+            const m = window.map, post = Worker.prototype.postMessage, wait = ms => new Promise(r => setTimeout(r, ms));
+            let n = 0;
+            Worker.prototype.postMessage = function (msg, ...rest) { if (typeof msg === 'number') n++; return post.call(this, msg, ...rest); };
+            // (A report that the engine sent before the listener went away, and that the page answers after it, is not a report after
+            // it. On a loaded machine that answer came later than a fixed wait of 100 ms, #4762. So each count first draws one frame and waits for
+            // its `idle`: the page has then had every report of the frames before it, and has answered them. After the repaints, it waits for
+            // `idle` again, so that a report that the engine sends late is counted too. A map that never goes idle is counted after 10 s.)
+            const quiet = async () => { const idle = new Promise(r => m.once('idle', r)); m.triggerRepaint(); await Promise.race([idle, wait(10000)]); await wait(100); };
+            const count = async () => { await quiet(); n = 0; for (let i = 0; i < 8; i++) { m.triggerRepaint(); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); } await quiet(); return n; };
+            const out = {};
+            try {
+                out.none = await count();
+                const a = () => {}, b = () => {};
+                m.on('render', a); m.on('render', b); out.two = await count();
+                m.off('render', a); out.one = await count();
+                m.off('render', b); out.off = await count();
+                // (The first frame after `once` fires the listener, and the page must answer that frame: the worker holds the engine until it does.
+                // The check counts the answers after that frame.)
+                await new Promise(r => { m.once('render', r); m.triggerRepaint(); });
+                out.onceFired = await count();
+                const sub = m.on('render', () => {}); out.sub = await count();
+                sub.unsubscribe(); out.unsubscribed = await count();
+                await m.toBlob(); out.toBlob = await count();
+            } finally { Worker.prototype.postMessage = post; }
+            return out;
+        });
+        check(`[${mode}] the engine stops reporting frames after the last render listener goes by off, once or unsubscribe (#4617)`,
+            answers.two > 0 && answers.one > 0 && answers.sub > 0 && answers.none === 0 && answers.off === 0 && answers.onceFired === 0 && answers.unsubscribed === 0 && answers.toBlob === 0, JSON.stringify(answers));
+    }
     // Padding: with a panel over the left 300px, the map centre is drawn in the middle of what remains.
     const padded = await page.evaluate(async () => {
         const m = window.map;
@@ -131,14 +171,16 @@ export default async function events({page, mode}) {
     // Feature state: set, read back and removed through the API, with tiles rebuilt in the background and no errors.
     // Tiles are built again only when a layer of the source reads feature state. (With the engine on the main thread,
     // the requests to the tile workers leave the page, so the test can count them.)
-    const fs = await page.evaluate(async () => {
+    const fs = await page.evaluate(async (mode) => {
         const m = window.map, f = {source: 'omt', sourceLayer: 'building', id: 1}, wait = ms => new Promise(r => setTimeout(r, ms));
         const post = MessagePort.prototype.postMessage;
         let rebuilds = 0;
         MessagePort.prototype.postMessage = function (message, ...rest) { if (message?.type === 'load' && message.req?.again) rebuilds++; return post.call(this, message, ...rest); };
         for (let i = 0; i < 5; i++) { m.setFeatureState(f, {hover: i % 2 === 0}); await wait(60); }
         m.removeFeatureState({source: 'omt'});
-        const idle = await Promise.race([new Promise(r => m.once('idle', () => r(true))), wait(3000).then(() => false)]);
+        // (The map is idle after a few frames. On a page that runs at a sixth of its speed, in software GL, that took from 0.5 s to 2.6 s
+        // in 8 runs, so a wait of 3 s was too short, #4735. A map that never goes idle still fails, after 30 s.)
+        const idle = await Promise.race([new Promise(r => m.once('idle', () => r(true))), wait(30000).then(() => false)]);
         await wait(400);
         const unread = rebuilds;
         m.setPaintProperty('building', 'fill-color', ['case', ['boolean', ['feature-state', 'hover'], false], '#f00', '#ddd']);
@@ -148,7 +190,9 @@ export default async function events({page, mode}) {
         // is built again when that build ends, which on a loaded machine came later than a fixed 600 ms, #328.)
         const asked = performance.now();
         m.setFeatureState(f, {hover: true});
-        while (rebuilds === edit && performance.now() - asked < 5000) await wait(20);
+        // (Only the renderer on the main thread can be counted here: the tile workers of the other one are in its worker, so
+        // the count there stays at 0 and the wait would take the whole 5 s, #4735.)
+        while (mode === 'main' && rebuilds === edit && performance.now() - asked < 5000) await wait(20);
         const read = rebuilds - edit, readMs = Math.round(performance.now() - asked);
         // The page sends only the features that changed: with 10,000 states, one call sends one state.
         for (let i = 0; i < 10000; i++) m.setFeatureState({source: 'omt', sourceLayer: 'building', id: 100000 + i}, {hover: true});
@@ -173,7 +217,7 @@ export default async function events({page, mode}) {
         console.warn = warn;
         m.removeFeatureState({source: 'omt'});
         return {both, one, none: m.getFeatureState(f), unread, read, readMs, idle, sent, warned};
-    });
+    }, mode);
     check(`[${mode}] setFeatureState with a text id on a vector source warns once`, fs.warned.length === 1 && fs.warned[0].startsWith('[map-jr-gl] E294 https://map-jr.org/e/294 source="omt" id="'), JSON.stringify(fs.warned));
     check(`[${mode}] feature state is set, merged and removed, and the map is idle after a state that no layer reads`, fs.both.hover === true && fs.both.picked === 1 && !('hover' in fs.one) && fs.one.picked === 1 && Object.keys(fs.none).length === 0 && fs.idle, JSON.stringify(fs));
     // A GeoJSON feature with the id '12' has the id 12 (#528). The string and the number name the same feature state, as
@@ -288,6 +332,22 @@ export default async function events({page, mode}) {
         return {oddTiles, got: got.size, drawn: [...drawn], missing: [...drawn].filter(k => !got.has(k)), bad};
     });
     check(`[${mode}] data events with dataType "source" carry e.tile for each tile that loads, also for a source id with "/" and "|"`, tileEvents.drawn.length > 0 && tileEvents.missing.length === 0 && tileEvents.bad === 0 && tileEvents.oddTiles > 0, JSON.stringify(tileEvents));
+    // #4774: as in MapLibre GL JS, `load` fires once the tiles of the first view have loaded. The final `sourcedata` of each
+    // source (no `tile`, `isSourceLoaded: true`) comes before it, and isSourceLoaded() is true in the `load` listener.
+    const loadOrder = await page.evaluate(async renderer => {
+        const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
+        const style = await (await fetch('/style.json?delay=300')).json(), ids = Object.keys(style.sources);
+        const m = new Map({container: el, renderer, center: [-74.0065, 40.7085], zoom: 14, fadeDuration: 0, attributionControl: false, style});
+        const out = {ids, tiles: 0, final: [], atLoad: null};
+        m.on('sourcedata', e => { if (out.atLoad) return; if (e.tile) out.tiles++; else if (e.isSourceLoaded) out.final.push(e.sourceId); });
+        m.once('load', () => { out.atLoad = {tiles: m.areTilesLoaded(), sources: Object.fromEntries(ids.map(id => [id, m.isSourceLoaded(id)]))}; });
+        for (let i = 0; i < 300 && !out.atLoad; i++) await new Promise(r => setTimeout(r, 100));
+        m.remove(); el.remove();
+        return out;
+    }, mode);
+    check(`[${mode}] maplibre-compat: load fires after the tiles of the first view have loaded and after the final sourcedata of each source (#4774)`,
+        !!loadOrder.atLoad && loadOrder.tiles > 0 && loadOrder.atLoad.tiles && loadOrder.ids.every(id => loadOrder.atLoad.sources[id] && loadOrder.final.includes(id)), JSON.stringify(loadOrder));
 
     // #7: `dblclick` reaches the listener after a query of the engine. preventDefault() there still stops the zoom, and
     // without it the map zooms. The array of queryRenderedFeatures is not an answer from before setData.
@@ -305,15 +365,29 @@ export default async function events({page, mode}) {
         window.touch = (type, id, x, y) => c.dispatchEvent(new PointerEvent(type, {pointerId: id, pointerType: 'touch', isPrimary: id === 11, clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true}));
     });
     // A touch double-tap: preventDefault() in a `dblclick` listener stops its zoom too, and `defaultPrevented` reads true.
+    // The two taps count as a double tap only when the second pointerdown comes less than 300 ms after the first pointerup. A page
+    // that is slow (a loaded runner, `CPU_THROTTLE`) can delay the timer between them, and the taps are then two taps (#4716). The
+    // gap is read in the page, apart from the result, and the double tap is made again, up to five times, when it was too long.
     const tap2 = async prevent => {
-        await page.evaluate(() => window.map.jumpTo({center: [-74.0065, 40.7085], zoom: 14})); await settle(page);
-        await page.evaluate(async prevent => {
-            window.dbl = 0; window.dblSeen = null;
-            window.map.once('dblclick', e => { window.dbl++; if (prevent) e.preventDefault(); window.dblSeen = e.defaultPrevented; });
-            for (let i = 0; i < 2; i++) { window.touch('pointerdown', 11, 500, 350); window.touch('pointerup', 11, 500, 350); await new Promise(r => setTimeout(r, 60)); }
-        }, prevent);
-        await page.waitForFunction(() => window.dbl > 0, null, {timeout: 5000}).catch(() => {}); await page.waitForTimeout(700); await settle(page);
-        return {z: (await centre())[2], seen: await page.evaluate(() => window.dblSeen)};
+        let r;
+        for (let attempt = 1; attempt <= 5; attempt++) {
+            await page.evaluate(() => window.map.jumpTo({center: [-74.0065, 40.7085], zoom: 14})); await settle(page);
+            const gap = await page.evaluate(async prevent => {
+                window.dbl = 0; window.dblSeen = null;
+                window.map.once('dblclick', e => { window.dbl++; if (prevent) e.preventDefault(); window.dblSeen = e.defaultPrevented; });
+                let up = 0, gap = 0;
+                for (let i = 0; i < 2; i++) {
+                    const down = performance.now(); if (i) gap = down - up;
+                    window.touch('pointerdown', 11, 500, 350); window.touch('pointerup', 11, 500, 350); up = performance.now();
+                    await new Promise(r => setTimeout(r, 60));
+                }
+                return Math.round(gap);
+            }, prevent);
+            await page.waitForFunction(() => window.dbl > 0, null, {timeout: gap < 250 ? 5000 : 500}).catch(() => {}); await page.waitForTimeout(700); await settle(page);
+            r = {z: (await centre())[2], seen: await page.evaluate(() => window.dblSeen), gap, attempt};
+            if (gap < 250) break;
+        }
+        return r;
     };
     const tPrevented = await tap2(true), tDouble = await tap2(false);
     check(`[${mode}] touch double-tap: preventDefault() in a dblclick listener stops the zoom and sets defaultPrevented`, tPrevented.z === 14 && tPrevented.seen === true && Math.abs(tDouble.z - 15) < 0.01 && tDouble.seen === false, JSON.stringify({tPrevented, tDouble}));
@@ -415,4 +489,27 @@ export default async function events({page, mode}) {
     await page.evaluate(() => document.getElementById('map718')?.remove());
     slow718 = false;
     await settle(page);
+    // A click while a worker map falls back to the main thread (E798) reaches the map: its input listens again on the new canvas
+    // at once, and does not wait for the engine chunk (#4705). A worker that cannot get WebGL also gets no error from the commands that
+    // the page sent before it fell back. The page sends a click each few milliseconds from the start of the map and counts the answers.
+    if (mode === 'worker' && !workerCan) {
+        await page.evaluate(async () => {
+            const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = Object.assign(document.createElement('div'), {id: 'map4705'});
+            el.style.cssText = 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999';
+            document.body.appendChild(el);
+            window.s4705 = {clicks: 0, errors: []};
+            window.addEventListener('error', e => window.s4705.errors.push(e.message));
+            window.m4705 = new Map({container: el, renderer: 'worker', fadeDuration: 0, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            m4705.on('click', () => s4705.clicks++);
+        });
+        // (The clicks before the first one that the map hears come before its input starts, which is not what this checks.)
+        let sent = 0;
+        for (let i = 0; i < 150; i++) { const first = await page.evaluate(() => s4705.clicks > 0); await page.mouse.click(200, 150); if (first) sent++; await page.waitForTimeout(2); }
+        await page.waitForTimeout(500);
+        const fell = await page.evaluate(() => ({...s4705, renderer: m4705.renderer}));
+        check(`[${mode}] click: a click while the map falls back to the main thread reaches the map, and the page gets no error (#4705)`,
+            fell.renderer === 'main' && fell.clicks - 1 === sent && fell.errors.length === 0, JSON.stringify({sent, ...fell}));
+        await page.evaluate(() => { m4705.remove(); document.getElementById('map4705').remove(); });
+    }
 }

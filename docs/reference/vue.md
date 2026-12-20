@@ -51,13 +51,16 @@ new `key`.
 | `images` | `Record<string, ImageInput> \| null` | | Images for `icon-image` of style layers, by name: an SVG document as a string, the URL of an image, or `{image, width, height}`. |
 | `sprite` | [`SpriteInput`](description.md#spriteinput)`[] \| null` | | Sprites to add to the sprite of the style, as `[{id: 'pins', url}]`. |
 | [`data`](#data) | `Record<string, string \| GeoJSON> \| null` | | GeoJSON data or the URL of GeoJSON, by the id of a GeoJSON source of the style or of `sources`. |
-| `interactiveLayers` | `string[] \| null` | | The ids of the style layers that respond to the pointer: their features are in the events `click` and `hover`. |
+| `animations` | `LayerAnimation[] \| null` | | Paint values of layers that go between two values, again and again, as `{layer, paint: {'circle-radius': [8, 24]}, duration}`. |
+| `follow` | `FollowInput \| null` | | The live point that the center of the camera follows, as `{source, id}`: the source is a GeoJSON source with the option `live`. |
+| `interactiveLayers` | `InteractiveLayer[] \| null` | | The style layers that respond to the pointer: their features are in the events `click` and `hover`. |
 | `hoverState` | `boolean \| null` | `false` | Whether the top feature of `interactive-layers` under the pointer has the feature state `hover: true`. |
 | `minZoom` | `number \| null` | `-2` | The smallest zoom level of the map. |
 | `maxZoom` | `number \| null` | `22` | The largest zoom level of the map. |
 | `maxPitch` | `number \| null` | `60` | The largest pitch of the map in degrees, at most 180, where a pitch above 90 looks up. |
 | `renderWorldCopies` | `boolean \| null` | `true` | Whether copies of the world are drawn beside it. |
 | `loadingGrid` | `string \| boolean \| null` | `true` | Whether the map draws a faint grid where it has no tile to draw yet, so that a movement shows while the tiles load. |
+| `scaleFactor` | `number \| null` | `1` | How many times larger the map draws the text and the icons of every symbol layer. |
 | `centerElevation` | `number \| null` | | The height of the map center in meters above sea level, which keeps the camera above the ground at a pitch above 90 when it is high enough. |
 | `maxBounds` | `Bounds \| null` | | A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. |
 | `cursor` | `string \| null` | | The CSS cursor over the map. |
@@ -67,7 +70,7 @@ new `key`.
 | `locale` | `Record<string, string> \| null` | | The texts of the controls by the keys of MapLibre GL JS, for example `{'NavigationControl.ZoomIn': 'Zoom avant'}`. |
 | `padding` | `PaddingInput \| null` | `0` | Space in CSS pixels at the sides of the map that the view keeps free: one number, or `{top, right, bottom, left}`. |
 | `controls` | `ControlSpec[] \| null` | | Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. |
-| `projection` | `ProjectionSpecification \| null` | | The projection, `{type: 'globe'}`, `{type: 'mercator'}`, `{type: 'equal-earth'}`, `{type: 'equirectangular'}`, `{type: 'identity'}` or the name of a projection of `addProjection`. |
+| `projection` | `ProjectionSpecification \| null` | | The projection, as `{type: 'globe'}` or `{type: 'albers', center: [-96, 37.5], parallels: [29.5, 45.5]}`, or the name of a projection of `addProjection`. |
 | `globalState` | `Record<string, unknown> \| null` | | Values for the `global-state` expressions of the style, by name, for example `{season: 'winter'}`. |
 | `transformRequest` | `RequestTransform \| null` | | A function that changes a request before the map sends it, as `transformRequest` of MapLibre GL JS. |
 | `renderer` | `Renderer \| null` | `'auto'` | The thread that renders the map. |
@@ -79,6 +82,7 @@ new `key`.
 | `attribution` | `false \| `[`AttributionOptions`](description.md#attributionoptions)` \| null` | | The options of the built-in attribution, or `false` to hide it. |
 | `hash` | `string \| boolean \| null` | `false` | Whether the view is kept in the hash of the URL; a string is the name of the parameter. |
 | [`ssr`](#ssr) | `boolean \| `[`MapJrSSROptions`](server.md#the-ssr-prop-of-mapjr) | `false` | Whether a server renders the first view as SVG into the page: `true`, or options. |
+| [`startOnVisible`](#startonvisible) | `boolean` | `false` | Whether the map starts (and its code loads) when the element comes into the viewport, not when the component mounts. |
 <!-- ref:VueMapJrProps:end -->
 
 ### `mapStyle`
@@ -233,6 +237,18 @@ in the browser.
 
 To render the first view flat while the map keeps its [`terrain`](#terrain), set `ssr: {terrain: null}`.
 
+### `startOnVisible`
+
+With `startOnVisible`, the component does not load the code of the map and does not start the map when it mounts. It waits
+until the element is in the viewport (an `IntersectionObserver` with its default margin), then loads the code and starts
+the map. The prop is read once, when the component mounts. A browser without `IntersectionObserver` starts the map at once.
+
+Use it for a map that is far down the page, or for one of several maps on a page. In Nuxt,
+[`hydrate-on-visible`](nuxt.md#lazymapjr) of `LazyMapJr` waits only for a component that the server rendered. A map that the
+browser creates, for example after a navigation or when its place is known only in the browser, has nothing to hydrate, and
+`startOnVisible` delays it. It can be combined with [`ssr`](#ssr). The composable `useMapJr` has no such option: start it
+when your own condition is true.
+
 ### Events
 
 | Event | Value | When |
@@ -240,9 +256,11 @@ To render the first view flat while the map keeps its [`terrain`](#terrain), set
 | `update:view` | `View` | Once with the first view, and then at each change of the view. See [`view`](#view). |
 | `update:colorScheme` | `'auto' \| 'light' \| 'dark'` | When a control sets the color scheme. With `v-model:color-scheme`, the prop follows. |
 | `click` | `{point: {x, y}, lngLat: [lng, lat], features}` | At each click on the map. `features` are those of `interactiveLayers` at the point. |
+| `featuredrag` | [`FeatureDrag`](description.md#onfeaturedrag) | While the user drags a feature of a draggable entry of `interactiveLayers`, with `phase` `start`, `move` and `end`. Write the new position into the prop `data` here. |
 | `hover` | `{point: {x, y}, lngLat: [lng, lat], features}` | When the features of `interactiveLayers` under the pointer change. `features` are the top one first. The position is that of the pointer, or its last one over the map after it has left. |
 | `load` | `MapInstance` | Once, when the style and the first tiles have loaded. The map is not yet idle then. |
 | `idle` | none | Each time the map has drawn everything and nothing moves. |
+| `followend` | none | When a drag or `moveTo` ends the follow of the prop `follow`. Set `follow` to `null` here (`@followend="follow = null"`). |
 | `tiles` | `string[]`, [`FirstViewResource[]`](server.md#firstviewresource) | On the server only, once after the render of [`ssr`](#ssr), with the URLs of the tiles of the first view and its other files. See [Preload the first view](nuxt.md#preload-the-first-view). |
 | `error` | `Error`, [`MapErrorInfo`](events.md#maperrorinfo) | At each error of the map. The second value has `sourceId` when the error belongs to a source. Without a listener for `error`, the map writes each error to the console. |
 
@@ -356,6 +374,7 @@ const popupOpen = ref(true);
 | `closeButton` | `boolean` | true when `onClose` is set, else false | Whether the popup has a button to close it. |
 | `closeOnClick` | `boolean` | `false` | Whether a click on the map closes the popup. |
 | `draggable` | `boolean` | `false` | Whether the user can drag the content. |
+| `occludedOpacity` | `number` | `0.2` | The opacity of a marker, from 0 to 1, while 3D terrain or the far side of the globe occludes its position. |
 | `color` | `string` | `'#3fb1ce'` | The color of the default pin, a CSS color. |
 <!-- ref:VueMapOverlayProps:end -->
 
@@ -519,7 +538,7 @@ created, and also in a component outside `MapJr`.
 
 ```ts
 useMapFeatures(
-  at: MaybeRefOrGetter<FeaturePlace | undefined>,
+  at?: MaybeRefOrGetter<FeaturePlace | undefined>,
   options?: MaybeRefOrGetter<FeatureOptions>,
 ): ShallowRef<RenderedFeature[]>
 ```

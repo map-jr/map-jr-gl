@@ -12,6 +12,8 @@ to protect those qualities.
   same change, unless the fix is a line or two. Nothing should live only in a chat or a notes file.
 - **A working document has one place by its kind** (a design, a triage table, a handoff, scratch): see "Where a
   document goes" in `docs/development.md`. Do not add a markdown file at the root of `docs/` or to `docs/agents/`.
+- **A design goes into its issue, never into a file.** The body of the issue has the design. A design with several
+  parts goes into a tracking issue, with one issue for each part. Do not add a design document to `docs/`.
 - **The owner's messages can arrive late in a long turn.** Read notifications often. When a message arrives,
   answer it and do what it asks before other work.
 - Every few tool calls, give the user a one-line update on where things stand.
@@ -45,8 +47,8 @@ to protect those qualities.
   - **From:** the issue or pull request where it was found.
 - **The body is the current state.** When the state changes, edit the body. A comment is for a decision of the
   owner or for new evidence, with the date, in one paragraph.
-- **A table of measurements or a design goes into the pull request or a file of `docs/`.** The issue has the result
-  in one line and the link.
+- **A table of measurements goes into the pull request or a file of `docs/`.** The issue has the result in one line
+  and the link. A design goes into the body of its issue (see above).
 - **A check that fails in some runs has one issue.** A new sighting adds one line (date, job) to the body.
 - **A tracking issue is a list of links to issues.** It has no fault of its own, and it is the only kind of issue
   that a pull request names with `Part of`.
@@ -63,7 +65,7 @@ to protect those qualities.
 - **Merge with squash** once CI is green — you may merge your own pull request, **except** when the change does one
   of these. Then leave it open and ask the owner:
   - removes or renames public API of either entry, or changes a default;
-  - changes the target or the limit of the size, or a ceiling, in `scripts/size-check.mjs` (see "Size");
+  - changes the limit of the download, or a ceiling, in `scripts/size-check.mjs` (see "Size");
   - adds a dependency to the built files, or takes code or a method from a project whose license is not on the list
     in "Code and methods from other projects";
   - changes this file or the release process (the workflow `Release` included);
@@ -176,6 +178,9 @@ before you write or change a page of the docs or a TSDoc comment on a public typ
   Do not replace a standard term with a plainer synonym, and do not use two words for one concept. "The
   description" is `MapDescription`; say so once and keep to it. Use US spelling ("color", "behavior", "gray",
   "center", "license", "initialize"); names of code, CSS and the style specification stay as they are.
+- **Describe what this library does, not what MapLibre GL JS lacks.** The user docs, the recipes and the comments of
+  the examples do not say that a property or an option has no effect or fails in MapLibre GL JS. The one place that
+  compares the two is `docs/reference/maplibre-differences.md`, in a short entry.
 - **Say which entry** an example or a statement belongs to (`@map-jr/map-jr-gl` or `@map-jr/map-jr-gl/maplibre-compat`).
 - **Be exact.** State the default, the unit, what happens on failure and what is not supported. If you did not
   verify a claim, do not write it as a fact.
@@ -201,8 +206,9 @@ before you write or change a page of the docs or a TSDoc comment on a public typ
   protect existing users: remove or rename the old form in the same change, with no deprecation warning and no period
   in which both forms work. A breaking change still needs the owner (see above), and the pull request lists what
   breaks.
-- Class names: the library uses `map-jr-*` internally. Elements also carry `maplibregl-*` names for compatibility
-  only; do not style or query by those.
+- Class names: the library uses `map-jr-*`. Only the elements of a map of the compat entry also carry the
+  `maplibregl-*` names (`cls`/`toggleClass` with the map as owner); a map of the main API has none. Do not style or
+  query by the `maplibregl-*` names.
 
 ## Size
 
@@ -211,8 +217,8 @@ fast time to idle (the map drawn and ready) comes before the size of the files t
 in every change, and do not spend an hour to save 50 bytes.
 
 - **Say what a change adds.** A pull request that changes `src/` gives the bytes (gzip) of each built file before and
-  after, from `pnpm test:size`, and how far each download then is from its target (the lines of the target that the
-  check prints). A change that adds more than about 0.3 KB to a page script, or 1 KB to the worker file, says why the
+  after, from `pnpm test:size`, and the line of each download that the check prints, which gives its size and its
+  limit. A change that adds more than about 0.3 KB to a page script, or 1 KB to the worker file, says why the
   bytes are worth it.
 - **Say what a change costs in speed.** A pull request that changes the start of a map or the work of each frame
   (the building of tiles, placement, a shader, the loop of frames) gives the time to idle and the script time of a
@@ -224,12 +230,11 @@ in every change, and do not spend an hour to save 50 bytes.
 - **Load on demand what only some maps need** (`import()`, as `src/page/hash.ts` and `src/tiles/pmtiles-info.ts` are). Code that
   only a developer needs goes into the development build (`src/page/mistakes.ts`). The build shortens the names of private
   class members and of the names in the shaders: declare members `private`, and name uniforms `u_...`.
-- **The target is a third of MapLibre GL JS.** For each entry, the page script that loads up front and the worker
-  file together aim to stay under a third of what MapLibre GL JS downloads (its page script, its worker and its CSS).
-  Since 2026-11-28 the target does not block a merge (#2595): `scripts/size-check.mjs` prints the distance from the
-  target, and it fails only above 40% of MapLibre GL JS, which catches an accident. The other built files have wide
-  ceilings that also only catch an accident. Keep each change as small as it can be, and do not rewrite working code
-  to save a few bytes.
+- **The limits only catch an accident.** For each entry, `scripts/size-check.mjs` fails when the page script that
+  loads up front and the worker file together are more than 42% of what MapLibre GL JS downloads (its page script, its
+  worker and its CSS). The compat entry has 11 KB more for its own page script (the owner, 2026-12-15, #4656). The limit was 40% until the owner raised it to 42% (2026-12-16, #4757). The other built files have wide
+  ceilings. There is no target below these limits (the owner, 2026-12-11, #2255). Keep each change as small as it can
+  be, and do not rewrite working code to save a few bytes.
 - **Savings are found in one later pass** (#2596), after the cluster issues of #2577 have merged and before the
   release 1.0, by one worker whose pull request has only that concern, and not in each pull request. Write a saving
   that you notice into the issue for that pass.

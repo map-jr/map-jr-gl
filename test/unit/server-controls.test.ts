@@ -2,19 +2,21 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {controlsMarkup, controlsParts, type FirstViewControls} from '../../src/server/server-controls.ts';
-import {navigation, scale, fullscreen, geolocate, terrain, globe, colorScheme} from '../../src/control-specs.ts';
+import {navigation, scale, fullscreen, geolocate, terrain, globe, colorScheme, styles} from '../../src/control-specs.ts';
 import {renderFirstView, renderElement} from '../../src/server.ts';
 
 const base = (o: Partial<FirstViewControls> = {}): FirstViewControls => ({controls: [], lat: 0, zoom: 10, bearing: 0, colorScheme: 'light', credits: false, ...o});
 /** The markup without the style sheet, whose rules name the classes too. */
 const layer = (html: string) => html.slice(html.indexOf('</style>'));
-const corner = (html: string, name: string) => html.match(new RegExp(`<div class="map-jr-ctrl-${name} maplibregl-ctrl-${name}">.*?(?=<div class="map-jr-ctrl-(top|bottom)|</div>$)`, 's'))?.[0] ?? '';
+const corner = (html: string, name: string) => html.match(new RegExp(`<div class="map-jr-ctrl-${name}">.*?(?=<div class="map-jr-ctrl-(top|bottom)|</div>$)`, 's'))?.[0] ?? '';
 
 test('each built-in control has its markup in its corner, with the classes of the browser controls', () => {
     const html = controlsMarkup(base({controls: [navigation(), scale(), fullscreen(), geolocate({position: 'top-left'}), terrain({source: 'dem'}), globe(), colorScheme()], terrain: true}));
-    for (const c of ['zoom-in', 'zoom-out', 'compass', 'fullscreen', 'globe', 'terrain', 'geolocate', 'color-scheme']) assert.match(html, new RegExp(`<button class="map-jr-ctrl-${c} maplibregl-ctrl-${c}" type="button"`), c);
-    assert.match(html, /<div class="map-jr-ctrl-top-left maplibregl-ctrl-top-left"><div class="map-jr-ctrl maplibregl-ctrl map-jr-ctrl-group maplibregl-ctrl-group"><button class="map-jr-ctrl-geolocate/);
-    assert.match(html, /<div class="map-jr-ctrl-bottom-left maplibregl-ctrl-bottom-left"><div class="map-jr-ctrl maplibregl-ctrl map-jr-ctrl-scale maplibregl-ctrl-scale map-jr-ssr-s/);
+    for (const c of ['zoom-in', 'zoom-out', 'compass', 'fullscreen', 'globe', 'terrain', 'geolocate', 'color-scheme']) assert.match(html, new RegExp(`<button class="map-jr-ctrl-${c}" type="button"`), c);
+    assert.match(html, /<div class="map-jr-ctrl-top-left"><div class="map-jr-ctrl map-jr-ctrl-group"><button class="map-jr-ctrl-geolocate/);
+    assert.match(html, /<div class="map-jr-ctrl-bottom-left"><div class="map-jr-ctrl map-jr-ctrl-scale map-jr-ssr-s/);
+    // The markup is that of a map of the main API, which has only the names of this library (#722).
+    assert.doesNotMatch(layer(html), /maplibregl-/);
     // The label says what a click does, with the texts of MapLibre GL JS (#1234).
     assert.match(html, /title="Disable terrain"/);
     assert.match(controlsMarkup(base({controls: [terrain({source: 'dem'})]})), /title="Enable terrain"/);
@@ -36,7 +38,7 @@ test('the compass shows the bearing of the view, and a zoom button is disabled a
     const html = controlsMarkup(base({controls: [navigation()], bearing: 90, zoom: 22, maxZoom: 22}));
     assert.match(html, />E<\/text>/);
     assert.match(html, /\.map-jr-ssr-r90\{transform:rotateX\(0deg\) rotate\(-90deg\)\}/);
-    assert.match(html, /map-jr-ctrl-zoom-in maplibregl-ctrl-zoom-in" type="button" title="Zoom in" aria-label="Zoom in" disabled/);
+    assert.match(html, /map-jr-ctrl-zoom-in" type="button" title="Zoom in" aria-label="Zoom in" disabled/);
     assert.doesNotMatch(html, /zoom-out[^>]* disabled/);
     assert.doesNotMatch(layer(controlsMarkup(base({controls: [navigation({showCompass: false})]}))), /compass/);
 });
@@ -60,15 +62,15 @@ test('the attribution is the lowest control of the bottom right corner, and is e
     assert.ok(right.indexOf('ctrl-attrib') < right.indexOf('ctrl-fullscreen') || !right.includes('ctrl-fullscreen'));
     assert.match(right, /<a href="https:\/\/example.com\/c\?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">Example<\/a>/);
     assert.doesNotMatch(html, /<script|onclick|javascript:/);
-    assert.match(right, /\| Mine</);
+    assert.match(right, />Mine \| /); // (the shortest credit comes first, #4573)
     assert.doesNotMatch(layer(controlsMarkup(base({credits: false, controls: [navigation()]}))), /ctrl-attrib/);
     assert.ok(corner(html, 'bottom-right').includes('ctrl-attrib'));
 });
 
 test('without compact, the credits have the full and the folded form, and a container query of 640 pixels picks one (#3646)', () => {
     const html = controlsMarkup(base({credits: ['Credits']}));
-    const forms = [...layer(html).matchAll(/<div class="map-jr-ctrl maplibregl-ctrl map-jr-ctrl-attrib maplibregl-ctrl-attrib ?([^"]*)"/g)].map(m => m[1]);
-    assert.deepEqual(forms, ['map-jr-ssr-w', 'map-jr-compact maplibregl-compact map-jr-compact-show maplibregl-compact-show map-jr-ssr-n']);
+    const forms = [...layer(html).matchAll(/<div class="map-jr-ctrl map-jr-ctrl-attrib ?([^"]*)"/g)].map(m => m[1]);
+    assert.deepEqual(forms, ['map-jr-ssr-w', 'map-jr-compact map-jr-compact-show map-jr-ssr-n']);
     assert.match(layer(html), /map-jr-ssr-n"><button[^>]*aria-expanded="true">i<\/button>/);
     assert.ok(html.includes('.map-jr-ssr-n{display:none}@container (width<640.5px){.map-jr-ssr-n{display:flex}.map-jr-ssr-w{display:none}'));
     assert.ok(html.includes('.map-jr-ssr-layer{position:absolute;inset:0;pointer-events:none;container-type:inline-size}'));
@@ -180,4 +182,10 @@ test('a controls item without a key is left out with a warning (#3241)', () => {
     } finally { console.warn = warn; }
     assert.equal(seen.length, 1);
     assert.match(seen[0], /^\[map-jr-gl\] E3241 first view: an item of "controls" has no "key"/);
+});
+
+test('styles() has its closed button in its corner, before the navigation that follows it (#4332)', () => {
+    const html = controlsMarkup(base({controls: [styles({entries: [{label: 'Streets', style: 'https://example.com/s.json'}]}), navigation()], locale: {'StylesControl.Open': 'Choisir'}}));
+    assert.match(corner(html, 'top-right'), /<div class="map-jr-ctrl map-jr-styles"><div class="map-jr-ctrl map-jr-ctrl-group"><button class="map-jr-ctrl-styles" type="button" title="Choisir" aria-label="Choisir" aria-expanded="false">.*?<div class="map-jr-ctrl map-jr-ssr-nav">/s);
+    assert.doesNotMatch(layer(html), /map-jr-styles-list/);
 });

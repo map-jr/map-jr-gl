@@ -698,16 +698,23 @@ jumps unless `options` sets `duration` or `fly`.
 | `screenSpeed` | `number` | | The average speed in screens per second. It overrides `speed`. |
 | `minZoom` | `number` | | The zoom at the highest point of the curve. It overrides `curve`. |
 | `maxDuration` | `number` | no limit | The longest flight in milliseconds. A longer flight is a jump. |
-| `preload` | `number \| boolean` | `false` | How long the camera waits at the start for the coarse tiles of the path, in milliseconds. `true` waits up to 2000 ms. |
 
 Without `duration`, the map computes the duration of the flight from the distance and the speed. A `duration`
 overrides `speed` and `screenSpeed`, and the map then ignores `maxDuration`.
 
 At the start of a flight that zooms out by 5 zoom levels or more, the map requests at most 20 coarse tiles along the
-path, so that the frames of the flight have tiles to draw. With `preload`, the camera waits until those tiles have
-arrived, at most that many milliseconds. `preload` is an option of `moveTo` only: `flyTo` of the entry
-`@map-jr/map-jr-gl/maplibre-compat` requests the same tiles and does not wait. See
-[`MoveFlyOptions`](../reference/map.md#moveflyoptions).
+path, so that the frames of the flight have tiles to draw.
+
+### Wait for the tiles before the camera moves
+
+The option `preload` of `moveTo` and `fitBounds` makes a jump, an ease or a flight wait at the start until the tiles of
+its end view have arrived, and a flight also waits for the coarse tiles of its path. A number is the longest wait in
+milliseconds, and `true` waits up to 1000 ms. A move that comes while another move or a gesture runs ignores the
+option and starts at once.
+
+To load the tiles of the next view earlier, while the reader still looks at the current
+one, call [`map.preload(view)`](../reference/map.md#preload). In `@map-jr/map-jr-gl/maplibre-compat`, `jumpTo`,
+`easeTo`, `flyTo` and `fitBounds` take the same option. See [`preload` of a move](../reference/map.md#preload-of-a-move).
 
 During an animation, the map requests a tile of the view only when the view still draws it at the time when the tile
 is expected to arrive. Otherwise it requests the nearest tile up to 3 zoom levels coarser than that view draws, or
@@ -1410,7 +1417,7 @@ showView(map.state.get().view);
 map.state.subscribe(state => state.view, showView);
 ```
 
-`state.moving` is `true` while the camera moves. In the compat entry, call `getCenter()`, `getZoom()`,
+`state.moving` is `true` while the camera moves. It is also `true` when `moveTo()` or `fitBounds()` returns with a `duration` or `fly`, before the map has drawn the first frame of the move, and `state.view` keeps the old view until then. In the compat entry, call `getCenter()`, `getZoom()`,
 `getBearing()`, `getPitch()` and `getBounds()`, as in MapLibre GL JS.
 
 ## See also

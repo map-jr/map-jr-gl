@@ -85,7 +85,7 @@ const valueNames = [
     ['loader.ts', 10017, '__VERSION__', 'pageVersion'],
     ['map.ts', 24073, 'name', 'image'],
     ['map.ts', 893, 'p', 'pitch'],
-    ['map.ts', 1245, 'p', 'pitch'],
+    ['compat-map.ts', 1245, 'p', 'pitch'],
     ['map.ts', 238, 'JSON.stringify(t)', 'projection'],
     ['map.ts', 24, 'to', 'url'],
     ['compat-map.ts', 2004, 'user.id', 'layer'],

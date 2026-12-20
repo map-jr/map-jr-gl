@@ -59,6 +59,16 @@ const pages = {
   for (const name of ['map-load', 'map-idle', 'map-click', 'map-hover', 'map-viewchange', 'map-moveend', 'map-styleload']) document.addEventListener(name, record);
   window.ready = true;
 </script>`,
+    // The attribute `start-on-visible`: the element makes its map when it is in the viewport (#4743).
+    '/lazy': `<div style="height:3000px"></div>
+<map-jr id="a" start-on-visible map-style="/style.json" center="-74.0065,40.7085" zoom="14" style="width:400px;height:300px"></map-jr>
+<script type="module">
+  const a = document.getElementById('a');
+  window.readyEvents = 0;
+  a.addEventListener('map-ready', () => window.readyEvents++);
+  await import('/dist/element.js');
+  window.ready = true;
+</script>`,
     // Two elements on one page.
     '/two': `<map-jr id="a" map-style="/style.json" center="-74.0065,40.7085" zoom="14" style="width:400px;height:300px"></map-jr>
 <map-jr id="b" map-style="/style.json" center="13.4,52.52" zoom="10" style="width:400px;height:300px"></map-jr>
@@ -768,6 +778,16 @@ try {
     await page.close();
 
     // 4. Two elements on one page.
+    // 1b. `start-on-visible`: no map while the element is below the viewport, a map when the page scrolls to it, and none for an element that is removed first.
+    page = await open('/lazy');
+    await page.waitForTimeout(1500);
+    const waiting = await page.evaluate(() => ({map: !!document.getElementById('a').map, canvas: !!document.querySelector('canvas'), ready: window.readyEvents, property: document.getElementById('a').startOnVisible}));
+    await page.evaluate(() => document.getElementById('a').scrollIntoView());
+    await page.waitForFunction(() => window.readyEvents === 1 && document.getElementById('a').map, null, {timeout: 15000});
+    const started = await page.evaluate(() => !!document.querySelector('map-jr canvas'));
+    check('browser: an element with start-on-visible makes its map when it is in the viewport and not before, and the property startOnVisible reads the attribute (#4743)',
+        !waiting.map && !waiting.canvas && waiting.ready === 0 && waiting.property === true && started, JSON.stringify({waiting, started}));
+    await page.close();
     page = await open('/two');
     await page.waitForFunction(() => window.seen.filter(e => e.name === 'map-load').length === 2, null, {timeout: 60000});
     const firstViews = await page.evaluate(() => window.seen.filter(e => e.name === 'map-viewchange').map(e => e.on).join());
@@ -888,7 +908,7 @@ try {
     // 8. The controls in the first view of the server (#1396): the same places and look as the controls of the map.
     const desc = {style: origin + '/blank.json', initialView: {center: [7.4, 46.9], zoom: 9}, controls: controlList()};
     controlsPage = await renderElement(desc, {width: 600, height: 400, attributes: {id: 'a', style: 'width:600px;height:400px'}});
-    check('server: renderElement puts the style sheet, the controls and the attribution into the first view', controlsPage.includes('<style data-map-jr-ssr=""') && ['zoom-in', 'compass', 'fullscreen', 'geolocate', 'globe', 'terrain', 'color-scheme'].every(n => controlsPage.includes(`map-jr-ctrl-${n} `)) && controlsPage.includes('map-jr-ctrl-scale') && controlsPage.includes('ctrl-attrib-inner'), `${(controlsPage.length / 1024).toFixed(1)} KB`);
+    check('server: renderElement puts the style sheet, the controls and the attribution into the first view', controlsPage.includes('<style data-map-jr-ssr=""') && ['zoom-in', 'compass', 'fullscreen', 'geolocate', 'globe', 'terrain', 'color-scheme'].every(n => controlsPage.includes(`map-jr-ctrl-${n}"`)) && controlsPage.includes('map-jr-ctrl-scale') && controlsPage.includes('ctrl-attrib-inner'), `${(controlsPage.length / 1024).toFixed(1)} KB`);
     const png = async buffer => `data:image/png;base64,${buffer.toString('base64')}`;
     page = await open('/ssrc', {javaScriptEnabled: false});
     const shotServer = await page.locator('map-jr').screenshot();

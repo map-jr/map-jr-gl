@@ -44,7 +44,10 @@ const server = http.createServer((req, res) => {
         }
         // (The map of the page is kept in `window.shownMap`, so that the runner can wait until it has loaded.)
         const keep = (lib, options = 'options') => `import * as lib from '${lib}';\nexport * from '${lib}';\nexport class Map extends lib.Map { constructor(options) { super(${options}); window.shownMap = this; } }\n`;
-        if (p === '/maplibre/dist/maplibre-gl-dev.mjs') return send(keep('/ml/maplibre-gl.mjs') + `lib.setWorkerUrl('/ml/maplibre-gl-worker.mjs');`, 'text/javascript');
+        // MapLibre GL JS gets its default attribution without its own credit, a link to maplibre.org, and no logo, because
+        // this library adds neither (decisions of #4572 and "no logo" in docs/reference/maplibre-differences.md). The default
+        // stays compact, and the credits of the sources and of a page's own `attributionControl` stay as they are.
+        if (p === '/maplibre/dist/maplibre-gl-dev.mjs') return send(keep('/ml/maplibre-gl.mjs', '{attributionControl: {compact: true}, ...options, maplibreLogo: false}') + `lib.setWorkerUrl('/ml/maplibre-gl-worker.mjs');`, 'text/javascript');
         if (p === '/mapjr/dist/maplibre-gl-dev.mjs') return send(keep('/dist/map-jr-gl-maplibre-compat.js', renderer ? `{renderer: '${renderer}', ...options}` : undefined) + `export {default} from '/dist/map-jr-gl-maplibre-compat.js';`, 'text/javascript');
         const file = p.startsWith('/ml/') ? path.join(root, 'node_modules/maplibre-gl/dist', p.slice(4)) : p.startsWith('/dist/') ? path.join(root, p)
             : /^\/(maplibre|mapjr)\/dist\/maplibre-gl\.css$/.test(p) ? path.join(root, 'node_modules/maplibre-gl/dist/maplibre-gl.css')
@@ -57,6 +60,8 @@ const origin = `http://localhost:${server.address().port}`;
 const names = readdirSync(pages).filter(f => f.endsWith('.html')).map(f => f.slice(0, -5)).filter(n => filter.test(n)); // the filter sees the name without ".html"
 /** Pages that turn the camera by the timestamp that `requestAnimationFrame` passes (`rotateTo(timestamp / 100 % 360)`). */
 const fixedClock = new Set(['animate-map-camera-around-a-point']);
+/** Pages whose 3D tiles model draws some seconds after the map is at rest (see the wait before the capture). */
+const streams = new Set(['raycast-3d-tiles-using-threejs']);
 const again = process.argv.includes('--again');
 const browser = again ? null : await launch(), rows = again ? JSON.parse(readFileSync(path.join(out, 'result.json'), 'utf8')) : [], queue = again ? [] : [...names];
 /** Loads one variant of a page, waits until the network is quiet and the map has had time to draw, and takes an image. */
@@ -101,6 +106,20 @@ async function shoot(context, name, variant) {
         }, 60000) ? 'loading'
             : !await until(() => { const m = window.shownMap; return m.loaded() && m.areTilesLoaded() && !m.isMoving(); }, 20000) ? 'moving' : undefined;
         await page.waitForTimeout(2500);
+        // A page whose 3D tiles model streams in after the map has loaded (the model is not there 2.5 s after the map is at rest, and
+        // the map reports no state for it) is captured when its image has changed from the first one and then stays the same
+        // for two shots, 3 s apart (#4162). When that does not happen within 60 s, `wait` records 'drawing'.
+        if (streams.has(name)) {
+            const first = await page.screenshot();
+            let last = first, same = 0;
+            for (let i = 0; i < 20 && same < 2; i++) {
+                await page.waitForTimeout(3000);
+                const now = await page.screenshot();
+                same = now.equals(last) && !now.equals(first) ? same + 1 : 0;
+                last = now;
+            }
+            if (same < 2) wait ??= 'drawing';
+        }
         await page.screenshot({path: file});
     } catch (e) { errors.push('the page did not load: ' + String(e.message).split('\n')[0]); }
     await page.close();

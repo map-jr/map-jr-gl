@@ -15,7 +15,8 @@ const added: Record<string, string[]> = {raster: ['raster-color', 'raster-color-
 
 test('the known properties of each layer type are those of the style specification and those that this library adds', () => {
     for (const type of Object.keys(spec.layer.type.values)) {
-        const want = [...Object.keys(spec['paint_' + type] ?? {}), ...Object.keys(spec['layout_' + type] ?? {}), ...added[type] ?? []].sort();
+        // (line-dash-offset is a property of this library, in both entries, #4362.)
+        const want = [...Object.keys(spec['paint_' + type] ?? {}), ...Object.keys(spec['layout_' + type] ?? {}), ...added[type] ?? [], ...type === 'line' ? ['line-dash-offset'] : []].sort();
         assert.deepEqual([...new Set(layerProperties(type))].sort(), want, type);
     }
     assert.equal(layerProperties('custom'), undefined);
@@ -84,4 +85,28 @@ test('the compat entry reports a property in the wrong group with the error text
     assert.equal(mine.length, 4, JSON.stringify(errors));
     assert.ok(mine[0].startsWith('[map-jr-gl] E11683 layers.f.paint.visibility: unknown property "visibility". '), mine[0]);
     assert.ok(mine[3].startsWith('[map-jr-gl] E11683 layers.n.layout.line-color: unknown property "line-color". '), mine[3]);
+});
+
+// line-dash-offset is a paint property of this library (#4362): the main API and the compat entry both know it and check its value.
+test('line-dash-offset is known in the main API and in the compat entry, with a check of its value (#4362)', () => {
+    const own = {layers: [
+        {id: 'd', type: 'line', source: 's', paint: {'line-dash-offset': 2, 'line-dash-offset-transition': {duration: 0}}},
+        {id: 'g', type: 'line', source: 's', paint: {'line-dash-offset': ['get', 'n']}},
+        {id: 'b', type: 'line', source: 's', paint: {'line-dash-offset': 'far'}},
+    ]};
+    const warnings: string[] = [], warn = console.warn;
+    console.warn = (m: string) => { warnings.push(m); };
+    try {
+        const c = {map: {}, warned: new Set<string>(), spec: () => ({}), ready: () => false} as unknown as Checked;
+        check(c, 4, own);
+        const mine = warnings.filter(w => w.includes('line-dash-offset'));
+        assert.equal(mine.length, 2, JSON.stringify(mine));
+        assert.ok(mine.every(w => w.includes('E3830')) && mine[0].includes('the layer "g"') && mine[1].includes('the layer "b"'), JSON.stringify(mine));
+    } finally { console.warn = warn; }
+    const errors: string[] = [];
+    zoomCurveErrors({layers: [own.layers[0]]}, new Set(), e => errors.push(e.message));
+    assert.deepEqual(errors, []);
+    zoomCurveErrors({layers: [own.layers[2]]}, new Set(), e => errors.push(e.message));
+    assert.equal(errors.filter(e => e.includes('E11139')).length, 0, JSON.stringify(errors));
+    assert.ok(errors.some(e => e.includes('E1748') && e.includes('line-dash-offset')), JSON.stringify(errors));
 });

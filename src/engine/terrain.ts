@@ -4,7 +4,8 @@
 // others of the renderer, which make the pictures of the ground tiles and draw the mesh. Each is called with
 // `fn.call(this, ...)` and reads the members of its class: the build gives each `this.name` the same short name in
 // every file (scripts/private-names.mjs).
-import {EXTENT, TILE_SIZE, Transform, clamp, demLevel, latFromMerc, lngFromMerc, touches, type TileID} from '../geo/geo.ts';
+import {EXTENT, TILE_SIZE, clamp, demLevel, latFromMerc, lngFromMerc, touches, type TileID} from '../geo/geo.ts';
+import {EngineTransform as Transform} from '../geo/engine-transform.ts';
 import {SHADERS, VS_COMMON, opaque, skyValues, type GLTile, type Scene, type TerrainTile} from './gl.ts';
 import {renderItems, type RenderItem} from '../labels/placement.ts';
 import type {CompiledLayer} from '../style/style.ts';
@@ -53,11 +54,11 @@ const M = 128;
  * and are read straight from it; only points on the far edges (which belong to the neighboring tiles) and tiles
  * with no single grid under them go through the general lookup, which reads no level deeper than `demLevel`.
  */
-export function fillMesh(this: any, data: Float32Array, id: TileID) {
-    const n = 2 ** id.z, source = this.style.terrain!.source, src = this.style.sources[source], top = demLevel(id, src);
-    // A ground tile of a level below the source's minzoom has no elevation tile: it lies flat at 0 m, as in MapLibre
-    // GL JS (`_getSourceZoom`), and not at the height of the center (#3893).
-    if (id.z < src.minzoom) { data.fill(0); return; }
+export function fillMesh(this: any, data: Float32Array, id: TileID, tz = id.z) {
+    const n = 2 ** id.z, source = this.style.terrain!.source, src = this.style.sources[source], top = demLevel({z: tz}, src);
+    // A ground tile whose terrain tile (`tz`, see `terrainLevel`) is of a level below the source's minzoom has no elevation
+    // tile: it lies flat at 0 m, as in MapLibre GL JS (`_getSourceZoom`), and not at the height of the center (#3893).
+    if (tz < src.minzoom) { data.fill(0); return; }
     let grid: Float32Array | undefined, gz = top;
     for (; gz >= src.minzoom && !grid; gz--) grid = this.heights.get(`${gz}/${id.x >> (id.z - gz)}/${id.y >> (id.z - gz)}`);
     gz++;
@@ -87,7 +88,7 @@ export function groundSources(this: any, id: TileID, zt: number, stamp: string) 
     const cover = new Transform();
     Object.assign(cover, {lng: view.lng, lat: view.lat});
     const items = new Map<string, RenderItem<GLTile>[]>(), around = new Map<string, RenderItem<GLTile>[]>();
-    let complete = true;
+    let complete = true, labels = '';
     let signature = `${zt}|${this.styleVersion}`;
     for (const source in this.style.sources) {
         const src = this.style.sources[source];
@@ -136,6 +137,13 @@ export function groundSources(this: any, id: TileID, zt: number, stamp: string) 
         items.set(source, list);
         // The picture depends on exactly these tiles (and which build of each), so that is what identifies it.
         for (const it of list) signature += `,${it.id.key}:${it.tile.uid}`;
+        // (The tiles of this level of a source that also has labels: the labels are drawn on the screen as soon as such a tile
+        // arrives, so its picture is made at once and not after the wait for more data in updateDrapes, #4300. A stand-in of
+        // another level does not count: a picture made from it is made again when the tile itself arrives.)
+        if (this.layers.some((l: CompiledLayer) => l.source === source && l.type === 'symbol' && l.visible && zt >= l.minzoom && zt < l.maxzoom)) {
+            const own = new Set(ideal.map((t: TileID) => t.key));
+            for (const it of list) if (own.has(it.id.key)) labels += `,${it.id.key}:${it.tile.uid}`;
+        }
         if (!wide.length) continue;
         const all = renderItems(view, wide, get);
         around.set(source, all);
@@ -145,7 +153,7 @@ export function groundSources(this: any, id: TileID, zt: number, stamp: string) 
     // (A tile that waits to be requested, as contour tiles do while the zoom changes, is not there yet: the picture is not complete.)
     let revs = 0;
     for (const k of keys) { const t = this.tiles.get(k); if (t) { t.used = this.frameNo; revs += t.rev!; } else { revs = NaN; complete = false; } }
-    return {stamp, view, items, around, signature, complete, keys, revs, version: this.tilesVersion};
+    return {stamp, view, items, around, signature, labels, complete, keys, revs, version: this.tilesVersion};
 }
 
 /** Whether a layer of the ground is moved by fill-translate or line-translate at the zoom of the pictures. */
@@ -153,6 +161,20 @@ function moves(l: CompiledLayer, zt: number) {
     if ((l.type !== 'fill' && l.type !== 'line') || !l.visible || zt < l.minzoom || zt >= l.maxzoom) return false;
     const t = l.p.translate.eval(zt);
     return Array.isArray(t) && (!!t[0] || !!t[1]);
+}
+
+/**
+ * The size of the picture of a ground tile, in pixels a side. `base` (1024, or 2048 for a tile that follows a finer
+ * elevation tile, see terrainTiles) gives 2 pixels of the picture for each CSS pixel of the map at a whole zoom. Between
+ * whole zooms, a ground tile of the level below covers 2^f times as much of the screen (f: the fraction of the zoom), so
+ * that at x.9 it had 1.07 pixels for each CSS pixel, and the edges of fills and lines showed as steps on a screen of
+ * pixel ratio 3 (#4892). The picture grows with 2^f until it has min(2, pixel ratio) pixels for each CSS pixel, in steps
+ * of a quarter of a level, rounded down, so that the textures of the pool are taken again; at most 2048 pixels. A view at
+ * x.9 has fewer ground tiles than one at x.0, so it does not use much more memory than a view at a whole zoom.
+ */
+export function pictureSize(base: number, zoom: number, dpr: number) {
+    const grow = Math.log2(Math.min(2, Math.max(1, dpr)) / 2) + zoom - Math.floor(zoom);
+    return Math.min(2048, Math.round(base * 2 ** (Math.max(0, Math.floor(grow * 4)) / 4)));
 }
 
 /** 3D terrain: the ground tiles in view, each with a straight-down view of itself for drawing its picture. */
@@ -175,6 +197,16 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
     if (this.frameTime - this.zoomMovedAt >= 200 || Math.floor(this.pictureZoom) !== Math.floor(tr.zoom)) this.pictureZoom = tr.zoom;
     const zt = this.pictureZoom, moved = this.layers.filter((l: CompiledLayer) => moves(l, zt));
     const shift = moved.length ? `${tr.zoom}|${moved.some((l: CompiledLayer) => l.p.translateAnchor.eval(zt) === 'viewport') ? tr.bearing : ''}` : '';
+    // The size of each picture follows the detail of MapLibre GL JS (#4564). It covers the ground with tiles of twice the
+    // size of the elevation tiles and draws each into a picture of twice that size (`rttSize`). With elevation tiles of
+    // 256 pixels, that is one picture of 1024 pixels for each tile here. With elevation tiles of 512 pixels, its tiles are
+    // mostly one level coarser than those here and have 2048 pixels for four of them, which is the same detail. Where
+    // its tile is of the same level as one here (a fifth to a half of the tiles of a tilted view, away from the center),
+    // that tile gets a picture of 2048 pixels here too. (`fine`: those tiles and their ancestors. At most 16 tiles get
+    // 2048 pixels, about 360 MB of the GPU with the mipmaps.)
+    const fine = new Set<string>();
+    let big = 16;
+    if (demSrc.tileSize >= TILE_SIZE) for (const t of tr.tileCover(0, 22, demSrc.tileSize * 2).slice(0, 96)) for (let k = 0; k <= t.z; k++) fine.add(`${t.z - k}/${t.x >> k}/${t.y >> k}|${t.w}`);
     for (const id of tr.tileCover(0, 22, TILE_SIZE).slice(0, 96)) { // nearest first; a cap keeps odd views affordable
         // A ground tile can be of a coarser level than the map (far ground, and with a steep tilt also the ground at the
         // center) or of a finer one (ground near the camera). Its picture still uses the style at the zoom of the map.
@@ -195,12 +227,12 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         made.used = this.frameNo;
         for (const k of made.keys) wanted.add(k);
         if (!made.complete) this.groundWaits = true;
-        const {view, items, around, signature, complete} = made;
+        const {view, items, around, signature, labels, complete} = made;
         // The heights themselves: make sure the elevation tiles for this ground tile are on their way. They are those of
         // `demLevel` that cover the tiles that the view selects for the source (which relief shading of the same source draws),
         // or those tiles themselves where they are coarser. Where the source has no tile at a level (the request failed),
         // the nearest level above that does have one is used.
-        const top = demLevel(id, demSrc);
+        const tz = tr.terrainLevel(id, demSrc.tileSize), top = demLevel({z: tz}, demSrc);
         for (const t of this.viewCover(terrain.source)) if (touches(t, id)) for (let dz = Math.min(t.z, top); dz >= demSrc.minzoom; dz--) {
             const x = t.x >> t.z - dz, y = t.y >> t.z - dz, dk = `${dz}/${x}/${y}`, demKey = terrain.source + '|' + dk;
             wanted.add(demKey);
@@ -228,18 +260,21 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         // Heights for the tile's mesh, looked up by position in data all tiles share (so edges meet exactly), and
         // refreshed a few tiles per frame when new elevation data arrives.
         let mesh = this.meshHeights.get(tkey);
-        // A mesh that the new elevation data does not touch is up to date as it is.
-        if (mesh && mesh.checked !== this.demVersion && !groundChanged.call(this, id, mesh.checked)) mesh.checked = this.demVersion;
-        if (!mesh || (mesh.checked !== this.demVersion && meshBudget-- > 0)) {
+        // A mesh that the new elevation data does not touch is up to date as it is. (A mesh whose terrain tile changed level,
+        // as the view moved, turned or tilted, is made again within the same budget.)
+        const moved = !!mesh && mesh.tz !== tz;
+        if (mesh && !moved && mesh.checked !== this.demVersion && !groundChanged.call(this, id, mesh.checked)) mesh.checked = this.demVersion;
+        if (!mesh || ((moved || mesh.checked !== this.demVersion) && meshBudget-- > 0)) {
             const data = mesh?.data ?? new Float32Array((M + 1) * (M + 1));
-            fillMesh.call(this, data, id);
-            this.meshHeights.set(tkey, mesh = {data, version: this.demVersion, checked: this.demVersion, used: 0});
+            fillMesh.call(this, data, id, tz);
+            this.meshHeights.set(tkey, mesh = {data, version: ++this.meshFills, checked: this.demVersion, used: 0, tz});
         }
-        if (mesh.checked !== this.demVersion) this.meshBehind = true;
+        if (mesh.checked !== this.demVersion || mesh.tz !== tz) this.meshBehind = true;
         mesh.used = this.frameNo;
         // Relief shading that is lit from the viewer's side turns with the map: the picture is drawn again when the
         // map has turned a dozen degrees (the renderer waits until the map is still, see updateDrapes).
-        out.push({id, key: tkey, matrix: tr.tileMatrix4(id), view, items, signature, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: this.demRef(id), heights: mesh.data, heightsVersion: mesh.version});
+        const base = fine.has(tkey) && big-- > 0 ? 2048 : 1024;
+        out.push({id, key: tkey, base, size: pictureSize(base, zt, this.dpr), matrix: tr.tileMatrix4(id), view, items, signature, labels, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: this.demRef(id), heights: mesh.data, heightsVersion: mesh.version});
     }
     return out;
 }
@@ -286,10 +321,31 @@ export function terrainGrid(this: any) {
 }
 
 
+/** The most pixels of the spare textures of pictures (see freeDrape), and of the pictures kept out of view (see updateDrapes). */
+const SPARE_PIXELS = 8 * 1024 ** 2, KEPT_PIXELS = 16 * 1024 ** 2;
+
+/**
+ * The keys of the pictures out of view (not used in `frame`) to free: those not used for more than `age` frames, and,
+ * from the one used last to the one used first, each one past KEPT_PIXELS pixels in all.
+ */
+export function keptToFree(drapes: Map<string, {size: number; used: number}>, frame: number, age: number) {
+    let kept = 0;
+    const free: string[] = [];
+    for (const [key, d] of [...drapes].filter(([, d]) => d.used !== frame).sort((a, b) => b[1].used - a[1].used)) {
+        kept += d.size ** 2;
+        if (frame - d.used > age || kept > KEPT_PIXELS) free.push(key);
+    }
+    return free;
+}
+
 export function freeDrape(this: any, d: {tex: WebGLTexture; size: number}) {
     const list = this.sparePictures.get(d.size) ?? [];
     this.sparePictures.set(d.size, list);
-    if (list.length < 8) list.push(d.tex); else this.gl.deleteTexture(d.tex);
+    // (The spare textures of all sizes together have at most the pixels of 8 of 1024: a picture of 1024 is 5.6 MB with
+    // its mipmaps, and one of 2048 22 MB.)
+    let px = d.size ** 2;
+    for (const [size, spare] of this.sparePictures) px += size ** 2 * spare.length;
+    if (px <= SPARE_PIXELS) list.push(d.tex); else this.gl.deleteTexture(d.tex);
 }
 
 /** How many levels up the nearest coarser tile with a picture is (0: there is none). */
@@ -323,30 +379,34 @@ export function updateDrapes(this: any, s: Scene) {
     const custom = this.custom?.revision?.() ?? '';
     for (const t of s.terrain!.tiles) {
         let d = this.drapes.get(t.key);
-        // 1024 pixels a side, as MapLibre GL JS draws the picture of a ground tile for elevation tiles of 256 pixels
-        // (`rttSize`), whatever the pixel ratio. The antialiased edge of a fill, one pixel of the picture, then has the
-        // width on the screen that it has there; a smaller picture made a checkerboard of fills darker (#3093). (MapLibre
-        // GL JS takes 2048 for elevation tiles of 512 pixels; larger pictures cost high-density phones frames for little gain.)
-        const full = 1024;
-        // A picture that is first made while the camera moves is made at half the size: a quarter of the work for the
-        // GPU, which is what limits a zoom on a phone. It is made again at the full size when the camera is still.
-        // A picture is also made again when the light in it is out of date. That waits until the camera is still: while
-        // the map turns, each step of the light would make every picture again, which phones cannot keep up with.
-        const sharpen = !!d && !s.moving && (!!d.rough || d.light !== t.light || d.shift !== t.shift);
-        if (d && (d.rough || d.light !== t.light || d.shift !== t.shift) && s.moving) behind = true; // more frames must come, to make this picture sharp after the movement
+        // 1024 or 2048 pixels a side (see terrainTiles), as in MapLibre GL JS at a whole zoom, and larger between whole
+        // zooms on a screen of pixel ratio 2 or more (see pictureSize). The antialiased edge of a fill, one pixel of the
+        // picture, then has the width on the screen that it has there; a smaller picture made a checkerboard of fills
+        // darker (#3093). While the camera moves, a picture has the size of a whole zoom, and it grows when the camera is
+        // still: on a device that keeps up with the display, a zoom in and out makes the pictures of many tiles in turn,
+        // and at the larger sizes they took twice the memory and ended the tab of Safari on an iPhone (#4892).
+        const full = s.moving ? t.base : t.size;
+        // A picture that is first made while the camera moves is made at 512 pixels: a quarter of the work for the
+        // GPU or less, which is what limits a zoom on a phone. It is made again at the full size when the camera is still.
+        // A picture is also made again when the light in it is out of date, or when the camera has moved so that the
+        // tile takes another size. That waits until the camera is still: while the map turns, each step of the light
+        // would make every picture again, which phones cannot keep up with.
+        const sharpen = !!d && !s.moving && (!!d.rough || d.size !== full || d.light !== t.light || d.shift !== t.shift);
+        if (d && (d.rough || d.size !== full || d.light !== t.light || d.shift !== t.shift) && s.moving) behind = true; // more frames must come, to make this picture sharp after the movement
         if (d && d.signature === t.signature + custom && !sharpen) { d.used = this.frame; continue; }
         // A picture whose data is not complete is made again as more of its data arrives, but at most two times in a
         // second: the ground fills in step by step (the map, then the relief, then the contour lines), and a tile
         // does not wait for its slowest part. (On a slow device the contour lines can take seconds.)
-        if (d && !t.complete && now - d.at! < 500 && !sharpen) { d.used = this.frame; behind = true; continue; }
-        const rough = !!s.moving && !quick && (!d || !!d.rough) && full > 256, size = rough ? full >> 1 : full;
+        // (Except when a tile of a source with labels has come: its labels show at once, and its fills and lines with them, #4300.)
+        if (d && !t.complete && now - d.at! < 500 && !sharpen && d.labels === t.labels) { d.used = this.frame; behind = true; continue; }
+        const rough = !!s.moving && !quick && (!d || !!d.rough) , size = rough ? 512 : full;
         if (d && budget-- <= 0) { d.used = this.frame; behind = true; continue; }
         if (!d && !t.complete && fresh < Infinity) {
             // A new tile whose data is still on its way: for a short time, the picture of a coarser tile shows in its
             // place. Most tiles are complete in that time, and their picture is then made once, not twice.
             const since = this.drapeWaits.get(t.key) ?? now;
             this.drapeWaits.set(t.key, since);
-            if (now - since < 300 && coarserDrape.call(this, t.id)) { behind = true; continue; }
+            if (now - since < 300 && !t.labels && coarserDrape.call(this, t.id)) { behind = true; continue; }
         }
         // (Ground with no picture of its own and none of a coarser tile is a hole in the map: it does not wait its turn.)
         if (!d && coarserDrape.call(this, t.id) && fresh-- <= 0) { behind = true; continue; }
@@ -367,7 +427,7 @@ export function updateDrapes(this: any, s: Scene) {
             this.drapes.set(t.key, d);
         }
         d.rough = rough;
-        d.signature = t.signature + custom; d.light = t.light; d.shift = t.shift; d.used = this.frame; d.at = now;
+        d.signature = t.signature + custom; d.labels = t.labels; d.light = t.light; d.shift = t.shift; d.used = this.frame; d.at = now;
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, d.tex, 0);
         // (The picture can still be bound from the mesh of the last frame or from its mipmaps. A draw into it is then a
@@ -385,9 +445,14 @@ export function updateDrapes(this: any, s: Scene) {
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     // Pictures that are out of view are kept for a short time (the view often comes back), but not many of them:
-    // each one is some megabytes on the GPU.
+    // each one is some megabytes on the GPU. Those used last are kept first (a coarser picture that stands in for a
+    // tile, see drawTerrain, was used in the last frame), up to the pixels of 16 pictures of 1024 (#4892).
     const spare = this.drapes.size - s.terrain!.tiles.length, age = spare > 24 ? 10 : 90;
-    for (const [key, d] of this.drapes) if (this.frame - d.used > age) { freeDrape.call(this, d); this.drapes.delete(key); }
+    for (const key of keptToFree(this.drapes, this.frame, age)) { freeDrape.call(this, this.drapes.get(key)); this.drapes.delete(key); }
+    // Spare textures of a size that no picture of the view has (the size follows the fraction of the zoom, see
+    // pictureSize) are deleted: after a zoom they would wait for a view at that fraction again.
+    const sizes = new Set([512, 1024, 2048, ...s.terrain!.tiles.map(t => t.size)]);
+    for (const [size, list] of this.sparePictures) if (!sizes.has(size)) { for (const tex of list) gl.deleteTexture(tex); this.sparePictures.delete(size); }
     return behind;
 }
 

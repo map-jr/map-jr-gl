@@ -9,7 +9,7 @@
 // splits the slow areas into a job of their own with these two, #3115); without either the run has the floor of `tally` below.
 // `--floor=N` sets the floor of results for such a run (CI gives each of the two parts its own, which add up to the floor of a whole run).
 // When an option is given more than once, the last one counts (the rerun of CI adds `--area=` for the failed areas).
-import {browser, check, shared, tally, only, renderers, openDemo} from './interact/setup.mjs';
+import {browser, check, shared, tally, only, renderers, openDemo, moves} from './interact/setup.mjs';
 import {inWorker, workerRenders} from './launch.mjs';
 
 // The areas that run in each renderer, in this order. A new check goes into the area of its feature.
@@ -56,12 +56,24 @@ for (const mode of renderers) {
         // Elevation tiles are decoded in the tile workers, which needs OffscreenCanvas there. Safari before 16.4 and the
         // WebKit build for Windows do not have it: the map then has no heights, and the checks of heights have nothing to test.
         const decodes = await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"');
+        // A page error belongs to the area that ran when it arrived, so the second run of CI takes only that area (#4939).
+        const errorAreas = new Set();
+        let seen = errors.length, lastArea;
+        const ownErrors = name => { lastArea = name; if (errors.length > seen) { errorAreas.add(name); seen = errors.length; } };
         for (const name of areas.filter(runs)) {
             try {
                 // (The areas share the page, as the checks did when they were one file: a new page for each area made a
                 // check of #759 fail in two of three runs. After an area that failed, the next one gets a new page.)
                 if (!page || page.isClosed()) page = await openDemo(mode, errors);
+                const movedBefore = moves.on(page);
                 await inArea(name, async () => (await import(`./interact/${name}.mjs`)).default({page, mode, errors, canWorker, workerCan, decodes}));
+                // After the watch of a map of the page moved it to the main thread, each later map of that page starts on the
+                // main thread (#4196), so the next area gets a new page and runs its [worker] checks in a worker again (#4549).
+                if (moves.on(page) > movedBefore) {
+                    console.log(`INFO  [${mode}] the watch moved a map of the page to the main thread in the area ${name}: the next area runs on a new page`);
+                    await page.close().catch(() => {});
+                    page = undefined;
+                }
             } catch (err) {
                 // A browser that stops the area (a timeout, a feature that is not there) is reported as one failure.
                 const before = shared.failed;
@@ -70,9 +82,14 @@ for (const mode of renderers) {
                 await page?.close().catch(() => {});
                 page = undefined;
             }
+            ownErrors(name);
         }
         await page?.close().catch(() => {});
-        check(`[${mode}] no page errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
+        // An error that arrives after the last area ended (while the page closes) belongs to the last area.
+        if (lastArea) ownErrors(lastArea);
+        const failedBefore = shared.failed;
+        check(`[${mode}] no page errors`, errors.length === 0, errors.slice(0, 3).join(' | ') + (errorAreas.size ? ` (in the areas ${[...errorAreas].join(', ')})` : ''));
+        if (shared.failed > failedBefore && errorAreas.size) { for (const name of errorAreas) failedAreas.add(name); owned += shared.failed - failedBefore; }
     } catch (err) {
         check(`[${mode}] the test run was completed`, false, message(err));
         await page?.close().catch(() => {});
@@ -92,7 +109,7 @@ if (only !== 'worker') {
 
 // (Chromium on 2026-11-19 printed 218 results with RENDERER=main and 160 with RENDERER=worker. A run of some areas
 // with --area or --except has no floor.)
-tally(Number(option('--floor=')?.[0]) || (chosen || except ? 0 : (renderers.includes('main') ? 197 : 0) + (renderers.includes('worker') ? 146 : 0)));
+tally(Number(option('--floor=')?.[0]) || (chosen || except ? 0 : (renderers.includes('main') ? 199 : 0) + (renderers.includes('worker') ? 147 : 0)));
 await browser.close();
 // The last line for the CI rerun: the areas with a failure, or "all" when a failure belongs to no area.
 if (shared.failed) console.log(`AREAS-FAILED: ${shared.failed > owned ? 'all' : [...failedAreas].join(',')}`);

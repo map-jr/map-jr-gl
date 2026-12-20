@@ -56,7 +56,7 @@ import {renderFirstView} from '@map-jr/map-jr-gl/server';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
 const view = {center: [-74.0065, 40.7085], zoom: 13.6};
-const lib = 'https://unpkg.com/@map-jr/map-jr-gl@0.13.0/dist/map-jr-gl.js';
+const lib = 'https://unpkg.com/@map-jr/map-jr-gl@0.15.0/dist/map-jr-gl.js';
 
 // Your server sends the string that page() returns as the HTML of the page.
 export async function page() {
@@ -112,7 +112,7 @@ import {MapJr} from '@map-jr/map-jr-gl/vue';
 <!-- page.html. The server writes the element in place of the last line. -->
 <script
   type="module"
-  src="https://unpkg.com/@map-jr/map-jr-gl@0.13.0/dist/element.js"
+  src="https://unpkg.com/@map-jr/map-jr-gl@0.15.0/dist/element.js"
 ></script>
 MAP
 ```
@@ -201,12 +201,18 @@ The first view of `renderFirstView` and `renderElement` is placed in the element
   element, and it stays centered. The live map shows the render's zoom, so at the hand-off the view zooms out: the
   map shows a larger area than the first view, and its labels and lines are smaller.
 
-With `bounds`, the map fits the bounds to the element, so its zoom depends on the size of the element. The SVG is
-scaled to the size of the element and covers it, and it stays centered:
+With `bounds`, the server fits the bounds to the size of the render. The SVG is scaled to cover the element, and it
+stays centered. The live map starts at the center and the zoom that the first view shows, so the hand-off does not
+move the map:
 
-- In an element of the shape of the render, the first view shows the same area as the live map.
-- In an element of another shape, the SVG is cropped on one axis, while the live map fits the bounds and shows more
-  on that axis. With `padding`, the scale of the first view can also differ a little from that of the fit.
+- In an element of the shape of the render, the first view and the live map show the bounds as a fit to the element
+  does.
+- In an element of another shape, the SVG is cropped on one axis, and the live map crops the same part of the bounds.
+  For example, a render of 800 by 500 pixels in an element of 512 by 500 pixels shows the middle 512 pixels of the
+  render, at the zoom of the render.
+- When the size of the element changes after the hand-off, and the map has not moved since it started, the map fits
+  the bounds to the new size. After a movement by the user or by code, a new size keeps the center and the zoom, as
+  on any map. A new size before the hand-off scales the SVG, and the live map starts at the view of the scaled SVG.
 
 Set `width` and `height` to the size that the element has on most screens, so that the first view shows what the
 live map shows. A render that is larger than the element costs bytes for the parts that the element crops.
@@ -434,9 +440,13 @@ code E3303 from the server render.
 ## Make the server render smaller
 
 The server render does not need all the detail of the live map, because the map draws over it a moment later. A
-style sets changes for the server render in the metadata of a layer, under the key `map-jr:ssr`. MapLibre GL JS
+style sets changes for the first view in the metadata of a layer, under the key `map-jr:first-view`. MapLibre GL JS
 ignores this key. The styles of `https://styles.map-jr.org/1/` already hide the road labels, the points of interest,
-the buildings and the casings of the roads in the server render.
+the buildings and the casings of the roads in the first view.
+
+`renderFirstView`, `renderElement` and the `ssr` prop apply the key. `renderToSVG`, `renderToImage` and `<MapJrImage>`
+draw the style as the map draws it, because an image takes the place of the map. They apply the key only with the
+option [`firstView`](../reference/server.md#firstview) (the prop `first-view` of `<MapJrImage>`).
 
 `renderFirstView` (and so `renderElement` and the `ssr` prop) also draws coarser shapes than `renderToSVG` for any
 style: fill and fill-extrusion layers get `simplify: 3` and `minSize: 8`, and line layers get `simplify: 2`. On
@@ -444,17 +454,17 @@ OpenFreeMap Liberty at 1024 by 768 pixels, this makes the first view 27% to 44% 
 [Size and speed](size-and-speed.md#download-size)). For more detail in a first view, set `simplify` and `minSize` of
 the layer lower, for example `overrides: {water: {simplify: 0.6, minSize: 0.8}}`.
 
-A style sets `simplify`, `minSize`, `precision` and `tileZoomOffset` for all its layers in `metadata["map-jr:ssr"]` at its root (see
+A style sets `simplify`, `minSize`, `precision` and `tileZoomOffset` for all its layers in `metadata["map-jr:first-view"]` at its root (see
 [Defaults of the style](../reference/server.md#defaults-of-the-style)).
 
 For a style that you do not write yourself, pass the same changes as `overrides`, by the id of the layer. The ids
-and the `map-jr:ssr` entries are in the `layers` of the style JSON, which the URL of the style returns. A value of
-`overrides` overrides the value of `map-jr:ssr` in the style. This render shows the road labels that the style hides:
+and the `map-jr:first-view` entries are in the `layers` of the style JSON, which the URL of the style returns. A value of
+`overrides` overrides the value of `map-jr:first-view` in the style. This first view shows the road labels that the style hides:
 
 ```js
-import {renderToSVG} from '@map-jr/map-jr-gl/server';
+import {renderFirstView} from '@map-jr/map-jr-gl/server';
 
-const {svg} = await renderToSVG({
+const {html} = await renderFirstView({
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   center: [-74.0065, 40.7085],
   zoom: 14.3,
@@ -464,12 +474,12 @@ const {svg} = await renderToSVG({
 });
 ```
 
-`overrides: false` renders the style with no server change, with every layer and label of the live map. See
+`overrides: false` renders the style without its changes for the first view, with every layer and label of the live map. See
 [`overrides`](../reference/server.md#overrides) for each key.
 
 The page [Tune the first view](https://map-jr.org/ssr) of the site renders the first view of a style in your browser
 and gives the bytes of each layer, at several kinds of places and zooms. It suggests changes for the layers of the
-style, and you copy the result as the `ssr` prop of `MapJr`, as the options of `renderFirstView` or as `map-jr:ssr`
+style, and you copy the result as the `ssr` prop of `MapJr`, as the options of `renderFirstView` or as `map-jr:first-view`
 for the layers of the style.
 
 `tileZoomOffset: 2` builds the render from vector tiles of two zoom levels lower. The server then loads fewer tiles,

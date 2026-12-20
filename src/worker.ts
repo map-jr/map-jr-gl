@@ -10,24 +10,26 @@ import {trustedScriptURL} from './page/trusted.ts';
 
 // What the parts that load on demand (parts.ts) take from this file. A part file is built with these modules left
 // out, and reads them from `MapJrWorker`, the global of this file (see build.mjs).
+export {EngineTransform} from './geo/engine-transform.ts';
 export {EXTENT, TILE_SIZE, Transform, clamp, demLevel, keepSize, latFromMerc, lngFromMerc, mercX, mercY, flats, projectionOf, projections, touches} from './geo/geo.ts';
 export {SHADERS, VS_COMMON, FS_CLIP_SCREEN, TERRAIN_GLSL, lightOnMap, opaque, skyValues} from './engine/gl.ts';
-export {boxAround, flatSize, groundSteps, liftOf, lineCircles, padBy, perspective, quadBox, renderItems, stretchAt} from './labels/placement.ts';
-export {colorRamp, compileExpr, compileFilter, compileProp, paintT, parseColor, pickImage, warnOnce} from './style/expr.ts';
-export {SPEC, LIGHT_PROPS, isGeometrySource, screenTranslate, tileURL} from './style/style.ts';
+export {CollisionGrid, FULL_CLIP, boxAround, columnSteps, flatSize, groundSteps, liftOf, lineCircles, padBy, perspective, placeLabels, quadBox, renderItems, stretchAt} from './labels/placement.ts';
+export {symbolSrc} from './labels/symbol-src.ts';
+export {colorRamp, compileExpr, compileFilter, compileProp, own, paintT, parseColor, pickImage, textOf, warnOnce} from './style/expr.ts';
+export {SPEC, LIGHT_PROPS, blend, ease, isGeometrySource, mapTranslate, screenTranslate, tileURL} from './style/style.ts';
 export {decodeElevation, sampleElevation} from './tiles/elevation.ts';
 export {decodePixels, imagePixels} from './tiles/exact-pixels.ts';
 export {checkImage, MAX_TILE_PIXELS} from './tiles/bounds.ts';
 export {fetchTile, newPMCache} from './tiles/tile-fetch.ts';
 export {withTimeout} from './tiles/requests.ts';
-export {earcut, eachPolygon, overlaps} from './tiles/tile.ts';
+export {buildTile, earcut, eachPolygon, overlaps, toGL} from './tiles/tile.ts';
 export {decodeVectorTile} from './tiles/mvt.ts';
-export {GEOJSON_LAYER} from './tiles/geojson.ts';
+export {GEOJSON_LAYER} from './geo/geo.ts';
 export {VARIANT} from './style/markers.ts';
 export {BASELINE, EM, RTL, RUNS, UPRIGHT, graphemes} from './labels/text.ts';
 
 /** One worker script, two roles: a tile parser, or the host of the whole rendering engine. */
-const scope = self as unknown as {onmessage: ((e: MessageEvent) => void) | null; postMessage(m: unknown): void; importScripts(url: string): void; MapJrPart?: unknown};
+const scope = self as unknown as {onmessage: ((e: MessageEvent) => void) | null; postMessage(m: unknown): void; importScripts(url: string): void; MapJrPart?: {v?: string}};
 
 /**
  * Loads a part from the URL that the page gave (`partUrls` in loader.ts). The file is fetched and run from a blob,
@@ -46,22 +48,27 @@ const given = (name: string) => {
     if (!e) { let done!: (url: string | null) => void; const code = new Promise<string | null>(r => done = r); fromPage.set(name, e = {code, done}); }
     return e;
 };
+/** The part that the file just run set: a part built for another version reads exports that have other names (scripts/worker-exports.mjs), so it is refused (#4691). */
+const current = () => { const p = scope.MapJrPart; scope.MapJrPart = undefined; if (p?.v !== __VERSION__) throw new Error('version'); return p; };
 const fromUrl = async (partName: PartName) => {
     const code = await fromPage.get(partName)?.code;
-    if (code) try { scope.importScripts(trustedScriptURL(code)); return scope.MapJrPart; } catch { /* the fetch below */ }
+    scope.MapJrPart = undefined;
+    if (code) try { scope.importScripts(trustedScriptURL(code)); return current(); } catch { /* the fetch below */ }
     const url = partUrls[partName];
     if (!url) throw new Error(`[map-jr-gl] E21846 The worker could not load map-jr-gl-worker-${partName}.js, the part of the worker for ${partName}: it has no URL. Set workerUrl to an http(s) URL of map-jr-gl-worker.js.`);
     let blob = '';
+    let loaded: unknown;
     try {
         const res = await fetch(url);
         if (res.ok) blob = URL.createObjectURL(new Blob([await res.text(), `\n//# sourceMappingURL=${url.replace(/[?#].*/, '')}.map`], {type: 'text/javascript'}));
     } catch { /* importScripts below */ }
     try {
         try { scope.importScripts(trustedScriptURL(blob || url)); } catch (err) { if (!blob) throw err; scope.importScripts(trustedScriptURL(url)); }
+        loaded = current();
     } catch {
         throw new Error(`[map-jr-gl] E31846 The worker could not load ${url}, the part of the worker for ${partName}. Serve map-jr-gl-worker-${partName}.js from the same folder and version as map-jr-gl-worker.js.`);
     } finally { if (blob) URL.revokeObjectURL(blob); }
-    return scope.MapJrPart;
+    return loaded;
 };
 
 /** The URL and the referrer policy of the page that started this worker (see `ref` below). */
@@ -142,10 +149,51 @@ scope.onmessage = e => {
     else if (m.role === 'drop') { const p = tilePorts.get(m.id); tilePorts.delete(m.id); if (p) { p.onmessage = null; p.close(); } }
     else if (m.role === 'engine') {
         relayWarnings(msg => scope.postMessage({type: 'warn', msg}));
-        let engine: Engine;
+        // The page fires `render` for each `frame` and then answers with the message 0. While a `frame` has no answer, the
+        // next ones wait here as one (`frames` is 0 with none on the way, 1 with one on the way and 2 with one more here):
+        // a page whose `render` listeners take longer than a frame of the worker got a queue of frames that grew during a
+        // move, and its camera (`project()`, the markers) trailed the drawn picture by up to a second (#4063). A `frame`
+        // that waits goes before `idle`, because `render` comes before `idle`. The engine also draws no frame while one has
+        // no answer (`held`): the canvas showed the next picture while the page still fired `render` with the camera of
+        // the one before, up to three frames ahead of `project()` (#4457). (A frame of a resize is drawn at once and waits here.)
+        // A `frame` after the first goes in a task after the one that drew it, and the messages after it wait behind it
+        // (`late`): the frame of the `OffscreenCanvas` goes to the page at the end of the task that drew it, and a `frame`
+        // posted in that task could reach the page before the frame, so that a read of the canvas in a handler of `render`
+        // got the frame before. WebKit did so in each frame (#4192), and Chromium on a busy page in about one frame of
+        // forty (#4480). The first `frame` goes at once: the first read of the canvas in WebKit is blank anyway, and the
+        // page reads it as early as it can for the reads at `idle` (`firstRead` in map.ts, #965).
+        // An animation frame of the engine can start before the task that posts the `frame` of the frame before (#4621). The
+        // picture of that frame has gone to the page at the end of its task, so `ahead` posts the waiting messages at once,
+        // and the engine draws the next frame in this animation frame: its picture reaches the page at the end of this task,
+        // after the page has fired `render` for the one before. It does so only while the last `frame` went less than 100 ms
+        // ago, and the page answered it within 4 ms and in less time than the engine took to draw the last frame (`lag`, in
+        // ms of `Date.now()`, which the answer carries): then the `render` listeners of the page have ended before the next
+        // picture can reach it. (A page with a light `render` listener answered in 1.2 ms on the Galaxy S21, the median, and
+        // in at most 3.5 ms in Chromium with the CPU of the page slowed eight times.) A busy page, or one whose listeners
+        // take longer, could still be in a task when the next picture arrives, and then the engine holds the frame as before
+        // (#4457, #4480). The `frame` of the new frame waits for the answer as usual (`frames`), so that the page never has
+        // more than one `frame` without an answer. The messages that wait (`wait`) start with a `frame`, and a timer whose
+        // list `ahead` has already posted posts nothing.
+        let engine: Engine, frames = 0, drawn = 0, wait: object[] = [], sent = 0, lag: number;
+        const flush = (q = wait) => q == wait && (wait = [], sent = Date.now(), q.map(ev => scope.postMessage(ev)));
+        const emit = (ev: {type: string}) => {
+            if (ev.type == 'idle') seen();
+            if (ev.type == 'frame' && frames++) frames = 2;
+            else if (wait.length || ev.type == 'frame' && drawn++) { if (wait.push(ev) < 2) setTimeout(flush, 0, wait); }
+            else { if (ev.type == 'frame') sent = Date.now(); scope.postMessage(ev); }
+            // (The engine draws no frame until the page has answered this one, #4457.)
+            if (ev.type == 'frame' && engine) engine.held = true;
+        };
+        const seen = () => { if (frames > 1) { frames = 0; emit({type: 'frame'}); } };
+        const ahead = (took: number) => lag < 4 && lag < took && Date.now() - sent < 100 && wait[0] && flush();
         // (The code of a part that the page fetched still comes after the engine has started: #1849.)
-        scope.onmessage = ev => { if (ev.data.role === 'part') given(ev.data.name).done(ev.data.code); else after(ev.data.style, () => engine.command(ev.data)); };
-        after(m.options.style, () => { try { engine = new Engine(m.canvas, m.options, m.ports.map((p: MessagePort) => new PortBackend(p)), ev => scope.postMessage(ev)); } catch (err) { fatal(err as Error); } });
+        scope.onmessage = ev => {
+            if (ev.data > 0) { lag = ev.data - sent; if (frames > 1) seen(); else { frames = 0; engine?.release(); } }
+            else if (ev.data.role === 'part') given(ev.data.name).done(ev.data.code); else after(ev.data.style, () => engine?.command(ev.data));
+        };
+        // (The browser gives the context when the GPU has done the work queued before, which took 5 to 15 s after a map with
+        // 3D terrain in software GL: the page knows from this message that the worker waits for the GPU; #4831.)
+        after(m.options.style, () => { scope.postMessage({type: 'context'}); try { engine = new Engine(m.canvas, m.options, m.ports.map((p: MessagePort) => new PortBackend(p)), emit); engine.ahead = ahead; } catch (err) { fatal(err as Error); } });
     }
 };
 

@@ -35,6 +35,21 @@ test('a source whose images are wider than its tileSize also gives the mesh the 
     assert.equal(data[64 * 129 + 64], 1000);
 });
 
+test('with a tileSize of 512, a ground tile lies in a terrain tile one level above it and reads the elevation tile above that, as in MapLibre GL JS (#4856)', async () => {
+    // (MapLibre GL JS covers the ground with terrain tiles of twice the tileSize of the source, and each reads the elevation
+    // tile one level above itself.)
+    const {EngineTransform} = await import('../../src/geo/engine-transform.ts');
+    const tr = Object.assign(new EngineTransform(), {width: 512, height: 512});
+    Object.assign(tr, {lng: 11.5, lat: 47.3, zoom: 10.5});
+    const g = {z: 10, x: 544, y: 360, w: 0};
+    assert.deepEqual([256, 512].map(size => tr.terrainLevel(g, size)), [10, 9]);
+    const e = engine(), data = new Float32Array(129 * 129);
+    e.style.sources.dem.tileSize = 512;
+    e.heights.set('8/47/100', grid(700));
+    fillMesh.call(e, data, {z: 10, x: 189, y: 402, w: 0, key: '10/189/402'}, 9);
+    assert.deepEqual([...new Set(data)], [700]);
+});
+
 test('a ground tile of a level below the minzoom of the elevation source lies at 0 m, not at the height of the center (#3893)', () => {
     // (MapLibre GL JS gives such a tile no elevation tile, `_getSourceZoom`, and draws it at 0 m. At the height of the
     // center, terrain/fog showed a line of sky between the far ground and the horizon.)

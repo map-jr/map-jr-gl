@@ -2,7 +2,7 @@
 // MapLibre GL JS's `_calculateNearFarZ` does with `minElevationForCurrentTile` (#2212).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 
 /** `_calculateNearFarZ` of MapLibre GL JS 6.x (maplibre-gl-dev.mjs), with no roll and no padding. */
 function maplibreFarZ(tr: Transform, minTile: number): number {

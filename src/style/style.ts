@@ -6,9 +6,11 @@ import {filterOnly} from '../tiles/value-index.ts';
 /** Sources whose tiles are built into geometry by the tile workers (as opposed to images the engine draws directly). */
 export const isGeometrySource = (s: {type: string}) => s.type === 'vector' || s.type === 'geojson' || s.type === 'contour';
 
-/** Supported properties per layer type: [style-spec name, kind, default]. Anything else in a style is ignored. */
 /** The values of `text-anchor` and `icon-anchor`. */
 const ANCHORS = ['center', 'left', 'right', 'top', 'bottom', 'top-left', 'top-right', 'bottom-left', 'bottom-right'];
+/** Properties of a number that the specification does not mark `interpolated`: a legacy function of them steps between its stops. */
+const STEPPED = new Set(['fill-sort-key', 'line-sort-key', 'circle-sort-key', 'symbol-sort-key', 'fill-extrusion-rounded-corner-distance', 'fill-extrusion-roof-direction']);
+/** Supported properties per layer type: [style-spec name, kind, default]. Anything else in a style is ignored. */
 export const SPEC: Record<string, Record<string, [string, PropKind, any, string[]?]>> = {
     custom: {},
     background: {
@@ -36,6 +38,8 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
         gap: ['line-gap-width', 'number', 0],
         pattern: ['line-pattern', 'string', ''],
         dash: ['line-dasharray', 'discrete', null],
+        // (A property of this library, not of the style specification; both entries draw it, #4362.)
+        dashOffset: ['line-dash-offset', 'number', 0],
         cap: ['line-cap', 'string', 'butt'],
         join: ['line-join', 'string', 'miter'],
         miterLimit: ['line-miter-limit', 'number', 2],
@@ -184,10 +188,10 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
 
 
 /**
- * Per-layer adjustments for server-rendered output, read from `metadata["map-jr:ssr"]` in the style. `metadata` is the
+ * Per-layer adjustments for server-rendered output, read from `metadata["map-jr:first-view"]` in the style. `metadata` is the
  * style specification's extension point, so a style carrying these stays valid for MapLibre, which ignores them.
  */
-export interface SSROverrides {
+export interface FirstViewOverrides {
     /** Leave the layer out of server output. */
     hidden?: boolean;
     /**
@@ -205,17 +209,17 @@ export interface SSROverrides {
     /** Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. */
     layout?: Record<string, unknown>;
     /**
-     * How much of fills and lines to drop in pixels, or the size of a shaded pixel of a `hillshade` layer. In
-     * `renderFirstView` and `renderElement`, the default is 3 for fills and for a `hillshade` layer, and 2 for lines. With `3`,
+     * How much of fills and lines to drop in pixels, or the size of a computed pixel of a `hillshade` or `color-relief` layer. In
+     * `renderFirstView`, `renderElement` and a render with `firstView`, the default is 3 for fills and for a `hillshade` or `color-relief` layer, and 2 for lines. With `3`,
      * the image of a `hillshade` layer is about a seventh of the size of `1` and the relief is blurred. On fills, which include fill-extrusion layers, and on lines, a larger value drops more
      * vertices: a vertex goes when the triangle that it makes with its two neighbors has an area under (`simplify` / 2)²
      * square pixels, so that spikes and zigzags go and corners stay. The first and the last point of each ring and line
      * stay. With a value of 0 or less, only a vertex that rounds to the same point as the one before it goes.
-     * @default `0.6`; `1` on a `hillshade` layer
+     * @default `0.6`; `1` on a `hillshade` or `color-relief` layer
      */
     simplify?: number;
     /**
-     * Drop features smaller than this many pixels. In `renderFirstView` and `renderElement`, the default is 8 for fill and
+     * Drop features smaller than this many pixels. In `renderFirstView`, `renderElement` and a render with `firstView`, the default is 8 for fill and
      * fill-extrusion layers. The tiles cut a road into many short pieces, and each
      * piece is tested on its own, so a large value on a line layer leaves gaps in the roads; keep it to a few pixels there.
      * @default 0.8
@@ -223,18 +227,18 @@ export interface SSROverrides {
     minSize?: number;
     /**
      * The step in pixels to which the points of the fills and lines of the layer are rounded, from 0.01 to 10, as `precision`
-     * of the render. In `overrides` it comes before the `precision` option of the render, and in `map-jr:ssr` of the layer after
-     * it. `precision` in `metadata["map-jr:ssr"]` of the style comes last.
+     * of the render. In `overrides` it comes before the `precision` option of the render, and in `map-jr:first-view` of the layer after
+     * it. `precision` in `metadata["map-jr:first-view"]` of the style comes last.
      */
     precision?: number;
 }
-export const SSR_KEY = 'map-jr:ssr';
+export const FIRST_VIEW_KEY = 'map-jr:first-view';
 
 /** Applies each layer's server overrides, returning the style layers to render on the server. */
 export function applySSROverrides(layers: LayerJSON[]): LayerJSON[] {
     const out: LayerJSON[] = [];
     for (const l of layers) {
-        const o = l.metadata?.[SSR_KEY] as SSROverrides | undefined;
+        const o = l.metadata?.[FIRST_VIEW_KEY] as FirstViewOverrides | undefined;
         if (!o) { out.push(l); continue; }
         if (o.hidden) continue;
         out.push({...l, minzoom: o.minzoom ?? l.minzoom, maxzoom: o.maxzoom ?? l.maxzoom, paint: {...l.paint, ...o.paint}, layout: {...l.layout, ...o.layout},
@@ -258,11 +262,13 @@ export interface CompiledLayer {
     cameraGeometry?: boolean;
     /** The paint values as JSON, as they were when the layer was compiled (the page can change the style object in place). */
     paint: Record<string, string>;
+    /** Line and circle layers of a GeoJSON source with `heightMode` "ground" or "absolute": they are drawn at the heights of their points (see `GeoJSONOptions.heightMode`). */
+    raised?: 'ground' | 'absolute';
     /** Fill layers: the style sets `fill-outline-color` (also to a transparent color, which draws no edges). Unset, the edges take the fill color. */
     outlined?: boolean;
     /** Fill-extrusion layers: the style sets `fill-extrusion-roof-color`. Unset, the roofs take `fill-extrusion-color`. */
     roofed?: boolean;
-    ssr?: SSROverrides;
+    ssr?: FirstViewOverrides;
     /**
      * Heatmap layers: the color for each density (see colorRamp). Line layers: the colors of `line-gradient` along the line.
      * Raster layers with `raster-color`: its colors at 256 values over `raster-color-range` (`rampAt`), made when drawn.
@@ -355,7 +361,7 @@ function compileOne(l: LayerJSON): CompiledLayer | null {
         // These properties of a hillshade layer take one value or a list of values, one for each light. A list is kept as it is.
         // fill-extrusion-roof-color that the style does not set is fill-extrusion-color, so that a transition to or from it starts or ends there.
         if (k === 'roof' && v == null) { p.roof = p.color; continue; }
-        p[k] = l.type === 'hillshade' && LIGHT_PROPS.includes(k) && Array.isArray(v) ? compileProp(typeof v[0] !== 'string' || parseColor(v[0]) ? ['literal', v] : v, 'string', def) : compileProp(v, kind, def, values);
+        p[k] = l.type === 'hillshade' && LIGHT_PROPS.includes(k) && Array.isArray(v) ? compileProp(typeof v[0] !== 'string' || parseColor(v[0]) ? ['literal', v] : v, 'string', def) : compileProp(v, kind, def, values, STEPPED.has(spec[k][0]));
     }
     // A server-only extra filter is compiled separately, so it can be an expression even when the layer's own filter is legacy syntax.
     let relief: Float32Array | undefined, ramp: Uint8Array | undefined, steps: Float32Array | undefined;
@@ -377,7 +383,7 @@ function compileOne(l: LayerJSON): CompiledLayer | null {
     const camera = l.type === 'symbol' && !!(own?.camera || extra?.camera) || undefined, cameraGeometry = camera && !!(own?.geometry || extra?.geometry) || undefined;
     return {
         only: filterOnly(l.filter) ?? filterOnly(l.metadata?.['map-jr:and-filter']) ?? undefined,
-        ssr: l.metadata?.[SSR_KEY],
+        ssr: l.metadata?.[FIRST_VIEW_KEY],
         group: l.type === 'symbol' ? JSON.stringify([l.source, l['source-layer'], l.minzoom, l.maxzoom, l.filter, l.layout]) : undefined,
         fixedSize: l.layout?.['icon-offset'] != null,
         relief, steps, ramp: ramp ?? (l.type === 'heatmap' ? colorRamp(l.paint?.['heatmap-color'] ?? HEATMAP_COLORS) : g ? colorRamp(g) : undefined),
@@ -392,10 +398,10 @@ function compileOne(l: LayerJSON): CompiledLayer | null {
     };
 }
 
-const ease = (t: number) => 4 * (t < 0.5 ? t * t * t : 3 * (t - t * t) + t * t * t - 0.75);
+export const ease = (t: number) => 4 * (t < 0.5 ? t * t * t : 3 * (t - t * t) + t * t * t - 0.75);
 const numbers = (a: any) => Array.isArray(a) && a.every(x => typeof x == 'number');
 /** The value at `t` between `a` and `b`: numbers, and lists of numbers of one length (a color premultiplied), else `b`. */
-function blend(a: any, b: any, t: number, color: boolean): any {
+export function blend(a: any, b: any, t: number, color: boolean): any {
     if (typeof a == 'number' && typeof b == 'number') return a + (b - a) * t;
     // (A colorArray: each color of two lists of the same length.)
     if (Array.isArray(a?.[0]) && Array.isArray(b?.[0]) && a.length === b.length) return a.map((x: any, i: number) => blend(x, b[i], t, true));
@@ -405,6 +411,33 @@ function blend(a: any, b: any, t: number, color: boolean): any {
     return [0, 1, 2].map(i => alpha && (a[i] * a[3] + (b[i] * b[3] - a[i] * a[3]) * t) / alpha).concat(alpha);
 }
 
+/**
+ * An item of `animations`: paint values of one layer that go between two values, again and again. The map evaluates them
+ * at each frame and builds no tile again.
+ */
+export interface LayerAnimation {
+    /** The id of a layer of the style or of `layers`. */
+    layer: string;
+    /**
+     * For each paint property, the two values that it goes between, for example `{'circle-radius': [8, 24]}`. Each value is
+     * a number or a color. In a tiled layer, the value is the same for every feature; in a layer of a `live` source, a value
+     * can read the properties of the point with `get`.
+     */
+    paint: Record<string, [unknown, unknown]>;
+    /** The time of one pass, in milliseconds. */
+    duration: number;
+    /** Moves the start of the passes later, in milliseconds. @default 0 */
+    delay?: number;
+    /** `true` starts each pass again at the first value, `'alternate'` goes back and forth, and `false` makes one pass. @default true */
+    repeat?: boolean | 'alternate';
+    /** @default 'linear' */
+    easing?: 'linear' | 'ease' | 'ease-out';
+    /**
+     * Whether the animation runs when the user asks for reduced motion (`prefers-reduced-motion: reduce`). Without it, the
+     * layer then keeps the first of the two values. @default false
+     */
+    essential?: boolean;
+}
 /**
  * Paint transitions (#960), as in MapLibre GL JS: a paint value of `l` (compiled from `json`) that differs from the one
  * of the same layer before (`was`, compiled from `old`) goes from the old value to the new one, eased, over the
@@ -424,10 +457,13 @@ export function transition(l: CompiledLayer, json: LayerJSON, was: CompiledLayer
         if (end <= now) continue;
         last = Math.max(last, end);
         // An outline color that the style did not set was the fill color (as in MapLibre GL JS), so it changes from that color.
-        const start = k === 'outline' && l.type === 'fill' && !was.outlined && !was.p.color.dd ? was.p.color : from;
+        // (A transition that has ended starts from its last value: it does not keep the one before it, #4406.)
+        let start: Prop = k === 'outline' && l.type === 'fill' && !was.outlined && !was.p.color.dd ? was.p.color : from;
+        if ((start as any).end <= now) start = (start as any).to;
         l.p[k] = {dd: false, zoom: true, tokens: to.tokens, end, to, eval(zoom, f) {
             const t = clock();
-            if (t >= end) return to.eval(zoom, f);
+            // (As `prior = null` of MapLibre GL JS: the value before goes once the transition has ended.)
+            if (t >= end) { start = to; return to.eval(zoom, f); }
             const a = start.eval(zoom, f);
             return t < begin ? a : blend(a, to.eval(zoom, f), ease((t - begin) / span), kind === 'color' || kind === 'colorArray');
         }} as Prop;

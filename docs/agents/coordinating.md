@@ -93,13 +93,16 @@ merged in the last day that have no issue yet. Then do these steps in order:
    issue of each worker when it starts.
 4. File each "Found" line that the script lists, after a search of its own (see "Issues" in `CLAUDE.md`).
 
-A cluster is ready when no open pull request names it, no open pull request changes a file of its `**Where:**`, it
+Before you take an issue, check its label `in progress` and the open pull requests that name it or change its files:
+#4722 duplicated #4719 on 2026-12-16 because a second session took an issue that had a pull request in the queue.
+
+A cluster is ready when no open pull request names it, no open pull request changes a file of its `**Where:**` (a parked draft takes no file), it
 has no label `in progress`, and no older ready cluster has one of its files. A single issue is ready when it has a
 priority label and a field `**Fault:**`, is not named in the field `**Symptoms:**` of an open cluster, has none of
 the labels `parked`, `needs: owner`, `unverified` and `in progress`, names no device, system or browser other than
 Chromium in its title (a worker cannot check those on the cloud machine), and shares no file with an open pull
-request, a ready cluster or a better issue. The share of CI is the number of pull requests in CI that #2255 gives
-(eight when it gives none), minus the open pull requests.
+request, a ready cluster or a better issue. A parked draft (branch `draft/…`) takes no file: its files do not count as shared. The share of CI is the number of pull requests in CI that #2255 gives
+(eight when it gives none), minus the open pull requests. The draft pull requests of `parked` proposals (branch `draft/…`) do not count against the share (the owner, 2026-12-16, #2255).
 
 ## Before a batch
 
@@ -216,7 +219,9 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
   ends after 30 minutes; start it again. It also reports a pull request that is green with auto-merge on and has
   stayed out of the merge queue for 30 minutes: turn auto-merge off (`gh api -X DELETE …/ccr/auto_merge`) and on
   again, which adds it to the queue. It also reports a green pull request that the queue removed and left with
-  auto-merge off (#3377): turn auto-merge on again.
+  auto-merge off (#3377): turn auto-merge on again. Before you do, read the timeline of the pull request
+  (`removed_from_merge_queue`) and the failed queue run, and add a sighting to the issue of the check that failed
+  (#4709).
 - **Send a CI failure, a review finding or a decision of the owner to the worker that opened the pull request**
   (`SendMessage`): the failure and the check run, not the task again. A follow-up costs 10,000 to 20,000 tokens and a
   new worker about 100,000. A worker that ended with no change has lost its worktree (it is removed when nothing
@@ -304,10 +309,19 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
   Update a branch only when it conflicts with `main` (`mergeable_state` is `dirty`), with
   `node scripts/agents/merge-main.mjs`.
 - **A green CI of the pull request is weak evidence for a fix of timing.** #745 passed its CI and then failed on
-  `main` in both attempts. Before you merge such a fix, run the job of its check two more times
-  (`gh run rerun <run> --job <job>`) and read that each attempt passed without the retry of the suite. A fix of a
-  check that fails in some runs gets three runs of its CI job before the merge: the first fix of #1369/#1372 passed 20
-  local runs and CI still found the race.
+  `main` in both attempts, and the first fix of #1369/#1372 passed 20 local runs on an idle machine while CI still
+  found the race. A pull request cannot run its browser job more than once on demand (`gh run rerun` does not work
+  for a job that the pull request does not start), so the evidence for a fix of a check that fails in some runs is
+  this:
+  - The pull request body gives the number of local runs and the number of failures before the fix and after it. The
+    runs are of the check alone, as a standalone script or through `node scripts/agents/suite.mjs <suite>`, and they
+    run under load, for example two CPU burners on 4 cores, because a loaded CI runner is slower than this machine.
+    Use the same number of runs and the same load for both sides, and enough runs that the failure rate before the
+    fix is clearly above zero.
+  - The run of the merge queue passes. Read it after the merge, and reopen the issue when the check fails again.
+  - The labels `run: interact` and `run: host` (#4417) run the browser jobs of the check on the pull request. Ask for
+    three runs of the job of the check: add the label, wait for the run (the label is removed when it starts), and add it
+    again.
 - **`Fixes #N` closes the issue at the merge, also when a part is left.** After each merge, check the state of the
   issue, and reopen it with a body that says what is left (#532, #555 and #637 on 2026-11-17).
 - **Turn on auto-merge for one pull request in each command.** A loop that merged two pull requests in one command
@@ -347,6 +361,11 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
   one. Pushes to `main` and starts by hand with `safari` share one group, because they write `bench-results`. A start
   by hand with `safari_only` has a group of its own (#1929), so merges go on while it runs, and no hold is needed.
   Start it with `safari` only when you want the results of Safari in `bench-results`, after the last merge of a series.
+- **Before a pull request enters the queue, start what the queue would find late** with a label (#4416): `run: render`
+  for a change of what a map draws, of text or of `src/server/`, and `run: safari` for a change of the choice of the
+  renderer, the workers or the canvas. `run: interact`, `run: host`, `run: firefox` and `run: webkit` (#4417) start the
+  browser jobs of a changed or fixed check. Each label starts one run and is removed; "Jobs started by a label" in
+  `docs/development.md` has the details.
 - **When a merged pull request did only a part of its issue,** edit the title and the body of the issue to what is
   left (the line "Left of the issue" of the report), or close it and file what is left, before the next worker starts.
 - **Do not send a worker to fight for bytes.** If a budget is reached, ask the owner at once.
@@ -388,7 +407,7 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
 reads the changed pages against `docs/style-guide.md` and the "Writing" rules of `CLAUDE.md`, and checks each claim
 against the source, the changelog or a run. A small change of wording can share one reviewer with others.
 
-Ask for a review when a pull request changes how every map starts or draws, rewrites code that it did not need to
+Ask for an independent review of a change of about 100 lines or more of `src/` before you turn on auto-merge (#4714). Ask for a review when a pull request changes how every map starts or draws, rewrites code that it did not need to
 touch, or leaves less than a few hundred bytes of a budget. The reviewer is a new worker that gets the branch and a
 list of questions, not the report of the author. It reproduces a fault before it reports it, and it reports only to
 you. A review costs 115,000 to 160,000 tokens and found faults that the tests of the author did not each time
@@ -456,8 +475,6 @@ A coordinator does not run `pnpm status` after a batch and opens no pull request
    changes, or has a commit that is not merged. It also lists the worktrees of other sessions (`bridge-*`,
    `remote-control-*`) when their commit is merged; remove only the `agent-*` worktrees of your workers unless you know
    that no session uses the others.
-4. List the files of `docs/development/design/` and read the state of the issue in each name. A design whose issue
-   is closed gets an issue for its removal ("Where a document goes" in `docs/development.md`).
 
 ## Traps of the shell and of `gh`
 

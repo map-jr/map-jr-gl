@@ -6,7 +6,7 @@
  *
  * How the value is read: `s` a string, `n` a number, `b` a boolean attribute (present is `true`, whatever its value, as
  * in HTML), `o` a boolean attribute named `no-` and the field, for a field that is on by default (present is `false`),
- * `c` a position `lng,lat`, `l` ids separated by spaces, `p` a projection (`mercator`, `globe`, `equal-earth`,
+ * `c` a position `lng,lat`, `l` ids separated by spaces (an id with `:draggable` after it is `{layer, draggable: true}`), `p` a projection (`mercator`, `globe`, `equal-earth`,
  * `equirectangular`, `identity`, or a name of `addProjection`, which has a colon), `h` the hash (present
  * with no value is `true`, a value is the name of the parameter). `attributionCompact` is no field: it is
  * `attribution: {compact: true}` (#1258).
@@ -14,7 +14,7 @@
 export const ATTRIBUTES = {
     style: 's', center: 'c', zoom: 'n', bearing: 'n', pitch: 'n', colorScheme: 's', darkModeSelector: 's', cursor: 's', renderer: 's', fontFamily: 's',
     minZoom: 'n', maxZoom: 'n', maxPitch: 'n', centerElevation: 'n', padding: 'n', interactiveLayers: 'l', projection: 'p', hoverState: 'b', cooperativeGestures: 'b', hash: 'h',
-    interactive: 'o', antialias: 'b', attribution: 'o', renderWorldCopies: 'o', loadingGrid: 'o', attributionCompact: 'b',
+    interactive: 'o', antialias: 'b', attribution: 'o', renderWorldCopies: 'o', loadingGrid: 'o', scaleFactor: 'n', attributionCompact: 'b',
 } as const;
 export type AttributeKind = typeof ATTRIBUTES[keyof typeof ATTRIBUTES];
 /** The fields of `initialView` among the attributes. */
@@ -37,7 +37,8 @@ export function readAttribute(kind: AttributeKind, text: string): unknown {
     if (kind === 'b') return true;
     if (kind === 'o') return false;
     if (kind === 'h') return text || true;
-    if (kind === 'l') return text.split(/\s+/).filter(Boolean);
+    // (A layer id with `:draggable` after it is a draggable entry of `interactiveLayers`, #4875.)
+    if (kind === 'l') return text.split(/\s+/).filter(Boolean).map(t => t.endsWith(':draggable') ? {layer: t.slice(0, -10), draggable: true} : t);
     if (kind === 'p') return PROJECTIONS.includes(text) || /^[^:\s]+:\S+$/.test(text) ? {type: text} : undefined;
     return text;
 }

@@ -1,6 +1,8 @@
 export {Map, Map as MapLibreMap} from './compat/compat-map.ts';
 export {InteractionHandler, type RenderedFeature, type PointLike, type FeatureOptions, type FeaturePlace} from './page/map.ts';
 export {addProtocol, removeProtocol, type ProtocolFunction} from './page/protocols.ts';
+import {addLngLatBoundsMethods} from './compat/lnglat-extras.ts';
+addLngLatBoundsMethods();
 export {LngLat, LngLatBounds, type LngLatInput, type LngLatBoundsInput} from './geo/lnglat.ts';
 export type {Anchor} from './style/markers.ts';
 export type {FeatureQuery} from './engine/engine.ts';
@@ -12,7 +14,8 @@ export {AttributionControl, type Control, type ControlPosition} from './controls
 // with `new` and MapLibre GL JS calls `onAdd` and their methods synchronously, and 11 of 65 packages use them; #3166.)
 export {NavigationControl, ScaleControl, GeolocateControl, TerrainControl, LogoControl} from './controls/controls-more.ts';
 export type {MarkerOptions, PopupOptions} from './page/overlays.ts';
-import {Marker as CoreMarker, Popup as CorePopup, type MarkerOptions, type PopupOptions} from './page/overlays.ts';
+import {pin, xy, Marker as CoreMarker, Popup as CorePopup, type MarkerOptions, type PopupOffset, type PopupOptions} from './page/overlays.ts';
+import {setPageHTML} from './page/trusted.ts';
 /** Options of MapLibre GL JS that `Marker` and `Popup` accept with no effect: each warns once per page. */
 const noEffect: Record<string, 1> = {};
 const accepted = (type: string, options: Record<string, unknown>, names: string[]) => {
@@ -22,12 +25,19 @@ const accepted = (type: string, options: Record<string, unknown>, names: string[
     }
 };
 import {toLngLat, type LngLatLike as Where} from './geo/geo.ts';
-import type {Map as CoreMap} from './page/map.ts';
+import type {Map as CoreMap, PointLike} from './page/map.ts';
+/** The position on the copy of the world that the map draws the overlay at, as in MapLibre GL JS (see `shownLng`; #4311). */
+const shown = (map?: CoreMap, at?: [number, number]): [number, number] | undefined => {
+    const lng = map && at && (map as CompatMap).shownLng(at[0]);
+    return lng === undefined || lng === at![0] ? at : [lng, at![1]];
+};
 /**
  * The popup of the core with the options `focusAfterOpen`, `closeOnMove`, `trackPointer` and `subpixelPositioning` of
  * MapLibre GL JS. `locationOccludedOpacity` has no effect.
  */
 export class Popup extends CorePopup {
+    /** The elements also have the `maplibregl-*` class names (see `cls`). */
+    get _maplibreClasses() { return true; }
     /** The pointer position while the popup follows the pointer, `null` before the first mouse move, `undefined` otherwise. */
     private pointer?: [number, number] | null;
     /** The camera when the popup opened. A move closes it only when the camera differs (the engine reports a jumpTo later). */
@@ -45,12 +55,19 @@ export class Popup extends CorePopup {
         if (close) close.style.cssText = 'position:absolute;top:0;right:0;border:0;border-radius:0 3px 0 0;background:transparent;cursor:pointer;color:inherit;font:13.3333px Arial,sans-serif;padding:1px 6px;margin:0;width:auto;height:auto';
         const position = this.update;
         this.update = () => {
-            if (this.pointer === null) return;
-            if (this.map && this.pointer) this.lngLat = toLngLat(this.map.unproject(this.pointer));
+            if (this.pointer === null) { this.shown(); return; }
+            this.lngLat = this.map && this.pointer ? toLngLat(this.map.unproject(this.pointer)) : shown(this.map, this.lngLat);
             position();
         };
         this.round = options.subpixelPositioning ? Number : Math.round;
         if (options.trackPointer) this.trackPointer();
+    }
+    /** A popup that follows the pointer is on the page, hidden, from `addTo`, before it has a position, as in MapLibre GL JS. */
+    protected shown() {
+        const c = this.pointer === null && this.map?.getContainer();
+        if (!c || !this.filled) return super.shown();
+        if (this.el.parentNode !== c) c.appendChild(this.el);
+        return true;
     }
     setSubpixelPositioning(value: boolean) { this.options.subpixelPositioning = value; this.round = value ? Number : Math.round; this.update(); }
     /** Sets the distance in pixels from the edges of the map inside which the popup changes its anchor to stay in view. */
@@ -69,6 +86,7 @@ export class Popup extends CorePopup {
         const on = (this.pointer = pointer) === null;
         this.el.style.visibility = on ? 'hidden' : '';
         this.box.style.pointerEvents = this.clicks = on ? 'none' : 'auto';
+        this.el.classList.toggle('maplibregl-popup-track-pointer', on);
         this.listen();
         return this;
     }
@@ -76,11 +94,25 @@ export class Popup extends CorePopup {
     private listen(on = this.pointer !== undefined) {
         const map = this.map;
         if (!map) return;
+        // The classes of MapLibre GL JS: its CSS hides the popup while a button is down and gives the map the cursor `pointer`.
+        map.getContainer().classList.toggle('maplibregl-track-pointer', on);
         for (const [type, fn] of [['mousemove', this.follow], ['mouseout', this.hide]] as const) { map.off(type, fn); if (on) map.on(type, fn); }
     }
     private focused() { if (this.isOpen() && this.options.focusAfterOpen !== false) this.focusFirst(); return this; }
-    setText(text: string) { super.setText(text); return this.focused(); }
-    setHTML(html: string) { super.setHTML(html); return this.focused(); }
+    // (The members below are those of MapLibre GL JS that the main API does not use: they are here and not in the
+    // popup of the core, so that the page script of the main entry does not have them, #4686.)
+    setText(text: string) { this.content.textContent = text; this.fill(); return this.focused(); }
+    /** Sets HTML content. As in MapLibre, the caller is responsible for it being safe. */
+    setHTML(html: string) { setPageHTML(this.content, html); this.fill(); return this.focused(); }
+    getAnchor() { return this.anchor; }
+    setOffset(offset?: PopupOffset) { this.options.offset = offset; this.applyAnchor(this.anchor); this.update(); return this; }
+    setMaxWidth(maxWidth: string) { this.options.maxWidth = this.box.style.maxWidth = maxWidth; return this; }
+    /** The CSS max-width of the box while the popup is on the page (default `'240px'`), and `undefined` otherwise, as in MapLibre GL JS. */
+    getMaxWidth() { return this.isOpen() && this.el.parentNode ? this.box.style.maxWidth : undefined; }
+    getElement() { return this.el; }
+    addClassName(name: string) { this.el.classList.add(name); return this; }
+    removeClassName(name: string) { this.el.classList.remove(name); return this; }
+    toggleClassName(name: string) { return this.el.classList.toggle(name); }
     setDOMContent(node: Node) { super.setDOMContent(node); return this.focused(); }
     addTo(map: CoreMap) {
         super.addTo(map);
@@ -90,6 +122,7 @@ export class Popup extends CorePopup {
     }
     remove() {
         if (this.isOpen()) { this.map!.off('move', this.moved); this.listen(false); }
+        this.el.classList.remove('maplibregl-popup-track-pointer');
         return super.remove();
     }
 }
@@ -101,7 +134,43 @@ export {Evented};
  * option `subpixelPositioning` of MapLibre GL JS.
  */
 export class Marker extends CoreMarker {
-    constructor(options: MarkerOptions = {}) { super(options); this.setSubpixelPositioning(!!options.subpixelPositioning); }
+    /** The elements also have the `maplibregl-*` class names (see `cls`). */
+    get _maplibreClasses() { return true; }
+    // The pin of the compat entry has its tip 35 pixels from the top of its box, as in MapLibre GL JS.
+    protected override makePin(options: MarkerOptions) { return pin(options, 35); }
+    // The default pin has the anchor `center` and the offset [0, -14], as in MapLibre GL JS. The main entry keeps `bottom` and [0, 0].
+    constructor(options: MarkerOptions = {}) {
+        super(options.element ? options : {...options, anchor: options.anchor ?? 'center', offset: options.offset ?? [0, -14]});
+        const place = this.update;
+        this.update = () => { this.lngLat = shown(this.map, this.lngLat); place(); };
+        this.setSubpixelPositioning(!!options.subpixelPositioning);
+        this.el.classList.add('maplibregl-marker-anchor-' + this.anchor);
+    }
+    /** Sets whether the marker can be dragged. The class `maplibregl-marker-draggable` follows it. */
+    setDraggable(on: boolean) { super.setDraggable(on); this.el.classList.toggle('maplibregl-marker-draggable', on); return this.access(); }
+    // (A marker with a popup is a button for the keyboard and for assistive technology. An element that has a role or a
+    // tab position of its own keeps it.)
+    setPopup(popup?: Popup | null) {
+        this.popup?.remove(); this.popup = popup;
+        if (popup) {
+            // A popup with no offset of its own clears the marker, as in MapLibre GL JS: the default pin gets an offset for each
+            // anchor, and another element gets the offset of the marker (#4309).
+            if (!('offset' in popup.options)) popup.setOffset(this.ownPin ? {top: [0, 0], 'top-left': [0, 0], 'top-right': [0, 0], bottom: [0, -38.1], 'bottom-left': [9.55, -34.15], 'bottom-right': [-9.55, -34.15], left: [13.5, -24.6], right: [-13.5, -24.6]} : [this.offset[0], this.offset[1]]);
+            popup.opener = this.el;
+            if (!this.el.hasAttribute('role')) this.el.setAttribute('role', 'button');
+        }
+        this.focusable();
+        return this.access();
+    }
+    /**
+     * The default pin has the role `button` while it is draggable or has a popup, and the role `img` otherwise, as in MapLibre GL JS.
+     * An element of your own keeps its role.
+     */
+    private access() {
+        const live = this.isDraggable() || !!this.getPopup(), el = this.el;
+        if (this.ownPin) el.setAttribute('role', live ? 'button' : 'img');
+        return this;
+    }
     /**
      * Places the marker on fractions of a pixel (`true`) or on whole pixels (`false`, the default). As in MapLibre GL JS,
      * a marker without it is on fractions of a pixel while the map moves and on a whole pixel after `moveend` (#2160), and `setLngLat` rounds even while the map moves (#2226).
@@ -114,8 +183,24 @@ export class Marker extends CoreMarker {
     protected detach() { this.map?.off('moveend', this.update); super.detach(); }
     get _map() { return this.map; }
     get _lngLat() { return this.getLngLat(); }
+    // (The members below are those of MapLibre GL JS that the main API does not use: they are here and not in the
+    // marker of the core, so that the page script of the main entry does not have them, #4686.)
     /** The offset as a `Point`, as in MapLibre GL JS. */
-    getOffset() { const o = super.getOffset(); return new Point(o.x, o.y); }
+    getOffset() { return new Point(this.offset[0], this.offset[1]); }
+    setOffset(offset: PointLike) { this.offset = xy(offset); this.update(); return this; }
+    getPopup() { return this.popup; }
+    isDraggable() { return this.draggable; }
+    getRotation() { return this.rotation; }
+    setRotation(degrees = 0) { this.rotation = degrees; this.update(); return this; }
+    getRotationAlignment() { return this.rotationAlignment; }
+    setRotationAlignment(alignment = 'auto') { this.rotationAlignment = alignment; this.update(); return this; }
+    /** With `map`, the marker lies on the ground of a map with pitch. `auto` takes the value of `rotationAlignment`, and `getPitchAlignment` returns that value. */
+    getPitchAlignment() { return this.pitchAlignment; }
+    setPitchAlignment(alignment?: string) { this.pitchAlignment = alignment && alignment !== 'auto' ? alignment : this.rotationAlignment; this.update(); return this; }
+    getElement() { return this.el; }
+    addClassName(name: string) { this.el.classList.add(name); }
+    removeClassName(name: string) { this.el.classList.remove(name); }
+    toggleClassName(name: string) { return this.el.classList.toggle(name); }
 }
 /** The control of the core with `on`, `off` and `once`. It fires `fullscreenstart` and `fullscreenend` on itself, as in MapLibre GL JS. */
 export class FullscreenControl extends CoreFullscreen {
@@ -171,12 +256,13 @@ declare const __VERSION__: string; // the version of package.json, set by the bu
 let workerUrl = '', workerCount = 0, imageRequests = 16;
 /** The version of this library. */
 export const getVersion = () => __VERSION__;
-/** A URL of MapLibre GL JS's worker file (`maplibre-gl-worker.mjs`, `maplibre-gl-csp-worker.js`) is ignored with one warning:
- * that file cannot run here, and the library finds its own worker file. */
+/** A URL of MapLibre GL JS's worker file (`maplibre-gl-worker.mjs`, `maplibre-gl-csp-worker.js`) or a `blob:` URL (a wrapper such as
+ * `@maptiler/sdk` passes a blob that imports that file) is ignored with one warning: that file cannot run here, and the library
+ * finds its own worker file. */
 let warned = 0;
 export const setWorkerUrl = (url: string) => {
-    if (/maplibre-gl[^/]*worker/i.test(String(url))) {
-        if (__DEV__ && !warned++) console.warn('[map-jr-gl] E241 setWorkerUrl(): this is the worker file of MapLibre GL JS, which this library cannot use. Remove the call; the library finds map-jr-gl-worker.js itself.');
+    if (/maplibre-gl[^/]*worker/i.test(String(url)) || String(url).startsWith('blob:')) {
+        if (__DEV__ && !warned++) console.warn('[map-jr-gl] E241 setWorkerUrl(): this is the worker file of MapLibre GL JS or a blob: URL, which this library cannot use. Remove the call; the library finds map-jr-gl-worker.js itself.');
         return;
     }
     workerUrl = url; set({workerUrl: url});
@@ -242,11 +328,75 @@ export const Event = class { constructor(type: string, data: object = {}) { Obje
 export class GeolocateEvent extends Event {
     static [Symbol.hasInstance](x: any) { return /^(trackuserlocation(start|end)|userlocation(lost)?focus)$/.test(x?.type); }
 }
+/**
+ * The classes of the events of the pointer, for `instanceof` and for code that re-exports them (`@maptiler/sdk` does). The events
+ * of the map are plain objects, so `e instanceof MapMouseEvent` is true when `e.type` is the type of a mouse event
+ * (`click`, `mousemove` and the others), `MapTouchEvent` for `touchstart`, `touchmove`, `touchend` and `touchcancel`,
+ * and `MapWheelEvent` for `wheel`. `new` makes an event to pass to `fire`, as `Event` does.
+ */
+const pointerEvent = (types: RegExp) => class extends Event { static [Symbol.hasInstance](x: any) { return types.test(x?.type); } };
+export type MapMouseEvent = T.MapMouseEvent;
+export type MapTouchEvent = T.MapTouchEvent;
+export type MapWheelEvent = T.MapWheelEvent;
+export const MapMouseEvent = pointerEvent(/^(click|dblclick|contextmenu|mouse(down|up|move|over|out|enter|leave))$/) as unknown as new (type: string, data?: object) => MapMouseEvent;
+export const MapTouchEvent = pointerEvent(/^touch(start|move|end|cancel)$/) as unknown as new (type: string, data?: object) => MapTouchEvent;
+export const MapWheelEvent = pointerEvent(/^wheel$/) as unknown as new (type: string, data?: object) => MapWheelEvent;
 /** Padding in pixels on each side, as the class of MapLibre GL JS, with its fields only: wrappers re-export it and call no method. */
 export class EdgeInsets {
     declare top: number; declare bottom: number; declare left: number; declare right: number;
     constructor(top = 0, bottom = 0, left = 0, right = 0) { Object.assign(this, {top, bottom, left, right}); }
 }
+/**
+ * The handler classes of MapLibre GL JS, for `instanceof` and for code that re-exports them (`@maptiler/sdk` imports
+ * them from "maplibre-gl"). `map.dragPan instanceof DragPanHandler` is true on a map of this entry, and likewise for
+ * `scrollZoom`, `doubleClickZoom`, `dragRotate`, `keyboard`, `boxZoom`, `touchPitch`, `touchZoomRotate` and
+ * `cooperativeGestures`. The classes cannot make a working handler: `new` and the methods of an instance warn once in
+ * the development build and do nothing. `TwoFingersTouchZoomHandler` and `TwoFingersTouchRotateHandler` are parts of
+ * `touchZoomRotate` in MapLibre GL JS that this library does not have, so `instanceof` is false for every object.
+ */
+const inertWarned = new Set<string>();
+const inert = (handlerName: string, call: string) => {
+    if (__DEV__ && !inertWarned.has(handlerName)) { inertWarned.add(handlerName); console.warn(`[map-jr-gl] E1925 ${call}: this class of MapLibre GL JS exists for instanceof checks only, so it has no effect. Use map.dragPan, map.scrollZoom and the other handlers of the map.`); }
+};
+const handlerClass = (handlerName: string, tag?: string) => class {
+    _handler = tag;
+    constructor() { inert(handlerName, `new ${handlerName}()`); }
+    static [Symbol.hasInstance](x: any) { return !!tag && x?._handler === tag; }
+    enable() { inert(handlerName, `${handlerName}.enable()`); }
+    disable() { inert(handlerName, `${handlerName}.disable()`); }
+    isEnabled() { inert(handlerName, `${handlerName}.isEnabled()`); return false; }
+    isActive() { inert(handlerName, `${handlerName}.isActive()`); return false; }
+} as unknown as new () => InteractionHandler;
+export type DragPanHandler = InteractionHandler;
+export type DragRotateHandler = InteractionHandler;
+export type DoubleClickZoomHandler = InteractionHandler;
+export type KeyboardHandler = InteractionHandler;
+export type ScrollZoomHandler = InteractionHandler;
+export type BoxZoomHandler = InteractionHandler;
+export type CooperativeGesturesHandler = InteractionHandler;
+export type TwoFingersTouchPitchHandler = InteractionHandler;
+export type TwoFingersTouchRotateHandler = InteractionHandler;
+export type TwoFingersTouchZoomHandler = InteractionHandler;
+export type TwoFingersTouchZoomRotateHandler = InteractionHandler;
+export const DragPanHandler = handlerClass('DragPanHandler', 'dragPan');
+export const DragRotateHandler = handlerClass('DragRotateHandler', 'dragRotate');
+export const DoubleClickZoomHandler = handlerClass('DoubleClickZoomHandler', 'doubleClickZoom');
+export const KeyboardHandler = handlerClass('KeyboardHandler', 'keyboard');
+export const ScrollZoomHandler = handlerClass('ScrollZoomHandler', 'scrollZoom');
+export const BoxZoomHandler = handlerClass('BoxZoomHandler', 'boxZoom');
+export const CooperativeGesturesHandler = handlerClass('CooperativeGesturesHandler', 'cooperativeGestures');
+export const TwoFingersTouchPitchHandler = handlerClass('TwoFingersTouchPitchHandler', 'touchPitch');
+export const TwoFingersTouchZoomRotateHandler = handlerClass('TwoFingersTouchZoomRotateHandler', 'touchZoomRotate');
+export const TwoFingersTouchRotateHandler = handlerClass('TwoFingersTouchRotateHandler');
+export const TwoFingersTouchZoomHandler = handlerClass('TwoFingersTouchZoomHandler');
+/** The style of a map in MapLibre GL JS. `map.style` is not available here, so `instanceof Style` is false for every object, and `new Style()` warns once in the development build. */
+export class Style { constructor() { inert('Style', 'new Style()'); } }
+/** A source type of MapLibre GL JS is a class that the worker and the page share, and this library has no such classes, so a call warns once in the development build and adds nothing. */
+let sourceTypeWarned = 0;
+export const addSourceType = (type: string, _sourceType?: unknown): Promise<void> => {
+    if (__DEV__ && !sourceTypeWarned++) console.warn(`[map-jr-gl] E1926 addSourceType("${type}"): custom source types are not supported, so no source of this type works. Use a "geojson" source or addProtocol() for the data.`);
+    return Promise.resolve();
+};
 /** MapLibre GL JS starts its workers ahead of the first map. This library starts them with the first map, so this does nothing. */
 export const prewarm = () => {};
 /** Does nothing, as `prewarm` does nothing. */
@@ -295,7 +445,7 @@ export default {
     GPUInitializationError,
     Map, MapLibreMap: Map, Point, MercatorCoordinate, InteractionHandler, LngLat, LngLatBounds, addProtocol, removeProtocol, Marker, Popup, configure: set, Hash, config, Evented, EXTENT,
     GeoJSONSource, VectorTileSource, RasterTileSource, RasterDEMTileSource, ImageSource, VideoSource, CanvasSource, Event,
-    GeolocateEvent, AJAXError, EdgeInsets, prewarm, clearPrewarmedResources,
+    GeolocateEvent, AJAXError, EdgeInsets, addSourceType, prewarm, clearPrewarmedResources,
     AttributionControl, NavigationControl, ScaleControl, FullscreenControl, GeolocateControl, TerrainControl, LogoControl, GlobeControl,
     addProjection, removeProjection, importScriptInWorkers,
     supported, getVersion, setWorkerUrl, getWorkerUrl, setWorkerCount, getWorkerCount, setMaxParallelImageRequests, getMaxParallelImageRequests, setRTLTextPlugin, getRTLTextPluginStatus,

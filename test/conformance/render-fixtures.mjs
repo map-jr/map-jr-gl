@@ -60,8 +60,28 @@ export function serveFixtures() {
 }
 
 /**
- * MapLibre's tests draw text from glyph files for Open Sans and Noto Sans. This renderer uses web fonts, so the same
- * typefaces are fetched once and handed to each test's style; otherwise every test with a label would differ by font.
+ * The `unicode-range` of a face of `name` that leaves out the ranges of the glyph files of the fixtures (folders of
+ * `assets/glyphs` whose font stack names `name`), or undefined when no glyph file has the name.
+ */
+function outsideGlyphFiles(name) {
+    const dir = path.join(fixtureSet().assets, 'glyphs'), taken = [];
+    for (const stack of existsSync(dir) ? readdirSync(dir) : []) {
+        if (!stack.split(',').includes(name) || !statSync(path.join(dir, stack)).isDirectory()) continue;
+        for (const file of readdirSync(path.join(dir, stack))) { const m = /^(\d+)-(\d+)\.pbf$/.exec(file); if (m) taken.push([+m[1], +m[2]]); }
+    }
+    if (!taken.length) return undefined;
+    const hex = n => n.toString(16).toUpperCase().padStart(4, '0'), out = [];
+    let next = 0;
+    for (const [a, b] of taken.sort((x, y) => x[0] - y[0])) { if (a > next) out.push(`U+${hex(next)}-${hex(a - 1)}`); next = Math.max(next, b + 1); }
+    if (next <= 0x10ffff) out.push(`U+${hex(next)}-10FFFF`);
+    return out;
+}
+
+/**
+ * MapLibre's tests draw text from glyph files for Open Sans and Noto Sans. The same typefaces are fetched once and
+ * handed to each test's style as `font-faces`, for the characters that the glyph files of the fixtures do not have.
+ * A face of `font-faces` draws the characters of its `unicode-range` before the glyph files (#4139), so each face
+ * leaves out the ranges of the glyph files of its name, and the glyph files draw what they cover, as in MapLibre.
  * Returns the `font-faces` for the names of `text-font` that the tests use, with URLs of the server at `origin`.
  */
 export function ensureFonts(origin) {
@@ -74,7 +94,11 @@ export function ensureFonts(origin) {
         try { execSync(`curl -sfL -o "${path.join(fontDir, name)}" "${url}"`); } catch { console.warn(`Could not fetch ${name}; text will be drawn in a fallback font`); }
     }
     const fontFaces = {};
-    if (existsSync(path.join(fontDir, 'open-sans.woff2'))) for (const n of ['Open Sans Semibold', 'Open Sans Bold', 'Open Sans Regular']) fontFaces[n] = `${origin}/fonts/open-sans.woff2`;
-    if (existsSync(path.join(fontDir, 'noto-sans.woff2'))) for (const n of ['Noto Sans Regular', 'Noto Sans Latin']) fontFaces[n] = `${origin}/fonts/noto-sans.woff2`;
+    // (A face with a range also gets a copy without one under a name that no test uses: "Open Sans Semibold Book" has the
+    // family and the weight of "Open Sans Semibold". The labels take no glyph from it, and the browser keeps the whole face
+    // for what the canvas draws, as before #4139: a line of Arabic or Khmer is one canvas entry, with its spaces.)
+    const face = (n, url) => { const range = outsideGlyphFiles(n); if (range) fontFaces[`${n} Book`] = url; fontFaces[n] = range ? [{url, 'unicode-range': range}] : url; };
+    if (existsSync(path.join(fontDir, 'open-sans.woff2'))) for (const n of ['Open Sans Semibold', 'Open Sans Bold', 'Open Sans Regular']) face(n, `${origin}/fonts/open-sans.woff2`);
+    if (existsSync(path.join(fontDir, 'noto-sans.woff2'))) for (const n of ['Noto Sans Regular', 'Noto Sans Latin']) face(n, `${origin}/fonts/noto-sans.woff2`);
     return fontFaces;
 }

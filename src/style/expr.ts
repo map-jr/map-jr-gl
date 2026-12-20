@@ -130,6 +130,43 @@ const GEOM = ['Unknown', 'Point', 'LineString', 'Polygon'];
  * `__proto__`) is a property only when the feature has it (#3577).
  */
 export const own = (o: any, k: any) => o != null && Object.hasOwn(o, k) ? o[k] : undefined;
+const rgbaText = (v: RGBA) => `rgba(${Math.round(v[0] * 255)},${Math.round(v[1] * 255)},${Math.round(v[2] * 255)},${v[3]})`;
+/**
+ * The value `v` of the text or the image of a feature as text, as `String` gives it (`null` and `undefined` are no text).
+ * A value that cannot become text is no text, with a warning, so that one feature does not fail its source (#4272).
+ * `where` names the layer, or the expression (`concat`, `format`, `upcase`, `downcase`) that makes text of the value.
+ * An object or an array that an expression gives becomes its JSON, as `valueToString` of MapLibre GL JS makes it, and the
+ * value of a `{name}` token (`token`) becomes text by `String`, as MapLibre GL JS makes it (#4288).
+ */
+export function textOf(v: unknown, where: string, token?: boolean): string {
+    if (typeof v === 'string') return v;
+    try {
+        if (COLORS.has(v as object) && !token) return rgbaText(v as RGBA);
+        return !token && typeof v === 'object' && v !== null && !COLORS.has(v) ? JSON.stringify(v) : String(v ?? '');
+    }
+    catch {
+        // E4272: A property of a GeoJSON feature is an object whose own "toString" and "valueOf" are not functions (for
+        // example {"toString": 1, "valueOf": 1}), and "text-field" or "icon-image" reads it with a token, or "icon-image"
+        // reads it with an expression. Such a value cannot become text. It gives no text, and the other features of the source
+        // are drawn.
+        warnOnce(`E4272 ${where}: a feature has a value that cannot become text, so it gives no text there. Give the property a string or a number.`);
+        return '';
+    }
+}
+/**
+ * The argument of `upcase` or `downcase` as text. An object or an array is not a string, so the expression gives no text, as
+ * the type check of MapLibre GL JS fails for it (#4295). Other values become text as `textOf` makes it.
+ */
+function stringOf(v: unknown, where: string): string {
+    if (typeof v === 'object' && v !== null && !COLORS.has(v)) {
+        // E4295: "upcase" or "downcase" gets an object or an array, for example from ["get", "o"] where the property "o" is an
+        // object. Only a string has an upper or a lower case, and MapLibre GL JS also reports an error for it, so the
+        // expression gives no text.
+        warnOnce(`E4295 ${where}: the value is an object or an array, not a string, so it gives no text. Give it a string.`);
+        return '';
+    }
+    return textOf(v, where, true);
+}
 /**
  * A name that every object has: a read of a property of this name takes `Object.hasOwn`. A read of any other name stays
  * one lookup, because it runs for each feature (`Object.hasOwn` in each read made the expressions 25 to 35 % slower).
@@ -516,7 +553,7 @@ function compileArray(e: any[], flags: Flags): Fn {
                 if (v === null || v === undefined) return '';
                 // The text of a `format` expression is its sections without their styles and images.
                 if (typeof v === 'string') return v.includes(STYLE_OPEN) || v.includes(IMAGE_OPEN) ? v.replace(/[^]*|[^]*/g, '') : v;
-                if (COLORS.has(v)) return `rgba(${Math.round(v[0] * 255)},${Math.round(v[1] * 255)},${Math.round(v[2] * 255)},${v[3]})`;
+                if (COLORS.has(v)) return rgbaText(v);
                 return typeof v === 'object' ? JSON.stringify(v) : String(v);
             };
         }
@@ -581,9 +618,9 @@ function compileArray(e: any[], flags: Flags): Fn {
         }
         // The browser draws every script without a plugin, so every text is supported.
         case 'is-supported-script': return () => true;
-        case 'concat': { const a = args(); return c => a.map(f => f(c) ?? '').join(''); }
-        case 'upcase': { const a = arg(1); return c => String(a(c) ?? '').toUpperCase(); }
-        case 'downcase': { const a = arg(1); return c => String(a(c) ?? '').toLowerCase(); }
+        case 'concat': { const a = args(); return c => a.map(f => textOf(f(c), '"concat"')).join(''); }
+        case 'upcase': { const a = arg(1); return c => stringOf(a(c), '"upcase"').toUpperCase(); }
+        case 'downcase': { const a = arg(1); return c => stringOf(a(c), '"downcase"').toLowerCase(); }
         case 'length': { const a = arg(1); return c => { const v = a(c); return typeof v === 'string' ? [...v].length : v?.length ?? 0; }; }
         case 'in': {
             // MapLibre GL JS raises an evaluation error for a needle that is not a primitive or a haystack that is not text or an array: the result is false here.
@@ -647,14 +684,14 @@ function compileArray(e: any[], flags: Flags): Fn {
                     if (!styled) { parts.push(text); continue; }
                     const scale = compileExpr(o['font-scale'] ?? null, flags), font = compileExpr(o['text-font'] ?? null, flags), tint = compileExpr(o['text-color'] ?? null, flags), align = compileExpr(o['vertical-align'] ?? null, flags);
                     parts.push(c => {
-                        const t = text(c);
-                        if (t == null || t === '') return '';
+                        const t = textOf(text(c), '"format"');
+                        if (t === '') return '';
                         const f = font(c), col = colorize(tint(c)), a = align(c);
                         return `${STYLE_OPEN}${scale(c) ?? ''}|${f == null ? '' : String(f).replace(/\|/g, '')}|${Array.isArray(col) ? col.join(',') : ''}${a ? '|' + a : ''}${STYLE_CLOSE}${t}${STYLE_OPEN}${STYLE_CLOSE}`;
                     });
                 }
             }
-            return c => parts.map(f => f(c) ?? '').join('');
+            return c => parts.map(f => textOf(f(c), '"format"')).join('');
         }
         case 'image': {
             // `params`: values for the slots of an SVG template, each one an expression. They go into the name, and
@@ -893,14 +930,20 @@ export function toPadding(x: any): [number, number, number, number] | null {
     return [t, r, b, l];
 }
 
-function legacyFunction(v: any, flags: Flags, kind: PropKind, values?: readonly string[]): Fn {
-    const discrete = kind === 'discrete';
+/** An array from the data that is a color: three or four numbers, with r, g and b from 0 to 255 and a from 0 to 1, as `to-color` reads it. */
+function dataColor(v: any[]): RGBA | null {
+    if (v.length < 3 || v.length > 4 || v.some((n, i) => typeof n !== 'number' || n !== n || (i < 3 ? n < 0 || n > 255 : n < 0 || n > 1))) return null;
+    return color([v[0] / 255, v[1] / 255, v[2] / 255, v[3] ?? 1]);
+}
+
+function legacyFunction(v: any, flags: Flags, kind: PropKind, values?: readonly string[], step?: boolean): Fn {
+    const discrete = kind === 'discrete' || !!step;
     const stops: any[][] = v.stops ?? [];
     if (stops[0]?.[0] && typeof stops[0][0] === 'object') {
         // Zoom-and-property function: one property function per zoom level, blended across zoom. As in MapLibre GL JS,
         // `base` curves the blend between the zoom stops, and the property functions get no base (#2739).
         const zooms = [...new Set(stops.map(s => s[0].zoom as number))].sort((a, b) => a - b);
-        const per = zooms.map(z => legacyFunction({...v, base: undefined, stops: stops.filter(s => s[0].zoom === z).map(s => [s[0].value, s[1]])}, flags, kind, values));
+        const per = zooms.map(z => legacyFunction({...v, base: undefined, stops: stops.filter(s => s[0].zoom === z).map(s => [s[0].value, s[1]])}, flags, kind, values, step));
         flags.zoom = true;
         return interpolator(v.base ?? 1, zooms, per, c => c.zoom, discrete, undefined, SPACES[v.colorSpace]);
     }
@@ -916,32 +959,33 @@ function legacyFunction(v: any, flags: Flags, kind: PropKind, values?: readonly 
     // kind does not say the type (a text, a boolean, an array), the type is the one of the `default`.
     if (v.type === 'identity') return c => {
         const x = read(c);
-        return (kind === 'number' ? typeof x === 'number' : kind === 'padding' ? !!toPadding(x) : kind.endsWith('Array') ? !!toList(x, kind) : kind === 'color' ? Array.isArray(colorize(x)) : values ? values.includes(x)
+        return (kind === 'number' ? typeof x === 'number' : kind === 'padding' ? !!toPadding(x) : kind.endsWith('Array') ? !!toList(x, kind) : kind === 'color' ? COLORS.has(colorize(x)) : values ? values.includes(x)
             : def === null ? x != null : typeof x === typeof def && Array.isArray(x) === Array.isArray(def)) ? x : def;
     };
     if (v.type === 'categorical' || typeof stops[0]?.[0] !== 'number') {
         const table = new Map(stops.map(s => [s[0], s[1]]));
         return c => colorize(table.get(read(c)) ?? def);
     }
-    const f = interpolator(v.base ?? 1, stops.map(s => s[0]), outs, read, v.type === 'interval', undefined, SPACES[v.colorSpace]);
+    const f = interpolator(v.base ?? 1, stops.map(s => s[0]), outs, read, discrete || v.type === 'interval', undefined, SPACES[v.colorSpace]);
     return c => typeof read(c) === 'number' ? f(c) : def;
 }
 
 /**
  * `values` are the values of an enum property: a value of a function or an expression that is not one of them gives
- * the default, as in MapLibre GL JS.
+ * the default, as in MapLibre GL JS. `step` is true for a property that the specification does not mark `interpolated`
+ * (`fill-sort-key`): a legacy function of it steps between its stops, as MapLibre GL JS does for `interval`.
  */
-export function compileProp(v: any, kind: PropKind, def: any, values?: readonly string[]): Prop {
+export function compileProp(v: any, kind: PropKind, def: any, values?: readonly string[], step?: boolean): Prop {
     const flags: Flags = {dd: false, zoom: false};
     let fn: Fn, expression = false;
     if (v === undefined || v === null) v = def;
     if (kind === 'raw') flags.list = v;
     if (Array.isArray(v) && typeof v[0] === 'string') { fn = compileExpr(v, flags); expression = true; }
-    else if (v && typeof v === 'object' && !Array.isArray(v) && (v.stops || v.type === 'identity')) fn = legacyFunction(v, flags, kind, values);
+    else if (v && typeof v === 'object' && !Array.isArray(v) && (v.stops || v.type === 'identity')) fn = legacyFunction(v, flags, kind, values, step);
     else { const k = v; fn = () => k; }
     const defColor = kind === 'color' ? (typeof def === 'string' ? parseColor(def) : def) ?? [0, 0, 0, 1] : null;
     const finish = kind === 'color'
-        ? (x: any) => Array.isArray(x) ? x : (typeof x === 'string' && parseColor(x)) || defColor
+        ? (x: any) => Array.isArray(x) ? COLORS.has(x) ? x : dataColor(x) ?? defColor : (typeof x === 'string' && parseColor(x)) || defColor
         : kind === 'number' ? (x: any) => typeof x === 'number' && !isNaN(x) ? x : def
         : kind === 'padding' ? (x: any) => toPadding(x) ?? toPadding(def)
         : kind.endsWith('Array') ? (x: any) => toList(x, kind) ?? toList(def, kind)

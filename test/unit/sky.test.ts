@@ -42,7 +42,11 @@ test('milky-way-intensity is half of star-intensity by default, follows zoom fun
     assert.deepEqual([skyValues({'milky-way-intensity': 2}, 3, 0).milkyWay, skyValues({'milky-way-intensity': -1}, 3, 0).milkyWay], [1, 0]);
 });
 
-test('setSky(null) leaves getSky() at null, as in MapLibre GL JS 6.17 (#916)', () => {
+test('setSky(null) leaves getSky() at null, as in MapLibre GL JS 6.17 (#916)', async () => {
+    // (setSky and getSky are members of the map of the compat entry, #4686.)
+    const g = globalThis as unknown as Record<string, unknown>;
+    g.__DEV__ ??= false; g.__VERSION__ ??= 'test';
+    const {Map} = await import('../../src/compat/compat-map.ts');
     const map: any = {rawStyle: {sky: {'sky-color': '#ff0000'}}, editStyle(fn: (s: any) => void) { fn(this.rawStyle); return this; }};
     Map.prototype.setSky.call(map, null);
     assert.equal(Map.prototype.getSky.call(map), null);

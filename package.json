@@ -1,6 +1,6 @@
 {
   "name": "@map-jr/map-jr-gl",
-  "version": "0.13.0",
+  "version": "0.15.0",
   "description": "A small vector map renderer for the web with worker rendering, server rendering and canvas markers; reads MapLibre styles.",
   "scripts": {
     "test": "pnpm test:unit && pnpm test:expressions && pnpm test:api && pnpm test:spec && pnpm test:size && pnpm test:examples && pnpm test:consistency",
@@ -114,7 +114,7 @@
   },
   "pnpm": {
     "overrides": {
-      "@maplibre/maplibre-gl-style-spec": "27.1.0"
+      "@maplibre/maplibre-gl-style-spec": "27.3.0"
     },
     "onlyBuiltDependencies": [
       "esbuild"

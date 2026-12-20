@@ -4,6 +4,8 @@
   The text follows docs/migrate/from-maplibre.md and docs/reference/maplibre-compat.md.
 -->
 <script setup lang="ts">
+// Inline code in the text of the section.
+const code = 'font-mono text-[0.875em] wrap-anywhere text-(--site-code-fg)';
 const importDiff = `- import {Map} from 'maplibre-gl';
 - import 'maplibre-gl/dist/maplibre-gl.css';
 + import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
@@ -20,20 +22,16 @@ const importDiff = `- import {Map} from 'maplibre-gl';
   <section class="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-14" aria-labelledby="home-compat" data-home-section="compat">
     <div>
       <h2 id="home-compat" class="home-title">Move from MapLibre GL JS</h2>
-      <p class="mt-4 home-lead">The entry <code class="home-compat-code">@map-jr/map-jr-gl/maplibre-compat</code> has the API of MapLibre GL JS, so code and plugins that were written for that library keep their calls.</p>
-      <p class="mt-3 home-lead">Queries return a promise, so each call of <code class="home-compat-code">queryRenderedFeatures</code> and <code class="home-compat-code">querySourceFeatures</code> needs <code class="home-compat-code">await</code>.</p>
+      <p class="mt-4 home-lead">The entry <code :class="code">@map-jr/map-jr-gl/maplibre-compat</code> has the API of MapLibre GL JS, so code and plugins that were written for that library keep their calls.</p>
+      <p class="mt-3 home-lead">Queries return a promise, so each call of <code :class="code">queryRenderedFeatures</code> and <code :class="code">querySourceFeatures</code> needs <code :class="code">await</code>.</p>
       <div class="mt-6 flex flex-wrap gap-3">
         <UButton to="/migrate/from-maplibre" trailing-icon="i-lucide-arrow-right">Migration guide</UButton>
         <HomeCopyPrompt color="neutral" variant="outline" />
       </div>
     </div>
     <div class="home-card self-start">
-      <HomeCode class="home-compat-diff" :code="importDiff" aria-label="The change of the imports" data-home-compat-diff />
+      <HomeCode class="m-0 bg-(--site-sheet) px-5 py-4.5" :code="importDiff" aria-label="The change of the imports" data-home-compat-diff />
     </div>
   </section>
 </template>
 
-<style>
-.home-compat-code { font-family: var(--font-mono); font-size: 0.875em; color: var(--site-code-fg); overflow-wrap: anywhere; }
-.home-compat-diff { margin: 0; padding: 1.125rem 1.25rem; background: var(--site-sheet); }
-</style>

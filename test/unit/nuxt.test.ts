@@ -19,9 +19,9 @@ const nitroConfig = () => {
 const nuxt = {options: {vite: {optimizeDeps: {exclude: ['other']}}}, hook};
 mod.setup({}, nuxt);
 
-test('components and composables are registered by package specifier', () => {
-    assert.deepEqual(calls.components.map((c: any) => [c.name, c.filePath]),
-        [['MapJr', '@map-jr/map-jr-gl/vue'], ['MapOverlay', '@map-jr/map-jr-gl/vue'], ['MapImage', '@map-jr/map-jr-gl/vue'], ['MapJrImage', '@map-jr/map-jr-gl/nuxt-image']]);
+test('components and composables are registered by package specifier, and MapJr by the file next to the module (#4747)', () => {
+    assert.deepEqual(calls.components.map((c: any) => [c.name, c.name === 'MapJr' ? c.filePath.replace(/.*[\\/]/, '') : c.filePath]),
+        [['MapJr', 'nuxt-map-jr.js'], ['MapOverlay', '@map-jr/map-jr-gl/vue'], ['MapImage', '@map-jr/map-jr-gl/vue'], ['MapJrImage', '@map-jr/map-jr-gl/nuxt-image']]);
     for (const i of calls.imports) assert.match(i.from, /^@map-jr\/map-jr-gl\/(vue|controls)$/);
     assert.ok(calls.imports.some((i: any) => i.as === 'navigationControl' && i.from === '@map-jr/map-jr-gl/controls'));
 });
@@ -324,4 +324,13 @@ test('image.fonts: the faces that @nuxt/fonts resolves, and a file, go to the se
     assert.equal(seen.length, 2, seen.join('\n'));
     assert.match(seen[0], /^\[map-jr-gl\] E33396 .*gone\.ttf of "Gone"/);
     assert.match(seen[1], /^\[map-jr-gl\] E23396 .*"Missing Sans"/);
+});
+
+test('a nested sky or light that is null does not change the hash of <MapJrImage>, and that of the description does (#4157)', async () => {
+    const {imageKey} = await import('../../src/nuxt-image-key.ts');
+    const entry = (description: Record<string, unknown>) => ({description, width: 800, height: 500, format: 'jpeg' as const, quality: 75, pixelRatios: [1]});
+    const a = await imageKey(entry({style: {version: 8}, globalState: {}, data: {g: {properties: {}}}}));
+    assert.equal(await imageKey(entry({style: {version: 8, sky: null}, globalState: {light: null}, data: {g: {properties: {sky: null}}}})), a);
+    assert.notEqual(await imageKey(entry({style: {version: 8}, sky: null})), a);
+    assert.notEqual(await imageKey(entry({style: {version: 8}, light: null})), a);
 });

@@ -54,8 +54,10 @@ The map sets these classes, which a rule of the page can select:
 | `map-jr-ctrl-terrain-enabled` | The button of the control `terrain()` | While the map has terrain. |
 | `map-jr-ctrl-globe-enabled` | The button of the control `globe()` | While the projection is `globe`. |
 
-The elements of the map also have classes `maplibregl-*` for code written for MapLibre GL JS. Their names and their
-structure can change in any release, so do not select them.
+A map of `@map-jr/map-jr-gl` has only the `map-jr-*` classes. A map of `@map-jr/map-jr-gl/maplibre-compat` also gives
+each element the matching `maplibregl-*` class for code written for MapLibre GL JS (see
+[CSS class names](maplibre-differences.md#css-class-names)). A rule of the page that selects `.maplibregl-*` does not
+match a map of the main API, so write the `map-jr-*` name.
 
 ## See also
 

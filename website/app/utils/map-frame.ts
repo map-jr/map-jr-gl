@@ -1,7 +1,8 @@
 // The document of a map frame (components/MapFrame.vue): an iframe that runs code which the reader can change. The
-// frame has the sandbox "allow-scripts", so the code runs in an opaque origin and cannot reach the page, its storage or
-// its cookies. An import map gives the code the entries of the library from /lib/ of the site, the development build
-// of this commit (nuxt.config.ts copies them there).
+// frame loads the frame page of another host (utils/sandbox.ts), and the page sends it this document, which the frame
+// page shows as a blob: URL at its own origin. That origin is not the origin of the site, so the code cannot reach the
+// page, its storage or its cookies (utils/sandbox.ts says how). An import map gives the code the entries of the library
+// from /lib/ of the site, the development build of this commit (nuxt.config.ts copies them there).
 //
 // The forms of the code:
 // - "main" and "compat": the module script of a page that has <div id="map" style="height: 500px"></div>, as the
@@ -43,12 +44,15 @@ button[aria-pressed="true"]:not(.map-jr-map *) { background: #8b949e44; }
 
 /**
  * The text of the document (`srcdoc`) of a frame that runs `code`. `library` is the absolute URL of /lib/ of the site,
+ * `base` the absolute URL of the root of the site, which a relative URL in the code resolves against (the document is a
+ * blob: URL, which has no base of its own; a relative URL reaches the site, and the browser allows the request of the
+ * code only where the site sends CORS headers, as it does for /lib/),
  * `scheme` the color scheme of the page when the frame starts, and `view` the first view of the form "description".
  */
-export function frameDocument({form, code, library, scheme, view}: {form: FrameForm; code: string; library: string; scheme: 'light' | 'dark'; view?: FrameView}): string {
+export function frameDocument({form, code, library, base, scheme, view}: {form: FrameForm; code: string; library: string; base: string; scheme: 'light' | 'dark'; view?: FrameView}): string {
     const imports = Object.fromEntries(Object.entries(entries).map(([name, file]) => [name, library + file]));
     const config = {form, offset: 0, view};
-    const head = (offset: number) => `<script type="importmap">${inScript(JSON.stringify({imports}))}</script>${style}<script>${inScript(runtime)}\nmapFrame(${inScript(JSON.stringify({...config, offset}))})</script>`;
+    const head = (offset: number) => `<base href="${base.replace(/[&"<]/g, escape)}"><script type="importmap">${inScript(JSON.stringify({imports}))}</script>${style}<script>${inScript(runtime)}\nmapFrame(${inScript(JSON.stringify({...config, offset}))})</script>`;
     // The lines of the frame before the first line of the code, so that an error names the line of the code.
     const offset = (head(0).match(/\n/g) ?? []).length;
     const root = `<html data-scheme="${scheme}">`;

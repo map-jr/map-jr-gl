@@ -1,6 +1,6 @@
 // The checks of pitch, the zoom control, a released drag, once, addLayer and fitBounds, Point, touch gestures.
 // test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
-import {out, check, skip, settle, idle} from './setup.mjs';
+import {out, check, skip, settle, idle, browser, origin} from './setup.mjs';
 import {browserName} from '../launch.mjs';
 
 export default async function gestures({page, mode}) {
@@ -156,6 +156,132 @@ export default async function gestures({page, mode}) {
     check(`[${mode}] touch: pinch zooms without rotating on a slight twist`, Math.abs(t.pinch.zoom - 15) < 0.05 && Math.abs(t.pinch.bearing) < 1e-6 && Math.abs(t.smallTwist.bearing) < 1e-6, JSON.stringify([t.pinch, t.smallTwist]));
     check(`[${mode}] touch: a deliberate twist rotates, two fingers moving up tilts`, Math.abs(t.turn.bearing) > 10 && t.tilt.pitch > 20 && Math.abs(t.tilt.bearing) < 0.01, JSON.stringify([t.turn, t.tilt]));
     check(`[${mode}] touch: double-tap zooms in, two-finger tap zooms out, tap-and-drag zooms`, Math.abs(t.doubleTap.zoom - 15) < 0.02 && Math.abs(t.twoFingerTap.zoom - 14) < 0.02 && t.tapDrag.zoom > 14.5, JSON.stringify([t.doubleTap.zoom, t.twoFingerTap.zoom, t.tapDrag.zoom]));
+    // #4697: a pinch near a point that the camera follows (`follow` of the description) zooms around the point and keeps the
+    // follow: the center is the point in each frame of the pinch and of its zoom inertia, and the map calls no `onFollowEnd`.
+    // A pinch far from the point zooms around the fingers and ends the follow, as before. The point drives east at 100 m/s
+    // (about 85 px/s at zoom 16), so a camera that stops following is meters off within a frame or two. The error is
+    // against the true position at the time of the frame of each report (`cameraAt`), as in the check of #4523.
+    // (A page of its own, with a map of 400 × 300 px at the top left: the fingers are in the coordinates of the map.)
+    const followPinch = async (near, pause = false) => {
+        const p = await browser.newPage({viewport: {width: 600, height: 400}});
+        try {
+            if (process.env.CPU_THROTTLE) await (await p.context().newCDPSession(p)).send('Emulation.setCPUThrottlingRate', {rate: Number(process.env.CPU_THROTTLE)});
+            await p.goto(`${origin}/bench`);
+            return await p.evaluate(async ([near, renderer, pause]) => {
+                const lib = await import('/dist/map-jr-gl.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
+                const LNG = 10, SPEED = 100, M = 40075016.686 / 360, frame = () => new Promise(r => requestAnimationFrame(r)), wait = ms => new Promise(r => setTimeout(r, ms));
+                let T0 = 0, ended = 0, step = 0, endedAt, under;
+                // Two fingers 60 px apart spread to 180 px in 12 frames and lift in the frame after the last move, so that the zoom
+                // inertia goes on (a loaded runner can lift late, with no inertia). With `pause`, they rest 300 ms first. Near: their midpoint is 20 px from the point at the center. Far: it is at (80, 70).
+                const mx = near ? 220 : 80, my = near ? 160 : 70, at = i => [[mx - 30 - i * 5, my], [mx + 30 + i * 5, my]];
+                const truth = now => LNG + SPEED * (now - T0) / 1000 / M;
+                const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 90}, geometry: {type: 'Point', coordinates: [truth(performance.now()), 0]}});
+                const host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer, attribution: false, initialView: {center: [LNG, 0], zoom: 16},
+                    sources: {car: {type: 'geojson', live: {glide: 1000, extrapolate: 20000}}}, layers: [{id: 'car', type: 'circle', source: 'car'}], data: {car: {type: 'FeatureCollection', features: []}},
+                    follow: {source: 'car', id: 'car'}, onFollowEnd: () => { ended++; endedAt ??= step; under ??= host._map.unproject([mx, my]); }});
+                await new Promise((resolve, reject) => { const t = setTimeout(() => reject(new Error('no idle within 20 s')), 20000), off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(t); off(); resolve(); } }); if (host.state.get().idle) { clearTimeout(t); resolve(); } });
+                T0 = performance.now();
+                host.patch({data: {car: located()}});
+                // (The blend of `glide` to the path of the point ends after 1 s.)
+                await wait(1500);
+                const errors = [], times = [], off = host.state.subscribe(s => s.view.center, c => { const at = host._map.cameraAt - Date.now() + performance.now(); times.push(at); errors.push(+(Math.abs(c[0] - truth(at)) * M).toFixed(1)); });
+                const c = host._map.getCanvas(), zoom = host.state.get().view.zoom;
+                const send = (type, i) => at(i).forEach(([x, y], k) => c.dispatchEvent(new PointerEvent(type, {pointerId: 70 + k, pointerType: 'touch', isPrimary: !k, clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true})));
+                send('pointerdown', 0);
+                for (let i = 1; i <= 12; i++) { await frame(); step = i; send('pointermove', i); }
+                await frame();
+                if (pause) await wait(300);
+                step = 'up'; send('pointerup', 12);
+                const reports = errors.length, upAt = performance.now();
+                // (Waits for a report whose frame is at least 1 s after the release: a follow that stopped never sends one. A loaded
+                // runner delivers a report up to about 1.6 s after its frame, so the check does not read the camera at the time of reading.)
+                for (let i = 0; i < 400 && !(times.length && times[times.length - 1] >= upAt + 1000); i++) await wait(50);
+                off();
+                const late = times.length && times[times.length - 1] >= upAt + 1000 ? errors[errors.length - 1] : null;
+                // (The place under the fingers when the follow ends stays under them: the pinch then zooms around the fingers.)
+                const v = host.state.get().view, slip = under && host._map.project(under);
+                const out = {errors: errors.length, afterUp: errors.length - reports, late, most: Math.max(...errors), last: errors[errors.length - 1], zoomed: +(v.zoom - zoom).toFixed(2), ended, endedAt, slip: slip && +Math.hypot(slip.x - mx, slip.y - my).toFixed(1), renderer: host.state.get().renderer};
+                host.destroy(); el.remove();
+                return out;
+            }, [near, mode, pause]);
+        } catch (e) { return {error: String(e)}; } finally { await p.close(); }
+    };
+    const nearPinch = await followPinch(true), farPinch = await followPinch(false), pausedPinch = await followPinch(true, true);
+    // (`late`: the error of the last report, whose frame is at least 1 s after the release, against the point at the time of
+    // that frame; null when the follow sent none. The checks do not count frames, which a loaded runner draws fewer of.)
+    const keeps = r => r.errors > 0 && r.afterUp > 0 && r.most < 3 && r.late !== null && r.late < 3 && r.zoomed > 1 && r.ended === 0;
+    check(`[${mode}] follow: a pinch near the followed point zooms around it, keeps it at the center in each frame and through its zoom inertia, and calls no onFollowEnd (#4697)`,
+        keeps(nearPinch), JSON.stringify(nearPinch));
+    // A pinch that rests before the release has no zoom inertia. The follow goes on after it, and the page reports each of its
+    // frames (#4697: in the merge queue the page dropped them, because the release had silenced the reports of older commands).
+    check(`[${mode}] follow: a pinch near the followed point that rests before the release keeps the follow, and the view of the state follows the point after it (#4697)`,
+        keeps(pausedPinch), JSON.stringify(pausedPinch));
+    check(`[${mode}] follow: a pinch far from the followed point zooms around the fingers and ends the follow with onFollowEnd (#4697)`,
+        farPinch.zoomed > 1 && farPinch.ended === 1 && typeof farPinch.endedAt === 'number' && farPinch.slip < 3 && farPinch.last > 10, JSON.stringify(farPinch));
+    // #4698: while the camera follows a moving point, a move that sets no center keeps the follow and happens around the
+    // point: the zoom buttons, the compass (a click and a drag), the keys `+`, `-` and Shift with an arrow, and a double click
+    // away from the point. An arrow key without Shift pans, and ends the follow. The point drives east at 100 m/s, as in the
+    // check of #4697, and each step gives the largest distance between the center and the true position of the point
+    // during the step (`most`, meters), the zoom, the bearing and that distance (`late`) in the first report of a frame 1 s or
+    // more after the step, and the count of `onFollowEnd`. Each report is measured at the time of its frame (`cameraAt`):
+    // a report can reach the page more than a second after its frame on a loaded runner (#4713). A camera that stopped
+    // following sends no such report. The checks do not count frames, which a loaded runner draws fewer of.
+    const followControls = async () => {
+        const p = await browser.newPage({viewport: {width: 600, height: 400}});
+        try {
+            if (process.env.CPU_THROTTLE) await (await p.context().newCDPSession(p)).send('Emulation.setCPUThrottlingRate', {rate: Number(process.env.CPU_THROTTLE)});
+            await p.goto(`${origin}/bench`);
+            return await p.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.js'), {navigation} = await import('/dist/controls.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
+                const LNG = 10, SPEED = 100, M = 40075016.686 / 360, wait = ms => new Promise(r => setTimeout(r, ms));
+                let T0 = 0, ended = 0, reports = [];
+                const truth = now => LNG + SPEED * (now - T0) / 1000 / M;
+                const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 90}, geometry: {type: 'Point', coordinates: [truth(performance.now()), 0]}});
+                const host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer, attribution: false, initialView: {center: [LNG, 0], zoom: 16},
+                    sources: {car: {type: 'geojson', live: {glide: 1000, extrapolate: 20000}}}, layers: [{id: 'car', type: 'circle', source: 'car'}], data: {car: {type: 'FeatureCollection', features: []}},
+                    controls: [navigation()], follow: {source: 'car', id: 'car'}, onFollowEnd: () => { ended++; }});
+                await new Promise((resolve, reject) => { const t = setTimeout(() => reject(new Error('no idle within 20 s')), 20000), off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(t); off(); resolve(); } }); if (host.state.get().idle) { clearTimeout(t); resolve(); } });
+                T0 = performance.now();
+                host.patch({data: {car: located()}});
+                // (The blend of `glide` to the path of the point ends after 1 s.)
+                await wait(1500);
+                const off = host.state.subscribe(s => s.view, v => { const at = host._map.cameraAt - Date.now() + performance.now(); reports.push({at, error: Math.abs(v.center[0] - truth(at)) * M, zoom: v.zoom, bearing: v.bearing}); });
+                const c = host._map.getCanvas(), button = name => el.querySelector(`.map-jr-ctrl-${name}`), steps = {};
+                const key = (k, shiftKey = false) => c.dispatchEvent(new KeyboardEvent('keydown', {key: k, shiftKey, bubbles: true, cancelable: true}));
+                const pointer = (target, type, x, y) => target.dispatchEvent(new PointerEvent(type, {pointerId: 9, pointerType: 'mouse', isPrimary: true, clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true}));
+                // (A step waits up to 5 s for a report of a frame 1 s or more after it: the ease takes 300 ms, and a loaded runner
+                // can start it late. The step of the arrow key waits for `onFollowEnd` instead.)
+                const step = async (name, act, ends = false) => {
+                    reports = [];
+                    const t = performance.now();
+                    await act();
+                    let r;
+                    for (let i = 0; i < 50 && !(r = reports.find(r => r.at >= t + 1000)) && !(ends && ended); i++) await wait(100);
+                    steps[name] = {most: reports.length ? +Math.max(...reports.map(r => r.error)).toFixed(1) : null, reports: reports.length, late: r && +r.error.toFixed(1), zoom: r && +r.zoom.toFixed(2), bearing: r && +r.bearing.toFixed(1), ended};
+                };
+                await step('zoomIn', () => button('zoom-in').click());
+                await step('zoomOut', () => button('zoom-out').click());
+                await step('shiftLeft', () => key('ArrowLeft', true));
+                await step('compass', () => button('compass').click());
+                await step('plus', () => key('+'));
+                await step('minus', () => key('-'));
+                // (A drag of 50 px to the left on the compass turns the map by 20°: 0.4° a pixel.)
+                await step('compassDrag', async () => { const b = button('compass'), r = b.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2; pointer(b, 'pointerdown', x, y); for (let i = 1; i <= 5; i++) { await wait(20); pointer(b, 'pointermove', x - i * 10, y); } pointer(b, 'pointerup', x - 50, y); });
+                // (A double click at (80, 70), far from the point at the center: the zoom is around the point.)
+                await step('dblclick', () => { pointer(c, 'pointerdown', 80, 70); c.dispatchEvent(new MouseEvent('dblclick', {clientX: 80, clientY: 70, bubbles: true, cancelable: true})); pointer(c, 'pointerup', 80, 70); });
+                await step('arrow', () => key('ArrowRight'), true);
+                off();
+                const out = {steps, renderer: host.state.get().renderer};
+                host.destroy(); el.remove();
+                return out;
+            }, mode);
+        } catch (e) { return {error: String(e)}; } finally { await p.close(); }
+    };
+    const fc = await followControls(), fs = fc.steps ?? {}, kept = (s, zoom, bearing) => !!s && s.most < 3 && s.late != null && s.late < 3 && Math.abs(s.zoom - zoom) < 0.02 && Math.abs(s.bearing - bearing) < 0.5 && s.ended === 0;
+    check(`[${mode}] follow: the zoom buttons and a click on the compass zoom or turn around the followed point and call no onFollowEnd (#4698)`,
+        kept(fs.zoomIn, 17, 0) && kept(fs.zoomOut, 16, 0) && kept(fs.shiftLeft, 16, -15) && kept(fs.compass, 16, 0), JSON.stringify(fc));
+    check(`[${mode}] follow: the keys + and - and Shift with an arrow, a drag of the compass and a double click keep the follow around the point, and an arrow key pans and ends it (#4698)`,
+        kept(fs.plus, 17, 0) && kept(fs.minus, 16, 0) && kept(fs.compassDrag, 16, 20) && kept(fs.dblclick, 17, 20) && fs.arrow?.ended === 1, JSON.stringify(fc));
     // #3837: a touch that ends with touchend and no pointerup or pointercancel (Safari on iOS) does not stay down: the next
     // touch of one finger drags the map and does not pinch against the lost finger. The touch identifiers are the pointer ids
     // as in WebKit, and then other numbers, as in Chromium.
@@ -189,5 +315,31 @@ export default async function gestures({page, mode}) {
             return out;
         });
         check(lostName, lost.every(o => Math.abs(o.zoomed) < 0.01 && Math.abs(o.x - 500) < 3 && Math.abs(o.y - 430) < 3), JSON.stringify(lost));
+    }
+    // #4912: a mouse press at the creation of the map, before its first frame, starts a drag in both entries.
+    for (const entry of ['compat', 'main API']) {
+        const early = await browser.newPage({viewport: {width: 1000, height: 700}});
+        try {
+            await early.route('**/early-press.html', r => r.fulfill({contentType: 'text/html', body: '<!doctype html><div id="m" style="position:absolute;inset:0"></div>'}));
+            await early.goto(`${origin}/early-press.html`);
+            await early.mouse.move(500, 350);
+            await early.evaluate(async ({entry, mode}) => {
+                const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#9cf'}}]};
+                if (entry === 'compat') {
+                    const lib = await import('/dist/map-jr-gl-maplibre-compat.js');
+                    window.lng = () => window.early.getCenter().lng;
+                    window.early = new lib.Map({container: 'm', style, center: [0, 0], zoom: 3, renderer: mode, attributionControl: false});
+                } else {
+                    const lib = await import('/dist/map-jr-gl.js');
+                    window.lng = () => window.early.state.get().view.center[0];
+                    window.early = lib.createMap('m', {style, initialView: {center: [0, 0], zoom: 3}, renderer: mode, attribution: false});
+                }
+            }, {entry, mode});
+            await early.mouse.down();
+            for (let i = 1; i <= 60; i++) { await early.mouse.move(500 - i * 5, 350 - i * 2); await early.waitForTimeout(16); }
+            await early.mouse.up();
+            const lng = await early.evaluate(() => window.lng());
+            check(`[${mode}] ${entry}: a press before the first frame starts a drag`, lng > 1, `the longitude is ${lng}, from 0`);
+        } finally { await early.close(); }
     }
 }

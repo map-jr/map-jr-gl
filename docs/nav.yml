@@ -32,10 +32,12 @@ sections:
       - pmtiles.md
       - terrain.md
       - sky.md
+      - animation.md
       - stores.md
       - styles.md
       - polar-map.md
       - static-image.md
+      - flight-track.md
   - title: Reference
     folder: reference
     pages:
