@@ -307,7 +307,8 @@ export default async function workerFallback({page, mode, workerCan}) {
             'a worker that stops 3 seconds after its first frame, on a map at rest: the map goes to the main thread, warns once, and load and idle fire (#4393)',
             'a worker whose animation frames stop after 15 seconds stays the engine of its map for 35 seconds more (#4393)',
             'a worker that waits 8 seconds for its WebGL context stays the engine of its map, and one that never gets it goes to the main thread after 30 seconds (#4831)',
-            'a second map after an engine worker that stopped: with the same createWorker, it draws on the main thread at once and starts no engine worker; with another, it draws in a worker (#4196)']) skip(`[worker] ${name}`, noWorkerRender);
+            'a second map after an engine worker that stopped: with the same createWorker, it draws on the main thread at once and starts no engine worker; with another, it draws in a worker (#4196)',
+            'a second map after an engine worker that was busy for 7 s after its first frame and then answered: with the same createWorker, it draws in a worker (#4931)']) skip(`[worker] ${name}`, noWorkerRender);
     } else if (mode === 'worker') {
         // (One run of a case: the page script returns what it saw. `slowStart` says that the first worker did not draw in time.)
         const runKind = kind => page.evaluate(async kind => {
@@ -404,6 +405,48 @@ export default async function workerFallback({page, mode, workerCan}) {
             const first = await one(hanging, true), before = made, second = await one(hanging), other = await one(plain);
             return {first, second, other, workersOfSecond: made - before};
         });
+        // An engine worker that is busy and not hung answers later: in Firefox on the macOS runner, the links of the shaders
+        // kept one engine worker of about 500 from answering for more than 4 s after its first frame. Its map moves to the
+        // main thread, and a later map with the same createWorker still draws in a worker (#4931). Here the first worker
+        // blocks for 7 s after the message of its first frame and then runs on; the later workers do not block. The style
+        // has only a background, so that the first frame has no hold for tiles and the watch moves the map after 5 s.
+        const busy = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const file = JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js');
+            const blockUrl = URL.createObjectURL(new Blob([`const post = self.postMessage; self.postMessage = function (m, ...rest) { post.call(this, m, ...rest); if (m && m.type === 'frame' && !self.blocked) { self.blocked = true; setTimeout(() => { for (const end = performance.now() + 7000; performance.now() < end; ); }, 0); } }; importScripts(${file});`], {type: 'text/javascript'}));
+            const plainUrl = URL.createObjectURL(new Blob([`importScripts(${file});`], {type: 'text/javascript'}));
+            // (createWorker also makes the tile workers, which send no frame: each worker made before the move gets the code
+            // that blocks. `answered`: the time of the first answer of the busy worker after the move, which its map reads. Without
+            // it, after 15 s, the second map starts all the same.)
+            let made = 0, moved = null, answered = null;
+            const start = performance.now();
+            const createWorker = () => {
+                made++;
+                if (moved !== null) return new Worker(plainUrl);
+                const w = new Worker(blockUrl);
+                w.addEventListener('message', e => { if (moved !== null && answered === null && (e.data?.type === 'pong' || e.data?.type === 'frame')) answered = Math.round(performance.now() - start); });
+                return w;
+            };
+            const warnings = [], warn = console.warn;
+            console.warn = (...a) => warnings.push(a.join(' '));
+            const why = () => warnings.map(w => (/^\[map-jr-gl\] E798 \S+ why="([^"]*)"/.exec(w) || [])[1]).filter(Boolean);
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#468'}}]};
+            const make = () => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+                return [el, new mod.Map({container: el, style, attributionControl: false, renderer: 'worker', createWorker})];
+            };
+            const [el1, first] = make();
+            for (const until = start + 60000; performance.now() < until && moved === null; await new Promise(r => setTimeout(r, 50))) if (first.renderer === 'main') moved = Math.round(performance.now() - start);
+            const firstWhy = why();
+            for (const until = performance.now() + 15000; moved !== null && answered === null && performance.now() < until; ) await new Promise(r => setTimeout(r, 50));
+            await new Promise(r => setTimeout(r, 200));
+            const before = made, [el2, second] = make();
+            const idle = await Promise.race([second.once('idle').then(() => true), new Promise(r => setTimeout(() => r(false), 60000))]);
+            console.warn = warn;
+            const out = {moved, answered, firstWhy, idle, renderer: second.renderer, workersOfSecond: made - before, secondWhy: why().slice(firstWhy.length)};
+            first.remove(); second.remove(); el1.remove(); el2.remove();
+            return out;
+        });
         // A browser can stop the animation frames of a healthy worker (a page that is out of view, a phone). After the first
         // 15 seconds of the watch, the engine answers a ping from its message handler, so the map stays with that worker (#4393).
         const frames = await page.evaluate(async () => {
@@ -452,5 +495,9 @@ export default async function workerFallback({page, mode, workerCan}) {
         check('[worker] a second map after an engine worker that stopped: with the same createWorker, it draws on the main thread at once and starts no engine worker; with another, it draws in a worker (#4196)',
             again.first.renderer === 'main' && again.first.ms >= 5000 && again.second.idle && again.second.renderer === 'main' && /did not draw or answer within 5 seconds before/.test(again.second.why ?? '')
                 && again.workersOfSecond === 0 && again.other.idle && again.other.renderer === 'worker', JSON.stringify(again));
+        // (The precondition: the busy worker made its map move, with the reason of the watch.)
+        check('[worker] a second map after an engine worker that was busy for 7 s after its first frame and then answered: with the same createWorker, it draws in a worker (#4931)',
+            busy.moved !== null && busy.firstWhy[0] === 'the worker did not draw or answer within 5 seconds' && busy.answered !== null && busy.idle && busy.renderer === 'worker' && busy.workersOfSecond >= 1 && busy.secondWhy.length === 0,
+            (busy.firstWhy[0] === 'the worker did not draw or answer within 5 seconds' ? '' : '(the precondition failed: the busy worker did not make its map move) ') + JSON.stringify(busy));
     }
 }

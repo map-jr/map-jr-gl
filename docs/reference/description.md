@@ -1952,7 +1952,11 @@ seconds in which the page is visible.
 
 In Safari 27.2 on a macOS CI runner, every map that draws in a worker moves in this way. After a move, each new map of the page that makes
 its workers in the same way (the same `workerUrl` or `createWorker`) draws on the main thread from its start, with
-`'auto'` and with `'worker'`. The page keeps this until it is reloaded.
+`'auto'` and with `'worker'`.
+
+The map keeps the worker that it left for up to 10 seconds more. When that worker answers or draws in that time, it was
+busy and not hung, and new maps of the page draw in a worker again. Otherwise the page keeps the main thread for new maps
+until it is reloaded.
 
 In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), a map with `'auto'` or `'worker'` moves to the main thread
 at its first custom layer (see [Custom layers](maplibre-differences.md#custom-layers)).
