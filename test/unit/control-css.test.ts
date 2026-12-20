@@ -21,3 +21,9 @@ test('the braces of CONTROL_CSS balance and never close more than they open', ()
 test('CONTROL_CSS has no comments: they are comments of the script, which the page script does not carry (#2215)', () => {
     assert.ok(!CONTROL_CSS.includes('/*'), CONTROL_CSS.slice(CONTROL_CSS.indexOf('/*'), CONTROL_CSS.indexOf('/*') + 80));
 });
+
+test('the attribution of the compat entry has 12px text and an icon instead of a Georgia "i" (#4572)', () => {
+    assert.match(CONTROL_CSS, /:where\(\.map-jr-ctrl-attrib\)\{[^}]*font-size:12px/);
+    assert.ok(!CONTROL_CSS.includes('Georgia'));
+    assert.match(CONTROL_CSS, /ctrl-attrib-button\)::before\{[^}]*mask:url\("data:image\/svg\+xml,/);
+});

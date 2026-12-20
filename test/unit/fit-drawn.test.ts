@@ -3,7 +3,8 @@
 // is that of MapLibre GL JS 6.17.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, fitBox, flatY, globeStops} from '../../src/geo/geo.ts';
+import {fitBox, flatY, globeStops} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import * as globe from '../../src/geo/globe.ts';
 import {of} from '../../src/geo/reproject.ts';
 

@@ -408,4 +408,39 @@ export default async function images({page, mode}) {
         return n;
     });
     check(`[${mode}] addImage with ImageData reads no canvas back`, reads === 0, `${reads} canvas reads for 20 images`);
+    await iconsAtRest({page, mode});
+}
+
+// #3968: icons of a layer with `icon-allow-overlap` (and no text) are drawn by the buffered `icon` shader. At rest, an icon whose
+// image is at the pixel ratio of the map reads single texels and its corner is on a whole device pixel; an icon whose image is not
+// (a 2x image at pixel ratio 1) is drawn where it falls, as MapLibre GL JS draws it. A soft disc shows where the icon is: the
+// centroid of the disc is the center of the icon.
+async function iconsAtRest({page, mode}) {
+    const res = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+        for (const ratio of [1, 2]) {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:200px'}));
+            const m = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 3, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+            await new Promise(r => m.once('load', r));
+            const n = 20 * ratio, data = new Uint8Array(n * n * 4);
+            for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) data.set([0, 0, 0, Math.round(255 * Math.exp(-((x + 0.5 - n / 2) ** 2 + (y + 0.5 - n / 2) ** 2) / (2 * (3 * ratio) ** 2)))], (y * n + x) * 4);
+            await m.addImage('disc', {width: n, height: n, data}, {pixelRatio: ratio});
+            const at = m.unproject([100.3, 100.6]);
+            m.addSource('p', {type: 'geojson', data: {type: 'Point', coordinates: [at.lng, at.lat]}});
+            m.addLayer({id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'disc', 'icon-allow-overlap': true}});
+            await new Promise(r => setTimeout(r, 800));
+            await new Promise(r => { m.once('idle', r); m.triggerRepaint(); });
+            const bmp = await createImageBitmap(await m.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d');
+            g.drawImage(bmp, 0, 0);
+            const d = g.getImageData(0, 0, bmp.width, bmp.height).data, k = bmp.width / 200;
+            let w = 0, sx = 0, sy = 0;
+            for (let y = 0; y < bmp.height; y++) for (let x = 0; x < bmp.width; x++) { const v = 255 - d[(y * bmp.width + x) * 4]; w += v; sx += v * (x + 0.5); sy += v * (y + 0.5); }
+            out[ratio] = [sx / w / k, sy / w / k, bmp.width];
+            m.remove(); el.remove();
+        }
+        return out;
+    }, mode).catch(e => ({error: String(e.message)}));
+    const [s, f] = [res[1], res[2]], near = (v, t) => Math.abs(v - t) < 0.07;
+    check(`[${mode}] at rest, a buffered icon at the pixel ratio of the map is on a whole device pixel (#3968)`, !res.error && s?.[2] === 200 && near(s[0], 100) && near(s[1], 101), JSON.stringify(res));
+    check(`[${mode}] at rest, a buffered icon whose image is not at the pixel ratio of the map is drawn where it falls (#3968)`, !res.error && near(f[0], 100.3) && near(f[1], 100.6), JSON.stringify(res));
 }

@@ -10,7 +10,7 @@ export function layerRules(l: any, keep: boolean = l.keep): unknown[] {
     // (The tile holds the height and the base of an extrusion together: when one has a value for each feature, it holds both.)
     const both = l.type === 'fill-extrusion' && ['height', 'base'].some(k => DATA_OPS.test(JSON.stringify(l.paint?.['fill-extrusion-' + k])));
     const paint = Object.entries(l.paint ?? {}).flatMap(([k, v]) =>
-        k === 'fill-antialias' || k === 'fill-rounded-corner-distance' || k.endsWith('-pattern') || DATA_OPS.test(JSON.stringify(v)) || both && /^fill-extrusion-(height|base)$/.test(k) ? [[k, v]]
+        k === 'line-gradient' ? [[k, !!v]] : k === 'fill-antialias' || k === 'fill-rounded-corner-distance' || k.endsWith('-pattern') || DATA_OPS.test(JSON.stringify(v)) || both && /^fill-extrusion-(height|base)$/.test(k) ? [[k, v]]
             : /^icon-halo-(width|color)$/.test(k) ? [[k, !!v]]
             // (The shader scales a roof height above 0, as `_handleOverridablePaintPropertyUpdate` of the draft of MapLibre GL JS
             // does: a change from or to 0, or between set and unset, builds the tiles again.)

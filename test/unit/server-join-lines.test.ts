@@ -89,8 +89,8 @@ const pieces = (n: number, len: number, turn: number) => {
 };
 const render = async (ls: number[][][], layout: object, paint: object = {}, ssr?: object) => (await renderToSVG({
     style: {version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: ls.map(coordinates => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates}}))}}},
-        layers: [{id: 'l', type: 'line', source: 'g', layout, paint: {'line-color': '#0000ff', 'line-width': 4, ...paint}, ...(ssr && {metadata: {'map-jr:ssr': ssr}})}]} as any,
-    center: [100 * px, -100 * px], zoom: 10, width: 300, height: 300,
+        layers: [{id: 'l', type: 'line', source: 'g', layout, paint: {'line-color': '#0000ff', 'line-width': 4, ...paint}}]} as any,
+    center: [100 * px, -100 * px], zoom: 10, width: 300, height: 300, ...(ssr && {overrides: {l: ssr}}),
 })).svg;
 /** The number of lines (subpaths) of the layer, over all the tiles. */
 const subpaths = (svg: string) => (/<g data-layer="l"[^>]*>(.*?)<\/g><\/g>/.exec(svg)?.[1] ?? '').match(/d="[^"]*"/g)?.join('').match(/M/g)?.length ?? 0;

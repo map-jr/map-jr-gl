@@ -15,7 +15,7 @@ const data = {type: 'FeatureCollection', features: [
     {type: 'Feature', properties: {k: 'corner'}, geometry: {type: 'LineString', coordinates: at([[0, 0], [10, 0.2], [20, 0], [20, 20]], 10, 40)}},
     {type: 'Feature', properties: {k: 'fill'}, geometry: {type: 'Polygon', coordinates: [at([...spiked, [20, -20], [0, -20], [0, 0]], 50, 40)]}},
 ]};
-const layer = (k: string, type: string, paint: object) => ({id: k, type, source: 'g', filter: ['==', ['get', 'k'], k], paint, metadata: {'map-jr:ssr': {simplify: 3, minSize: 0}}});
+const layer = (k: string, type: string, paint: object) => ({id: k, type, source: 'g', filter: ['==', ['get', 'k'], k], paint, metadata: {'map-jr:first-view': {simplify: 3, minSize: 0}}});
 const style = {version: 8, sources: {g: {type: 'geojson', data}}, layers: [
     layer('line', 'line', {'line-color': '#0000ff'}), layer('corner', 'line', {'line-color': '#00ff00'}), layer('fill', 'fill', {'fill-color': '#ff0000'}),
 ]};
@@ -29,7 +29,7 @@ const segments = (svg: string, attr: string) => {
 };
 
 test('simplify drops a spike of a line and of a fill, and keeps the corners (#3636)', async () => {
-    const {svg} = await renderToSVG({style, center: [0, 0], zoom: 10, width: 300, height: 300} as any);
+    const {svg} = await renderToSVG({style, center: [0, 0], zoom: 10, width: 300, height: 300, firstView: true} as any);
     assert.equal(segments(svg, 'stroke="#0000ff"'), 1, 'the line with a spike is one straight segment');
     assert.equal(segments(svg, 'stroke="#00ff00"'), 2, 'the line with a corner keeps the corner and drops the bend of 0.2 pixels');
     assert.equal(segments(svg, 'fill="#ff0000"'), 4, 'the square with a spike keeps its four corners');
@@ -47,7 +47,7 @@ test('a line that turns back past a neighbor keeps its far end, though its trian
 });
 
 test('a simplify of 0 or less keeps the spike, and a negative value is not taken as positive (#3636)', async () => {
-    const at = async (simplify: number) => segments((await renderToSVG({style, center: [0, 0], zoom: 10, width: 300, height: 300, overrides: {line: {simplify}}} as any)).svg, 'stroke="#0000ff"');
+    const at = async (simplify: number) => segments((await renderToSVG({style, center: [0, 0], zoom: 10, width: 300, height: 300, firstView: true, overrides: {line: {simplify}}} as any)).svg, 'stroke="#0000ff"');
     assert.equal(await at(0), 4, 'simplify 0 keeps every vertex of the line with a spike');
     assert.equal(await at(-3), 4, 'simplify -3 keeps every vertex, as 0 does');
 });

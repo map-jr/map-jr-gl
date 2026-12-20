@@ -3,7 +3,7 @@
 // symbol is taken first, and that box is turned by the bearing.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
@@ -33,15 +33,17 @@ function iconBox(text: string, icon: string): [number, number] {
     return [boxes[0][2] - boxes[0][0], boxes[0][3] - boxes[0][1]];
 }
 const near = (a: number[], b: number[]) => assert.ok(a.every((v, i) => Math.abs(v - b[i]) < 1e-6), `${a} is not ${b}`);
+// The box of 24 by 14 pixels (with the padding) turned by 45° is 38 × √½ pixels a side. As in MapLibre GL JS, each side
+// from the anchor is cut to whole tile units, 1/16 pixel (#4579).
+const side = 2 * Math.trunc(38 * Math.SQRT1_2 / 2 * 16) / 16;
 
 test('an icon with text-rotation-alignment map is boxed at its rotation, then turned by the bearing (#2037)', () => {
-    near(iconBox('map', 'map'), [38, 38]);
+    near(iconBox('map', 'map'), [side * Math.SQRT2, side * Math.SQRT2]);
     // (MapLibre GL JS turns the box by the bearing also when the icon itself faces the viewport.)
-    near(iconBox('map', 'viewport'), [38, 38]);
+    near(iconBox('map', 'viewport'), [side * Math.SQRT2, side * Math.SQRT2]);
 });
 
 test('an icon with text-rotation-alignment viewport gets the box at its rotation only, as in MapLibre GL JS (#2037)', () => {
-    const side = 38 * Math.SQRT1_2;
     near(iconBox('viewport', 'map'), [side, side]);
     near(iconBox('viewport', 'viewport'), [side, side]);
 });

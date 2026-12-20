@@ -2,6 +2,6 @@
   "label": "browser shapes complex scripts",
   "decision": "wontfix",
   "issue": 1733,
-  "reason": "The browser shapes Arabic, Persian and Urdu text with its own fonts instead of the glyph files, so the glyphs differ from MapLibre GL JS while the lines and their order agree (see \"Text\" in docs/reference/maplibre-differences.md, on glyphs). The owner decided on 2026-11-24 to keep this.",
-  "pattern": "^(text-arabic/(mixed-numeric|line-break|persian-and-urdu)|text-field/formatted-arabic)$"
+  "reason": "The browser shapes Arabic, Persian and Urdu text with its own fonts instead of the glyph files, so the glyphs differ from MapLibre GL JS while the lines and their order agree (see \"Text\" in docs/reference/maplibre-differences.md, on glyphs). The owner decided on 2026-11-24 to keep this. The two tests of is-supported-script also draw Devanagari, which MapLibre GL JS draws with the fonts of the machine as well: there MapLibre GL JS 6.21 differs from the expected image by 477 pixels in this harness and the library by 449, and in the Arabic label MapLibre GL JS differs by 0 pixels and the library by 274 (#4145).",
+  "pattern": "^(text-arabic/(mixed-numeric|line-break|persian-and-urdu)|text-field/formatted-arabic|is-supported-script/(filter|layout))$"
 }

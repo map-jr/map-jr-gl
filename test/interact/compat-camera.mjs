@@ -1,7 +1,7 @@
 // The checks of the camera of the compat Map: maxBounds, fitBounds, calculateCameraOptions…, constraints,
 // coveringTiles, zoomIn, bearingSnap, zoomSnap, inertia, eventData. test/interact.mjs runs them in each renderer,
 // on the page of the demo (see docs/development.md).
-import {check, skip} from './setup.mjs';
+import {browser, check, skip, origin} from './setup.mjs';
 import {workerRenders, noWorkerRender} from '../launch.mjs';
 import {solidPNG} from '../png.mjs';
 
@@ -532,6 +532,119 @@ export default async function compatCamera({page, mode}) {
         check('[main] maplibre-compat: while setNow freezes the time, easeTo and a paint transition are drawn at that time in each frame, as in MapLibre GL JS, on both renderers (#3141)',
             ['ml', 'main', 'worker'].every(k => { const r = m3141[k]; return r.frozen?.[0] === 0 && r.frozen[1] === 0 && r.half[0] > 1 && r.half[0] < 39 && r.half[1] > 60 && r.half[1] < 200 && near3141(r.still, r.half) && r.end?.[0] === 40 && r.end[1] === 255; })
             && near3141(m3141.main.half, m3141.ml.half) && near3141(m3141.worker.half, m3141.ml.half), JSON.stringify(m3141));
+        // #4523: the times that cross between the page and the worker are ms since 1970 by `Date.now()`, which a step of the
+        // system clock moves on both threads together. `performance.timeOrigin` of each thread is fixed when it starts, so a step
+        // between the start of the page and the start of the worker shifts the two by the step. The test makes the step of +800 ms:
+        // `Date.now()` is 800 ms ahead on the page and in the worker, and the `timeOrigin` of the worker is 800 ms ahead of the page's.
+        // A live point with `extrapolate` is drawn at its true position (the error was 4 m at 5 m/s), and an easeTo of 2000 ms that
+        // started 100 ms ago and is frozen at 500 ms by `setNow` is drawn at that time (it stayed at its start).
+        if (await workerRenders(page)) {
+            // (A page of its own, so that the workers of the step do not stay in the pool of the page of the other checks.)
+            const stepPage = await browser.newPage();
+            await stepPage.goto(page.url());
+            const steps4523 = await stepPage.evaluate(async () => {
+                const res = {}, dateNow = Date.now, RealWorker = Worker, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
+                Date.now = () => dateNow.call(Date) + 800;
+                // (Each worker of the page starts with the clock stepped.)
+                window.Worker = class extends RealWorker {
+                    constructor(url, options) {
+                        const code = `const d = Date.now.bind(Date); Date.now = () => d() + 800; const o = performance.timeOrigin; Object.defineProperty(performance, 'timeOrigin', {get: () => o + 800}); importScripts(${JSON.stringify(new URL(url, location.href).href)});`;
+                        super(URL.createObjectURL(new Blob([code], {type: 'text/javascript'})), options);
+                        // (The worker handles each command 300 ms after the call, in order, as a busy worker does: an ease still starts at the call, #4765. A message with a canvas or a port goes at once.)
+                        const post = this.postMessage;
+                        this.postMessage = function (m, t) { if (m?.type && !m.role && !t?.length) setTimeout(() => post.call(this, m, t), 300); else post.call(this, m, t); };
+                    }
+                };
+                try {
+                    const lib = await import('/dist/map-jr-gl.js'), LNG = 10, LAT = 40, SPEED = 5, M = 40075016.686 / 360;
+                    let T0 = 0;
+                    const truth = now => LAT + SPEED * (now - T0) / 1000 / M;
+                    const located = () => ({type: 'Feature', id: 'car', properties: {speed: SPEED, heading: 0}, geometry: {type: 'Point', coordinates: [LNG, truth(performance.now())]}});
+                    const host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, renderer: 'worker', attribution: false, initialView: {center: [LNG, LAT], zoom: 18},
+                        sources: {car: {type: 'geojson', live: {glide: 1000, extrapolate: 3000}}}, layers: [{id: 'car', type: 'circle', source: 'car'}], data: {car: {type: 'FeatureCollection', features: []}}, follow: {source: 'car', id: 'car'}});
+                    await new Promise((resolve, reject) => { const t = setTimeout(() => reject(new Error('no idle within 20 s')), 20000), off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(t); off(); resolve(); } }); if (host.state.get().idle) { clearTimeout(t); resolve(); } });
+                    T0 = performance.now();
+                    host.patch({data: {car: located()}});
+                    const timer = setInterval(() => host.patch({data: {car: located()}}), 1000), errors = [];
+                    // (The error is against the true position at the time of the frame of the report (`cameraAt`), as in the checks of
+                    // #4492 in test/host.mjs: a loaded page reads the report up to 1.6 s after its frame, which is 8 m at 5 m/s; #4600.)
+                    const off = host.state.subscribe(s => s.view.center, c => { const at = host._map.cameraAt - Date.now() + performance.now(); if (at - T0 > 1500) errors.push(Math.abs(c[1] - truth(at)) * M); });
+                    await new Promise(r => setTimeout(r, 3500));
+                    // (A loaded runner draws a few frames in 2 s, so the check waits for 20 reports, at most 15 s more: #4718.)
+                    for (const end = performance.now() + 15000; errors.length < 20 && performance.now() < end;) await new Promise(r => setTimeout(r, 100));
+                    clearInterval(timer); off(); host.destroy();
+                    res.frames = errors.length; res.most = +Math.max(...errors).toFixed(2);
+                    const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                    const m = new mod.Map({container: el, renderer: 'worker', attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                    if (!await new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 20000); })) throw new Error('no first idle within 20 s');
+                    m.easeTo({center: [40, 0], duration: 2000});
+                    await new Promise(r => setTimeout(r, 100));
+                    mod.setNow(performance.now() + 400);
+                    m.triggerRepaint();
+                    await new Promise(r => setTimeout(r, 600));
+                    res.lng = +m.getCenter().lng.toFixed(2); res.renderer = m.renderer;
+                    mod.restoreNow(); m.remove();
+                } catch (e) { res.error = String(e); } finally { Date.now = dateNow; window.Worker = RealWorker; el.remove(); }
+                return res;
+            });
+            await stepPage.close();
+            // (An easeTo of 2000 ms is at 16.4° after 500 ms with the default easing, and at 0° when the time is 800 ms early.)
+            check('[main] maplibre-compat: a live point with extrapolate and a frozen setNow time are drawn at their time when the clock of the system steps 800 ms between the page and the worker (#4523)',
+                steps4523.renderer === 'worker' && steps4523.frames >= 20 && steps4523.most < 2 && steps4523.lng > 8 && steps4523.lng < 30, JSON.stringify(steps4523));
+        } else skip('[main] maplibre-compat: a live point with extrapolate and a frozen setNow time are drawn at their time when the clock of the system steps 800 ms between the page and the worker (#4523)', noWorkerRender);
+        // #4512: a camera that follows a live point and the point itself are placed at one time in each frame. The frame
+        // callback of the engine here runs 40 ms after the time that the browser gives it, as it does behind a slow callback
+        // of the page in the same frame: each `requestAnimationFrame` of the page and of the workers waits 40 ms before it
+        // calls its callback. The point drives north at about 800 px/s, so a camera at the time of the browser and a point at
+        // the time of the drawing put the dot 30 px or more off the center. The dot is read in three images of `toBlob`, and the
+        // center moves between the first two (the point still moves there).
+        const follow4512 = {};
+        for (const renderer of ['main', 'worker']) {
+            if (renderer === 'worker' && !await workerRenders(page)) { follow4512.worker = noWorkerRender; continue; }
+            const p = await browser.newPage();
+            await p.goto(page.url());
+            follow4512[renderer] = await p.evaluate(async renderer => {
+                const res = {}, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
+                const slow = 'const r = self.requestAnimationFrame; if (r) self.requestAnimationFrame = cb => r.call(self, t => { const end = performance.now() + 40; while (performance.now() < end); cb(t); });';
+                new Function(slow)();
+                const RealWorker = Worker;
+                window.Worker = class extends RealWorker {
+                    constructor(url, options) { super(URL.createObjectURL(new Blob([`${slow} importScripts(${JSON.stringify(new URL(url, location.href).href)});`], {type: 'text/javascript'})), options); }
+                };
+                try {
+                    const lib = await import('/dist/map-jr-gl.js');
+                    const pt = lat => ({type: 'Feature', id: 'car', properties: {}, geometry: {type: 'Point', coordinates: [10, lat]}});
+                    const host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, renderer, attribution: false, initialView: {center: [10, 40], zoom: 18},
+                        sources: {car: {type: 'geojson', live: {glide: 3000}}}, layers: [{id: 'car', type: 'circle', source: 'car', paint: {'circle-radius': 8, 'circle-color': '#0c0'}}], data: {car: pt(40)}, follow: {source: 'car', id: 'car'}});
+                    await new Promise((resolve, reject) => { const t = setTimeout(() => reject(new Error('no idle within 20 s')), 20000), off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(t); off(); resolve(); } }); if (host.state.get().idle) { clearTimeout(t); resolve(); } });
+                    const T0 = performance.now(), reports = [{at: 0, lat: host.state.get().view.center[1]}];
+                    // (Each report is placed at the time of its frame (`cameraAt`), as in the checks of #4523. A timer can read the same late report twice when the page is busy, #4707.)
+                    const off = host.state.subscribe(s => s.view.center, c => reports.push({at: host._map.cameraAt - Date.now() + performance.now() - T0, lat: c[1]}));
+                    host.patch({data: {car: pt(40.01)}});
+                    res.offsets = [];
+                    for (const wait of [500, 300, 300]) {
+                        await new Promise(r => setTimeout(r, wait));
+                        const b = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: b.width, height: b.height}).getContext('2d');
+                        c.drawImage(b, 0, 0);
+                        const d = c.getImageData(0, 0, b.width, b.height).data;
+                        let n = 0, sx = 0, sy = 0;
+                        for (let i = 0; i < d.length; i += 4) if (d[i + 1] > 120 && d[i] < 100) { n++; sx += i / 4 % b.width; sy += Math.floor(i / 4 / b.width); }
+                        res.offsets.push(n ? +Math.hypot(sx / n + 0.5 - b.width / 2, sy / n + 0.5 - b.height / 2).toFixed(1) : null);
+                    }
+                    await new Promise(r => setTimeout(r, 2000));
+                    off();
+                    // (The latitude of the last report of a frame at or before 500, 1200 and 1900 ms after the patch.)
+                    res.lats = [500, 1200, 1900].map(t => { const r = reports.filter(r => r.at <= t).pop(); return r ? +r.lat.toFixed(5) : null; });
+                    res.renderer = host.state.get().renderer;
+                    host.destroy();
+                } catch (e) { res.error = String(e); } finally { window.Worker = RealWorker; el.remove(); }
+                return res;
+            }, renderer);
+            await p.close();
+        }
+        // (The images are in device pixels; the page of the demo has a device pixel ratio of 1.)
+        check('[main] a camera that follows a live point and the point are placed at one time in each frame: the dot is within 2 px of the center when the frame runs 40 ms after its time, on both renderers (#4512)',
+            ['main', 'worker'].every(k => follow4512[k] === noWorkerRender || follow4512[k]?.renderer === k && follow4512[k].offsets.length === 3 && follow4512[k].offsets.every(o => o !== null && o <= 2) && follow4512[k].lats[0] !== null && follow4512[k].lats[1] > follow4512[k].lats[0]), JSON.stringify(follow4512));
         // #3513: the fade-in of raster tiles (`raster-fade-duration`) runs on the time of setNow. A red tile that arrives while
         // the time is frozen shows at once and stays, as in MapLibre GL JS (served at /ml/): its fade of 0 at the frozen time
         // ends there. A tile that fades in when setNow freezes the time keeps its opacity until the time moves, and then
@@ -714,10 +827,11 @@ export default async function compatCamera({page, mode}) {
         // outside bearingSnap) and turns on with the friction of MapLibre GL JS 6.21 (#3650) by about 20 degrees toward -2 ends at bearing 0 in one movement (one `moveend`), as MapLibre GL JS sets the
         // bearing of its inertia to 0 (`HandlerManager._onMoveEnd`). The events are synthetic and 10 ms apart in one
         // task, because the moves of Playwright on a loaded machine come hundreds of ms apart and give no inertia here or
-        // in MapLibre GL JS (which also needs frames between the moves, so it is not compared here). A throw that gave no
-        // inertia (the map stays at -22) is thrown again, up to three times.
+        // in MapLibre GL JS (which also needs frames between the moves, so it is not compared here). A throw that was too slow
+        // to turn the map to within bearingSnap (7 degrees) of north (the map stays at -22 or ends outside bearingSnap, as -7.8 did on
+        // a loaded machine, #4415) is thrown again, up to five times: the map snaps only inside bearingSnap, so such a throw does not test the snap.
         let m1834r;
-        for (let i = 0; i < 3 && !(m1834r && Math.abs(m1834r.bearing + 22) > 0.5); i++) m1834r = await page.evaluate(async () => {
+        for (let i = 0; i < 5 && !(m1834r && Math.abs(m1834r.bearing + 22) > 0.5 && Math.abs(m1834r.ends[0]) < 7); i++) m1834r = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:500px;z-index:99'}));
             const m = new mod.Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4, bearing: -30});
@@ -953,6 +1067,47 @@ export default async function compatCamera({page, mode}) {
         });
         check('[main] maplibre-compat: with zoomSnap, the mouse wheel ends at a multiple of it and a trackpad does not snap, as in MapLibre (#1040)',
             m1040.ml.length === m1040.compat.length && m1040.ml.every((v, i) => Math.abs(v - m1040.compat[i]) < 1e-6) && m1040.compat.slice(1, 4).every(z => Math.abs(z * 2 - Math.round(z * 2)) < 1e-9), JSON.stringify(m1040));
+        // #4274: a press of the mouse on the canvas during a wheel zoom leaves the zoom running to its target, with `dragPan` on and
+        // off and with both renderers, as in MapLibre GL JS (served at /ml/), whose press only calls `camera.stop()`.
+        // (Real input of the page: the wheel steps and the press come as the browser sends them. Each step waits until the zoom has
+        // moved and then stood still, so that each step is a batch of its own and every run has the same target: steps that come
+        // in one frame add up to a smaller zoom than steps in separate frames, and Chromium on macOS grouped three quick steps
+        // differently from run to run; #4401. A step is 50 notches of a mouse wheel (a multiple of 4.000244140625), so that Chromium
+        // and Firefox send it to the map at once and not after the wait of 40 ms for a step that could be a trackpad; WebKit rounds
+        // the delta and waits. The press comes as soon as `scrollZoom.isActive()` says that the map has the third step, before its
+        // zoom has gone far: a press that waited for the zoom to move came near the end of the zoom on a macOS runner.)
+        const run4274 = async (lib, renderer, dragPan, click) => {
+            await page.evaluate(async ([lib, renderer, dragPan]) => {
+                if (lib === 'ml') (await import('/ml/maplibre-gl.mjs')).setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'm4274', style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99999'}));
+                const m = window.m4274 = new mod.Map({container: el, renderer, dragPan, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 2, fadeDuration: 0, attributionControl: false});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                el.addEventListener('pointerdown', () => { window.atPress4274 = m.getZoom(); }, true);
+            }, [lib, renderer, dragPan]);
+            const step = async press => {
+                const before = await page.evaluate(() => { window.z4274 = undefined; return window.m4274.getZoom(); });
+                await page.mouse.wheel(0, -4.000244140625 * 50);
+                if (press) { await page.waitForFunction(() => window.m4274.scrollZoom.isActive(), null, {polling: 10}); await page.mouse.down(); await page.mouse.up(); } else await page.waitForFunction(before => window.m4274.getZoom() > before, before, {polling: 'raf'});
+                await page.waitForFunction(() => {
+                    const z = window.m4274.getZoom(), now = performance.now();
+                    if (z !== window.z4274) { window.z4274 = z; window.zAt4274 = now; }
+                    return now - window.zAt4274 > 300 && !window.m4274.scrollZoom.isActive();
+                }, null, {polling: 20});
+            };
+            await page.mouse.move(150, 100);
+            await step(false); await step(false); await step(click);
+            return page.evaluate(() => { const out = {end: window.m4274.getZoom(), atPress: window.atPress4274}; delete window.atPress4274; window.m4274.remove(); document.getElementById('m4274').remove(); return out; });
+        };
+        // (On a loaded machine the press can come when the zoom is near its end, `atPress` less than 0.05 below it, and then the run does not
+        // test the press: it runs again, up to five times. A zoom that the press stops ends at `atPress`, so it never has a run with
+        // room before its end and still fails the check; #4726.)
+        const pressed = async (...args) => { let out; for (let i = 0; i < 5 && (!out || !(out.atPress < out.end - 0.05)); i++) out = await run4274(...args); return out; };
+        const m4274 = {ml: await run4274('ml', undefined, true, true)};
+        for (const renderer of ['main', 'worker']) for (const dragPan of [true, false]) m4274[renderer + dragPan] = [await pressed('ours', renderer, dragPan, true), await run4274('ours', renderer, dragPan, false)];
+        // (The press came before the zoom was near its end, `atPress` more than 0.05 below it, and the zoom ended where it ends without it.)
+        check('[main] maplibre-compat: a press of the mouse during a wheel zoom leaves the zoom running to its target, with both renderers and with dragPan on and off, as in MapLibre (#4274)',
+            ['main', 'worker'].every(r => [true, false].every(d => { const [press, none] = m4274[r + d]; return press.atPress < press.end - 0.05 && Math.abs(press.end - none.end) < 0.05; })) && m4274.ml.end > 2.3, JSON.stringify(m4274));
         // #1198: fitBounds and fitScreenCoordinates with `pitch` end at that pitch and fit the box as seen from above, and
         // without `pitch` keep the pitch of the map, as in MapLibre GL JS (served at /ml/).
         const m1198 = await page.evaluate(async () => {
@@ -1282,5 +1437,148 @@ export default async function compatCamera({page, mode}) {
             return Math.round(end);
         }, mode);
         check(`[${mode}] maplibre-compat: at dragend the camera has the move of the frame of the release (#3010)`, last3010 === 160, String(last3010));
+        // #4477: a page that calls jumpTo in each frame from `new Map()` gets `load` and `idle`, as in MapLibre GL JS, which
+        // fires both while the camera jumps. The engine waited for the camera to settle, and the page never got them.
+        const jumping = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const run = async jump => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+                const t0 = performance.now();
+                const m = new mod.Map({container: el, renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4});
+                const at = {};
+                const seen = new Promise(r => { for (const type of ['load', 'idle']) m.once(type, () => { at[type] = Math.round(performance.now() - t0); if (at.load !== undefined && at.idle !== undefined) r(); }); });
+                let i = 0, on = true;
+                const step = () => { if (!on) return; if (jump) m.jumpTo({center: [10 + (++i) * 0.01, 45]}); requestAnimationFrame(step); };
+                step();
+                await Promise.race([seen, new Promise(r => setTimeout(r, 15000))]);
+                on = false; m.remove(); el.remove();
+                return at;
+            };
+            const still = await run(false), moving = await run(true);
+            return {still, moving};
+        }, mode);
+        check(`[${mode}] maplibre-compat: load and idle fire while the page calls jumpTo in each frame from the start (#4477)`,
+            jumping.moving.load !== undefined && jumping.moving.idle !== undefined && jumping.moving.load <= jumping.still.load + 2000 && jumping.moving.idle <= jumping.still.idle + 2000, JSON.stringify(jumping));
+    }
+
+    // #4431: a jumpTo in each frame over loaded data keeps loaded() true, also with new data of a GeoJSON source once in a while, as in MapLibre GL JS, where a move needs no new tile.
+    for (const labels of [false, true]) {
+        const r = await page.evaluate(async ([renderer, labels]) => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), base = await (await fetch('/style.json')).json();
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, style: {version: 8, glyphs: base.glyphs, sources: {line: {type: 'geojson', data: {type: 'LineString', coordinates: [[9, 44], [11, 46]]}}}, layers: [{id: 'bg', type: 'background'}, {id: 'line', type: 'line', source: 'line'}, ...labels ? [{id: 'label', type: 'symbol', source: 'line', layout: {'text-field': 'Label', 'text-font': base.layers.find(l => l.layout?.['text-font']).layout['text-font'], 'symbol-placement': 'line'}}] : []]}});
+            await new Promise(r => m.once('load', r));
+            await new Promise(r => m.loaded() && !m.isMoving() ? r() : m.once('idle', r));
+            // (As in MapLibre GL JS, right after a jumpTo the map is not loaded until its next frame.)
+            m.jumpTo({zoom: 6});
+            const sync = m.loaded() || m.areTilesLoaded();
+            await new Promise(r => m.once('idle', r));
+            m.jumpTo({zoom: 4});
+            await new Promise(r => m.once('idle', r));
+            let n = 0, ok = 0;
+            for (const until = performance.now() + 3000; performance.now() < until; n++) {
+                await new Promise(r => requestAnimationFrame(r));
+                if (m.loaded()) ok++;
+                // (New data once a second, as the example `animation.compat.js` sets its trail.)
+                if (n % 60 === 59) m.getSource('line').setData({type: 'LineString', coordinates: [[9, 44], [11, 46 - n / 1e4]]});
+                m.jumpTo({center: [10 + (n % 2) * 1e-4, 45]});
+            }
+            m.remove(); el.remove();
+            return {n, ok, sync};
+        }, [mode, labels]);
+        check(`[${mode}] maplibre-compat: loaded() and areTilesLoaded() are false right after a jumpTo (#4431)`, r.sync === false, JSON.stringify(r));
+        check(`[${mode}] maplibre-compat: loaded() stays true while jumpTo moves the camera in each frame over loaded data${labels ? ' with labels' : ''}, with new data once a second (#4431)`, r.n > 5 && r.ok >= 0.8 * r.n, JSON.stringify(r));
+    }
+
+    // #4114: `preload` of the compat entry, which MapLibre GL JS does not have. Each tile answers `late` ms late, and
+    // `Infinity` holds it until the end. (1) After `map.preload(view)` resolves `true`, a jumpTo there requests no tile.
+    // (2) A jumpTo and (3) an easeTo with `preload` start when the tiles of their end view have arrived. (4) A flyTo with
+    // `preload: true` waits 1000 ms for tiles that do not arrive. (5) A fitBounds with `preload` during an easeTo starts at once.
+    {
+        const p = await browser.newPage({viewport: {width: 900, height: 600}}), asked = [], released = [], gates = [];
+        let late = 600;
+        try {
+            await p.goto(`${origin}/bench`);
+            await p.route(/\/tiles\/\d+\/\d+\/\d+\.pbf/, async route => {
+                asked.push(Date.now());
+                await new Promise(r => { if (late === Infinity) gates.push(r); else setTimeout(r, late); });
+                released.push(Date.now()); route.continue().catch(() => {});
+            });
+            await p.evaluate(async renderer => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json();
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+                const m = window.m4114 = new mod.Map({container: el, renderer, style, center: [-74.0065, 40.7085], zoom: 13, attributionControl: false});
+                await new Promise(r => m.once('load', r));
+                await new Promise(r => m.loaded() && !m.isMoving() ? r() : m.once('idle', r));
+                // (`moved`: the time, as Date.now(), at which the center first leaves where it was at `watch`; `arrived`, at which it reaches `lng`.)
+                window.watch = lng => { const at = m.getCenter().lng; window.moved = window.arrived = 0; m.off('move', window.onMove4114); m.on('move', window.onMove4114 = () => { const c = m.getCenter().lng; if (!window.moved && Math.abs(c - at) > 1e-6) window.moved = Date.now(); if (!window.arrived && Math.abs(c - lng) < 1e-6) window.arrived = Date.now(); }); };
+            }, mode);
+            const poll = async (what, ms = 15000) => { for (const end = Date.now() + ms; Date.now() < end && !(await p.evaluate(what)); ) await p.waitForTimeout(25); return p.evaluate(what); };
+            const idle = () => p.evaluate(() => new Promise(r => window.m4114.loaded() && !window.m4114.isMoving() ? r() : window.m4114.once('idle', r)));
+            const got = await p.evaluate(() => window.m4114.preload({center: [-73.0065, 40.7085]}, {timeout: 20000}));
+            const before = asked.length;
+            await p.evaluate(() => window.m4114.jumpTo({center: [-73.0065, 40.7085]}));
+            await idle();
+            check(`[${mode}] maplibre-compat: after map.preload resolves, a jumpTo to its view requests no tile (#4114)`, got === true && before > 0 && asked.length === before, JSON.stringify({got, preloaded: before, after: asked.length - before}));
+            for (const [method, lng] of [['jumpTo', -72.0065], ['easeTo', -71.0065]]) {
+                await p.evaluate(lng => window.watch(lng), lng);
+                const t0 = Date.now(), n0 = asked.length, r0 = released.length;
+                await p.evaluate(([method, lng]) => window.m4114[method]({center: [lng, 40.7085], duration: method === 'easeTo' ? 300 : undefined, preload: 10000}), [method, lng]);
+                const at = await poll(() => window.moved);
+                await idle();
+                const ahead = asked.slice(n0).filter(a => !at || a < at).length, done = released.slice(r0, r0 + ahead);
+                check(`[${mode}] maplibre-compat: ${method} with preload starts when the tiles of its end view have arrived (#4114)`, at > 0 && ahead > 0 && at >= Math.max(...done), JSON.stringify({moved: at && at - t0, ahead, lastArrived: Math.max(0, ...done) - t0}));
+            }
+            late = Infinity;
+            {
+                await p.evaluate(() => window.watch(-70.0065));
+                const t0 = Date.now(), r0 = released.length;
+                await p.evaluate(() => window.m4114.flyTo({center: [-70.0065, 40.7085], duration: 300, preload: true}));
+                const at = await poll(() => window.arrived);
+                check(`[${mode}] maplibre-compat: flyTo with preload true waits 1000 ms when the tiles do not arrive (#4114)`, at - t0 >= 900 && released.length === r0, JSON.stringify({arrived: at && at - t0, released: released.length - r0}));
+            }
+            {
+                await p.evaluate(() => window.m4114.easeTo({center: [-69.0065, 40.7085], duration: 4000}));
+                await p.waitForTimeout(300);
+                const b = [[-68.1, 40.6], [-67.9, 40.8]];
+                await p.evaluate(() => window.watch(-68));
+                const t0 = Date.now(), r0 = released.length;
+                await p.evaluate(b => window.m4114.fitBounds(b, {duration: 0, preload: 10000}), b);
+                const at = await poll(() => window.arrived, 5000);
+                check(`[${mode}] maplibre-compat: fitBounds with preload during an easeTo starts at once (#4114)`, at > 0 && released.length === r0, JSON.stringify({arrived: at && at - t0, released: released.length - r0}));
+            }
+        } catch (e) { check(`[${mode}] maplibre-compat: the checks of preload were completed (#4114)`, false, String(e.message).split('\n')[0]); }
+        for (const g of gates.splice(0)) g();
+        await p.close();
+    }
+
+    // #4431: after a jumpTo the map fires `render` when the frame ends loaded() = false, so a page that waits for loaded() on `render` goes on (the render tests do).
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, style: {version: 8, sources: {line: {type: 'geojson', data: {type: 'LineString', coordinates: [[9, 44], [11, 46]]}}}, layers: [{id: 'bg', type: 'background'}, {id: 'line', type: 'line', source: 'line'}]}});
+            await new Promise(r => m.once('load', r));
+            await new Promise(r => m.loaded() && !m.isMoving() ? r() : m.once('idle', r));
+            m.jumpTo({center: [10.0001, 45]});
+            const sync = m.loaded();
+            const limit = new Promise(r => setTimeout(r, 3000, 'timeout'));
+            const got = await Promise.race([new Promise(r => { const on = () => { if (m.loaded()) { m.off('render', on); r(true); } }; m.on('render', on); }), limit]);
+            m.remove(); el.remove();
+            return {sync, got};
+        }, mode);
+        check(`[${mode}] maplibre-compat: loaded() is false after a jumpTo and true at a render event (#4431)`, r.sync === false && r.got === true, JSON.stringify(r));
+        // #4263: getMaxBounds() is a LngLatBounds and cameraForBounds().center is a LngLat, as in MapLibre GL JS.
+        const types = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer: 'main', maxBounds: [[-50, -50], [50, 50]], style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            try {
+                const b = m.getMaxBounds(), c = m.cameraForBounds([[-10, -10], [10, 10]]).center;
+                return {bounds: b instanceof mod.LngLatBounds, center: b.getCenter().toArray(), has: b.contains([0, 0]), lngLat: c instanceof mod.LngLat, arr: c.toArray()};
+            } catch (e) { return {error: e.message}; } finally { m.remove(); el.remove(); }
+        });
+        check(`[${mode}] maplibre-compat: getMaxBounds() is a LngLatBounds and cameraForBounds().center is a LngLat (#4263)`,
+            types.bounds && types.lngLat && types.has && types.center[0] === 0 && types.arr[0] === 0, JSON.stringify(types));
     }
 }

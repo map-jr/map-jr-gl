@@ -264,8 +264,8 @@ export default async function compatControls({page, mode}) {
             const el2 = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:300px;height:200px'}));
             const {navigation} = await import('/dist/controls.js');
             const m2 = core.createMap(el2, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, controls: [navigation()]});
-            for (let i = 0; i < 50 && !el2.querySelector('.maplibregl-ctrl-compass'); i++) await wait(100);
-            out.coreCompass = el2.querySelector('.maplibregl-ctrl-compass')?.title;
+            for (let i = 0; i < 50 && !el2.querySelector('.map-jr-ctrl-compass'); i++) await wait(100);
+            out.coreCompass = el2.querySelector('.map-jr-ctrl-compass')?.title;
             out.coreCanvasLabel = m2.getCanvas?.().getAttribute('aria-label') ?? el2.querySelector('canvas')?.getAttribute('aria-label');
             m2.destroy(); el2.remove();
             return out;

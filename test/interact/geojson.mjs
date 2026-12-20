@@ -1,6 +1,6 @@
 // The checks of GeoJSON sources: setData, updateData, layer events, sourcedata of tiles, style edits.
 // test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
-import {out, check} from './setup.mjs';
+import {out, check, settle} from './setup.mjs';
 import {browserName} from '../launch.mjs';
 
 export default async function geojson({page, mode, canWorker}) {
@@ -20,8 +20,8 @@ export default async function geojson({page, mode, canWorker}) {
         m.on('click', ['zones-fill'], gone); m.off('click', ['zones-fill'], gone);
         try { m.on('mouseenter', 42, () => {}); } catch (error) { window.arrayEvents.push(String(error.message) === '[map-jr-gl] E10278 https://map-jr.org/e/10278 type="mouseenter"' ? 'message' : error.message); }
         await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "GeoJSON source, layer click event and"')), 30000); });
-        const inside = m.project([-74.008, 40.7085]), found = await m.querySource('zones', inside);
-        return {inside, found: found.map(f => f.properties.name)};
+        const inside = m.project([-74.008, 40.7085]), outside = m.project([-74.016, 40.7085]), found = await m.querySource('zones', inside);
+        return {inside, outside, found: found.map(f => f.properties.name)};
     });
     await page.screenshot({path: `${out}/geojson-${mode}.png`});
     await page.mouse.move(760, 90); await page.mouse.move(gj.inside.x, gj.inside.y, {steps: 3});
@@ -45,7 +45,7 @@ export default async function geojson({page, mode, canWorker}) {
         await window.map.getSource('zones').setData({type: 'FeatureCollection', features: [box]}); await new Promise(r => setTimeout(r, 800));
     });
     await page.evaluate(() => { window.leaves = []; window.map.on('mouseleave', 'zones-fill', e => window.leaves.push('leave:' + e.features.length)); window.map.on('mouseenter', 'zones-fill', () => window.leaves.push('enter')); });
-    // (A mousemove that arrives while the query of the one before it runs is dropped, so the pointer settles on the point with a last move.)
+    // (The last move puts the pointer on the point after the moves of the steps have answered.)
     const hoverTo = async () => { await page.mouse.move(760, 90); await page.mouse.move(gj.inside.x, gj.inside.y, {steps: 3}); await page.waitForTimeout(800); await page.mouse.move(gj.inside.x + 1, gj.inside.y); };
     await hoverTo();
     await page.waitForFunction(() => window.leaves.includes('enter'), null, {timeout: 5000}).catch(() => {});
@@ -55,9 +55,84 @@ export default async function geojson({page, mode, canWorker}) {
     await page.waitForFunction(() => window.leaves.length >= 3, null, {timeout: 5000}).catch(() => {});
     const leaves = await page.evaluate(() => window.leaves.join());
     check(`[${mode}] layer mouseleave fires when the pointer leaves the canvas`, atOnce === 'enter,leave:0' && leaves === 'enter,leave:0,enter', atOnce + ' / ' + leaves);
+    // A listener of `mousedown` (and of mouseup, dblclick, contextmenu) for a layer is called with the features, and its preventDefault() stops the drag pan (#4873).
+    await page.evaluate(() => {
+        window.pressed = []; window.map.dragPan.enable();
+        for (const t of ['mousedown', 'mouseup', 'dblclick', 'contextmenu']) window.map.on(t, 'zones-fill', e => { window.pressed.push(t + ':' + e.features[0].properties.name); if (t === 'mousedown') e.preventDefault(); });
+    });
+    await page.mouse.move(gj.inside.x, gj.inside.y); await page.waitForTimeout(300);
+    const centerBefore = await page.evaluate(() => window.map.getCenter().lng);
+    await page.mouse.down(); for (let i = 1; i <= 10; i++) await page.mouse.move(gj.inside.x - i * 10, gj.inside.y); await page.mouse.up(); await page.waitForTimeout(600); await settle(page);
+    const centerAfter = await page.evaluate(() => window.map.getCenter().lng);
+    await page.mouse.dblclick(gj.inside.x, gj.inside.y); await page.mouse.click(gj.inside.x, gj.inside.y, {button: 'right'});
+    await page.waitForTimeout(600); await settle(page);
+    const layerPress = await page.evaluate(([b, a]) => ({types: [...new Set(window.pressed.map(p => p.split(':')[0]))].join(), name: window.pressed[0], moved: Math.abs(a - b)}), [centerBefore, centerAfter]);
+    check(`[${mode}] on('mousedown', layerId, fn) is called with the features and preventDefault() stops the drag pan`, layerPress.name === 'mousedown:first' && ['mousedown', 'mouseup', 'dblclick', 'contextmenu'].every(t => layerPress.types.includes(t.replace('dbl', '', 1))) && layerPress.moved < 1e-6, JSON.stringify(layerPress));
+    // The same for a feature of a vector tile when the press comes at once after the pointer moved onto it: the engine has not answered
+    // yet, so the map holds the drag for the answer (#4877).
+    const quick = await page.evaluate(async () => {
+        const m = window.map; m.jumpTo({center: [8.5417, 47.3769], zoom: 16, bearing: 0, pitch: 0});
+        m.addLayer({id: 'probe-quick', type: 'fill', source: 'omt', 'source-layer': 'building', minzoom: 13, paint: {'fill-color': '#f00'}});
+        await new Promise(r => m.once('idle', r));
+        let hit = null;
+        search: for (let r = 0; r <= 300; r += 10) for (let k = 0; k < 8; k++) {
+            const x = 500 + Math.round(r * Math.cos(k * Math.PI / 4)), y = 350 + Math.round(r * Math.sin(k * Math.PI / 4));
+            if ((await m.queryRenderedFeatures([x, y], {layers: ['probe-quick']})).length) { hit = [x, y]; break search; }
+        }
+        // (The query above kept its answer for this view. A view that is a hundredth of a pixel away has none and the same feature.)
+        m.jumpTo({center: [8.5417 + 1e-7, 47.3769]});
+        await new Promise(r => setTimeout(r, 300));
+        window.quickCalls = 0; window.quickFrom = m.getCenter().lng;
+        m.on('mousedown', 'probe-quick', e => { window.quickCalls += e.features.length ? 1 : 0; e.preventDefault(); });
+        return hit;
+    });
+    let quickResult = {error: 'no feature of the vector layer in view'};
+    if (quick) {
+        await page.mouse.move(20, 20); await page.mouse.move(quick[0], quick[1]);
+        await page.mouse.down(); for (let i = 1; i <= 10; i++) await page.mouse.move(quick[0] + i * 10, quick[1]); await page.mouse.up();
+        await page.waitForTimeout(600); await settle(page);
+        quickResult = await page.evaluate(() => ({calls: window.quickCalls, moved: Math.abs(window.map.getCenter().lng - window.quickFrom)}));
+        await page.evaluate(async () => { const m = window.map; m.removeLayer('probe-quick'); m.jumpTo({center: [-74.0065, 40.7085], zoom: 14.3, bearing: 0, pitch: 0}); await new Promise(r => m.once('idle', r)); });
+    }
+    check(`[${mode}] on('mousedown', layerId, fn) for a vector-tile feature is called for a press at once after the pointer arrived, and stops the drag pan`, quickResult.calls === 1 && quickResult.moved < 1e-5, JSON.stringify(quickResult));
+    // A drag that is released while the press still waits for the engine is not lost: the map pans by the whole distance (#4877).
+    const flick = await page.evaluate(async () => {
+        const m = window.map; m.jumpTo({center: [8.5417, 47.3769], zoom: 16, bearing: 0, pitch: 0});
+        m.addLayer({id: 'probe-flick', type: 'fill', source: 'omt', 'source-layer': 'building', minzoom: 13, paint: {'fill-color': '#f00'}});
+        await new Promise(r => m.once('idle', r));
+        let hit = null;
+        search: for (let r = 0; r <= 300; r += 10) for (let k = 0; k < 8; k++) {
+            const x = 500 + Math.round(r * Math.cos(k * Math.PI / 4)), y = 350 + Math.round(r * Math.sin(k * Math.PI / 4));
+            if ((await m.queryRenderedFeatures([x, y], {layers: ['probe-flick']})).length) { hit = [x, y]; break search; }
+        }
+        m.jumpTo({center: [8.5417 + 1e-7, 47.3769]});
+        await new Promise(r => setTimeout(r, 300));
+        const w = window.flick = {dragend: 0, from: m.getCenter().lng, hit};
+        m.on('mousedown', 'probe-flick', () => {});
+        m.on('dragend', () => { w.dragend++; });
+        return w;
+    });
+    if (flick.hit) {
+        await page.mouse.move(20, 20); await page.mouse.move(flick.hit[0] + 1, flick.hit[1] + 1);
+        // (A point that no query asked about, so that the press has no answer yet. Events of one task: the press, ten moves and the release come before the answer of the engine.)
+        await page.evaluate(([x, y]) => {
+            const canvas = window.map.getCanvas(), box = canvas.getBoundingClientRect();
+            const ev = (type, dx, buttons) => new PointerEvent(type, {pointerId: 7, pointerType: 'mouse', clientX: box.left + x + dx, clientY: box.top + y, button: 0, buttons, bubbles: true, cancelable: true, isPrimary: true});
+            canvas.dispatchEvent(ev('pointerdown', 0, 1));
+            for (let i = 1; i <= 10; i++) canvas.dispatchEvent(ev('pointermove', i * 10, 1));
+            canvas.dispatchEvent(ev('pointerup', 100, 0));
+        }, [flick.hit[0] + 1, flick.hit[1] + 1]);
+    }
+    let flickResult = {error: 'no feature of the vector layer in view'};
+    if (flick.hit) {
+        await page.waitForTimeout(800); await settle(page);
+        flickResult = await page.evaluate(() => ({dragend: window.flick.dragend, moved: Math.abs(window.map.getCenter().lng - window.flick.from)}));
+        await page.evaluate(async () => { const m = window.map; m.removeLayer('probe-flick'); m.jumpTo({center: [-74.0065, 40.7085], zoom: 14.3, bearing: 0, pitch: 0}); await new Promise(r => m.once('idle', r)); });
+    }
+    check(`[${mode}] a press, a drag and the release before the engine answers still pan the map and fire dragend (a layer mousedown listener holds the press)`, flickResult.dragend === 1 && flickResult.moved > 1e-4, JSON.stringify(flickResult));
     // A hover query that is in flight when the pointer leaves the canvas fires no mouseenter after it left (#3670).
     await page.mouse.move(760, 90);
-    await page.waitForFunction(() => window.leaves.at(-1) === 'leave:1', null, {timeout: 5000}).catch(() => {});
+    await page.waitForFunction(() => window.leaves.at(-1) === 'leave:0', null, {timeout: 5000}).catch(() => {});
     await page.waitForTimeout(300); // (the query of the last move has answered)
     const inFlight = await page.evaluate(async ([x, y]) => {
         window.leaves = [];
@@ -69,6 +144,23 @@ export default async function geojson({page, mode, canWorker}) {
         return window.leaves.join();
     }, [gj.inside.x, gj.inside.y]);
     check(`[${mode}] a hover query in flight when the pointer leaves the canvas fires no mouseenter`, inFlight === '', inFlight);
+    // The last mousemove, which comes while the hover query of the move before it runs, counts: the pointer that moves off the
+    // layer and stops fires mouseleave, as in MapLibre GL JS (#4220).
+    const lastMove = await page.evaluate(async ([x, y, ox, oy]) => {
+        window.leaves = [];
+        const canvas = window.map.getCanvas(), r = canvas.getBoundingClientRect(), id = window.mouseId ?? 1;
+        const move = (x, y) => canvas.dispatchEvent(new PointerEvent('pointermove', {pointerId: id, pointerType: 'mouse', buttons: 0, clientX: r.left + x, clientY: r.top + y, bubbles: true}));
+        const until = (test, ms) => new Promise(resolve => { const t0 = performance.now(), poll = () => test() || performance.now() - t0 > ms ? resolve() : setTimeout(poll, 20); poll(); });
+        move(x, y);
+        await until(() => window.leaves.includes('enter'), 5000);
+        // (In one task: the second move comes while the query of the first runs.)
+        move(x + 1, y); move(ox, oy);
+        await until(() => window.leaves.length >= 2, 5000);
+        const got = window.leaves.join();
+        canvas.dispatchEvent(new PointerEvent('pointerleave', {pointerId: id, pointerType: 'mouse', bubbles: false}));
+        return got;
+    }, [gj.inside.x, gj.inside.y, gj.outside.x, gj.outside.y]);
+    check(`[${mode}] the last mousemove off a layer, while the hover query of the move before it runs, fires mouseleave`, lastMove === 'enter,leave:0', lastMove);
     // MapLibre's updateData: add, change and remove features of a GeoJSON source by their id.
     const diff = await page.evaluate(async () => {
         const m = window.map, source = m.getSource('zones'), point = (id, name, lng) => ({type: 'Feature', id, properties: {name}, geometry: {type: 'Point', coordinates: [lng, 40.7085]}});
@@ -80,6 +172,14 @@ export default async function geojson({page, mode, canWorker}) {
         return {names: data.features.map(f => f.properties.name).join(), at: data.features[0].geometry.coordinates[0], drawn};
     });
     check(`[${mode}] GeoJSON source: updateData adds, changes and removes features by id`, diff.names === 'changed,three' && diff.at === -74.007 && diff.drawn[0] === 'changed', JSON.stringify(diff));
+    // #4263: an added feature without an id is refused with a message, and no feature is removed.
+    const noId = await page.evaluate(async () => {
+        const m = window.map, source = m.getSource('zones'), point = (id, lng) => ({type: 'Feature', ...id === undefined ? {} : {id}, properties: {}, geometry: {type: 'Point', coordinates: [lng, 40.7085]}});
+        await source.setData({type: 'FeatureCollection', features: [point(undefined, -74.008), point(7, -74.006)]});
+        const error = await source.updateData({add: [point(undefined, -74.004)]}).then(() => '', e => e.message);
+        return {error, count: (await m.getSource('zones').getData()).features.length};
+    });
+    check(`[${mode}] GeoJSON source: updateData with an added feature without an id rejects with a message and removes nothing (#4263)`, noId.error.startsWith('[map-jr-gl] E4263 ') && noId.count === 2, JSON.stringify(noId));
     // After setData, each tile of the view fires one `sourcedata` with `tile`, as in MapLibre GL JS 6.17 (#2051). (The check
     // reads the tiles of the zoom of the view; #2135 checks that the overview tile fires none.)
     if (mode === 'main') {

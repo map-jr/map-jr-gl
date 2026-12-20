@@ -39,16 +39,17 @@ the kind of request and the URL.
 
 A limit of
 [Limits for requests](#limits-for-requests) rejects with its own code (`E20025`, `E3204`, `E30025`, `E40025`, `E60025`)
-for every kind of request, except an elevation tile of 3D terrain and the ancestor of a raster tile.
+for every kind of request, except an elevation tile of 3D terrain and the ancestor of a raster tile or of a vector tile.
 
 | Request | 404 | 204 | Another status that is not successful | Network failure | A limit |
 |---|---|---|---|---|---|
 | The style, a TileJSON file, the data of a GeoJSON source | Rejects. | Rejects. | Rejects. | Rejects. | Rejects. |
 | A PMTiles archive | Rejects. | Rejects. | Rejects. | Rejects. | Rejects. |
-| A vector tile | An empty tile. | An empty tile. | Rejects. | Rejects. | Rejects. |
+| A vector tile | An empty tile, or for a [`sparse`](description.md#sparse) source the part of an ancestor. | An empty tile. | Rejects. | Rejects. | Rejects. |
+| The ancestor of a missing vector tile of a `sparse` source | The next ancestor. | The tile stays empty, without a warning. | The tile stays empty, without a warning. | The tile stays empty, without a warning. | The tile stays empty, without a warning. |
 | A raster tile, with `inlineImages` | An empty tile, drawn as the part of an ancestor. | An empty tile, drawn as the part of an ancestor. | Rejects. | Rejects. | Rejects. |
 | The ancestor of a missing raster tile | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. |
-| An elevation tile of a `hillshade` layer (see [Hillshade](#hillshade)) | An empty tile, drawn as the part of an ancestor. | An empty tile, drawn as the part of an ancestor. | Rejects. | Rejects. | Rejects. |
+| An elevation tile of a `hillshade` or `color-relief` layer (see [Hillshade and color relief](#hillshade-and-color-relief)) | An empty tile, drawn as the part of an ancestor. | An empty tile, drawn as the part of an ancestor. | Rejects. | Rejects. | Rejects. |
 | An elevation tile of 3D terrain | The level above, else sea level. | The level above, else sea level. | The level above, else sea level, with the warning E3212. | The level above, else sea level, with the warning E3212. | The level above, else sea level, with the warning E3212. |
 | The sprite JSON file, and with `inlineImages` the sprite image | Rejects. | Rejects. | Rejects. | Rejects. | Rejects. |
 | An image of [`images`](#images) or of `metadata["map-jr:images"]` | Left out, with the warning E1300. | Left out, with the warning E1300. | Left out, with the warning E1300. | Rejects. | Rejects. |
@@ -58,6 +59,11 @@ for every kind of request, except an elevation tile of 3D terrain and the ancest
 A tile that a PMTiles archive does not have is an empty tile. A missing raster tile is drawn as the part of its
 nearest ancestor tile that loads, down to the `minzoom` of the source, and the requests for ancestors count against
 `maxTiles`.
+
+A vector tile of a `sparse` source (the default in `@map-jr/map-jr-gl`) that answers 404 is built from its
+nearest ancestor that the server has, cut to the tile and laid out at the zoom of the tile, as in the map. The render
+requests each ancestor once for all of its children, and these requests also count against `maxTiles`. With
+`sparse: false` the tile draws nothing.
 
 Without `inlineImages`, the render does not load raster tiles or the images of `image` sources, except the raster
 tiles of a PMTiles archive: the SVG links to them. A link that fails in the browser leaves a hole in the first view
@@ -105,6 +111,7 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | `bearing` | `number` | `0` | The bearing of the view in degrees. |
 | `pitch` | `number` | `0` | The pitch of the view in degrees, from 0 to `maxPitch`. |
 | `maxPitch` | `number \| null` | `60` | The largest pitch in degrees, as `maxPitch` of the description. |
+| `scaleFactor` | `number \| null` | `1` | How many times larger text and icons are drawn, as `scaleFactor` of the description. |
 | `roll` | `number` | `0` | The roll of the view in degrees: the turn of the camera about its line of sight. |
 | [`bounds`](#bounds-padding-and-viewpadding) | `LngLatBoundsInput` | | A box `[west, south, east, north]` to fit into the view. |
 | [`padding`](#bounds-padding-and-viewpadding) | `PaddingInput` | `0` | Space in CSS pixels around `bounds` for the fit: one number, or `{top, right, bottom, left}`. |
@@ -123,7 +130,8 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | `inlineImages` | `boolean` | `false` | Whether raster tiles, the images of `image` sources and the icon sheet are embedded as data URIs instead of linked. |
 | `highDensity` | `boolean` | `false` | Whether the render uses the high-density (@2x) icon sheet and requests raster tiles at @2x. |
 | `resolveImage` | `(name: string) => {svg: string; width: number; height: number} \| undefined` | | A function that returns an SVG icon for an image name that the sprite does not have, or `undefined` for a name that it does not handle. |
-| [`overrides`](#overrides) | `false \| Record<string, `[`SSROverrides`](#overrides)`>` | | Changes for the server render, for each id of a style layer: the same values as `map-jr:ssr` in the metadata of a layer, for example `{building: {hidden: true}, 'road-minor': {minzoom: 15}}`. |
+| [`overrides`](#overrides) | `false \| Record<string, `[`FirstViewOverrides`](#overrides)`>` | | Changes for the server render, for each id of a style layer: the same values as `map-jr:first-view` in the metadata of a layer, for example `{building: {hidden: true}, 'road-minor': {minzoom: 15}}`. |
+| [`firstView`](#firstview) | `boolean \| `[`FirstViewSettings`](#firstview) | `false`; `true` in `renderFirstView` and `renderElement` | Whether the render applies the settings of the style for the first view, `metadata["map-jr:first-view"]` of its layers and of its root, and the coarser defaults of `simplify` and `minSize`. |
 | `sources` | `Record<string, object>` | | Sources to add to the style, by id, as `sources` in the description of a map (`MapDescription`). |
 | `layers` | `({id: string; before?: string} & Record<string, unknown>)[]` | | Layers to add to the layers of the style, as `layers` in the description of a map (`MapDescription`). |
 | `sprite` | [`SpriteInput`](description.md#spriteinput)`[]` | | Sprites to add to the sprite of the style, as `sprite` in the description of a map (`MapDescription`): `[{id: 'pins', url: 'https://example.com/sprites/pins'}]`. |
@@ -247,7 +255,11 @@ glyph file. The fonts come from `font-faces` of the style and from `fonts` of th
 | `renderToImage` | Draws the labels in the fonts that the renderer has. Register a font file with `renderer.registerFont(bytes)` of Takumi. |
 
 For a style with `glyphs`, each render requests the glyph files of the text of the view with `fetch`, within the
-[limits for requests](#limits-for-requests) of the render. The glyph files have these limits:
+[limits for requests](#limits-for-requests) of the render. A character that a face of `font-faces` or `fonts` covers (by its
+`unicode-range`) needs no glyph file: the render estimates its width, requests no file for it and lists none in `resources`.
+
+The map skips the file when the face loads and requests it when the face fails to load. The render loads no font, so it
+treats every such face as covering. The glyph files have these limits:
 
 - A render requests at most 32 glyph files. The labels of the other files have estimated widths, with the warning
   E3689.
@@ -296,8 +308,9 @@ A relative URL in `fonts` is left out: write an absolute URL. The first view kee
 
 ### `overrides`
 
-A style sets changes for the server render in the `metadata` of a layer, under the key `map-jr:ssr`. MapLibre GL JS
-ignores this key.
+A style sets changes for the first view in the `metadata` of a layer, under the key `map-jr:first-view`. MapLibre GL JS
+and the map in the browser ignore this key. `renderFirstView` and `renderElement` apply it. `renderToSVG` and
+`renderToImage` draw the style as the map draws it, and apply the key only with the option [`firstView`](#firstview).
 
 ```json
 {
@@ -305,16 +318,17 @@ ignores this key.
   "type": "fill",
   "source": "openmaptiles",
   "source-layer": "building",
-  "metadata": {"map-jr:ssr": {"hidden": true}}
+  "metadata": {"map-jr:first-view": {"hidden": true}}
 }
 ```
 
-`overrides` sets the same changes by the id of the layer, for a style that you do not write yourself. A key of
-`overrides` overrides the same key of `map-jr:ssr`, and the other keys of `map-jr:ssr` still apply.
-`overrides: false` ignores every `map-jr:ssr` of the style, the one at the root of the style
+`overrides` sets the same changes by the id of the layer, for a style that you do not write yourself. It applies in
+every render, with or without `firstView`. A key of `overrides` overrides the same key of `map-jr:first-view`, and the
+other keys of `map-jr:first-view` still apply.
+`overrides: false` ignores every `map-jr:first-view` of the style, the one at the root of the style
 ([Defaults of the style](#defaults-of-the-style)) included.
 
-<!-- ref:SSROverrides:start -->
+<!-- ref:FirstViewOverrides:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `hidden` | `boolean` | | Leave the layer out of server output. |
@@ -323,10 +337,10 @@ ignores this key.
 | `maxzoom` | `number` | | Replaces the `maxzoom` of the layer in server output. |
 | `paint` | `Record<string, unknown>` | | Paint properties for server output; each replaces the property of the same name of the layer, and the others stay. |
 | `layout` | `Record<string, unknown>` | | Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. |
-| `simplify` | `number` | `0.6`; `1` on a `hillshade` layer | How much of fills and lines to drop in pixels, or the size of a shaded pixel of a `hillshade` layer. |
+| `simplify` | `number` | `0.6`; `1` on a `hillshade` or `color-relief` layer | How much of fills and lines to drop in pixels, or the size of a computed pixel of a `hillshade` or `color-relief` layer. |
 | `minSize` | `number` | `0.8` | Drop features smaller than this many pixels. |
 | [`precision`](#precision) | `number` | | The step in pixels to which the points of the fills and lines of the layer are rounded, from 0.01 to 10, as `precision` of the render. |
-<!-- ref:SSROverrides:end -->
+<!-- ref:FirstViewOverrides:end -->
 
 In `filter`, `["zoom"]` is the zoom of the render rounded down to a whole number. At zoom 13.5,
 `["step", ["zoom"], false, 13, true]` passes and `[">=", ["zoom"], 13.5]` does not.
@@ -336,8 +350,8 @@ makes with its two neighbors has an area under (`simplify` / 2)² square pixels.
 ring and line stay. With a `simplify` of 0 or less, only a vertex that rounds to the same point of the grid of
 [`precision`](#precision) as the one before it goes.
 
-The defaults in the table are those of `renderToSVG` and `renderToImage`. `renderFirstView` and `renderElement` use
-larger values of `simplify` and `minSize`: see [`renderFirstView`](#renderfirstview) and [Hillshade](#hillshade).
+The defaults in the table are those of `renderToSVG` and `renderToImage`. `renderFirstView`, `renderElement` and a
+render with [`firstView`](#firstview) use larger values of `simplify` and `minSize`: see [`renderFirstView`](#renderfirstview) and [Hillshade and color relief](#hillshade-and-color-relief).
 
 Before `minSize` applies, the render joins the lines of one tile and one layer that have the same paint and meet end
 to end with a slight turn, so the short pieces of a long road stay. Lines of two tiles are not joined, so a `minSize`
@@ -346,13 +360,14 @@ of more than a few pixels can leave out a short piece of a road at the edge of a
 
 ### Defaults of the style
 
-`metadata["map-jr:ssr"]` at the root of the style sets defaults of the server render for all layers of the style.
-MapLibre GL JS and the map in the browser ignore it.
+`metadata["map-jr:first-view"]` at the root of the style sets defaults of the first view for all layers of the style.
+A render applies it when it applies the key of the layers: `renderFirstView`, `renderElement`, and `renderToSVG` and
+`renderToImage` with [`firstView`](#firstview). MapLibre GL JS and the map in the browser ignore it.
 
 ```json
 {
   "version": 8,
-  "metadata": {"map-jr:ssr": {"precision": 2, "tileZoomOffset": 1}},
+  "metadata": {"map-jr:first-view": {"precision": 2, "tileZoomOffset": 1}},
   "sources": {},
   "layers": []
 }
@@ -361,7 +376,7 @@ MapLibre GL JS and the map in the browser ignore it.
 | Name | Type | Description |
 |---|---|---|
 | `precision` | `number` | The step in pixels of the points of fills and lines, from 0.01 to 10, for each layer that sets no `precision`. See [`precision`](#precision). |
-| `simplify` | `number` | How much of fills and lines to drop, in pixels, for each fill, fill-extrusion and line layer that sets no `simplify`. A `hillshade` layer does not take it. See `simplify` of [`overrides`](#overrides). |
+| `simplify` | `number` | How much of fills and lines to drop, in pixels, for each fill, fill-extrusion and line layer that sets no `simplify`. A layer of elevation tiles does not take it. See `simplify` of [`overrides`](#overrides). |
 | `minSize` | `number` | The size in pixels under which a feature of a fill, fill-extrusion or line layer is left out, for each layer that sets no `minSize`. See `minSize` of [`overrides`](#overrides). |
 | `tileZoomOffset` | `number` | A whole number of 0 or more. The render loads vector tiles that many zoom levels lower. The option of the render comes first. See [`tileZoomOffset`](#tilezoomoffset). |
 
@@ -370,9 +385,10 @@ order:
 
 1. The key of the layer in `overrides`.
 2. The option `precision` of the render.
-3. `map-jr:ssr` in the metadata of the layer.
-4. `map-jr:ssr` at the root of the style.
-5. The default of the function: see [`precision`](#precision), and `simplify` and `minSize` of [`overrides`](#overrides).
+3. `map-jr:first-view` in the metadata of the layer.
+4. An object of the option [`firstView`](#firstview).
+5. `map-jr:first-view` at the root of the style.
+6. The default of the function: see [`precision`](#precision), and `simplify` and `minSize` of [`overrides`](#overrides).
 
 So a page can pass `precision: 2` and keep one layer at 1 pixel with `overrides: {water: {precision: 1}}`. `simplify` and
 `minSize` have no option of the render, so for them `overrides` comes first.
@@ -382,8 +398,8 @@ with a warning (E13711), and the next value in the list applies. `overrides: fal
 A key that the render does not read warns E3711. In one render, each key warns once at the root, once in the layers and
 once in `overrides`, and the render writes at most 20 of these warnings.
 
-This render of OpenFreeMap Liberty rounds the points of all layers to 2 pixels, and those of the water to half a pixel.
-It draws from the tiles of zoom 13:
+This render of OpenFreeMap Liberty applies the settings of the first view. It rounds the points of all layers to
+2 pixels, and those of the water to half a pixel, and it draws from the tiles of zoom 13:
 
 ```js
 import {renderToSVG} from '@map-jr/map-jr-gl/server';
@@ -393,7 +409,7 @@ const style = await (
 ).json();
 style.metadata = {
   ...style.metadata,
-  'map-jr:ssr': {precision: 2, tileZoomOffset: 1},
+  'map-jr:first-view': {precision: 2, tileZoomOffset: 1},
 };
 
 const {svg} = await renderToSVG({
@@ -402,6 +418,7 @@ const {svg} = await renderToSVG({
   zoom: 14.3,
   width: 800,
   height: 500,
+  firstView: true,
   overrides: {water: {precision: 0.5}},
 });
 ```
@@ -445,13 +462,59 @@ that the element has on most screens, or a smaller `precision`, for example `0.5
 As the option of the render, a value outside 0.01 to 10 makes the render reject (E3668). In a layer, in `overrides`
 and at the root of the style, such a value is ignored with a warning.
 
-A layer sets a step of its own with `precision` in `map-jr:ssr` or in [`overrides`](#overrides), and a style sets the
+A layer sets a step of its own with `precision` in `map-jr:first-view` or in [`overrides`](#overrides), and a style sets the
 step of all its layers at its root ([Defaults of the style](#defaults-of-the-style) has the order). Two layers with
 different steps round the same point to different places, by up to half of each step:
 
 - A line and its casing can be up to half of the larger step off center, so the casing shows wider on one side.
 - Two fills that meet along an edge can leave a gap or overlap there, up to half of the larger step wide.
 - The two layers no longer share their paths, so the SVG is larger.
+
+### `firstView`
+
+`firstView` says whether `renderToSVG` and `renderToImage` apply the settings of the style for the first view:
+`metadata["map-jr:first-view"]` of each layer ([`overrides`](#overrides)) and of the root of the style
+([Defaults of the style](#defaults-of-the-style)), and the larger defaults of `simplify` and `minSize` of
+[`renderFirstView`](#renderfirstview). These settings make the SVG or the image lighter: a style can hide layers and
+labels in them, so the result shows less than the map.
+
+| Value | What the render does |
+|---|---|
+| `false` or absent | It draws the style as the map draws it. This is the default of `renderToSVG` and `renderToImage`. |
+| `true` | It applies the settings and the larger defaults. This is the default of `renderFirstView` and `renderElement`. |
+| `FirstViewSettings` | It applies them too, and the values of the object come before those of the root of the style, for all layers. |
+
+<!-- ref:FirstViewSettings:start -->
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `precision` | `number` | | The step in pixels to which the points of fills and lines are rounded, from 0.01 to 10, as `precision` of the render. |
+| `simplify` | `number` | | How much of fills and lines to drop in pixels, for each fill, fill-extrusion and line layer that sets no `simplify`. |
+| `minSize` | `number` | | The size in pixels under which a feature of a fill, fill-extrusion or line layer is left out, for each layer that sets no `minSize`. |
+| `tileZoomOffset` | `number` | | The number of zoom levels below the zoom of the render at which the server loads vector tiles, as a whole number of 0 or more. |
+<!-- ref:FirstViewSettings:end -->
+
+`firstView: false` in `renderFirstView` or `renderElement` draws all the layers of the style in the first view, with
+the defaults of `simplify` and `minSize` of `renderToSVG`. The first view keeps its other differences, such as the
+default `precision` of 1. Changes for one layer go into [`overrides`](#overrides).
+
+With `overrides: false`, the render ignores the key of the style, and an object of `firstView` still applies. A value
+that is not a boolean or an object is ignored with the warning E33711, and an object with a key that the render does
+not read warns E3711.
+
+This example renders the lighter image of the style `elevation-zero`, with the points rounded to 2 pixels:
+
+```js
+import {renderToSVG} from '@map-jr/map-jr-gl/server';
+
+const {svg} = await renderToSVG({
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  center: [-74.0065, 40.7085],
+  zoom: 13.6,
+  width: 800,
+  height: 500,
+  firstView: {precision: 2},
+});
+```
 
 ### `fetch`
 
@@ -574,6 +637,9 @@ An icon that `icon-text-fit` scales is drawn with `image-rendering: pixelated`, 
 pitch, `icon-size` is the constant 1, `icon-rotate` is the constant 0, and the `pixelRatio` of the image is that of
 its sheet (2 for a sheet whose name ends in `@2x.png`, else 1). The SVG draws every other icon smoothed.
 
+A smoothed icon that `icon-text-fit` scales fades at its edge into one transparent pixel of the image, as it does in the
+map and in MapLibre GL JS, and the halo of an SDF icon reaches into that pixel.
+
 The SVG draws each icon with its `icon-opacity`, and an SDF icon of the sprite in its `icon-color` with the halo of
 `icon-halo-color`, `icon-halo-width` and `icon-halo-blur`. It draws the halo of text, and blurs it when `text-halo-blur`
 is above 0.
@@ -590,9 +656,9 @@ everything when it takes over in the browser.
 
 | Not drawn | What the render shows |
 |---|---|
-| `color-relief` and `heatmap` layers | Nothing for that layer. |
+| `heatmap` layers | Nothing for that layer. |
 | `circle-blur` above 0 | The circles with hard edges. The render writes one warning (`E3192`) for each layer that has it. |
-| The projections `equal-earth`, `equirectangular` and those of `addProjection`, below the zoom where the map turns them into Mercator | The view in Mercator. The projection `identity` is drawn as the map draws it, and the globe as [The globe](#the-globe) says. |
+| The projections `equal-earth`, `equirectangular`, `albers`, `lambert-conformal-conic` and those of `addProjection`, below the zoom where the map turns them into Mercator | The view in Mercator. The projection `identity` is drawn as the map draws it, and the globe as [The globe](#the-globe) says. |
 | `raster` layers on `video` and `canvas` sources | Nothing for that layer. |
 | `raster` layers on an `image` source whose `coordinates` are not a parallelogram in Mercator | Nothing for that layer. The render draws an `image` source when its third corner is within a pixel of where the map of the first, second and fourth corners puts it, at the zoom of the view. |
 | `raster` layers on a PMTiles archive (`url: "….pmtiles"`), in `renderFirstView` and `renderElement` without `inlineImages` | Nothing for that layer, and the render reads only the header of the archive. `renderToSVG` and `renderToImage` embed the tiles. |
@@ -648,18 +714,22 @@ These parts of a line with `line-gradient` differ from the map:
 | Colors of the gradient that are partly transparent | The faint parts show stripes where two bands overlap. |
 | Two lines of one layer that cross, with `line-opacity` below 1 | The crossing has the opacity of one line. The map draws the crossing darker. |
 
-## Hillshade
+## Hillshade and color relief
 
-The server renderer draws a `hillshade` layer as PNG images embedded in the SVG, with every paint property of the
-layer. The images are large, because a hillshade has fine detail that PNG does not compress well:
+The server renderer draws a `hillshade` layer and a `color-relief` layer as PNG images embedded in the SVG, one for
+each elevation tile, with every paint property of the layer. A `color-relief` layer has the colors that the map
+draws: each pixel mixes the colors of the two stops of `color-relief-color` around its elevation, and the alpha of the
+image has `color-relief-opacity`.
+
+The images of a hillshade are large, because a hillshade has fine detail that PNG does not compress well:
 [Size and speed](../guide/size-and-speed.md#download-size) gives the size of one tile and of a view.
 
 - An elevation tile follows the rule of a raster tile in the [table of errors](#rendertosvg). When the source is also
   that of 3D terrain, a tile that fails has the warning E3212 of 3D terrain and is drawn as the part of an ancestor.
-- [`simplify`](#overrides) of the layer (in `overrides` or `metadata["map-jr:ssr"]`) sets the size of one shaded pixel
-  in pixels of the view, in every render function. The default is 1 in `renderToSVG` and `renderToImage`, which gives
-  full detail. The default is 3 in `renderFirstView` and `renderElement`: the image is about a seventh of the size,
-  and the relief is less sharp than in the map.
+- [`simplify`](#overrides) of the layer (in `overrides` or `metadata["map-jr:first-view"]`) sets the size of one shaded or
+  colored pixel in pixels of the view, in every render function. The default is 1 in `renderToSVG` and `renderToImage`, which gives
+  full detail. The default is 3 in `renderFirstView`, `renderElement` and a render with [`firstView`](#firstview): the image is about a seventh of the size,
+  and the relief, or the edges between the colors, is less sharp than in the map.
 - In a flat view with a bearing, a faint light line can show along the edges of the tiles.
 - `hidden: true` in `overrides` leaves the layer out, requests no elevation tile for it and writes no warning. The map
   draws the layer when it takes over.
@@ -707,7 +777,8 @@ the layers on the ground, as the map draws them at rest:
 - With a `pitch` of 20 degrees or more, nearer ground hides the fills and lines behind it, and a circle whose center
   it hides is left out. The edge of a ridge can be a few pixels off. Below a pitch of 20 degrees the render hides
   nothing.
-- A label whose anchor the ground hides is left out at any pitch, as in the map.
+- A label whose anchor the ground hides keeps its room in the placement, as in the map. It is drawn faint when its anchor
+  is a little behind the ground, and it is left out when the ground hides it.
 - The center of the view is on the ground, or at `centerElevation` when it is given, as in the map.
 
 The elevation tiles go through `fetch`, `allowHosts` and the other [limits for requests](#limits-for-requests), and
@@ -725,7 +796,7 @@ These parts differ from the map:
 
 | Part | What the render shows |
 |---|---|
-| The ground | No fog or sky. A `hillshade` layer is drawn on the ground (see [Hillshade](#hillshade)). |
+| The ground | No fog or sky. A `hillshade` layer is drawn on the ground (see [Hillshade and color relief](#hillshade-and-color-relief)). |
 | A mountain next to the center | The camera stays where the view puts it. The map raises the camera when the ground under it is higher than the camera. |
 | Circles | A circle is drawn whole, also its part behind a ridge, or left out when its center is behind a ridge (see above). The map hides each pixel of a circle with its depth buffer. |
 | Two raster tiles of different zoom levels side by side | A thin gap or a step can show along the edge where they meet. |
@@ -777,22 +848,23 @@ before the first `-` or `/`, and areas with fewer than 10 fixtures are in "Other
 |---|---:|---:|---:|---:|
 | `background` | 17 | 16 | 16 | 0.0% |
 | `circle` | 62 | 11 | 49 | 3.4% |
-| `combinations` | 102 | 50 | 101 | 1.1% |
+| `combinations` | 105 | 53 | 104 | 1.0% |
 | `fill` | 78 | 40 | 74 | 0.9% |
 | `geojson` | 24 | 18 | 24 | 0.0% |
 | `hillshade` | 20 | 20 | 20 | 0.2% |
 | `icon` | 133 | 85 | 111 | 0.0% |
 | `line` | 139 | 56 | 113 | 1.5% |
 | `projection` | 95 | 53 | 86 | 1.0% |
-| `raster` | 36 | 27 | 28 | 0.0% |
+| `raster` | 36 | 30 | 31 | 0.0% |
 | `regressions` | 65 | 36 | 61 | 0.9% |
+| `resampling` | 10 | 10 | 10 | 0.0% |
 | `sprites` | 10 | 10 | 10 | 0.0% |
 | `symbol` | 30 | 26 | 29 | 0.3% |
 | `terrain` | 22 | 3 | 13 | 4.1% |
-| `text` | 257 | 40 | 150 | 4.1% |
-| `visibility` | 19 | 14 | 18 | 0.0% |
-| Other | 65 | 23 | 59 | 1.6% |
-| All | 1174 | 528 | 962 | 1.4% |
+| `text` | 257 | 41 | 151 | 4.1% |
+| `visibility` | 21 | 16 | 20 | 0.0% |
+| Other | 65 | 23 | 60 | 1.6% |
+| All | 1189 | 547 | 982 | 1.3% |
 <!-- server-areas:end -->
 
 ## `renderFirstView`
@@ -809,8 +881,10 @@ sheet. Put `html` into the element of the map, which needs a `position` that is 
 
 The SVG of a first view has coarser shapes than that of `renderToSVG`, because its bytes are in the page. A fill or
 fill-extrusion layer gets `simplify: 3` and `minSize: 8`, and a line layer gets `simplify: 2`, where `renderToSVG` and
-`renderToImage` use 0.6 and 0.8. A `simplify` or `minSize` of the layer, in `map-jr:ssr` or
-[`overrides`](#overrides), takes the place of these defaults.
+`renderToImage` use 0.6 and 0.8. A `simplify` or `minSize` of the layer, in `map-jr:first-view` or
+[`overrides`](#overrides), takes the place of these defaults. A first view also applies `map-jr:first-view` of the
+style, which `renderToSVG` and `renderToImage` apply only with [`firstView`](#firstview). `firstView: false` draws the
+first view without them.
 
 In a view with pitch, a solid line of a first view has one width, where `renderToSVG` draws it in pieces that get thinner
 farther from the camera (see [A view with pitch](#a-view-with-pitch)).
@@ -821,8 +895,10 @@ The SVG is in a box with `position: absolute; inset: 0; overflow: hidden`, and b
 - With `center` and `zoom`, the SVG has the size of `width` and `height` (1:1), and the element crops it. When the
   element is wider or higher than the render, the SVG is scaled up as much as it needs to cover the element, and the
   live map then shows a larger area at the render's zoom.
-- With `bounds`, the SVG is scaled to cover the element. It shows the area that the map shows when the map fits the
-  bounds to an element of the shape of the render.
+- With `bounds`, the SVG is scaled to cover the element. The live map starts at the center and the zoom that the SVG
+  shows, so that the hand-off does not move the map. On an element of another shape than the render, both crop the
+  same part of the bounds. A new size of the element after the hand-off fits the bounds again, unless the map has
+  moved since it started.
 
 The ids of the SVG differ between maps, so two first views can share a page. With a chance of about 1 in 1,296, two
 different first views on one page get the same ids, and parts of the second one are cut off, missing or drawn with
@@ -842,7 +918,7 @@ The guide [Server rendering](../guide/server-rendering.md#show-the-first-view-be
 |---|---|---|---|
 | `attribution` | `string \| string[] \| false` | the attribution of the sources that a visible layer uses | The attribution as HTML. `false` shows none, also with `controls`. |
 | `colorScheme` | `'auto' \| 'light' \| 'dark'` | `'light'` | The colors of the attribution and the controls, and the scheme of the picture. With `'auto'`, the picture has both schemes (see [`colorScheme: 'auto'`](#colorscheme-auto)). |
-| `controls` | `ControlSpec[]` | | The controls of the description, for example `[navigation(), scale()]`. With the option (also `[]`), the HTML has these controls and the attribution as markup. `custom()` controls are left out. |
+| `controls` | `ControlSpec[]` | | The controls of the description, for example `[navigation(), scale()]`. With the option (also `[]`), the HTML has these controls and the attribution as markup. See [Controls in the first view](#controls-in-the-first-view). |
 | `locale` | `Record<string, string>` | | The texts of the controls, as `locale` of the description. It has an effect with `controls`. |
 | `nonce` | `string` | | The nonce of a Content Security Policy with `style-src 'nonce-…'`. The position and size of the first view are rules of a style sheet that has it, not `style` attributes. |
 | `minZoom`, `maxZoom` | `number` | `-2`, `22` | The limits of the zoom of the description. At a limit, the zoom button is disabled with `controls`. Without `fitMaxZoom`, `maxZoom` is the highest zoom of the fit to `bounds`. |
@@ -859,6 +935,12 @@ A `darkModeSelector` that is not a string, that is longer than 200 characters, o
 `@`, `\`, a comment, or a quote or a bracket that is not closed matches nothing, with a warning, so the first view is
 light, as the map is. A selector that only the browser cannot read, such as `'..dark'`, matches nothing in the first
 view and on the map, with no warning on the server.
+
+### Controls in the first view
+
+The first view writes each built-in control of `controls` as markup in the corner where the map puts it. For `styles()`,
+it writes the closed button, so the controls keep their places when the map takes over. The list of styles opens only in
+the map. The first view leaves out `custom()` controls.
 
 ### `colorScheme: 'auto'`
 
@@ -1061,7 +1143,7 @@ the first view, and the console of the server has the error.
 | `attributes` | `Record<string, string>` | | More attributes of the element, by name, for example `{id: 'map', class: 'map', style: 'height:400px'}`. |
 <!-- ref:ElementRenderOptions:end -->
 
-`ElementRenderOptions` also accepts `overrides`, `layerFilter`, `tileZoomOffset`, `precision`, `inlineImages`, `highDensity`,
+`ElementRenderOptions` also accepts `overrides`, [`firstView`](#firstview), `layerFilter`, `tileZoomOffset`, `precision`, `inlineImages`, `highDensity`,
 `label`, `resolveImage`, `fetch`, `decodeImage` and the [limits for requests](#limits-for-requests) of
 `RenderOptions`. The element always has the style `display:block;position:relative;overflow:hidden`, and the text of
 `attributes.style` follows it.
@@ -1085,8 +1167,11 @@ because the rasterizer cannot load linked images, so `ImageOptions` has no `inli
 |---|---|---|---|
 | `options` **required** | [`ImageOptions`](#imageoptions) | | The options of `renderToSVG`, the rasterizer and the format. |
 
+The size of the image in pixels is `width` and `height` times `pixelRatio`, each rounded to a whole number and at least 1. A `width` of
+`333` at `pixelRatio: 1.5` gives an image of 500 pixels. `quality` is rounded to a whole number too.
+
 **Returns** a promise of [`ImageResult`](#imageresult). The promise rejects in the cases of
-[`renderToSVG`](#rendertosvg), and when the rasterizer throws.
+[`renderToSVG`](#rendertosvg), when `quality` is not a number from 0 to 100, and when the rasterizer throws.
 
 ### `ImageOptions`
 
@@ -1097,8 +1182,9 @@ because the rasterizer cannot load linked images, so `ImageOptions` has no `inli
 |---|---|---|---|
 | `rasteriser` **required** | `Rasteriser` | | The renderer that converts the SVG to an image. |
 | `format` | `'jpeg' \| 'webp' \| 'png'` | `'jpeg'` | The format of the image. |
-| `quality` | `number` | `75` | The quality of a `'jpeg'` or `'webp'` image, as the rasterizer reads it. |
+| `quality` | `number` | `75` | The quality of a `'jpeg'` or `'webp'` image, as the rasterizer reads it: a number from 0 to 100 (E4261), rounded to a whole number. |
 | `pixelRatio` | `number` | `1` | The number of image pixels for one CSS pixel. |
+| `projection` | `{type?: unknown} \| null` | | The projection of the description, which takes the place of the projection of the style, as in `renderFirstView`. |
 <!-- ref:ImageOptions:end -->
 
 The image has no accessible name, so `label` has no effect.
@@ -1150,7 +1236,7 @@ the first view, writes the error to the console of the server, and emits it as `
 | `terrain` | `object \| null` | | 3D terrain of the first view, as `terrain` of `renderFirstView`. |
 | `width` | `number` | `800` | The width in CSS pixels that the map has on most screens. |
 | `height` | `number` | `500` | The height in CSS pixels that the map has on most screens. |
-| `overrides` | `false \| Record<string, `[`SSROverrides`](#overrides)`>` | | Changes for the server render, for each id of a style layer, as `overrides` of `renderToSVG`. |
+| `overrides` | `false \| Record<string, `[`FirstViewOverrides`](#overrides)`>` | | Changes for the server render, for each id of a style layer, as `overrides` of `renderToSVG`. |
 | `attribution` | `string \| string[]` | the attribution of the sources | The attribution to show, as HTML. |
 | `timeout` | `number` | `30000` | The time in milliseconds that all requests of the render can take together, as `timeout` of `renderToSVG`. |
 | `requestTimeout` | `number` | `10000` | The time in milliseconds that one request can take, as `requestTimeout` of `renderToSVG`. |

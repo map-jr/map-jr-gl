@@ -1,7 +1,7 @@
 // A label of a `format` expression is written with a <tspan> for each section, with its own size, color and font (#3197).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {compileExpr} from '../../src/style/expr.ts';
 import {EstimateShaper, loadColumns} from '../../src/labels/text.ts';

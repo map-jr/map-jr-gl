@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A dot that the user moves</title>
+<!-- A line of text below the map gives the position of the dot. The suffix ":draggable" lets the user drag the
+     features of the layer "dot", and a press on the dot does not pan the map. -->
+<map-jr id="map" map-style="https://styles.map-jr.org/1/elevation-zero.json" center="-74.0065,40.7085" zoom="14"
+        interactive-layers="dot:draggable" style="height: 500px"></map-jr>
+<p id="readout">Drag the dot. It is at -74.00650, 40.70850</p>
+<script type="module">
+  import '@map-jr/map-jr-gl/element';
+
+  const map = document.getElementById('map');
+  const readout = document.getElementById('readout');
+  const dot = lngLat => ({type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: lngLat}});
+  map.attribution = {compact: true};
+  map.data = {dot: dot([-74.0065, 40.7085])};
+  map.layers = [{id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 10, 'circle-color': '#d6453d', 'circle-stroke-width': 3, 'circle-stroke-color': '#fff'}}];
+
+  // The map does not move the dot: the application writes the new position into `data`.
+  map.addEventListener('map-featuredrag', ({detail: event}) => {
+    map.data = {dot: dot(event.lngLat)};
+    const [lng, lat] = event.lngLat;
+    readout.textContent = `${event.phase === 'end' ? 'Dropped at' : 'Moving:'} ${lng.toFixed(5)}, ${lat.toFixed(5)}`;
+  });
+</script>

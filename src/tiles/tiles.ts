@@ -4,10 +4,10 @@ import {buildTile, corners, roofs, packLabels, toGL, unpackLabels, type GlobeBui
 import {labelShape} from '../labels/label-shape.ts';
 import {decodeElevation, type DemEncoding} from './elevation.ts';
 import type {QueriedFeature, TileBoxes, TileQuery} from './query.ts';
-import {heightGridSize} from '../geo/geo.ts';
+import {GEOJSON_LAYER, GEOJSON_PREFIX, heightGridSize} from '../geo/geo.ts';
 import {fetchWith, requestError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from './requests.ts';
 import {fetchTile, newPMCache, PM_PREFIX, type TileFetchState} from './tile-fetch.ts';
-import {GEOJSON_LAYER, GEOJSON_PREFIX, type GeoJSONOptions, type PreparedSource} from './geojson.ts';
+import type {GeoJSONOptions, PreparedSource} from './geojson.ts';
 import {decodeVectorTile} from './mvt.ts';
 import type {ContourConfig, DEM} from './contour.ts';
 import {decodePixels, type ImageDecoder} from './exact-pixels.ts';
@@ -202,6 +202,8 @@ export class TileBuilder {
     async setGeoJSON(source: string, data: unknown, options?: GeoJSONOptions, maxzoom?: number) {
         const g = await part('geojson'), crs = options?.crs && part('crs').then(p => p.crsReady(options.projection!, options.crs!));
         if (crs) { this.crsWaits.set(source, crs); await crs; }
+        // (The filter and the clusterProperties are compiled after the awaits, when another map or render can have set its global state: #4376.)
+        compileFor(this.states);
         this.geojson.set(source, g.prepareSource(data, options, maxzoom));
     }
     private crsWaits = new Map<string, Promise<unknown>>();

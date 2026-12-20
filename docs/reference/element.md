@@ -54,16 +54,17 @@ The fields with an object, a list or a function as value have no attribute: set 
 | `color-scheme` | `colorScheme` | `light`, `dark` or `auto`. |
 | `dark-mode-selector` | `darkModeSelector` | A CSS selector that matches the element or an ancestor of it while the page is dark: `dark-mode-selector=".dark"`. |
 | `cursor` | `cursor` | A CSS cursor. |
-| `min-zoom`, `max-zoom`, `max-pitch`, `center-elevation` | `minZoom`, `maxZoom`, `maxPitch`, `centerElevation` | A number. |
+| `min-zoom`, `max-zoom`, `max-pitch`, `center-elevation`, `scale-factor` | `minZoom`, `maxZoom`, `maxPitch`, `centerElevation`, `scaleFactor` | A number. |
 | `padding` | `padding` | A number of CSS pixels for each side. |
-| `interactive-layers` | `interactiveLayers` | The ids of style layers with spaces between them. |
-| `projection` | `projection.type` | `mercator`, `globe`, `equal-earth`, `equirectangular`, `identity`, or a name of `addProjection` such as `EPSG:3413`. For a projection with more fields, set the property `projection`. |
+| `interactive-layers` | `interactiveLayers` | The ids of style layers with spaces between them. An id with `:draggable` after it, as `stops:draggable`, is the draggable entry `{layer: 'stops', draggable: true}`. |
+| `projection` | `projection.type` | `mercator`, `globe`, `equal-earth`, `equirectangular`, `identity`, or a name of `addProjection`. For `albers`, `lambert-conformal-conic` and other fields, set the property `projection`. |
 | `hover-state`, `cooperative-gestures`, `antialias` | `hoverState`, `cooperativeGestures`, `antialias` | A boolean attribute: present is `true`. |
 | `no-interactive` | `interactive` | A boolean attribute: present is `false`. To turn off single gestures, set the property `interactive` to an object such as `{scrollZoom: false}`. |
 | `no-render-world-copies` | `renderWorldCopies` | A boolean attribute: present is `false`. |
 | `no-loading-grid` | `loadingGrid` | A boolean attribute: present is `false`. For the color of the lines, set the property `loadingGrid` to a CSS color. |
 | `no-attribution` | `attribution` | A boolean attribute: present is `false`, which hides the attribution. |
 | `attribution-compact` | `attribution.compact` | A boolean attribute: present is `attribution: {compact: true}`. `no-attribution` wins over it, and the property `attribution` wins over both. |
+| `start-on-visible` | | A boolean attribute: the map starts when the element is in the viewport. It is no field of the description. See [`startOnVisible`](#mapjrelement). |
 | `hash` | `hash` | Present with no value for `true`, or the name of the parameter of the URL: `hash="map"`. Each value is a name, so `hash="false"` uses the parameter `false`. |
 | `renderer`, `font-family` | `renderer`, `fontFamily` | A string. |
 
@@ -96,8 +97,8 @@ Each field of the description is a property of the element with the same name, e
 property `mapStyle`. The table lists the members that the description does not have.
 
 - Objects, lists and functions are properties only: `initialView`, `view`, `sources`, `layers`, `terrain`, `sky`,
-  `light`, `transition`, `data`, `images`, `sprite`, `fonts`, `controls`, `globalState`, `locale`, `maxBounds` and
-  `transformRequest`. `center` and
+  `light`, `transition`, `data`, `images`, `sprite`, `fonts`, `controls`, `globalState`, `locale`, `maxBounds`,
+  `animations`, `follow` and `transformRequest`. `center` and
   `zoom` are attributes only.
 - A property overrides the attribute of the same field. When the map is created, the fields of the property
   `initialView` override the attributes `center`, `zoom`, `bearing` and `pitch`.
@@ -108,6 +109,7 @@ property `mapStyle`. The table lists the members that the description does not h
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `mapStyle` | [`MapDescription`](description.md#mapdescription)`['style']` | | The `style` of the description: the URL of a style, a style object, or `{light, dark}`. |
+| `startOnVisible` | `boolean` | `false` | Whether the map starts when the element comes into the viewport, not when it is in the page. |
 | `map` (read only) | [`MapInstance`](map.md#mapinstance)` \| null` | | The map (`MapInstance`), from the microtask after the element is in the page with a style until it is removed, or else `null`. |
 | `state` (read only) | [`MapInstance`](map.md#mapinstance)`['state'] \| null` | | The state of the map as a store (`map.state`), or `null` while there is no map. |
 <!-- ref:MapJrElement:end -->
@@ -162,9 +164,11 @@ Each event of the map is a `CustomEvent` that bubbles, named `map-` and the name
 | `map-load` | The map, once, when the style and the first tiles have loaded. |
 | `map-idle` | `null`, each time the camera is still and nothing loads. |
 | `map-click` | `{point, lngLat, features}`, with the features of `interactive-layers` at the point. |
+| `map-featuredrag` | [`FeatureDrag`](description.md#onfeaturedrag), while the user drags a feature of a draggable entry of `interactive-layers`, with `phase` `start`, `move` and `end`. Write the new position into the property `data` here. |
 | `map-hover` | `{point, lngLat, features}`, when the features under the pointer change. `features` are the top one first. The position is that of the pointer, or its last one over the map after it has left. |
 | `map-viewchange` | The view, `{center, zoom, bearing, pitch, bounds}`: once with the first view before `map-load`, and then at each change of the view. |
 | `map-colorschemechange` | The `colorScheme` that the control `colorScheme()` set. |
+| `map-followend` | `null`, when a drag or `moveTo` ends the follow of the property `follow`. Set `follow` to `null` here. |
 | `map-error` | Each error of the map, an `Error`. When the error belongs to a source, such as a tile or a GeoJSON URL that does not load, the `Error` has the property `sourceId` with the id of that source. |
 | `map-` and the name of each other event | The event object of [`listen`](map.md#listen): `map-moveend`, `map-sourcedata` and the others. `style.load` is `map-styleload`. |
 

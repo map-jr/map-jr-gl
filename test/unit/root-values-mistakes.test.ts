@@ -23,3 +23,17 @@ test('sky, light, transition and terrain: an invalid value warns once for each f
         assert.equal(warnings.length, 0, warnings.join('\n'));
     } finally { console.warn = warn; }
 });
+
+test('sky: space-color, star-intensity and milky-way-intensity are properties, and their values are checked (#4318)', () => {
+    const warnings: string[] = [], warn = console.warn;
+    console.warn = (m: string) => { warnings.push(m); };
+    try {
+        const c = {map: {}, warned: new Set<string>(), spec: () => ({}), ready: () => false} as unknown as Checked;
+        const base = {style: {version: 8, sources: {}, layers: []}};
+        check(c, 2, {...base, sky: {'space-color': '#010b19', 'star-intensity': 0.6, 'milky-way-intensity': ['interpolate', ['linear'], ['zoom'], 0, 0, 5, 1]}});
+        assert.equal(warnings.length, 0, warnings.join('\n'));
+        check(c, 2, {...base, sky: {'star-intensity': 2}});
+        assert.equal(warnings.length, 1, warnings.join('\n'));
+        assert.match(warnings[0], /^\[map-jr-gl\] E3244 sky.*star-intensity/);
+    } finally { console.warn = warn; }
+});

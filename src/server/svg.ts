@@ -1,6 +1,7 @@
-import {type Transform, type TileID, EXTENT, apply, tileProjector} from '../geo/geo.ts';
+import {type TileID, EXTENT, apply} from '../geo/geo.ts';
+import {type EngineTransform as Transform, tileProjector} from '../geo/engine-transform.ts';
 import {screenTranslate, type CompiledLayer} from '../style/style.ts';
-import {type Batch, type Geom, type TileImage, type TileIR, LINE_CAPS, LINE_JOINS, batchedLayer, batchedIcon} from '../tiles/tile.ts';
+import {type Batch, type Geom, type TileImage, type TileIR, LINE_CAPS, LINE_JOINS} from '../tiles/tile.ts';
 import type {Light, Sprite} from '../style/style.ts';
 import type {Sky} from '../style/resolve.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
@@ -489,8 +490,10 @@ export interface SVGScene {
     skipped?: (layerId: string, kind: string) => void;
     /** The `light` of the style, for the atmosphere around the globe. */
     light?: Light;
-    /** A first view (`renderFirstView`): fills and lines get the coarser defaults of `simplify` and `minSize` (#3412). */
+    /** A first view (`renderFirstView`): the text of labels is written for the scale of the page. */
     firstView?: boolean;
+    /** The render applies `map-jr:first-view` (#4577): fills and lines get the coarser defaults of `simplify` and `minSize` (#3412). */
+    coarse?: boolean;
     /** The step in pixels to which the points of fills and lines are rounded (#3668). The default is 0.25, and 0.5 in a tilted view. */
     precision?: number;
     /** For each line layer that joins the pieces of its lines (#3660), the cosine of the sharpest turn at which it joins them. */
@@ -502,7 +505,7 @@ export interface SVGScene {
  * add up to less than full coverage and a lighter line shows between them (#388). Each tile reaches half a pixel (in image units)
  * past its right and bottom edge, under the neighbor that is drawn later.
  */
-/** The key of `SVGScene.items` before the id of a `hillshade` layer, whose tiles are images that the server shades (#3210). */
+/** The key of `SVGScene.items` before the id of a `hillshade` or `color-relief` layer, whose tiles are images that the server computes (#3210, #647). */
 export const HILLSHADE = '\0hillshade:';
 /** How far (px) a point of a raster tile of a tilted view may be from its place on the screen before its cell is halved. */
 const FIT = 4;
@@ -600,7 +603,7 @@ export function svgParts(s: SVGScene): SVGParts {
     // The keys of the raster tiles that can have alpha in a view without bearing and pitch (#3754): a source with a tile whose header
     // allows alpha, or with a tile that the SVG links, whose alpha the server cannot know. (In a turned or tilted view, edges that meet
     // and add up left light lines along the tiles in Chromium with or without a GPU, measured; there the tiles still overlap.)
-    const blends = new Set(tilt ? [] : [...s.items].filter(([k, l]) => !k.startsWith(HILLSHADE) && l.every(it => !it.matrix[1] && !it.matrix[2]) && l.some(it => 'href' in it.tile && (it.tile.alpha || !it.tile.href.startsWith('data:')))).map(([k]) => k));
+    const blends = new Set(tilt ? [] : [...s.items].filter(([k, l]) => !k.startsWith(HILLSHADE) && l.every(it => !it.matrix[1] && !it.matrix[2]) && l.some(it => 'href' in it.tile)).map(([k]) => k));
     // With 3D terrain, what the ground of the view covers (see `hider`).
     const hide = hider(tr);
     // (In a tilted view the clip is the part of the tile in front of the near plane, on the screen in path units. On the
@@ -712,7 +715,9 @@ export function svgParts(s: SVGScene): SVGParts {
     };
     // (`fx`: the attributes of the look of the icon, `filter` and `opacity`.)
     // (`gx`, `gy`: the cuts of an icon that `icon-text-fit` stretches, pairs of a pixel of the image and a pixel of the screen; see `PlacedIcon`.)
-    const put = (name: string, sprite: boolean, rect: number[] | undefined, x: number, y: number, w: number, h: number, rot: string, fx = '', gx?: number[], gy?: number[], whole = 0) => {
+    // (`edge`: the size of one pixel of the image on the screen (`PlacedIcon.k`) when the icon has the border of a fitted icon of
+    // the map, see `iconQuads` in gl.ts; `outer`: the attributes of the group around its mask.)
+    const put = (name: string, sprite: boolean, rect: number[] | undefined, x: number, y: number, w: number, h: number, rot: string, fx = '', gx?: number[], gy?: number[], whole = 0, edge = 0, outer = '') => {
         const img = s.images?.get(name), sp = s.sprite;
         const at = `x="${num(x - w / 2)}" y="${num(y - h / 2)}" width="${num(w)}" height="${num(h)}"`;
         if (img && !sprite) body.push(`<use href="#${symbolOf(name, img)}" ${at}${rot}${fx}/>`);
@@ -721,8 +726,27 @@ export function svgParts(s: SVGScene): SVGParts {
             // (The turn is on a group around the nested <svg>: WebKit does not apply a transform on a nested <svg> (#3251).)
             // A stretched icon is a grid of parts, as the map draws it: each part shows its part of the image, so that the
             // parts outside the stretch zones keep their size (#3196).
-            const [sx, sy, sw, sh] = rect, cx = gx ?? [0, 0, sw, w], cy = gy ?? [0, 0, sh, h];
-            let icon = '';
+            const [sx, sy, sw, sh] = rect;
+            let cx = gx ?? [0, 0, sw, w], cy = gy ?? [0, 0, sh, h], icon = '', masks: string[] = [];
+            // An icon that `icon-text-fit` stretches and that the map filters has a part of one transparent texel on each side,
+            // into which the map fades its edge (#3957). Each such part shows the texel at the edge of the image, and a mask of
+            // two gradients fades the icon as the filter of the map does: from 0 at the middle of the transparent texel to 1 at
+            // the middle of the texel at the edge.
+            if (edge) {
+                const zones = !!(sp.icons[name]?.stretchX || sp.icons[name]?.stretchY), x0 = x - w / 2, y0 = y - h / 2;
+                const border = (g: number[], n: number, own: boolean, at: number, d: 'x' | 'y') => {
+                    const end = g[g.length - 1], p = zones && own ? edge : (end - g[1]) / n, k = g.length, t0 = (g[3] - g[1]) / (g[2] - g[0] || 1), t1 = (g[k - 1] - g[k - 3]) / (g[k - 2] - g[k - 4] || 1);
+                    const lo = at + g[1] - p, hi = at + end + p, id = 'e' + defs.length;
+                    const stops = [[at + g[1] - p / 2, 0], [at + g[1], 0.5], [at + g[1] + t0 / 2, 1], [at + end - t1 / 2, 1], [at + end, 0.5], [at + end + p / 2, 0]];
+                    defs.push(`<linearGradient id="${id}" gradientUnits="userSpaceOnUse" ${d}1="${num(lo)}" ${d}2="${num(hi)}"${d === 'x' ? ' y1="0" y2="0"' : ' x1="0" x2="0"'}>${stops.map(([v, o]) => `<stop offset="${+Math.min(1, Math.max(0, (v - lo) / (hi - lo))).toFixed(4)}" stop-color="#fff" stop-opacity="${o}"/>`).join('')}</linearGradient>`);
+                    return {cuts: [-1, g[1] - p, ...g, n + 1, end + p], id, lo, hi};
+                };
+                const bx = border(cx, sw, !!gx, x0, 'x'), by = border(cy, sh, !!gy, y0, 'y');
+                cx = bx.cuts; cy = by.cuts;
+                const box = `maskUnits="userSpaceOnUse" x="${num(bx.lo)}" y="${num(by.lo)}" width="${num(bx.hi - bx.lo)}" height="${num(by.hi - by.lo)}"`;
+                for (const b of [bx, by]) defs.push(`<mask id="m${b.id}" ${box}><rect x="${num(bx.lo)}" y="${num(by.lo)}" width="${num(bx.hi - bx.lo)}" height="${num(by.hi - by.lo)}" fill="url(#${b.id})"/></mask>`);
+                masks = [bx.id, by.id];
+            }
             // (With `whole`, the device pixels to a pixel of the SVG, each part covers the device pixels whose centers it
             // covers, as the map fills a triangle without smoothing its edge: the part is cut at whole device pixels, and
             // its view of the image with it, so that an edge on a fraction of a pixel and the seam of two parts are sharp, #3757.)
@@ -743,13 +767,17 @@ export function svgParts(s: SVGScene): SVGParts {
                     const lo = first ? Math.max(0, o) : o;
                     return [lo, (last ? Math.min(m, o + n) : o + n) - lo];
                 };
-                const [vx, vw] = fit((l - x0) * u / pw, cw * u / pw, u, pw * whole < u + 0.01, !cx[a], cx[a + 2] === sw), [vy, vh] = fit((t - y0) * v / ph, ch * v / ph, v, ph * whole < v + 0.01, !cy[b], cy[b + 2] === sh);
+                const [vx, vw] = cx[a] < 0 || cx[a] >= sw ? [0, u] : fit((l - x0) * u / pw, cw * u / pw, u, pw * whole < u + 0.01, !cx[a], cx[a + 2] === sw), [vy, vh] = cy[b] < 0 || cy[b] >= sh ? [0, v] : fit((t - y0) * v / ph, ch * v / ph, v, ph * whole < v + 0.01, !cy[b], cy[b + 2] === sh);
                 // (A turned icon is smoothed along its edge, where the browser reads the pixels of the sheet across the edge: the
                 // neighbors of the icon in the sheet showed as specks at its corners, #4002. The outer edge of a turned icon is
                 // cut in by half a pixel, with its view of the image, so that the browser reads only the icon. A stretched icon is not: it is cut at its parts already.)
                 const e0 = rot && !fitted && !cx[a] ? 0.5 : 0, e1 = rot && !fitted && cx[a + 2] === sw ? 0.5 : 0, f0 = rot && !fitted && !cy[b] ? 0.5 : 0, f1 = rot && !fitted && cy[b + 2] === sh ? 0.5 : 0;
-                if (cw > e0 + e1 && ch > f0 + f1) icon += `<svg x="${num(l + e0)}" y="${num(t + f0)}" width="${num(cw - e0 - e1)}" height="${num(ch - f0 - f1)}" viewBox="${num(sx + cx[a] + vx + e0 * u / pw)} ${num(sy + cy[b] + vy + f0 * v / ph)} ${num(vw - (e0 + e1) * u / pw)} ${num(vh - (f0 + f1) * v / ph)}" preserveAspectRatio="none"><use href="#${id}"${fx}/></svg>`;
+                // (A part of the border shows the whole texel next to it, at the edge of the image.)
+                const ux = cx[a] < 0 ? 1 : cx[a] >= sw ? -1 : 0, uy = cy[b] < 0 ? 1 : cy[b] >= sh ? -1 : 0;
+                if (cw > e0 + e1 && ch > f0 + f1) icon += `<svg x="${num(l + e0)}" y="${num(t + f0)}" width="${num(cw - e0 - e1)}" height="${num(ch - f0 - f1)}" viewBox="${num(sx + cx[a] + ux + vx + e0 * u / pw)} ${num(sy + cy[b] + uy + vy + f0 * v / ph)} ${num(vw - (e0 + e1) * u / pw)} ${num(vh - (f0 + f1) * v / ph)}" preserveAspectRatio="none"><use href="#${id}"${fx}/></svg>`;
             }
+            for (const m of masks) icon = `<g mask="url(#m${m})">${icon}</g>`;
+            if (outer) icon = `<g${outer}>${icon}</g>`;
             body.push(rot ? `<g${rot}>${icon}</g>` : icon);
         }
     };
@@ -769,11 +797,15 @@ export function svgParts(s: SVGScene): SVGParts {
             const o = i ? i.opacity * at(L?.p.iconOpacity, 1) : 0;
             if (!i || !(o > 0) || !(i.custom ? s.images?.has(i.name) : s.sprite)) continue;
             let fx = alpha('opacity', o);
+            // (The map gives a fitted icon the border unless it reads single texels: `fit` in `iconQuads`. The field of a distance
+            // field fades into the border before it is cut, so its filter and its opacity go on the group around the mask and
+            // its blur is in pixels of the screen.)
+            const edge = (i.gx || i.gy) && !i.custom && !(still && !i.color && (s.sprite?.icons[i.name]?.pixelRatio || 1) === (s.density ?? 1)) ? i.k : 0;
             if (i.color) {
-                // (`edge` is a level of the field, and `g` is half the ramp of the edge, about one device pixel: one pixel of
+                // (`z` is the icon-size, against which the halo is measured, as in the map (#4382). `edge` is a level of the field, and `g` is half the ramp of the edge, about one device pixel: one pixel of
                 // the image is an eighth of the field, and the @2x sheet of `highDensity` is for two device pixels to a CSS
                 // pixel. A color with alpha is the cut field times the alpha.)
-                const ic = src.icon!, color = at(L?.p.iconColor, i.color), hc = at(L?.p.iconHalo, ic.halo), hw = at(L?.p.iconHaloWidth, ic.haloWidth), g = Math.max(0.0875 / i.k / (s.sprite?.icons[i.name]?.pixelRatio ?? 1), 0.01);
+                const ic = src.icon!, color = at(L?.p.iconColor, i.color), hc = at(L?.p.iconHalo, ic.halo), hw = at(L?.p.iconHaloWidth, ic.haloWidth), z = i.k * (s.sprite?.icons[i.name]?.pixelRatio ?? 1), g = Math.max(0.0875 / z, 0.01);
                 const pass = (c: number[], edge: number, g: number, src: string, out: string) => {
                     const k = 0.5 / g, a = c[3] < 1;
                     return `<feColorMatrix${src}${a ? '' : out} values="0 0 0 0 ${num(c[0])} 0 0 0 0 ${num(c[1])} 0 0 0 0 ${num(c[2])} 0 0 0 ${num(k)} ${num(0.5 - edge * k)}"/>` +
@@ -782,27 +814,31 @@ export function svgParts(s: SVGScene): SVGParts {
                 // The field goes through a blur of a quarter of a pixel of the image first. A filter of color matrices alone is cut by
                 // WebKit on the pixels of the image and then scaled, so that a magnified icon (`icon-size` 2) had an edge in steps of two
                 // device pixels; with the blur WebKit cuts on the device pixels, as Chromium does (#3252). Near the edge the field is
-                // a ramp, which the blur leaves as it is.
-                const look = '<feGaussianBlur stdDeviation="0.25" result="d"/>' + (hw > 0 && hc[3] > 0
-                    ? pass(hc, 0.75 - Math.min(0.7, hw / i.k / 8), g + Math.min(0.99, at(L?.p.iconHaloBlur, ic.haloBlur) * 1.19 / i.k / 8), '', ' result="h"') +
+                // a ramp, which the blur leaves as it is. (The halo of a fitted icon with the border reaches into the border. The ramp
+                // of that halo is half as wide, which is closer to the map, whose ramp has a fixed width in units of the field
+                // there (#4201): with the whole ramp, `icon-text-fit/sdf-dot-text-fit` differs from the map in 1.8% of its pixels
+                // against 1.5%.)
+                const look = `<feGaussianBlur stdDeviation="${num(edge ? 0.25 * i.k : 0.25)}" result="d"/>` + (hw > 0 && hc[3] > 0
+                    ? pass(hc, 0.75 - Math.min(0.7, hw / z / 8), (edge ? g / 2 : g) + Math.min(0.99, at(L?.p.iconHaloBlur, ic.haloBlur) * 1.19 / z / 8), '', ' result="h"') +
                         pass(color, 0.75, g, ' in="d"', '') + '<feMerge><feMergeNode in="h"/><feMergeNode/></feMerge>'
                     : pass(color, 0.75, g, '', ''));
                 let id = filters.get(look);
                 if (!id) { filters.set(look, id = 'f' + filters.size); defs.push(`<filter id="${id}" color-interpolation-filters="sRGB">${look}</filter>`); }
                 fx += ` filter="url(#${id})"`;
             }
-            // (An upright icon has its corner on a whole device pixel where the map puts it there, #3224: an image always (`up`
-            // in gl.ts), and a distance field only when the map draws it from the buffers of the tile, whose shader `icon` snaps
-            // it (`a == 0.0`); a distance field among the placed labels is drawn where it falls, #3327. A device pixel is half a
-            // pixel of the SVG at the density 2 of `highDensity`, #3771. An axis that `icon-text-fit` stretches is not snapped,
-            // as in the map, #3958.)
-            const d = s.density ?? 1, snap = (v: number) => Math.round(v * d) / d;
-            const up = i.angle === 0 && (!i.color || !!L && batchedLayer(L.p, zoom) && batchedIcon(src.icon!, src.text, src.angle !== null || !!src.line)), x = up && !i.gx ? snap(i.x - i.w / 2) + i.w / 2 : i.x, y = up && !i.gy ? snap(i.y - i.h / 2) + i.h / 2 : i.y;
+            // (An upright image that the map reads in single texels has its corner on a whole device pixel, as the map puts it
+            // there (`up` in gl.ts and the shader `icon`), #3224. An image that the map filters (the layer scales, turns or tilts
+            // it, or the image of the sheet is not at the density) and a distance field are drawn where they fall, as in the map
+            // and MapLibre GL JS, #3327, #4148 and #3968. A device pixel is half a pixel of the SVG at the density 2 of
+            // `highDensity`, #3771. An axis that `icon-text-fit` stretches is not snapped, as in the map, #3958.)
             // (The map reads single texels only for an image at its own pixel ratio; the SVG is for the density of its sheet,
             // which is `density`, 2 for the @2x sheet of `highDensity`. Every upright icon of the sheet is cut at whole device pixels.)
             const r = [i.img.x, i.img.y, i.img.width, i.img.height] as [number, number, number, number], si = s.sprite?.icons[i.name], pr = si?.pixelRatio || 1;
+            const d = s.density ?? 1, snap = (v: number) => Math.round(v * d) / d;
+            const up = i.angle === 0 && !i.color && still && (i.custom || pr === d), x = up && !i.gx ? snap(i.x - i.w / 2) + i.w / 2 : i.x, y = up && !i.gy ? snap(i.y - i.h / 2) + i.h / 2 : i.y;
             const near = still && !i.custom && !i.color && !!r && pr === (s.density ?? 1) && (Math.abs(i.w - r[2] / pr) > 0.01 || Math.abs(i.h - r[3] / pr) > 0.01), rot = turn(x, y, i.angle, i.frame);
-            put(i.name, !i.custom, i.custom ? undefined : r, x, y, i.w, i.h, rot, near ? fx + ' style="image-rendering:pixelated"' : fx, i.gx, i.gy, rot ? 0 : s.density ?? 1);
+            const outer = edge && i.color ? fx : '';
+            put(i.name, !i.custom, i.custom ? undefined : r, x, y, i.w, i.h, rot, outer ? '' : near ? fx + ' style="image-rendering:pixelated"' : fx, i.gx, i.gy, rot ? 0 : s.density ?? 1, edge, outer);
         }
 
         if (labels.some(l => l.shaped)) {
@@ -837,15 +873,17 @@ export function svgParts(s: SVGScene): SVGParts {
                 // A CJK glyph of a glyph file whose font places its ideographs otherwise than the font of the browser on the baseline
                 // moves down by its `drops` with a `dy` at the start of its run, as the map draws it by `top` of the file (#3762).
                 const sections = (line: ShapedLine, keep?: boolean) => {
-                    const gs = rich(line), drops = keep ? undefined : line.drops;
-                    if (!gs && !drops) return escapeXML(keep ? line.chars.join('') : line.text.replace(/[\uE000-\uF8FF]/g, ''));
+                    const gs = rich(line), drops = keep ? undefined : line.drops, locals = keep ? undefined : line.glyphs?.some(g => g.local) ? line.glyphs : undefined;
+                    // (Text along a line keeps one character for each position, so an image becomes a space there; #4815.)
+                    const blank = (ch: string) => keep && ch.length === 1 && !!shaped.images && ch.charCodeAt(0) - 0xE100 in shaped.images ? ' ' : ch;
+                    if (!gs && !drops && !locals) return escapeXML(keep ? line.chars.map(blank).join('') : line.text.replace(/[\uE000-\uF8FF]/g, ''));
                     let out = '', run = '', cur = '', open = '', moved = 0;
                     line.chars.forEach((ch, j) => {
                         const g = gs?.[j];
                         if (!keep && (g?.image || /[\uE000-\uF8FF]/.test(ch))) return;
-                        const at = g ? look(g) : '', d = (drops?.[j] ?? 0) * k * z * (g?.scale ?? 1);
+                        const at = g ? look(g) : '', d = ((drops?.[j] ?? 0) + (locals?.[j]?.local ? LOCAL_DROP : 0)) * k * z * (g?.scale ?? 1);
                         if (at !== cur || d !== moved) { out += span(open, run); open = (cur = at) + (d !== moved ? ` dy="${num(d - moved)}"` : ''); moved = d; run = ''; }
-                        run += ch;
+                        run += blank(ch);
                     });
                     return out + span(open, run);
                 };
@@ -873,7 +911,21 @@ export function svgParts(s: SVGScene): SVGParts {
                         at = (j: number) => chars.map((_, i) => (j ? Y : X)(c[i * 3 + j] + (j ? l.y + d(i) * Math.cos(c[i * 3 + 2]) : l.x - d(i) * Math.sin(c[i * 3 + 2])))).join(' ');
                     // On the ground of a tilted map each glyph has its own frame on the screen (`Placed.ground`), as the map draws it.
                     // (A glyph behind the horizon of the globe has the scale 0 and is not drawn.)
-                    if (g) body.push(`<g text-anchor="start"${framed('')} ${common}>${chars.map((ch, i) => g[i * 3] === 0 ? '' : `<text transform="matrix(${[g[i * 3] * Math.cos(c[i * 3 + 2]), g[i * 3] * Math.sin(c[i * 3 + 2]), g[i * 3 + 1], g[i * 3 + 2]].map(num).join(' ')} ${X(c[i * 3] + l.x)} ${Y(c[i * 3 + 1] + l.y)})"${d(i) ? ` y="${num(d(i) * z)}"` : ''}>${span(gs ? look(gs[i]) : '', ch)}</text>`).join('')}</g>`);
+                    // On the globe the ground also has a second order at each glyph (`Placed.second`), which the map adds at each
+                    // corner. SVG text takes only an affine transform, so `fit` returns the affine map nearest to the second order over
+                    // the box of a glyph or an image (its middle at `u`, `v` and its half sizes `a`, `b`, in pixels of the glyph): the
+                    // steps of the first order at the middle of the box, and the move of the origin, which takes half of the curve at
+                    // the corners. For text of 30 pixels at 40° S at zoom 0, a corner of a glyph was 13 pixels from the sphere without
+                    // it, and is 2.6 pixels from it with it, near the best affine map of the glyph (#4805).
+                    const fit = (i: number, f: number[], u: number, v: number, a: number, b: number) => {
+                        const q = l.second?.slice(i * 6, i * 6 + 6), m = (j: number) => (q![j] * a * a + q![j + 4] * b * b) / 2 - q![j] * u * u - q![j + 2] * u * v - q![j + 4] * v * v;
+                        return q ? [f[0] + 2 * q[0] * u + q[2] * v, f[1] + 2 * q[1] * u + q[3] * v, f[2] + q[2] * u + 2 * q[4] * v, f[3] + q[3] * u + 2 * q[5] * v, m(0), m(1)] : [...f, 0, 0];
+                    };
+                    if (g) body.push(`<g text-anchor="start"${framed('')} ${common}>${chars.map((ch, i) => {
+                        if (g[i * 3] === 0 || shaped.images && ch.length === 1 && ch.charCodeAt(0) - 0xE100 in shaped.images) return '';
+                        const h = line.advances[i] * k / 2, F = fit(i, [g[i * 3] * Math.cos(c[i * 3 + 2]), g[i * 3] * Math.sin(c[i * 3 + 2]), g[i * 3 + 1], g[i * 3 + 2]], h, -l.size / 2, h, l.size / 2);
+                        return `<text transform="matrix(${F.slice(0, 4).map(num).join(' ')} ${X(c[i * 3] + l.x + F[4])} ${Y(c[i * 3 + 1] + l.y + F[5])})"${d(i) ? ` y="${num(d(i) * z)}"` : ''}>${span(gs ? look(gs[i]) : '', ch)}</text>`;
+                    }).join('')}</g>`);
                     else body.push(`<text text-anchor="start" xml:space="preserve" x="${at(0)}" y="${at(1)}"${framed('')} rotate="${chars.map((_, i) => num(c[i * 3 + 2] * 180 / Math.PI)).join(' ')}" ${common}>${sections(line, true)}</text>`);
                     soften();
                     // An image inside the text has the place and the angle of its glyph on the line, one unit after its place and
@@ -884,8 +936,8 @@ export function svgParts(s: SVGScene): SVGParts {
                         const a = c[i * 3 + 2], ax = Math.cos(a) * along, ay = Math.sin(a) * along, px = g ? g[i * 3 + 1] : -ay, py = g ? g[i * 3 + 2] : ax;
                         const w = line.advances[i] * k, h = d ? w * d.height / d.width : w * r!.height / r!.width, gl = line.glyphs?.[i];
                         const u = (gl?.scale ?? 1) * k + w / 2, v = ((gl?.dy ?? 0) - EM * BASELINE * (line.scale ?? 1)) * k;
-                        const x = l.x + c[i * 3] + u * ax + v * px, y = l.y + c[i * 3 + 1] + u * ay + v * py;
-                        put(name, !d, undefined, x, y, w, h, turn(x, y, a, g && [ax, ay, px, py]), alpha('opacity', (l.alpha ?? 1) * (src.op ?? 1)));
+                        const F = fit(i, [ax, ay, px, py], u, v, w / 2, h / 2), x = l.x + c[i * 3] + u * F[0] + v * F[2] + F[4], y = l.y + c[i * 3 + 1] + u * F[1] + v * F[3] + F[5];
+                        put(name, !d, undefined, x, y, w, h, turn(x, y, a, g && F.slice(0, 4)), alpha('opacity', (l.alpha ?? 1) * (src.op ?? 1)));
                     });
                     continue;
                 }
@@ -941,8 +993,9 @@ export function svgParts(s: SVGScene): SVGParts {
                     flush();
                 });
                 else shaped.lines.forEach((line, i) => {
-                    // (A glyph of a style without glyphs sits lower by LOCAL_DROP, as the map draws it.)
-                    const y = l.y + (lineMiddle(shaped, i) + (EM * BASELINE + (line.glyphs?.[0]?.local ? LOCAL_DROP : 0)) * (line.scale ?? 1)) * k;
+                    // (A glyph of a style with glyphs that comes from a local font sits lower by LOCAL_DROP, as the map draws it: a `dy` of
+                    // its own in `sections`, so that the glyphs of a glyph file in the same line stay on the baseline; #4138.)
+                    const y = l.y + (lineMiddle(shaped, i) + EM * BASELINE * (line.scale ?? 1)) * k;
                     const x = l.x + (l.justify ?? src.justify) * (shaped.width - line.width) / 2 * k;
                     // Images inside the text sit on the line where a glyph would, one unit after its place, at their own size, as in the
                     // browser (see `iconQuads`).
@@ -1004,10 +1057,11 @@ export function svgParts(s: SVGScene): SVGParts {
         marks.push([L.id, body.length]);
         if (L.type === 'symbol') { if (airAt < 0 && byLayer.get(L.id)?.length && L.visible && zoom >= L.minzoom && zoom < L.maxzoom) airAt = body.length; symbols(byLayer.get(L.id) ?? [], L); byLayer.delete(L.id); continue; }
         if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom) continue;
-        if (L.type === 'heatmap' || L.type === 'color-relief') { s.skipped?.(L.id, L.type + ' layers'); continue; } // drawn by the client only for now
-        // (A `hillshade` layer is drawn as raster tiles, which the server shades, under the key `HILLSHADE` and its id; #3210.)
+        if (L.type === 'heatmap') { s.skipped?.(L.id, L.type + ' layers'); continue; } // drawn by the client only for now
+        // (A `hillshade` or `color-relief` layer is drawn as raster tiles, which the server computes, under the key `HILLSHADE` and its
+        // id; #3210, #647. The images of a color-relief layer have its opacity in their alpha.)
         op[0] = !L.p.opacity || L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
-        const p = L.p, opacity = op[0], image = L.type === 'raster' || L.type === 'hillshade', key = L.type === 'hillshade' ? HILLSHADE + L.id : L.source!;
+        const p = L.p, opacity = op[0], dem = L.type === 'hillshade' || L.type === 'color-relief', image = L.type === 'raster' || dem, key = dem ? HILLSHADE + L.id : L.source!;
         const uniform = !p.color || p.color.dd ? null : p.color.eval(zoom) as RGBA;
         if (L.type === 'line' && (p.pattern.dd || p.pattern.eval(zoom))) { s.skipped?.(L.id, 'line-pattern'); continue; } // a pattern along a line is not drawn in SVG output
         // (A fill or a fill-extrusion with an image pattern: the name of each batch, or of the layer.)
@@ -1163,7 +1217,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     // fraction of a pixel is drawn part covered on both sides, which showed a light line along each edge (#3210).
                     // In a view without bearing, the part of the tile that the clip keeps goes onto whole pixels: the neighbors share
                     // each rounded edge, and a device with 2 or 3 pixels for each pixel of the view draws no partial edge either.
-                    if (!pad && !tilt && !it.matrix[1] && !it.matrix[2]) {
+                    if (!tilt && !it.matrix[1] && !it.matrix[2]) {
                         const [x0, y0, x1, y1] = it.clip.map(v => v / Q), k = [0, 1].map(d => {
                             const a = it.matrix[d * 3] * Q, b = it.matrix[4 + d], lo = a * (d ? y0 : x0) + b, hi = a * (d ? y1 : x1) + b, f = (Math.round(hi) - Math.round(lo)) / (hi - lo);
                             return [a * f, Math.round(lo) - a * f * (d ? y0 : x0)];
@@ -1351,12 +1405,12 @@ export function svgParts(s: SVGScene): SVGParts {
                         const c = [0, 1, 2].map(k => (s0 ? mix(s0[o + k], s1![o + k], sk) / 255 : 1) * lc[k]);
                         return [sw, sw > 0 ? ` stroke="${hex(c)}" stroke-width="${num(sw)}"${alpha('stroke-opacity', (s0 ? mix(s0[o + 3], s1![o + 3], sk) / 255 : 1) * la)}` : ''] as const;
                     };
-                    const {coords, ringEnds, featEnds} = b.geom, mv = screenTranslate(p.translate.eval(zoom), p.translateAnchor.eval(zoom), tr.bearing), onMap = p.pitchAlign.eval(zoom) == 'map', vp = p.pitchScale.eval(zoom) != 'map';
+                    const {coords, ringEnds, featEnds} = b.geom, k = b.geom.half ? 0.5 : 1, mv = screenTranslate(p.translate.eval(zoom), p.translateAnchor.eval(zoom), tr.bearing), onMap = p.pitchAlign.eval(zoom) == 'map', vp = p.pitchScale.eval(zoom) != 'map';
                     for (let f = 0, r = 0; f < n; f++) {
                         const [col, a] = styleOf(f), [sw, stroke] = strokeOf(f), radius = (b.radius ? mix(b.radius[f], b.radius1?.[f], tw) : p.radius.eval(zoom)) + sw / 2;
                         if (a <= 0 && !stroke) { r = featEnds[f]; continue; }
                         for (; r < featEnds[f]; r++) {
-                            const i = ringEnds[r] - 1, tx = coords[i * 2], ty = coords[i * 2 + 1];
+                            const i = ringEnds[r] - 1, tx = coords[i * 2] * k, ty = coords[i * 2 + 1] * k;
                             if (tx < it.clip[0] || ty < it.clip[1] || tx >= it.clip[2] || ty >= it.clip[3]) continue;
                             // In a tilted view a circle is drawn at its point on the screen, larger nearer the camera unless circle-pitch-scale is "viewport".
                             // With circle-pitch-alignment "map" it lies on the ground: an ellipse that the Jacobian of the projection at its
@@ -1401,8 +1455,8 @@ export function svgParts(s: SVGScene): SVGParts {
                 box[0] -= pad; box[1] -= pad; box[2] += pad; box[3] += pad;
                 // The defaults of a first view, whose bytes are in the page, drop more than those of `renderToSVG` (the owner's decision
                 // in #3412): fills (and fill-extrusion) 3 and 8 pixels, lines 2 pixels. A value of the layer comes first.
-                const fv = s.firstView, line = L.type === 'line';
-                const minSize = (L.ssr?.minSize ?? (fv && !line ? 8 : 0.8)) * unitsPerPx, tol = (L.ssr?.simplify ?? (fv ? line ? 2 : 3 : 0.6)) * unitsPerPx;
+                const fv = s.firstView, coarse = s.coarse, line = L.type === 'line';
+                const minSize = (L.ssr?.minSize ?? (coarse && !line ? 8 : 0.8)) * unitsPerPx, tol = (L.ssr?.simplify ?? (coarse ? line ? 2 : 3 : 0.6)) * unitsPerPx;
                 const P = tilt ? (pts: number[], close: boolean) => cut(tr, it.id, pts, close, undefined, hide) : undefined;
                 // The pieces of a line with a gradient by their attributes, with the place in the gradient that orders them. The
                 // paths of each line are written (`gp`) before the next line, so that a line is drawn over the lines before it,
@@ -1437,13 +1491,15 @@ export function svgParts(s: SVGScene): SVGParts {
                     const look = (kt: number, kd: number) => {
                         const pat: number[] = [], wt = kt === 1 ? w : Math.max((w + 1) * kt - 1, w * kt / 4), gp0 = fill ? 0 : gapOf(f) * kt, sw = gp0 > 0 ? gp0 + 2 * wt : wt;
                         let da = '';
-                        if (dash) { for (const d of dash) { pat.push(d * Math.max(w, 0.5) * kd); da += (da ? ' ' : '') + num(pat[pat.length - 1]); } da = ` stroke-dasharray="${da}"`; }
-                        return [pat, da, wt, (c: string, a: number) => `stroke="${c}" stroke-width="${num(Math.max(sw - blur, sw / 4))}"${alpha('stroke-opacity', a)}${gp0 > 0 ? ` data-gap="${num(gp0)}"` : ''}`] as const;
+                        // (`sh`: line-dash-offset in pixels, as a stroke-dashoffset from 0 to the period. A value that grows moves the dashes toward the end of the line, #4362.)
+                        let sh = 0;
+                        if (dash) { for (const d of dash) { pat.push(d * Math.max(w, 0.5) * kd); da += (da ? ' ' : '') + num(pat[pat.length - 1]); } da = ` stroke-dasharray="${da}"`; const per = pat.reduce((t, v) => t + v, 0); sh = per > 0 ? ((-(p.dashOffset.dd ? 0 : p.dashOffset.eval(zoom)) * Math.max(w, 0.5) * kd) % per + per) % per : 0; }
+                        return [pat, da, wt, (c: string, a: number) => `stroke="${c}" stroke-width="${num(Math.max(sw - blur, sw / 4))}"${alpha('stroke-opacity', a)}${gp0 > 0 ? ` data-gap="${num(gp0)}"` : ''}`, sh] as const;
                     };
                     const single = fv && !dash, pieces = tr.pitch > 0 && !fill ? tiltPieces(tr, it.id, b, f, it.scale, dash ? dash.reduce((t, d) => t + d, 0) * Math.max(w, 0.5) / it.scale : 0, single) : null;
                     if (b.progress && L.ramp) {
                         // (One width for the whole line, the mean of its pieces.)
-                        const kt = pieces?.length ? r32(pieces.reduce((t, q) => t + q[3], 0) / pieces.reduce((t, q) => t + q[4], 0) / it.scale) : 1, [pat, da, , sk] = look(kt, kt);
+                        const kt = pieces?.length ? r32(pieces.reduce((t, q) => t + q[3], 0) / pieces.reduce((t, q) => t + q[4], 0) / it.scale) : 1, [pat, da, , sk, sh] = look(kt, kt);
                         wide = null;
                         // `line-gradient` (#3181): each ring is drawn in pieces of one color, at most 64 for the whole line and none
                         // shorter than 4 pixels, cut at the stops of a `step` gradient where they are far enough apart. The pieces
@@ -1479,10 +1535,10 @@ export function svgParts(s: SVGScene): SVGParts {
                                 if (steps) { const t = steps[idx(prog(e))]; e = t === undefined ? total : (t - from) / span * total; }
                                 if (!(total - e >= minLen)) e = total;
                                 const s = steps ? d : d && d - Math.min(lead, (d - c) / 2), t = prog((d + e) / 2), i = steps ? idx(t) - 1 : Math.round(t * 255), ra = ramp![i * 4 + 3];
-                                const cp = fc! > 'r' && (!d || e >= total) ? {half: fc! < 's' ? 0.01 : w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: '', x: (d ? 1 : 0) + (e < total ? 2 : 0), o: s * sc} : undefined;
+                                const cp = fc! > 'r' && (!d || e >= total) ? {half: fc! < 's' ? 0.01 : w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: '', x: (d ? 1 : 0) + (e < total ? 2 : 0), o: s * sc + sh} : undefined;
                                 const q = ringPath(part(s, steps && e < total ? e + 1 / sc : e), false, box, pu, 0, tol, cp, P), k0 = sk(hex([0, 1, 2].map(k => ramp![i * 4 + k] / ra)), ra / 255 * fo);
                                 const add = (key: string, d: string) => d && ra && gm.set(key, [gm.get(key)?.[0] ?? t, (gm.get(key)?.[1] ?? '') + d]);
-                                add(k0 + lj + (da ? da + ` stroke-dashoffset="${num(s * sc)}"` : ''), q);
+                                add(k0 + lj + (da ? da + ` stroke-dashoffset="${num(s * sc + sh)}"` : ''), q);
                                 add(k0 + (fc! < 's' ? ' stroke-linecap="round"' : ''), cp?.e ?? '');
                             }
                         });
@@ -1504,9 +1560,9 @@ export function svgParts(s: SVGScene): SVGParts {
                     const lc = (b.caps && !dash ? linecap(fc, dash) : '') + lj, grp = !!pieces && !single && pieces.length > 1 && a < 1 && !gapOf(f);
                     let fg = '';
                     for (const [kt, kd, geom] of pieces ?? [[1, 1, b.geom] as const]) {
-                        const [pat, da, wt, sk] = look(kt, kd);
-                        const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + set : ''}` : sk(col, grp ? 1 : a) + da + (grp ? '' : lc);
-                        const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
+                        const [pat, da, wt, sk, sh] = look(kt, kd);
+                        const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + set : ''}` : sk(col, grp ? 1 : a) + da + (sh ? ` stroke-dashoffset="${num(sh)}"` : '') + (grp ? '' : lc);
+                        const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: '', o: sh} : undefined;
                         // (A solid line without an offset is joined to the lines of its look below: `joins`.)
                         const d = turn <= 1 && !fill && !dash && !off && !grp && (!pieces || single) ? (gather(key, f), '')
                             : pieces && !single ? pathData({...b, geom}, 0, fill, box, pu, minSize, tol, cap, off, P) : pathData(b, f, fill, box, pu, minSize, tol, cap, off, P);

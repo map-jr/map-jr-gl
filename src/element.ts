@@ -12,6 +12,7 @@
  * event of the Vue component, for example `map-click`. Each one bubbles, and the element dispatches it whenever the
  * map fires it, so a listener on the document receives it too, whenever it was added.
  */
+import {whenVisible} from './page/visible.ts';
 import {makeMap, watchHover, type MapDescription, type MapInstance} from './page/host.ts';
 import {logError} from './page/map.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute, type AttributeKind} from './page/element-attributes.ts';
@@ -22,9 +23,9 @@ declare const __DEV__: boolean;
  * The fields of the description that are properties of the element, by the name of the property: `style` is
  * `mapStyle`. `nonce` is the property of every HTML element, and the callbacks are events (`onClick` is `map-click`).
  */
-const PROPERTIES = ['mapStyle', 'sources', 'layers', 'terrain', 'sky', 'light', 'transition', 'fonts', 'initialView', 'view', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState',
-    'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'loadingGrid', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'darkModeSelector', 'locale', 'padding', 'transformRequest', 'renderer', 'fontFamily', 'interactive', 'antialias', 'attribution', 'hash'] as const;
-type Field = Exclude<keyof MapDescription, 'style' | 'nonce' | 'onViewChange' | 'onClick' | 'onError' | 'onColorSchemeChange'> | 'mapStyle';
+const PROPERTIES = ['mapStyle', 'sources', 'layers', 'terrain', 'sky', 'light', 'transition', 'fonts', 'initialView', 'view', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'animations', 'follow',
+    'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'loadingGrid', 'scaleFactor', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'darkModeSelector', 'locale', 'padding', 'transformRequest', 'renderer', 'fontFamily', 'interactive', 'antialias', 'attribution', 'hash'] as const;
+type Field = Exclude<keyof MapDescription, 'style' | 'nonce' | 'onViewChange' | 'onClick' | 'onFeatureDrag' | 'onError' | 'onColorSchemeChange' | 'onFollowEnd'> | 'mapStyle';
 // (The type check fails here when the description gets a field that the list does not have.)
 true satisfies (Field extends typeof PROPERTIES[number] ? true : false);
 // (A homomorphic mapped type keeps the TSDoc of each field of the description.)
@@ -35,6 +36,12 @@ interface StyleProperty {
      * A new value after the map exists changes the style of the map, as `update` does.
      */
     mapStyle?: MapDescription['style'];
+    /**
+     * Whether the map starts when the element comes into the viewport, not when it is in the page. The attribute `start-on-visible`
+     * sets it. It is read when the map would start: a change after the map exists has no effect.
+     * @default false
+     */
+    startOnVisible?: boolean;
 }
 
 // (On a server there is no `HTMLElement`: the entry can be imported there, and it defines nothing.)
@@ -50,8 +57,15 @@ export class MapJrElement extends Base {
     private firstProp: unknown;
     private first: MapDescription['initialView'];
     private warned = new Set<string>();
+    private waiting: (() => void) | undefined;
+    private seen = false;
 
     static {
+        // (`startOnVisible` is the attribute `start-on-visible`.)
+        Object.defineProperty(this.prototype, 'startOnVisible', {
+            get(this: MapJrElement) { return this.hasAttribute('start-on-visible'); },
+            set(this: MapJrElement, on) { this.toggleAttribute('start-on-visible', !!on); },
+        });
         for (const k of PROPERTIES) Object.defineProperty(this.prototype, k, {
             get(this: MapJrElement) { return this.props[k]; },
             set(this: MapJrElement, v) { this.props[k] = v; this.changed(); },
@@ -98,7 +112,10 @@ export class MapJrElement extends Base {
             if (__DEV__) map ? this.warn(20826) : setTimeout(() => { if (this.isConnected && !this.made && !this.description().style) this.warn(10826); }, 1000);
             return;
         }
-        if (!map) return this.start(spec);
+        if (!map) {
+            if (this.hasAttribute('start-on-visible') && !this.seen) { this.waiting ??= whenVisible(this, () => { this.waiting = undefined; this.seen = true; this.flush(); }); return; }
+            return this.start(spec);
+        }
         // (`initialView` is read when the map is made: the view attributes that change move the map instead.)
         if (this.props.initialView === this.firstProp) spec.initialView = this.first;
         map.update(spec);
@@ -124,6 +141,9 @@ export class MapJrElement extends Base {
     }
 
     private end() {
+        this.waiting?.();
+        this.waiting = undefined;
+        this.seen = false;
         // (The map is destroyed first, so that a listener of `map-remove` gets the event.)
         this.made?.destroy();
         for (const stop of this.stops) stop();
@@ -161,7 +181,7 @@ export class MapJrElement extends Base {
         for (const k of PROPERTIES) { const v = this.props[k]; if (v !== undefined) out[k === 'mapStyle' ? 'style' : k] = v; }
         if (Object.keys(view).length || out.initialView) out.initialView = {...view, ...out.initialView as object};
         if (this.nonce) out.nonce = this.nonce;
-        return {...out, onViewChange: v => { this.emit('viewchange', v); }, onColorSchemeChange: v => { this.emit('colorschemechange', v); }, onClick: e => { this.emit('click', e); },
+        return {...out, onViewChange: v => { this.emit('viewchange', v); }, onColorSchemeChange: v => { this.emit('colorschemechange', v); }, onClick: e => { this.emit('click', e); }, onFeatureDrag: e => { this.emit('featuredrag', e); }, onFollowEnd: () => { this.emit('followend'); },
             // (An error goes to the console unless a listener of `map-error` calls `preventDefault()`, as for the event
             // `error` of `window`. The listeners cannot be counted: `{once: true}` and `removeEventListener` are not seen.)
             onError: (e: Error & {sourceId?: string}, {sourceId}) => { if (sourceId) e.sourceId = sourceId; if (this.emit('error', e)) logError(e); }} as MapDescription;

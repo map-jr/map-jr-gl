@@ -2,6 +2,7 @@
 // renderer). test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
 import {check} from './setup.mjs';
 import {readFileSync} from 'node:fs';
+import {browserName} from '../launch.mjs';
 
 export default async function labelQueries({page, mode}) {
     // `idle` comes after changed data is drawn, not before. With the engine on the main thread, a listener can read the
@@ -194,6 +195,45 @@ export default async function labelQueries({page, mode}) {
             check(`[main] text along four curvy lines on the ground at pitch 60 is placed where MapLibre GL JS places it, with renderer ${renderer} (#2942)`,
                 Array.isArray(curvyMl) && Array.isArray(ours) && curvyMl.every(n => n > 300) && ours.every((n, i) => Math.abs(n - curvyMl[i]) <= 0.12 * curvyMl[i]), JSON.stringify({ml: curvyMl, ours}));
         }
+        // Text along four sine lines of a flat map at pitch 0 (amplitudes of 0.5 to 2 degrees, the default `text-max-angle`) is
+        // placed where MapLibre GL JS places it (#1017). Two faults dropped labels of the most curved line: the points of the line
+        // were rounded to whole tile units before the turns under the text were added up, and the turns between the glyphs were
+        // tested again at each placement, which MapLibre GL JS does not do (it was 1 or 2 labels of the 4 of MapLibre GL JS). The
+        // labels of a line are counted by the points along the line, 2 for each tenth of a degree, where a query finds its text.
+        const sine = (lib, renderer) => page.evaluate(async ([lib, renderer]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:800px;height:600px'}));
+            const feats = [];
+            for (const [i, amp] of [0.5, 1, 1.5, 2].entries()) {
+                const c = [];
+                for (let k = 0; k <= 600; k++) { const x = -30 + k * 0.1; c.push([x, 12 - i * 8 + amp * Math.sin((x + 7.8) * 2 * Math.PI / 10.5)]); }
+                feats.push({type: 'Feature', properties: {i}, geometry: {type: 'LineString', coordinates: c}});
+            }
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 3.3, fadeDuration: 0, attributionControl: false, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
+                sources: {l: {type: 'geojson', data: {type: 'FeatureCollection', features: feats}}},
+                layers: [{id: 't', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line', 'symbol-spacing': 150, 'text-field': 'Main Street Avenue', 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], 'text-size': 16, 'text-pitch-alignment': 'map'}}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            await new Promise(r => setTimeout(r, 500));
+            const found = [];
+            for (const f of feats) {
+                let n = 0;
+                const pts = f.geometry.coordinates;
+                for (let k = 0; k < pts.length - 1; k++) for (let s = 0; s < 2; s++) {
+                    const a = m.project(pts[k]), b = m.project(pts[k + 1]), x = a.x + (b.x - a.x) * s / 2, y = a.y + (b.y - a.y) * s / 2;
+                    if (x >= 0 && y >= 0 && x <= 800 && y <= 600 && (await m.queryRenderedFeatures([x, y], {layers: ['t']})).length) n++;
+                }
+                found.push(n);
+            }
+            m.remove(); el.remove();
+            return found;
+        }, [lib, renderer]).catch(e => String(e));
+        const sineMl = await sine('ml', 'main');
+        for (const renderer of ['main', 'worker']) {
+            const ours = await sine('ours', renderer);
+            check(`[main] text along four sine lines of a flat map is placed where MapLibre GL JS places it, with renderer ${renderer} (#1017)`,
+                Array.isArray(sineMl) && Array.isArray(ours) && sineMl.every(n => n > 400) && ours.every((n, i) => Math.abs(n - sineMl[i]) <= 0.05 * sineMl[i]), JSON.stringify({ml: sineMl, ours}));
+        }
         // A query of text along a line finds it on the circles of its collision boxes, as MapLibre GL JS does, and not on the
         // corners of the squares around them: on a grid of points over a map of 1000 x 700 pixels at zoom 4, the points where
         // each library finds the label differ by a few at most, for a line in one tile and for a line that crosses the border
@@ -328,6 +368,55 @@ export default async function labelQueries({page, mode}) {
         });
         check('[main] queryRenderedFeatures finds a polygon whose text-field has a {token} on its label, with both renderers (#2324)',
             ['main', 'worker'].every(r => tokenLabel[r].join() === '1,0'), JSON.stringify(tokenLabel));
+        // A property that cannot become text (an object whose own "toString" and "valueOf" are not functions), read by a
+        // `{name}` token of text-field, gives that feature no text: the source is drawn, the map has no error event, and the
+        // page has no error (#4272). (The values: the circles found at the two points, the error events, the page errors.)
+        const badToken = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const out = {}, pageErrors = [], onError = e => pageErrors.push(String(e.message ?? e.reason?.message ?? e.reason));
+            addEventListener('error', onError); addEventListener('unhandledrejection', onError);
+            const warn = console.warn;
+            console.warn = () => {};
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+                const point = (x, o) => ({type: 'Feature', properties: {o}, geometry: {type: 'Point', coordinates: [x, 0]}});
+                const m = new mod.Map({container: el, renderer, center: [10, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [point(0, JSON.parse('{"toString": 1, "valueOf": 1}')), point(20, 'ok')]}}},
+                    layers: [{id: 'c', type: 'circle', source: 'p', paint: {'circle-radius': 6}}, {id: 't', type: 'symbol', source: 'p', layout: {'text-field': '{o}', 'text-size': 16, 'text-offset': [0, 2]}}]}});
+                const errors = [];
+                m.on('error', e => errors.push(String(e.error?.message ?? e.error)));
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const ask = async lng => (await m.queryRenderedFeatures(m.project([lng, 0]), {layers: ['c']})).length;
+                out[renderer] = [await ask(0), await ask(20), errors.join(' | ') || 0];
+                m.remove(); el.remove();
+            }
+            console.warn = warn;
+            removeEventListener('error', onError); removeEventListener('unhandledrejection', onError);
+            out.page = pageErrors.join(' | ') || 0;
+            return out;
+        });
+        check('[main] a {token} of text-field that reads a property that cannot become text leaves the source drawn, with no error, with both renderers (#4272)',
+            ['main', 'worker'].every(r => badToken[r].join() === '1,1,0') && badToken.page === 0, JSON.stringify(badToken));
+        // An icon with `icon-allow-overlap` whose text-field is a token that names a member of `Object.prototype` has no text,
+        // as the tiles draw it, and the query finds it on its icon (#4268). (The values: the features found on each icon.)
+        const protoToken = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const out = {}, tokens = ['{constructor}', '{__proto__}', '{toString}', '{hasOwnProperty}', '{missing}'];
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+                const m = new mod.Map({container: el, renderer, center: [20, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: Object.fromEntries(tokens.map((_, i) => [`p${i}`, {type: 'geojson', data: {type: 'Feature', properties: {i}, geometry: {type: 'Point', coordinates: [i * 10, 0]}}}])),
+                    layers: tokens.map((t, i) => ({id: `t${i}`, type: 'symbol', source: `p${i}`, layout: {'icon-image': 'dot', 'icon-allow-overlap': true, 'text-field': t}}))}});
+                m.addImage('dot', {width: 12, height: 12, data: new Uint8Array(12 * 12 * 4).map((_, j) => j % 4 === 1 || j % 4 === 3 ? 255 : 0)});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                out[renderer] = [];
+                for (let i = 0; i < tokens.length; i++) out[renderer].push((await m.queryRenderedFeatures(m.project([i * 10, 0]), {layers: [`t${i}`]})).length);
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[main] queryRenderedFeatures finds an icon whose text-field is {constructor}, {__proto__}, {toString} or {hasOwnProperty}, with both renderers (#4268)',
+            ['main', 'worker'].every(r => protoToken[r].join() === '1,1,1,1,1'), JSON.stringify(protoToken));
         // With `icon-optional`, the wide icon of B collides with the text of A and is hidden, and the text of B is shown. A
         // query at the point of A, under the hidden icon, finds only A, as MapLibre GL JS 6.17 does (#2089).
         const hiddenIcon = await page.evaluate(async () => {
@@ -423,6 +512,29 @@ export default async function labelQueries({page, mode}) {
             const diff = typeof ours === 'object' && typeof fittedMl === 'object' ? ours.found.filter(x => !fittedMl.found.includes(x)).length + fittedMl.found.filter(x => !ours.found.includes(x)).length : -1;
             check(`[main] queryRenderedFeatures finds a fitted icon at pitch 60 on the box of icon-text-fit, as MapLibre GL JS does, with renderer ${renderer} (#3036)`,
                 typeof fittedMl === 'object' && fittedMl.side && ours.side && fittedMl.n > 20 && diff >= 0 && diff <= 0.15 * fittedMl.n, JSON.stringify({ml: [fittedMl.n, fittedMl.side], ours: [ours.n, ours.side], diff}));
+        }
+        // `icon-text-fit-padding` is not multiplied by `icon-size`, as in MapLibre GL JS: with `icon-size: 3` and a padding of 30, the
+        // fitted icon of an image of 20 x 10 around the text "A" has the width that MapLibre GL JS gives it, within 3 px (#4200).
+        const fitSpan = (lib, renderer) => page.evaluate(async ([lib, renderer]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 3, fadeDuration: 0, attributionControl: false, style: {version: 8,
+                sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                layers: [{id: 't', type: 'symbol', source: 'p', layout: {'text-field': 'A', 'icon-image': 'a', 'icon-text-fit': 'both', 'icon-text-fit-padding': [30, 30, 30, 30], 'icon-size': 3}}]}});
+            m.addImage('a', {width: 20, height: 10, data: new Uint8Array(20 * 10 * 4).fill(255)});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+            const c = m.project([0, 0]);
+            let lo = Infinity, hi = -Infinity;
+            for (let dx = -250; dx <= 250; dx += 2) if ((await m.queryRenderedFeatures([c.x + dx, c.y], {layers: ['t']})).length) { lo = Math.min(lo, dx); hi = Math.max(hi, dx); }
+            m.remove(); el.remove();
+            return hi - lo;
+        }, [lib, renderer]).catch(e => String(e));
+        const fitSpanMl = await fitSpan('ml', 'main');
+        for (const renderer of ['main', 'worker']) {
+            const ours = await fitSpan('ours', renderer);
+            check(`[main] a fitted icon with icon-size 3 does not scale icon-text-fit-padding by it, as in MapLibre GL JS, with renderer ${renderer} (#4200)`,
+                typeof ours === 'number' && typeof fitSpanMl === 'number' && fitSpanMl > 40 && Math.abs(ours - fitSpanMl) <= 3, JSON.stringify({ml: fitSpanMl, ours}));
         }
         // Of two icons without text whose boxes collide, the hidden one is not found, at its own point or over the whole
         // view: MapLibre GL JS finds only placed symbols (#2181).
@@ -661,9 +773,12 @@ export default async function labelQueries({page, mode}) {
             Object.values(globeTop).every(r => r.all.join() === '45,60' && r.atPoint === 1 && r.corner < 60), JSON.stringify(globeTop));
         // On the globe each corner of an icon on the ground goes through the sphere at its own place, as in MapLibre GL JS
         // 6.17 (served at /ml/): a red icon of 40 pixels off the center has the width and the height of MapLibre's within
-        // 1.5 pixels (2 and 3 pixels more with one frame at the anchor, #2194). With `icon-offset` neither has the
+        // 1 pixel (2 and 3 pixels more with one frame at the anchor, #2194). With `icon-offset` neither has the
         // perspective ratio (MapLibre's `u_is_offset`). Without it the icon is larger on the ground by the ratio, also at
-        // pitch 0 (it was 4 to 6 pixels smaller without the ratio, #2012).
+        // pitch 0 (it was 4 to 6 pixels smaller without the ratio, #2012). (The width and the height are those of a
+        // rectangle with the spread of the red, which each pixel adds by how much of it is red: the bound of the pixels
+        // above a threshold of red grew by 2 pixels when one pixel of the antialiased edge crossed the threshold, with the
+        // icon within 0.06 pixel of MapLibre's, #4579.)
         const globeIcon = await page.evaluate(async () => {
             const out = {};
             for (const lib of ['ml', 'mjr']) for (const at of [[60, 45], [-50, 50]]) for (const offset of [true, false]) {
@@ -679,18 +794,20 @@ export default async function labelQueries({page, mode}) {
                 await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
                 const bmp = await createImageBitmap(await new Promise(r => m.getCanvas().toBlob(r))), k = bmp.width / 512, c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d');
                 c.drawImage(bmp, 0, 0);
-                const d = c.getImageData(0, 0, bmp.width, bmp.height).data, box = [Infinity, Infinity, -Infinity, -Infinity];
+                const d = c.getImageData(0, 0, bmp.width, bmp.height).data;
+                let n = 0, sx = 0, sy = 0, sxx = 0, syy = 0;
                 for (let y = 0; y < bmp.height; y++) for (let x = 0; x < bmp.width; x++) {
-                    const i = (y * bmp.width + x) * 4;
-                    if (d[i] > 200 && d[i + 1] < 100 && d[i + 2] < 100) box.splice(0, 4, Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x + 1), Math.max(box[3], y + 1));
+                    const i = (y * bmp.width + x) * 4, a = Math.min(1, Math.max(0, (d[i] - d[i + 1]) / 255));
+                    n += a; sx += a * x; sy += a * y; sxx += a * x * x; syy += a * y * y;
                 }
-                out[`${lib} ${at}${offset ? ' offset' : ''}`] = [(box[2] - box[0]) / k, (box[3] - box[1]) / k];
+                // (A rectangle of width w has the variance w² / 12 across it.)
+                out[`${lib} ${at}${offset ? ' offset' : ''}`] = [Math.sqrt(12 * (sxx / n - (sx / n) ** 2)) / k, Math.sqrt(12 * (syy / n - (sy / n) ** 2)) / k].map(v => Math.round(v * 100) / 100);
                 m.remove(); el.remove();
             }
             return out;
         });
-        check('[main] on the globe an icon on the ground off the center has the width and the height of MapLibre GL JS within 1.5 pixels, with and without icon-offset (#2194, #2012)',
-            ['60,45', '-50,50', '60,45 offset', '-50,50 offset'].every(at => globeIcon['ml ' + at].every((v, i) => v > 10 && Math.abs(v - globeIcon['mjr ' + at][i]) <= 1.5)), JSON.stringify(globeIcon));
+        check('[main] on the globe an icon on the ground off the center has the width and the height of MapLibre GL JS within 1 pixel, with and without icon-offset (#2194, #2012)',
+            ['60,45', '-50,50', '60,45 offset', '-50,50 offset'].every(at => globeIcon['ml ' + at].every((v, i) => v > 10 && Math.abs(v - globeIcon['mjr ' + at][i]) <= 1)), JSON.stringify(globeIcon));
         // On the globe at pitch 0 an icon that faces the viewer far from the center is smaller by the perspective ratio, as in
         // MapLibre GL JS 6.17: a red icon of 40 pixels 55 degrees from the center is 37 × 36 pixels there. Without the ratio it
         // was 40 × 40 (#2201). It is so with both renderers and for an icon that needs no place among the labels
@@ -896,11 +1013,12 @@ export default async function labelQueries({page, mode}) {
         });
         check('[compat] while the camera zooms in, a symbol layer shows a quarter of a level past its minzoom or when the camera stops, and not at its minzoom, with both renderers (#3057)',
             ['main', 'worker'].every(r => minzoomWait[r].far.first >= 15.25 && minzoomWait[r].far.atRest && minzoomWait[r].near.first === null && minzoomWait[r].near.atRest), JSON.stringify(minzoomWait));
-        // A tile of the deepest level of its source is built again for each whole level that a zoom reaches, while the
-        // zoom goes on, as MapLibre GL JS loads the tile of that level. Before, it kept the labels of the level of the start
-        // until the camera stopped, and the placement during a zoom of Liberty differed from the one at rest by 60 labels
-        // (#3067). The source has `maxzoom` 14, and the layer `deep` (minzoom 16) is in the tiles built for 15 and up only:
-        // its red icon is read from the canvas in each `render` event of a zoom from 14.5 to 16.8.
+        // A tile of the deepest level of its source is built for the next level during a zoom, but the new build is shown only
+        // once the zoom has been still for a moment (`CONTOUR_WAIT`, 250 ms), so that the labels do not swap at each level of
+        // a fast zoom (#4292; MapLibre GL JS shows each level at once, #3067 is the gap that remains). It is then shown at once,
+        // not built after the stop. The source has `maxzoom` 14, and the layer `deep` (minzoom 16) is in the tiles built for
+        // 15 and up only: its red icon is read from the canvas in each `render` event of a zoom from 14.5 to 16.8, and then
+        // until the first frame that shows it after the camera has stopped.
         const levelBuilt = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const out = {};
@@ -915,19 +1033,21 @@ export default async function labelQueries({page, mode}) {
                 for (let i = 0; i < red.length; i += 4) red.set([255, 0, 0, 255], i);
                 m.addImage('red', {width: 40, height: 40, data: red});
                 await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
-                let moving = true;
+                let moving = true, atRest;
                 const shown = [];
-                m.on('render', () => { const c = m.getCanvas(); pad.drawImage(c, c.width / 2, c.height / 2, 1, 1, 0, 0, 1, 1); if (moving && pad.getImageData(0, 0, 1, 1).data[1] < 230) shown.push(+m.getZoom().toFixed(3)); });
+                m.on('render', () => { const c = m.getCanvas(); pad.drawImage(c, c.width / 2, c.height / 2, 1, 1, 0, 0, 1, 1); if (pad.getImageData(0, 0, 1, 1).data[1] < 230) { if (moving) shown.push(+m.getZoom().toFixed(3)); else atRest ??= performance.now(); } });
                 const ended = new Promise(r => m.once('moveend', r));
                 m.easeTo({zoom: 16.8, duration: 2000, easing: t => t});
                 await ended; moving = false;
-                out[renderer] = shown[0] ?? null;
+                const stopped = performance.now();
+                for (let i = 0; i < 60 && atRest === undefined; i++) await new Promise(r => setTimeout(r, 50));
+                out[renderer] = {during: shown[0] ?? null, after: atRest === undefined ? null : Math.round(atRest - stopped)};
                 m.remove(); el.remove();
             }
             return out;
         });
-        check('[compat] while the camera zooms past the maxzoom of a source, a symbol layer of a deeper minzoom shows before the zoom stops, with both renderers (#3067)',
-            ['main', 'worker'].every(r => levelBuilt[r] >= 16.25 && levelBuilt[r] < 16.8), JSON.stringify(levelBuilt));
+        check('[compat] while the camera zooms past the maxzoom of a source, the build of the next level is not shown, and it is shown within 700 ms of the stop, with both renderers (#4292)',
+            ['main', 'worker'].every(r => levelBuilt[r].during === null && levelBuilt[r].after !== null && levelBuilt[r].after < 700), JSON.stringify(levelBuilt));
         // A label with an icon and text on a curved line draws both, as MapLibre GL JS does: the icon at the anchor and
         // the text bent along the line (#1732). The line is an arc of about 180 pixels radius with the label at its top
         // (`line-center`), inside one tile so that no tile cuts it, and the ends of the text are lower on the screen than its middle.
@@ -1037,6 +1157,9 @@ export default async function labelQueries({page, mode}) {
         };
         await page.route(/\/test-glyphs-1796\//, route => { const m = /\/test-glyphs-1796\/([^/]+)\/(\d+-\d+)\.pbf/.exec(route.request().url()); return m ? route.fulfill({status: 200, contentType: 'application/x-protobuf', body: boxGlyphs(decodeURIComponent(m[1]), m[2])}) : route.abort(); });
         // The ink of a map that draws `layout` for `feature`, in a 400 x 300 container: the number of lines of ink, and the box of the ink.
+        // A line of ink ends at three empty rows or more: a font can leave one or two empty rows between a Thai letter and the mark
+        // above it (one row with the font of macOS, which made "ถนนสายหลัก" two lines in both libraries, #3925), and the lines of a
+        // label at size 24 are at least 8 rows apart.
         // (`glyphs` names the route of the glyph files.)
         const inkOf = async (lib, feature, layout, glyphs = 'test-glyphs-1796') => {
             await page.evaluate(async ([lib, feature, layout, glyphs]) => {
@@ -1056,7 +1179,7 @@ export default async function labelQueries({page, mode}) {
                 c.drawImage(bmp, 0, 0);
                 const d = c.getImageData(0, 0, bmp.width, bmp.height).data, rows = new Set(); let x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1;
                 for (let i = 0; i < d.length; i += 4) if (d[i] > 128) { const x = i / 4 % bmp.width, y = Math.floor(i / 4 / bmp.width); rows.add(y); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-                let lines = 0; for (const y of rows) if (!rows.has(y - 1)) lines++;
+                let lines = 0; for (const y of rows) if (![1, 2, 3].some(k => rows.has(y - k))) lines++;
                 window.inkMap.remove(); window.inkEl.remove();
                 return {lines, x0, x1, y0, y1};
             }, shot);
@@ -1065,13 +1188,19 @@ export default async function labelQueries({page, mode}) {
         const along = {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[20, 0], [70, 0]]}};
         const centerX = r => (r.x0 + r.x1) / 2;
         const hebrew = 'שלום עולם שלום עולם שלום עולם שלום עולם', thai = 'ถนนสายหลักกรุงเทพมหานครประเทศไทย';
-        // Hebrew that wraps: both libraries break it into several lines inside the width, around the same center. EXPECTED DIFFERENCE:
-        // the widths of the lines come from a browser font here and from the glyph file in MapLibre GL JS, so the numbers of lines can differ.
+        // Hebrew that wraps: both libraries break it into the same lines, at the same place. This library draws Hebrew with the font of
+        // the browser for the family "Box", and with a font of the system the widths of the lines, and so their number and the box,
+        // depend on the machine (one line was 150 pixels wide on macOS and Windows, #3924). So the page has a web font "Box" for this
+        // check whose Hebrew letters are the boxes of the glyph file, with its advances (test/fixtures/square-font.mjs): both
+        // libraries then measure the same widths, and the lines and the box of the ink are those of MapLibre GL JS.
+        const {hebrewBoxFont} = await import('../fixtures/square-font.mjs');
+        await page.evaluate(async b64 => { const face = window.boxFace = new FontFace('Box', Uint8Array.from(atob(b64), c => c.charCodeAt(0))); await face.load(); document.fonts.add(face); }, hebrewBoxFont('Box').toString('base64'));
         const wrap = {'text-field': hebrew, 'text-max-width': 6, 'text-anchor': 'center'};
         const hebrewWrapOurs = await inkOf('ours', point, wrap), hebrewWrapMl = await inkOf('ml', point, wrap);
-        const tall = r => r.y1 - r.y0 > 40, inside = r => r.x1 - r.x0 <= 6 * 24 + 4;
-        check('[main] Hebrew text that wraps breaks into several lines inside "text-max-width" around the same center as in MapLibre GL JS (the number of lines differs: a browser font, #1796)',
-            tall(hebrewWrapMl) && tall(hebrewWrapOurs) && inside(hebrewWrapMl) && inside(hebrewWrapOurs) && Math.abs(centerX(hebrewWrapOurs) - centerX(hebrewWrapMl)) <= 4 && Math.abs((hebrewWrapOurs.y0 + hebrewWrapOurs.y1) / 2 - (hebrewWrapMl.y0 + hebrewWrapMl.y1) / 2) <= 4, JSON.stringify({hebrewWrapOurs, hebrewWrapMl}));
+        await page.evaluate(() => { document.fonts.delete(window.boxFace); delete window.boxFace; });
+        const tall = r => r.y1 - r.y0 > 40;
+        check('[main] Hebrew text that wraps breaks into the lines of MapLibre GL JS inside "text-max-width", at the same place, with a font of the advances of the glyph file (#1796, #3924)',
+            hebrewWrapMl.lines === 3 && hebrewWrapOurs.lines === hebrewWrapMl.lines && hebrewWrapMl.x1 - hebrewWrapMl.x0 <= 6 * 24 && ['x0', 'x1', 'y0', 'y1'].every(k => Math.abs(hebrewWrapOurs[k] - hebrewWrapMl[k]) <= 2), JSON.stringify({hebrewWrapOurs, hebrewWrapMl}));
         // One label along a line: drawn once, around the same center of the line (the label of MapLibre GL JS is 10 pixels high and this one is a browser font).
         const oneLabel = (a, b) => a.lines === 1 && b.lines === 1 && Math.abs(centerX(a) - centerX(b)) <= 4 && Math.abs((a.y0 + a.y1) / 2 - (b.y0 + b.y1) / 2) <= 6 && Math.abs((a.x1 - a.x0) - (b.x1 - b.x0)) <= 30;
         const lineHebrew = {'symbol-placement': 'line', 'text-field': 'שלום עולם'}, lineThai = {'symbol-placement': 'line', 'text-field': 'ถนนสายหลัก'};
@@ -1092,7 +1221,11 @@ export default async function labelQueries({page, mode}) {
         // (2.6 pixels at size 72). The top and the bottom of the ink are where MapLibre GL JS draws them, within 1 pixel (#4027).
         const cjk = {'text-field': '中国', 'text-size': 72, 'text-font': ['Open Sans Semibold']};
         const cjkOurs = await inkOf('ours', point, cjk, 'test-glyphs-2942'), cjkMl = await inkOf('ml', point, cjk, 'test-glyphs-2942');
-        check('[main] CJK text drawn from a local font in a style with glyphs has the height of MapLibre GL JS, within 1 pixel (#4027)',
-            cjkMl.lines === 1 && cjkMl.y1 - cjkMl.y0 > 40 && Math.abs(cjkOurs.y0 - cjkMl.y0) <= 1 && Math.abs(cjkOurs.y1 - cjkMl.y1) <= 1, JSON.stringify({cjkOurs, cjkMl}));
+        // Firefox on Windows draws the text 2 pixels lower (y 191 here, 189 in MapLibre GL JS; #4182). This library rasterizes a
+        // local glyph at 24 px and MapLibre GL JS at 48 px, so at size 72 one pixel of the raster is 3 pixels on the screen, and
+        // the rasterizer of that browser adds a row at 24 px. The other browsers and systems keep 1 pixel.
+        const cjkTolerance = process.platform === 'win32' && browserName === 'firefox' ? 2 : 1;
+        check(`[main] CJK text drawn from a local font in a style with glyphs has the height of MapLibre GL JS, within ${cjkTolerance} pixel${cjkTolerance > 1 ? 's' : ''} (#4027)`,
+            cjkMl.lines === 1 && cjkMl.y1 - cjkMl.y0 > 40 && Math.abs(cjkOurs.y0 - cjkMl.y0) <= cjkTolerance && Math.abs(cjkOurs.y1 - cjkMl.y1) <= cjkTolerance, JSON.stringify({cjkOurs, cjkMl}));
     }
 }

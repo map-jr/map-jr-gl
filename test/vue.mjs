@@ -136,8 +136,8 @@ const view = ref(${JSON.stringify(view)}), data = ref(${JSON.stringify(pins.data
 const tone = ref('#fff'), arrow = ref(true), twin = ref(false), full = ref(true), radius = ref(2);
 // (A component inside the SVG of an image: its own change must reach the map.)
 const Dot = {render: () => h('circle', {cx: 4, cy: 4, r: radius.value})};
-const t = window.t = {view, data, pinLayers, layers, images, tone, arrow, twin, full, radius, moves: [], asked: [], clicks: [], hovers: [], loads: 0, order: [], views: 0, map: ref(null), mode: ref('none'), many: ref(false), gone: ref(false), pin: ref([-74.0065, 40.7085]), tip: ref(true), closed: 0, home: ref([-74.01, 40.705]), dragged: [], projection: ref(null)};
-const make = (create, ssr) => create({render: () => h('div', {id: 'frame', style: 'width:800px;height:500px'}, [h(MapJr, {ref: t.map, mapStyle: style, controls: [navigation(), scale({position: 'bottom-left'})], ...(ssr ? {initialView: view.value, ...(ssr === 'svg' ? {ssr: {width: 800, height: 500}} : {})} : {view: view.value, 'onUpdate:view': v => { t.views++; view.value = v; }, interactiveLayers: layers.value, onClick: e => t.clicks.push(e), onHover: e => t.hovers.push(e)}), data: data.value, layers: pinLayers.value, images: images.value, projection: t.projection.value, attribution: false, onLoad: host => { t.loads++; t.loadHost = host; t.order.push('load:' + t.map.value.state.get().idle); }, onIdle: () => t.order.push('idle'), onMoveend: e => t.moves.push(e.type + ' ' + typeof e.target.state.get().view.zoom),
+const t = window.t = {view, data, pinLayers, layers, images, tone, arrow, twin, full, radius, moves: [], asked: [], clicks: [], drags: [], hovers: [], loads: 0, order: [], views: 0, map: ref(null), mode: ref('none'), many: ref(false), gone: ref(false), pin: ref([-74.0065, 40.7085]), tip: ref(true), closed: 0, home: ref([-74.01, 40.705]), dragged: [], projection: ref(null)};
+const make = (create, ssr) => create({render: () => h('div', {id: 'frame', style: 'width:800px;height:500px'}, [h(MapJr, {ref: t.map, mapStyle: style, controls: [navigation(), scale({position: 'bottom-left'})], ...(ssr ? {initialView: view.value, ...(ssr === 'svg' ? {ssr: {width: 800, height: 500}} : {})} : {view: view.value, 'onUpdate:view': v => { t.views++; view.value = v; }, interactiveLayers: layers.value, onClick: e => t.clicks.push(e), onFeaturedrag: e => t.drags.push(e.phase + ':' + e.id + ':' + e.layer), onHover: e => t.hovers.push(e)}), data: data.value, layers: pinLayers.value, images: images.value, projection: t.projection.value, attribution: false, onLoad: host => { t.loads++; t.loadHost = host; t.order.push('load:' + t.map.value.state.get().idle); }, onIdle: () => t.order.push('idle'), onMoveend: e => t.moves.push(e.type + ' ' + typeof e.target.state.get().view.zoom),
   // An image that the style asks for and the map does not have: the application adds it to the prop images.
   onStyleimagemissing: e => { t.asked.push(e.id); if (!images.value[e.id]) images.value[e.id] = '<svg viewBox="0 0 4 4"><rect width="4" height="4"/></svg>'; }}, ssr ? undefined : {default: () => (t.renders = (t.renders ?? 0) + 1, [h(MapOverlay, {lngLat: t.pin.value, anchor: 'bottom', 'data-own': '', class: 'own-class', style: 'color: rgb(255, 0, 0)'}, () => h('b', {id: 'own-pin'}, 'here')), arrow.value ? h(MapImage, {name: 'arrow', params: ['color']}, {default: ({color}) => h('svg', {viewBox: '0 0 8 8'}, [h('path', {d: 'M4 0 8 8 0 8z', fill: color, stroke: tone.value})])}) : null, twin.value ? h(MapImage, {name: 'arrow'}, () => h('svg', {viewBox: '0 0 8 8'}, [h('path', {d: 'M4 0 8 8 0 8z'})])) : null,
   h(MapImage, {name: 'maybe'}, () => full.value ? h('svg', {viewBox: '0 0 8 8'}, [h('style', 'p{color:rgb(1,2,3)}'), h('rect', {id: 'in-image', width: 8, height: 8})]) : null),
@@ -392,6 +392,15 @@ try {
     await page.mouse.click(400, 250); await page.waitForTimeout(600);
     const click = await page.evaluate(() => ({clicks: window.t.clicks.length, features: Array.isArray(window.t.clicks[0]?.features)}));
     check('browser: a click is an event of the component, with the features there', click.clicks === 1 && click.features, JSON.stringify(click));
+    // A draggable entry of `interactiveLayers` and the event `featuredrag` (#4875): a drag of the pin (at the center of the map) emits
+    // start, move and end, and the map does not pan.
+    const pin = await page.evaluate(async () => { const t = window.t, h = t.map.value; t.data.value = {pins: {type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {color: '#d00'}, geometry: {type: 'Point', coordinates: h.state.get().view.center}}]}}; t.pinLayers.value = [{id: 'pins', type: 'circle', source: 'pins', paint: {'circle-radius': 20}}]; t.layers.value = [{layer: 'pins', draggable: true}]; await new Promise(r => setTimeout(r, 1000)); const p = h.project(h.state.get().view.center); return p; });
+    const center = await page.evaluate(() => window.t.map.value.state.get().view.center.join());
+    await page.mouse.move(pin.x, pin.y); await page.mouse.down(); await page.mouse.move(pin.x + 30, pin.y, {steps: 5}); await page.mouse.move(pin.x + 60, pin.y, {steps: 5}); await page.mouse.up();
+    await page.waitForTimeout(600);
+    const dragged = await page.evaluate(() => ({drags: window.t.drags, center: window.t.map.value.state.get().view.center.join()}));
+    check('browser: a draggable entry of interactiveLayers emits featuredrag with start, move and end, and the map does not pan', dragged.drags[0]?.startsWith('start:') && dragged.drags.at(-1)?.startsWith('end:') && dragged.drags.every(d => d.endsWith(':pins')) && dragged.center === center, JSON.stringify({dragged, center}));
+    await page.evaluate(() => { window.t.layers.value = ['water', 'park', 'building']; });
     // `interactive` as an object (#2412): the prop takes `{scrollZoom: false}` as well as a boolean.
     await page.evaluate(async () => {
         const {createApp, h, ref} = await import('vue'), {MapJr} = await import('/dist/vue.js');
@@ -401,14 +410,31 @@ try {
         window.g = {gestures, map};
         await new Promise(r => { const i = setInterval(() => { if (map.value?.state.get().idle) { clearInterval(i); r(); } }, 100); });
     });
-    const gz = () => page.evaluate(() => window.g.map.value.state.get().view.zoom), gc = () => page.evaluate(() => window.g.map.value.state.get().view.center);
-    const gWheel = async () => { const z = await gz(); await page.mouse.move(450, 300); await page.mouse.wheel(0, -300); await page.waitForTimeout(900); return Math.abs(await gz() - z) > 0.05; };
-    const gDrag = async () => { const [x, y] = await gc(); await page.mouse.move(450, 300); await page.mouse.down(); await page.mouse.move(600, 400, {steps: 8}); await page.mouse.up(); await page.waitForTimeout(500); const [x2, y2] = await gc(); return Math.abs(x - x2) + Math.abs(y - y2) > 1e-5; };
-    const objectOff = {wheel: await gWheel(), drag: await gDrag()};
-    await page.evaluate(() => { window.g.gestures.value = {dragPan: false}; }); await page.waitForTimeout(300);
-    const dragOff = {wheel: await gWheel(), drag: await gDrag()};
-    await page.evaluate(() => { window.g.gestures.value = true; }); await page.waitForTimeout(300);
-    const allOn = {wheel: await gWheel(), drag: await gDrag()};
+    // (Each gesture starts from an idle map. In headed Firefox under load, the thread of the engine worker can stop
+    // for 2 s after a frame while the map is not idle, outside the code of the map, and a wheel in that time zooms when
+    // the thread runs again (#4239). So a gesture that must move the map is waited for until the view changes. A gesture
+    // that must not move it gets a fixed time, because a handler that is off sends nothing to the engine.)
+    const gIdle = () => page.waitForFunction(() => window.g.map.value.state.get().idle, null, {polling: 50, timeout: 20000}).catch(() => {});
+    // (How far the view is from `from`: the zoom for a wheel, the center for a drag.)
+    const gFar = ([key, from, limit]) => { const v = window.g.map.value.state.get().view; return (key === 'zoom' ? Math.abs(v.zoom - from.zoom) : Math.abs(v.center[0] - from.center[0]) + Math.abs(v.center[1] - from.center[1])) > limit; };
+    const gMoved = async (args, expect, rest) => {
+        if (!expect) { await page.waitForTimeout(rest); return page.evaluate(gFar, args); }
+        return page.waitForFunction(gFar, args, {polling: 50, timeout: 6000}).then(() => true, () => false);
+    };
+    const gView = () => page.evaluate(() => window.g.map.value.state.get().view);
+    const gWheel = async expect => { await gIdle(); const from = await gView(); await page.mouse.move(450, 300); await page.mouse.wheel(0, -300); return gMoved(['zoom', from, 0.05], expect, 900); };
+    const gDrag = async expect => { await gIdle(); const from = await gView(); await page.mouse.move(450, 300); await page.mouse.down(); await page.mouse.move(600, 400, {steps: 8}); await page.mouse.up(); return gMoved(['center', from, 1e-5], expect, 500); };
+    // (The prop has reached the map when its handlers say so.)
+    const gSet = (value, wheel, drag) => page.evaluate(async ([v, w, d]) => {
+        window.g.gestures.value = v;
+        const m = window.g.map.value._map;
+        for (let i = 0; i < 250 && (m.scrollZoom.isEnabled() !== w || m.dragPan.isEnabled() !== d); i++) await new Promise(r => setTimeout(r, 20));
+    }, [value, wheel, drag]);
+    const objectOff = {wheel: await gWheel(false), drag: await gDrag(true)};
+    await gSet({dragPan: false}, true, false);
+    const dragOff = {wheel: await gWheel(true), drag: await gDrag(false)};
+    await gSet(true, true, true);
+    const allOn = {wheel: await gWheel(true), drag: await gDrag(true)};
     await page.evaluate(() => document.querySelector('#gestures').remove());
     check('browser: the prop interactive takes an object of gestures: {scrollZoom: false} stops the wheel and keeps the drag, {dragPan: false} the reverse, and true turns both on (#2412)',
         !objectOff.wheel && objectOff.drag && dragOff.wheel && !dragOff.drag && allOn.wheel && allOn.drag, JSON.stringify({objectOff, dragOff, allOn}));
@@ -416,6 +442,52 @@ try {
     for (const [x, y] of [[450, 300], [300, 200], [600, 400], [200, 450], [700, 150]]) { await page.mouse.move(x, y); await page.waitForTimeout(400); }
     const hovered = await page.evaluate(() => { const h = window.t.hovers.find(e => e.features?.length); return {count: window.t.hovers.length, features: !!h, point: typeof h?.point?.x === 'number' && typeof h.point.y === 'number', lngLat: h?.lngLat?.length === 2, array: Array.isArray(window.t.hovers[0])}; });
     check('browser: the event hover has the features and the position of the pointer, not the array of features', hovered.features && hovered.point && hovered.lngLat && !hovered.array, JSON.stringify(hovered));
+    // `startOnVisible`: a map in the browser waits for the viewport, and starts when the page scrolls to it (#4743). The element
+    // is 3000 px below the top, so it is out of the viewport at the mount.
+    const lazy = await page.evaluate(async () => {
+        const {createApp, h} = await import('vue'), {MapJr} = await import('/dist/vue.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+        const spacer = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;top:3000px;left:0;width:200px;height:150px'}));
+        const props = {mapStyle: '/style.json', attribution: false, startOnVisible: true, onLoad: () => { window.lazyLoaded = true; }};
+        const app = createApp({render: () => h(MapJr, props)});
+        app.mount(spacer);
+        await wait(1500);
+        const before = {canvas: !!spacer.querySelector('canvas'), loaded: !!window.lazyLoaded};
+        spacer.scrollIntoView();
+        const start = performance.now();
+        while (!spacer.querySelector('canvas') && performance.now() - start < 10000) await wait(50);
+        const after = !!spacer.querySelector('canvas');
+        app.unmount(); spacer.remove();
+        // Unmounted before it was visible: no map is made.
+        const hidden = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;top:6000px;left:0;width:200px;height:150px'}));
+        const gone = createApp({render: () => h(MapJr, props)});
+        gone.mount(hidden);
+        await wait(200);
+        gone.unmount();
+        hidden.scrollIntoView();
+        await wait(500);
+        const late = hidden.querySelector('canvas') !== null;
+        hidden.remove(); window.scrollTo(0, 0);
+        return {before, after, late};
+    });
+    check('browser: the prop startOnVisible starts no map until the element is in the viewport, then starts it, and an unmounted component starts none (#4743)',
+        !lazy.before.canvas && !lazy.before.loaded && lazy.after && !lazy.late, JSON.stringify(lazy));
+    // The same option of the Svelte action `mapJr`: `ready` is not called before the element is in the viewport (#4743).
+    const action = await page.evaluate(async () => {
+        const {mapJr} = await import('/dist/svelte.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+        const node = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;top:3000px;left:0;width:200px;height:150px'}));
+        let ready = 0;
+        const handle = mapJr(node, {description: {style: '/style.json', attribution: false}, ready: () => { ready++; }, startOnVisible: true});
+        await wait(1000);
+        const before = {ready, canvas: !!node.querySelector('canvas')};
+        node.scrollIntoView();
+        const start = performance.now();
+        while (!ready && performance.now() - start < 10000) await wait(50);
+        const after = {ready, canvas: !!node.querySelector('canvas')};
+        handle.destroy(); node.remove(); window.scrollTo(0, 0);
+        return {before, after};
+    });
+    check('browser: the option startOnVisible of the Svelte action mapJr makes the map when the element is in the viewport and not before (#4743)',
+        action.before.ready === 0 && !action.before.canvas && action.after.ready === 1 && action.after.canvas, JSON.stringify(action));
     // The event `error`: a component with a listener gets each error; without a listener the map writes it to the console.
     const failing = await page.evaluate(async () => {
         const {createApp, h} = await import('vue'), {MapJr} = await import('/dist/vue.js'), wait = ms => new Promise(r => setTimeout(r, ms));

@@ -15,6 +15,7 @@ import {removedReads} from './scripts/server-reads.mjs';
 import {aliasGlobals, globalsModule, GLOBALS_MODULE} from './scripts/global-names.mjs';
 import {messageCodes, workerMessageCodes, errorCodes} from './scripts/message-codes.mjs';
 import {srcBase, srcPath} from './scripts/src-files.mjs';
+import {partImportEdits, shortenWorkerExports, workerExportNames} from './scripts/worker-exports.mjs';
 
 // The public members of the classes of MapLibre GL JS, read from its type declarations. The development build of the
 // entry maplibre-compat warns when code reads one of them that the class of this library does not have (see
@@ -276,11 +277,27 @@ const run = (options, define = {__WORKER_SRC__: '""'}, plugins = []) => build({
 // (The globals MapJrWorker and MapJrPart are plain objects: nothing reads their Symbol.toStringTag, so the files do not set it.)
 // (Each file also sets its global on `globalThis`: Parcel wraps a file that it copies in a function, where `var MapJrWorker` is not global, #1868.)
 const workerLib = {entry: 'src/worker.ts', formats: ['iife'], name: 'MapJrWorker', fileName: () => 'map-jr-gl-worker.js'}, plain = {generatedCode: {symbols: false}};
-const global = name => ({...plain, footer: `globalThis.${name}=${name};`});
+const global = (name, extra = '') => ({...plain, footer: `globalThis.${name}=${name};${extra}`});
 await run({lib: workerLib, outDir: '.cache/worker-all-in-one', sourcemap: false, rollupOptions: {output: plain}}, undefined, [allInOne, globalNames]);
 const workerSrc = readFileSync('.cache/worker-all-in-one/map-jr-gl-worker.js', 'utf8');
 const workerExports = new Set();
-await run({lib: workerLib, rollupOptions: {output: global('MapJrWorker')}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes, {name: 'worker-exports', generateBundle(_, bundle) { for (const c of Object.values(bundle)) if (c.type === 'chunk') for (const n of c.exports) workerExports.add(n); }}]);
+// The exports of the worker file get short names, which each part reads (scripts/worker-exports.mjs, #4686).
+const exportNames = workerExportNames();
+const shortExports = {name: 'worker-export-names', enforce: 'pre', transform(code, id) {
+    if (srcBase(id) !== 'worker.ts') return null;
+    const edited = new MagicString(code);
+    for (const [start, end, text] of shortenWorkerExports(code, exportNames)) edited.overwrite(start, end, text);
+    return withMap(edited, id);
+}};
+await run({lib: workerLib, rollupOptions: {output: global('MapJrWorker')}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes, shortExports, {name: 'worker-exports', generateBundle(_, bundle) { for (const c of Object.values(bundle)) if (c.type === 'chunk') for (const n of c.exports) workerExports.add(n); }}]);
+const shortImports = {name: 'worker-export-names', enforce: 'pre', transform(code, id) {
+    if (!/^[\w-]+\.ts$/.test(srcBase(id))) return null;
+    const edits = partImportEdits(code, id.replace(/.*\/src\//, 'src/'), source => /^\.\.?\/|\/src\/(?:[\w-]+\/)*[\w-]+\.ts$/.test(source) && !partOwn.test(source), exportNames);
+    if (!edits.length) return null;
+    const edited = new MagicString(code);
+    for (const [start, end, text] of edits) edited.overwrite(start, end, text);
+    return withMap(edited, id);
+}};
 // A part reads each name that it imports from the worker file (`MapJrWorker`). A name that the worker file does not export
 // would be undefined there when the part runs, so the build stops (#2596).
 const partImports = part => {
@@ -299,7 +316,7 @@ const partImports = part => {
 };
 for (const {name, entry} of workerParts) {
     await run({lib: {entry, formats: ['iife'], name: 'MapJrPart', fileName: () => `map-jr-gl-worker-${name}.js`},
-        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart')}}}, undefined, [messageCodes, partImports(name)]);
+        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart', `MapJrPart.v=${JSON.stringify(pkg.version)};`)}}}, undefined, [messageCodes, shortImports, partImports(name)]);
 }
 
 // The default build. The page loads map-jr-gl.js, which is small; it finds map-jr-gl-worker.js beside itself, and the
@@ -318,7 +335,9 @@ const esm = (input, extra = {}) => ({
 // imports them, and src/control-specs.ts and src/page/host.ts load them with import(). A chunk that a file loads with import()
 // gets a namespace object, which the bundler builds with a helper in a chunk of its own; the file of an entry has its
 // exports and needs no helper, so the compat entry does not load that chunk up front, #2861.)
-const entries = {'map-jr-gl': 'src/index.ts', 'map-jr-gl-controls-more': 'src/controls/controls-more.ts', 'map-jr-gl-maplibre-compat': 'src/maplibre-compat.ts', vue: 'src/vue.ts', react: 'src/react.ts', svelte: 'src/svelte.ts', element: 'src/element.ts', nuxt: 'src/nuxt.ts', 'nuxt-rasteriser-node': 'src/nuxt-rasteriser-node.ts', 'nuxt-rasteriser-wasm': 'src/nuxt-rasteriser-wasm.ts', 'nuxt-cache': 'src/nuxt-cache.ts', 'nuxt-image': 'src/nuxt-image.ts', 'nuxt-image-server': 'src/nuxt-image-server.ts', 'nuxt-image-route': 'src/nuxt-image-route.ts', controls: 'src/control-specs.ts'};
+// (src/tile-query.ts, the standalone `querySource` and `queryElevation` of #4435, is an entry for the same reason: the main
+// entry loads it with import(), and its file has its exports, so the page script needs no helper for a namespace object.)
+const entries = {'map-jr-gl': 'src/index.ts', 'map-jr-gl-controls-more': 'src/controls/controls-more.ts', 'map-jr-gl-tile-query': 'src/tile-query.ts', 'map-jr-gl-maplibre-compat': 'src/maplibre-compat.ts', vue: 'src/vue.ts', react: 'src/react.ts', svelte: 'src/svelte.ts', element: 'src/element.ts', nuxt: 'src/nuxt.ts', 'nuxt-rasteriser-node': 'src/nuxt-rasteriser-node.ts', 'nuxt-rasteriser-wasm': 'src/nuxt-rasteriser-wasm.ts', 'nuxt-cache': 'src/nuxt-cache.ts', 'nuxt-image': 'src/nuxt-image.ts', 'nuxt-image-server': 'src/nuxt-image-server.ts', 'nuxt-image-route': 'src/nuxt-image-route.ts', controls: 'src/control-specs.ts'};
 // (The production files keep the code of each message and its link, and not its text: scripts/message-codes.mjs, #2148.)
 await run(esm(entries), undefined, [messageCodes, controlCss, noColorsOnPage]);
 // The development build of the same entries (`<name>.dev.js`, the `development` condition of package.json). It differs
@@ -355,7 +374,7 @@ for (const f of ['map-jr-gl-standalone', 'map-jr-gl-maplibre-compat-standalone']
 }
 // The server renderer (Node, Cloudflare Workers and other runtimes without a DOM). It draws without WebGL, so of the
 // part `dem` it takes the contour lines and not 3D terrain, which would bring the renderer of WebGL with it (#1849).
-// The parts `globe`, `space`, `subdivide`, `layers`, `query` and `debug` are for the WebGL engine and its tiles only, and the server renderer does not contain them (#2006, #2075, #2215, #2342, #3075). The part `roofs` is for the roofs of the WebGL engine: the server renderer draws the footprint of a building, so its part loads as nothing, and the code is not in the file (#3814).
+// The parts `globe`, `space`, `subdivide`, `layers`, `query`, `debug` and `animate` are for the WebGL engine and its tiles only, and the server renderer does not contain them (#2006, #2075, #2215, #2342, #3075, #1870). The part `roofs` is for the roofs of the WebGL engine: the server renderer draws the footprint of a building, so its part loads as nothing, and the code is not in the file (#3814).
 const contourOnly = {
     name: 'server-dem',
     enforce: 'pre',
@@ -364,7 +383,7 @@ const contourOnly = {
         const edited = new MagicString(code);
         // (The import of src/tiles/contour.ts is written from the folder of src/engine/parts.ts, which can be another folder, #104.)
         const contour = path.posix.relative(path.posix.dirname(partsFile), 'src/' + srcPath('contour.ts')).replace(/^(?!\.)/, './');
-        for (const [part, file, to] of [['dem', 'dem.ts', `import('${contour}')`], ['globe', 'globe.ts'], ['reproject', 'reproject.ts'], ['subdivide', 'subdivide.ts'], ['layers', 'layers-more.ts'], ['query', 'engine-query.ts'], ['debug', 'debug-draw.ts'], ['roofs', 'roof-shapes.ts', 'Promise.resolve()'], ['space', 'space.ts']]) {
+        for (const [part, file, to] of [['dem', 'dem.ts', `import('${contour}')`], ['globe', 'globe.ts'], ['reproject', 'reproject.ts'], ['subdivide', 'subdivide.ts'], ['layers', 'layers-more.ts'], ['query', 'engine-query.ts'], ['debug', 'debug-draw.ts'], ['roofs', 'roof-shapes.ts', 'Promise.resolve()'], ['space', 'space.ts'], ['animate', 'animate.ts']]) {
             const from = new RegExp(`${part}: \\(\\) => import\\('(?:\\.\\.?/)+(?:[\\w-]+/)*${file.replace('.', '\\.')}'\\)`).exec(code);
             if (!from) throw new Error(`build.mjs: ${partsFile} has no line "${part}: () => import('./${file}')".`);
             edited.overwrite(from.index, from.index + from[0].length, `${part}: () => ${to ?? `Promise.reject(Error('${part}'))`}`);
@@ -381,7 +400,8 @@ const contourOnly = {
 // Of src/tiles/exact-pixels.ts, the server renderer needs only `decodePixels` with a decoder: it always has one (`decodeImage`,
 // with a default), and it has no browser that could decode an image or an `ImageBitmap` to decode.
 const serverDrops = {
-    'geo.ts': {Transform: ['perspectiveAt', 'mercToScreen', 'screenToGround', 'fogRange', 'project', 'unproject', 'panned', 'unprojectFlat', 'recenterOnGround', 'setLocationAt']},
+    'geo.ts': {Transform: ['perspectiveAt', 'mercToScreen', 'screenToGround', 'project', 'unproject', 'setLocationAt']},
+    'engine-transform.ts': {EngineTransform: ['fogRange', 'panned', 'unprojectFlat', 'recenterOnGround']},
     'tiles.ts': {TileBuilder: ['loadImage', 'find', 'query']},
     'geojson.ts': {ClusterIndex: ['expansionZoom']},
 };
@@ -443,6 +463,9 @@ for (const file of new Set(JSON.stringify(pkg.exports).match(/dist\/[\w.-]+\.js/
 execFileSync(process.execPath, [createRequire(import.meta.url).resolve('typescript/package.json').replace(/package\.json$/, 'bin/tsc'), '-p', 'tsconfig.types.json'], {stdio: 'inherit'});
 // A part of the worker (`./worker-*`) is a script with no exports, so its declarations declare nothing.
 writeFileSync('dist/types/worker-part.d.ts', '/** A part of the worker of map-jr-gl. It is a script with no exports. */\nexport {};\n');
+// The file of `MapJr` and `LazyMapJr` of the module for Nuxt (src/nuxt.ts, #4747). It imports the package by its name, so that the
+// condition `development` chooses the file of the entry, and its declaration is next to it, where `components.d.ts` of Nuxt looks.
+for (const ext of ['js', 'd.ts']) writeFileSync(`dist/nuxt-map-jr.${ext}`, `export {MapJr} from '${pkg.name}/vue';\n`);
 // The texts of the codes of the messages (#2148), for a user who reads a log without network. No page loads this file.
 execFileSync(process.execPath, ['scripts/messages.mjs', '--json'], {stdio: ['ignore', 'ignore', 'inherit']});
 
@@ -470,6 +493,14 @@ if (process.env.COMPILE_HINTS === 'page') {
 // The compat entry does not set the class map-jr-glass, so the files that it loads up front do not have the look of the
 // main API (src/controls/glass-css.ts, #2596).
 for (const f of withStaticImports('map-jr-gl-maplibre-compat.js', fromDist)) if (fromDist(f).includes(':where(.map-jr-glass)')) throw new Error(`build.mjs: dist/${f}, which the compat entry loads up front, has the style sheet of src/controls/glass-css.ts. Only src/page/host.ts and src/server/server-controls.ts may import it.`);
+// The files that an entry loads up front have the camera of the page only (`Transform`). The methods of the camera that
+// only the engine calls are in src/geo/engine-transform.ts: a page-side file that imports it puts them back into the
+// page script (#4424).
+for (const entry of ['map-jr-gl.js', 'map-jr-gl-maplibre-compat.js']) for (const f of withStaticImports(entry, fromDist)) {
+    let sources = [];
+    try { sources = JSON.parse(fromDist(f + '.map')).sources; } catch { /* a file that only passes exports on has no map */ }
+    if (sources.some(s => /(^|\/)geo\/engine-transform\.ts$/.test(s))) throw new Error(`build.mjs: dist/${f}, which dist/${entry} loads up front, contains src/geo/engine-transform.ts. Only the engine, the worker and the server renderer may import it: a file of the page uses Transform of src/geo/geo.ts.`);
+}
 const upfront =[...withStaticImports('map-jr-gl.js', fromDist)];
 // Neither entry loads the chunk of the bundler's helpers up front: a module that is loaded with `import()` and that the
 // files up front contain makes one, and costs a request (src/page/vue-host.ts, the entry map-jr-gl-controls-more above, #2861).
