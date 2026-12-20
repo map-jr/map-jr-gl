@@ -131,17 +131,17 @@ function shortenShaderNames(code, files = [code]) {
  * called somewhere (`b(`), as a function of GLSL is.
  */
 export function shortenShaderLocals(code, files = [code]) {
-    const isShader = text => /void main|uniform |\bfloat /.test(text), hole = /(\$\{[^}]*\})/;
+    const isShader = text => /void main|uniform |\bfloat /.test(text);
     const type = '(?:(?:highp|mediump|lowp)\\s+)?(?:float|int|bool|vec[234]|ivec[234]|mat[234]|sampler2D)';
     const declared = new RegExp(`\\b(uniform\\s+)?${type}\\s+([A-Za-z_]\\w*)\\s*(?=[=;,)(\\[])`, 'g'), statement = new RegExp(`^\\s*(?:const\\s+)?${type}\\s+[A-Za-z_]\\w*`);
     const count = new Map(), kept = new Set(['main']);
-    const shaders = files.flatMap(f => templates(f).map(m => m.text)).filter(isShader);
-    const texts = shaders.flatMap(text => text.split(hole).filter((_, i) => i % 2 === 0));
+    const shaders = files.flatMap(f => templates(f)).filter(m => isShader(m.text));
+    const texts = shaders.flatMap(m => m.parts.filter((_, i) => i % 2 === 0));
     for (const text of texts) for (const m of text.matchAll(declared)) if (m[1]) kept.add(m[2]); else count.set(m[2], 0);
     // (The later names of a declaration: each statement of a shader, with its comments gone and a `${...}` part as one
     // value, is split at the commas that are outside parentheses and brackets.)
     const later = new Set(), called = new Set();
-    for (const text of shaders.map(t => t.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '').replace(/\$\{[^}]*\}/g, '0'))) {
+    for (const text of shaders.map(m => m.parts.map((p, i) => i % 2 ? '0' : p).join('').replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, ''))) {
         for (const m of text.matchAll(/([A-Za-z_]\w*)\s*\(/g)) called.add(m[1]);
         for (const s of text.split(/[;{}]/)) {
             if (!statement.test(s)) continue;
@@ -166,8 +166,8 @@ export function shortenShaderLocals(code, files = [code]) {
         short.set(name, s);
     }
     const words = new RegExp(`(?<![.\\w])(${[...short.keys()].join('|')})\\b`, 'g');
-    return short.size ? rewriteTemplates(code, text => !isShader(text) ? text
-        : text.split(hole).map((part, i) => i % 2 ? part : part.replace(words, name => short.get(name))).join('')) : code;
+    return short.size ? rewriteTemplates(code, (text, parts) => !isShader(text) ? text
+        : parts.map((part, i) => i % 2 ? part : part.replace(words, name => short.get(name))).join('')) : code;
 }
 
 /**
