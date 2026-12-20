@@ -19,6 +19,7 @@ import {createRequire} from 'node:module';
 import path from 'node:path';
 import MagicString from 'magic-string';
 import {srcBase, srcFiles, srcPath} from './src-files.mjs';
+import {rewriteTemplates, templates} from './template-scan.mjs';
 import {pathToFileURL} from 'node:url';
 
 // (On Windows, a module can be imported by a file URL only, not by a path with a drive letter.)
@@ -130,11 +131,11 @@ function shortenShaderNames(code, files = [code]) {
  * called somewhere (`b(`), as a function of GLSL is.
  */
 export function shortenShaderLocals(code, files = [code]) {
-    const isShader = text => /void main|uniform |\bfloat /.test(text), literal = /`((?:[^`\\]|\\.)*)`/gs, hole = /(\$\{[^}]*\})/;
+    const isShader = text => /void main|uniform |\bfloat /.test(text), hole = /(\$\{[^}]*\})/;
     const type = '(?:(?:highp|mediump|lowp)\\s+)?(?:float|int|bool|vec[234]|ivec[234]|mat[234]|sampler2D)';
     const declared = new RegExp(`\\b(uniform\\s+)?${type}\\s+([A-Za-z_]\\w*)\\s*(?=[=;,)(\\[])`, 'g'), statement = new RegExp(`^\\s*(?:const\\s+)?${type}\\s+[A-Za-z_]\\w*`);
     const count = new Map(), kept = new Set(['main']);
-    const shaders = files.flatMap(f => [...f.matchAll(literal)].map(m => m[1])).filter(isShader);
+    const shaders = files.flatMap(f => templates(f).map(m => m.text)).filter(isShader);
     const texts = shaders.flatMap(text => text.split(hole).filter((_, i) => i % 2 === 0));
     for (const text of texts) for (const m of text.matchAll(declared)) if (m[1]) kept.add(m[2]); else count.set(m[2], 0);
     // (The later names of a declaration: each statement of a shader, with its comments gone and a `${...}` part as one
@@ -165,8 +166,8 @@ export function shortenShaderLocals(code, files = [code]) {
         short.set(name, s);
     }
     const words = new RegExp(`(?<![.\\w])(${[...short.keys()].join('|')})\\b`, 'g');
-    return short.size ? code.replace(literal, (all, text) => !isShader(text) ? all
-        : '`' + text.split(hole).map((part, i) => i % 2 ? part : part.replace(words, name => short.get(name))).join('') + '`') : code;
+    return short.size ? rewriteTemplates(code, text => !isShader(text) ? text
+        : text.split(hole).map((part, i) => i % 2 ? part : part.replace(words, name => short.get(name))).join('')) : code;
 }
 
 /**
