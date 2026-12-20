@@ -235,7 +235,7 @@ in every change, and do not spend an hour to save 50 bytes.
   worker and its CSS). The compat entry has 11 KB more for its own page script (the owner, 2026-12-15, #4656). The limit was 40% until the owner raised it to 42% (2026-12-16, #4757). The other built files have wide
   ceilings. There is no target below these limits (the owner, 2026-12-11, #2255). Keep each change as small as it can
   be, and do not rewrite working code to save a few bytes.
-- **Savings are found in one later pass** (#2596), after the cluster issues of #2577 have merged and before the
+- **Savings are found in one later pass** (#2861), after the cluster issues of #2577 have merged and before the
   release 1.0, by one worker whose pull request has only that concern, and not in each pull request. Write a saving
   that you notice into the issue for that pass.
 
