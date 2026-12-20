@@ -131,11 +131,12 @@ test('the other paint properties of fill and fill-extrusion read the seed', () =
     assert.deepEqual(reds(color), want);
     const opacity = build(merged(), layer('fill', {'fill-opacity': ['+', 0.5, ['/', ['%', ['get', '$seed'], 5], 10]]}));
     assert.deepEqual(Array.from({length: 3}, (_, i) => opacity.color[i * 4 + 3]), [A, B, C].map(r => Math.round((0.5 + ringSeed(flat(r), 0, r.length, AT) % 5 / 10) * 255)));
-    // An image for each polygon: the polygons of each image are a batch.
+    // An image for each polygon: one batch has the image of each polygon (see `Batch.pats`).
     const pattern = buildTile(merged(), AT[0], [layer('fill', {'fill-pattern': ['concat', 'roof-', ['to-string', ['%', ['get', '$seed'], 2]]]})], false, undefined, undefined, undefined, undefined, SEED).layers;
     const batches = Object.values(pattern) as any[];
-    assert.equal(batches.reduce((n, p) => n + p.geom.featEnds.length, 0), 3);
-    assert.deepEqual(batches.map(p => p.pat).sort(), [...new Set([A, B, C].map(r => 'roof-' + ringSeed(flat(r), 0, r.length, AT) % 2))].sort());
+    assert.equal(batches.length, 1);
+    assert.equal(batches[0].geom.featEnds.length, 3);
+    assert.deepEqual([...batches[0].pi].map((k: number) => batches[0].pats[k]), [A, B, C].map(r => 'roof-' + ringSeed(flat(r), 0, r.length, AT) % 2));
 });
 
 test('a tile that is shown at a higher zoom keeps the seeds', () => {

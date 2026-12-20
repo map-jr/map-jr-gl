@@ -227,10 +227,10 @@ each layer, are not supported.
 - **An object or an array in text:** An expression of `text-field` (`get`, `concat` or `format`) draws an object or an array as JSON in both libraries (`{"a":1}`, `[1,2]`). A `{name}` token draws `String` of the value in both libraries (`[object Object]`, `1,2`). `upcase` and `downcase` give no text for an object or an array in both libraries, and this library writes the warning E4295 once.
 - **`upcase` and `downcase` of a number or a boolean:** MapLibre GL JS fails the type check and draws no text (maplibre-gl 6.21.0, with `upcase` and `downcase` tried on `5` and `true`). This library changes the case of the text of the value, for example `5` or `TRUE`.
 
-### A pattern or a `line-dasharray` for each feature
+### A `line-dasharray` for each feature
 
-- **MapLibre GL JS:** The features of a layer are drawn in the order of the tile, or of `fill-sort-key` or `line-sort-key`.
-- **This library:** A layer whose pattern or `line-dasharray` differs between features draws the features of each value together. Without a sort key, overlapping features that have different values can therefore be drawn in another order than in MapLibre GL JS.
+- **MapLibre GL JS:** The features of a layer are drawn in the order of the tile, or of `line-sort-key`.
+- **This library:** A line layer whose `line-dasharray` differs between features draws the features of each value together. Without a sort key, overlapping lines that have different values can therefore be drawn in another order than in MapLibre GL JS. A pattern that differs between features keeps the order of the features.
 
 ### `line-dasharray` with more than 16 values
 

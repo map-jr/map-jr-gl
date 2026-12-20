@@ -122,17 +122,26 @@ export interface Batch {
     shape?: Uint8Array; dir?: Float32Array; rh?: Float32Array; upm?: number;
     /** With `shape`: `outline` of each feature (see `TileFeature`). */
     hulls?: (TileFeature['outline'])[];
-    /** A pattern with a value for each feature: the image of the features of this batch (see `patternKey`). */
-    pat?: string;
+    /**
+     * A pattern with a value for each feature: the images of the batch, at most `MAX_IMAGES`, and the place in `pats` of
+     * the image of each feature (`pi`). The page has the place of each image in its texture in a table of uniforms, so one
+     * draw call draws every image of the batch, as the image positions in the vertices of MapLibre GL JS do (#2044).
+     */
+    pats?: string[]; pi?: Uint8Array;
     /** A `line-dasharray` with a value for each feature: the dasharray of the features of this batch (see `patternKey`; empty for a solid line). */
     dash?: number[];
     /** The points of a heatmap layer. */
     heat?: boolean;
 }
-/** The key of the batch of a layer for its `k`th image, when its pattern has a value for each feature: one batch for each image. */
+/**
+ * The key of the `k`th batch of a layer, when its line-dasharray has a value for each feature (one batch for each
+ * dasharray), or when its pattern has a value for each feature and a tile has more than `MAX_IMAGES` images of it.
+ */
 export const patternKey = (id: string, k: number) => k ? id + '\0' + k : id;
-/** The most batches of one image after another that a layer with a sort key and a pattern for each feature has in a tile (#1445). */
+/** The most batches of one dasharray after another that a line layer with a sort key and a dasharray for each feature has in a tile (#1445). */
 export const MAX_RUNS = 64;
+/** The most images of one batch of a pattern with a value for each feature: the size of the table of the shaders (`u_pr` of gl.ts). */
+export const MAX_IMAGES = 32;
 /** The feature of a label whose layer has a filter that reads the camera. */
 export interface CameraFeature extends Feature { /** For `within` and `distance`: the points of the feature in tile units, and the end of each ring in points (data, because a label travels between threads). */ rings?: {coords: number[]; ends: number[]} }
 export interface LabelSrc {
@@ -228,7 +237,7 @@ export interface IconBatch {
  */
 export interface TileIR { layers: Record<string, Batch>; labels: Record<string, LabelSrc[]>; icons?: Record<string, IconBatch>; z?: number; /** A build of the layers that read feature state (`TileRequest.state`) for a tile that has none of the changed features: nothing was built. */ same?: boolean; /** When the fetched tile is out of date, and its `ETag` (see `TileFetchState`). */ expires?: number; etag?: string; /** A reload of the tile with the `ETag` that `TileRequest.etag` names: nothing was built, and the built tile stays (#2238). */ unchanged?: true; /** The server has no tile (404, or none in a PMTiles archive): a `sparse` source shows an ancestor in its place (#2761). */ empty?: true; /** The tile is of a vector source, which MapLibre GL JS cuts into slices when it is over-zoomed (see `slices`). A GeoJSON tile is not cut (#4639). */ cut?: true }
 
-export type GLBatch = {/** See `Batch.pat` and `Batch.dash`. */ pat?: string; dash?: number[]; /** See `cellsOf`. */ cells?: Float32Array; /** See `Batch.color1`, for each vertex. */ color1?: Uint8Array} & (
+export type GLBatch = {/** See `Batch.pats` and `Batch.dash`. */ pats?: string[]; /** See `Batch.pi`, for each vertex (fills, lines and extrusions). */ pi?: Uint8Array; dash?: number[]; /** See `cellsOf`. */ cells?: Float32Array; /** See `Batch.color1`, for each vertex. */ color1?: Uint8Array} & (
     | {type: 'fill'; /** Whole tile units, or floats where a GeoJSON polygon has halves of a unit. */ pos: Int16Array | Float32Array; idx: Uint32Array; color?: Uint8Array; /** See `Batch.opacity`, for each vertex. */ opacity?: Uint8Array; /** Polygon edges as vertex index pairs, drawn as one-pixel antialiased lines. */ edges?: Uint32Array; /** See `Batch.edge` and `Batch.edge1`: for each vertex. */ edge?: Uint8Array; edge1?: Uint8Array}
     | {type: 'extrusion'; v: Float32Array; idx: Uint32Array; /** fill-extrusion-roof-shape, four numbers a vertex: the part of the roof height at the vertex (0 at the eaves, 1 at the top; below 0 where the vertex keeps its height), the roof height (see `tessellateExtrusion`), and the normal of a roof face at a roof height of 1 m (see `RoofMesh` of roof-shapes.ts). */ rs?: Float32Array; color?: Uint8Array; /** Distance along the ring per vertex, for a pattern. */ ed?: Float32Array; /** See `Batch.lift`. */ lift?: boolean; /** See `Batch.roof`, for each vertex (the walls ignore it). */ roof?: Uint8Array; /** The centroid of each vertex's polygon, in tile units: on 3D terrain the ground under it lifts the polygon. */ c: Int16Array}
     | {type: 'line'; /** Packed vertices, LINE_VERTEX bytes each: see tessellateLine. */ v: Uint8Array; idx: Uint32Array; /** See `Geom.heights`, for each vertex. */ h?: Float32Array; color?: Uint8Array; width?: Float32Array; width1?: Float32Array; /** See `Batch.feat`, for each vertex. */ feat?: Float32Array; featMask?: number; /** See `Batch.most`. */ most?: number[]}
@@ -488,30 +497,45 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             for (let i = 0; i < keyed.length; i++) features.push(keyed[i].f);
         }
         if (seedKey && Object.values(L.paint).some(v => v.includes(seedKey))) features = features.flatMap(seedParts);
-        // fill-pattern, line-pattern and fill-extrusion-pattern with a value for each feature: the features of each image
-        // are a batch of their own, drawn with that image (a feature with no image is not drawn, as in MapLibre GL JS).
+        // fill-pattern, line-pattern and fill-extrusion-pattern with a value for each feature: the features keep their
+        // order in one batch, and each has the place of its image among the images of the batch (`Batch.pats`, #2044). A
+        // feature with no image is not drawn, as in MapLibre GL JS. A tile with more than MAX_IMAGES images in the layer
+        // starts a new batch at the feature with the image that does not fit, so that the batches keep the order too.
         // A line-dasharray with a value for each feature (and no such pattern, which replaces the dashes) makes a batch for
-        // each dasharray in the same way, found at the zoom of the tile (#1807).
-        // With a sort key, each run of features with the same image is a batch, so that the batches keep the order of the key.
-        // Each batch is a draw call in each frame, so above MAX_RUNS runs in a tile the features of each image are one batch
-        // again, and the key orders them only within the image (#1445).
-        let groups: [string, typeof features][] = [];
+        // each dasharray, found at the zoom of the tile (#1807). With a sort key, each run of features with the same
+        // dasharray is a batch, so that the batches keep the order of the key. Each batch is a draw call in each frame, so
+        // above MAX_RUNS runs in a tile the features of each dasharray are one batch again, and the key orders them only
+        // within the dasharray (#1445).
+        // (`names`: the image of each feature of the group, in the order of `fs`.)
+        let groups: [string, typeof features, string[]?][] = [];
         const byName = new Map<string, typeof features>();
-        if (byPattern || byDash) {
+        if (byPattern) {
+            let seen = new Set<string>();
             for (const f of features) {
                 ctx.f = f;
                 seedOf(f);
-                const name = byDash ? JSON.stringify(p.dash.eval(zs, f) ?? []) : String(p.pattern.eval(zs, f) ?? ''), last = groups[groups.length - 1];
+                const name = String(p.pattern.eval(zs, f) ?? '');
                 if (!name) continue;
+                if (!groups.length || !seen.has(name) && seen.size >= MAX_IMAGES) { groups.push(['', [], []]); seen = new Set(); }
+                seen.add(name);
+                const last = groups[groups.length - 1];
+                last[1].push(f); last[2]!.push(name);
+            }
+        } else if (byDash) {
+            for (const f of features) {
+                ctx.f = f;
+                seedOf(f);
+                const name = JSON.stringify(p.dash.eval(zs, f) ?? []), last = groups[groups.length - 1];
                 byName.get(name)?.push(f) ?? byName.set(name, [f]);
                 if (sortKey) last?.[0] === name ? last[1].push(f) : groups.push([name, [f]]);
             }
-            const grouped = byDash ? 'line-dasharray' : L.type + '-pattern';
-            if (groups.length > MAX_RUNS) warnOnce(`E2040 layer "${L.id}": in the order of "${L.type}-sort-key", the features of a tile form more than ${MAX_RUNS} runs with the same "${grouped}", so the key orders the features only within each value. Give the features of one value keys next to each other, or make a layer for each value.`);
+            if (groups.length > MAX_RUNS) warnOnce(`E2040 layer "${L.id}": in the order of "${L.type}-sort-key", the features of a tile form more than ${MAX_RUNS} runs with the same "line-dasharray", so the key orders the features only within each value. Give the features of one value keys next to each other, or make a layer for each value.`);
             if (!sortKey || groups.length > MAX_RUNS) groups = [...byName];
         } else groups.push(['', features]);
         let k = 0;
-        for (const [pat, fs] of groups) {
+        for (const [pat, fs, names] of groups) {
+            // (The images of the batch in the order of their first feature that is drawn, and the place of the image of each feature.)
+            const pats: string[] = [], pi: number[] = [];
             // fill-extrusion-roof-shape, when the style gives a shape other than flat and its part has loaded.
             const shaped = extrude && !!roofs.code && !!geo.tile && (p.roofShape.dd || p.roofShape.eval(zs) !== 'flat'), shapes: number[] = [], dirs: number[] = [], rhs: number[] = [], outlines: TileFeature['outline'][] = [];
             // (A value that does not depend on the feature is read by the shader, with its transition; a change of it to 0 or from 0 builds the tile again: see layerRules.)
@@ -525,7 +549,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             // A line with a gradient takes its color from the ramp, so only the opacity of each feature counts (see `tessellateLine`).
             const ramp = line && !!L.ramp, ddColor = ramp ? p.opacity.dd : p.color.dd || p.opacity.dd;
             // A fill-pattern that is not a distance field ignores fill-color, so it needs the opacity of each feature alone (see `Batch.opacity`).
-            const ddOpacity = L.type === 'fill' && ddColor && !!(pat || p.pattern.zoom || p.pattern.eval(zs)), opacity: number[] = [];
+            const ddOpacity = L.type === 'fill' && ddColor && !!(names || p.pattern.zoom || p.pattern.eval(zs)), opacity: number[] = [];
             const ddEdge = L.type === 'fill' && (p.outline.dd || L.outlined && p.opacity.dd && p.outline.eval(zs)[3] > 0), edge: number[] = [];
             const color: number[] = [], scalar: number[] = [], scalar1: number[] = [], offset: number[] = [], stroke: number[] = [], sb: number[] = [];
             const circle = L.type === 'circle', ddStroke = circle && (p.strokeColor.dd || p.strokeOpacity.dd), ddSb = circle ? p.strokeWidth.dd || p.blur.dd : heat && p.radius.dd;
@@ -596,6 +620,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 joins?.push(Math.max(0, LINE_JOINS.indexOf(p.join.eval(zs, f))));
                 if (ddColor) { featureColor(color, zs); if (color1) featureColor(color1, z1); }
                 if (ddRoof) { const c = p.roof.eval(zs, f); pushColor(roofColors, [c[0] * c[3], c[1] * c[3], c[2] * c[3], 1], 1); }
+                if (names) { let j = pats.indexOf(names[n]); if (j < 0) j = pats.push(names[n]) - 1; pi.push(j); }
                 if (ddOpacity) opacity.push(Math.round((p.opacity.dd ? p.opacity.eval(zs, f) : 1) * 255));
                 if (ddEdge) for (const [out, at] of edge1 ? [[edge, zs], [edge1, z1]] as const : [[edge, zs]] as const) pushColor(out, p.outline.eval(at, f), p.opacity.dd ? p.opacity.eval(at, f) : 1);
                 if (scalarProp?.dd) {
@@ -646,13 +671,15 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (ddSb) batch.sb = Float32Array.from(sb);
             if (stroke1?.some((c, i) => c !== stroke[i])) batch.stroke1 = Uint8Array.from(stroke1);
             interleaveFeat(batch, feats);
-            if (extrude) { batch.height = Float32Array.from(heights); batch.base = Float32Array.from(bases); batch.lift = lift || undefined; if (ddRoof) batch.roof = Uint8Array.from(roofColors); if (shaped) { batch.shape = Uint8Array.from(shapes); batch.dir = Float32Array.from(dirs); batch.rh = Float32Array.from(rhs); batch.upm = roofs.code!.units(1, geo.tile!); batch.hulls = outlines; } if (round > 0) batch.smooth = true; if (pat || p.pattern.zoom || p.pattern.eval(zs)) batch.ed = true; }
+            if (extrude) { batch.height = Float32Array.from(heights); batch.base = Float32Array.from(bases); batch.lift = lift || undefined; if (ddRoof) batch.roof = Uint8Array.from(roofColors); if (shaped) { batch.shape = Uint8Array.from(shapes); batch.dir = Float32Array.from(dirs); batch.rh = Float32Array.from(rhs); batch.upm = roofs.code!.units(1, geo.tile!); batch.hulls = outlines; } if (round > 0) batch.smooth = true; if (names || p.pattern.zoom || p.pattern.eval(zs)) batch.ed = true; }
             if (line) { batch.cap = p.cap.eval(zs); batch.join = p.join.eval(zs); batch.miterLimit = p.miterLimit.eval(zs); batch.roundLimit = p.roundLimit.eval(zs); batch.sharp = ov > 16 ? 0 : 15 * EXTENT / 512 / ov; if (slices > 1) batch.slices = slices; }
             if (ddEdge) batch.edge = Uint8Array.from(edge);
             if (edge1?.some((c, i) => c !== edge[i])) batch.edge1 = Uint8Array.from(edge1);
             if (L.type === 'fill') { batch.outline = p.outline.dd || !!L.outlined && p.outline.eval(zs)[3] > 0; batch.antialias = p.antialias.eval(zs) !== false; }
-            if (byDash) batch.dash = JSON.parse(pat); else if (pat) batch.pat = pat;
-            if (sortKey || line && (pat || p.pattern.zoom || p.pattern.eval(zs))) batch.ordered = true;
+            if (byDash) batch.dash = JSON.parse(pat);
+            if (names) { batch.pats = pats; batch.pi = Uint8Array.from(pi); }
+            // (Triangles of two images overlap in the order of the features, as one image over another.)
+            if (sortKey || pats.length > 1 || line && (names || p.pattern.zoom || p.pattern.eval(zs))) batch.ordered = true;
             if (heat) batch.heat = true;
             out.layers[patternKey(L.id, k++)] = batch;
         }
@@ -956,7 +983,7 @@ export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of th
     }
     if (b.type === 'fill') {
         if (b.height) return tessellateExtrusion(b, globe, groups);
-        const color = b.color ? new Uint8Array(coords.length * 2) : undefined, color1 = b.color1 ? new Uint8Array(coords.length * 2) : undefined, edge = b.edge ? new Uint8Array(coords.length * 2) : undefined, edge1 = b.edge1 ? new Uint8Array(coords.length * 2) : undefined, opacity = b.opacity ? new Uint8Array(coords.length / 2) : undefined, pos = b.geom.half ? Float32Array.from(coords, t => t / 2) : coords as Int16Array;
+        const color = b.color ? new Uint8Array(coords.length * 2) : undefined, color1 = b.color1 ? new Uint8Array(coords.length * 2) : undefined, edge = b.edge ? new Uint8Array(coords.length * 2) : undefined, edge1 = b.edge1 ? new Uint8Array(coords.length * 2) : undefined, opacity = b.opacity ? new Uint8Array(coords.length / 2) : undefined, pi = b.pi ? new Uint8Array(coords.length / 2) : undefined, pos = b.geom.half ? Float32Array.from(coords, t => t / 2) : coords as Int16Array;
         // (The indices go into a typed array that grows, and `polygon` is made once for the batch, not for each feature:
         // lists of numbers and closures were much of what the tile workers allocate; #3381.)
         let idx = new Uint32Array(Math.max(64, coords.length * 3)), used = 0, f = 0;
@@ -971,6 +998,7 @@ export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of th
             if (edge) spread(edge, b.edge!, f, p0, p1);
             if (edge1) spread(edge1, b.edge1!, f, p0, p1);
             opacity?.fill(b.opacity![f], p0, p1);
+            pi?.fill(b.pi![f], p0, p1);
         };
         for (; f < featEnds.length; f++) eachPolygon(b.geom, f, polygon);
         if (!used) return null;
@@ -989,7 +1017,7 @@ export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of th
             }
             edges = list.slice(0, n);
         }
-        return {type: 'fill', pos, idx: idx.slice(0, used), color, color1, opacity, edges, edge, edge1};
+        return {type: 'fill', pos, idx: idx.slice(0, used), color, color1, opacity, pi, edges, edge, edge1};
     }
 
     return tessellateLine(b, groups);
@@ -1230,7 +1258,7 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
         eachPolygon(geom, f, polygon);
     }
     if (!used) return null;
-    return {type: 'extrusion', v: v.slice(0, count * 4), idx: idx.slice(0, used), color: perVertex(b.color, feats.subarray(0, count), featEnds.length), color1: perVertex(b.color1, feats.subarray(0, count), featEnds.length), ed: b.ed ? ed.slice(0, count) : undefined, roof: perVertex(b.roof, feats.subarray(0, count), featEnds.length), rs: shapes ? rs.slice(0, count * 4) : undefined, c: c.slice(0, count * 2), lift: b.lift};
+    return {type: 'extrusion', v: v.slice(0, count * 4), idx: idx.slice(0, used), color: perVertex(b.color, feats.subarray(0, count), featEnds.length), color1: perVertex(b.color1, feats.subarray(0, count), featEnds.length), ed: b.ed ? ed.slice(0, count) : undefined, pi: perVertex(b.pi, feats.subarray(0, count), featEnds.length), roof: perVertex(b.roof, feats.subarray(0, count), featEnds.length), rs: shapes ? rs.slice(0, count * 4) : undefined, c: c.slice(0, count * 2), lift: b.lift};
 }
 
 const ARC_STEP = Math.PI / 5;
@@ -1539,7 +1567,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
     }
     if (!used) return null;
     const vf = feats.subarray(0, count), each = <T extends Uint8Array | Float32Array>(a?: T) => perVertex(a, vf, featEnds.length);
-    return {type: 'line', v: new Uint8Array(packed.slice(0, count * LINE_VERTEX)), idx: idx.slice(0, used), h: heights ? hv.slice(0, count) : undefined, color: b.progress ? color.slice(0, count * 4) : each(b.color), color1: b.progress ? b.color1 && color1.slice(0, count * 4) : each(b.color1), width: each(b.width), width1: each(b.width1), feat: each(b.feat), featMask: b.featMask, most: b.most};
+    return {type: 'line', v: new Uint8Array(packed.slice(0, count * LINE_VERTEX)), idx: idx.slice(0, used), h: heights ? hv.slice(0, count) : undefined, color: b.progress ? color.slice(0, count * 4) : each(b.color), color1: b.progress ? b.color1 && color1.slice(0, count * 4) : each(b.color1), width: each(b.width), width1: each(b.width1), feat: each(b.feat), featMask: b.featMask, most: b.most, pi: each(b.pi)};
 }
 
 /** The floats of one cell of `GLBatch.cells`, and the floats before the first cell. */
@@ -1669,9 +1697,9 @@ export function toGL(ir: TileIR, globe?: GlobeCut): {tile: TileGL; transfer: Arr
             group(groups, 0, b.geom.coords, 0, b.geom.coords.length / 2, b.geom.half ? 2 : 1, top);
             cellsOf(g, groups, true);
         } else if (cells) cellsOf(g, groups, b.ordered);
-        if (b.pat) g.pat = b.pat;
+        if (b.pats) g.pats = b.pats;
         if (b.dash) g.dash = b.dash;
-        // (The batches of the images of a layer are numbered again without gaps: one that has no triangles is left out.)
+        // (The batches of a layer are numbered again without gaps: one that has no triangles is left out.)
         const base = id.split('\0')[0], k = next[base] ?? 0;
         next[base] = k + 1;
         tile.layers[patternKey(base, k)] = g;

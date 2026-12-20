@@ -1183,9 +1183,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         if (l.icon) l.icon.name = picked.get(l.icon.name) ?? l.icon.name;
         if (l.follow && l.shaped?.column) { const d = {...l, curve: undefined, ground: undefined}; moveLabel(tr, l, d, l.ax, l.ay, l.depth, 0, false, [], F); if (d.shaped) l.shaped = d.shaped; }
     }
-    // The images of the patterns of fill, fill-extrusion and background layers, of the layer and of each batch (`Batch.pat`):
+    // The images of the patterns of fill, fill-extrusion and background layers, of the layer and of each batch (`Batch.pats`):
     // `find` puts an image of `images` or of `resolveImage` into `images`, where the SVG takes it (#3191).
-    for (const L of patterned) for (const v of [L.p.pattern.dd ? '' : L.p.pattern.eval(tr.zoom), ...all.flatMap(it => Object.entries(it.tile.layers).map(([k, b]) => k.split('\0')[0] === L.id ? b.pat : ''))]) if (v) pickImage(v, find);
+    for (const L of patterned) for (const v of [L.p.pattern.dd ? '' : L.p.pattern.eval(tr.zoom), ...all.flatMap(it => Object.entries(it.tile.layers).flatMap(([k, b]) => k.split('\0')[0] === L.id ? b.pats ?? [] : []))]) if (v) pickImage(v, find);
     // The cosine of the sharpest turn at which each line layer joins the pieces of its lines (#3660). Round caps with round
     // joins draw the same at any turn, and other caps and joins where the outline moves by at most half a pixel: a butt or
     // square cap leaves a notch `w * sin(turn / 2)` wide, and another join on round caps moves the outline by
