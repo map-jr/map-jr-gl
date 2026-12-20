@@ -745,7 +745,7 @@ SHADERS.lineStep = [SHADERS.line[0], '#define STEPS\n' + SHADERS.line[1]];
 SHADERS.glyphRow = [SHADERS.glyphSdf[0].replace('a_v.xy', 'a_v.zw'), '#define ROW\n' + SHADERS.glyphSdf[1]];
 // (A line layer with a line-pattern has its own program, so that a plain line does not pay for the pattern in software GL.)
 SHADERS.linePattern = ['#define PATTERN\n' + SHADERS.line[0], '#define PATTERN\n' + SHADERS.line[1]];
-// (The same for fill-extrusion-pattern: the table of the images of \`PAT_VS\` made the first draw of every building layer
+// (The same for fill-extrusion-pattern: the table of the images of `PAT_VS` made the first draw of every building layer
 // later in software GL, where the shader compiles at its first draw.)
 // (A fill or a background whose pattern does not depend on the feature has a table of one image in uniforms: see `PATTERN_GLSL`.)
 SHADERS.patternOne = ['#define ONE\n' + SHADERS.pattern[0], '#define ONE\n' + SHADERS.pattern[1]];
