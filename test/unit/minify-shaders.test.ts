@@ -2,6 +2,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {pathToFileURL} from 'node:url';
 // @ts-expect-error a script without type declarations
 import {minifyShaders} from '../../scripts/minify-shaders.mjs';
 
@@ -51,4 +53,22 @@ test('an input with a location is written with the macro L of HEAD in src/engine
 test('a piece of a shader without a declaration, which ends with discard, is minified too (#2861)', () => {
     const code = 'const clip = `{ vec3 g = u_s * vec3(gl_FragCoord.xy, 1.0); if (g.x < 0.0) { ${A} } else if (g.y >= 1.0) discard; }`; const t = `a  b`;';
     assert.equal(apply(code), 'const clip = `{vec3 g=u_s*vec3(gl_FragCoord.xy,1.);if(g.x<0.){${A}}else if(g.y>=1.)discard;}`; const t = `a  b`;');
+});
+
+// (The parser of the build, as scripts/private-names.mjs takes it. On Windows a module can be imported by a file URL only.)
+const {parseAst} = await import(pathToFileURL(createRequire(createRequire(import.meta.url).resolve('vite')).resolve('rolldown/parseAst')).href);
+
+test('each template of GLSL that the build finds in the files of the shaders is a template of TypeScript, so that a backtick in a comment does not move them (#2044)', () => {
+    // (A comment of JavaScript with an escaped backtick paired the backticks of the build wrongly: the program "sphere"
+    // kept the long name toClip3D and did not compile on the globe.)
+    // (The files that the plugin minify-shaders of build.mjs edits.)
+    for (const file of ['engine/gl.ts', 'engine/terrain.ts', 'geo/globe.ts', 'geo/space.ts', 'engine/layers-more.ts', 'engine/debug-draw.ts']) {
+        const code = readFileSync(new URL(`../../src/${file}`, import.meta.url), 'utf8'), spans = new Set<string>();
+        const walk = (n: any) => {
+            if (n?.type === 'TemplateLiteral') spans.add(`${n.start}-${n.end}`);
+            if (n && typeof n === 'object') for (const k in n) if (k !== 'parent') walk(n[k]);
+        };
+        walk(parseAst(code, {lang: 'ts'}, file));
+        for (const [start, end] of minifyShaders(code)) assert.ok(spans.has(`${start}-${end}`), `src/${file}:${code.slice(0, start).split('\n').length}: the build takes ${JSON.stringify(code.slice(start, start + 60))} for a template of GLSL`);
+    }
 });

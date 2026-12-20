@@ -1337,7 +1337,7 @@ export class Engine {
             if (t.used !== frameNo || !t.gl) continue;
             for (const list of Object.values(t.gl.labels)) for (const l of list) add(l.icon?.name);
             for (const b of Object.values(t.gl.icons ?? {})) b.src.names.forEach(add);
-            for (const b of Object.values(t.gl.batches)) add(b.pat);
+            for (const b of Object.values(t.gl.batches)) b.pats?.forEach(add);
         }
         for (const L of this.layers) if (L.visible && L.p.pattern && !L.p.pattern.dd) add(L.p.pattern.eval(this.tr.zoom));
         return [...names];
