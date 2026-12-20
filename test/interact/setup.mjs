@@ -3,6 +3,7 @@
 import {launch, browserName} from '../launch.mjs';
 import {watchdog} from '../watchdog.mjs';
 import {guard} from '../suite-guard.mjs';
+import {trackMoves} from '../worker-moves.mjs';
 
 /** The directory for the screenshots (the first argument that is not an option; Playwright creates it). */
 export const out = process.argv.slice(2).find(a => !a.startsWith('--')) || '.cache/shots';
@@ -10,12 +11,14 @@ export const browser = await launch();
 export const origin = `http://localhost:${process.env.PORT || 8080}`; // (the demo server; PORT lets two runs use two servers)
 /** What the areas share over the renderers: the count of failures and the frames of the main renderer in a blocked page. */
 export const shared = {failed: 0, mainFrames: 0};
-export const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${detail}`); if (!ok) shared.failed++; counted(); finished(name); };
+/** The moves of worker maps to the main thread that the watch makes: a check named [worker] during one fails and says so (#4549). */
+export const moves = trackMoves(browser);
+export const check = (name, ok, detail = '') => { [ok, detail] = moves.result(name, ok, detail); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${detail}`); if (!ok) shared.failed++; counted(); finished(name); };
 const finished = watchdog(browser, message => { console.log(`FAIL  ${message}`); shared.failed++; });
 const {counted, tally} = guard(message => { console.log(`FAIL  ${message}`); shared.failed++; });
 export {tally};
 // A check that cannot run in this browser prints SKIP with the reason; it is neither passed nor failed.
-export const skip = (name, reason) => { console.log(`SKIP  ${name} (${reason})`); counted(); finished(name); };
+export const skip = (name, reason) => { moves.skip(); console.log(`SKIP  ${name} (${reason})`); counted(); finished(name); };
 export const noCDP = `${browserName} has no CDP session for touch events`;
 // The map is settled when it does not move and the camera has been the same for a quarter of a second. (A browser
 // can report that the mouse was released before the page has handled the events, so `isMoving()` alone can be

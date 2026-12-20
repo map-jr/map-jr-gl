@@ -193,36 +193,36 @@ runs each page two times: with MapLibre GL JS, and with this library in its plac
 A page works when this library gives no error that MapLibre GL JS does not give, and at most 12 percent of the
 pixels of the two images differ clearly (labels and controls are drawn in different ways).
 
-**138 of 142 pages work.**
+**139 of 142 pages work.**
 
 | Result | Pages | Share |
 |---|---:|---:|
-| Works | 138 | 97.2% |
+| Works | 139 | 97.9% |
 | Gives an error | 0 | 0.0% |
-| Draws a different image | 4 | 2.8% |
+| Draws a different image | 3 | 2.1% |
 | Not compared | 0 | 0.0% |
 
 The pages that do not work:
 
 | Example page | Result | Pixels that differ, % |
 |---|---|---:|
-| add-custom-layers-that-follow-the-terrain | differs | 14.3 |
 | animate-map-camera-around-a-point | differs | 47.6 |
 | raycast-3d-tiles-using-threejs | differs | 17.7 |
 | set-center-point-above-ground | differs | 18.6 |
 <!-- examples:end -->
 
 A map that draws in a worker moves to the main thread at its first custom layer (#1987), so the example pages with a
-custom layer need no option. The page add-custom-layers-that-follow-the-terrain draws a different image because it
-needs `renderTerrainHeightMap`, which this library does not have. The page animate-map-camera-around-a-point turns the
+custom layer need no option. The page add-custom-layers-that-follow-the-terrain calls `renderTerrainHeightMap` in `prerender` (#1731); it differs by 3.3% from MapLibre GL JS (cluster of 42 pixels, one run on 2026-12-20). The page animate-map-camera-around-a-point turns the
 camera by the timestamp of `requestAnimationFrame`, so the tool gives both libraries the same timestamp (#4152); alone,
 the page then differed by 1.3% in 3 of 3 runs, and the 47.6% in the table comes from two different bearings. The page
 set-center-point-above-ground differed by 1.7% in 3 of 3 runs alone, so its 18.6% in the table is probably a capture
 under load (the full run kept no images). The page raycast-3d-tiles-using-threejs gave 0.5%, 95.3% and 16.2% in three
 runs alone, and 93.9%, 12% and 12% in three more. The 404 answers for the z17 terrain tiles at `tiles.mapterhorn.com`
 come for both libraries in every run, because that server has no z17 tiles, so they are not the cause. The share
-depends on when each library draws the 3D tiles model: at 93.9% MapLibre had not drawn the model yet, and at 12% both
-had drawn it and the model of this library is sharper (#4162). The table values were not measured again.
+depends on when each library draws the 3D tiles model, which streams in some seconds after the map is at rest (not drawn at 2.5 s, drawn at 40 s) in software
+WebGL: at 93.9% MapLibre had not drawn the model yet, and at 12% both had drawn it and the model of this library is
+sharper (#4162). The tool now waits for this page until its image has changed and then stays the same for two shots
+(3 s apart), and three runs alone gave 2.3% each. The table values were not measured again.
 
 ## What is missing most often
 
@@ -230,22 +230,10 @@ had drawn it and the model of this library is sharper (#4162). The table values 
 |---|---|---:|---|
 | `now` | export | 2 | maplibre-image-plugins, maplibre-gl-video-export |
 | `addSourceType` | export | 1 | @maptiler/sdk |
-| `BoxZoomHandler` | export | 1 | @maptiler/sdk |
-| `CooperativeGesturesHandler` | export | 1 | @maptiler/sdk |
-| `DoubleClickZoomHandler` | export | 1 | @maptiler/sdk |
-| `DragPanHandler` | export | 1 | @maptiler/sdk |
-| `DragRotateHandler` | export | 1 | @maptiler/sdk |
 | `ErrorEvent` | export | 1 | svelte-maplibre |
 | `isTimeFrozen` | export | 1 | maplibre-gl-video-export |
-| `KeyboardHandler` | export | 1 | @maptiler/sdk |
 | `restoreNow` | export | 1 | maplibre-gl-video-export |
-| `ScrollZoomHandler` | export | 1 | @maptiler/sdk |
 | `setNow` | export | 1 | maplibre-gl-video-export |
-| `Style` | export | 1 | @maptiler/sdk |
-| `TwoFingersTouchPitchHandler` | export | 1 | @maptiler/sdk |
-| `TwoFingersTouchRotateHandler` | export | 1 | @maptiler/sdk |
-| `TwoFingersTouchZoomHandler` | export | 1 | @maptiler/sdk |
-| `TwoFingersTouchZoomRotateHandler` | export | 1 | @maptiler/sdk |
 
 ## What is accepted with no effect
 
@@ -311,7 +299,7 @@ No package uses a method that is accepted with no effect.
 | @indoorequal/vue-maplibre-gl | 9.0.1 | 39 | 9 | 5 | none | none | none | none | none |
 | @vis.gl/react-maplibre | 8.1.3 | 48 | 15 | 6 | none | none | none | none | none |
 | @maplibre/ngx-maplibre-gl | 22.3.1 | 51 | 11 | 46 | none | none | none | none | none |
-| @maptiler/sdk | 5.0.0 | 71 | 57 | 20 | none | none | `BoxZoomHandler`, `CooperativeGesturesHandler`, `DoubleClickZoomHandler`, `DragPanHandler`, `DragRotateHandler`, `KeyboardHandler`, `ScrollZoomHandler`, `Style`, `TwoFingersTouchPitchHandler`, `TwoFingersTouchRotateHandler`, `TwoFingersTouchZoomHandler`, `TwoFingersTouchZoomRotateHandler`, `addSourceType` | none | none |
+| @maptiler/sdk | 5.0.0 | 71 | 57 | 20 | none | none | `addSourceType` | none | none |
 
 ### Styling
 

@@ -59,11 +59,17 @@ available, and of the types that differ.
 | `fonts` | `FontFaces` | | Web fonts for labels by `text-font` name, in the shape of [`fonts`](description.md#fonts) of the main API, for example `{'Open Sans': '/fonts/open-sans.woff2'}`. |
 | `fontFamily` | `string` | `'"Noto Sans", "Helvetica Neue", Arial, sans-serif'` | The CSS font family for labels that have no glyph file and no web font. |
 | `loadingGrid` | `boolean \| string` | `false` | Whether the map draws a faint grid where it has no tile to draw yet: see [`loadingGrid`](description.md#loadinggrid) of the main API. `setLoadingGrid` changes it. |
+| `scaleFactor` | `number` | `1` | How many times larger the map draws the text and the icons of every symbol layer: see [`scaleFactor`](description.md#scalefactor) of the main API. `setScaleFactor` changes it. |
 | `nonce` | `string` | | The nonce of a [Content Security Policy](../guide/loading.md#content-security-policy) with `style-src 'nonce-…'`. |
 
 These options of MapLibre GL JS have no effect: `canvasContextAttributes` other than `antialias`, `logoPosition`,
 `fadeDuration` other than 300, `pitchWithRotate: false`, `terrainSkirtLength` as a number, `localIdeographFontFamily` (also in the
 options of `setStyle`), and `projection` other than `'mercator'`.
+
+Without the option `attributionControl`, the attribution is compact at every width, as in MapLibre GL JS: a button
+"i" and the credits, which are open at the start and close at the first drag of the map. With `attributionControl: {}`,
+the attribution is compact only while the map is at most 640 CSS pixels wide. `attributionControl: false`
+removes it. See [The default of the attribution](maplibre-differences.md#the-default-of-the-attribution).
 
 The option `pixelRatio` sets the number of canvas pixels for each CSS pixel, as in MapLibre GL JS. Without it, the map
 follows `devicePixelRatio`, up to 3. A value that is not a number above 0 writes a warning, and the map follows
@@ -92,13 +98,32 @@ library" names a member that MapLibre GL JS does not have.
 | Name | Type | Description |
 |---|---|---|
 | `on` | `<T extends keyof MapLayerEventType>(type: T, layerId: string \| string[], listener: (e: MapLayerEventType[T]) => void) => Subscription` | Adds a listener and returns a `Subscription`, as in MapLibre GL JS: `unsubscribe()` removes that listener, as `off` with the same arguments does. |
+| `on` | `<T extends keyof MapEventType>(type: T, listener: (e: MapEventType[T]) => void) => Subscription` | Adds a listener and returns a `Subscription`, as in MapLibre GL JS: `unsubscribe()` removes that listener, as `off` with the same arguments does. |
+| `on` | `(type: string, listener: (e: any) => void) => Subscription` | Adds a listener and returns a `Subscription`, as in MapLibre GL JS: `unsubscribe()` removes that listener, as `off` with the same arguments does. |
+| `on` | `(type: string, layerId: string \| string[], listener: (e: any) => void) => Subscription` | Adds a listener and returns a `Subscription`, as in MapLibre GL JS: `unsubscribe()` removes that listener, as `off` with the same arguments does. |
 | `once` | `<T extends keyof MapEventType>(type: T, listener: (e: MapEventType[T]) => void) => this` | Calls `listener` one time, for the next event of `type`, as in MapLibre GL JS. |
+| `once` | `(type: string, listener: (e: any) => void) => this` | Calls `listener` one time, for the next event of `type`, as in MapLibre GL JS. |
+| `once` | `<T extends keyof MapLayerEventType>(type: T, layerId: string \| string[], listener: (e: MapLayerEventType[T]) => void) => this` | Calls `listener` one time, for the next event of `type`, as in MapLibre GL JS. |
+| `once` | `<T extends keyof MapEventType>(type: T, layerId?: string \| string[]) => Promise<MapEventType[T]>` | Calls `listener` one time, for the next event of `type`, as in MapLibre GL JS. |
+| `once` | `(type: string, layerId?: string \| string[]) => Promise<any>` | Calls `listener` one time, for the next event of `type`, as in MapLibre GL JS. |
 | `off` | `<T extends keyof MapLayerEventType>(type: T, layerId: string \| string[], listener: (e: MapLayerEventType[T]) => void) => this` | Removes a listener that `on` added, as in MapLibre GL JS. |
+| `off` | `<T extends keyof MapEventType>(type: T, listener: (e: MapEventType[T]) => void) => this` | Removes a listener that `on` added, as in MapLibre GL JS. |
+| `off` | `(type: string, listener: (e: any) => void) => this` | Removes a listener that `on` added, as in MapLibre GL JS. |
+| `off` | `(type: string, layerId: string \| string[], listener: (e: any) => void) => this` | Removes a listener that `on` added, as in MapLibre GL JS. |
 | `getSource` | `<T extends Source = Source>(id: string) => T \| undefined` | Returns the specification of the source with this id and the methods of its type, or `undefined` when the style has no such source. |
 | `easeTo` | `(o: EaseToOptions, eventData?: EventData) => this` | Moves the camera to a view with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 | [`setStyle`](#setstyle) | `(style: unknown, options?: StyleSwapOptions) => Promise<void>` | Replaces the style with a style URL or a style object, and returns a promise that settles when the new style has loaded. |
 | `getStyle` | `() => StyleSpecification` | The style, as in MapLibre GL JS. |
 | `cooperativeGestures` (read only) | `{enable(): void; disable: () => void; isEnabled: () => boolean; isActive: () => boolean; isBypassed: (event: MouseEvent \| PointerEvent \| WheelEvent) => boolean}` | As in MapLibre GL JS: with it on, the wheel zooms only with Ctrl (⌘ on a Mac), and one finger scrolls the page. |
+| `getRenderWorldCopies` | `() => boolean` | Returns whether copies of the world are drawn beside it. |
+| `setMinPitch` | `(p?: number \| null \| undefined) => Map` | Sets the smallest pitch that the user can reach, in degrees, from 0 to the largest pitch. |
+| `getPixelRatio` | `() => number` | Returns the ratio of device pixels to CSS pixels that the canvas uses. |
+| `queryTerrainElevation` | `(lngLat: LngLatLike) => number \| null` | Returns the elevation of the ground at a position in meters, multiplied by the exaggeration as in MapLibre GL JS, or `null` without 3D terrain. |
+| `isSourceLoaded` | `(id: string) => boolean` | Whether the data of one source is loaded for the current view. |
+| `setLight` | `(light: {anchor?: 'map' \| 'viewport'; position?: [number, number, number]; color?: string; intensity?: number}) => Map` | Sets the light on buildings: its anchor, position (distance, azimuth, polar angle), color and intensity. |
+| `setSky` | `(sky?: Record<string, unknown> \| null \| undefined) => Map` | Sets the sky above the horizon and the fog on 3D terrain (the `sky` of the style); `null` removes them. |
+| `getSky` | `() => Record<string, unknown> \| null \| undefined` | The `sky` of the style: `undefined` when the style has none, and `null` after `setSky(null)` removed it. |
+| `hasControl` | `(control: Control) => boolean` | Whether the map has this control. |
 | `project` | `(lngLat: LngLatLike) => Point` | As in MapLibre, a `Point` with methods (`dist`, `sub`, …), not a plain object. |
 | `version` (read only) | `string` | The version of this library, as the member `version` of a map of MapLibre GL JS. |
 | `getTransformRequest` | `() => RequestTransform \| null` | The function that `setTransformRequest` or the option `transformRequest` set, or null, as in MapLibre GL JS 6.19. |
@@ -122,7 +147,8 @@ library" names a member that MapLibre GL JS does not have.
 | `setTransformConstrain` | `(fn?: ((lngLat: LngLat, zoom: number) => {center: LngLatLike; zoom: number}) \| null \| undefined) => Map` | As in MapLibre GL JS, `fn(lngLat, zoom)` returns `{center, zoom}` and replaces the constraint of the camera; null restores it. |
 | `setZoomSnap` | `(snap: number) => Map` | Sets the step of the zoom, as in MapLibre GL JS: above 0, a camera method ends at the nearest multiple of it. |
 | `getZoomSnap` | `() => number` | Returns the step of the zoom that the option `zoomSnap` or `setZoomSnap` set, or 0 when the zoom does not snap. |
-| `cameraForBounds` | `(bounds: LngLatBoundsInput, o?: {padding?: PaddingInput; maxZoom?: number; bearing?: number; offset?: PointLike} \| undefined) => {center: {lng: number; lat: number}; zoom: number; bearing: number}` | The center and zoom that fit `bounds` ([west, south, east, north] or [[west, south], [east, north]]) in view at `bearing` (degrees, default 0), as in MapLibre GL JS. |
+| `cameraForBounds` | `(bounds: LngLatBoundsInput, o?: {padding?: PaddingInput; maxZoom?: number; bearing?: number; offset?: PointLike} \| undefined) => {zoom: number; center: LngLat; bearing: number}` | The center and zoom that fit `bounds` ([west, south, east, north] or [[west, south], [east, north]]) in view at `bearing` (degrees, default 0), as in MapLibre GL JS. |
+| `getMaxBounds` | `() => LngLatBounds \| null` | The box that the center stays in, as a `LngLatBounds`, or `null`. |
 | `setEventedParent` | `(parent?: {fire(e: object): unknown; listens?(type: string): boolean} \| null \| undefined, data?: object \| (() => object) \| undefined) => Map` | As in MapLibre GL JS: each event of the map also goes to `parent.fire`, as one object with the fields of `data` (or of what the function `data` returns), while `parent.listens(type)` is true. |
 | `fire` | `(type: string \| {type: string}, data?: Record<string, unknown>) => void \| PromiseLike<unknown>` | Calls the listeners of the event `type` with `data` as the event, as in MapLibre GL JS. |
 | `setMissingStyleImageResolver` | `(resolver: ((id: string) => void \| Promise<void>) \| null) => Map` | Sets a function that supplies images on demand, as in MapLibre GL JS. |
@@ -136,11 +162,12 @@ library" names a member that MapLibre GL JS does not have.
 | `listens` | `(type: string) => boolean` | Whether the map has a listener for the event `type`, a listener for a layer included. |
 | `addSource` | `(id: string, source: object) => Map` | Adds a source to the style, as in MapLibre GL JS. |
 | `removeSource` | `(id: string) => Map` | Removes a source from the style, as in MapLibre GL JS. |
-| `jumpTo` | `(o: CameraInput, eventData?: EventData \| undefined) => Map` | Moves the camera to a view without an animation, as in MapLibre GL JS. |
+| `jumpTo` | `(o: Omit<CameraOptions, 'padding'> & {padding?: PaddingInput} & PreloadOption, eventData?: EventData \| undefined) => Map` | Moves the camera to a view without an animation, as in MapLibre GL JS. |
 | `stop` | `() => Map` | As in MapLibre GL JS, a movement that runs ends during the call, with its end events and no `move`, and a gesture ends too: an ease during it fires its end events, then `dragend` fires. |
+| `preload` | `(view: CameraInput & {bounds?: LngLatBoundsInput; maxZoom?: number}, options?: {timeout?: number}) => Promise<boolean>` | Requests the tiles of a view before the camera goes there, so that a later move to that view draws its tiles in its first frame. |
 | `fitBounds` | `(bounds: LngLatBoundsInput, o?: FitBoundsOptions, eventData?: EventData \| undefined) => Map` | Moves the camera to fit a box, as in MapLibre GL JS: it flies there as `flyTo` does, or eases there as `easeTo` does when `o` sets `linear`. |
 | `fitScreenCoordinates` | `(p0: PointLike, p1: PointLike, bearing: number, o?: FitBoundsOptions, eventData?: EventData \| undefined) => Map` | Moves the map so that the box between the screen points `p0` and `p1` (CSS pixels) fills the view at `bearing`. |
-| `flyTo` | `(o: Omit<CameraOptions, 'padding'> & {padding?: PaddingInput} & object & `[`FlyOptions`](map.md#flyoptions)`, eventData?: EventData \| undefined) => Map` | Moves the camera along a curve that zooms out and back in, with the options of `flyTo` of MapLibre GL JS 6.17. The `object` has the members `duration`, `around`, `essential`, `offset` and `easing`. |
+| `flyTo` | `(o: Omit<CameraOptions, 'padding'> & {padding?: PaddingInput} & PreloadOption & object & `[`FlyOptions`](map.md#flyoptions)`, eventData?: EventData \| undefined) => Map` | Moves the camera along a curve that zooms out and back in, with the options of `flyTo` of MapLibre GL JS 6.17. The `object` has the members `duration`, `around`, `essential`, `offset` and `easing`. |
 | `resize` | `(eventData?: EventData \| undefined) => Map` | Reads the size of the container again and resizes the map to it. |
 | `setPadding` | `(padding: PaddingInput, eventData?: EventData \| undefined) => Map` | Sets the padding in CSS pixels: the space at the edges that other things cover, such as a side panel. |
 | `getPadding` | `() => {top: number; right: number; bottom: number; left: number}` | Returns the padding of the map in CSS pixels, as `{top, right, bottom, left}`. |
@@ -149,20 +176,21 @@ library" names a member that MapLibre GL JS does not have.
 | `setBearing` | `(bearing: number, eventData?: EventData \| undefined) => Map` | Sets the bearing in degrees without an animation, as in MapLibre GL JS. |
 | `setPitch` | `(pitch: number, eventData?: EventData \| undefined) => Map` | Sets the pitch in degrees without an animation, as in MapLibre GL JS. |
 | `setRoll` | `(roll: number, eventData?: EventData \| undefined) => Map` | Sets the roll in degrees (the turn of the camera about its line of sight) without an animation, as in MapLibre GL JS. |
-| `resetNorth` | `(o?: {duration?: number}, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. |
-| `resetNorthPitch` | `(o?: {duration?: number}, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 and pitch 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. |
-| `panTo` | `(center: LngLatLike, o?: {duration?: number}, eventData?: EventData \| undefined) => Map` | Moves the map center to a position with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
-| `panBy` | `(offset: [number, number], o?: {duration?: number}, eventData?: EventData \| undefined) => Map` | Moves the map by `offset` in CSS pixels with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
-| `zoomTo` | `(zoom: number, o?: {duration?: number}, eventData?: EventData \| undefined) => Map` | Changes the zoom level with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
-| `zoomIn` | `(o?: {duration?: number}, eventData?: EventData \| undefined) => Map` | Increases the zoom level by 1 with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
-| `zoomOut` | `(o?: {duration?: number}, eventData?: EventData \| undefined) => Map` | Decreases the zoom level by 1 with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
-| `rotateTo` | `(bearing: number, o?: {duration?: number}, eventData?: EventData \| undefined) => Map` | Changes the bearing in degrees with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
+| `resetNorth` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. |
+| `resetNorthPitch` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 and pitch 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. |
+| `panTo` | `(center: LngLatLike, o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Moves the map center to a position with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
+| `panBy` | `(offset: [number, number], o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Moves the map by `offset` in CSS pixels with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
+| `zoomTo` | `(zoom: number, o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Changes the zoom level with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
+| `zoomIn` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Increases the zoom level by 1 with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
+| `zoomOut` | `(o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Decreases the zoom level by 1 with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
+| `rotateTo` | `(bearing: number, o?: {duration?: number} & PreloadOption, eventData?: EventData \| undefined) => Map` | Changes the bearing in degrees with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 | `snapToNorth` | `(o?: {duration?: number}, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 when the bearing is less than the option `bearingSnap` (7 degrees by default) from north, as in MapLibre GL JS. |
 | `getCameraTargetElevation` | `() => number` | Returns the elevation of the ground at the map center in meters, as `getCenterElevation` does. |
 | `isZooming` | `() => boolean` | Whether the zoom level changes now, by the user or by a camera method. |
 | `isRotating` | `() => boolean` | Whether the bearing changes now, by the user or by a camera method. |
 | `isRolling` | `() => boolean` | Whether the roll changes now, by a camera method. |
 | `isPitching` | `() => boolean` | Whether the pitch changes now, by the user or by a camera method. |
+| `getCanvas` | `() => HTMLCanvasElement` | Returns the canvas that the map draws on. |
 | `getCanvasContainer` | `() => HTMLElement` | Returns the container of the map. |
 | `remove` | `() => void` | Removes the map and its controls from the page, as in MapLibre GL JS. |
 | `redraw` | `() => Map` | Draws the map again in the next frame. |
@@ -210,15 +238,14 @@ library" names a member that MapLibre GL JS does not have.
 | `getMinZoom` | `() => number` | Returns the smallest zoom level that the user can reach. |
 | `getMaxZoom` | `() => number` | Returns the largest zoom level that the user can reach. |
 | `getContainer` | `() => HTMLElement` | Returns the element that holds the map. |
-| `getCanvas` | `() => HTMLCanvasElement` | Returns the canvas that the map draws on. |
 | `toBlob` | `(type?, quality?: number) => Promise<Blob>` | Only in this library: returns a promise of the map as an image. |
 | `loaded` | `() => boolean` | As in MapLibre: `false` from a call of `setStyle`, a style edit, a source change or a camera move until the next complete frame (the frame that fires `idle`). |
 | `isMoving` | `() => boolean` | Whether the camera moves now, by the user or by a camera method. |
 | `unproject` | `(point: {x: number; y: number} \| [number, number]) => LngLat` | Converts a point of the screen, in CSS pixels from the top left corner of the map, to a position. |
-| `isLocationOccluded` | `(lngLat: LngLatLike) => boolean` | Only in this library: whether the far side of the globe hides a position from the camera. |
+| `isLocationOccluded` | `(lngLat: LngLatLike) => boolean` | Only in this library: whether the far side of the globe or 3D terrain occludes a position from the camera, or the Lambert conformal conic projection does not draw it (the other hemisphere). |
 | `getBounds` | `() => LngLatBounds` | Returns the smallest box that contains the visible map. |
 | `setRenderWorldCopies` | `(copies?: boolean \| null \| undefined) => Map` | Sets whether copies of the world are drawn beside it, as in MapLibre GL JS. |
-| `getRenderWorldCopies` | `() => boolean` | Returns whether copies of the world are drawn beside it. |
+| `setScaleFactor` | `(scale: number) => Map` | Only in this library, after Mapbox GL JS: draws the text and the icons of every symbol layer this many times larger and places the labels again (the option `scaleFactor`). |
 | `setLoadingGrid` | `(grid: string \| boolean) => Map` | Only in this library: sets the faint grid where the map has no tile to draw yet (the option `loadingGrid`). |
 | `setMinZoom` | `(z?: number \| null \| undefined) => Map` | Sets the smallest zoom level that the user can reach. |
 | `setMaxZoom` | `(z?: number \| null \| undefined) => Map` | Sets the largest zoom level that the user can reach. |
@@ -226,16 +253,11 @@ library" names a member that MapLibre GL JS does not have.
 | `getCenterElevation` | `() => number` | Returns the height of the map center in meters: the height that `setCenterElevation` gave, or else the height of the ground there, multiplied by the exaggeration of 3D terrain (0 without 3D terrain). |
 | `getMaxPitch` | `() => number` | Returns the largest pitch that the user can reach, in degrees. |
 | `getMinPitch` | `() => number` | Returns the smallest pitch that the user can reach, in degrees. |
-| `setMinPitch` | `(p?: number \| null \| undefined) => Map` | Sets the smallest pitch that the user can reach, in degrees, from 0 to the largest pitch. |
 | `setMaxBounds` | `(bounds?: LngLatBoundsInput \| null \| undefined) => Map` | Keeps the map center inside a box (`[[west, south], [east, north]]`), or lifts the restriction with `null`. |
-| `getMaxBounds` | `() => {getWest: () => number; getSouth: () => number; getEast: () => number; getNorth: () => number; toArray: () => number[][]} \| null` | Returns the box that the map center stays in, or `null` when there is none. |
-| `getPixelRatio` | `() => number` | Returns the ratio of device pixels to CSS pixels that the canvas uses. |
-| `queryTerrainElevation` | `(lngLat: LngLatLike) => number \| null` | Returns the elevation of the ground at a position in meters, multiplied by the exaggeration as in MapLibre GL JS, or `null` without 3D terrain. |
-| `isSourceLoaded` | `(id: string) => boolean` | Whether the data of one source is loaded for the current view. |
 | `isStyleLoaded` | `() => boolean` | Whether the style has loaded. |
 | `areTilesLoaded` | `() => boolean` | Whether the tiles of the current view have loaded. |
 | `triggerRepaint` | `() => void` | Draws the map again in the next frame. |
-| `setProjection` | `(projection?: ProjectionSpecification \| null \| undefined) => Map` | Sets the projection of the style to `'mercator'`, `'globe'`, `'identity'`, `'equal-earth'`, `'equirectangular'` or the name of a projection of `addProjection`. |
+| `setProjection` | `(projection?: ProjectionSpecification \| null \| undefined) => Map` | Sets the projection of the style to `'mercator'`, `'globe'`, `'identity'`, `'equal-earth'`, `'equirectangular'`, `'albers'`, `'lambert-conformal-conic'` or the name of a projection of `addProjection`. |
 | `getProjection` | `() => ProjectionSpecification \| undefined` | The projection of the style as it was given (`undefined` when the style has none), as in MapLibre GL JS. |
 | `removeFeatureState` | `(target: {source: string; sourceLayer?: string; id?: string \| number}, key?: string \| undefined) => Map` | Removes one key of a feature's state, a feature's whole state (no `key`), or all state of a source (no `id`). |
 | `getGlobalState` | `() => Record<string, unknown>` | The values `global-state` expressions read: the style's `state` defaults with anything set since. |
@@ -243,16 +265,12 @@ library" names a member that MapLibre GL JS does not have.
 | `setTerrain` | `(terrain: {source: string; exaggeration?: number} \| null) => Map` | Turns 3D terrain on (`{source, exaggeration}`, naming a raster-dem source) or off (`null`). |
 | `setSprite` | `(url: string \| `[`SpriteInput`](description.md#spriteinput)`[] \| null) => Map` | Replaces the sprites of the style, or removes them with `null`. |
 | `getTerrain` | `() => {source: string; exaggeration?: number} \| null` | Returns the `terrain` of the style, or `null` when the map has no 3D terrain. |
-| `setLight` | `(light: {anchor?: 'map' \| 'viewport'; position?: [number, number, number]; color?: string; intensity?: number}) => Map` | Sets the light on buildings: its anchor, position (distance, azimuth, polar angle), color and intensity. |
-| `setSky` | `(sky?: Record<string, unknown> \| null \| undefined) => Map` | Sets the sky above the horizon and the fog on 3D terrain (the `sky` of the style); `null` removes them. |
-| `getSky` | `() => Record<string, unknown> \| null \| undefined` | The `sky` of the style: `undefined` when the style has none, and `null` after `setSky(null)` removed it. |
 | `getLayer` | `(id: string) => any` | Returns the style layer with this id as an object of the style specification (`id`, `type`, `paint`, `layout` and the others), or `undefined`. |
 | `setLayerZoomRange` | `(id: string, minzoom?: number \| null \| undefined, maxzoom?: number \| null \| undefined) => Map` | Changes the zooms at which a layer is drawn, without a new style. |
 | `setPaintProperty` | `(layerId: string, name: string, value: unknown) => Map` | Sets the value of a paint property of a style layer. |
 | `setLayoutProperty` | `(layerId: string, name: string, value: unknown) => Map` | Sets the value of a layout property of a style layer. |
 | `setFilter` | `(layerId: string, filter: unknown) => Map` | Sets the filter of a style layer. |
 | `removeControl` | `(control: Control) => Map` | Removes a control that `addControl` added. |
-| `hasControl` | `(control: Control) => boolean` | Whether the map has this control. |
 | `addFonts` | `(faces: FontFaces) => Map` | Only in this library: loads more web fonts for labels after the map is created. |
 | `hasImage` | `(name: string) => boolean` | Whether the map has an image with this name: an image that `addImage` added or an icon of a sprite of the style (`<id>:name` for a sprite that is not `default`). |
 | `queryFeatures` | `(at?: FeaturePlace \| LngLatLike \| `[`FeatureOptions`](map.md#featureoptions)`, o?: `[`FeatureOptions`](map.md#featureoptions)`) => Promise<`[`RenderedFeature`](types.md#renderedfeature)`[]>` | Only in this library: returns a promise of the features that the style layers draw, the top one first. |

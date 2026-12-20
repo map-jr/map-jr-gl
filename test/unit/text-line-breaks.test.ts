@@ -13,6 +13,11 @@ test('a label breaks after a hyphen and after a slash, as in MapLibre (#2593, #1
     assert.deepEqual(lines('Aaaaaa/Bbbbbb/Cccccc/Dddddd', 5), ['Aaaaaa/', 'Bbbbbb/', 'Cccccc/', 'Dddddd']);
 });
 
+test('a combining mark after a hyphen or a slash stays with it, and the line breaks after the mark, as in MapLibre (#4829)', () => {
+    assert.deepEqual(lines('Abc\u064E-\u064Edef-Ghijkl', 3), ['Abc\u064E-\u064E', 'def-', 'Ghijkl']);
+    assert.deepEqual(lines('Aaaaaa/\u05B0Bbbbbb', 5), ['Aaaaaa/\u05B0', 'Bbbbbb']);
+});
+
 test('the widths that choose line breaks count the letter spacing after each glyph, as in MapLibre (#2695)', () => {
     // With 1 em of spacing the text is 13.6 em wide in MapLibre GL JS (8 letters of 0.54 em, a space of 0.3 em, and 9
     // spacings), wider than the limit of 13 em, so it breaks into two lines. Without the spacing after the last glyph

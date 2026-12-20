@@ -618,10 +618,18 @@ Two things often go wrong:
   `closeButton` is `true`, and by default when `onClose` (`@close` in Vue) is set. The button closes the popup and then
   calls `onClose`.
 
+A `Popup` of `@map-jr/map-jr-gl/maplibre-compat` that follows the pointer, as in the MapLibre example "Display a popup
+on hover", calls `addTo(map)` on each `mousemove`. A call on a popup that is already open on that map moves nothing
+and plays no animation: it fires `close` and then `open`, as MapLibre GL JS does. Set `animate: false` on a popup that
+follows the pointer, so that it also appears without the fade when it opens again after `remove()`.
+
 ## Put an element of the page on the map, and let the user move it
 
 An element of the page can be a marker: an image, a button or any other HTML. With `draggable`, the user moves it
-with the mouse, a finger or a pen.
+with the mouse, a finger or a pen. A draggable element also takes the keyboard focus, and the arrow keys move it by 1 pixel (10 with Shift).
+To drag a point of a style layer instead, see [Drag a feature](../recipes/drag-feature.md): an entry
+`{layer, draggable: true}` of `interactiveLayers` and `onFeatureDrag` move the features of a GeoJSON source, without
+the keyboard.
 
 <!-- example:draggable:start -->
 **Map Jr**
@@ -870,7 +878,10 @@ The user drags the pin, and a line of text below the map shows its position whil
   is dragged.
 - `onDrag` receives the position as `[lng, lat]` at each move, and `onDragEnd` receives the position where the pin was
   dropped. See [`OverlayOptions`](../reference/map.md#overlayoptions) for every option.
-- In the compat entry, a `Marker` of MapLibre GL JS with `draggable: true` fires `drag` and `dragend`.
+- The arrow keys call the same callbacks as the pointer: `onDragStart` at the first key, `onDrag` at each key and `onDragEnd` when the key is released or the focus leaves. See [Accessibility](accessibility.md).
+- In the compat entry, a `Marker` of MapLibre GL JS with `draggable: true` fires `dragstart`, `drag` and `dragend`, also for the arrow keys, with the default pin and with an element of your own.
+- A pin that 3D terrain or the far side of the globe occludes is drawn at the opacity `occludedOpacity` (default 0.2). See
+  [`OverlayOptions`](../reference/map.md#overlayoptions).
 
 After a drag, the pin stays where the user dropped it until `lngLat` changes. So store the position that the drag
 reports and pass it back, as the examples do. With Svelte and with the custom element `<map-jr>`, call `map.overlay` as in the main API. See

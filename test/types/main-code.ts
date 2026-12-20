@@ -34,6 +34,10 @@ map.state.subscribe(state => {
 
 // Positions as input.
 map.moveTo({center: NYC, zoom: 12, duration: 300});
+map.moveTo({center: NYC, zoom: 12, fly: {curve: 1.2}, preload: true}); map.fitBounds([[-74.1, 40.6], [-73.9, 40.8]], {preload: 500});
+map.preload({center: NYC, zoom: 12}, {timeout: 3000}).then(ok => ok.valueOf());
+// @ts-expect-error `preload` of a move is at the top level since #4114, not in `fly`
+map.moveTo({center: NYC, fly: {preload: true}});
 map.project(NYC).x.toFixed(0);
 map.queryElevation(NYC).then(metres => metres?.toFixed(0));
 map.queryElevation(NYC, {source: 'dem', zoom: 12}).then(metres => metres?.toFixed(0));
@@ -49,6 +53,10 @@ map.queryFeatures({x: 10, y: 10}).then(found => { const g = found[0]?.geometry; 
 map.watchSource('rain', FIXED, {zoom: 10}, features => console.log(features.length, features[0]?.type));
 map.queryFeatures({layers: ['places']}).then(found => console.log(found[0]?.layer.id));
 map.watchFeatures(undefined, {layers: ['places']}, features => console.log(features[0]?.layer.id));
+map.watchFeatures(features => console.log(features.length));
+map.watchFeatures({layers: ['places']}, features => console.log(features[0]?.layer.id));
+map.watchSource('rain', features => console.log(features.length));
+map.watchSource('rain', {zoom: 10}, features => console.log(features[0]?.type));
 // Options in a variable: the features are those that the style layers draw.
 const asked: FeatureOptions = Math.random() < 0.5 ? {layers: ['places']} : {};
 map.queryFeatures(NYC, asked).then(found => console.log(found.length, found[0]?.properties, found[0]?.state));

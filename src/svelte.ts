@@ -13,6 +13,7 @@
  * `destroy` when the element goes. It does not need the Svelte package, so it works with each version of Svelte.
  * `mapState(map)` gives the state of the map as a Svelte store (`const live = mapState(map)`, then `$live.view.zoom`).
  */
+import {whenVisible} from './page/visible.ts';
 import {makeMap, type MapInstance, type MapDescription, type MapState} from './page/host.ts';
 
 /** The options of the action `mapJr`. */
@@ -21,6 +22,8 @@ export interface MapAction {
     description: MapDescription;
     /** Called with the map once it is created. */
     ready?: (map: MapInstance) => void;
+    /** Whether the map starts when the element comes into the viewport, not when the action runs. Read once. @default false */
+    startOnVisible?: boolean;
 }
 
 /**
@@ -28,11 +31,13 @@ export interface MapAction {
  * @returns The object with `update` and `destroy` that Svelte calls.
  */
 export function mapJr(node: HTMLElement, options: MapAction) {
-    const map = makeMap(node, options.description, 'use:mapJr');
-    options.ready?.(map);
+    let map: MapInstance | undefined, latest = options;
+    const start = () => { map = makeMap(node, latest.description, 'use:mapJr'); latest.ready?.(map); };
+    const stopWaiting = options.startOnVisible ? whenVisible(node, start) : (start(), () => {});
     return {
-        update(next: MapAction) { map.update(next.description); },
-        destroy() { map.destroy(); },
+        // (Before the map starts, the new description is kept for the start.)
+        update(next: MapAction) { latest = next; map?.update(next.description); },
+        destroy() { stopWaiting(); map?.destroy(); },
     };
 }
 

@@ -2,10 +2,10 @@
 // toBlob, the images of the style, the textures of color ramps. test/interact.mjs runs them in each renderer, on the
 // page of the demo (see docs/development.md).
 import {browser, check, skip, origin} from './setup.mjs';
-import {noWorkerRender, browserName} from '../launch.mjs';
+import {noWorkerRender, noWorkerWebGLOn, browserName} from '../launch.mjs';
 import {solidPNG} from '../png.mjs';
 
-export default async function compatApi({page, mode, canWorker, workerCan}) {
+export default async function compatApi({page, mode, errors, canWorker, workerCan}) {
     // Before the map has loaded, `map.renderer` of the compat entry is `undefined`, as `state.renderer` of the main API is (#1222).
     {
         const r = await page.evaluate(async () => {
@@ -20,6 +20,45 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
         });
         check('maplibre-compat: map.renderer is undefined before the map has loaded and \'worker\' or \'main\' after (#1222)',
             r.before === 'undefined' && (r.after === 'worker' || r.after === 'main'), JSON.stringify(r));
+    }
+    // #4062: getCanvas().clientWidth and clientHeight are the size of the container at a pixel ratio of 2, as in MapLibre GL JS.
+    {
+        const pg = await browser.newPage({viewport: {width: 400, height: 300}, deviceScaleFactor: 2});
+        await pg.goto(page.url());
+        const r = await pg.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 1, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(res => { m.on('load', res); setTimeout(res, 15000); });
+            const c = m.getCanvas(), out = {w: c.clientWidth, h: c.clientHeight, bw: c.width, dpr: devicePixelRatio};
+            m.remove(); el.remove();
+            return out;
+        }, mode);
+        await pg.close();
+        check(`${mode}: maplibre-compat getCanvas().clientWidth and clientHeight are the size of the container at a pixel ratio of 2 (#4062)`,
+            r.dpr === 2 && r.w === 200 && r.h === 150 && r.bw === 400, JSON.stringify(r));
+    }
+    // #4062: after the fallback to the main renderer, which replaces the canvas with a clone, clientWidth is still the container's.
+    // (Where the worker cannot draw, the map starts on the main renderer and no canvas is swapped; #4674.)
+    if (mode === 'worker' && !canWorker) skip('worker: maplibre-compat getCanvas().clientWidth is the size of the container after the fallback to the main renderer swaps the canvas (#4062)', noWorkerRender);
+    else if (mode === 'worker') {
+        const pg = await browser.newPage({viewport: {width: 400, height: 300}, deviceScaleFactor: 2});
+        await noWorkerWebGLOn(pg);
+        await pg.goto(page.url());
+        const r = await pg.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: 'worker', center: [0, 0], zoom: 1, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            const before = m.getCanvas();
+            await new Promise(res => { m.on('load', res); setTimeout(res, 15000); });
+            await new Promise(res => { const t = Date.now(), f = () => m.getCanvas() !== before || Date.now() - t > 10000 ? res() : setTimeout(f, 50); f(); });
+            const c = m.getCanvas(), out = {swapped: c !== before, renderer: m.renderer, w: c.clientWidth, h: c.clientHeight};
+            m.remove(); el.remove();
+            return out;
+        });
+        await pg.close();
+        check('worker: maplibre-compat getCanvas().clientWidth is the size of the container after the fallback to the main renderer swaps the canvas (#4062)',
+            r.swapped && r.w === 200 && r.h === 150, JSON.stringify(r));
     }
     // once('idle') inside a `load` listener that adds a source (#247): the idle comes after the source is loaded, and
     // a query then finds its feature, as in MapLibre GL JS.
@@ -92,6 +131,85 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
         // crossSourceCollisions: false has an effect (#1728): the render tests `*-no-cross-source-collision` show it.
         check('maplibre-compat: options with no effect (logoPosition, fadeDuration, pitchWithRotate and locationOccludedOpacity of Popup) each warn once, and validateStyle (#1748), visualizePitch, crossSourceCollisions (#1728) and opacityWhenCovered do not warn',
             Object.entries(r).every(([k, n]) => n === (k === 'validateStyle' || k === 'visualizePitch' || k === 'opacityWhenCovered' || k === 'crossSourceCollisions' ? 0 : 1)), JSON.stringify(r));
+    }
+    // #1925: the handler classes of MapLibre GL JS that `@maptiler/sdk` imports. `instanceof` is true for the handler of
+    // the map with the same name, and `new` of a class and the methods of an instance warn once in the development build.
+    {
+        const r = await page.evaluate(async () => {
+            const names = ['DragPanHandler', 'DragRotateHandler', 'DoubleClickZoomHandler', 'KeyboardHandler', 'ScrollZoomHandler', 'BoxZoomHandler', 'CooperativeGesturesHandler',
+                'TwoFingersTouchPitchHandler', 'TwoFingersTouchRotateHandler', 'TwoFingersTouchZoomHandler', 'TwoFingersTouchZoomRotateHandler', 'Style'];
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), dev = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            const handlers = {DragPanHandler: m.dragPan, DragRotateHandler: m.dragRotate, DoubleClickZoomHandler: m.doubleClickZoom, KeyboardHandler: m.keyboard, ScrollZoomHandler: m.scrollZoom,
+                BoxZoomHandler: m.boxZoom, CooperativeGesturesHandler: m.cooperativeGestures, TwoFingersTouchPitchHandler: m.touchPitch, TwoFingersTouchZoomRotateHandler: m.touchZoomRotate};
+            const out = {missing: names.filter(n => typeof mod[n] !== 'function'), wrong: [], noEffect: []};
+            for (const [n, h] of Object.entries(handlers)) for (const k of names) if ((h instanceof mod[k]) !== (k === n)) out.wrong.push(n + ' ' + k);
+            for (const n of ['TwoFingersTouchRotateHandler', 'TwoFingersTouchZoomHandler', 'Style']) if (m.touchZoomRotate instanceof mod[n] || {} instanceof mod[n]) out.noEffect.push(n);
+            out.made = new mod.DragPanHandler() instanceof mod.DragPanHandler;
+            m.remove(); el.remove();
+            const warns = [], warn = console.warn;
+            console.warn = (...a) => warns.push(String(a[0]));
+            try {
+                for (const n of names) { const x = new dev[n](); x.enable?.(); x.disable?.(); x.isEnabled?.(); new dev[n](); }
+            } finally { console.warn = warn; }
+            out.warns = names.map(n => warns.filter(w => w.includes('E1925') && w.includes(n + '(')).length).join('');
+            return out;
+        });
+        check('maplibre-compat: the handler classes of MapLibre GL JS and Style are exported, instanceof matches the handler of the map with the same name, and a class warns once in the development build (#1925)',
+            !r.missing.length && !r.wrong.length && !r.noEffect.length && r.made && r.warns === '111111111111', JSON.stringify(r));
+    }
+    // #1925: the classes of the pointer events that `@maptiler/sdk` imports. `instanceof` holds for the events that the map fires, by their type.
+    {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
+            const m = new mod.Map({container: el, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            const got = [];
+            for (const t of ['click', 'mousemove', 'touchstart', 'wheel']) m.on(t, e => got.push(t + ':' + [e instanceof mod.MapMouseEvent, e instanceof mod.MapTouchEvent, e instanceof mod.MapWheelEvent].map(Number).join('')));
+            for (const t of ['click', 'mousemove', 'touchstart', 'wheel']) m.fire(t, {});
+            const made = new mod.MapMouseEvent('click', {x: 1}), out = {got: got.join(' '), made: made.type + made.x + (made instanceof mod.MapMouseEvent), plain: ({type: 'load'}) instanceof mod.MapMouseEvent};
+            m.remove(); el.remove();
+            return out;
+        });
+        check('maplibre-compat: MapMouseEvent, MapTouchEvent and MapWheelEvent are exported and instanceof follows the type of the event (#1925)',
+            r.got === 'click:100 mousemove:100 touchstart:010 wheel:001' && r.made === 'click1true' && !r.plain, JSON.stringify(r));
+    }
+    // #1925: `@maptiler/sdk` re-exports addSourceType. It adds no source type, resolves, and warns once in the development build.
+    {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), dev = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const warns = [], warn = console.warn;
+            console.warn = (...a) => warns.push(String(a[0]));
+            try { await dev.addSourceType('x', class {}); await dev.addSourceType('y', class {}); } finally { console.warn = warn; }
+            return {type: typeof mod.addSourceType, warns: warns.filter(w => w.includes('E1926') && w.includes('"x"')).length, all: warns.length};
+        });
+        check('maplibre-compat: addSourceType is exported, resolves, and warns once in the development build (#1925)', r.type === 'function' && r.warns === 1 && r.all === 1, JSON.stringify(r));
+    }
+    // #4935: setWorkerUrl ignores a blob: URL (`@maptiler/sdk` passes a blob that imports the worker of MapLibre GL JS) and warns once.
+    {
+        const r = await page.evaluate(async () => {
+            const dev = await import('/dist/map-jr-gl-maplibre-compat.dev.js?blob');
+            const warns = [], warn = console.warn;
+            console.warn = (...a) => warns.push(String(a[0]));
+            try { dev.setWorkerUrl(URL.createObjectURL(new Blob(['import "https://example.com/maplibre-gl-worker.mjs";']))); dev.setWorkerUrl('blob:http://x/2'); } finally { console.warn = warn; }
+            return {url: dev.getWorkerUrl(), warns: warns.filter(w => w.includes('E241')).length};
+        });
+        check('maplibre-compat: setWorkerUrl ignores a blob: URL and warns once (#4935)', r.url === '' && r.warns === 1, JSON.stringify(r));
+    }
+    // #4934: a wrapper that overrides getProjection() as this.style.getProjection() (`@maptiler/sdk`) must not recurse through the style getter.
+    {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
+            class Wrapped extends mod.Map { getProjection() { return this.style.getProjection(); } }
+            const m = new Wrapped({container: el, attributionControl: false, style: {version: 8, sources: {}, layers: [], projection: {type: 'globe'}}}), out = {};
+            await new Promise(r => m.once('load', r));
+            try { out.type = m.getProjection()?.type; out.granularity = typeof m.style.projection.subdivisionGranularity.fill.getGranularityForZoomLevel(2); } catch (e) { out.error = e.message; }
+            m.remove(); el.remove();
+            return out;
+        });
+        check('maplibre-compat: the style getter does not recurse into an overridden getProjection, and map.style.getProjection() returns the projection (#4934)', r.type === 'globe' && r.granularity === 'number', JSON.stringify(r));
     }
     // #3136: fire() leaves the `points` of a custom event as they are when they are not coordinates (mapbox-gl-draw fires
     // `draw.selectionchange` with GeoJSON features), and still turns a list of [x, y] into Points.
@@ -713,8 +831,11 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
         check(`[${mode}] compat: a picture that a template takes from a feature goes through transformRequest (#4073)`, r.join() === 'Image', JSON.stringify(r));
     }
     // #4073: addImage of an image of another origin without CORS, whose pixels cannot be read, fires `error` and leaves no
-    // unhandled rejection.
+    // unhandled rejection. (WebKit also writes its own console error for the read that the map catches, "Unable to get image
+    // data from canvas because the canvas has been tainted by cross-origin data"; this check takes that one line out of the
+    // page errors, #4167.)
     {
+        const before = errors.length;
         await page.route('https://cross-4073.test/pic.png', r => r.fulfill({contentType: 'image/png', body: solidPNG(4, [0, 0, 255])}));
         const r = await page.evaluate(async mode => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
@@ -733,6 +854,7 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
             m.remove(); el.remove();
             return {errors, unhandled, has};
         }, mode);
+        for (let i = errors.length - 1; i >= before; i--) if (errors[i].startsWith('Unable to get image data from canvas because the canvas has been tainted')) errors.splice(i, 1);
         check(`[${mode}] compat: addImage of an image of another origin without CORS fires error (#4073)`, r.errors.length === 1 && r.errors[0].startsWith('[map-jr-gl] E24073 ') && r.errors[0].includes('cross') && !r.unhandled.length && !r.has, JSON.stringify(r));
     }
     // #2381: hasImage and listImages count the icons of the sprites, with the prefix of the id for a sheet that is not `default`.

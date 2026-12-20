@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error (a plain module of the agent tools, without types)
-import {parseCluster, foundLines, foundTitle, readyClusters, ciShare, prAction, sessionId, readyIssues, staleClaims, branchName, workerModel, CLAIM} from '../../scripts/agents/dispatch.mjs';
+import {parseCluster, foundLines, foundTitle, readyClusters, ciShare, prAction, sessionId, readyIssues, staleClaims, branchName, workerModel, freeSlots, CLAIM} from '../../scripts/agents/dispatch.mjs';
 
 const cluster = `**Fault:** queries test symbols on rebuilt boxes.
 **Where:** \`src/engine/engine-query.ts:159-265\` (\`textBoxes\`); \`src/engine/engine.ts:2070-2078\`; MapLibre GL JS: \`maplibre-gl-dev.mjs:40719\`.
@@ -78,6 +78,7 @@ test('the action of a pull request', () => {
     assert.equal(prAction({mergeable_state: 'clean', ci: 'green', auto_merge: false}), 'read the diff and turn on auto-merge');
     // A pull request in the merge queue has no auto_merge field, and it gets no action (#2630).
     assert.equal(prAction({mergeable_state: 'clean', ci: 'green', auto_merge: false, queued: true}), 'in the merge queue');
+    for (const ci of ['green', 'failed: render', 'pending']) assert.equal(prAction({branch: 'draft/x', mergeable_state: 'clean', ci, auto_merge: false}), 'parked draft: do not merge');
 });
 
 test('the session id of the worker comes from the line "Session:" of the pull request body', () => {
@@ -115,6 +116,18 @@ test('single issues: priority first, then oldest; held labels, devices, clusters
     assert.deepEqual(readyIssues(issues, clusters, []).map(i => i.number), [2, 1]);
 });
 
+test('single issues: a title with a device name (Galaxy, Pixel 8, phone, tablet) waits, the plain word "device" does not', () => {
+    const issues = [
+        issue(1, 'Galaxy S21: slow frames', '`src/a.ts:1`', ['P2']),
+        issue(2, 'Pixel 8 shows no labels', '`src/b.ts:1`', ['P2']),
+        issue(3, 'Frames drop on a phone', '`src/c.ts:1`', ['P2']),
+        issue(4, 'Tablet layout breaks', '`src/d.ts:1`', ['P2']),
+        issue(5, 'A fractional device size fails', '`src/e.ts:1`', ['P2']),
+        issue(6, 'Icon is 0.3 device px off at a pixel ratio of 1.1', '`src/f.ts:1`', ['P2']),
+    ];
+    assert.deepEqual(readyIssues(issues, [], []).map(i => i.number), [5, 6]);
+});
+
 test('single issues: one named by an open pull request, or sharing a file with one or with a better issue, waits', () => {
     const issues = [issue(1, 'a', '`src/a.ts:1`', ['P2']), issue(2, 'b', '`src/a.ts:9`'), issue(3, 'c', '`src/b.ts:1`'), issue(4, 'd', '`src/d.ts:1`')];
     const prs = [{number: 50, title: 'fix', body: 'Fixes #4', files: []}, {number: 51, title: 'x', body: '', files: ['src/b.ts']}];
@@ -138,4 +151,18 @@ test('single issues: the files of a cluster or an issue that a worker has are ta
     const clusters = readyClusters([{number: 90, title: 'c', created: '2026-11-01', files: ['src/engine/terrain.ts'], symptoms: [], labels: [CLAIM]}], []);
     const issues = [issue(1, 'terrain jump', '`src/engine/terrain.ts:5`', ['P2']), issue(2, 'claimed', '`src/tiles/tiles.ts:1`', ['P2', CLAIM]), issue(3, 'tiles', '`src/tiles/tiles.ts:9`'), issue(4, 'free', '`src/free.ts:1`')];
     assert.deepEqual(readyIssues(issues, clusters, []).map(i => i.number), [4]);
+});
+
+test('the draft pull requests of parked proposals do not count against the share of CI (#4708)', () => {
+    const prs = [{branch: 'fix/1-a'}, {branch: 'draft/2-b'}, {branch: 'draft/3-c'}, {branch: 'feat/4-d'}];
+    assert.equal(freeSlots(8, prs), 6);
+    assert.equal(freeSlots(1, prs), 0);
+});
+
+test('the files of a parked draft pull request are not taken (#4811)', () => {
+    const issues = [issue(1, 'a', '`src/a.ts:1`', ['P2']), issue(2, 'b', '`src/b.ts:1`', ['P2'])];
+    const prs = [{number: 60, title: 'draft', body: '', branch: 'draft/9-x', files: ['src/a.ts']}, {number: 61, title: 'fix', body: '', branch: 'fix/9-y', files: ['src/b.ts']}];
+    assert.deepEqual(readyIssues(issues, [], prs).map(i => i.number), [1]);
+    const c = {number: 90, title: 'c', created: '2026-11-01', files: ['src/a.ts'], symptoms: [], labels: []};
+    assert.equal(readyClusters([c], prs)[0].ready, true);
 });

@@ -5,7 +5,8 @@
  * functions run as methods of the renderer (`GLRenderer` of gl.ts), which calls `begin` before it draws a frame and
  * `end` after.
  */
-import {EXTENT} from '../geo/geo.ts';
+import {EXTENT, type TileID} from '../geo/geo.ts';
+import type {Placed, Rejected} from '../labels/placement.ts';
 import {SHADERS, type Scene} from './gl.ts';
 
 /** The switches of the debug drawing, the code of this part, and the boxes that the last placement rejected. */
@@ -13,7 +14,7 @@ export interface Debug {
     code: typeof import('./debug-draw.ts');
     showCollisionBoxes?: boolean; showOverdrawInspector?: boolean; showPadding?: boolean; showTileBoundaries?: boolean;
     /** See `rejected` of `placing` in placement.ts. */
-    rejected?: number[][];
+    rejected?: Rejected[];
     /** Whether the programs are linked for the overdraw view (see `overdrawFs`). */
     linked?: boolean;
     buf?: WebGLBuffer; vao?: WebGLVertexArrayObject;
@@ -59,25 +60,51 @@ export function begin(this: any) {
 export function end(this: any, s: Scene) {
     const d: Debug = this.debug, gl: WebGL2RenderingContext = this.gl, tr = s.tr;
     delete (gl as any).blendFunc; delete (gl as any).disable;
-    const v: number[] = [], tris: number[] = [];
-    const seg = (x0: number, y0: number, x1: number, y1: number, c: number[]) => v.push(x0, y0, ...c, 0, 0, 0, x1, y1, ...c, 0, 0, 0);
+    // The vertices, in the order of drawing: each part is lines or triangles (`tri`).
+    const parts: [tri: boolean, v: number[]][] = [];
+    const to = (tri: boolean) => { const p = parts[parts.length - 1]; if (p?.[0] === tri) return p[1]; const v: number[] = []; parts.push([tri, v]); return v; };
+    const seg = (x0: number, y0: number, x1: number, y1: number, c: number[]) => to(false).push(x0, y0, ...c, 0, 0, 0, x1, y1, ...c, 0, 0, 0);
     const box = ([x0, y0, x1, y1]: number[], c: number[]) => { seg(x0, y0, x1, y0, c); seg(x1, y0, x1, y1, c); seg(x1, y1, x0, y1, c); seg(x0, y1, x0, y0, c); };
     // (A circle is the square around it, 1.2 times its radius, as in MapLibre GL JS: two triangles.)
     const circle = (b: number[], c: number[]) => {
-        const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2, r = (b[3] - b[1]) / 2, e = r * 1.2;
+        const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2, r = (b[3] - b[1]) / 2, e = r * 1.2, tris = to(true);
         for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) tris.push(x + i * e, y + j * e, ...c, i * e, j * e, r);
     };
     if (d.showCollisionBoxes) {
         // The colors of MapLibre GL JS: blue for what is placed and red for what a collision rejected.
-        const blue = [0, 0, 0.25, 0.25], red = [0.5, 0, 0, 0.5], ring = [0, 0, 0.5, 0.25];
-        for (const p of s.labels) {
-            // (Text along a line has circles also when it is one glyph, which placement keeps as a box of the glyph: the circle
-            // has the height of the box.)
-            const along = p.curve || (p.src.angle !== null && !p.src.upright && p.shaped);
-            for (const b of p.boxes ?? []) if (along) circle(b, ring); else box(b, blue);
-            if (p.iconBox) box(p.iconBox, blue);
+        const blue = [0, 0, 0.5, 0.25], red = [0.5, 0, 0, 0.5], ring = [0, 0, 0.5, 0.25], faint = [0.05, 0, 0, 0.05];
+        // The boxes are drawn in the order of `drawCollisionDebug` of MapLibre GL JS (#4609): for each symbol layer from the
+        // bottom up, the boxes of the text of each tile (placed and rejected in the order of placement), then the circles of
+        // all tiles, then the boxes of the icons of each tile. The tiles come in its order of drawing symbols: the deepest
+        // level first, then by y and x on the screen (turned with the bearing).
+        type Tile = {id: TileID; seq: (Placed | Rejected)[]; after: Map<string | undefined, Rejected[]>};
+        const layers = new Map<string, Map<string, Tile>>();
+        const tile = (layer: string, id: TileID) => {
+            let m = layers.get(layer), t = m?.get(id.key);
+            if (!m) layers.set(layer, m = new Map());
+            if (!t) m.set(id.key, t = {id, seq: [], after: new Map()});
+            return t;
+        };
+        for (const r of d.rejected ?? []) { const a = tile(r.layer, r.tile).after, list = a.get(r.after); if (list) list.push(r); else a.set(r.after, [r]); }
+        for (const t of layers.values()) for (const g of t.values()) { g.seq.push(...g.after.get(undefined) ?? []); g.after.delete(undefined); }
+        for (const p of s.labels) { const g = tile(p.layer, p.tile); g.seq.push(p, ...g.after.get(p.key) ?? []); g.after.delete(p.key); }
+        const rank = new Map(s.layers.map((L, i) => [L.id, i])), a = -(tr.bearing || 0) * Math.PI / 180, sin = Math.sin(a), cos = Math.cos(a);
+        const ry = (t: TileID) => sin * t.x + cos * t.y, rx = (t: TileID) => cos * t.x - sin * t.y;
+        for (const [, m] of [...layers].sort((p, q) => (rank.get(p[0]) ?? 0) - (rank.get(q[0]) ?? 0))) {
+            const tiles = [...m.values()].sort((p, q) => q.id.z - p.id.z || ry(p.id) - ry(q.id) || rx(p.id) - rx(q.id));
+            // (A rejected box whose label is not drawn any more comes at the end of its tile.)
+            for (const g of tiles) for (const list of g.after.values()) g.seq.push(...list);
+            const circles: [number[], number[]][] = [];
+            for (const g of tiles) for (const e of g.seq) {
+                if ('box' in e) { if (e.icon) continue; if (e.kind === 1) circles.push([e.box, red]); else box(e.box, e.kind ? faint : red); continue; }
+                // (Text along a line has circles also when it is one glyph, which placement keeps as a box of the glyph: the circle
+                // has the height of the box.)
+                const along = e.curve || (e.src.angle !== null && !e.src.upright && e.shaped);
+                for (const b of e.boxes ?? []) if (along) circles.push([b, ring]); else box(b, blue);
+            }
+            for (const [b, c] of circles) circle(b, c);
+            for (const g of tiles) for (const e of g.seq) if ('box' in e) { if (e.icon) box(e.box, red); } else if (e.iconBox) box(e.iconBox, blue);
         }
-        for (const b of d.rejected ?? []) if (b[4] === 1) circle(b, red); else box(b, b[4] ? [0.05, 0, 0, 0.05] : red);
     }
     if (d.showTileBoundaries) {
         // The tiles of one source, as `selectDebugSource` of MapLibre GL JS chooses it: of the sources of the visible layers, one
@@ -99,7 +126,7 @@ export function end(this: any, s: Scene) {
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.STENCIL_TEST);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    if (v.length || tris.length) {
+    if (parts.length) {
         this.use('debug', tr);
         if (!d.vao) {
             d.vao = gl.createVertexArray()!; d.buf = gl.createBuffer()!;
@@ -107,9 +134,9 @@ export function end(this: any, s: Scene) {
             [2, 4, 3].reduce((at, n, i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 36, at); return at + n * 4; }, 0);
         }
         gl.bindVertexArray(d.vao); gl.bindBuffer(gl.ARRAY_BUFFER, d.buf!);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([...v, ...tris]), gl.DYNAMIC_DRAW);
-        gl.drawArrays(gl.LINES, 0, v.length / 9);
-        gl.drawArrays(gl.TRIANGLES, v.length / 9, tris.length / 9);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(parts.flatMap(p => p[1])), gl.DYNAMIC_DRAW);
+        let at = 0;
+        for (const [tri, v] of parts) { gl.drawArrays(tri ? gl.TRIANGLES : gl.LINES, at, v.length / 9); at += v.length / 9; }
     }
     if (d.showPadding) {
         // As in MapLibre GL JS: a line of 3 pixels at each side of the padding (top red, bottom green, left blue, right

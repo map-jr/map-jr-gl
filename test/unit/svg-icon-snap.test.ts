@@ -1,8 +1,8 @@
-// renderToSVG puts an upright icon on whole pixels where the map does, and a rotated icon where it falls (#3224). A
-// distance-field icon is on whole pixels only where the map draws it from the buffers of the tile (#3327).
+// renderToSVG puts an upright icon on whole pixels where the map does, and a rotated icon or one that the map filters where it
+// falls (#3224, #3968). A distance-field icon is drawn where it falls, as the map and MapLibre GL JS draw it (#3327, #4148).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {renderSVG} from '../../src/server/svg.ts';
 import {compileLayer} from '../../src/style/style.ts';
 
@@ -20,7 +20,14 @@ const draw = (angle: number, color?: number[], layout?: Record<string, unknown>,
 };
 
 test('an upright icon has its corner on a whole pixel', () => {
-    assert.deepEqual(draw(0), [95, 45]);
+    assert.deepEqual(draw(0, undefined, {}), [95, 45]);
+});
+
+test('an upright icon that the map filters is not moved, as the map and MapLibre GL JS draw it (#3968)', () => {
+    for (const layout of [{'icon-size': ['interpolate', ['linear'], ['zoom'], 0, 1, 22, 1]}, {'icon-rotate': ['get', 'r']}]) {
+        const [x, y] = draw(0, undefined, layout);
+        assert.ok(Math.abs(x - 94.8) < 0.01 && Math.abs(y - 45.2) < 0.01, `${JSON.stringify(layout)}: ${x}, ${y}`);
+    }
 });
 
 test('a rotated icon is not moved', () => {
@@ -34,11 +41,9 @@ test('a distance-field icon among the placed labels is not moved, as the map dra
     assert.deepEqual(draw(0, [1, 0, 0, 1]).map(v => Math.round(v * 10) / 10), [94.8, 45.2]);
 });
 
-test('an upright distance-field icon that the map draws from the buffers of the tile has its corner on a whole pixel, and a rotated one is not moved', () => {
-    assert.deepEqual(draw(0, [1, 0, 0, 1], {'icon-allow-overlap': true}), [95, 45]);
-    // (With text, the icon is a placed label.)
-    const [tx, ty] = draw(0, [1, 0, 0, 1], {'icon-allow-overlap': true}, 'A');
-    assert.ok(Math.abs(tx - 94.8) < 0.01 && Math.abs(ty - 45.2) < 0.01, `${tx}, ${ty}`);
-    const [x, y] = draw(0.5, [1, 0, 0, 1], {'icon-allow-overlap': true});
-    assert.ok(Math.abs(x - 94.8) < 0.01 && Math.abs(y - 45.2) < 0.01, `${x}, ${y}`);
+test('a distance-field icon that the map draws from the buffers of the tile is not moved, as the map draws it (#4148)', () => {
+    for (const [angle, text] of [[0, ''], [0, 'A'], [0.5, '']] as const) {
+        const [x, y] = draw(angle, [1, 0, 0, 1], {'icon-allow-overlap': true}, text);
+        assert.ok(Math.abs(x - 94.8) < 0.01 && Math.abs(y - 45.2) < 0.01, `${angle} ${text}: ${x}, ${y}`);
+    }
 });

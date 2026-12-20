@@ -2,7 +2,7 @@
 // measures it from 0 instead of the ground, as in MapLibre GL JS 6.20 (`getSymbolElevation`; #1007).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import * as globe from '../../src/geo/globe.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile} from '../../src/tiles/tile.ts';
@@ -50,25 +50,69 @@ test('symbol-height-offset has no effect along a line (#1007)', () => {
     assert.ok(labels.length && labels.every(l => l.lift === undefined));
 });
 
-/** How many labels are placed of a point at the center of a map at pitch 60 behind a ridge, lifted by `lift` times the height of the camera. */
-function behindRidge(lift?: number) {
+/**
+ * The labels placed of `count` points at the center of a map at pitch 60 behind a ridge, lifted by `lift` times the height
+ * of the camera, and the opacity that the ridge leaves the first of them (`seen`). `at` is the share of the way from the
+ * camera to the center at which the ridge stands, and `top` its height in heights of the camera.
+ */
+function behindRidge(lift?: number, count = 1, at = 0.5, top = 0.6) {
     const tr = new Transform();
     tr.width = 800; tr.height = 600;
     tr.set([lngOf(tx + 0.5), latOf(ty + 0.5)], z, 0, 60);
-    // The camera stands south of the center (bearing 0). The ridge is halfway, at 0.6 of the camera's height, so it
-    // hides the ground at the center from the camera, and not a point at 0.8 of the camera's height there.
+    // The camera stands south of the center (bearing 0). The ridge at 0.6 of the camera's height halfway hides the ground
+    // at the center from the camera, and not a point at 0.8 of the camera's height there.
     const camH = tr.cameraDistance * Math.cos(Math.PI / 3) / tr.pixelsPerMetre, back = tr.cameraDistance * Math.sin(Math.PI / 3) / tr.worldSize, my0 = tr.my;
-    tr.heightAt = (_mx: number, my: number) => Math.abs(my - (my0 + back / 2)) < back * 0.05 ? camH * 0.6 : 0;
+    tr.heightAt = (_mx: number, my: number) => Math.abs(my - (my0 + back * (1 - at))) < back * 0.02 ? camH * top : 0;
     const layer = compileLayer({id: 'p', type: 'symbol', source: 'g', layout: {'text-field': 'x', ...lift === undefined ? {} : {'symbol-height-offset': lift * camH}}})!;
-    const data = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [lngOf(tx + 0.5), latOf(ty + 0.5)]}}]};
-    const labels = buildTile(sliceGeoJSON(prepareGeoJSON(data as any), z, tx, ty), z, [layer], false).labels;
-    return ((placeLabels as any)(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), new CollisionGrid()) as unknown[]).length;
+    const point = {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [lngOf(tx + 0.5), latOf(ty + 0.5)]}};
+    const labels = buildTile(sliceGeoJSON(prepareGeoJSON({type: 'FeatureCollection', features: Array(count).fill(point)} as any), z, tx, ty), z, [layer], false).labels;
+    const placed = (placeLabels as any)(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), new CollisionGrid()) as {depth: number}[];
+    return {placed: placed.length, seen: placed.length ? tr.seen(tr.mx, tr.my, lift === undefined ? undefined : lift * camH, placed[0].depth) : NaN};
 }
 
-test('a label that symbol-height-offset lifts above a ridge of 3D terrain is placed, as in MapLibre GL JS (#3129)', () => {
-    assert.equal(behindRidge(), 0, 'the ridge hides the label on the ground');
-    assert.equal(behindRidge(0.1), 0, 'the ridge hides a label that is lifted a little');
-    assert.equal(behindRidge(0.8), 1, 'the label lifted above the ridge is placed');
+test('a label behind a ridge of 3D terrain is placed and drawn by how much of it the ground hides, as in MapLibre GL JS (#3129, #4588)', () => {
+    assert.deepEqual(behindRidge(), {placed: 1, seen: 0}, 'the ridge hides the label on the ground, which keeps its place');
+    assert.deepEqual(behindRidge(0.1), {placed: 1, seen: 0}, 'the ridge hides a label that is lifted a little');
+    assert.deepEqual(behindRidge(0.8), {placed: 1, seen: 1}, 'the label lifted above the ridge is drawn');
+    // MapLibre GL JS fades a label by how far behind the ground at its pixel it is, in its depth range, so a label a little
+    // behind a ridge next to it is drawn faint.
+    const faint = behindRidge(undefined, 1, 0.96, 0.06).seen;
+    assert.ok(faint > 0.1 && faint < 0.9, `a label a little behind a ridge next to it is drawn faint (${faint})`);
+});
+
+test('a label that 3D terrain hides keeps its room, so the label after it at the same place is not placed (#4588)', () => {
+    assert.equal(behindRidge(undefined, 2).placed, 1);
+});
+
+test('with 3D terrain a label on the ground stands at the height that the elevation tiles of its own tile give, as in MapLibre GL JS (#4843)', () => {
+    // The engine reads coarser elevation tiles for a far tile than for the tile at the center: here 200 m for the zoom of
+    // the tile of the label and 100 m at the center.
+    const layer = compileLayer({id: 'p', type: 'symbol', source: 'g', layout: {'text-field': 'x'}})!;
+    const data = {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [lngOf(tx + 0.5), latOf(ty + 0.5)]}};
+    const labels = buildTile(sliceGeoJSON(prepareGeoJSON(data as any), z, tx, ty), z, [layer], false).labels;
+    const tr = new Transform();
+    tr.width = 800; tr.height = 600;
+    tr.set([lngOf(tx + 0.5), latOf(ty + 0.5)], z, 0, 60);
+    const levels: (number | undefined)[] = [];
+    tr.heightAt = (_mx: number, _my: number, _u?: number, level?: number) => { levels.push(level); return level === z ? 200 : 100; };
+    const placed = (placeLabels as any)(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), new CollisionGrid()) as {ay: number}[];
+    assert.equal(placed.length, 1);
+    assert.ok(Math.abs(placed[0].ay - tr.projectTile(id, 2048, 2048, 200)[1]) < 1e-6, `the anchor is at y ${placed[0].ay}, at 200 m ${tr.projectTile(id, 2048, 2048, 200)[1]}`);
+    assert.ok(levels.includes(z));
+});
+
+test('a narrow ridge between the points of a walk of 40 hides a label behind it (#4844)', () => {
+    const tr = new Transform();
+    tr.width = 800; tr.height = 600;
+    tr.set([lngOf(tx + 0.5), latOf(ty + 0.5)], z, 0, 60);
+    // A ridge with slopes of 3 in 2 between the 19th and the 20th of 40 points of the way from the camera to the center,
+    // whose top is 1% of the camera's height above the line of sight there.
+    const camH = tr.cameraDistance * Math.cos(Math.PI / 3) / tr.pixelsPerMetre, back = tr.cameraDistance * Math.sin(Math.PI / 3) / tr.worldSize, my0 = tr.my;
+    const at = 0.4875, peak = camH * (1 - at) + camH * 0.01, m = tr.worldSize / tr.pixelsPerMetre;
+    tr.heightAt = (_mx: number, my: number) => Math.max(0, peak - 1.5 * Math.abs(my - (my0 + back * (1 - at))) * m);
+    const depth = tr.projectTile(id, 2048, 2048)[2];
+    assert.equal(tr.blocked(tr.mx, tr.my, 0, 0, 1), 1, 'a walk of 40 points misses the ridge');
+    assert.equal(tr.seen(tr.mx, tr.my, undefined, depth), 0);
 });
 
 /** How many labels are placed of a point at `lat` on the globe at zoom 1 that looks at 0°, 0°, lifted by `lift` m (#3129). */

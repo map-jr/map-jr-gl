@@ -2,7 +2,7 @@
 // centered on its stretch of the line, a taller image lowers the lines after it, and a line aligns by `text-justify`.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {renderSVG} from '../../src/server/svg.ts';
 import {EstimateShaper, lineMiddle} from '../../src/labels/text.ts';
 import {compileExpr} from '../../src/style/expr.ts';

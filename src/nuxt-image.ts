@@ -17,6 +17,7 @@ import {mistake} from './page/mistakes.ts';
 import type {AttributionOptions, InitialView, MapDescription, ViewInput} from './page/host.ts';
 import {imageKey, imagePath, stable, type ImageEntry} from './nuxt-image-key.ts';
 import type {MapJr as MapJrComponent} from './vue.ts';
+import type {FirstViewSettings} from './server.ts';
 
 export type {ImageEntry};
 
@@ -46,6 +47,12 @@ export const MapJrImage = defineComponent({
         layers: Array as PropType<MapDescription['layers']>,
         /** As `terrain` of the description. */
         terrain: {type: Object as PropType<MapDescription['terrain']>, default: undefined},
+        /** As `sky` of the description. `null` removes the `sky` of the style. */
+        sky: {type: Object as PropType<MapDescription['sky']>, default: undefined},
+        /** As `light` of the description. `null` removes the `light` of the style. */
+        light: {type: Object as PropType<MapDescription['light']>, default: undefined},
+        /** As `projection` of the description. The server draws `{type: 'globe'}`, `'mercator'` and `'identity'`, and the other projections as Mercator (E13208). */
+        projection: {type: Object as PropType<MapDescription['projection']>, default: undefined},
         /** As `images` of the description. */
         images: Object as PropType<MapDescription['images']>,
         /** As `sprite` of the description. */
@@ -70,7 +77,7 @@ export const MapJrImage = defineComponent({
         maxBounds: [Array, Object] as unknown as PropType<MapDescription['maxBounds']>,
         /** As `centerElevation` of the description. */
         centerElevation: Number as PropType<number | null>,
-        /** `false` shows no attribution. `customAttribution` adds credits after those of the sources. */
+        /** `false` shows no attribution. `customAttribution` adds credits, which the attribution shows with those of the sources from the shortest to the longest, leaving out a credit that a longer one contains. */
         attribution: {type: [Boolean, Object] as PropType<false | AttributionOptions | null>, default: undefined},
         /** The width of the image in CSS pixels. @default 800 */
         width: {type: Number, default: 800},
@@ -82,6 +89,11 @@ export const MapJrImage = defineComponent({
         quality: {type: Number, default: 75},
         /** The pixel ratios of the images of `srcset`. The first one is `src`. @default [1, 2] */
         pixelRatios: {type: Array as PropType<number[]>, default: () => [1, 2]},
+        /**
+         * Whether the image applies the settings of the style for the first view (`metadata["map-jr:first-view"]`), as `firstView` of
+         * `renderToImage`: `true`, or an object with `precision`, `simplify`, `minSize` and `tileZoomOffset` for all layers. @default false
+         */
+        firstView: {type: [Boolean, Object] as PropType<boolean | FirstViewSettings>, default: false},
     },
     setup(props) {
         // E3395: A `<MapJrImage>` has no `alt`. The image is shown, and a screen reader has no text for it. Write what the map shows.
@@ -90,10 +102,11 @@ export const MapJrImage = defineComponent({
         const base = ((instance?.appContext.config.globalProperties as any)?.$config?.app?.baseURL as string | undefined ?? '/').replace(/\/$/, '');
         const raw = (v: unknown) => v && typeof v === 'object' ? toRaw(v) : v;
         const entry = (): ImageEntry => ({
-            description: {style: raw(props.mapStyle), view: raw(props.view), initialView: raw(props.initialView), sources: raw(props.sources), layers: raw(props.layers), terrain: raw(props.terrain),
+            description: {style: raw(props.mapStyle), view: raw(props.view), initialView: raw(props.initialView), sources: raw(props.sources), layers: raw(props.layers), terrain: raw(props.terrain), sky: raw(props.sky), light: raw(props.light), projection: raw(props.projection),
                 images: raw(props.images), sprite: raw(props.sprite), data: raw(props.data), fonts: raw(props.fonts), fontFamily: props.fontFamily, colorScheme: props.colorScheme, globalState: raw(props.globalState),
                 maxPitch: props.maxPitch, padding: raw(props.padding), renderWorldCopies: props.renderWorldCopies, maxBounds: raw(props.maxBounds), centerElevation: props.centerElevation, attribution: raw(props.attribution)},
             width: props.width, height: props.height, format: props.format, quality: props.quality, pixelRatios: [...props.pixelRatios],
+            firstView: props.firstView ? props.firstView === true ? true : toRaw(props.firstView) as Record<string, unknown> : undefined,
         });
         // The attribution as HTML. On the server the Nitro plugin gives it. In the browser it is read from the page that the server
         // rendered, so that hydration finds no difference, and else from the route (`/_map-jr/<hash>.json`).
@@ -148,7 +161,7 @@ export const MapJrImage = defineComponent({
             onMounted(() => { if (first && img?.complete && !img.naturalWidth) ask(first); });
             onBeforeUnmount(() => { gone = true; });
             // (A newer change of the props replaces the hash of an older one that is still running.)
-            watch(() => stable(entry()), async () => {
+            watch(() => stable(entry(), 'entry'), async () => {
                 const n = ++hashed, k = await imageKey(entry());
                 if (gone || n !== hashed) return;
                 key.value = k;
@@ -163,7 +176,7 @@ export const MapJrImage = defineComponent({
                 // (The attribution is the map's own. `interactive: false` makes the map a picture that takes no gesture.)
                 return h('figure', {class: 'map-jr-image', style: 'margin:0'}, [
                     h('div', {role: 'img', 'aria-label': props.alt, style: box + ';position:relative'}, [
-                        h(fallback.map.value as any, {mapStyle: d.style, view: d.view, initialView: d.initialView, sources: d.sources, layers: d.layers, terrain: d.terrain, images: d.images, sprite: d.sprite, data: d.data,
+                        h(fallback.map.value as any, {mapStyle: d.style, view: d.view, initialView: d.initialView, sources: d.sources, layers: d.layers, terrain: d.terrain, sky: d.sky, light: d.light, projection: d.projection, images: d.images, sprite: d.sprite, data: d.data,
                             fonts: d.fonts, fontFamily: d.fontFamily, colorScheme: d.colorScheme, globalState: d.globalState, maxPitch: d.maxPitch, padding: d.padding, renderWorldCopies: d.renderWorldCopies,
                             maxBounds: d.maxBounds, centerElevation: d.centerElevation, attribution: d.attribution, interactive: false}),
                     ]),

@@ -4,7 +4,7 @@
 // not compare times, because a loaded machine is slower for both inputs and for the limit alike.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {earcut, stepsLeft} from '../../src/tiles/tile.ts';
 import {CUT_VERTICES, cutFill} from '../../src/tiles/subdivide.ts';
 import {fitAxis} from '../../src/labels/placement.ts';

@@ -3,23 +3,24 @@
 import type {Map} from '../page/map.ts';
 import {Evented} from '../page/evented.ts';
 import {trustedHTML} from '../page/trusted.ts';
-import {cls, ui, toggleClass, type Control, type ControlPosition} from './controls.ts';
+import {cls, ui, toggleClass, maplibreNames, type Control, type ControlPosition} from './controls.ts';
 
 export const svg = (path: string, extra = '') => `<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" ${extra}>${path}</svg>`;
 
 /**
- * `name` gives the button the class name that MapLibre GL JS gives it (`maplibregl-ctrl-zoom-in`), for stylesheets and tests written for that library.
- * The icon is in a span `maplibregl-ctrl-icon`, as in that library. A page that sets a `background-image` on that span sees its image in
+ * `name` gives the button the class name that MapLibre GL JS gives it (`map-jr-ctrl-zoom-in`, and `maplibregl-ctrl-zoom-in` in the compat
+ * entry, for stylesheets and tests written for that library; the button takes the names of `group`, see `cls`).
+ * The icon is in a span `map-jr-ctrl-icon` (`maplibregl-ctrl-icon`), as in that library. A page that sets a `background-image` on that span sees its image in
  * place of the library's icon, also when that CSS loads after the control.
  */
 export function button(group: HTMLElement, name: string, label: string, icon: string, onClick: () => void): HTMLButtonElement {
     const b = document.createElement('button');
-    b.className = cls('ctrl-' + name);
+    b.className = cls(group, 'ctrl-' + name);
     b.type = 'button';
     b.title = label;
     b.setAttribute('aria-label', label);
     const s = b.appendChild(document.createElement('span'));
-    s.className = cls('ctrl-icon');
+    s.className = cls(group, 'ctrl-icon');
     s.innerHTML = trustedHTML(icon);
     // The page's CSS can arrive after the control (a bundler injects a <style>, a <link> loads later): check again when the
     // head gains a stylesheet or one loads, and stop when the button leaves the page (#770).
@@ -37,9 +38,9 @@ export function button(group: HTMLElement, name: string, label: string, icon: st
     return group.appendChild(b);
 }
 
-export function group(extraClass = ''): HTMLElement {
+export function group(map: unknown, extraClass = ''): HTMLElement {
     const el = document.createElement('div');
-    el.className = `${cls('ctrl', 'ctrl-group')} ${extraClass}`.trim();
+    el.className = `${cls(map, 'ctrl', 'ctrl-group')} ${extraClass}`.trim();
     return el;
 }
 
@@ -94,11 +95,11 @@ export class NavigationControl implements Control {
 
     onAdd(map: Map) {
         // (In the main API, the compass is a round button of its own below the zoom buttons: the control is a column of two groups.)
-        const glass = map.getContainer().classList.contains('map-jr-glass'), el = this.el = glass ? document.createElement('div') : group();
-        if (glass) { el.className = cls('ctrl'); el.style.cssText = 'display:flex;flex-direction:column;gap:10px;align-items:center'; }
+        const glass = map.getContainer().classList.contains('map-jr-glass'), el = this.el = glass ? document.createElement('div') : group(map);
+        if (glass) { el.className = cls(map, 'ctrl'); el.style.cssText = 'display:flex;flex-direction:column;gap:10px;align-items:center'; }
         let zoomIn: HTMLButtonElement | undefined, zoomOut: HTMLButtonElement | undefined, needle: SVGElement | null = null, icon: HTMLElement | undefined;
         if (this.options.showZoom !== false) {
-            const zoom = glass ? el.appendChild(group()) : el;
+            const zoom = glass ? el.appendChild(group(map)) : el;
             zoomIn = button(zoom, 'zoom-in', ui(map, 'NavigationControl.ZoomIn', 'Zoom in'), svg('<path d="M9 4v10M4 9h10"/>'), () => map.zoomIn());
             zoomOut = button(zoom, 'zoom-out', ui(map, 'NavigationControl.ZoomOut', 'Zoom out'), svg('<path d="M4 9h10"/>'), () => map.zoomOut());
         }
@@ -112,7 +113,7 @@ export class NavigationControl implements Control {
                 const s = Math.sin(a * Math.PI / 180), c = -Math.cos(a * Math.PI / 180), major = !(a % 90), r = major ? 6.6 : 8, at = (k: number) => `${+(12 + s * k).toFixed(2)} ${+(12 + c * k).toFixed(2)}`;
                 if (major) ticks += `M${at(r)}L${at(10.4)}`; else light += `M${at(r)}L${at(10.4)}`;
             }
-            const b = button(glass ? el.appendChild(group()) : el, 'compass', ui(map, 'NavigationControl.ResetBearing', 'Reset bearing to north'), glass
+            const b = button(glass ? el.appendChild(group(map)) : el, 'compass', ui(map, 'NavigationControl.ResetBearing', 'Reset bearing to north'), glass
                 ? `<svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><g><path d="${light}" stroke-width="1.1" opacity=".45"/><path d="${ticks}" stroke-width="1.2"/><path d="M12 .9l1.9 4.3h-3.8z" stroke="none"/></g><text x="12" y="12" text-anchor="middle" dominant-baseline="central" font-size="10" font-weight="600" font-family="system-ui,sans-serif" stroke="none"></text></svg>`
                 : svg('<path d="M9 2.500 12 9H6z" fill="currentColor" stroke="none"/><path d="M9 15.500 6 9h6z" fill="currentColor" stroke="none" opacity=".35"/>'),
                 // (With visualizePitch, a click also resets the roll, as resetNorthPitch of MapLibre GL JS does; without it, the roll stays, as with resetNorth.)
@@ -157,7 +158,7 @@ export class ScaleControl implements Control {
 
     onAdd(map: Map) {
         const el = this.el = document.createElement('div');
-        el.className = cls('ctrl', 'ctrl-scale');
+        el.className = cls(map, 'ctrl', 'ctrl-scale');
         const maxWidth = this.options.maxWidth ?? 100;
         this.update = () => {
             // As in MapLibre GL JS: the distance between the positions at the two ends of a bar at the center of the map, which
@@ -204,7 +205,7 @@ export class FullscreenControl implements Control {
     /** Called when the container enters or leaves fullscreen (the compat entry fires its events here). */
     protected changed(_on: boolean) {}
     onAdd(map: Map) {
-        const el = this.el = group(), c = this.container || map.getContainer();
+        const el = this.el = group(map), c = this.container || map.getContainer();
         const native = () => !this.pseudo && !!c.requestFullscreen && !!document.exitFullscreen;
         const set = (on: boolean) => {
             if (on === this.full) return;
@@ -221,7 +222,7 @@ export class FullscreenControl implements Control {
             if (native() && !c.classList.contains('map-jr-pseudo-fullscreen')) {
                 Promise.resolve(this.full ? document.exitFullscreen() : c.requestFullscreen()).catch(() => {});
             } else {
-                set(toggleClass(c, 'pseudo-fullscreen'));
+                set(toggleClass(c, 'pseudo-fullscreen', undefined, map));
                 map.resize();
             }
         });
@@ -230,14 +231,14 @@ export class FullscreenControl implements Control {
             b.title = this.full ? ui(map, 'FullscreenControl.Exit', 'Exit fullscreen') : ui(map, 'FullscreenControl.Enter', 'Enter fullscreen');
             b.setAttribute('aria-label', b.title);
             b.setAttribute('aria-pressed', String(this.full));
-            toggleClass(b, 'ctrl-shrink', this.full);
+            toggleClass(b, 'ctrl-shrink', this.full, map);
             // As in MapLibre GL JS, the state name replaces the base name `maplibregl-ctrl-fullscreen` (the `map-jr-` name stays).
-            b.classList.toggle('maplibregl-ctrl-fullscreen', !this.full);
+            if (maplibreNames(map)) b.classList.toggle('maplibregl-ctrl-fullscreen', !this.full);
         };
         name();
         this.change = () => set((c.getRootNode() as Document | ShadowRoot).fullscreenElement === c);
         document.addEventListener('fullscreenchange', this.change);
-        this.cleanup = () => { if (c.classList.contains('map-jr-pseudo-fullscreen')) { toggleClass(c, 'pseudo-fullscreen', false); map.resize(); } set(false); };
+        this.cleanup = () => { if (c.classList.contains('map-jr-pseudo-fullscreen')) { toggleClass(c, 'pseudo-fullscreen', false, map); map.resize(); } set(false); };
         return el;
     }
     private change = () => {};
@@ -250,9 +251,9 @@ export class TerrainControl implements Control {
     private el?: HTMLElement;
     constructor(public options: {source: string; exaggeration?: number}) {}
     onAdd(map: Map) {
-        const el = this.el = group();
+        const el = this.el = group(map);
         const b = button(el, 'terrain', '', svg('<path d="M1.500 14.500l5-8 3 4.500 2-3 5 6.500z"/>'), () => { map.setTerrain(map.getTerrain() ? null : this.options); name(); });
-        const name = () => { const on = !!map.getTerrain(); b.title = ui(map, on ? 'TerrainControl.Disable' : 'TerrainControl.Enable', on ? 'Disable terrain' : 'Enable terrain'); b.setAttribute('aria-label', b.title); toggleClass(b, 'ctrl-terrain-enabled', on); b.classList.toggle('maplibregl-ctrl-terrain', !on); };
+        const name = () => { const on = !!map.getTerrain(); b.title = ui(map, on ? 'TerrainControl.Disable' : 'TerrainControl.Enable', on ? 'Disable terrain' : 'Enable terrain'); b.setAttribute('aria-label', b.title); toggleClass(b, 'ctrl-terrain-enabled', on, map); if (maplibreNames(map)) b.classList.toggle('maplibregl-ctrl-terrain', !on); };
         name();
         // The label follows a setTerrain or setStyle call of the app, as in MapLibre GL JS.
         map.on('terrain', name);
@@ -274,7 +275,7 @@ export class GlobeControl implements Control {
     private map?: Map;
     private b?: HTMLButtonElement;
     onAdd(map: Map) {
-        const el = this.el = group();
+        const el = this.el = group(map);
         this.map = map;
         this.b = button(el, 'globe', '', svg('<circle cx="9" cy="9" r="6.500"/><ellipse cx="9" cy="9" rx="2.750" ry="6.500"/><path d="M2.500 9h13"/>'),
             () => { map.setProjection({type: map.getProjection()?.type === 'globe' ? 'mercator' : 'globe'}); this.show(); });
@@ -295,8 +296,8 @@ export class GlobeControl implements Control {
         if (!b || !map) return;
         const on = map.getProjection()?.type === 'globe';
         // (MapLibre gives the button one of the two classes. The names of this library come with them: see `toggleClass`.)
-        toggleClass(b, 'ctrl-globe', !on);
-        toggleClass(b, 'ctrl-globe-enabled', on);
+        toggleClass(b, 'ctrl-globe', !on, map);
+        toggleClass(b, 'ctrl-globe-enabled', on, map);
         b.title = ui(map, on ? 'GlobeControl.Disable' : 'GlobeControl.Enable', on ? 'Disable globe' : 'Enable globe');
         b.setAttribute('aria-label', b.title);
         b.setAttribute('aria-pressed', String(on));
@@ -330,6 +331,10 @@ export class LogoControl implements Control {
  * `map-jr-user-location-accuracy-circle`). As in MapLibre GL JS, the circle is never shown when `showUserLocation` is
  * `false`. With `zoom`, the map zooms in to it. Without it, the map fits the accuracy circle with `fitBounds`
  * and `fitBoundsOptions` (default `{maxZoom: 15}`, replaced as a whole when given), as MapLibre GL JS does. With `zoomToUserAccuracy: false` (default `true`), the map keeps its zoom and moves to the position with `flyTo`, or with `easeTo` when `fitBoundsOptions.linear` is set, and the other `fitBoundsOptions` such as `duration` and `padding`. The code of tracking (geolocate-track.ts) loads on demand at the first click, so the first step of tracking happens once that file has loaded.
+ *
+ * In a map of the main API (`geolocate()` of `@map-jr/map-jr-gl/controls`), the dot and the accuracy circle are a point of
+ * a live source in the canvas that glides to each new position, and the camera follows that point while tracking is
+ * locked (#4364). The elements above are those of the compat entry.
  */
 export class GeolocateControl extends Evented implements Control {
     private el?: HTMLElement;
@@ -341,7 +346,7 @@ export class GeolocateControl extends Evented implements Control {
     }
     onAdd(map: Map) {
         this.map = map;
-        const el = this.el = group();
+        const el = this.el = group(map);
         const b = this.b = button(el, 'geolocate', ui(map, 'GeolocateControl.FindMyLocation', 'Find my location'), svg('<circle cx="9" cy="9" r="4"/><path d="M9 1.500v3M9 13.500v3M1.500 9h3M13.500 9h3"/>'), () => this.trigger());
         if (!('geolocation' in navigator)) { b.disabled = true; b.title = ui(map, 'GeolocateControl.LocationNotAvailable', 'Location not available'); b.setAttribute('aria-label', b.title); }
         if (this.options.trackUserLocation) b.setAttribute('aria-pressed', 'false');
@@ -355,13 +360,14 @@ export class GeolocateControl extends Evented implements Control {
         const map = this.map, b = this.b, o = this.options;
         if (!map || !b || !('geolocation' in navigator)) return false;
         if (o.trackUserLocation) {
+            // (A map of the main API, whose container has the class `map-jr-glass` of host.ts, draws the position as a live point, #4364.)
             const host = {
                 fire: (type: string) => this.fire(type),
                 found: (p: GeolocationPosition) => this.found(map, p, false),
                 failed: (e: {code: number; message: string}) => this.failed(map, e),
                 follow: (p: GeolocationPosition) => this.follow(map, p),
             };
-            (this.t ??= import('./geolocate-track.ts').then(m => m.tracker(host, map, b, o.positionOptions, o.showUserLocation !== false, o.showAccuracyCircle !== false)))
+            (this.t ??= import('./geolocate-track.ts').then(m => m.tracker(host, map, b, o.positionOptions, o.showUserLocation !== false, o.showAccuracyCircle !== false, map.getContainer().classList.contains('map-jr-glass'))))
                 .then(t => { if (this.map === map) t.click(); }, e => console.error('[map-jr-gl] E10042 GeolocateControl: the code of trackUserLocation could not be loaded. Check that the files of the library are served.', e));
             return true;
         }

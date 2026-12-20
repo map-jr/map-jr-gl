@@ -30,17 +30,24 @@ map.moveTo({zoom: 15, duration: 500});
 | [`state`](#state) (read only) | [`Readable`](state.md#readable)`<`[`MapState`](state.md#mapstate)`>` | A store of the state of the map (`MapState`): `state.get()` returns it, and `state.subscribe(fn)` calls `fn` at each change. |
 | [`queryFeatures`](#queryfeatures) | `(at?: FeaturePlace \| `[`FeatureOptions`](#featureoptions)`, options?: `[`FeatureOptions`](#featureoptions)`) => Promise<`[`RenderedFeature`](types.md#renderedfeature)`[]>` | Returns the features that the style layers render at a place, the top one first. |
 | [`querySource`](#querysource) | `(sourceId: string, at?: FeaturePlace \| `[`SourceOptions`](#sourceoptions)`, options?: `[`SourceOptions`](#sourceoptions)`) => Promise<`[`QueriedFeature`](types.md#queriedfeature)`[]>` | Returns the features of the tile data of a source, with no need of a style layer. |
+| [`watchFeatures`](#watchfeatures) | `(listener: (features: `[`RenderedFeature`](types.md#renderedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `queryFeatures` now and again each time that the result changes. |
+| [`watchFeatures`](#watchfeatures) | `(options: `[`FeatureOptions`](#featureoptions)`, listener: (features: `[`RenderedFeature`](types.md#renderedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `queryFeatures` now and again each time that the result changes. |
 | [`watchFeatures`](#watchfeatures) | `(at: FeaturePlace \| undefined, options: `[`FeatureOptions`](#featureoptions)`, listener: (features: `[`RenderedFeature`](types.md#renderedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `queryFeatures` now and again each time that the result changes. |
+| [`watchSource`](#watchsource) | `(sourceId: string, listener: (features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `querySource` now and again each time that the result changes. |
+| [`watchSource`](#watchsource) | `(sourceId: string, options: `[`SourceOptions`](#sourceoptions)`, listener: (features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `querySource` now and again each time that the result changes. |
 | [`watchSource`](#watchsource) | `(sourceId: string, at: FeaturePlace \| undefined, options: `[`SourceOptions`](#sourceoptions)`, listener: (features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `querySource` now and again each time that the result changes. |
 | [`setFeatureState`](#setfeaturestate) | `(target: {source: string; sourceLayer?: string; id: number \| string}, state: Record<string, unknown>) => void` | Merges `state` into the feature state of one feature, which `feature-state` expressions read. |
 | [`removeFeatureState`](#removefeaturestate) | `(target: {source: string; sourceLayer?: string; id?: number \| string}, key?: string) => void` | Removes one key of the feature state of a feature, or its whole state when `key` is left out. |
 | [`queryElevation`](#queryelevation) | `(at: Position \| {x: number; y: number}, options?: {source?: string; zoom?: number}) => Promise<number \| null>` | Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, read from the elevation tiles of a `raster-dem` source of the style. |
+| [`queryElevation`](#queryelevation) | `(at: {type: 'LineString'; coordinates: readonly Position[]}, options?: `[`MapElevationOptions`](#mapelevationoptions)`) => Promise<`[`ElevationProfile`](exports.md#limits-and-failures-of-the-standalone-queries)`>` | Returns the elevation profile of a route, read from the tiles of a `raster-dem` source of the style, also the tiles outside the view. |
+| [`queryElevation`](#queryelevation) | `(at: readonly Position[], options?: `[`MapElevationOptions`](#mapelevationoptions)`) => Promise<Elevations>` | Returns the height of the ground at each position of a list, read from the tiles of a `raster-dem` source of the style, also the tiles outside the view. |
 | [`toBlob`](#toblob) | `(type?: string, quality?: number) => Promise<Blob>` | Returns the map as an image once the map is idle, in the size of the canvas in device pixels. |
 | [`clusterExpansionZoom`](#clusterexpansionzoom) | `(sourceId: string, clusterId: number) => Promise<number>` | Returns the zoom level at which a cluster of a GeoJSON source with `cluster: true` divides. |
 | [`clusterChildren`](#clusterchildren) | `(sourceId: string, clusterId: number) => Promise<`[`ClusterFeature`](types.md#clusterfeature)`[]>` | Returns the clusters and points that a cluster divides into at the next zoom level. |
 | [`clusterLeaves`](#clusterleaves) | `(sourceId: string, clusterId: number, options?: {limit?: number; offset?: number}) => Promise<`[`ClusterFeature`](types.md#clusterfeature)`[]>` | Returns the points of a cluster. |
 | [`moveTo`](#moveto) | `(view: `[`MoveToOptions`](#movetooptions)`) => void` | Moves the camera to a view or to `bounds`, with an animation when `duration` is more than 0 or `fly` is set. |
 | [`fitBounds`](#fitbounds) | `(bounds: Bounds, options?: Omit<`[`MoveToOptions`](#movetooptions)`, 'bounds' \| 'center' \| 'zoom'>) => void` | Moves the camera to fit a box, as `moveTo({bounds, ...options})`. |
+| [`preload`](#preload) | `(view: `[`InitialView`](types.md#initialview)`, options?: {timeout?: number}) => Promise<boolean>` | Requests the tiles of a view before the camera goes there, so that a later `moveTo` to that view draws its tiles in its first frame. |
 | [`project`](#project) | `(lngLat: Position) => {x: number; y: number}` | Converts a position to a point of the screen. |
 | [`unproject`](#unproject) | `(point: {x: number; y: number}) => [number, number]` | Converts a point of the screen, in CSS pixels from the top left corner of the map, to a position. |
 | [`overlay`](#overlay) | `(element: HTMLElement, options: `[`OverlayOptions`](#overlayoptions)`) => `[`MapOverlay`](#mapoverlay) | Places an element of the page at a position of the map, as a marker, a label or a popup; the element moves with the map. |
@@ -255,6 +262,18 @@ The result has only features that a style layer draws, and it is empty where no 
 that several tiles hold appears once when it has an id or comes from a GeoJSON source, with the part of its geometry
 in one of the tiles. A feature of a vector source without an id appears once for each tile that holds it.
 
+At a point or a position, the query finds what is drawn at that place. A `fill` layer finds a feature when the place
+is inside it, a `line` layer within half of its width, and a `circle` layer within its radius and its stroke. A `heatmap` layer finds a feature within its `heatmap-radius` (30 pixels by default), and a `raster` or `hillshade` layer finds none.
+
+A `symbol` layer finds a feature when the place is on its icon, and a `fill-extrusion` layer when the place is inside its
+footprint. The option `radius` (default `0`) widens this by a number of CSS pixels, so `radius: 8` also finds a feature
+that is drawn up to 8 pixels from the place.
+
+The query follows MapLibre GL JS for these layers. A `circle` layer finds a feature only where a vertex of its geometry
+is under the circle, so a line or a polygon is not found between its vertices. A `fill` layer never finds a `Point`
+feature. A polygon of a vector tile that has several outer rings is returned as a `MultiPolygon`, and a polygon with one
+outer ring as a `Polygon`.
+
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
 
@@ -280,7 +299,7 @@ rejects.
 |---|---|---|---|
 | `layers` | `string[]` | | The ids of the style layers to look in. |
 | `filter` | `FilterSpecification` | | A filter expression of the MapLibre style specification: the query returns only the features that pass it. |
-| `radius` | `number` | `3` | At a point or a position, the distance in CSS pixels around the place within which a feature is found. |
+| `radius` | `number` | `0` | At a point or a position, the distance in CSS pixels around the place within which a feature is found. |
 <!-- ref:FeatureOptions:end -->
 
 ## `querySource`
@@ -347,6 +366,32 @@ const inView = await map.querySource('openmaptiles', {sourceLayers: ['park']});
 <!-- ref:MapInstance.watchFeatures:start -->
 ```ts
 watchFeatures(
+  listener: (features: RenderedFeature[]) => void,
+): () => void
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `listener` **required** | `(features: `[`RenderedFeature`](types.md#renderedfeature)`[]) => void` | | Called with the features at the start and after each change of the result. |
+
+**Returns:** `() => void`. A function that stops the calls.
+
+```ts
+watchFeatures(
+  options: FeatureOptions,
+  listener: (features: RenderedFeature[]) => void,
+): () => void
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `options` **required** | [`FeatureOptions`](#featureoptions) | | The options of `queryFeatures`. |
+| `listener` **required** | `(features: `[`RenderedFeature`](types.md#renderedfeature)`[]) => void` | | Called with the features at the start and after each change of the result. |
+
+**Returns:** `() => void`.
+
+```ts
+watchFeatures(
   at: FeaturePlace | undefined,
   options: FeatureOptions,
   listener: (features: RenderedFeature[]) => void,
@@ -359,10 +404,12 @@ watchFeatures(
 | `options` **required** | [`FeatureOptions`](#featureoptions) | | The options of `queryFeatures`. |
 | `listener` **required** | `(features: `[`RenderedFeature`](types.md#renderedfeature)`[]) => void` | | Called with the features at the start and after each change of the result. |
 
-**Returns:** `() => void`. A function that stops the calls.
+**Returns:** `() => void`.
 <!-- ref:MapInstance.watchFeatures:end -->
 
 The result changes when tiles load, when the style changes, and for a place of the screen when the map moves.
+
+The call has three forms. `watchFeatures(listener)` watches the whole map, `watchFeatures(options, listener)` passes options, and `watchFeatures(at, options, listener)` watches a place. A call whose last argument is not a function, or that has more than three arguments, fires an `error` event of the map and returns a function that does nothing.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -389,6 +436,36 @@ throws, the browser reports the error as an unhandled rejection, and the watch g
 ```ts
 watchSource(
   sourceId: string,
+  listener: (features: QueriedFeature[]) => void,
+): () => void
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `sourceId` **required** | `string` | | The id of a source of the style or of `sources`. |
+| `listener` **required** | `(features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void` | | Called with the features at the start and after each change of the result. |
+
+**Returns:** `() => void`. A function that stops the calls.
+
+```ts
+watchSource(
+  sourceId: string,
+  options: SourceOptions,
+  listener: (features: QueriedFeature[]) => void,
+): () => void
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `sourceId` **required** | `string` | | The id of a source of the style or of `sources`. |
+| `options` **required** | [`SourceOptions`](#sourceoptions) | | The options of `querySource`. |
+| `listener` **required** | `(features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void` | | Called with the features at the start and after each change of the result. |
+
+**Returns:** `() => void`.
+
+```ts
+watchSource(
+  sourceId: string,
   at: FeaturePlace | undefined,
   options: SourceOptions,
   listener: (features: QueriedFeature[]) => void,
@@ -402,10 +479,18 @@ watchSource(
 | `options` **required** | [`SourceOptions`](#sourceoptions) | | The options of `querySource`. |
 | `listener` **required** | `(features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void` | | Called with the features at the start and after each change of the result. |
 
-**Returns:** `() => void`. A function that stops the calls.
+**Returns:** `() => void`.
 <!-- ref:MapInstance.watchSource:end -->
 
-`watchSource` follows the rules of [`watchFeatures`](#watchfeatures).
+`watchSource` follows the rules of [`watchFeatures`](#watchfeatures). Its forms are `watchSource(sourceId, listener)`, `watchSource(sourceId, options, listener)` and `watchSource(sourceId, at, options, listener)`.
+
+The first call of the listener can have an empty result because the tiles of the view have not loaded yet. The listener
+is called again each time that [`state.sources[sourceId].loaded`](state.md#sourcestate) changes, also when the features
+are the same.
+
+An empty result is final for the current view when `map.state.get().sources[sourceId]?.loaded` is `true` in the call.
+An application that shows "nothing here" waits for such a call. The result changes again when the view changes. After
+the style removes the source, the listener can be called once more with `loaded` `undefined`.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -545,12 +630,102 @@ queryElevation(
 | `options` | `{source?: string; zoom?: number}` | | `source` is the ID of the `raster-dem` source (default the first one of the style), and `zoom` is the zoom level of its tile (default its `maxzoom`). |
 
 **Returns:** `Promise<number \| null>`. A promise of the height in meters, or of `null` when the tile has no data. It rejects when the style has no `raster-dem` source, or none with the ID of `options.source`.
+
+```ts
+queryElevation(
+  at: {type: 'LineString'; coordinates: readonly Position[]},
+  options?: MapElevationOptions,
+): Promise<ElevationProfile>
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `at` **required** | `{type: 'LineString'; coordinates: readonly Position[]}` | | A GeoJSON `LineString`. |
+| `options` | [`MapElevationOptions`](#mapelevationoptions) | | `source` is the ID of the `raster-dem` source (default the first one of the style), and the other fields are those of `MapElevationOptions`. |
+
+**Returns:** `Promise<`[`ElevationProfile`](exports.md#limits-and-failures-of-the-standalone-queries)`>`. A promise of an `ElevationProfile`. It rejects when the style has no `raster-dem` source, none with the ID of `options.source`, or did not load, when `options.signal` aborts, when every tile failed, and when the map is destroyed first.
+
+```ts
+queryElevation(
+  at: readonly Position[],
+  options?: MapElevationOptions,
+): Promise<Elevations>
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `at` **required** | `readonly Position[]` | | A list of positions, `[lng, lat]`. |
+| `options` | [`MapElevationOptions`](#mapelevationoptions) | | `source` is the ID of the `raster-dem` source (default the first one of the style), and the other fields are those of `MapElevationOptions`. |
+
+**Returns:** `Promise<Elevations>`. A promise of a list of heights in meters (`null` where a tile has no data), with `attribution` and `errors`. It rejects in the cases of the form for a `LineString`.
 <!-- ref:MapInstance.queryElevation:end -->
 
 The height is in meters, and the `exaggeration` of the terrain does not change it. The promise resolves to `null`
 when the elevation tile has no data, and it rejects when the style has no `raster-dem` source, or none with the ID of
 `source`. A `zoom` outside the `minzoom` and `maxzoom` of the source is clamped to them, and a lower `zoom` reads a
 tile that covers more ground with less detail.
+
+### Elevation profile of a route
+
+A GeoJSON `LineString` gives the elevation profile of the route, and a list of positions gives the height at each of
+them. These two forms run the standalone [`queryElevation`](exports.md#queryelevation) with the `raster-dem` source of
+the style, with its `url` and `tiles` joined to the address of the style when they are relative, as the map does. The
+result and the limits are the same:
+
+- A `LineString` gives an [`ElevationProfile`](exports.md#limits-and-failures-of-the-standalone-queries).
+- A call loads at most 256 tiles and has at most 100,000 samples by default.
+- A tile that fails gives `null` heights and an entry in `errors`, and the call rejects when every tile failed.
+
+The call loads each tile that the route needs, in the view or not, through the `transformRequest` of the description
+and the protocols of `addProtocol`. It rejects when the style has no `raster-dem` source, or none with the ID of
+`source`. It also rejects when the style failed to load (a style given by URL that has not loaded yet is waited for),
+when `signal` aborts, and when the map is destroyed, which aborts the requests that the call has open.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const map = createMap(document.getElementById('map'), {
+  style: {
+    version: 8,
+    sources: {
+      dem: {
+        type: 'raster-dem',
+        url: 'https://demotiles.maplibre.org/terrain-tiles/tiles.json',
+        tileSize: 256,
+      },
+    },
+    layers: [{id: 'hills', type: 'hillshade', source: 'dem'}],
+  },
+  initialView: {center: [11.39, 47.27], zoom: 10},
+});
+const route = {
+  type: 'LineString',
+  coordinates: [
+    [11.3, 47.2],
+    [11.5, 47.35],
+  ],
+};
+const profile = await map.queryElevation(route, {spacing: 100});
+console.log(profile.distances.at(-1), profile.ascent, profile.descent);
+```
+
+### `MapElevationOptions`
+
+The options of a route or a list of positions are those of the standalone `queryElevation`, without
+`transformRequest`, `fetch`, `allowHosts` and `decodeImage`, which the map sets:
+
+<!-- ref:MapElevationOptions:start -->
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `source` | `string` | the first `raster-dem` source of the style | The ID of the `raster-dem` source. |
+| `zoom` | `number` | the source's `maxzoom` | The zoom of the DEM tiles, rounded down and clamped to the source. |
+| `spacing` | `number` | | For a `LineString`: the largest distance in meters between two samples. |
+| `maxSamples` | `number` | `100000` | The most samples of one call. |
+| `maxTiles` | `number` | `256` | The most tiles that one call loads. |
+| `signal` | `AbortSignal` | | Aborts the call: the promise rejects with the reason of the signal, and the open requests stop. |
+| `requestTimeout` | `number` | `10000` | The time in ms of one request, with its body. |
+| `timeout` | `number` | `30000` | The time in ms of the whole call. |
+<!-- ref:MapElevationOptions:end -->
 
 ## `toBlob`
 
@@ -734,7 +909,8 @@ When the system asks for reduced motion, the camera jumps to the target.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `duration` | `number` | `0` | The duration of the animation in milliseconds. |
-| `fly` | `boolean \| `[`MoveFlyOptions`](#moveflyoptions) | `false` | Whether the camera zooms out and back in on the way. |
+| `fly` | `boolean \| `[`FlyOptions`](#flyoptions) | `false` | Whether the camera zooms out and back in on the way. |
+| [`preload`](#preload-of-a-move) | `number \| boolean` | `false` | How long the camera waits at the start, in milliseconds, for the tiles of the end view (and, for a flight, the coarse tiles of its path); `true` waits up to 1000 ms, and `false` does not wait. |
 <!-- ref:MoveToOptions:end -->
 
 ### `FlyOptions`
@@ -751,15 +927,7 @@ The options of a flight, for `fly`, as in `flyTo` of MapLibre GL JS:
 | `maxDuration` | `number` | | The longest duration of the flight in milliseconds, without `duration`: a longer flight jumps to the target instead. |
 <!-- ref:FlyOptions:end -->
 
-### `MoveFlyOptions`
-
-The type of `fly` of `moveTo` and `fitBounds`: the members of [`FlyOptions`](#flyoptions), and this one.
-
-<!-- ref:MoveFlyOptions:start -->
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `preload` | `number \| boolean` | `false` | How long the camera waits at the start, in milliseconds, for the coarse tiles of the path of the flight; `true` waits up to 2000 ms, and `false` does not wait. |
-<!-- ref:MoveFlyOptions:end -->
+### Coarse tiles of a flight
 
 At the start of a flight that zooms out by 5 zoom levels or more, the map requests the tiles that the frames of the
 flight need most. These tiles are 3 zoom levels coarser than the view, and there are at most 20 of them for all the
@@ -769,9 +937,25 @@ arrive after the camera has passed.
 A flight from New York to Tokyo with the style of the example below downloaded 1.0 to 1.4 MB more in a test. A flight that zooms out
 by less, such as a flight within one region, requests none of these tiles.
 
-With `preload`, the camera waits at the start until those tiles have arrived, at most that many milliseconds, and then
-flies for the full `duration`. `true` waits up to 2000 ms: in a test, the tiles of a flight from New York to Tokyo
-arrived in 0.34 to 0.82 s at 50 Mbps, and at 9 Mbps they had not all arrived after 2 s. A later `moveTo` or a gesture replaces the flight, also during the wait.
+### `preload` of a move
+
+With `preload`, the camera waits at the start of a jump, an ease or a flight until the tiles of its end view have
+arrived, and then moves for the full `duration`. A flight also waits for the coarse tiles of its path (see above).
+
+- **The value.** A number is the longest wait in milliseconds. `true` waits up to 1000 ms, and `false` or `0` does not wait.
+- **The tiles.** The map requests at most 64 tiles of the end view over all sources, raster and vector alike: the
+  tiles that the layers draw at the zoom of the view and the tiles 3 levels coarser. Tiles that the map has are not
+  requested again. A jump to a view whose tiles have arrived draws them in its first frame.
+- **During the wait.** The camera stays where it is, and `state.moving` is `true` and `movestart` fires from the call, not when the camera starts to move. A jump with
+  `preload` moves as an ease of 1 ms once the wait ends. A later `moveTo`, `fitBounds`, a new `view` or a gesture
+  replaces the move, also during the wait.
+- **A move that ends another move.** A call that comes while a move of an earlier call or a gesture still runs,
+  including a move that waits for its tiles, ignores `preload` and starts at once.
+- **With `preload()`.** A move resolves a running [`preload`](#preload) with `false`. Call `preload` early, and give the move
+  `preload` too, so that it waits only for the tiles that have not arrived yet.
+
+In a test, the coarse tiles of the path of a flight from New York to Tokyo arrived in 0.34 to 0.82 s at 50 Mbps, and
+at 9 Mbps they had not all arrived after 2 s. A longer wait than 1000 ms suits a slow network or a flight across the world.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -786,14 +970,18 @@ function showTokyo() {
     center: [139.767, 35.681],
     zoom: 14,
     duration: 4000,
-    fly: {preload: true},
+    fly: true,
+    preload: true,
   });
+}
+function showBrooklyn() {
+  map.moveTo({center: [-73.95, 40.65], zoom: 14, preload: 500});
 }
 ```
 
 ## `fitBounds`
 
-`options` accepts `bearing`, `pitch`, `fitPadding`, `fitMaxZoom`, `duration` and `fly` of [`MoveToOptions`](#movetooptions).
+`options` accepts `bearing`, `pitch`, `fitPadding`, `fitMaxZoom`, `duration`, `fly` and `preload` of [`MoveToOptions`](#movetooptions).
 
 <!-- ref:MapInstance.fitBounds:start -->
 ```ts
@@ -810,6 +998,44 @@ fitBounds(
 
 **Returns:** `void`.
 <!-- ref:MapInstance.fitBounds:end -->
+
+## `preload`
+
+`preload` requests the tiles of a view before the camera goes there, for example the next stop of a story map while the reader is still on the current one. A later `moveTo` to that view then draws its tiles in its first frame instead of the loading grid. The call does not move the camera.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const map = createMap(document.getElementById('map'), {
+  style: 'https://tiles.openfreemap.org/styles/liberty',
+});
+const next = {center: [2.3522, 48.8566], zoom: 12};
+await map.preload(next, {timeout: 3000});
+map.moveTo(next);
+```
+
+- **The bound.** One call requests at most 64 tiles over all sources, the nearest to the center of the view first. These are the tiles that the layers draw at the zoom of the view and the tiles 3 levels coarser that the map keeps as an overview. Tiles that the map has are not requested again. Image and video sources are not preloaded.
+- **How long the tiles stay.** The map keeps the tiles until the next movement of the camera by `moveTo`, `fitBounds` or a new `view`, or until the next call of `preload`. After that, they age in the cache like other tiles. A gesture does not end the hold. To make a move wait for the tiles that have not arrived, give it the option [`preload`](#preload-of-a-move).
+- **A newer call.** A newer call of `preload`, or a movement by a call, resolves the promise of the older call with `false`. The tiles of the older call that are still loading are canceled unless the view needs them.
+- **The time limit.** After `timeout` the promise resolves with `false`, and the tiles stay on their way and stay kept.
+
+The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) has the same method, and the option `preload` of its camera methods; see [`preload`](maplibre-differences.md#preload) in the differences from MapLibre GL JS.
+
+<!-- ref:MapInstance.preload:start -->
+```ts
+preload(
+  view: InitialView,
+  options?: {timeout?: number},
+): Promise<boolean>
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `view` **required** | [`InitialView`](types.md#initialview) | | Where the camera will go, as in `moveTo`. |
+| `options` | `{timeout?: number}` | | `timeout` is the longest wait in milliseconds (default 5000). |
+
+**Returns:** `Promise<boolean>`. A promise of `true` when the tiles have arrived (or failed), and `false` after `timeout`, or when a newer `preload`, a movement by a call or the removal of the map came first. It does not reject.
+<!-- ref:MapInstance.preload:end -->
 
 ## `project`
 
@@ -893,6 +1119,11 @@ The pointer events of an overlay reach the page as usual, and a press on an over
 element with `draggable` starts once the pointer has moved 3 pixels. A click without that move calls no drag
 callback, and the click at the end of a drag does not reach the element.
 
+A draggable element also takes the keyboard focus: it gets `tabindex="0"` unless it has a `tabindex` of its own, and
+the map removes the one that it set when `draggable` becomes false. With the focus on the element, an arrow key moves
+it by 1 pixel (10 with Shift). `onDragStart` runs at the first key, `onDrag` at each key, and `onDragEnd` when the key
+is released or the focus leaves the element. See [Accessibility](../guide/accessibility.md).
+
 A popup with a close button (see `closeButton`) closes on the Escape key while the keyboard focus is inside it. A popup
 stays open when the map moves.
 
@@ -913,10 +1144,11 @@ the focus returns to the element of the map that had it before.
 | `onClose` | `() => void` | | Called when the user closes the popup. |
 | `closeButton` | `boolean` | true when `onClose` is set, else false | Whether the popup has a button to close it. |
 | `closeOnClick` | `boolean` | `false` | Whether a click on the map closes the popup. |
-| `draggable` | `boolean` | `false` | Whether the user can drag the element. |
+| `draggable` | `boolean` | `false` | Whether the user can drag the element, with the mouse, a finger, a pen or the arrow keys (1 pixel, 10 with Shift) while it has the focus. |
 | `onDragStart` | `(lngLat: Position) => void` | | Called with the position of the element, `[lng, lat]`, when a drag starts. |
 | `onDrag` | `(lngLat: Position) => void` | | Called with the position of the element, `[lng, lat]`, at each move of a drag. |
 | `onDragEnd` | `(lngLat: Position) => void` | | Called with the position where the element was dropped, `[lng, lat]`. |
+| `occludedOpacity` | `number` | `0.2` | The opacity of a marker, from 0 to 1, while 3D terrain or the far side of the globe occludes its position. |
 <!-- ref:OverlayOptions:end -->
 
 Without `anchor`, an element that is not a popup has `'center'` at the position. A popup chooses its anchor each time
@@ -936,6 +1168,19 @@ the position on every side, also when the popup chooses its own anchor. An objec
 by default when `onClose` is set. With `closeOnClick: true`, a click on the map closes the popup and calls `onClose`.
 The click that opens the popup does not close it. By default a click on the map leaves the popup open, where
 `Popup` of the compat entry closes on a click.
+
+A marker whose position is occluded takes the opacity `occludedOpacity` (default 0.2) and the class
+`map-jr-marker-occluded`. A position is occluded when it is on the far side of the globe, or when 3D terrain is between
+it and the camera on a map with a pitch of 1 degree or more. A marker whose position is more than 100 pixels outside the
+view is not tested, and it keeps its opacity until it comes back.
+`occludedOpacity: 1` keeps the marker fully shown.
+
+A position whose elevation tile has not arrived is not occluded, so a marker keeps its full opacity while the map loads
+the elevation tiles under it.
+
+The map tests the position on the ground, not the top of the element, so a tall marker whose foot is just behind a
+ridge is faint as a whole. A popup keeps its full opacity, and the development build warns for `occludedOpacity` with
+`popup: true` ([E4104](messages.md#e4104)).
 
 ### `MapOverlay`
 

@@ -12,10 +12,29 @@ import {httpError, withCode} from '../tiles/requests.ts';
 import {defaults as loadDefaults} from '../page/loader.ts';
 import {absolute, LAYER_TYPES} from '../style/resolve.ts';
 import type {SpriteInput} from '../page/host.ts';
-import {Transform, sides, toLngLat, globenessAt, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
-import {LngLat, LngLatBounds} from '../geo/lnglat.ts';
+import {Transform, demLevel, clamp, MIN_TILE_SIZE, lodZoom, sides, toLngLat, globenessAt, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
+import {LngLat, LngLatBounds, lngLat, boundsOf, type LngLatBoundsInput} from '../geo/lnglat.ts';
 import {followClock, isTimeFrozen, now} from './clock.ts';
-import type {SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
+import type {SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, PreloadOption, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
+import {templateSlots} from '../style/markers.ts';
+import type {Control} from '../controls/controls.ts';
+
+/**
+ * The level of the tile of `tileCover(0, 22, tileSize)` that holds the mercator point (mx, my) in view, without the work
+ * of the whole cover. With a steep tilt that level can be below the zoom of the map at the center too, as in MapLibre GL JS.
+ */
+function coverLevel(tr: Transform, mx: number, my: number, tileSize = TILE_SIZE): number {
+    const zoom = tr.zoom + Math.log2(TILE_SIZE / (Math.max(MIN_TILE_SIZE, tileSize) || TILE_SIZE)), z = Math.max(0, Math.floor(zoom));
+    if (tr.globeness || tr.pitch <= 0.5) return Math.min(z, 22);
+    const ml = tr.mlRule(), maxZ = ml ? 22 : Math.min(z, 22), d = tr.cameraDistance, ws = tr.worldSize, cam = tr.cameraPosition();
+    const zoomAt = ml ? lodZoom([9.314, 3], zoom, Math.abs(Math.cos(tr.pitch * Math.PI / 180) * d) / ws, d / ws, tr.fov) : null;
+    // (The same descent as `visit` of coveringPitched, along the tiles that hold the point.)
+    for (let level = 0; ; level++) {
+        const n = 2 ** level, x0 = Math.floor(mx * n) / n, y0 = clamp(Math.floor(my * n), 0, n - 1) / n;
+        const wanted = !zoomAt ? maxZ : Math.min(maxZ, Math.floor(zoomAt(Math.hypot(clamp(cam[0], x0, x0 + 1 / n) - cam[0], clamp(cam[1], y0, y0 + 1 / n) - cam[1]))));
+        if (level >= maxZ || level >= wanted) return level;
+    }
+}
 
 /**
  * The error class of MapLibre GL JS for a failed request, for `new` and `instanceof`. The `error` event, and the promise
@@ -157,6 +176,8 @@ export class Point {
     _round() { return this.set(Math.round(this.x), Math.round(this.y)); }
 }
 export class Map extends CoreMap {
+    /** The elements of this map also have the `maplibregl-*` class names (see `cls`). A getter, because the base class names its elements in its constructor. */
+    get _maplibreClasses() { return true; }
     /** As in MapLibre GL JS, a query answers with the old `visibility` and filter of a layer until `idle` (#2364). */
     protected keepsOldQuery = true;
     /** The answers that were asked with the old values are dropped, so the next call asks the engine again. */
@@ -168,6 +189,51 @@ export class Map extends CoreMap {
      * not have it returns undefined, and the control uses its own English text.
      * The controls and the hint of `cooperativeGestures` call it.
      */
+    // (The members below are those of MapLibre GL JS that the main API does not use: they are here and not in the map of
+    // the core, so that the page script of the main entry does not have them, #4686.)
+    /** Returns whether copies of the world are drawn beside it. */
+    getRenderWorldCopies() { return this.tr.worldCopies; }
+    /**
+     * Sets the smallest pitch that the user can reach, in degrees, from 0 to the largest pitch.
+     * @param p The pitch. `undefined` or `null` restores the default, 0.
+     */
+    setMinPitch(p?: number | null) {
+        p ??= 0;
+        if (!(p >= 0 && p <= this.tr.maxPitch)) throw new Error(`[map-jr-gl] E1245 setMinPitch(${p}): the pitch must be between 0 and the largest pitch, ${this.tr.maxPitch}. Pass a value in that range, or raise the largest pitch with setMaxPitch first.`);
+        this.tr.minPitch = p;
+        return this.limits();
+    }
+    /** Returns the ratio of device pixels to CSS pixels that the canvas uses. */
+    getPixelRatio() { return this.dpr; }
+    /** Returns the elevation of the ground at a position in meters, multiplied by the exaggeration as in MapLibre GL JS, or `null` without 3D terrain. */
+    queryTerrainElevation(lngLat: LngLatLike): number | null {
+        const [lng, lat] = toLngLat(lngLat), tr = this.tr, mx = tr.proj.x(lng, lat), my = tr.proj.y(lng, lat);
+        if (!tr.heightAt) return null;
+        // The elevation tile that is drawn at the point, as `coverage.sample` of MapLibre GL JS reads it: a steep pitch draws a coarser level far away (#4857).
+        const src = this.resolved?.terrain && this.resolved.sources[this.resolved.terrain.source];
+        return tr.heightAt(mx, my, undefined, src ? demLevel({z: coverLevel(tr, mx, my, src.tileSize * 2)}, src) : undefined);
+    }
+    /**
+     * Whether the data of one source is loaded for the current view. As in MapLibre, an id that the style does not have
+     * fires `error`, and the result is `undefined` then.
+     */
+    isSourceLoaded(id: string): boolean {
+        if (!this.rawStyle?.sources[id]) { this.fire('error', {error: new Error(`There is no source with ID "${id}"`)}); return undefined!; }
+        return !!this.resolved?.sources[id] && (this.tilesLoaded || this.loadedSources.has(id));
+    }
+    /** Sets the light on buildings: its anchor, position (distance, azimuth, polar angle), color and intensity. */
+    setLight(light: {anchor?: 'map' | 'viewport'; position?: [number, number, number]; color?: string; intensity?: number}) {
+        return this.editStyle(s => { s.light = {...s.light, ...light}; });
+    }
+    /** Sets the sky above the horizon and the fog on 3D terrain (the `sky` of the style); `null` removes them. */
+    setSky(sky?: Record<string, unknown> | null) {
+        // As in MapLibre GL JS, removing a sky leaves `sky: null` in the style, and removing none changes nothing.
+        return this.editStyle(s => { if (sky) s.sky = {...sky}; else if (s.sky !== undefined) s.sky = null; });
+    }
+    /** The `sky` of the style: `undefined` when the style has none, and `null` after `setSky(null)` removed it. */
+    getSky(): Record<string, unknown> | null | undefined { return this.rawStyle?.sky; }
+    /** Whether the map has this control. */
+    hasControl(control: Control) { return this.controls.has(control); }
     _getUIString(key: string): string | undefined {
         const text = this.uiLocale?.[key];
         return typeof text == 'string' ? text : undefined;
@@ -190,6 +256,8 @@ export class Map extends CoreMap {
      */
     override on(type: string, a: any, b?: any): any {
         if (type === 'data' || type === 'sourcedata') this.reportTiles();
+        // (A type with a layer id that the map never sends to layers: warn once for the type, #4873.)
+        if (__DEV__ && (typeof a === 'string' || Array.isArray(a)) && !/^(click|dblclick|contextmenu|mousedown|mouseup|mousemove|mouseenter|mouseleave|touchstart|touchend)$/.test(type)) this.mistake('layer-' + type, `[map-jr-gl] E4873 on("${type}", layerId, listener): the listener is never called, because the map sends only click, dblclick, contextmenu, mousedown, mouseup, mousemove, mouseenter, mouseleave, touchstart and touchend to a layer. Use on("${type}", listener) and read queryRenderedFeatures(e.point, {layers}) in it.`);
         super.on(type, a, b);
         return {unsubscribe: () => { this.off(type, a, b); }};
     }
@@ -591,11 +659,19 @@ export class Map extends CoreMap {
     /** Returns the step of the zoom that the option `zoomSnap` or `setZoomSnap` set, or 0 when the zoom does not snap. */
     getZoomSnap() { return this.zoomSnap; }
     private zoomSnap = 0;
+    /**
+     * @internal The longitude of the copy of the world that `project` draws at, which `getLngLat()` of a `Marker` and a
+     * `Popup` gives, as MapLibre's `smartWrap` does: the copy nearest the center, or -180..180 without copies of the world
+     * and on the globe (#4311).
+     */
+    shownLng(lng: number) { return this.tr.copies && !this.tr.globeness ? lng + 360 * Math.round((this.tr.lng - lng) / 360) : Math.abs(lng) > 180 ? new LngLat(lng, 0).wrap().lng : lng; }
     private snapped<T extends {zoom?: number}>(o: T, down?: boolean): T {
         const s = this.zoomSnap;
         return o.zoom === undefined || !(s > 0) ? o : {...o, zoom: (down ? Math.floor(o.zoom / s + 1e-10) : Math.round(o.zoom / s)) * s};
     }
-    cameraForBounds(...args: Parameters<CoreMap['cameraForBounds']>) { return this.snapped(super.cameraForBounds(...args), true); }
+    cameraForBounds(...args: Parameters<CoreMap['cameraForBounds']>) { const r = this.snapped(super.cameraForBounds(...args), true); return {...r, center: lngLat(r.center.lng, r.center.lat)}; }
+    /** The box that the center stays in, as a `LngLatBounds`, or `null`. */
+    override getMaxBounds() { const b = this.tr.maxBounds; return b ? boundsOf(b) : null; }
     /** @internal (A turn of a mouse wheel ends at a multiple of zoomSnap, as in MapLibre GL JS.) */
     /** @internal As in MapLibre GL JS, the inertia of a rotate drag that ends closer to north than bearingSnap ends at bearing 0 (#1834). */
     protected override spinBearing(bearing: number) { const b = (bearing % 360 + 540) % 360 - 180; return b !== 0 && Math.abs(b) < this.bearingSnap ? 0 : bearing; }
@@ -635,7 +711,8 @@ export class Map extends CoreMap {
         (typeof o.container == 'string' ? document.getElementById(o.container) : o.container)?.classList?.add('maplibregl-map');
         // (MapLibre GL JS has `antialias` in `canvasContextAttributes`.)
         // (A transformConstrain function runs in the engine, so without a renderer the map draws on the main thread.)
-        super({...options, ...context?.antialias !== undefined && {antialias: context.antialias}, ...o.transformConstrain && !o.renderer && {renderer: 'main'}});
+        // (#4571: with no option, the attribution is compact at every width, as in MapLibre GL JS; `{}` and `true` keep the 640-px rule.)
+        super({...options, ...o.attributionControl === undefined && {attributionControl: {compact: true}}, ...context?.antialias !== undefined && {antialias: context.antialias}, ...o.transformConstrain && !o.renderer && {renderer: 'main'}});
         this.strict = !!o.strict;
         // (#3991: `globalState` sets the values of `global-state` expressions, and `setStyle` sets them again, as in MapLibre GL JS.)
         this.initialState = o.globalState;
@@ -655,6 +732,8 @@ export class Map extends CoreMap {
             set();
             this.once('remove', () => el.classList.remove('maplibregl-' + name));
         }
+        // (`instanceof DragPanHandler` and the other classes of maplibre-compat.ts read this tag.)
+        for (const k of ['dragPan', 'scrollZoom', 'doubleClickZoom', 'dragRotate', 'touchZoomRotate', 'touchPitch', 'keyboard', 'boxZoom', 'cooperativeGestures'] as const) (this[k] as {_handler?: string})._handler = k;
         if (typeof o.style === 'string') this.styleUrl = o.style;
         if (o.maxBounds) this.setMaxBounds(o.maxBounds);
         if (o.cooperativeGestures) this.cooperativeGestures.enable();
@@ -789,7 +868,19 @@ export class Map extends CoreMap {
         const size = (i?: unknown) => { const {width, height, naturalWidth, naturalHeight} = (i ?? {}) as Record<string, number>; return [naturalWidth ?? width, naturalHeight ?? height]; };
         const [width, height] = size(this.imageInputs.get(name)?.[0]), [newWidth, newHeight] = size(image);
         if (width >= 0 && newWidth >= 0 && (width !== newWidth || height !== newHeight)) { this.fire('error', {error: ((method: string) => new Error(`[map-jr-gl] E2242 ${method}("${name}"): the image is ${width}×${height}, but the new one is ${newWidth}×${newHeight}. Pass an image of the same size, or call removeImage() and then addImage().`))('updateImage')}); return Promise.resolve(this); }
-        return super.updateImage(name, image as Parameters<CoreMap['addImage']>[1]);
+        // (When the new pixels have the size of the old ones, they are copied into the texture in place and the map redraws
+        // without placing its icons again. Another size replaces the image as `addImage` would, #949. Pixels and drawables go
+        // to the map at the end of the task: of several calls in one task, only the last is sent, #979.)
+        const source = image as Parameters<CoreMap['addImage']>[1];
+        if (!this.imageNames.has(name)) throw new Error(`There is no image with ID "${name}"`);
+        this.checkPixels(name, source, 'updateImage');
+        if (this.templates.has(name) || typeof source === 'string' && source.trimStart().startsWith('<') && templateSlots(source).length) return this.removeImage(name).addImage(name, source, this.imageInputs.get(name)?.[1]);
+        // Pixels and drawables wait for the end of the task: of several calls in one task, only the last is scaled,
+        // premultiplied and sent (#979). Any other command sends them first, so the order stays.
+        if (typeof source === 'string' || 'data' in source && typeof (source.data as {length?: unknown})?.length !== 'number') return this.putImage(name, source, this.imageInputs.get(name)?.[1] ?? {}, undefined, true);
+        if (!this.updates.size) queueMicrotask(() => this.sendUpdates());
+        this.updates.set(name, source);
+        return Promise.resolve(this);
     }
     removeImage(name: string) { this.dropAnimated(name); return super.removeImage(name); }
     private animated = new globalThis.Map<string, StyleImageInterface>();
@@ -885,6 +976,8 @@ export class Map extends CoreMap {
     }
     /** As in MapLibre GL JS, a GeoJSON source without `buffer` keeps 128 pixels around each tile (the main entry keeps 16). */
     protected geojsonBuffer() { return 128; }
+    // (A vector source without `sparse` is not sparse, as in the style specification and MapLibre GL JS; #4316.)
+    protected sparse() { return false; }
     /** As in MapLibre GL JS, a raster layer without `raster-fade-duration` fades a tile in over 300 ms (the main entry shows it at once). */
     protected rasterFade() { return 300; }
     private keepExpired = false;
@@ -944,7 +1037,9 @@ export class Map extends CoreMap {
      * As in MapLibre GL JS, `eventData` goes onto the events of this move (`movestart` to `moveend`, and the zoom,
      * rotate and pitch events). A later camera call or user input replaces it; a nested call (fitBounds calls flyTo) keeps it.
      */
-    jumpTo(o: CameraInput, eventData?: EventData) {
+    jumpTo(o: CameraInput & PreloadOption, eventData?: EventData) {
+        // With `preload` (#4114), the jump is an ease of 1 ms that waits for the tiles of its view; see `preloading`.
+        if (o.preload && !this.nested && !this.isMoving() && !this.gesturing?.()) return this.easeTo({...o, duration: 0}, eventData);
         // `elevation` is the height of the center, as with setCenterElevation: it lasts only after setCenterClampedToGround(false) (#1852).
         if (o.elevation !== undefined) {
             if (this.unclamped) o = {...o, elevation: +o.elevation!};
@@ -1021,7 +1116,31 @@ export class Map extends CoreMap {
         return {...rest, aroundPoint: this.tr.project(lng, lat)} as unknown as T;
     }
     easeTo(o: EaseToOptions, eventData?: EventData) {
+        this.preloading(o, 'easeTo');
         return this.interrupting(() => this.camera(eventData, () => super.easeTo(this.snapped(this.anchored(o)))));
+    }
+    /**
+     * Sets how long the next ease waits for its tiles from `preload` of the outer call (#4114), before `interrupting` ends a
+     * running move: a move that ends a running move or a gesture does not wait.
+     */
+    private preloading({preload}: PreloadOption, call: string) {
+        if (this.nested) return;
+        // E14114: `preload` of a camera method of the compat entry is not a number of milliseconds of 0 or more, `true` or `false`. The camera does not wait.
+        if (__DEV__ && preload !== undefined && typeof preload !== 'boolean' && !(typeof preload === 'number' && preload >= 0)) console.warn(`[map-jr-gl] E14114 ${call}(): "preload" is ${JSON.stringify(preload)}, which is not a number of milliseconds of 0 or more, true or false, so the camera does not wait for the tiles. Write for example preload: 1000, or preload: true for up to 1000 ms.`);
+        this.preloadMs = this.isMoving() || this.gesturing?.() ? undefined : preload === true ? 1000 : typeof preload === 'number' && preload > 0 ? preload : undefined;
+    }
+    /**
+     * Requests the tiles of a view before the camera goes there, so that a later move to that view draws its tiles in its first
+     * frame. MapLibre GL JS has no such method (#4114). The view has the fields of `jumpTo`, or `bounds` with the `padding`
+     * and `maxZoom` of the fit as in `fitBounds`; a missing field keeps the value of the current camera. The map requests at
+     * most 64 tiles over all sources and keeps them until the next move by a call, or until the next call of `preload`.
+     * @param options `timeout` is the longest wait in milliseconds (default 5000).
+     * @returns A promise of `true` when the tiles have arrived (or failed), and `false` after `timeout`, or when a newer
+     *   `preload`, a move by a call or the removal of the map came first. It does not reject.
+     */
+    preload(view: CameraInput & {bounds?: LngLatBoundsInput; maxZoom?: number}, options: {timeout?: number} = {}): Promise<boolean> {
+        const {bounds, maxZoom, ...v} = view;
+        return this.preloadView(bounds ? {...v, ...this.cameraForBounds(bounds, {padding: v.padding, maxZoom, bearing: v.bearing}), padding: undefined} : v, options.timeout ?? 5000);
     }
     /**
      * As `scheduleSegment` of MapLibre GL JS, an animation that starts while another runs ends the old movement during
@@ -1067,6 +1186,7 @@ export class Map extends CoreMap {
     private nested = 0;
     protected override fireResize = true;
     flyTo(o: EaseToOptions & FlyOptions, eventData?: EventData) {
+        this.preloading(o, 'flyTo');
         return this.interrupting(() => this.camera(eventData, () => super.flyTo(this.snapped(this.anchored(o)))));
     }
     protected override observed(first: boolean) {
@@ -1103,23 +1223,23 @@ export class Map extends CoreMap {
     /** Sets the roll in degrees (the turn of the camera about its line of sight) without an animation, as in MapLibre GL JS. */
     setRoll(roll: number, eventData?: EventData) { return this.jumpTo({roll}, eventData); }
     /** Turns the map to bearing 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. */
-    resetNorth(o: {duration?: number} = {}, eventData?: EventData) { return this.easeTo({bearing: 0, duration: 1000, ...o}, eventData); }
+    resetNorth(o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({bearing: 0, duration: 1000, ...o}, eventData); }
     /** Turns the map to bearing 0 and pitch 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. */
-    resetNorthPitch(o: {duration?: number} = {}, eventData?: EventData) { return this.easeTo({bearing: 0, pitch: 0, duration: 1000, ...o}, eventData); }
+    resetNorthPitch(o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({bearing: 0, pitch: 0, duration: 1000, ...o}, eventData); }
     /** Moves the map center to a position with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
-    panTo(center: LngLatLike, o: {duration?: number} = {}, eventData?: EventData) { return this.easeTo({center, ...o}, eventData); }
+    panTo(center: LngLatLike, o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({center, ...o}, eventData); }
     /** Moves the map by `offset` in CSS pixels with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
-    panBy(offset: [number, number], o: {duration?: number} = {}, eventData?: EventData) {
+    panBy(offset: [number, number], o: {duration?: number} & PreloadOption = {}, eventData?: EventData) {
         return this.easeTo({center: this.unproject([this.tr.cx + offset[0], this.tr.cy + offset[1]]), ...o}, eventData);
     }
     /** Changes the zoom level with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
-    zoomTo(zoom: number, o: {duration?: number} = {}, eventData?: EventData) { return this.easeTo({zoom, ...o}, eventData); }
+    zoomTo(zoom: number, o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({zoom, ...o}, eventData); }
     /** Increases the zoom level by 1 with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
-    zoomIn(o: {duration?: number} = {}, eventData?: EventData) { return this.easeTo({zoom: this.tr.zoom + 1, ...o}, eventData); }
+    zoomIn(o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({zoom: this.tr.zoom + 1, ...o}, eventData); }
     /** Decreases the zoom level by 1 with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
-    zoomOut(o: {duration?: number} = {}, eventData?: EventData) { return this.easeTo({zoom: this.tr.zoom - 1, ...o}, eventData); }
+    zoomOut(o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({zoom: this.tr.zoom - 1, ...o}, eventData); }
     /** Changes the bearing in degrees with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. */
-    rotateTo(bearing: number, o: {duration?: number} = {}, eventData?: EventData) { return this.easeTo({bearing, ...o}, eventData); }
+    rotateTo(bearing: number, o: {duration?: number} & PreloadOption = {}, eventData?: EventData) { return this.easeTo({bearing, ...o}, eventData); }
     /** The option `bearingSnap` in degrees: a gesture that ends closer to north than this turns the map north. */
     private bearingSnap = 7;
     /**
@@ -1137,14 +1257,22 @@ export class Map extends CoreMap {
     isRolling() { return this.rolling; }
     /** Whether the pitch changes now, by the user or by a camera method. */
     isPitching() { return this.pitching; }
+    // The canvas is `pixel ratio` times as large as the container and scaled down (#4062). Wrappers size themselves from
+    // `clientWidth` and `clientHeight`, which are the size of the container in MapLibre GL JS. A new canvas (a fallback
+    // to the main renderer replaces it with a clone, which has no own properties) gets the getters at its first read.
+    getCanvas() {
+        const cv = super.getCanvas(), box = this.container;
+        if (!Object.hasOwn(cv, 'clientWidth')) Object.defineProperties(cv, {clientWidth: {get: () => box.clientWidth}, clientHeight: {get: () => box.clientHeight}});
+        return cv;
+    }
     /** Returns the container of the map. MapLibre GL JS returns an element inside the container, which this library does not have. */
     getCanvasContainer() { return this.container; }
     /** Removes the map and its controls from the page, as in MapLibre GL JS. The tile workers of the page end 3 s after the last map was removed, where MapLibre GL JS ends its workers at once: a map that is created in that time uses them. */
     remove() { super.remove(); this.unfollowClock(); this.getContainer().classList.remove('maplibregl-map'); }
     /** The engine takes the time of `setNow` for its animations while the time is frozen (#3141). */
     private unfollowClock = followClock(at => this.tellNow(at));
-    /** (The time goes as milliseconds since 1970: the clock of a worker that draws starts later than the clock of the page; #3513.) */
-    private tellNow(at: number | null) { this.post({type: 'now', at: at === null ? null : at + performance.timeOrigin}); }
+    /** (The time goes as milliseconds since 1970: the `performance.now()` of a worker starts later than the one of the page, and its `timeOrigin` differs after a step of the system clock; #3513, #4523.) */
+    private tellNow(at: number | null) { this.post({type: 'now', at: at === null ? null : at - performance.now() + Date.now()}); }
     /** Draws the map again in the next frame. */
     redraw() { this.triggerRepaint(); return this; }
     // react-map-gl and other wrappers read these private members of the MapLibre map. They are here only so that
@@ -1159,11 +1287,11 @@ export class Map extends CoreMap {
     get style() {
         // A granularity as in MapLibre GL JS: [base, min], and the number of segments of a tile at zoom z.
         const g = (base: number, min: number) => ({getGranularityForZoomLevel: (z: number) => Math.max(Math.floor(base / (1 << z)), min, 1)}),
-            globe = (this.getProjection() as {type?: unknown} | undefined)?.type === 'globe';
+            globe = (this.rawStyle?.projection as {type?: unknown} | undefined)?.type === 'globe';
         const subdivisionGranularity = globe ? {fill: g(128, 2), line: g(512, 0), tile: g(128, 32), stencil: g(128, 1), circle: 3}
             : {fill: g(0, 0), line: g(0, 0), tile: g(0, 0), stencil: g(0, 0), circle: 1};
         const tileManagers = Object.fromEntries(Object.entries(this.resolved?.sources ?? {}).map(([id, s]) => [id, {_source: {id, type: s.type, vectorLayerIds: s.layerIds}}]));
-        return {_loaded: this.ready, projection: {subdivisionGranularity}, tileManagers, sourceCaches: tileManagers, updateImage: (name: string, image: Parameters<CoreMap['addImage']>[1]): void => { this.updateImage(name, image); }};
+        return {getProjection: () => this.rawStyle?.projection, _loaded: this.ready, projection: {subdivisionGranularity}, tileManagers, sourceCaches: tileManagers, updateImage: (name: string, image: Parameters<CoreMap['addImage']>[1]): void => { this.updateImage(name, image); }};
     }
     /** For wrappers that read the private `transform` of MapLibre GL JS: `center`, `zoom`, `bearing`, `pitch`, `roll`, `elevation` and `isPaddingEqual`, as a copy of the camera. */
     get transform() {
@@ -1439,7 +1567,8 @@ export class Map extends CoreMap {
         this.sourceTurn.set(sourceId, {});
         for (const [key, a] of this.sourceAnswers) if (a.sourceId === sourceId) this.sourceAnswers.delete(key);
     }
-    override refreshTiles(sourceId: string) { this.forget(sourceId); this.forgetSource(sourceId); return super.refreshTiles(sourceId); }
+    /** Loads the tiles of a source again, for example after the data behind its URL changed. */
+    refreshTiles(sourceId: string) { this.forget(sourceId); this.forgetSource(sourceId); this.unloaded(sourceId); this.post({type: 'refresh', source: sourceId}); return this; }
     private keep(key: string, found: QueriedFeature[], turn: number, sets: {source?: string}[]) {
         if (turn !== this.turn) return;
         this.answers.delete(key);
@@ -1513,13 +1642,35 @@ export class Map extends CoreMap {
             this.inMove = move;
             try { return super.fire(type, data); } finally { this.inMove = undefined; }
         }
-        if (type === 'mousedown' || type === 'touchstart') warm();
-        if (!/^(click|dblclick|contextmenu)$/.test(type)) return super.fire(type, data);
+        const pressing = type === 'mousedown' || type === 'touchstart' ? warm() : undefined;
+        if (!/^(click|dblclick|contextmenu)$/.test(type)) return this.fireWithLayers(type, data, type === 'mousedown' ? pressing : undefined);
         const pending = warm();
         // (The descriptors are copied, so that the getter `defaultPrevented` stays live.)
-        const send = () => super.fire(type, Object.defineProperties({asked: true}, Object.getOwnPropertyDescriptors(data)));
+        const send = () => this.fireWithLayers(type, Object.defineProperties({asked: true}, Object.getOwnPropertyDescriptors(data)));
         if (!pending) return send();
         return Promise.race([pending, new Promise(r => setTimeout(r, 300))]).then(send);
+    }
+    /**
+     * Fires the event, and then the listeners of `on(type, layerId, listener)` for the types that the core map does not send to
+     * layers (#4873). MapLibre GL JS calls these at once, so that `e.preventDefault()` of a `mousedown` stops the drag pan. The
+     * features are those of `queryRenderedFeatures(e.point, {layers})` at once (see `answers`): a layer whose answer is not there yet
+     * has no call.
+     */
+    private fireWithLayers(type: string, data: Record<string, unknown>, pending?: Promise<void>): void | PromiseLike<unknown> {
+        const r = super.fire(type, data);
+        if (!/^(mousedown|mouseup|dblclick|contextmenu|touchstart|touchend)$/.test(type) || !data.point) return r;
+        const call = (listeners: typeof this.layerListeners) => listeners.filter(l => {
+            if (l.type !== type || !this.layerListeners.includes(l)) return false;
+            const features = [...this.queryRenderedFeatures([(data.point as Point).x, (data.point as Point).y], {layers: l.layers})];
+            if (!features.length) return true;
+            try { l.fn(Object.defineProperties({type, target: this, features}, Object.getOwnPropertyDescriptors(data))); } catch (error) { this.fire('error', {error}); }
+            return false;
+        });
+        const empty = call([...this.layerListeners]);
+        // A press without an answer of the engine yet (the pointer did not rest here): the map waits for it, for 300 ms at most,
+        // before the press starts a drag (#4877). The listeners with no features then ask again.
+        if (empty.length && pending && !(data as {defaultPrevented?: boolean}).defaultPrevented) return Promise.race([pending, new Promise(r => setTimeout(r, 300))]).then(() => { if (!this.removed) call(empty); });
+        return r;
     }
     private asking = new globalThis.Map<string, Promise<void>>();
     private resting?: ReturnType<typeof setTimeout>;

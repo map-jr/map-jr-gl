@@ -15,19 +15,29 @@ export interface Control {
 export type ControlPosition = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
 /**
- * Class names. The library styles and finds its elements by `map-jr-*` names. Each element also gets the matching
- * `maplibregl-*` name, so stylesheets and plugins written for MapLibre GL JS continue to work.
- */
-/**
  * The text of a UI string. A map of the compat entry has `_getUIString` (the `locale` option, with the keys of
  * MapLibre GL JS); a map of the core uses the English text `text`.
  */
 export const ui = (map: unknown, key: string, text: string): string => (map as {_getUIString?(key: string): string | undefined})._getUIString?.(key) ?? text;
-export const cls = (...names: string[]) => names.map(n => `map-jr-${n} maplibregl-${n}`).join(' ');
-/** Adds or removes a class under both names (see `cls`). */
-export function toggleClass(el: Element, name: string, on?: boolean): boolean {
-    const now = el.classList.toggle('map-jr-' + name, on);
-    el.classList.toggle('maplibregl-' + name, now);
+/**
+ * Class names. The library styles and finds its elements by `map-jr-*` names. The elements of a map of the compat entry
+ * also get the matching `maplibregl-*` name, so that stylesheets and plugins written for MapLibre GL JS continue to work;
+ * a map of the main API has only the `map-jr-*` names (#722). The choice is per map, because a page can have both.
+ * `owner` is a map, a popup or a marker (the classes of the compat entry have `_maplibreClasses`), or an element of the
+ * map, which takes the names of its map when it has a `maplibregl-*` name itself.
+ */
+export const maplibreNames = (owner: unknown): boolean => {
+    const el = owner as Element | undefined;
+    return el?.classList ? (el.getAttribute('class') ?? '').includes('maplibregl-') : !!(owner as {_maplibreClasses?: boolean} | undefined)?._maplibreClasses;
+};
+export const cls = (owner: unknown, ...names: string[]) => names.map(n => `map-jr-${n}` + (maplibreNames(owner) ? ` maplibregl-${n}` : '')).join(' ');
+/**
+ * Adds or removes a class, under both names when `owner` has both (see `cls`). The default `owner` is the element, which
+ * is right only when the element keeps a `maplibregl-*` name that this call does not remove: else pass the map.
+ */
+export function toggleClass(el: Element, name: string, on?: boolean, owner: unknown = el): boolean {
+    const both = maplibreNames(owner), now = el.classList.toggle('map-jr-' + name, on);
+    if (both) el.classList.toggle('maplibregl-' + name, now);
     return now;
 }
 /** Gives elements that only have MapLibre's class names (a control from a plugin) this library's names too, so its styles apply. */
@@ -51,13 +61,14 @@ export const CONTROL_CSS = `
 :where(.map-jr-ctrl-bottom-right>.map-jr-ctrl:not(.map-jr-ctrl-attrib)){margin-right:max(10px,env(safe-area-inset-right))}
 :where(.map-jr-unavailable){position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:1em;text-align:center;font:14px/1.4 system-ui,sans-serif;color:#555;background:#f2f2f2}
 .map-jr-pseudo-fullscreen{position:fixed!important;width:100%!important;height:100%!important;top:0!important;left:0!important;z-index:99999}
-:where(.map-jr-ctrl-attrib){background:var(--map-attribution-background,rgba(255,255,255,.75));color:var(--map-control-color,#333);font-size:11px;line-height:1.4;padding:2px 6px;padding-right:max(6px,env(safe-area-inset-right));border-top-left-radius:4px;overflow-wrap:anywhere}
-.map-jr-ctrl-attrib a{color:inherit}
+:where(.map-jr-ctrl-attrib){background:var(--map-attribution-background,rgba(255,255,255,.75));color:var(--map-control-color,#333);font-size:12px;line-height:1.4;padding:2px 6px;padding-right:max(6px,env(safe-area-inset-right));border-top-left-radius:4px;overflow-wrap:anywhere}
+.map-jr-ctrl-attrib a{color:inherit;text-decoration:none}.map-jr-ctrl-attrib a:hover{text-decoration:underline}
 :where(.map-jr-ctrl-attrib.map-jr-compact){display:flex;align-items:center;min-height:28px;padding:0 28px 0 0;margin:0 max(10px,env(safe-area-inset-right)) 10px 0;border-radius:14px;background:var(--map-control-background,#fff);box-shadow:0 0 0 1.5px rgba(0,0,0,.12)}
 :where(.map-jr-ctrl-attrib.map-jr-compact .map-jr-ctrl-attrib-inner){display:none;padding:2px 4px 2px 10px}
 :where(.map-jr-ctrl-attrib.map-jr-compact.map-jr-compact-show .map-jr-ctrl-attrib-inner){display:block}
-.map-jr-ctrl-attrib :where(.map-jr-ctrl-attrib-button){display:none;flex:none;width:28px;height:28px;border:0;border-radius:14px;background:none;color:inherit;font:italic 700 14px/28px Georgia,serif;cursor:pointer;padding:0}
-.map-jr-compact :where(.map-jr-ctrl-attrib-button){display:block}
+.map-jr-ctrl-attrib :where(.map-jr-ctrl-attrib-button){display:none;flex:none;width:28px;height:28px;border:0;border-radius:14px;background:none;color:inherit;font:0/0 a;cursor:pointer;padding:0;place-content:center}
+.map-jr-ctrl-attrib :where(.map-jr-ctrl-attrib-button)::before{content:"";width:20px;height:20px;background:currentColor;mask:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><path fill-rule='evenodd' d='M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm0 1.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11zM10 6.4a.95.95 0 1 0 0 1.9.95.95 0 0 0 0-1.9zM9.2 9.4h1.6v4.2H9.2z'/></svg>")}
+.map-jr-compact :where(.map-jr-ctrl-attrib-button){display:grid}
 .map-jr-ctrl-attrib.map-jr-compact{position:relative}.map-jr-compact>:where(.map-jr-ctrl-attrib-button){position:absolute;top:0;right:0;margin:0}
 @media (pointer:coarse){.map-jr-compact :where(.map-jr-ctrl-attrib-button){width:36px;height:36px;border-radius:18px;line-height:36px}:where(.map-jr-ctrl-attrib.map-jr-compact){border-radius:18px;min-height:36px;padding-right:36px}}
 :where(.map-jr-ctrl){pointer-events:auto;color:var(--map-control-color,#222)}
@@ -122,6 +133,12 @@ export function sanitizeAttribution(html: string, into: HTMLElement) {
     copy(body, into);
 }
 
+/** The credits in the order of MapLibre GL JS: shortest first, without a credit that a longer one contains (#4573). */
+export function orderCredits(credits: string[]): string[] {
+    const sorted = [...new Set(credits)].sort((a, b) => a.length - b.length);
+    return sorted.filter((credit, i) => !sorted.slice(i + 1).some(other => other.includes(credit)));
+}
+
 /**
  * Credits for the map's data. On narrow maps (phones) it collapses to a small "i" button that expands on tap, so the
  * credits stay available without covering the map; `compact` forces either form.
@@ -134,9 +151,9 @@ export class AttributionControl implements Control {
 
     onAdd(map: Map) {
         const el = this.el = document.createElement('div'), inner = document.createElement('div');
-        el.className = cls('ctrl', 'ctrl-attrib');
-        inner.className = cls('ctrl-attrib-inner');
-        const toggle = Object.assign(document.createElement('button'), {type: 'button', className: cls('ctrl-attrib-button'), textContent: 'i', title: ui(map, 'AttributionControl.ToggleAttribution', 'Map data credits')});
+        el.className = cls(map, 'ctrl', 'ctrl-attrib');
+        inner.className = cls(map, 'ctrl-attrib-inner');
+        const toggle = Object.assign(document.createElement('button'), {type: 'button', className: cls(map, 'ctrl-attrib-button'), textContent: 'i', title: ui(map, 'AttributionControl.ToggleAttribution', 'Map data credits')});
         toggle.setAttribute('aria-label', ui(map, 'AttributionControl.ToggleAttribution', 'Toggle map data credits'));
         toggle.addEventListener('click', () => { toggle.setAttribute('aria-expanded', String(toggleClass(el, 'compact-show'))); this.update(); });
         el.append(toggle, inner);
@@ -144,7 +161,7 @@ export class AttributionControl implements Control {
         let shown: string | undefined;
         const collapse = () => { interacted = true; toggleClass(el, 'compact-show', false); toggle.setAttribute('aria-expanded', 'false'); };
         this.update = () => {
-            const all = [...new Set([...map.getAttributions(), ...[this.options.customAttribution ?? []].flat().map(a => a.trim()).filter(Boolean)])];
+            const all = orderCredits([...map.getAttributions(), ...[this.options.customAttribution ?? []].flat().map(a => a.trim()).filter(Boolean)]);
             // An attribution longer than MAX_ATTRIBUTION characters is left out (#4068): it comes from a style or a TileJSON file.
             const long = all.find(a => a.length > MAX_ATTRIBUTION), html = all.filter(a => a.length <= MAX_ATTRIBUTION).join(' | ');
             if (long && !this.warned) { this.warned = true; console.warn(`[map-jr-gl] E14068 An attribution of ${long.length} characters is left out, because it is longer than ${MAX_ATTRIBUTION}. Give the source a shorter "attribution".`); }

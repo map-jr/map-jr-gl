@@ -3,7 +3,7 @@
 // the writing modes in the order of the property. Text without such a character stays horizontal.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo/geo.ts';
+import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
@@ -39,6 +39,16 @@ test('vertical shaping on the server: the runs of a paragraph that starts with a
     const chars = (t: string) => new EstimateShaper().vertical(t, 'f', 20, 0)!.lines[0].chars.join('');
     assert.equal(chars('نشاط التدويل ボックス'), 'ボックス نشاط التدويل');
     assert.equal(chars('ボックス نشاط'), 'ボックス نشاط', 'a paragraph that starts with an ideograph keeps its order');
+});
+
+test('vertical shaping: Hebrew is a glyph for each letter, in the order of the screen, and stands upright in the column (#4141)', () => {
+    // As in MapLibre GL JS, only Arabic and whitespace lie on their side. Each letter of Hebrew takes one em in the column, in
+    // the order that the bidirectional algorithm draws the run (the reverse of the text), and not one wide glyph for the run.
+    const v = new EstimateShaper().vertical('ボ שלום עולם', 'f', 20, 0)!;
+    assert.equal(v.lines[0].chars.join(''), 'ボ םלוע םולש');
+    assert.deepEqual(v.columns![0].up, [true, false, true, true, true, true, false, true, true, true, true], 'only the spaces lie on their side');
+    const rtl = new EstimateShaper().vertical('שלום ボ', 'f', 20, 0)!;
+    assert.equal(rtl.lines[0].chars.join(''), 'ボ םולש', 'a paragraph that starts with Hebrew puts the runs in reverse order');
 });
 
 test('vertical shaping: an image takes its height down the column, and a wide image or a larger "font-scale" widens it (#3074)', () => {

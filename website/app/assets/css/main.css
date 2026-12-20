@@ -665,3 +665,27 @@ main li > code {
 .dark .bg-success\/10 { --site-code-fg: var(--ui-color-success-200); }
 .dark .bg-warning\/10 { --site-code-fg: var(--ui-color-warning-200); }
 .dark :is(.bg-info\/10, .bg-success\/10, .bg-warning\/10) { --site-code-bg: rgb(0 0 0 / 0.3); }
+
+/*
+ * The scale of the sections of the home page below the map (#3867). Each text of a section takes one of these classes,
+ * and the sizes step by about 1.2 from the body text: 14, 15, 18, 30 to 36 px, and 30 px for a figure
+ * (components/home/HomeFigures.vue). The title of a section is a step below the title of the page at each width. A line
+ * of a paragraph has at most about 75 characters: the widths are in em, so that they hold for any font. A component of
+ * Nuxt UI that takes one of these classes in its `ui` prop also gets the size and the color as Tailwind classes, so that
+ * tailwind-merge drops the defaults of the component.
+ *   home-title    the title of a section (h2)
+ *   home-lead     the paragraph under the title of a section
+ *   home-heading  the title of a card or of a point (h3)
+ *   home-text     the text of a card or of a point
+ *   home-note     a caption or a note
+ *   home-card     the frame of a card, with a hard shadow
+ */
+@utility home-title { @apply max-w-[40rem] text-3xl/[1.15] text-highlighted sm:text-4xl/[1.15]; }
+@utility home-lead { @apply max-w-[32em] text-lg/[1.6] text-pretty text-toned; }
+@utility home-heading { @apply font-display text-lg/[1.3] font-semibold text-highlighted; }
+@utility home-text { @apply max-w-[36em] text-[0.9375rem]/[1.6] text-pretty text-toned; }
+@utility home-note { @apply max-w-[38em] text-sm/[1.5] text-muted; }
+@utility home-card {
+  @apply flex min-w-0 flex-col border border-accented bg-default shadow-[3px_3px_0_var(--ui-border)];
+  & code { @apply font-mono text-[0.875em] wrap-anywhere text-(--site-code-fg); }
+}

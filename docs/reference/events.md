@@ -20,7 +20,7 @@ const stop = map.listen('click', event => console.log(event.lngLat));
 <!-- ref:MapEvents:start -->
 | Name | Type | Description |
 |---|---|---|
-| `load` | [`MapEventBase`](#mapeventbase)`<'load'>` | The style and the first tiles have loaded. |
+| `load` | [`MapEventBase`](#mapeventbase)`<'load'>` | The style and the tiles of the first view have loaded. |
 | `idle` | [`MapEventBase`](#mapeventbase)`<'idle'>` | Nothing moves and nothing loads. |
 | `render` | [`MapEventBase`](#mapeventbase)`<'render'>` | The map has drawn a frame. |
 | `resize` | [`MapEventBase`](#mapeventbase)`<'resize'>` | The size of the map has changed. |
@@ -48,12 +48,12 @@ const stop = map.listen('click', event => console.log(event.lngLat));
 | `dragend` | [`MapDragEvent`](#mapdragevent) | The user stops dragging the map. |
 | `dblclick` | [`MapPointerEvent`](#mappointerevent)`<'dblclick'>` | A double click on the map. |
 | `contextmenu` | [`MapPointerEvent`](#mappointerevent)`<'contextmenu'>` | The browser asks for a context menu over the map, usually after a click with the right mouse button. |
-| `mousedown` | [`MapPointerEvent`](#mappointerevent)`<'mousedown'>` | A mouse button is pressed over the map. |
+| `mousedown` | [`MapPointerEvent`](#mappointerevent)`<'mousedown'> & `[`MapPressFeatures`](#mappressfeatures) | A mouse button is pressed over the map. |
 | `mousemove` | [`MapPointerEvent`](#mappointerevent)`<'mousemove'>` | The mouse moves over the map. |
 | `mouseup` | [`MapPointerEvent`](#mappointerevent)`<'mouseup'>` | A mouse button is released over the map. |
 | `mouseover` | [`MapPointerEvent`](#mappointerevent)`<'mouseover'>` | The mouse enters the map. |
 | `mouseout` | [`MapPointerEvent`](#mappointerevent)`<'mouseout'>` | The mouse leaves the map. |
-| `touchstart` | [`MapTouchEvent`](#maptouchevent)`<'touchstart'>` | A finger touches the map. |
+| `touchstart` | [`MapTouchEvent`](#maptouchevent)`<'touchstart'> & `[`MapPressFeatures`](#mappressfeatures) | A finger touches the map. |
 | `touchmove` | [`MapTouchEvent`](#maptouchevent)`<'touchmove'>` | A finger moves on the map. |
 | `touchend` | [`MapTouchEvent`](#maptouchevent)`<'touchend'>` | A finger leaves the map. |
 | `touchcancel` | [`MapTouchEvent`](#maptouchevent)`<'touchcancel'>` | The browser cancels a touch on the map. |
@@ -103,6 +103,30 @@ A position in an event is `[lng, lat]`, and a box is `[[west, south], [east, nor
   `sourcedataloading`. `styledata` has `dataType: 'style'`.
 - When new data of a GeoJSON source starts to load, `sourcedataloading` and `dataloading` have `sourceId`,
   `isSourceLoaded: false` and `source`. When it has loaded, `sourcedata` and `data` have `isSourceLoaded: true`.
+- A `vector` source reports that its tiles for the view have loaded in the ways below, which differ in the two
+  entries. A source that no layer and no terrain uses loads no tiles, so the compat entry fires no event with `tile`
+  for it, only the final events.
+  - The main entry (`@map-jr/map-jr-gl`) fires `sourcedata` and then `data` once for the source, with `sourceId`,
+    `isSourceLoaded: true` and `source`, when its tiles for the view have loaded. It fires no event for a single
+    tile, and no `sourcedataloading` for a source that has no new data to load. When the view moves to tiles that
+    are not there, it fires the same events again after they have loaded.
+  - In the main entry, [`state.sources[id].loaded`](state.md#sourcestate) changes to `true` just before these events,
+    so a listener of `sourcedata` reads `true` in the state. It changes to `false` as soon as the map knows that it
+    needs other tiles, which is before the events of the next load.
+  - The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) fires `sourcedata` and `data` for each tile that loads
+    (`e.tile` is set), with `isSourceLoaded: false` while other tiles of the view load. When the tiles of the view
+    have loaded, it fires one more `sourcedata` and `data` without `tile` and with `isSourceLoaded: true`.
+    `map.isSourceLoaded(id)` gives the same answer at any time.
+  - To wait for the first tiles of a source, check `state.sources[id].loaded` (main entry) or
+    `map.isSourceLoaded(id)` (compat entry) first, because a source can have loaded before the listener starts, and
+    then listen for `sourcedata` with `isSourceLoaded: true`.
+- `idle` is a later and wider signal: it fires when every source has loaded its tiles for the view, and nothing moves
+  and nothing else loads (see `idle` in the table of `MapEvents`). Use `sourcedata` or `state.sources[id].loaded` for
+  one source, and `idle` for the whole map.
+- `load` fires once, when the style and the tiles of the first view have loaded. In both entries, the `sourcedata`
+  of each source with `isSourceLoaded: true` comes before it, so in a `load` listener `state.sources[id].loaded` (main
+  entry) and `map.isSourceLoaded(id)` (compat entry) are `true` for each source of the style. A source that the
+  listener adds loads later.
 - `projectiontransition` fires for each new style, and when `projection` of the description or the control `globe`
   changes the type. `newProjection` is `'mercator'`, `'globe'`, `'vertical-perspective'` or `'identity'`. An expression results in
   `'globe'`, and a type that the library does not know results in `'mercator'`.
@@ -138,8 +162,8 @@ on in the new engine for the time that is left and fires one `moveend` at its en
 the restart, the camera goes to the target at once.
 
 A map that renders in a worker starts again on the main thread when the worker loses the context before its first
-frame or twice within 10 seconds, or renders no frame for 5 seconds after a start (it fires `webglcontextlost`
-first). With `renderer: 'worker'`, the map then warns.
+frame or twice within 10 seconds, renders no frame for 5 seconds after a start, or later stops answering the map for
+more than 10 seconds (it fires `webglcontextlost` first). With `renderer: 'worker'`, the map then warns.
 
 When the main thread also loses the context before its first
 frame, or renders no frame for 15 seconds, the map fires `error` and does not start again. Time in which the page is
@@ -193,6 +217,23 @@ The events of a touch have the members of `MapPointerEvent`, with a `PointerEven
 | `lngLats` | `[number, number][]` | The position of each finger on the map, `[lng, lat]`. |
 <!-- ref:MapTouchEvent:end -->
 
+## `MapPressFeatures`
+
+`mousedown` and `touchstart` have this member besides those of `MapPointerEvent` and `MapTouchEvent`:
+
+<!-- ref:MapPressFeatures:start -->
+| Name | Type | Description |
+|---|---|---|
+| `features` | [`RenderedFeature`](types.md#renderedfeature)`[]` | The features of `interactiveLayers` under the press, the top one first, as `onClick` has them. |
+<!-- ref:MapPressFeatures:end -->
+
+The map asks for the features before its listeners of a press run, and it waits for the answer for up to 300 ms. The
+press holds the drag for that time, so that a listener that calls `preventDefault()` for a press on a feature keeps the
+map from panning, with a mouse and with a finger. Without `interactiveLayers`, `features` is empty. To drag a feature
+of a GeoJSON source, a draggable entry of `interactiveLayers` with
+[`onFeatureDrag`](description.md#onfeaturedrag) does this work, as the recipe
+[Drag a feature](../recipes/drag-feature.md) shows.
+
 ## `MapDragEvent`
 
 `dragstart`, `drag` and `dragend` have this member:
@@ -212,7 +253,7 @@ The events of the data (`styledata`, `sourcedata`, `data` and the events that en
 |---|---|---|---|
 | `dataType` **required** | `'source' \| 'style'` | | Whether the event concerns the style or one source. |
 | `sourceId` | `string` | | The id of the source, for `dataType: 'source'`. |
-| `isSourceLoaded` | `boolean` | | Whether the tiles of the source for the view have loaded, for `dataType: 'source'`. |
+| `isSourceLoaded` | `boolean` | | For `dataType: 'source'`: `true` on `sourcedata` and `data`, which fire once the source has loaded (for every type of source), and `false` on `sourcedataloading` and `dataloading`. |
 | `source` | `unknown` | | The source as the style specifies it, for `dataType: 'source'`. |
 <!-- ref:MapDataEvent:end -->
 

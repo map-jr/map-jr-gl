@@ -8,9 +8,9 @@
  * the horizon hides the far side, and between zoom 11 and 12 the position mixes with the Mercator position in clip
  * space. The code is new.
  */
-import {EXTENT, TILE_SIZE, Transform, clamp, keepSize as sizeZoom, latFromMerc, lngFromMerc, mercX, mercY, type TileID} from './geo.ts';
-import {compileProp} from '../style/expr.ts';
-import {lightOnMap, skyValues, type Scene} from '../engine/gl.ts';
+import {EXTENT, TILE_SIZE, clamp, keepSize as sizeZoom, latFromMerc, lngFromMerc, mercX, mercY, type TileID, Transform} from './geo.ts';
+// (Types only: the page loads this file for the camera, and an import of gl.ts or expr.ts would load the engine with it, #4839.)
+import type {HaloStyle, Scene} from '../engine/gl.ts';
 
 type V3 = [number, number, number];
 const PI = Math.PI, RAD = PI / 180, EARTH = 6371008.8;
@@ -575,7 +575,7 @@ export function holdGlobe(this: any, wanted: Set<string>, frameNo: number) {
     const wait = this.globeWait!, tr = this.tr;
     if (!tr.globe) return false;
     this.renderer.linkGlobe(tr.globe);
-    const g = Object.assign(new Transform(), tr, {globeStops: wait.stops});
+    const g = Object.assign(new tr.constructor(), tr, {globeStops: wait.stops});
     let ready = true;
     for (const source in this.style.sources) {
         const src = this.style.sources[source];
@@ -607,9 +607,10 @@ export function holdGlobe(this: any, wanted: Set<string>, frameNo: number) {
  * engine draws it under the labels and the icons (#4097), where MapLibre GL JS draws it over all layers. The blend is
  * atmosphere-blend times the change to the globe, and it fades out as the camera comes within ten heights of the
  * atmosphere (100 km) of the ground. The sun comes from the position of `light`: with the anchor `map` it stays over
- * one place of the globe, with `viewport` (the default) it turns with the view.
+ * one place of the globe, with `viewport` (the default) it turns with the view. The renderer passes the functions that
+ * read these from the style (`HALO_STYLE` of gl.ts).
  */
-export function drawHalo(this: any, s: Scene) {
+export function drawHalo(this: any, s: Scene, {skyValues, lightOnMap, compileProp}: HaloStyle) {
     const g = s.globe, tr = s.tr;
     if (!g || !s.sky) return;
     const v = skyValues(s.sky, tr.zoom, tr.pitch), h = 100 / 6371, x = clamp((Math.hypot(...g.cam) - 1 - h) / (9 * h), 0, 1);

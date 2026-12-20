@@ -77,9 +77,18 @@ writing); this brief has the steps.
    cluster issue and for each symptom issue that a test of the pull request shows fixed, and it names each symptom
    that the fix leaves. Then stop.
    The coordinator may send you a CI failure to fix on the same branch.
+   A pull request does not run `render` or Safari. After you open it, add the label `run: render` when the change
+   touches what a map draws, text or `src/server/`, and `run: safari` when it touches the choice of the renderer, the
+   workers or the canvas ("Jobs started by a label" in `docs/development.md`), and give the result in the report.
 
 ## Rules
 
+- Do not add a design document, or any other working document, to `docs/`. A design goes into the body of its issue,
+  or into a tracking issue with one issue for each part. A worker does not edit issues: put the design into the pull
+  request and write "Design for #N" in the report, and the coordinator moves it into the issue.
+- The user docs, the recipes and the comments of the examples say what this library does. They do not say that a
+  property or an option has no effect or fails in MapLibre GL JS; only `docs/reference/maplibre-differences.md`
+  compares the two.
 - Put a new check of `test/host.mjs` or of `test/interact.mjs` next to the checks of the same feature, not at the end
   of a section: checks that several pull requests add at the same line conflict with each other. The checks of
   `test/interact.mjs` are in the files of `test/interact/`, one for each area; the table in "Where a check of
@@ -117,7 +126,26 @@ writing); this brief has the steps.
 - A check that navigates uses its own page, so that it does not break the checks after it. A check waits for the
   value that it measures, not for a proxy of it (a label, "non-empty", an earlier state; #1366 took three rounds this
   way). `pnpm test:consistency` warns when a new check compares a measured time with a fixed upper bound
-  (`scripts/timing-lint.mjs`, #1930), because a loaded CI runner takes longer than this machine. For a fix of a check that fails in some runs, ask in the pull request for three runs of its CI job.
+  (`scripts/timing-lint.mjs`, #1930), because a loaded CI runner takes longer than this machine. For a fix of a check that fails in some runs, give in the pull request the local runs of the check alone under load (for example two CPU burners on 4 cores): the number of runs and the failures before and after the fix. Add the label `run: interact` or `run: host` to the pull request to run the job of the check on demand (#4417), three times, and give the results in the pull request.
+- A new check that runs in a browser must survive a loaded runner:
+  - Judge each report of the worker renderer at the time of its own frame (`cameraAt`, or a `render` listener), not at
+    the time of reading. A loaded runner delivers a report up to about 1.6 s after its frame (#4713, #4707).
+  - Do not read state after `await toBlob()` and assume that it belongs to the image: a busy `requestAnimationFrame`
+    delays the Blob by more than a second (#4707).
+  - A timeout is no reading. Read again, or fail with a message that says the read timed out, and never compare a
+    placeholder value such as "none" (#4717).
+  - Check the precondition of a synthetic gesture apart from its result, such as the speed of a throw or the time of
+    a press. Repeat the gesture when the precondition is not met, and show that a real fault still fails the check
+    (#4415, #4726).
+  - Before the pull request, run the new check about 5 times with `CPU_THROTTLE=6 SWIFTSHADER=1`, on both renderers.
+- Measure the size of `main` and of your branch on the same machine, with the same build. Two workers' numbers for
+  the worker file of `main` differed by 183 bytes on one day, and only numbers from one build on one machine can be
+  compared (#4720).
+- Run the cause before you report it, and log the value that explains the failure. A cause that you only read is
+  marked "read" (#4724).
+- Test a change of `src/labels/` on Mercator, on the globe and on a flat projection that is not conformal, each at
+  pitch 0 and at a high pitch (#4714).
+- A change to the fallback from the worker or to a restart has a check that clicks during the switch (#4720, #4721).
 - An error in a run of the script that you changed is not "the network" until it reproduces on `main`.
 - A "Found" line marked "read" is a hypothesis: check its premise with one command before you write it.
 - A worker has no Agent tool. A task that needs an independent agent run (the migration prompt of #1122, a review)
