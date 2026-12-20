@@ -640,6 +640,7 @@ export class Map {
             poolStarts.f?.([w], partUrls(o));
             this.workers.push(w);
             w.onmessage = e => {
+                if (e.data.type === 'warn' && String(e.data.msg).startsWith('[diag]')) { this.diagLog.push(Math.round(performance.now() - this.diag0) + ' ' + e.data.msg); return; }
                 if (e.data.type === 'warn') return pageWarn(e.data.msg);
                 if (e.data.type !== 'fatal') return this.onEngineEvent(e.data);
                 // The worker could not create a WebGL2 context. A transferred canvas cannot be taken back, so swap in a new one.
@@ -817,6 +818,11 @@ export class Map {
     /** The engine reported that a part of the worker did not load (E31846): it can draw nothing, and that error is the reason (#2026). */
     private partFailed = false;
     private watchTurn = 0;
+    /** DIAG (#4931, not for merge). */
+    private diagLog: string[] = [];
+    private diag0 = performance.now();
+    private diagFrames = 0;
+    private diagDump(why: string) { const l = this.diagLog.splice(0); console.log('[diag] dump ' + why + ' (' + l.length + ' lines)'); for (const x of l) console.log('[diag] ' + x); }
     /**
      * Watches a new engine. With `limit`, the engine must show for that many seconds that it draws: it reports its first
      * frame, and it answers the question of each second (`ping`) in an animation frame, which draws nothing when the
@@ -872,6 +878,8 @@ export class Map {
      * most 400 entries. Each call is behind `__DEV__`, so the production build has none of this.
      */
     private note(what: string, data?: unknown) {
+        if (what === 'engine: frame' && ++this.diagFrames > 4) return;
+        if (this.diagLog.length < 300) this.diagLog.push(Math.round(performance.now() - this.diag0) + ' [diag] page ' + what + ' ' + JSON.stringify(data ?? ''));
         const record = __DEV__ && (globalThis as {__mapJrDebug?: unknown[]}).__mapJrDebug;
         if (record && record.length < 400) record.push([Math.round(performance.now()), what, data]);
     }
@@ -893,6 +901,7 @@ export class Map {
         if (__DEV__) this.note('decision', drew || worker || !this.retried ? toMain ? 'restart on the main thread' : 'restart with the same renderer' : 'error, no restart');
         if (drew || worker || !this.retried) {
             if (toMain && !this.partFailed) this.fellBack(silent ? 'the worker did not draw or answer within 5 seconds' : 'the WebGL context was lost');
+            if (worker && silent) this.diagDump('watch move');
             if (worker && silent && !this.partFailed) this.stalled();
             this.partFailed = false;
             this.restart(toMain);
@@ -916,7 +925,8 @@ export class Map {
         workerStalled(o, 1);
         if (!w) return;
         const end = setTimeout(() => w.terminate(), 10000);
-        w.onmessage = e => { if (e.data?.type === 'pong' || e.data?.type === 'frame') { w.onmessage = null; clearTimeout(end); w.terminate(); workerStalled(o, -1); } };
+        const t0 = performance.now();
+        w.onmessage = e => { if (e.data?.type === 'warn' && String(e.data.msg).startsWith('[diag]')) { console.log('[diag] stalled worker late: ' + Math.round(performance.now() - t0) + ' ' + e.data.msg); return; } if (e.data?.type === 'pong' || e.data?.type === 'frame') { console.log('[diag] stalled worker answered ' + e.data.type + ' after ' + Math.round(performance.now() - t0) + ' ms'); w.onmessage = null; clearTimeout(end); w.terminate(); workerStalled(o, -1); } };
         w.postMessage({type: 'ping', n: 1, now: true});
         this.send = () => {};
     }
@@ -1071,6 +1081,7 @@ export class Map {
     protected holdIdle() { return false; }
     private onEngineEvent(e: EngineEvent) {
         if (__DEV__ && e.type !== 'camera' && e.type !== 'heights' && e.type !== 'result') this.note('engine: ' + e.type, e.type === 'pong' ? e.n : e.type === 'idle' ? {seq: e.seq, expected: this.seq} : e.type === 'frame' ? {first: !this.drew} : e.type === 'error' ? e.message : undefined);
+        if (e.type === 'frame' && !this.drew && this.renderer === 'worker' && (performance.now() - this.diag0 > 2500 || (globalThis as any).__diagAlways)) { const at = Math.round(performance.now() - this.diag0); setTimeout(() => this.diagLog.length && this.diagDump('slow first frame at ' + at), 9000); } // DIAG
         // (Each message after `context` comes from an engine that has its context.)
         this.contextWait = e.type === 'context';
         if (e.type === 'camera') {

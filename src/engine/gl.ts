@@ -1113,7 +1113,8 @@ export class GLRenderer {
 
     /** Starts the link of the program `name`, if this renderer does not have it. */
     private start(name: ProgramName) {
-        return this.programs[name] ??= this.link(...SHADERS[name]! as [string, string]);
+        if (!this.programs[name]) { const p = this.link(...SHADERS[name]! as [string, string]); (p.prog as any).__n = name; this.programs[name] = p; } // DIAG
+        return this.programs[name]!;
     }
 
     /**

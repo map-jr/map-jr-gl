@@ -17,6 +17,7 @@ export function trackMoves(browser) {
         const page = await newPage(...args);
         page.on('console', m => {
             const text = m.text();
+            if (text.startsWith('[diag]')) console.log('PASS  diag ' + text.slice(0, 580)); // DIAG (#4931)
             if (expected.has(page) || !moveWarning.test(text)) return;
             seen.push(text);
             perPage.set(page, (perPage.get(page) ?? 0) + 1);
