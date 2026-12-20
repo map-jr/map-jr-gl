@@ -34,6 +34,7 @@ const skip = (name, reason) => { moves.skip(); console.log(`SKIP  ${name} (${rea
 // OffscreenCanvas in its workers, as in Playwright's WebKit on Windows, which also has no createImageBitmap (#4673).
 const noElevation = async page => await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"') ? '' : 'no OffscreenCanvas in workers';
 const checkDecoding = async (page, name, ok, detail) => { const reason = await noElevation(page); return reason ? skip(name, reason) : check(name, ok, detail); };
+const skipped = Symbol('skipped'); // (thrown to leave a block after its check printed SKIP)
 const cdpTouch = browserName === 'chromium', noCDP = `${browserName} has no CDP session for touch events`;
 
 // RENDERER=main or RENDERER=worker runs the checks of one renderer, and CI runs each in its own job (#519). The checks
@@ -7771,6 +7772,8 @@ if (!only || only === 'worker') {
     if (!process.env.NO_WORKER_WEBGL) await noWorkerWebGLOn(page); // (the variable already does it)
     try {
         await page.goto(origin + '/bench');
+        // Without OffscreenCanvas the page never starts the worker engine, so no engine takes over from it (#4937).
+        if (await page.evaluate(() => typeof OffscreenCanvas === 'undefined')) { skip('[worker] the engine that takes over from a worker without WebGL starts at the size that the container has now (#4796)', 'no OffscreenCanvas in the page'); throw skipped; }
         const got = await page.evaluate(async () => {
             const observers = [];
             window.ResizeObserver = class { constructor(cb) { observers.push(cb); } observe() {} unobserve() {} disconnect() {} };
@@ -7795,7 +7798,7 @@ if (!only || only === 'worker') {
             return out;
         });
         check('[worker] the engine that takes over from a worker without WebGL starts at the size that the container has now (#4796)', got.resized && got.width === 400 && got.height === 520 && got.hits === 1, JSON.stringify(got));
-    } finally { await page.close(); }
+    } catch (e) { if (e !== skipped) throw e; } finally { await page.close(); }
 }
 // The tile workers serve every map of the page. A warning of a live map still comes after another map was removed (#1141).
 for (const renderer of renderers) {
@@ -8394,6 +8397,8 @@ for (const renderer of ['main', 'worker']) {
             window.host._map.on('styledataloading', () => window.loads++);
             window.settle = () => new Promise(r => { const t = setTimeout(r, 15000); const un = window.host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(t); setTimeout(r, 300); un?.(); } }); if (window.host.state.get().idle) setTimeout(r, 300); });
             await window.settle();
+            // (Where the page has no OffscreenCanvas, the map falls back from the worker to the main thread and loads the style again at its start: only a load after the start counts.)
+            window.loads = 0;
         });
         // The width of the dark pixels and the number of runs of rows with dark pixels (one for each label shown).
         const look = async () => { const png = await page.screenshot(); return page.evaluate(async b64 => {
