@@ -725,17 +725,21 @@ time, because the tiles come from the live network. A test that fails two times 
 
 ### Jobs started by a label
 
-A pull request does not run `render` or Safari by itself. A label on the pull request starts one run of such a job
-(the workflow `On demand`, `.github/workflows/on-demand.yml`, #4416):
+A pull request does not run `render`, the browser jobs or Safari by itself. A label on the pull request starts one run of
+such a job (the workflow `On demand`, `.github/workflows/on-demand.yml`, #4416, #4417):
 
 | Label | Runs | Add it when the change touches |
 |---|---|---|
 | `run: render` | The job `render` of `CI`: `pnpm test:render` and `pnpm test:render-server` (9.5 minutes on 2026-12-12) | what a map draws, text, or `src/server/` |
 | `run: safari` | The job `safari` of `Browsers` on the macOS runner, as a start by hand with `safari_only`; it does not write `bench-results` | the choice of the renderer, the workers or the canvas |
+| `run: interact` | The jobs `browser-interact-main`, `browser-interact-main-slow` and `browser-interact-worker` of `CI` | a check of `test/interact.mjs`, or a fix of a check that fails in some runs |
+| `run: host` | The jobs `browser-host-main` and `browser-host-worker` of `CI` | a check of `test/host.mjs`, `test/vue.mjs`, `test/react.mjs` or `test/loading.mjs` |
+| `run: firefox` | The job `tests` of `Browsers` in Firefox on Linux, macOS and Windows, as a start by hand with `only_browser`; it does not write `bench-results` | a change that can behave differently in Firefox |
+| `run: webkit` | The same in WebKit | a change that can behave differently in WebKit |
 
 The workflow removes the label when it starts, so each time the label is added starts one run; add it again after a
-new push. A label adds nothing to the required checks: its checks are named `run render / render` and
-`run safari / safari`, and its runs have concurrency groups of their own, so they neither cancel `CI` nor stand in
+new push. A label adds nothing to the required checks: its checks are named `run render / render`,
+`run safari / safari`, `run interact / browser-interact-main` and so on, and its runs have concurrency groups of their own, so they neither cancel `CI` nor stand in
 for `checks`, `browser` or `render`. The jobs run on the merge of the pull request with `main`. Only a branch of this
 repository runs them. Add a label with `gh api repos/map-jr/map-jr-gl/issues/<number>/labels -f 'labels[]=run: render'`.
 
