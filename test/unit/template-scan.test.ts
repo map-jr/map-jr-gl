@@ -49,3 +49,15 @@ test('in every file of src/ and test/ the scanner finds the templates that the p
     }
     assert.ok(count > 500);
 });
+
+test('the parts of a template split at its own ${...} parts, also when a part has a } inside', () => {
+    const [t] = templates('const a = `x ${f({k: 1})} y ${`n ${z}`} z`;');
+    assert.deepEqual(t.parts, ['x ', '${f({k: 1})}', ' y ', '${`n ${z}`}', ' z']);
+});
+
+test('shortenShaderLocals does not split a ${...} part of a shader at its first }', () => {
+    const code = 'const vs = `uniform float u_a;\nvoid main() { float scale = 1.0; ${pick({a: 1}, scale)} float other = scale; gl_Position = vec4(u_a * other); }`;\n';
+    const out: string = shortenShaderLocals(code);
+    assert.ok(out.includes('${pick({a: 1}, scale)}'));
+    assert.equal(/float scale = |float other = /.test(out), false);
+});
