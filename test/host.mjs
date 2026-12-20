@@ -29,8 +29,11 @@ const {counted, tally} = guard(message => { console.log(`FAIL  ${message}`); fai
 const skip = (name, reason) => { moves.skip(); console.log(`SKIP  ${name} (${reason})`); counted(); finished(name); };
 // Touch events through a CDP session (newCDPSession) exist in Chromium only.
 // Elevation tiles are decoded in the tile workers with OffscreenCanvas (#778): without it in a worker, a check of raster-dem
-// tiles prints SKIP (#3118).
-const checkDecoding = async (page, name, ok, detail) => await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"') ? check(name, ok, detail) : skip(name, 'no OffscreenCanvas in workers');
+// tiles prints SKIP (#3118). `noElevation` gives the reason, once for each check.
+// The reason that a check of 3D terrain (a raster-dem source) cannot run in this browser, or '' when it can: the page has no
+// OffscreenCanvas in its workers, as in Playwright's WebKit on Windows, which also has no createImageBitmap (#4673).
+const noElevation = async page => await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"') ? '' : 'no OffscreenCanvas in workers';
+const checkDecoding = async (page, name, ok, detail) => { const reason = await noElevation(page); return reason ? skip(name, reason) : check(name, ok, detail); };
 const cdpTouch = browserName === 'chromium', noCDP = `${browserName} has no CDP session for touch events`;
 
 // RENDERER=main or RENDERER=worker runs the checks of one renderer, and CI runs each in its own job (#519). The checks
@@ -3331,6 +3334,10 @@ for (const renderer of renderers) {
         // 1792 m east of them ("step": the points are 3.6 pixels of that tile east of its corner, and the bearing 90 puts
         // both at the same distance). In "ridge", a ridge of 2816 m in the first two rows of each elevation tile hides both
         // points behind it (without the ridge, they are 10 px below the top of the map).
+        const liveGroundName = `[${renderer}] with 3D terrain a live point stands on the ground, as a circle of a tile does (#4359)`;
+        const elevationReason = await noElevation(page);
+        if (elevationReason) skip(liveGroundName, elevationReason);
+        else {
         const liveGround = await page.evaluate(async renderer => {
             const t = window.t, out = {};
             for (const kind of ['flat', 'step', 'ridge']) {
@@ -3364,12 +3371,16 @@ for (const renderer of renderers) {
             }
             return out;
         }, renderer);
-        check(`[${renderer}] with 3D terrain a live point stands on the ground, as a circle of a tile does (#4359)`,
+        check(liveGroundName,
             ['flat', 'step'].every(k => liveGround[k].red !== null && liveGround[k].green !== null && Math.abs(liveGround[k].red - liveGround[k].green) < 2 * liveGround[k].height / 400)
             && liveGround.ridge.red === null && liveGround.ridge.green === null, JSON.stringify(liveGround));
+        }
         // With 3D terrain the trail of a live point lies on the ground, as a line of a tile does (#4451): on terrain of 1792 m,
         // a green trail north to the blue point has about the pixels and the last row of a red tiled line beside it, and it
         // ends under the point.
+        const trailGroundName = `[${renderer}] with 3D terrain the trail of a live point is drawn on the ground up to the point, as a line of a tile is (#4451)`;
+        if (elevationReason) skip(trailGroundName, elevationReason);
+        else {
         const trailGround = await page.evaluate(async renderer => {
             const t = window.t;
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
@@ -3401,9 +3412,10 @@ for (const renderer of renderers) {
             host.destroy(); el.remove();
             return rows;
         }, renderer);
-        check(`[${renderer}] with 3D terrain the trail of a live point is drawn on the ground up to the point, as a line of a tile is (#4451)`,
+        check(trailGroundName,
             trailGround.green[0] > trailGround.red[0] * 0.8 && Math.abs(trailGround.green[2] - trailGround.red[2]) <= 2 && trailGround.green[1] >= trailGround.blue[1] && trailGround.green[1] <= trailGround.blue[2] + 2,
             JSON.stringify(trailGround));
+        }
         // A live source with `heightMode: 'absolute'` draws its trail at the third coordinate of each position (#4694): at pitch
         // 60, a red trail at 400 m and a green trail with the same positions in a source without heightMode start at the
         // same latitude, and the rows of the red one are far above those of the green one, from the past positions of the
@@ -4680,7 +4692,9 @@ for (const renderer of renderers) {
         // A changed source of `sources` is replaced in place, with no new style (#4741): the `tiles` and the TileJSON `url`
         // of a vector source, the `multiplier` of a contour source and the `data` of a GeoJSON source. The map loads the new
         // tiles, and the contours and the points have the new values.
-        {
+        const changedSourceName = `[${renderer}] update() with a changed source (tiles, the url of a TileJSON, an option of a contour source, the data of a GeoJSON source) replaces it in place: no style.load, and the map shows the new tiles and values (#4741)`;
+        if (elevationReason) skip(changedSourceName, elevationReason);
+        else {
             const asked = [], seen = q => asked.push(q.url());
             await page.route(/\/t4741\/\w+\.json$/, r => r.fulfill({contentType: 'application/json', body: JSON.stringify({tilejson: '3.0.0', tiles: [`${origin}/tiles/{z}/{x}/{y}.pbf?tj=${/(\w+)\.json$/.exec(r.request().url())[1]}`], maxzoom: 14})}));
             page.on('request', seen);
@@ -4719,7 +4733,7 @@ for (const renderer of renderers) {
             await page.unroute(/\/t4741\/\w+\.json$/);
             const count = part => asked.filter(u => u.includes(part)).length;
             Object.assign(replaced, {tiles2: count('?t4741=2'), url2: count('?tj=two')});
-            check(`[${renderer}] update() with a changed source (tiles, the url of a TileJSON, an option of a contour source, the data of a GeoJSON source) replaces it in place: no style.load, and the map shows the new tiles and values (#4741)`,
+            check(changedSourceName,
                 replaced.loads === 0 && replaced.tiles2 > 0 && replaced.url2 > 0 && replaced.before.v > 0 && replaced.after.v > 0 && replaced.after.u > 0
                 && replaced.before.eles === '250,300' && replaced.after.eles === '450,500,550,600' && replaced.after.n === '2', JSON.stringify(replaced));
         }
