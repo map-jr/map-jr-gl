@@ -2761,6 +2761,14 @@ The canvas source "<id>": "canvas" is not a <canvas> element. Give the id of a <
 <MapJr>: the prop "ssr" is <ssrValue>, so the server renders no first view. Write ssr for the first view with its picture, ssr="controls" for the controls and the attribution only, or :ssr="{…}" for options.
 ```
 
+## E14753
+
+`Warning` `Server renderer`
+
+```text
+server render: "picture" is <wrongValue>, which cannot be used. The view is drawn with its picture. Pass true or false.
+```
+
 ## E654
 
 `Error` `Server renderer`

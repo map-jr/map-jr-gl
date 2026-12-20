@@ -1407,6 +1407,8 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
     const told = new Set<string>(), warn = (message: string) => { if (!told.has(message)) { told.add(message); console.warn(message); } };
     const shared: Shared | undefined = auto ? new Map() : undefined;
     // Without the picture (`picture: false`, #4753), the first view has the controls and the credits only, and no rule of the picture.
+    // (A value that is not true or false, `null` included, is read as true, with the message E14753 once for the process.)
+    if (o.picture !== undefined && typeof o.picture != 'boolean' && !warnedOptions.has('"picture"')) { warnedOptions.add('"picture"'); const wrongValue = o.picture === null ? 'null' : given(o.picture); warn(`[map-jr-gl] E14753 server render: "picture" is ${wrongValue}, which cannot be used. The view is drawn with its picture. Pass true or false.`); }
     const picture = o.picture !== false;
     const rootAttrs = !picture ? '' : `data-map-jr-ssr="" preserveAspectRatio="xMidYMid slice" ${st(o.bounds ? 'p' : 'p' + wh, `position:absolute;${o.bounds ? 'inset:0;width:100%;height:100%' : `left:50%;top:50%;width:max(100%,${o.width}px);height:max(100%,${o.height}px);transform:translate(-50%,-50%)`};max-width:none;max-height:none`)}`;
     const made = await renderView(o, rootAttrs, warn, shared, true);

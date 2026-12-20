@@ -67,3 +67,19 @@ test('without controls, picture: false gives the plain credits', async () => {
     const view = await renderFirstView({...firstViewOptions(description, {picture: false, fetch}), controls: undefined});
     assert.match(view.html, /^<div data-map-jr-ssr="" style="position:absolute;right:0;bottom:0;[^"]*">.*Roads Co.*<\/div>$/);
 });
+
+test('a "picture" that is not true or false gets one message and the picture is drawn', async () => {
+    const warned: string[] = [], warn = console.warn;
+    console.warn = (m: string) => { warned.push(String(m)); };
+    try {
+        for (const picture of ['false', 0, null]) {
+            const {fetch} = server();
+            const view = await renderFirstView({...firstViewOptions(description, {fetch}), picture: picture as unknown as boolean});
+            assert.match(view.html, /<svg[^>]*data-map-jr-ssr/, `picture ${JSON.stringify(picture)} draws the picture`);
+        }
+        const {fetch} = server();
+        assert.match(await renderElement(description, {picture: 'no' as unknown as boolean, fetch, width: 300, height: 200}), /<svg/);
+    } finally { console.warn = warn; }
+    assert.equal(warned.filter(m => m.includes('E14753')).length, 1, warned.join('\n'));
+    assert.match(warned.find(m => m.includes('"picture"')) ?? '', /"picture" is the string "false", which cannot be used\. .* Pass true or false\./);
+});
