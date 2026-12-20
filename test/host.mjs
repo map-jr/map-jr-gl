@@ -5722,6 +5722,28 @@ for (const renderer of renderers) {
             plugins.placed && JSON.stringify(plugins.defaults) === '{"hooks":3,"same":true,"glyphErrors":true,"compact":false}' && plugins.kept === 'add function,start function' && plugins.removed === 'add function,start function,remove'
             && plugins.ended === 'add function,start function,remove,stop' && plugins.refused.startsWith('[map-jr-gl] E267 plugins:') && plugins.other === 'undefined', JSON.stringify(plugins));
 
+        // A new size of the container changes `state.moving` and `state.idle` of a map with plugins as it does for a map
+        // without plugins (no `movestart` and `moveend` of the compat entry), and the plugin still hears `resize` (#267).
+        const resized = await page.evaluate(async renderer => {
+            const t = window.t, {plugin} = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const div = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:700px;height:500px'}));
+            const run = async withPlugin => {
+                const el = div(), log = [], heard = [];
+                const h = t.lib.createMap(el, {style: t.style, renderer, ...(withPlugin && {plugins: [plugin(m => { m.on('resize', () => heard.push('resize')); return () => {}; })]})});
+                h.state.subscribe(s => s.moving, v => log.push('moving:' + v));
+                await t.idle(h); await wait(300);
+                const start = log.join(); log.length = 0;
+                el.style.width = '600px'; await wait(600);
+                const after = log.join();
+                h.destroy(); el.remove();
+                return {start, after, heard: heard.length > 0};
+            };
+            return {plain: await run(false), plug: await run(true)};
+        }, renderer);
+        check(`[${renderer}] a map with plugins keeps state.moving and state.idle on a resize of the container as a map without plugins does, and the plugin hears resize (#267)`,
+            resized.plug.start === resized.plain.start && resized.plug.after === resized.plain.after && resized.plug.after === '' && resized.plug.heard, JSON.stringify(resized));
+
         // 4b. An SVG image without a viewBox has the size of its width and height attributes (#175): a 9×9 image that
         // replaces a 40×40 one under the same name is drawn at 9×9 centred on its anchor, and the 40×40 one is not cropped.
         // (The blue box of each picture is read from a picture of the page; the anchor is at the centre of the container,

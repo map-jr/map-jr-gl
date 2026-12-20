@@ -20,6 +20,10 @@ class PluginMap extends Map {
     protected override sparse() { return true; }
     protected override rasterFade() { return 0; }
     protected override glyphsFailed(error: Error) { this.fire('error', {error}); }
+    // (A new size of the container does not fire `movestart` and `moveend`, so `state.moving` and `state.idle` do not change; the plugin still hears `resize`, which the engine report fires.)
+    protected override fireResize = false;
+    override resize() { return Object.getPrototypeOf(Map.prototype).resize.call(this); }
+    protected override observed(_first: boolean) { this.resize(); }
 }
 
 /** A plugin that `plugin()` takes as an object: a control of MapLibre GL JS, as deck.gl `MapboxOverlay` and mapbox-gl-draw are. */
