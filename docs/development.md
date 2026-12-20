@@ -815,8 +815,10 @@ the browser and render jobs, because the squash merge puts on `main` the tree th
 `pnpm test:consistency` (`scripts/check-consistency.mjs`) fails when a field of the description has no Vue prop or no
 documentation, when a field, a member, an export or an event of the main API is not in its page of `docs/reference/`,
 when an example lacks one of its seven forms, when no document names an entry of the package, when a link between
-documents is broken, when a number of a text or of a kind of check in `src/page/mistakes.ts` is taken twice, or when a
-document, a script or a file of `src/` names a path `src/….ts` that does not exist (#104).
+documents is broken, when a number of a text or of a kind of check in `src/page/mistakes.ts` is taken twice, when a
+document, a script or a file of `src/` names a path `src/….ts` that does not exist (#104), or when a file of `src/engine/`, `src/tiles/`,
+`src/style/`, `src/labels/` or `src/geo/` imports a value (not a type) from `src/page/`, `src/controls/` or `src/compat/`, or a file
+other than `src/maplibre-compat.ts` imports a value from `src/compat/` (#3048).
 
 The same command runs `node scripts/docs-lint.mjs --strict`, which fails on any finding in the user docs (a table
 cell of more than 200 characters, a block without its import, a line of code that is too long, a broken link).
