@@ -840,7 +840,10 @@ export class Map {
      * A second counts only while the page is visible and the map has a size, because an engine draws no frame without
      * them. Nor does a second in which a worker waits for the browser to give it its WebGL context (`context`), up to
      * `6 * limit` seconds: the browser gives it when the GPU has done the work that was queued before, which took 5 to 15 s
-     * after a map with 3D terrain in software GL (#4831). The clock is a timer and not the frames of the page.
+     * after a map with 3D terrain in software GL (#4831). A worker in a browser that does not link shader programs in the
+     * background (Firefox) sends `context` too before each wait for a link, and `linked` after it: on the macOS runner of
+     * CI one such wait took 4.2 to 5.3 s, before the first frame or after it, and the map moved although its worker was
+     * working (#4931). The clock is a timer and not the frames of the page.
      */
     private watch(limit = 0) {
         const turn = ++this.watchTurn;
