@@ -2164,7 +2164,7 @@ server render: the options have "center" but no "zoom", and no "bounds". Pass "c
 `Warning` `Compat entry` `Development build only`
 
 ```text
-setWorkerUrl(): this is the worker file of MapLibre GL JS, which this library cannot use. Remove the call; the library finds map-jr-gl-worker.js itself.
+setWorkerUrl(): this is the worker file of MapLibre GL JS or a blob: URL, which this library cannot use. Remove the call; the library finds map-jr-gl-worker.js itself.
 ```
 
 ## E541

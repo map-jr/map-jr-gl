@@ -256,12 +256,13 @@ declare const __VERSION__: string; // the version of package.json, set by the bu
 let workerUrl = '', workerCount = 0, imageRequests = 16;
 /** The version of this library. */
 export const getVersion = () => __VERSION__;
-/** A URL of MapLibre GL JS's worker file (`maplibre-gl-worker.mjs`, `maplibre-gl-csp-worker.js`) is ignored with one warning:
- * that file cannot run here, and the library finds its own worker file. */
+/** A URL of MapLibre GL JS's worker file (`maplibre-gl-worker.mjs`, `maplibre-gl-csp-worker.js`) or a `blob:` URL (a wrapper such as
+ * `@maptiler/sdk` passes a blob that imports that file) is ignored with one warning: that file cannot run here, and the library
+ * finds its own worker file. */
 let warned = 0;
 export const setWorkerUrl = (url: string) => {
-    if (/maplibre-gl[^/]*worker/i.test(String(url))) {
-        if (__DEV__ && !warned++) console.warn('[map-jr-gl] E241 setWorkerUrl(): this is the worker file of MapLibre GL JS, which this library cannot use. Remove the call; the library finds map-jr-gl-worker.js itself.');
+    if (/maplibre-gl[^/]*worker/i.test(String(url)) || String(url).startsWith('blob:')) {
+        if (__DEV__ && !warned++) console.warn('[map-jr-gl] E241 setWorkerUrl(): this is the worker file of MapLibre GL JS or a blob: URL, which this library cannot use. Remove the call; the library finds map-jr-gl-worker.js itself.');
         return;
     }
     workerUrl = url; set({workerUrl: url});

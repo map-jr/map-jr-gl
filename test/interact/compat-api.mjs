@@ -186,6 +186,17 @@ export default async function compatApi({page, mode, errors, canWorker, workerCa
         });
         check('maplibre-compat: addSourceType is exported, resolves, and warns once in the development build (#1925)', r.type === 'function' && r.warns === 1 && r.all === 1, JSON.stringify(r));
     }
+    // #4935: setWorkerUrl ignores a blob: URL (`@maptiler/sdk` passes a blob that imports the worker of MapLibre GL JS) and warns once.
+    {
+        const r = await page.evaluate(async () => {
+            const dev = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const warns = [], warn = console.warn;
+            console.warn = (...a) => warns.push(String(a[0]));
+            try { dev.setWorkerUrl(URL.createObjectURL(new Blob(['import "https://example.com/maplibre-gl-worker.mjs";']))); dev.setWorkerUrl('blob:http://x/2'); } finally { console.warn = warn; }
+            return {url: dev.getWorkerUrl(), warns: warns.filter(w => w.includes('E241')).length};
+        });
+        check('maplibre-compat: setWorkerUrl ignores a blob: URL and warns once (#4935)', r.url === '' && r.warns === 1, JSON.stringify(r));
+    }
     // #4934: a wrapper that overrides getProjection() as this.style.getProjection() (`@maptiler/sdk`) must not recurse through the style getter.
     {
         const r = await page.evaluate(async () => {
