@@ -72,3 +72,8 @@ test('each template of GLSL that the build finds in the files of the shaders is 
         for (const [start, end] of minifyShaders(code)) assert.ok(spans.has(`${start}-${end}`), `src/${file}:${code.slice(0, start).split('\n').length}: the build takes ${JSON.stringify(code.slice(start, start + 60))} for a template of GLSL`);
     }
 });
+
+test('a line that starts with an interpolated piece keeps a line of its own, and #define N (x) keeps its space (#4920)', () => {
+    const code = 'const s = `uniform float u_a;\n${PIECE}\n#define N (u_a * 2.0)\n#define M(x) (x + 1.0)\nvoid main() { float b = N; }`;';
+    assert.equal(apply(code), 'const s = `uniform float u_a;\n${PIECE}\n#define N (u_a*2.)\n#define M(x)(x+1.)\nvoid main(){float b=N;}`;');
+});
