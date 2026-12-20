@@ -165,7 +165,7 @@ export type EngineEvent =
     | {type: 'geojsonDone'; source: string}
     /** The engine still takes commands and runs its animation frames, and has its context, after the `ping` command with this number. */
     | {type: 'pong'; n: number; hold?: true}
-    /** The worker asks the browser for its WebGL context (worker.ts). Its next message comes when the browser has given it (#4831). */
+    /** The worker asks the browser for its WebGL context (worker.ts), or waits for the link of a shader program (`waiting`). Its next message comes when the browser has given it (#4831, #4931). */
     | {type: 'context'}
     /** The browser took the WebGL context away (for example, a phone that needs the memory). The page starts the map again. */
     | {type: 'contextlost'}
@@ -605,6 +605,7 @@ export class Engine {
         this.noSkirt = o.noSkirt;
         this.renderer = new GLRenderer(canvas, o.antialias);
         this.renderer.iconOf = this.icon;
+        this.renderer.onWait = () => this.waiting?.();
         this.renderer.loadGrid = gridColor(o.grid);
         (canvas as EventTarget).addEventListener('webglcontextlost', () => { if (!this.lost) { this.lost = true; this.emit({type: 'contextlost'}); } }); // (not when the map itself freed the context)
         this.atlas = new GlyphAtlas(o.fontFamily);
@@ -1871,6 +1872,12 @@ export class Engine {
      */
     held = false;
     ahead?: (took: number) => unknown;
+    /**
+     * The engine starts to wait for the link of a shader program, in a browser that does not link in the background: the
+     * worker tells the page with `context`, because the worker takes no message until the link has ended (see `watch` in
+     * map.ts). On the macOS runner of CI, Firefox kept an engine worker in one such wait for 5.1 to 5.3 s (#4931).
+     */
+    waiting?: () => unknown;
     private took = 0;
     private owed = 0;
     private rafAt = 0;
