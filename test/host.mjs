@@ -5744,6 +5744,19 @@ for (const renderer of renderers) {
         check(`[${renderer}] a map with plugins keeps state.moving and state.idle on a resize of the container as a map without plugins does, and the plugin hears resize (#267)`,
             resized.plug.start === resized.plain.start && resized.plug.after === resized.plain.after && resized.plug.after === '' && resized.plug.heard, JSON.stringify(resized));
 
+        // A plugin that throws in the first description: createMap removes the map (canvas, classes, controls) before the error goes on (#267).
+        const thrown = await page.evaluate(async renderer => {
+            const t = window.t, {plugin} = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:300px'}));
+            let error = '';
+            try { t.lib.createMap(el, {style: t.style, renderer, plugins: [plugin(() => { throw new Error('boom'); })]}); } catch (e) { error = e.message; }
+            await new Promise(r => setTimeout(r, 300));
+            const out = {error, children: el.children.length, className: el.className};
+            el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] a plugin that throws in the first description leaves no map in the container, and the error goes on (#267)`, thrown.error === 'boom' && thrown.children === 0 && thrown.className === '', JSON.stringify(thrown));
+
         // 4b. An SVG image without a viewBox has the size of its width and height attributes (#175): a 9×9 image that
         // replaces a 40×40 one under the same name is drawn at 9×9 centred on its anchor, and the 40×40 one is not cropped.
         // (The blue box of each picture is read from a picture of the page; the anchor is at the centre of the container,

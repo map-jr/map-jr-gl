@@ -1789,7 +1789,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if ((next.data !== before?.data || retrail) && !restyled) giveData();
         busy();
     };
-    apply(spec);
+    const destroy = () => { if (!alive) return; unearly(); alive = false; cancelAnimationFrame(drag?.frame!); cooperate(false); box.removeEventListener('keydown', input, true); box.removeEventListener('pointerdown', input, true); dark?.removeEventListener('change', paint); watcher?.disconnect(); for (const off of plugins.values()) off(); plugins.clear(); map.remove(); box.classList.remove('map-jr-glass', 'map-jr-dark'); for (const drop of waiting) drop(); waiting.clear(); }
+    // (A plugin that throws in its first description: the map is removed, with its canvas, classes and workers, before the error goes on.)
+    try { apply(spec); } catch (error) { destroy(); throw error; }
 
     /** The camera of a view of `moveTo` or `preload`: a fit of `bounds` gives its center and zoom. */
     function aim({bounds, fitPadding, fitMaxZoom, ...view}: InitialView, name: string): ViewInput {
@@ -1911,7 +1913,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         },
         get description() { return now; },
         getResolvedDescription: () => ({...now, style: map.getStyle() as StyleSpecification ?? now.style, globalState: copy(map.getGlobalState())}),
-        destroy() { if (!alive) return; unearly(); alive = false; cancelAnimationFrame(drag?.frame!); cooperate(false); box.removeEventListener('keydown', input, true); box.removeEventListener('pointerdown', input, true); dark?.removeEventListener('change', paint); watcher?.disconnect(); for (const off of plugins.values()) off(); plugins.clear(); map.remove(); box.classList.remove('map-jr-glass', 'map-jr-dark'); for (const drop of waiting) drop(); waiting.clear(); },
+        destroy,
         state,
         queryFeatures,
         setFeatureState(target, value) { if (alive) map.setFeatureState(target, value); },
