@@ -128,12 +128,33 @@ const NO_PAINT: readonly any[] = [];
  * rectangle of width 0, and `image()` is false. `u_pat` maps the coordinates of the vertices to pixels of the map at
  * the whole zoom level.
  */
-const PAT_VS = `layout(location=14) in float a_pi; uniform vec4 u_pr[${MAX_IMAGES}]; uniform vec4 u_ps[${MAX_IMAGES}]; uniform mat3 u_pat; flat out vec4 v_rect; flat out vec4 v_ps;
+const PAT_VS = `uniform mat3 u_pat;
+#ifdef ONE
+uniform vec4 u_ps[1];
+bool image() { return true; }
+vec2 patAt(vec2 q) { return (u_pat * vec3(q, 0.0)).xy / abs(u_ps[0].xy) + u_ps[0].zw; }
+#else
+layout(location=14) in float a_pi; uniform vec4 u_pr[${MAX_IMAGES}]; uniform vec4 u_ps[${MAX_IMAGES}]; flat out vec4 v_rect; flat out vec4 v_ps;
 bool image() { int k = int(a_pi + 0.5); v_rect = u_pr[k]; v_ps = u_ps[k]; return v_rect.z > 0.0; }
-vec2 patAt(vec2 q) { return (u_pat * vec3(q, 0.0)).xy / abs(v_ps.xy) + v_ps.zw; }`;
-/** Samples the repeating image of the vertex (see `PAT_VS`) at a position in units of the image. */
-const PATTERN_GLSL = `uniform sampler2D u_img; uniform sampler2D u_img2; uniform vec2 u_tex; uniform vec2 u_tex2; flat in vec4 v_rect; flat in vec4 v_ps;
-vec4 tile(vec2 p) { vec2 t = v_rect.xy + clamp(fract(p) * v_rect.zw, vec2(0.5), v_rect.zw - 0.5); return v_ps.x < 0.0 ? texture(u_img2, t / u_tex2) : texture(u_img, t / u_tex); }`;
+vec2 patAt(vec2 q) { return (u_pat * vec3(q, 0.0)).xy / abs(v_ps.xy) + v_ps.zw; }
+#endif`;
+/**
+ * Samples the repeating image of the vertex (see `PAT_VS`) at a position in units of the image. With ONE (the program
+ * `patternOne`, for a pattern that does not depend on the feature), the table has one image, the shaders read it from
+ * the uniforms and not from varyings, and u_img is the texture of that image. (Software GL runs both sides of a branch
+ * on a varying for each pixel: with the two textures, and with the branch of a distance field of `pattern`, the
+ * time to idle of Liberty in software GL was 8% later than with uniforms, #4916.)
+ */
+const PATTERN_GLSL = `uniform sampler2D u_img; uniform vec2 u_tex;
+#ifdef ONE
+uniform vec4 u_pr[1]; uniform vec4 u_ps[1];
+#define v_rect u_pr[0]
+#define v_ps u_ps[0]
+vec4 tile(vec2 p) { vec2 t = v_rect.xy + clamp(fract(p) * v_rect.zw, vec2(0.5), v_rect.zw - 0.5); return texture(u_img, t / u_tex); }
+#else
+flat in vec4 v_rect; flat in vec4 v_ps; uniform sampler2D u_img2; uniform vec2 u_tex2;
+vec4 tile(vec2 p) { vec2 t = v_rect.xy + clamp(fract(p) * v_rect.zw, vec2(0.5), v_rect.zw - 0.5); return v_ps.x < 0.0 ? texture(u_img2, t / u_tex2) : texture(u_img, t / u_tex); }
+#endif`;
 
 /** The values of `*-layer-blend` that the shader `composite` computes from a copy of the colors underneath (u_mode). */
 const BLEND_MODES = ['overlay', 'color', 'luminosity', 'multiply', 'difference', 'exclusion', 'soft-light', 'hard-light', 'darken', 'lighten', 'color-dodge', 'color-burn', 'hue', 'saturation'];
@@ -486,12 +507,21 @@ void main() {
 
     // Buildings: roofs and walls with a height in meters and a baked light level.
     extrusion: [`${VS_COMMON} ${TERRAIN_GLSL}
-layout(location=0) in vec4 a_v; layout(location=1) in vec4 a_color; layout(location=2) in float a_ed; layout(location=3) in vec2 a_centroid; layout(location=4) in vec4 a_roof; layout(location=7) in vec4 a_rs; layout(location=12) in vec4 a_color1; uniform vec2 u_ct; out vec4 v_color; out vec2 v_p; out float v_side;
+layout(location=0) in vec4 a_v; layout(location=1) in vec4 a_color; layout(location=3) in vec2 a_centroid; layout(location=4) in vec4 a_roof; layout(location=7) in vec4 a_rs; layout(location=12) in vec4 a_color1; uniform vec2 u_ct; out vec4 v_color; out float v_side;
+// (fill-extrusion-pattern has its own program, extrusionPattern, with PATTERN defined: PAT is 1 there and 0 here.)
+#ifdef PATTERN
+layout(location=2) in float a_ed; uniform float u_hf; out vec2 v_p;
 ${PAT_VS}
-uniform vec4 u_roof; uniform float u_rh; uniform float u_hf; uniform float u_pattern; uniform vec3 u_hb; uniform vec4 u_color; uniform vec3 u_lightPos; uniform vec3 u_lightGlobe; uniform vec3 u_lightColor; uniform float u_lightIntensity; uniform float u_gradient;
+const float PAT = 1.0;
+#else
+const float PAT = 0.0;
+#endif
+uniform vec4 u_roof; uniform float u_rh; uniform vec3 u_hb; uniform vec4 u_color; uniform vec3 u_lightPos; uniform vec3 u_lightGlobe; uniform vec3 u_lightColor; uniform float u_lightIntensity; uniform float u_gradient;
 void main() {
+#ifdef PATTERN
   // (A building whose image is missing is not drawn.)
-  if (u_pattern > 0.5 && !image()) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
+  if (!image()) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
+#endif
   // The light model of MapLibre. A face is brighter when it looks at the light; a dark color is made brighter by
   // more than a light color. Walls are darker near the ground (the vertical gradient).
   bool roof = a_v.w < 0.0; float other = floor(a_v.w / ${WALL_OTHER}.0), rest = a_v.w - other * ${WALL_OTHER}.0, t = rest >= ${WALL_TOP}.0 ? 1.0 : 0.0, angle = rest - t * ${WALL_TOP}.0 - ${Math.PI};
@@ -504,16 +534,18 @@ void main() {
   // fill-extrusion-roof-height of the layer (u_rh) clamped to the height of the building, -1 - a_rs.y (as in the draft
   // of MapLibre GL JS), and the normal of a roof face scales with it.
   if (a_rs.x >= 0.0) { float r = a_rs.y < 0.0 ? min(max(u_rh, 0.0), -1.0 - a_rs.y) : a_rs.y; z -= r * (1.0 - a_rs.x); if (roof) normal = normalize(vec3(a_rs.zw * r, 1.0)); }
+#ifdef PATTERN
   // fill-extrusion-pattern: the image lies flat on the roof and runs along the ring on the walls, as in MapLibre,
   // and the light alone sets the shade.
   v_p = patAt(roof ? a_v.xy : vec2(a_ed, max(z, 0.0) * u_hf));
+#endif
   // (As in MapLibre, a translucent color is multiplied by its alpha and then drawn solid; only the opacity of the layer shows through.)
-  vec4 color = mix(a_color, a_color1, u_ct.xxxy), c = u_pattern > 0.5 ? vec4(1.0, 1.0, 1.0, u_color.a) : vec4(color.rgb * u_color.rgb, color.a * u_color.a);
+  vec4 color = mix(a_color, a_color1, u_ct.xxxy), c = PAT > 0.5 ? vec4(1.0, 1.0, 1.0, u_color.a) : vec4(color.rgb * u_color.rgb, color.a * u_color.a);
   // fill-extrusion-roof-color: a roof takes the color of a_roof (for each feature, or 1) times u_roof, and keeps the opacity.
   // (u_roof.a is 0 when the layer has no roof color, and a pattern ignores it.)
-  if (roof && u_roof.a > 0.5 && u_pattern < 0.5) c.rgb = a_roof.rgb * u_roof.rgb;
-  float value = u_pattern > 0.5 ? 0.5 : dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
-  vec3 rgb = c.rgb + 0.03 * (1.0 - u_pattern);
+  if (roof && u_roof.a > 0.5 && PAT < 0.5) c.rgb = a_roof.rgb * u_roof.rgb;
+  float value = PAT > 0.5 ? 0.5 : dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+  vec3 rgb = c.rgb + 0.03 * (1.0 - PAT);
   float lit = clamp(dot(normal, u_lightPos), 0.0, 1.0);
 #ifdef GLOBE
   // On the globe a face is lit along the sphere, as in MapLibre GL JS: its normal turns with the sphere at the vertex
@@ -521,7 +553,7 @@ void main() {
   // with that of Mercator by u_globeness, as the positions do. (MapLibre GL JS keeps the light of Mercator for
   // fill-extrusion-pattern.)
   vec3 sv = toSphere(a_v.xy), sr = normalize(vec3(sv.z, 0.0, -sv.x));
-  if (u_pattern < 0.5) lit = mix(lit, clamp(dot(sv * normal.z - sr * normal.x - cross(sr, sv) * normal.y, u_lightGlobe), 0.0, 1.0), u_globeness);
+  if (PAT < 0.5) lit = mix(lit, clamp(dot(sv * normal.z - sr * normal.x - cross(sr, sv) * normal.y, u_lightGlobe), 0.0, 1.0), u_globeness);
 #endif
   lit = mix(1.0 - u_lightIntensity, max(1.0 - value + u_lightIntensity, 1.0), lit);
   if (!roof) lit *= (1.0 - u_gradient) + u_gradient * clamp((t + base) * sqrt(height / 150.0), mix(0.7, 0.98, 1.0 - u_lightIntensity), 1.0);
@@ -532,11 +564,21 @@ void main() {
   v_side = horizonSide3(a_v.xy, h);
   gl_Position = toClip3D(a_v.xy, h);
 }`, `
-uniform float u_pattern; in vec4 v_color; in vec2 v_p; in float v_side; out vec4 o; ${PATTERN_GLSL}
+in vec4 v_color; in float v_side; out vec4 o;
+#ifdef PATTERN
+in vec2 v_p; ${PATTERN_GLSL}
+#endif
 // (Buildings are not cut at the edge of the tile, as in MapLibre GL JS. The piece of a building in the buffer of a tile
 // overlaps the piece of the next tile, so where the two pieces stand at different heights on 3D terrain (see the centroid
 // in tessellateExtrusion), the higher one hides the step. The depth pass and the stencil draw each pixel once.)
-void main() { if (v_side < 0.0) discard; o = u_pattern > 0.5 ? tile(v_p) * vec4(v_color.rgb, 1.0) * v_color.a : vec4(v_color.rgb * v_color.a, v_color.a); }`],
+void main() {
+  if (v_side < 0.0) discard;
+#ifdef PATTERN
+  o = tile(v_p) * vec4(v_color.rgb, 1.0) * v_color.a;
+#else
+  o = vec4(v_color.rgb * v_color.a, v_color.a);
+#endif
+}`],
 
     raster: [`${VS_COMMON}
 layout(location=0) in vec2 a_pos; uniform vec2 u_corners[4]; uniform vec4 u_q; uniform float u_blend; uniform vec3 u_fold; uniform float u_pad; out vec3 v_uvq; out vec2 v_tile; out float v_fold;
@@ -683,7 +725,7 @@ void main() {
  * the atmosphere of the globe, which the renderer adds from the part of the globe (see `linkGlobe`), `space` and `stars`,
  * the space around it, which it adds from the part `space` (see `drawSky`), or one of the layer types that the part `layers` adds (see layers-more.ts).
  */
-type ProgramName = keyof typeof BUILTIN | 'glyphRow' | 'lineStep' | 'linePattern' | 'sphere' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
+type ProgramName = keyof typeof BUILTIN | 'glyphRow' | 'lineStep' | 'linePattern' | 'patternOne' | 'extrusionPattern' | 'sphere' | 'terrain' | 'halo' | 'space' | 'stars' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
 /**
  * The second order of a frame on the globe (see `groundFrame` in placement.ts) at the point (u, v) of a symbol: for
  * x on the screen with k = 0, for y with k = 1. Without it (Mercator, a frame of four numbers, no frame) it is 0.
@@ -703,6 +745,11 @@ SHADERS.lineStep = [SHADERS.line[0], '#define STEPS\n' + SHADERS.line[1]];
 SHADERS.glyphRow = [SHADERS.glyphSdf[0].replace('a_v.xy', 'a_v.zw'), '#define ROW\n' + SHADERS.glyphSdf[1]];
 // (A line layer with a line-pattern has its own program, so that a plain line does not pay for the pattern in software GL.)
 SHADERS.linePattern = ['#define PATTERN\n' + SHADERS.line[0], '#define PATTERN\n' + SHADERS.line[1]];
+// (The same for fill-extrusion-pattern: the table of the images of \`PAT_VS\` made the first draw of every building layer
+// later in software GL, where the shader compiles at its first draw.)
+// (A fill or a background whose pattern does not depend on the feature has a table of one image in uniforms: see `PATTERN_GLSL`.)
+SHADERS.patternOne = ['#define ONE\n' + SHADERS.pattern[0], '#define ONE\n' + SHADERS.pattern[1]];
+SHADERS.extrusionPattern = ['#define PATTERN\n' + SHADERS.extrusion[0], '#define PATTERN\n' + SHADERS.extrusion[1]];
 // (The depth of the sphere of the globe for the '3d' custom layers, at the depth of the buildings: see `sphereDepth`.)
 SHADERS.sphere = [`${VS_COMMON}
 layout(location=0) in vec2 a_pos; void main() { gl_Position = toClip3D(a_pos, 0.0); }`, `out vec4 o; void main() { o = vec4(0.0); }`];
@@ -772,7 +819,7 @@ const nthBatch = (it: RenderItem<GLTile>, id: string, key1: string, k: number): 
 
 interface Program { prog: WebGLProgram; u: Record<string, WebGLUniformLocation>; shaders?: WebGLShader[]; /** The globe variant: the frame whose globe it has. */ frame?: number }
 /** The programs that have a globe variant (see `GLOBE_GLSL`). */
-const GLOBE_PROGRAMS = new Set(['grid', 'sphere', 'fill', 'pattern', 'edge', 'line', 'lineStep', 'linePattern', 'circle', 'heat', 'raster', 'hillshade', 'color-relief', 'icon', 'extrusion', 'terrain']);
+const GLOBE_PROGRAMS = new Set(['grid', 'sphere', 'fill', 'pattern', 'patternOne', 'edge', 'line', 'lineStep', 'linePattern', 'circle', 'heat', 'raster', 'hillshade', 'color-relief', 'icon', 'extrusion', 'extrusionPattern', 'terrain']);
 /** Floats for one corner of an icon: see `a_v` and `a_d` of the `icon` program. */
 const ICON_VERTEX = 7;
 interface IconBuffers {
@@ -1086,12 +1133,12 @@ export class GLRenderer {
             if (s.sky) this.start('sky');
             for (const L of s.layers) {
                 for (const n of PROGRAMS_OF[L.type] ?? []) this.start(n);
-                if ((L.type === 'fill' || L.type === 'background' || L.type === 'fill-extrusion') && (L.p.pattern?.dd || L.p.pattern?.eval(s.tr.zoom) != null)) this.start('pattern');
+                if ((L.type === 'fill' || L.type === 'background' || L.type === 'fill-extrusion') && (L.p.pattern?.dd || L.p.pattern?.eval(s.tr.zoom) != null)) this.start(L.type === 'fill-extrusion' ? 'extrusionPattern' : L.p.pattern.dd ? 'pattern' : 'patternOne');
             }
         }
         // (0x91B1 is COMPLETION_STATUS_KHR, which does not wait for the compile.)
         this.linkedAll ||= this.parallel && Object.values(this.programs).every(p => !p.shaders || this.gl.getProgramParameter(p.prog, 0x91B1));
-        for (const n in SHADERS) if ((this.linkedAll || this.parallel && !(n in BUILTIN)) && !['lineStep', 'linePattern', 'sphere', 'glyphRow'].includes(n)) this.start(n as ProgramName);
+        for (const n in SHADERS) if ((this.linkedAll || this.parallel && !(n in BUILTIN)) && !['lineStep', 'linePattern', 'patternOne', 'extrusionPattern', 'sphere', 'glyphRow'].includes(n)) this.start(n as ProgramName);
         // (A map whose style has the globe and that shows Mercator at this zoom: the variants are linked when it zooms out.)
         if (this.linkedAll && s.tr.globe) this.linkGlobe(s.tr.globe);
     }
@@ -1584,35 +1631,46 @@ export class GLRenderer {
         // (`q` is fill-outline-color for `Batch.edge1`.)
         const colorT = (L: CompiledLayer, tz: number, q = L.p.color) => colorFactors(q, L.p.opacity, tz, zoom);
 
-        // Selects the pattern program; returns a function that places the images `names` of a batch (see `patTable`), and
-        // gives the program, or null when none of the images is available.
+        // Returns a function that selects the pattern program for the images `names` of a batch, places them (see
+        // `patTable`) and gives the program, or null when none of the images is available. A batch of one image (a
+        // pattern that does not depend on the feature) takes `patternOne`, whose table has one image.
         const Z = Math.floor(zoom), fade = zoom - Z;
         const pattern = (opacity: number, sdfColor?: number[]) => {
-            const u = use('pattern');
-            gl.uniformMatrix3fv(u.u_screen, false, NO_SCREEN);
-            gl.uniform2f(u.u_fade, 0, opacity);
-            gl.uniform2f(u.u_world, 0, 0);
-            if (sdfColor) gl.uniform4fv(u.u_color, sdfColor);
+            let last: Record<string, WebGLUniformLocation> | undefined;
             gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.vertexAttrib4f(12, 1, 1, 1, 1);
             gl.vertexAttrib1f(2, 1); gl.vertexAttrib1f(14, 0);
             /** `m` maps the drawn coordinates to world pixels at zoom Z (column-major 3x3). */
-            return (names: readonly string[], m: number[]) => patTable(u, names, m, !!sdfColor) ? u : null;
+            return (names: readonly string[], m: number[]) => {
+                const u = use(names.length > 1 ? 'pattern' : 'patternOne');
+                if (u !== last) {
+                    last = u;
+                    gl.uniformMatrix3fv(u.u_screen, false, NO_SCREEN);
+                    gl.uniform2f(u.u_fade, 0, opacity);
+                    gl.uniform2f(u.u_world, 0, 0);
+                    if (sdfColor) gl.uniform4fv(u.u_color, sdfColor);
+                }
+                return patTable(u, names, m, !!sdfColor) ? u : null;
+            };
         };
         // line-dasharray: the first 16 values (the array of the shader holds 16, #4420).
         const setDash = (u: Record<string, WebGLUniformLocation>, dash?: number[] | null) => {
             const d = dash?.slice(0, 16) ?? [];
             gl.uniform1fv(u.u_dash, d.length ? d : [0]); gl.uniform1i(u.u_dashN, d.length);
         };
-        // The two textures of the images of patterns: the images of the sprite (u_img) and those that the style or the page adds (u_img2).
-        const bindImages = (u: Record<string, WebGLUniformLocation>) => {
-            gl.activeTexture(gl.TEXTURE4);
-            gl.bindTexture(gl.TEXTURE_2D, this.spriteTex);
-            gl.uniform1i(u.u_img2, 4);
+        // The two textures of the images of patterns: the images of the sprite (u_img) and those that the style or the page
+        // adds (u_img2). A program with one texture (ONE in `PATTERN_GLSL`) has the texture of its image (`custom`) in u_img.
+        const bindImages = (u: Record<string, WebGLUniformLocation>, custom: boolean) => {
+            const two = !!u.u_img2, sprite = !two && custom;
+            if (two) {
+                gl.activeTexture(gl.TEXTURE4);
+                gl.bindTexture(gl.TEXTURE_2D, this.spriteTex);
+                gl.uniform1i(u.u_img2, 4);
+                gl.uniform2f(u.u_tex2, this.spriteSize, this.spriteSize);
+            }
             gl.activeTexture(gl.TEXTURE0);
-            gl.bindTexture(gl.TEXTURE_2D, this.iconTex);
+            gl.bindTexture(gl.TEXTURE_2D, sprite ? this.spriteTex : this.iconTex);
             gl.uniform1i(u.u_img, 0);
-            gl.uniform2f(u.u_tex, this.iconSize[0], this.iconSize[1]);
-            gl.uniform2f(u.u_tex2, this.spriteSize, this.spriteSize);
+            gl.uniform2f(u.u_tex, sprite ? this.spriteSize : this.iconSize[0], sprite ? this.spriteSize : this.iconSize[1]);
         };
         /**
          * The table of `PAT_VS` for the images `names` of a batch, placed by `m`, which maps the drawn coordinates to world
@@ -1623,7 +1681,7 @@ export class GLRenderer {
          */
         const patTable = (u: Record<string, WebGLUniformLocation>, names: readonly string[], m: number[], sdf = false) => {
             const pr = this.patRects, ps = this.patSizes, fr = (v: number) => v - Math.floor(v);
-            let any = false;
+            let any = false, custom = false;
             for (let k = 0; k < names.length; k++) {
                 const img = s.icon?.(names[k]), o = k * 4;
                 pr[o + 2] = 0;
@@ -1631,10 +1689,10 @@ export class GLRenderer {
                 const pw = img.width / img.pixelRatio, ph = img.height / img.pixelRatio;
                 pr[o] = img.x; pr[o + 1] = img.y; pr[o + 2] = img.width; pr[o + 3] = img.height;
                 ps[o] = img.custom ? -pw : pw; ps[o + 1] = sdf && img.sdf ? -ph : ph; ps[o + 2] = fr(m[6] / pw); ps[o + 3] = fr(m[7] / ph);
-                any = true;
+                any = true; custom = !!img.custom;
             }
             if (!any) return false;
-            bindImages(u);
+            bindImages(u, custom);
             gl.uniform4fv(u.u_pr, pr, 0, names.length * 4);
             gl.uniform4fv(u.u_ps, ps, 0, names.length * 4);
             gl.uniformMatrix3fv(u.u_pat, false, m);
@@ -1938,7 +1996,8 @@ export class GLRenderer {
                 // (The height of the cells of a batch whose heights the layer gives.)
                 const m = moveTile(it, tx, ty), sh = shiftBy(it, tx, ty), ranges = inView(b, m, b.type === 'line' ? reachOf(L, b) / it.scale : 0, b.lift ? Math.max(hb[0], hb[1]) : undefined);
                 if (ranges && !ranges.length) { const of = (outside ??= new Map()).get(it); if (of) of.add(b); else outside.set(it, new Set([b])); continue; }
-                const u = use(b.type !== 'line' ? b.type : L.steps ? 'lineStep' : L.p.pattern.dd || L.p.pattern.eval(zoom) ? 'linePattern' : 'line');
+                const pat = (b.type === 'line' || extrude) && !!(L.p.pattern.dd || L.p.pattern.eval(zoom));
+                const u = use(b.type === 'extrusion' ? pat ? 'extrusionPattern' : 'extrusion' : b.type !== 'line' ? b.type : L.steps ? 'lineStep' : pat ? 'linePattern' : 'line');
                 if (extrude || b.type === 'circle' && s.terrain || raised === 'ground') this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
                 if (first) {
                     first = false;
@@ -1973,7 +2032,6 @@ export class GLRenderer {
                         // each feature, a feature whose image is missing is not drawn (see `PAT_VS`).
                         const name = L.p.pattern.dd ? '' : L.p.pattern.eval(zoom), img = name ? s.icon?.(name) : undefined;
                         if (name && !img) { first = true; break draw; }
-                        gl.uniform1f(u.u_pattern, img || L.p.pattern.dd ? 1 : 0);
                         if (img) patOne = [name];
                         gl.vertexAttrib1f(14, 0);
                     }
