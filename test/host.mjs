@@ -1091,6 +1091,37 @@ for (const renderer of renderers) {
         check(`[${renderer}] the standalone queryElevation of the main entry reads the page's protocol and agrees with the map's queryElevation (#4435)`,
             Array.isArray(standalone) && standalone[0] === 1000 && standalone[1] === 1000 && standalone[2] === 13 && standalone[3] === '© DEM', JSON.stringify(standalone));
 
+        // #4438: the map's queryElevation takes a LineString and gives the profile of the standalone queryElevation on the
+        // same source. The route crosses DEM tiles outside the view; each tile has its own heights, which rise across it.
+        const route = await page.evaluate(async renderer => {
+            const lib = window.t.lib, asked = new Set();
+            lib.addProtocol('demr', async ({url}) => {
+                const [, z, x, y] = url.match(/(\d+)\/(\d+)\/(\d+)$/).map(Number), c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+                asked.add(`${z}/${x}/${y}`);
+                // Terrarium: (R * 256 + G + B / 256) - 32768 m, so a column of pixels is 1 m higher than the one before it and each tile column 256 m.
+                for (let i = 0; i < 256; i++) { g.fillStyle = `rgb(${128 + x % 8},${i},0)`; g.fillRect(i, 0, 1, 256); }
+                return {data: await new Promise(r => c.toBlob(b => b.arrayBuffer().then(r), 'image/png'))};
+            });
+            const src = {type: 'raster-dem', tiles: ['demr://dem/{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, maxzoom: 6, attribution: '© DEM'};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const host = lib.createMap(el, {style: {version: 8, sources: {other: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}, dem: src}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]}, initialView: {center: [0, 0], zoom: 6}, renderer, attribution: false});
+            try {
+                const line = {type: 'LineString', coordinates: [[0, 0], [9, 2], [20, 5]]};
+                const mine = await host.queryElevation(line, {spacing: 20000});
+                const {type, ...source} = src, theirs = await lib.queryElevation(source, line, {spacing: 20000});
+                const list = await host.queryElevation(line.coordinates);
+                const east = host.unproject([300, 100])[0], tiles = new Set(mine.positions.map(p => Math.floor((p[0] + 180) / 360 * 64)));
+                const unknown = await host.queryElevation(line, {source: 'none'}).then(() => 'resolved', e => String(e?.message ?? e));
+                return {same: JSON.stringify(mine) === JSON.stringify(theirs), samples: mine.positions.length, nulls: mine.positions.filter(p => p[2] === null).length,
+                    end: Math.round(mine.distances.at(-1)), ascent: Math.round(mine.ascent), tiles: tiles.size, east, far: asked.has('6/35/31'), zoom: mine.zoom, attribution: mine.attribution.join(),
+                    list: [...list].map(Math.round), vertices: [0, null, mine.positions.length - 1].map((i, k) => Math.round(k === 1 ? list[1] : mine.positions[i][2])), errors: mine.errors.length,
+                    point: Math.round(await host.queryElevation([0.5, 0])), unknown};
+            } catch (e) { return String(e?.stack ?? e); } finally { host.destroy(); el.remove(); lib.removeProtocol('demr'); }
+        }, renderer);
+        check(`[${renderer}] queryElevation of a map takes a LineString and gives the profile of the standalone queryElevation, with tiles outside the view (#4438)`,
+            route.same && route.samples > 100 && route.nulls === 0 && route.tiles >= 3 && route.east < 5 && route.far && route.zoom === 6 && route.attribution === '© DEM' && route.errors === 0
+            && route.list.length === 3 && route.list[0] === route.vertices[0] && route.list[2] === route.vertices[2] && typeof route.point === 'number' && String(route.unknown).startsWith('[map-jr-gl] E4438'), JSON.stringify(route));
+
         // 3b. `projection` of the description (#463): it takes the place of the projection of the style, `null` gives the
         // projection of the style back, the same content does nothing, and the control `globe()` switches it.
         const projection = await page.evaluate(async renderer => {

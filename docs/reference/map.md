@@ -38,7 +38,9 @@ map.moveTo({zoom: 15, duration: 500});
 | [`watchSource`](#watchsource) | `(sourceId: string, at: FeaturePlace \| undefined, options: `[`SourceOptions`](#sourceoptions)`, listener: (features: `[`QueriedFeature`](types.md#queriedfeature)`[]) => void) => () => void` | Calls `listener` with the result of `querySource` now and again each time that the result changes. |
 | [`setFeatureState`](#setfeaturestate) | `(target: {source: string; sourceLayer?: string; id: number \| string}, state: Record<string, unknown>) => void` | Merges `state` into the feature state of one feature, which `feature-state` expressions read. |
 | [`removeFeatureState`](#removefeaturestate) | `(target: {source: string; sourceLayer?: string; id?: number \| string}, key?: string) => void` | Removes one key of the feature state of a feature, or its whole state when `key` is left out. |
-| [`queryElevation`](#queryelevation) | `(at: Position \| {x: number; y: number}, options?: {source?: string; zoom?: number}) => Promise<number \| null>` | Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, read from the elevation tiles of a `raster-dem` source of the style. |
+| [`queryElevation`](#queryelevation) | `(at: Position \| {x: number; y: number}, options?: {source?: string; zoom?: number}) => Promise<number \| null>` | Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, or the elevation profile of a route, read from the elevation tiles of a `raster-dem` source of the style. |
+| [`queryElevation`](#queryelevation) | `(at: {type: 'LineString'; coordinates: readonly Position[]}, options?: `[`MapElevationOptions`](#mapelevationoptions)`) => Promise<`[`ElevationProfile`](exports.md#limits-and-failures-of-the-standalone-queries)`>` | Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, or the elevation profile of a route, read from the elevation tiles of a `raster-dem` source of the style. |
+| [`queryElevation`](#queryelevation) | `(at: readonly Position[], options?: `[`MapElevationOptions`](#mapelevationoptions)`) => Promise<Elevations>` | Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, or the elevation profile of a route, read from the elevation tiles of a `raster-dem` source of the style. |
 | [`toBlob`](#toblob) | `(type?: string, quality?: number) => Promise<Blob>` | Returns the map as an image once the map is idle, in the size of the canvas in device pixels. |
 | [`clusterExpansionZoom`](#clusterexpansionzoom) | `(sourceId: string, clusterId: number) => Promise<number>` | Returns the zoom level at which a cluster of a GeoJSON source with `cluster: true` divides. |
 | [`clusterChildren`](#clusterchildren) | `(sourceId: string, clusterId: number) => Promise<`[`ClusterFeature`](types.md#clusterfeature)`[]>` | Returns the clusters and points that a cluster divides into at the next zoom level. |
@@ -619,13 +621,97 @@ queryElevation(
 | `at` **required** | `Position \| {x: number; y: number}` | | A position, `[lng, lat]`, or a point of the screen, `{x, y}` in CSS pixels. |
 | `options` | `{source?: string; zoom?: number}` | | `source` is the ID of the `raster-dem` source (default the first one of the style), and `zoom` is the zoom level of its tile (default its `maxzoom`). |
 
-**Returns:** `Promise<number \| null>`. A promise of the height in meters, or of `null` when the tile has no data. It rejects when the style has no `raster-dem` source, or none with the ID of `options.source`.
+```ts
+queryElevation(
+  at: {type: 'LineString'; coordinates: readonly Position[]},
+  options?: MapElevationOptions,
+): Promise<ElevationProfile>
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `at` **required** | `{type: 'LineString'; coordinates: readonly Position[]}` | | A position, `[lng, lat]`, or a point of the screen, `{x, y}` in CSS pixels. |
+| `options` | [`MapElevationOptions`](#mapelevationoptions) | | `source` is the ID of the `raster-dem` source (default the first one of the style), and `zoom` is the zoom level of its tile (default its `maxzoom`). |
+
+```ts
+queryElevation(
+  at: readonly Position[],
+  options?: MapElevationOptions,
+): Promise<Elevations>
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `at` **required** | `readonly Position[]` | | A position, `[lng, lat]`, or a point of the screen, `{x, y}` in CSS pixels. |
+| `options` | [`MapElevationOptions`](#mapelevationoptions) | | `source` is the ID of the `raster-dem` source (default the first one of the style), and `zoom` is the zoom level of its tile (default its `maxzoom`). |
+
+**Returns:** `Promise<number \| null>`. A promise of the height in meters, or of `null` when the tile has no data. For a `LineString`, a promise of an `ElevationProfile`, and for a list, of a list of heights with `attribution` and `errors`. It rejects when the style has no `raster-dem` source, or none with the ID of `options.source`.
 <!-- ref:MapInstance.queryElevation:end -->
 
 The height is in meters, and the `exaggeration` of the terrain does not change it. The promise resolves to `null`
 when the elevation tile has no data, and it rejects when the style has no `raster-dem` source, or none with the ID of
 `source`. A `zoom` outside the `minzoom` and `maxzoom` of the source is clamped to them, and a lower `zoom` reads a
 tile that covers more ground with less detail.
+
+### Elevation profile of a route
+
+A GeoJSON `LineString` gives the elevation profile of the route, and a list of positions gives the height at each of
+them. These two forms run the standalone [`queryElevation`](exports.md#queryelevation) with the `raster-dem` source of
+the style, so the result and the limits are the same:
+
+- A `LineString` gives an [`ElevationProfile`](exports.md#limits-and-failures-of-the-standalone-queries).
+- A call loads at most 256 tiles and has at most 100,000 samples by default.
+- A tile that fails gives `null` heights and an entry in `errors`.
+
+The call loads each tile that the route needs, in the view or not, through the `transformRequest` of the description
+and the protocols of `addProtocol`. It rejects when the style has no `raster-dem` source, or none with the ID of
+`source`, and when the map is destroyed before the heights are read.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const map = createMap(document.getElementById('map'), {
+  style: {
+    version: 8,
+    sources: {
+      dem: {
+        type: 'raster-dem',
+        url: 'https://demotiles.maplibre.org/terrain-tiles/tiles.json',
+        tileSize: 256,
+      },
+    },
+    layers: [{id: 'hills', type: 'hillshade', source: 'dem'}],
+  },
+  initialView: {center: [11.39, 47.27], zoom: 10},
+});
+const route = {
+  type: 'LineString',
+  coordinates: [
+    [11.3, 47.2],
+    [11.5, 47.35],
+  ],
+};
+const profile = await map.queryElevation(route, {spacing: 100});
+console.log(profile.distances.at(-1), profile.ascent, profile.descent);
+```
+
+### `MapElevationOptions`
+
+The options of a route or a list of positions are those of the standalone `queryElevation`, without
+`transformRequest`, `fetch`, `allowHosts` and `decodeImage`, which the map sets:
+
+<!-- ref:MapElevationOptions:start -->
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `source` | `string` | the first `raster-dem` source of the style | The ID of the `raster-dem` source. |
+| `zoom` | `number` | the source's `maxzoom` | The zoom of the DEM tiles, rounded down and clamped to the source. |
+| `spacing` | `number` | | For a `LineString`: the largest distance in meters between two samples. |
+| `maxSamples` | `number` | `100000` | The most samples of one call. |
+| `maxTiles` | `number` | `256` | The most tiles that one call loads. |
+| `signal` | `AbortSignal` | | Aborts the call: the promise rejects with the reason of the signal, and the open requests stop. |
+| `requestTimeout` | `number` | `10000` | The time in ms of one request, with its body. |
+| `timeout` | `number` | `30000` | The time in ms of the whole call. |
+<!-- ref:MapElevationOptions:end -->
 
 ## `toBlob`
 

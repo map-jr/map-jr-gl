@@ -664,6 +664,13 @@ as the second argument in both entries: `map.queryElevation(lngLat, {source: 'de
 zoom level of the elevation tile that the query reads, and a lower `zoom` reads a tile with less detail. See
 [`queryElevation`](../reference/map.md#queryelevation) for the defaults.
 
+In `@map-jr/map-jr-gl`, `map.queryElevation` also takes a GeoJSON `LineString` and resolves to the elevation profile
+of the route: the height and the distance from the start of each sample, and the climb and the descent. It loads the
+tiles that the route needs, also those outside the view, and takes the options of the standalone `queryElevation`,
+such as `spacing` in meters:
+`await map.queryElevation({type: 'LineString', coordinates: [[7.6, 46], [7.75, 45.98]]}, {spacing: 50})`. See
+[Elevation profile of a route](../reference/map.md#elevation-profile-of-a-route).
+
 The MapLibre compat entry also has the methods of MapLibre GL JS that read 3D terrain. They return a number at once, and
 the number is the height multiplied by the exaggeration of the terrain:
 

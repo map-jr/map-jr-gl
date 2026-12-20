@@ -1987,6 +1987,54 @@ Removed after 0.11.0.
 The source "<source name>" has encoding "mlt". MapLibre Tiles are not supported; use tiles with encoding "mvt".
 ```
 
+## E4438
+
+`Error` `Main API`
+
+`Production build`
+
+```text
+[map-jr-gl] E4438 https://map-jr.org/e/4438 source=…
+```
+
+`Development build`
+
+```text
+queryElevation(): the style has no "raster-dem" source "<source>". Name a source of type "raster-dem".
+```
+
+## E14438
+
+`Error` `Main API`
+
+`Production build`
+
+```text
+[map-jr-gl] E14438 https://map-jr.org/e/14438
+```
+
+`Development build`
+
+```text
+queryElevation(): the style has no "raster-dem" source. Add a source of type "raster-dem" to the style.
+```
+
+## E24438
+
+`Error` `Main API`
+
+`Production build`
+
+```text
+[map-jr-gl] E24438 https://map-jr.org/e/24438
+```
+
+`Development build`
+
+```text
+queryElevation(): the map was removed before the heights were read.
+```
+
 ## E539
 
 `Error` `Both entries`

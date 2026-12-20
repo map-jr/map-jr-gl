@@ -23,6 +23,9 @@ import type {PaddingInput} from '../geo/geo.ts';
 import type {BackgroundLayerSpecification, CircleLayerSpecification, ColorReliefLayerSpecification, FillExtrusionLayerSpecification, FillLayerSpecification, HeatmapLayerSpecification, HillshadeLayerSpecification, LineLayerSpecification, LightSpecification, ProjectionSpecification, RasterLayerSpecification, SkySpecification, SourceSpecification, StyleSpecification, SymbolLayerSpecification, TerrainSpecification, TransitionSpecification} from '../compat/compat-types.ts';
 import {unset, type Given} from './unset.ts';
 import {withCode} from '../tiles/requests.ts';
+import {queryElevation as elevationOf} from './tile-query-load.ts';
+import type {Elevations, ElevationProfile, TileRequestOptions} from '../tile-query.ts';
+
 
 /**
  * Set by the build (`define` in build.mjs). True in the development build (`dist/*.dev.js`, which the `development`
@@ -883,6 +886,20 @@ export interface MapEvents {
     error: MapEventBase<'error'> & {error: unknown; sourceId?: string};
 }
 
+/** The options of `MapInstance.queryElevation` for a route or a list of positions: those of the standalone `queryElevation` that the map does not set, and `source`. */
+export interface MapElevationOptions extends Pick<TileRequestOptions, 'signal' | 'requestTimeout' | 'timeout'> {
+    /** The ID of the `raster-dem` source. @default the first `raster-dem` source of the style */
+    source?: string;
+    /** The zoom of the DEM tiles, rounded down and clamped to the source. @default the source's `maxzoom` */
+    zoom?: number;
+    /** For a `LineString`: the largest distance in meters between two samples. Without it, only the vertices are sampled. */
+    spacing?: number;
+    /** The most samples of one call. `0` sets no limit. @default 100000 */
+    maxSamples?: number;
+    /** The most tiles that one call loads. `0` sets no limit. @default 256 */
+    maxTiles?: number;
+}
+
 /** A map that `createMap` returns. */
 export interface MapInstance {
     /**
@@ -978,13 +995,15 @@ export interface MapInstance {
      */
     removeFeatureState(target: {source: string; sourceLayer?: string; id?: number | string}, key?: string): void;
     /**
-     * Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, read from the elevation tiles
-     * of a `raster-dem` source of the style. The `exaggeration` of the terrain does not change it.
-     * @param at A position, `[lng, lat]`, or a point of the screen, `{x, y}` in CSS pixels.
-     * @param options `source` is the ID of the `raster-dem` source (default the first one of the style), and `zoom` is the zoom level of its tile (default its `maxzoom`).
-     * @returns A promise of the height in meters, or of `null` when the tile has no data. It rejects when the style has no `raster-dem` source, or none with the ID of `options.source`.
+     * Returns the height of the ground at a position (`[lng, lat]`) or a point of the screen, or the elevation profile of a
+     * route, read from the elevation tiles of a `raster-dem` source of the style. The `exaggeration` of the terrain does not change it.
+     * @param at A position, `[lng, lat]`, or a point of the screen, `{x, y}` in CSS pixels. A GeoJSON `LineString` gives the profile of the route, and a list of positions gives a height for each, as the standalone `queryElevation` does.
+     * @param options `source` is the ID of the `raster-dem` source (default the first one of the style), and `zoom` is the zoom level of its tile (default its `maxzoom`). A route or a list also takes the other fields of `MapElevationOptions`.
+     * @returns A promise of the height in meters, or of `null` when the tile has no data. For a `LineString`, a promise of an `ElevationProfile`, and for a list, of a list of heights with `attribution` and `errors`. It rejects when the style has no `raster-dem` source, or none with the ID of `options.source`.
      */
     queryElevation(at: Position | {x: number; y: number}, options?: {source?: string; zoom?: number}): Promise<number | null>;
+    queryElevation(at: {type: 'LineString'; coordinates: readonly Position[]}, options?: MapElevationOptions): Promise<ElevationProfile>;
+    queryElevation(at: readonly Position[], options?: MapElevationOptions): Promise<Elevations>;
     /**
      * Returns the map as an image once the map is idle, in the size of the canvas in device pixels. Markers, popups and controls are not in the image.
      * @param type The MIME type of the image. Default `'image/png'`.
@@ -1872,7 +1891,20 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             const [at, o, listener] = watchArgs('watchSource', args);
             return watch(at, id, () => querySource(id, at, o), listener);
         },
-        queryElevation: (at, options) => map.queryElevation(at, options),
+        queryElevation: ((at: any, options: any = {}) => {
+            // A `LineString` or a list of positions goes to the standalone `queryElevation` with the source of the style (#4438).
+            if (!(at?.type === 'LineString' || Array.isArray(at) && typeof at[0] !== 'number')) return map.queryElevation(at, options);
+            return (async () => {
+                if (!map.getStyle()) await host.once('style.load');
+                const {source, ...rest} = options, dem = Object.entries<any>(map.getStyle()?.sources ?? {}).find(([id, s]) => s.type === 'raster-dem' && (source === undefined || source === id));
+                if (!dem) throw new Error(source === undefined
+                    ? '[map-jr-gl] E14438 queryElevation(): the style has no "raster-dem" source. Add a source of type "raster-dem" to the style.'
+                    : `[map-jr-gl] E4438 queryElevation(): the style has no "raster-dem" source "${source}". Name a source of type "raster-dem".`);
+                const found = await elevationOf(dem[1], at, {...rest, transformRequest: transform});
+                if (!alive) throw new Error('[map-jr-gl] E24438 queryElevation(): the map was removed before the heights were read.');
+                return found;
+            })();
+        }) as MapInstance['queryElevation'],
         toBlob: (type, quality) => map.toBlob(type, quality),
         moveTo,
         fitBounds: (bounds, o = {}) => moveTo({...o, bounds}, 'fitBounds'),
