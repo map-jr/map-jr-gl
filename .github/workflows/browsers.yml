@@ -127,7 +127,8 @@ jobs:
     # The Windows Chromium jobs ran 43 to 45 minutes (interact 42) and the rest job was cancelled at 45 in two of the last six runs (#4550): they get 60 too.
     # The Linux Chromium rest job ran 43 to 45 minutes and was cancelled at 45 with 762 of about 930 checks done (#4675): it gets 60 too.
     # Both macOS Chromium parts were cancelled at 45 in each of the last five runs (#4782): Chromium gets 60 on every system.
-    timeout-minutes: ${{ ((matrix.os == 'macos-latest' && matrix.browser == 'firefox') || matrix.browser == 'chromium') && 60 || 45 }}
+    # The macOS Firefox rest job then ran 55 to 59 minutes and was cancelled at 60 on 986ea19a (#4958): macOS Firefox gets 75.
+    timeout-minutes: ${{ (matrix.os == 'macos-latest' && matrix.browser == 'firefox') && 75 || matrix.browser == 'chromium' && 60 || 45 }}
     defaults:
       run:
         shell: bash
