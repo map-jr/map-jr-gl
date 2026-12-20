@@ -11252,7 +11252,9 @@ for (const renderer of ['worker', 'main']) {
             const c1 = make();
             loaded.push(await c1.done());
             c1.remove();
-            lib.configure({tileWorkers: 1});
+            // (Another count than `n`: with n = 1, a count of 1 is the current count and starts no new pool, #4187.)
+            const k = n === 1 ? 2 : 1;
+            lib.configure({tileWorkers: k});
             const d = make();
             loaded.push(await d.done());
             const recount = at();
@@ -11265,13 +11267,13 @@ for (const renderer of ['worker', 'main']) {
             const replaced = at();
             e.remove();
             lib.configure({tileWorkers: undefined, workerUrl: undefined});
-            return {n, loaded, first, reused, kept, later, recount, replaced};
+            return {n, k, loaded, first, reused, kept, later, recount, replaced};
         });
-        const {n, first, reused, kept, later, recount, replaced} = r;
+        const {n, k, first, reused, kept, later, recount, replaced} = r;
         check('a map created 300 ms after the last map was removed starts no tile worker, and the workers end 3 s after the last removal with no map (#2998)',
             r.loaded.every(Boolean) && first.started === n && first.ended === 0 && reused.started === n && reused.ended === 0 && kept.ended === 0 && later.ended === n, JSON.stringify(r));
         check('a pool that waits to end ends at once for a map with another tileWorkers, and a pool that a map with another workerUrl replaced ends at its last removal (#2998)',
-            recount.started === later.started + n + 1 && recount.ended === later.ended + n && replaced.started === recount.started + 1 && replaced.ended === recount.ended + 1, JSON.stringify(r));
+            recount.started === later.started + n + k && recount.ended === later.ended + n && replaced.started === recount.started + k && replaced.ended === recount.ended + k, JSON.stringify(r));
     } catch (e) { check('the test of the tile workers kept after the last map was removed was completed (#2998)', false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
