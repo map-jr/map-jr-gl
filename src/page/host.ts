@@ -1144,6 +1144,9 @@ function complete(spec: MapDescription, method: string, fix: string) {
  * layer behind it draws the shadow of the same shape, cut out where the box is: a shadow under the translucent box would
  * show through it, and a `filter` on an element above the box would stop the blur of its background.
  */
+/** Whether the page can load a `data:` image (its Content Security Policy can forbid it); the popup tests it once. */
+let dataImages: Promise<boolean> | undefined;
+
 class GlassPopup extends Popup {
     protected outline() {
         const b = this.box;
@@ -1166,7 +1169,12 @@ class GlassPopup extends Popup {
         const shape = (o: number) => `M${at(o, r, 0)}L${at(o, L - r, 0)}Q${at(o, L, 0, L, r)}L${at(o, L, B - r)}Q${at(o, L, B, L - r, B)}` +
             (T ? `L${at(o, c + 8, B)}L${at(o, c + 1.5, D - 1.3)}Q${at(o, c, D, c - 1.5, D - 1.3)}L${at(o, c - 8, B)}` : '') +
             `L${at(o, r, B)}Q${at(o, 0, B, 0, B - r)}L${at(o, 0, r)}Q${at(o, 0, 0, r, 0)}Z`;
-        b.style.clipPath = `path('${shape(0)}')`;
+        const d = shape(0), mask = `url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}'><path d='${d}'/></svg>") no-repeat`;
+        b.style.clipPath = `path('${d}')`;
+        // (The blur of the background also needs a mask: Chromium does not clip a backdrop-filter by the clip-path when an
+        // element around the map has rounded corners and clips its content, and the blur then fills the room of the tip;
+        // #5007. A mask that the policy of the page blocks would hide the box, so the mask waits for a test image.)
+        (dataImages ??= new Promise(ok => { const i = new Image(); i.onload = () => ok(true); i.onerror = () => ok(false); i.src = mask.slice(5, mask.indexOf('"', 5)); })).then(ok => { if (ok) b.style.mask = mask; });
         Object.assign(s.style, {left: b.offsetLeft - P + 'px', top: b.offsetTop - P + 'px', width: w + 2 * P + 'px', height: h + 2 * P + 'px', clipPath: `path(evenodd,'M0 0H${w + 2 * P}V${h + 2 * P}H0Z${shape(P)}')`});
         (s.firstChild as HTMLElement).style.clipPath = `path('${shape(P)}')`;
     }
