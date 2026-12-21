@@ -1710,7 +1710,8 @@ How a drag goes:
 - The drag starts when the pointer has moved 3 pixels. A release before that is a click, and `onClick` gets it.
   The click at the end of a drag does not reach `onClick`.
 - `onFeatureDrag` gets `phase: 'start'` once, `'move'` at most once in each frame, and `'end'` at the release of the
-  button or the finger, or when the browser cancels the touch.
+  button or the finger, or when the browser cancels the touch. A move of the pointer that has not had its frame at the
+  release reaches `onFeatureDrag` as `'move'` just before `'end'`.
 - For a Point, `lngLat` is the position of the point moved with the pointer, so the point does not jump to the
   pointer. For other geometry, `lngLat` is the position of the pointer, and `startLngLat` is where the press was, so
   that the application can shift the geometry by the difference.

@@ -1484,6 +1484,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         const d = drag;
         if (!d) return;
         cancelAnimationFrame(d.frame!);
+        // (A move that waits for its frame goes out before `end`: in WebKit on Linux all moves can arrive before one frame; #4981.)
+        if (d.frame && d.started) send('move');
         if (e?.point) d.to = e.point;
         if (d.started) send('end');
         drag = undefined;

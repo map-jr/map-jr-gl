@@ -3300,6 +3300,35 @@ for (const renderer of renderers) {
                 && out.center[0] === 0 && out.center[1] === 0 && JSON.stringify(out.moved) === '[1]';
             check(name, ok, JSON.stringify({...out, drags: d.map(e => e.phase + ':' + e.lngLat.map(v => v.toFixed(2)))}));
         }
+        // A move that waits for its frame reaches onFeatureDrag before `end` (#4981): in WebKit on Linux all the moves of a drag can arrive
+        // before one frame. The events go out in one task here, so no frame comes between the moves and the release.
+        {
+            const out = await page.evaluate(async renderer => {
+                const t = window.t;
+                // (A loaded runner can answer the query of the press after 300 ms, and then the press pans the map: the gesture is repeated
+                // on a new map when no `start` came.)
+                for (let attempt = 0; ; attempt++) {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+                    const drags = [], h = t.lib.createMap(el, {renderer, attribution: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}, initialView: {center: [0, 0], zoom: 3},
+                        sources: {d: {type: 'geojson'}}, data: {d: {type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]}},
+                        layers: [{id: 'dot', type: 'circle', source: 'd', paint: {'circle-radius': 20}}], interactiveLayers: [{layer: 'dot', draggable: true}],
+                        onFeatureDrag: e => drags.push(e.phase + ':' + e.lngLat[0].toFixed(2))});
+                    await t.idle(h);
+                    const c = el.querySelector('canvas'), b = c.getBoundingClientRect();
+                    const ev = (type, x, buttons) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, composed: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons, clientX: b.left + x, clientY: b.top + 200}));
+                    ev('pointerdown', 300, 1);
+                    // (The press waits for the features under it before it takes the gesture.)
+                    await new Promise(r => setTimeout(r, 600));
+                    for (let i = 1; i <= 10; i++) ev('pointermove', 300 + i * 10, 1);
+                    ev('pointerup', 400, 0);
+                    await new Promise(r => setTimeout(r, 300));
+                    h.destroy(); el.remove();
+                    if (drags[0]?.startsWith('start:') || attempt === 2) return drags;
+                }
+            }, renderer);
+            check(`[${renderer}] a drag whose moves all arrive before a frame gives onFeatureDrag start, move and end (#4981)`,
+                out.length === 3 && out[0].startsWith('start:') && out[1].startsWith('move:') && out[2].startsWith('end:') && Math.abs(parseFloat(out[2].slice(4)) - 8.79) < 0.3, JSON.stringify(out));
+        }
         // A double tap on a feature of a draggable entry zooms in, as a double tap on a feature of a plain entry does, and each tap is a click (#4875).
         if (cdpTouch) {
             await page.evaluate(async renderer => {
