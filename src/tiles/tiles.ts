@@ -472,6 +472,8 @@ export interface TileBackend {
     /** The parts of the tile code that the style needs (see parts.ts): the builder starts to load them. */
     need(names: PartName[]): void;
     load(req: TileRequest): Promise<TileGL>;
+    /** The camera moves (`on`) or is still: a tile worker sends the labels of a tile in parts only while it moves (see `inParts`). */
+    moving?(on: boolean): void;
     cancel(id: number): void;
     /** Drops the tile bytes that the builder keeps for one source, or for every source (see `refreshTiles`). */
     forget(source?: string): void;
@@ -584,6 +586,7 @@ export class PortBackend implements TileBackend {
     setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>, mlt?: string[], seeds?: Record<string, string>) { this.port.postMessage({type: 'contours', sources, ids, mlt, seeds}); }
     setHead(url: string, bytes: Uint8Array) { this.port.postMessage({type: 'head', url, bytes}); }
     need(names: PartName[]) { this.port.postMessage({type: 'need', names}); }
+    moving(on: boolean) { this.port.postMessage({type: 'moving', on}); }
     hub?: Hub;
     load(req: TileRequest) {
         // (The worker gives the bytes of a tile with roofs as soon as it has them, and a load that fails gives none.)
@@ -637,7 +640,8 @@ export function joinLabels(a: Record<string, LabelSrc[]> | undefined, b: Record<
 /** Worker side of PortBackend. */
 export function serveTiles(port: Port) {
     // Questions about requests go over the port, to the engine, which asks the page.
-    let rules: RequestRules | undefined, nextAsk = 0;
+    // (`moving`: the camera of the map moves, see `TileBackend.moving`.)
+    let rules: RequestRules | undefined, nextAsk = 0, moving = false;
     const asked = new Map<number, (a: RequestAnswer) => void>(), read = new Map<number, () => void>();
     const builder = new TileBuilder(fetchWith(() => rules, (url, kind) => new Promise(done => { asked.set(++nextAsk, done); port.postMessage({type: 'resource', id: nextAsk, url, kind}); })));
     builder.share = key => new Promise(done => { asked.set(++nextAsk, a => done((a as {bytes?: Uint8Array | null}).bytes ?? null)); port.postMessage({type: 'near', id: nextAsk, key}); });
@@ -657,6 +661,7 @@ export function serveTiles(port: Port) {
         else if (m.type === 'templates') builder.setTemplates(m.templates);
         else if (m.type === 'contours') builder.setContours(m.sources, m.ids, m.mlt, m.seeds);
         else if (m.type === 'head') builder.pm.heads.set(m.url, m.bytes);
+        else if (m.type === 'moving') moving = m.on;
         else if (m.type === 'ack') { read.get(m.id)?.(); read.delete(m.id); }
         else if (m.type === 'cancel') builder.cancel(m.id);
         else if (m.type === 'forget') builder.forget(m.source);
@@ -669,10 +674,14 @@ export function serveTiles(port: Port) {
         } else if (m.type === 'load') {
             try {
                 const ir = await builder.loadIR(m.req), {tile, transfer} = await finish(ir, m.req).catch(e => { throw final(e); });
-                const parts = inParts(tile.labels);
-                // (The engine answers each part when it has read it, so that a frame that came due meanwhile runs before the next part: parts sent at once are read one after the other. A round trip is 0.2 ms.)
-                for (const labels of parts.slice(0, -1)) { port.postMessage({id: m.req.id, part: packLabels(labels)}); await new Promise<void>(done => read.set(m.req.id, done)); }
-                port.postMessage({id: m.req.id, tile: {layers: tile.layers, labels: packLabels(parts.at(-1)!), icons: tile.icons, z: tile.z, expires: tile.expires, etag: tile.etag, unchanged: tile.unchanged, empty: tile.empty, fault: tile.fault, same: tile.same}}, transfer);
+                // While the camera moves, the labels go in parts, and the engine answers each part when it has read it, so that a
+                // frame that came due meanwhile runs before the next part: parts sent at once are read one after the other. A
+                // round trip is 0.2 ms. While the map loads or the camera is still, one message is sooner: the parts cost 60 to
+                // 100 ms of load to idle on a Galaxy S21 (#4625). The rest of a tile goes in one message once the camera stops.
+                const parts = moving ? inParts(tile.labels) : [tile.labels];
+                let i = 0;
+                for (; moving && i < parts.length - 1; i++) { port.postMessage({id: m.req.id, part: packLabels(parts[i])}); await new Promise<void>(done => read.set(m.req.id, done)); }
+                port.postMessage({id: m.req.id, tile: {layers: tile.layers, labels: packLabels(parts.slice(i).reduce((a, b) => joinLabels(a, b))), icons: tile.icons, z: tile.z, expires: tile.expires, etag: tile.etag, unchanged: tile.unchanged, empty: tile.empty, fault: tile.fault, same: tile.same}}, transfer);
             } catch (err) {
                 port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, built: (err as {built?: boolean}).built, retryAfter: (err as {retryAfter?: number}).retryAfter, status: (err as {status?: number}).status, url: (err as {url?: string}).url});
             }

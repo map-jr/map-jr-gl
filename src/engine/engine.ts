@@ -474,6 +474,8 @@ export class Engine {
     private readonly born = performance.now();
     private seq = 0;
     private moving = false;
+    /** The tile workers were told that the camera moves (see `TileBackend.moving`). */
+    private labelsInParts = false;
 
     private ease: Ease | null = null;
     private wheel: {
@@ -3080,6 +3082,8 @@ export class Engine {
         // For a moment after the camera stops, a frame is drawn as for a map that moves. One more frame comes after it:
         // the frame for the map at rest (sharp images). The map is not idle before that frame.
         const settling = began - this.cameraMovedAt < 200, followed = began - this.followMovedAt < 200;
+        // (The tile workers send the labels of a tile in parts while the camera moves, and in one message otherwise, #4625.)
+        if ((settling || followed) !== this.labelsInParts) { this.labelsInParts = settling || followed; for (const b of this.backends) b.moving?.(this.labelsInParts); }
         let globeScene;
         if (globeness) {
             // (The shader of the globe takes the longitude from the center: its x as a float, with sin and cos of exactly that x.)
