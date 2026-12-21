@@ -287,24 +287,24 @@ export async function hostileStylesheet({page, mode}) {
                 // whose selector names `map-jr-` or `maplibregl-`, found with `matches()`, in the sheets of the page and the adopted sheets), as they were computed on a page with no
                 // CSS of its own. A page rule for an element name or for `*` must leave those values as they are. A property that
                 // no rule of the library sets (the width of a plain wrapper `div`, for example) is the page's to style.
-                const rules = [], unstable = new Set();
+                const rules = [], unstable = new Set(), percent = new Set();
                 // (A property that any library rule, a nested one too, gives as `inherit`, `currentcolor` or a percentage has a
                 // result that follows the parent or its layout, which a page rule for `div` or `*` changes without a fault of the
                 // library. The check leaves that property out for all elements.)
                 const collect = list => {
                     for (const r of list) {
-                        if (r.style) for (const k of r.style) if (/^(inherit|initial|currentcolor)$|%/i.test(r.style.getPropertyValue(k))) unstable.add(k);
+                        if (r.style) for (const k of r.style) { const v = r.style.getPropertyValue(k); if (/^(inherit|initial|currentcolor)$|%/i.test(v)) unstable.add(k); if (v.includes('%')) percent.add(k); }
                         if (r.selectorText && /map-jr-|maplibregl-/.test(r.selectorText) && (/[.#\[\w*]/.test(r.selectorText.replace(/:where\((?:[^()]|\([^()]*\))*\)/g, '')) || /:where\((?:[^()]*[\s>+~])?[a-z][a-z0-9]*[\s,)]/.test(r.selectorText))) rules.push(r);
                         if (r.cssRules) collect(r.cssRules);
                     }
                 };
                 for (const s of [...document.styleSheets, ...document.adoptedStyleSheets]) { try { collect(s.cssRules); } catch { /* a sheet of another origin */ } }
                 const pathOf = e => { const p = []; for (; e !== el; e = e.parentElement) p.unshift(`${e.localName}${[...e.classList].map(c => '.' + c).join('')}[${[...e.parentElement.children].indexOf(e)}]`); return p.join('>'); };
-                const look = () => {
+                const look = all => {
                     const res = {};
                     for (const e of el.querySelectorAll('*')) {
                         const props = new Set();
-                        for (const r of rules) { let hit = false; try { hit = e.matches(r.selectorText); } catch { /* a selector this browser lacks */ } if (hit) for (const k of r.style) if (!unstable.has(k)) props.add(k); }
+                        for (const r of rules) { let hit = false; try { hit = e.matches(r.selectorText); } catch { /* a selector this browser lacks */ } if (hit) for (const k of r.style) if (!(all ? percent : unstable).has(k)) props.add(k); }
                         const cs = getComputedStyle(e);
                         res[pathOf(e)] = Object.fromEntries([...props].map(k => [k, cs.getPropertyValue(k)]));
                     }
@@ -323,7 +323,12 @@ export async function hostileStylesheet({page, mode}) {
                 for (const scheme of ['light', 'dark']) {
                     el.classList.toggle('map-jr-dark', scheme === 'dark');
                     sheet.textContent = '';
-                    const plain = look(); out[scheme] = {elements: Object.keys(plain).length, properties: Object.values(plain).reduce((n, o) => n + Object.keys(o).length, 0)};
+                    const plain = look(), plainAll = look(true); out[scheme] = {elements: Object.keys(plain).length, properties: Object.values(plain).reduce((n, o) => n + Object.keys(o).length, 0)};
+                    // Pass 1: the rules for element names only, compared on every property that a library rule sets, `inherit`, `currentcolor` and
+                    // values included, but not percentages, which follow the height of a wrapper `div` that a page `div` rule changes (a page `a{color:red}` must not recolor the attribution link).
+                    sheet.textContent = 'button{margin:0 0 8px 12px;padding:4px 10px;border:1px solid red;border-radius:0;background:red;width:99px;height:99px;display:block} a{color:red;text-decoration:underline;margin-left:5px;padding-left:5px;display:block} svg,div{width:50px;height:50px;display:block;margin-left:4px}';
+                    out[scheme].elementDiff = diff(plainAll, look(true));
+                    // Pass 2: also `img` and `*`, without the properties that follow the parent.
                     sheet.textContent = 'button{margin:0 0 8px 12px;padding:4px 10px;border:1px solid red;border-radius:0;background:red;width:99px;height:99px;display:block} a{color:red;text-decoration:underline;margin-left:5px;padding-left:5px;display:block} svg,div{width:50px;height:50px;display:block;margin-left:4px} img{width:77px;height:77px;display:block;margin:9px;border:3px solid red;padding:5px} *{margin-left:6px;padding:3px;border:2px solid red;background:red;color:red;font:italic 30px serif;display:block;position:static;opacity:.5;box-sizing:content-box;width:88px;height:88px}';
                     out[scheme].diff = diff(plain, look());
                     sheet.textContent = '.page-x .map-jr-ctrl-group button{margin-left:7px;background:rgb(1,2,3)} .page-x .map-jr-ctrl-attrib a{color:rgb(4,5,6)}';
@@ -340,7 +345,7 @@ export async function hostileStylesheet({page, mode}) {
                 el.remove();
                 return out;
             }, entry);
-            const same = s => r[s].diff.length === 0, two = s => r[s].two === '7px|rgb(1, 2, 3)|rgb(4, 5, 6)' && r[s].one === 'rgb(1, 1, 1)|rgb(1, 1, 1)';
+            const same = s => r[s].diff.length === 0 && r[s].elementDiff.length === 0, two = s => r[s].two === '7px|rgb(1, 2, 3)|rgb(4, 5, 6)' && r[s].one === 'rgb(1, 1, 1)|rgb(1, 1, 1)';
             check(`[main] ${entry === 'host' ? 'createMap' : 'maplibre-compat'}: page rules for button, a, svg, div, img and * leave every element inside the container, the compact attribution button and the popup close button unchanged, a page rule with two classes wins, and a page rule with one class on the group and the attribution wins, in light and dark (#1356)`,
                 same('light') && same('dark') && two('light') && two('dark') && r.light.elements > 15 && r.light.properties > 100, JSON.stringify(r));
         }
