@@ -6300,6 +6300,53 @@ for (const renderer of renderers) {
         check(`[${renderer}] the controls of the main API have a blur, a rule of the page still wins, --map-control-radius reaches the popup, --map-popup-opacity sets its opacity (.85 light, .8 dark) apart from --map-control-opacity, the compass names the nearest of N, E, S and W, and a map of the compat entry keeps the look of MapLibre GL JS`,
             glass.main && glass.blur === 'blur(5px)' && glass.radius !== '4px' && glass.pageRadius === '4px' && glass.compat === 'none' && !glass.compatClass
             && glass.popupDefault === 'rgba(255, 255, 255, 0.85) 12px' && glass.popupSet === 'rgba(255, 255, 255, 0.85) 6px' && glass.popupOwn === 'rgba(255, 255, 255, 0.4) 12px' && glass.popupDark === 'rgba(43, 43, 43, 0.8) 12px' && glass.faces === 'N E1 W1 N1', JSON.stringify(glass));
+        // #5007: the blur of the popup stays inside the box and its tip when the map element has rounded corners. Chromium
+        // does not clip a backdrop-filter by the clip-path of the box there, and the blur filled the room of the tip: a band
+        // of blurred stripes below the box on both sides of the tip. The check compares screenshots with the blur on and
+        // off (a rule of the page) in that band, where they are the same, and inside the box, where they differ. WebKit on
+        // Linux and Windows draws no blur over the canvas, so the second part is only required in Chromium.
+        const band = {};
+        try {
+            const box = await page.evaluate(async renderer => {
+                const t = window.t, features = [];
+                for (let x = -20; x < 20; x++) features.push({type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[x, -20], [x + .5, -20], [x + .5, 20], [x, 20], [x, -20]]]}});
+                t.bandEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:10px;top:10px;width:320px;height:200px;z-index:200;border-radius:12px'}));
+                t.band = t.lib.createMap(t.bandEl, {style: {version: 8, sources: {s: {type: 'geojson', data: {type: 'FeatureCollection', features}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffd000'}}, {id: 'f', type: 'fill', source: 's', paint: {'fill-color': '#0040ff'}}]}, initialView: {center: [0, 0], zoom: 5}, renderer, attribution: false});
+                await t.idle(t.band);
+                const content = document.createElement('div');
+                content.textContent = 'A popup over stripes';
+                t.band.overlay(content, {lngLat: [0.1, 0], popup: true, anchor: 'bottom'});
+                await new Promise(r => requestAnimationFrame(r));
+                // (The popup fades in: the screenshots wait for the end of that animation.)
+                const b = content.closest('.map-jr-popup-content'), r = b.getBoundingClientRect();
+                await Promise.all(b.parentElement.getAnimations({subtree: true}).map(a => a.finished.catch(() => {})));
+                return {x: r.x, y: r.y, w: r.width, h: r.height, side: b.dataset.side};
+            }, renderer);
+            const blur = on => page.evaluate(on => { document.getElementById('t5007')?.remove(); if (!on) document.head.append(Object.assign(document.createElement('style'), {id: 't5007', textContent: '.map-jr-popup-content{backdrop-filter:none!important}'})); return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); }, on);
+            const shot = async () => PNG.sync.read(await page.screenshot({clip: {x: Math.floor(box.x), y: Math.floor(box.y), width: Math.ceil(box.w), height: Math.ceil(box.h)}}));
+            // The largest difference of a channel in rows y0 to y1 of the box, left of the tip and right of it (the tip is in the middle, 8 pixels to each side).
+            const most = (a, b, y0, y1, tip) => {
+                let m = 0;
+                for (let y = y0; y < y1; y++) for (let x = 14; x < a.width - 14; x++) {
+                    if (tip && Math.abs(x - a.width / 2) < 14) continue;
+                    for (let k = 0; k < 3; k++) m = Math.max(m, Math.abs(a.data[(y * a.width + x) * 4 + k] - b.data[(y * a.width + x) * 4 + k]));
+                }
+                return m;
+            };
+            // (The mask of the box waits for a test image: the check reads until both differences are as expected, for at most 5 s.)
+            for (const end = performance.now() + 5000; performance.now() < end;) {
+                await blur(true); const on = await shot();
+                await blur(false); const off = await shot();
+                await blur(true);
+                Object.assign(band, {side: box.side, outside: most(on, off, on.height - 7, on.height - 1, true), inside: most(on, off, 6, on.height - 14, false)});
+                if (band.outside <= 8 && band.inside > 20) break;
+                await new Promise(r => setTimeout(r, 100));
+            }
+        } finally {
+            await page.evaluate(() => { const t = window.t; t.band?.destroy(); t.bandEl?.remove(); document.getElementById('t5007')?.remove(); });
+        }
+        check(`[${renderer}] the blur of a popup stays inside the box and its tip on a map with rounded corners (#5007)`,
+            band.side === 'bottom' && band.outside <= 8 && (band.inside > 20 || browserName !== 'chromium'), JSON.stringify(band));
         // #709: Escape closes a popup of overlay() that has `onClose` and holds the focus. A popup without `onClose` stays open.
         const escape = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
