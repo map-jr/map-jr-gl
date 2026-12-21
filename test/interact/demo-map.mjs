@@ -72,6 +72,43 @@ export default async function demoMap({page, mode, workerCan}) {
     else if (!workerCan || browserName === 'firefox') console.log(`INFO  [worker] not tested in this browser: keeps animating while the main thread is blocked (${frames} frames vs ${shared.mainFrames})`);
     else check('[worker] keeps animating while the main thread is blocked', frames > shared.mainFrames, `${frames} frames vs ${shared.mainFrames} on the main thread`);
 
+    // #4931: while a worker map eases for 6 s, a new worker of the page gets its WebGL context within those 6 s. In Firefox
+    // with software GL the engine of the demo map queued about 300 frames for the GPU in a 6 s ease, and the context of a
+    // new worker came 7 to 23 s after it was asked for, when the GPU had drawn them: a new map waited as long for its
+    // first frame (#4350). The engine now waits for the GPU (`gpuBehind` in engine.ts). (The check asks for a context in
+    // a worker of its own rather than in a new map: the start of a map takes page time, and with CPU_THROTTLE=6 a map
+    // that loads in 0.4 s took 5 to 8 s; the context is what waited.)
+    if (mode === 'worker' && workerCan) {
+        const order = await page.evaluate(async () => {
+            const m = window.map, waitFor = (test, ms) => new Promise(r => { const t0 = performance.now(), poll = () => test() || performance.now() - t0 > ms ? r() : setTimeout(poll, 50); poll(); });
+            // (The ease of the check before can still run: its end must not count as the end of this one.)
+            if (m.isMoving()) await new Promise(r => { m.once('moveend', r); m.stop(); setTimeout(r, 5000); });
+            const before = {center: m.getCenter(), zoom: m.getZoom(), bearing: m.getBearing(), pitch: m.getPitch()};
+            // (The ease of the start view of the demo over Manhattan at zoom 14.3 is one that queued frames; one at zoom 15
+            // queued fewer.)
+            m.jumpTo({center: [-74.0065, 40.7085], zoom: 14.3, bearing: 0, pitch: 0});
+            await waitFor(() => m.areTilesLoaded() && !m.isMoving(), 15000);
+            const t0 = performance.now(), at = {};
+            m.easeTo({center: [-73.99, 40.72], duration: 6000});
+            // (The context is asked for when the ease has drawn two frames.)
+            await new Promise(r => { let n = 0; const f = () => { if (++n >= 2) { m.off('render', f); r(); } }; m.on('render', f); setTimeout(r, 5000); });
+            const ended = new Promise(r => m.once('moveend', () => r(at.moveend = Math.round(performance.now() - t0))));
+            const src = 'onmessage = () => { const gl = new OffscreenCanvas(8, 8).getContext("webgl2"); gl.clear(gl.COLOR_BUFFER_BIT); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); postMessage(0); }';
+            const url = URL.createObjectURL(new Blob([src], {type: 'text/javascript'})), w = new Worker(url);
+            const context = new Promise(r => { w.onmessage = () => r(at.context = Math.round(performance.now() - t0)); });
+            at.asked = Math.round(performance.now() - t0);
+            w.postMessage(0);
+            await Promise.race([Promise.all([ended, context]), new Promise(r => setTimeout(r, 40000))]);
+            w.terminate(); URL.revokeObjectURL(url);
+            m.jumpTo(before);
+            return at;
+        });
+        // (The end is the planned one, 6 s after the start: without the fence the `moveend` of the ease came late too, 15 ms
+        // after the context, at 7.6 and 8.1 s. With CPU_THROTTLE=6 the context came at 2.9 to 4.3 s.)
+        check('[worker] while a worker map eases for 6 s, a new worker of the page gets its WebGL context within those 6 s (#4931, #4350)',
+            order.context !== undefined && order.context < 6000, JSON.stringify(order));
+    }
+
     // #4063: on a slow page (a `render` listener that is busy for 40 ms, about 24 frames per second) the camera of the page
     // follows the drawn picture during a wheel zoom. In each `render` the red circle of the canvas is where `project()`
     // puts its point. With the worker renderer, the `frame` reports of the worker queued up behind the busy listener, so
