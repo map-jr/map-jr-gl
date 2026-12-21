@@ -127,8 +127,11 @@ export class TileBuilder {
             checkEncoded(bytes, MAX_TILE_PIXELS, 'tile', req.url);
             // An image that cannot be decoded would fail again, so it is final, as for a raster tile (#2109).
             // (The error of a page without the means to decode stays as it is.)
-            const px = await decodePixels(bytes, await this.decoder()).catch((e: Error) => {
+            const decoder = await this.decoder();
+            const px = await decodePixels(bytes, decoder).catch((e: Error) => {
                 if (e.message?.startsWith('Elevation tiles need')) throw e;
+                // (The fallback decoder of a worker without `OffscreenCanvas` reads PNG and lossless WebP only. Its failure is the same for each tile of a source, so it has one message, which the engine reports once, #3784.)
+                if (!this.decodeImage && decoder && !e.message?.startsWith('[map-jr-gl]')) throw Object.assign(new Error('Elevation tiles need PNG or lossless WebP in a worker without OffscreenCanvas. Use those formats or pass decodeImage'), {final: true});
                 // (A limit of the server render, E4079, names itself and stays as it is.)
                 if (e.message?.startsWith('[map-jr-gl]')) throw Object.assign(e, {final: true});
                 throw Object.assign(requestError('tile', req.url, __DEV__ ? 'the response is not an image that the browser can decode. Check that the tile URLs of the source give PNG or WebP images.' : 'undecodable image', e), {final: true});

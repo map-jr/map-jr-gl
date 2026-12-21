@@ -10427,12 +10427,11 @@ for (const status of [404, 403, 503]) {
     await page.close();
 }
 // A tile worker without OffscreenCanvas (WebKit on Windows) decodes PNG and lossless WebP elevation tiles itself (#4992), so
-// PNG tiles give no error there. A JPEG tile still cannot be decoded there (#4994): each tile gives one E2106 with its URL
-// and is requested once (#2109). (Before #4992 every tile failed with one message, which the map reported once for the
-// source, #3784; no browser gives that message now.) Only a browser without OffscreenCanvas shows it (`NO_OFFSCREENCANVAS=1`).
+// PNG tiles give no error there. A JPEG tile still cannot be decoded there (#4994): every tile fails with one message, which
+// the map reports once for the source (#3784, #5004), and each tile is requested once (#2109). Only a browser without OffscreenCanvas shows it (`NO_OFFSCREENCANVAS=1`).
 {
     const JPEG_1X1 = '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
-    const names = ['a tile worker without OffscreenCanvas decodes PNG elevation tiles with no error (#4992)', 'a tile worker without OffscreenCanvas gives one E2106 for each JPEG elevation tile, requested once (#4994)'];
+    const names = ['a tile worker without OffscreenCanvas decodes PNG elevation tiles with no error (#4992)', 'a tile worker without OffscreenCanvas gives one E2106 for all the JPEG elevation tiles of a source, each requested once (#3784, #5004)'];
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     try {
         await page.goto(`${origin}/bench`);
@@ -10457,7 +10456,7 @@ for (const status of [404, 403, 503]) {
                 }, prefix);
                 const most = seen.size ? Math.max(...seen.values()) : 0;
                 check(names[i], jpeg
-                    ? seen.size > 1 && most === 1 && errors.length === seen.size && errors.every(e => e.source === 'dem' && e.message.startsWith('[map-jr-gl] E2106 https://map-jr.org/e/2106 source="dem"'))
+                    ? seen.size > 1 && most === 1 && errors.length === 1 && errors[0].source === 'dem' && errors[0].message.startsWith('[map-jr-gl] E2106 https://map-jr.org/e/2106 source="dem"')
                     : seen.size > 1 && errors.length === 0, JSON.stringify({tiles: seen.size, most, errors: errors.slice(0, 2)}));
             }
         } else for (const name of names) skip(name, 'OffscreenCanvas exists in workers');
