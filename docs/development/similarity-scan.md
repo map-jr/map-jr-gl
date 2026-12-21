@@ -82,7 +82,7 @@ that program (#4916).
 
 | Tokens | Map Jr. GL | Other project | Decision |
 |---|---|---|---|
-| 42 | `src/compat/custom-layers.ts:233` (`renderTerrainHeightMap`, #4246) | MapLibre `webgl/draw/draw_terrain.ts:86-89` (`drawTerrainHeightMap`) | Method: the place of a ground tile in `bounds`, the formula that the API defines. #4246 says that the function follows `drawTerrainHeightMap` of MapLibre GL JS 6.21, and the entry for custom layers in `ACKNOWLEDGEMENTS.md` does not name that function yet. |
+| 42 | `src/compat/custom-layers.ts:233` (`renderTerrainHeightMap`, #4246) | MapLibre `webgl/draw/draw_terrain.ts:86-89` (`drawTerrainHeightMap`) | Method: the place of a ground tile in `bounds`, the formula that the API defines. #4246 says that the function follows `drawTerrainHeightMap` of MapLibre GL JS 6.21. Notice added in #5005: the entry for custom layers in `ACKNOWLEDGEMENTS.md` names that function. |
 | 142, 59, 58, 52, 50, 48, 44, 41, 40 | `src/index.ts:3`, `src/maplibre-compat.ts:447-451`, `src/tile-query.ts:8-15`, `src/page/host.ts:20-23`, `src/engine/engine.ts:236`, `:9-10`, `src/vue.ts:11-17`, `src/server.ts:11-13`, `src/tiles/query.ts:1-8` | MapLibre `index.ts`, imports and type declarations | Unrelated: lists of exported and imported names, and the declaration of a type. |
 | 71, 64, 42, 40 | `src/page/mistakes.ts:174-177`, `src/element.ts:26-27`, `src/engine/gl.ts:823` | MapLibre `util/dom.ts:10-17` | Unrelated: lists of names in strings, and the same DOM calls. |
 | 68, 54, 49, 43, 42 | `src/labels/label-shape.ts:14-17`, `src/vue.ts:532-534` | MapLibre `style/style.ts:1588-1599`, `render/image_manager.ts:320-328`, `camera/project_camera.ts:73-79` | Unrelated: object literals that copy fields by name, and lists of property names. |
