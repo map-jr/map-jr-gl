@@ -119,6 +119,8 @@ export type Command =
     | ({type: 'resourceResult'; id: number} & RequestAnswer)
     /** Asks for a `frame` event after each frame that is drawn (for the `render` event of the map). */
     | {type: 'frames'; on: boolean}
+    /** Sends each frame to the page as an `ImageBitmap` (`picture`), which the page shows with the HTML markers of that camera (#4960). */
+    | {type: 'present'; on: boolean}
     /** Asks for a `beforeFrame` event before each frame (images with `render()`, #2128). The frame does not wait for the page. */
     | {type: 'beforeFrames'; on: boolean}
     /** Asks for a `pong` event with the same number: in the next animation frame when the engine has drawn and has no frame planned, otherwise after the next frame that it has drawn to its end. With `now`, an engine that has drawn answers at once (#4393). */
@@ -142,6 +144,8 @@ export type EngineEvent =
         grab?: [number, number, number];
         /** The number of the last command that the engine has applied (see `seq` in map.ts). */
         seq?: number;
+        /** The picture of this frame, while the page shows the frames itself (`present`, #4960). */
+        picture?: ImageBitmap;
         /** The time of the frame at which the animations, and a camera that follows a live point, placed this camera: ms since 1970 by the clock of the system (`Date.now()`), or the time of `setNow` while it is frozen. It is not `performance.timeOrigin` plus the time of the engine: each thread fixes its `timeOrigin` when it starts, so a step of the system clock between the start of the page and the start of a worker makes the two disagree (#4492). */
         at: number}
     | {type: 'idle'; seq: number}
@@ -159,6 +163,8 @@ export type EngineEvent =
     /** The layers that the last style hides, also by a `visibility` expression of the global state. */
     | {type: 'hidden'; layers: string[]}
     | {type: 'frame'}
+    /** A frame that the page shows (`present`) and that moved no camera. Without `picture`, the canvas shows the frames again. */
+    | {type: 'picture'; picture?: ImageBitmap}
     /** `images`: the images that the tiles of the last frame and the patterns of its layers use (an image with `render()` that no layer uses is not rendered, as in MapLibre GL JS; #2236). */
     | {type: 'beforeFrame'; images: string[]}
     /** The tile workers have indexed the data of the last `geojson` command for this source. The page sends the next data then. */
@@ -494,6 +500,8 @@ export class Engine {
     private pictureZoom = NaN;
     private contourWait = false;
     private reportFrames = false;
+    /** The page shows each frame itself: see `present` of `EngineCommand`. 2 until the first frame after it was turned off. */
+    private present: boolean | 2 = false;
     private preFrames = false;
     /** The images that the last `beforeFrame` event named. */
     private preImages: string[] = [];
@@ -1662,6 +1670,7 @@ export class Engine {
                 for (const face of this.faces) ((globalThis as any).fonts ?? (globalThis as any).document?.fonts).delete(face);
                 return;
             case 'frames': this.reportFrames = c.on; break;
+            case 'present': this.present = c.on || !!this.present && 2; break;
             case 'now': this.frozen = c.at === null ? null : c.at - Date.now() + performance.now(); break;
             case 'beforeFrames': this.preFrames = c.on; break;
             case 'ping':
@@ -3099,16 +3108,32 @@ export class Engine {
             // terrain around a camera in the wrong place; #2589.)
             terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!, noSkirt: this.noSkirt} : undefined});
 
-        if (cameraChanged || animating !== this.moving || proposed || this.easeSent) {
-            this.lastCamera = camera; this.easeSent = false;
-            this.moving = animating;
-            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, follow: this.followOnly || undefined, tiles: complete && !this.spritePending && !this.atlas.loading, seq: this.seq, at: Date.now() - performance.now() + (frozen ?? now),
-                grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
-        }
         const labelWork = fading || this.placeDirty || !!this.placeJob;
         const busy = animating && !this.followOnly || labelWork && !this.followOnly || clockAt < this.transitionEnd || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || this.meshBehind || !!terrain && (this.demLoading || !this.terrainCode && !!this.terrainPart) || centreWaits;
         // (The first `idle` that reaches the page does not wait for the camera to settle: MapLibre GL JS fires `load` and `idle` while the page moves the camera in each frame, #4477. In a worker a jump of the page can come before the task of `send` and cancel it: the next frame sends it, #4543.)
         const idle = complete && !busy && (!settling || !this.idleSent) && !this.spritePending && !this.contourWait && !this.atlas.loading;
+
+        // While the page has HTML markers, it shows each frame itself, in the same frame of the page as the markers that it
+        // places from the camera of this frame (#4960): an `OffscreenCanvas` of a worker goes to the screen on its own, and
+        // the markers trailed the map by a frame. The blob of `toBlob` is copied first: the bitmap is copied when
+        // `convertToBlob` is called, before the drawing buffer goes to the page and is cleared. (WebKit gives blank pixels
+        // for the canvas of the page whose control went to a worker; #965.)
+        const lost = this.renderer.gl.isContextLost(), canvas = this.canvas as OffscreenCanvas;
+        if (!lost) for (const c of this.shots.splice(0)) canvas.convertToBlob({type: c.mime, quality: c.quality})
+            .then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: '[map-jr-gl] E44 toBlob(): the browser could not encode the image as ' + c.mime + '. ' + err}));
+        // A frame of the map at rest goes to the canvas too, as a copy, so that a read of the canvas gets it.
+        const show = this.present === true && !hold && !lost && !!canvas.transferToImageBitmap;
+        if (show && idle) createImageBitmap(canvas).then(picture => this.emit({type: 'picture', picture}), () => {});
+        let picture = show && !idle ? canvas.transferToImageBitmap() : undefined;
+        if (this.present === 2 && !hold) { this.present = false; this.emit({type: 'picture'}); }
+        if (cameraChanged || animating !== this.moving || proposed || this.easeSent) {
+            this.lastCamera = camera; this.easeSent = false;
+            this.moving = animating;
+            this.emit({type: 'camera', picture, lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, follow: this.followOnly || undefined, tiles: complete && !this.spritePending && !this.atlas.loading, seq: this.seq, at: Date.now() - performance.now() + (frozen ?? now),
+                grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
+            picture = undefined;
+        }
+        if (picture) this.emit({type: 'picture', picture});
         // (The frame for the map at rest comes when the 200 ms are over, not 200 ms after this frame.)
         if (settling && !busy) setTimeout(() => this.repaint(), 200 - (began - this.cameraMovedAt));
         // (Also after a follow: its frames keep the map idle, so the timer is not one for each frame.)
@@ -3120,15 +3145,11 @@ export class Engine {
         // and not while the context is lost, because a context can be lost with no event.
         // A frame of the hold of 3D terrain or of a new style (`hold`) draws nothing and keeps the old picture: as in MapLibre GL JS, `render`
         // comes only for a frame that was drawn (#3946). The map is busy during the hold, so it is not idle either.
-        if (!this.renderer.gl.isContextLost()) {
+        if (!lost) {
             if (!hold && (this.reportFrames || !this.drew)) { this.drew = true; this.emit({type: 'frame'}); }
             // (The answer to `ping`: this worker still takes messages and still draws. An answer from the hold before the
             // first frame says so, and the watch of the page then waits longer for that frame; #4836.)
             this.pong(hold && !this.drew);
-            // (The bitmap is copied when `convertToBlob` is called, before the drawing buffer goes to the page and is cleared.
-            // WebKit gives blank pixels for the canvas of the page whose control went to a worker; #965.)
-            for (const c of this.shots.splice(0)) (this.canvas as OffscreenCanvas).convertToBlob({type: c.mime, quality: c.quality})
-                .then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: '[map-jr-gl] E44 toBlob(): the browser could not encode the image as ' + c.mime + '. ' + err}));
         }
         // In a worker, the frame of the `OffscreenCanvas` goes to the page at the end of this task, so `idle` goes in a task
         // after it (#555), or from the next frame that the engine asks for before that task. It does not wait for the next

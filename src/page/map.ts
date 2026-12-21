@@ -648,6 +648,7 @@ export class Map {
                 this.canvas.replaceWith(fresh);
                 for (const fn of this.inputCleanup.splice(0)) fn();
                 this.canvas = fresh;
+                this.picture?.remove(); this.picture = undefined;
                 // (The input listens again at once: a click while the engine chunk loads is not lost. The commands that it sends wait in the queue.)
                 this.bindInput();
                 // The commands that the page sent so far went to the worker, which does not answer them. Until the new
@@ -755,6 +756,7 @@ export class Map {
             const fresh = this.canvas.cloneNode() as HTMLCanvasElement, tr = this.tr;
             this.canvas.replaceWith(fresh);
             this.canvas = fresh;
+            this.picture?.remove(); this.picture = undefined;
             // (The input listens again at once: a click while the new engine starts is not lost. The constructor binds it for the first start; #4721.)
             this.bindInput();
             this.options = {...this.options, style: this.rawStyle, center: [tr.lng, tr.lat], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, ...(main && {renderer: 'main' as const})};
@@ -937,6 +939,7 @@ export class Map {
         this.limits();
         if (this.rulesSent) this.sendRequestRules();
         if (this.wantsFrames) this.post({type: 'frames', on: true});
+        if (this.presenting) this.post({type: 'present', on: true});
         if (this.wantsTiles) this.post({type: 'tileLoads', on: true});
         if (this.beforeFrame) this.post({type: 'beforeFrames', on: true});
         if (this.videos) this.videos.frame();
@@ -1055,6 +1058,37 @@ export class Map {
     private held: {from: number; at?: [number, number]; start?: [number, number]; x?: number; y?: number; t: number; pend?: [number, number]; next?: [number, number]; loop?: boolean} | null = null;
     /** @internal What places the HTML markers and popups of this map (see `held`). */
     readonly overlays = new Set<() => void>();
+    /**
+     * While the map has an HTML marker or popup, the engine in a worker sends each frame as an `ImageBitmap` with the camera
+     * of that frame, and the page shows it in the canvas `picture`, over the canvas of the worker, in the same task in which
+     * it places the markers from that camera (#4960). The frame of an `OffscreenCanvas` goes to the screen on its own, and
+     * the markers, placed from the camera that the engine reports after its frame, trailed the map by a frame in each
+     * motion but a flat drag. The picture shows a frame later than the canvas would.
+     */
+    private presenting = false;
+    private picture?: HTMLCanvasElement;
+    /** @internal An overlay was added or removed. */
+    overlaysChanged() {
+        const on = this.overlays.size > 0;
+        if (on !== this.presenting) { this.presenting = on; this.post({type: 'present', on}); }
+    }
+    private showPicture(p?: ImageBitmap) {
+        let c = this.picture;
+        // (The engine has drawn into its canvas again: that frame shows before the picture goes.)
+        if (!p) { this.picture = undefined; if (c) requestAnimationFrame(() => c!.remove()); return; }
+        if (this.removed) return p.close();
+        if (!c) {
+            c = this.picture = document.createElement('canvas');
+            c.setAttribute('aria-hidden', 'true');
+            this.canvas.after(c);
+        }
+        // (The canvas shows a picture in its own size, as the canvas of the worker shows a frame: see `object-fit` in the constructor.)
+        if (c.width !== p.width || c.height !== p.height) Object.assign(c, {width: p.width, height: p.height});
+        c.getContext('bitmaprenderer')!.transferFromImageBitmap(p);
+        // (It has the size, the place and the visibility of the canvas, and the input goes to the canvas below it.)
+        const css = this.canvas.style.cssText + ';pointer-events:none';
+        if (c.style.cssText !== css) c.style.cssText = css;
+    }
     /** The `idle` report of the worker that waited for the page to show its frame (see `onEngineEvent`). */
     private shown?: EngineEvent;
     /** The size of the drawing buffer after the last resize, as the engine reports it, and the time until which an `idle` waits for the canvas to have it (see `onEngineEvent`). */
@@ -1073,7 +1107,9 @@ export class Map {
         if (__DEV__ && e.type !== 'camera' && e.type !== 'heights' && e.type !== 'result') this.note('engine: ' + e.type, e.type === 'pong' ? e.n : e.type === 'idle' ? {seq: e.seq, expected: this.seq} : e.type === 'frame' ? {first: !this.drew} : e.type === 'error' ? e.message : undefined);
         // (Each message after `context` comes from an engine that has its context.)
         this.contextWait = e.type === 'context';
-        if (e.type === 'camera') {
+        if (e.type === 'picture') this.showPicture(e.picture);
+        else if (e.type === 'camera') {
+            if (e.picture) this.showPicture(e.picture);
             // Compared with the last camera that the engine reported, not with `this.tr`: jumpTo writes `this.tr` in advance.
             const was = this.seen ?? this.tr, late = (e.seq ?? Infinity) <= this.axesEnded, zoomed = e.zoom !== was.zoom && !late;
             const turned = e.bearing !== was.bearing && !late, tilted = e.pitch !== was.pitch && !late, rolled = e.roll !== was.roll && !late;
@@ -1090,7 +1126,7 @@ export class Map {
             // (During a drag the engine's report can be older than the last pointer move that the page has already applied.)
             const h = this.held;
             if (h && e.grab && e.grab[2] >= h.from) h.at = [e.grab[0], e.grab[1]];
-            if (h?.at && h.x !== undefined && !this.tr.heightAt && !this.tr.globeness && performance.now() - h.t < 100) this.tr.setLocationAt(h.at[0], h.at[1], h.x, h.y!);
+            if (h?.at && h.x !== undefined && !this.presenting && !this.tr.heightAt && !this.tr.globeness && performance.now() - h.t < 100) this.tr.setLocationAt(h.at[0], h.at[1], h.x, h.y!);
             // (A move that only follows a live point keeps the map loaded and idle, #1870.)
             this._followMoving = !!e.follow;
             // (As in MapLibre GL JS, a camera that needs no new tile keeps `loaded()` true: after only jumps and new data since the last `idle`, the report of the frame says so, #4431.)
@@ -1181,7 +1217,7 @@ export class Map {
             if (this.renderer === 'worker' && this.shown !== e) {
                 if (!this.tilesLoaded) this.firstRead();
                 let done = false;
-                const c = this.canvas;
+                const c = this.picture ?? this.canvas;
                 const go = () => {
                     if (done || this.removed) { done = true; return; }
                     const b = this.buffer;
@@ -3224,7 +3260,7 @@ export class Map {
                 // (Not on the globe: there each move turns the globe from the last pointer, and the page waits for the engine's camera.)
                 // (The main renderer keeps `held` too, for the release: its engine reports a move in the next frame, see `up`.)
                 const h = seq === undefined || this.tr.heightAt ? null : this.held ??= {from: seq, t: 0, start: this.tr.unproject(p.x - dx, p.y - dy)};
-                if (h && this.renderer === 'worker') {
+                if (h && this.renderer === 'worker' && !this.presenting) {
                     // The worker draws a move in the frame after the one in which the page receives it: the page places
                     // the markers for each move one frame later too.
                     h.pend = [p.x, p.y];
@@ -3498,7 +3534,7 @@ export class Map {
         if (this.ready) this.send({type: 'destroy'});
         const workers = this.workers;
         setTimeout(() => { for (const w of workers) w.terminate(); }, 100);
-        this.canvas.remove();
+        this.canvas.remove(); this.picture?.remove();
         this.unavailable?.remove();
         this.listeners = {};
     }

@@ -70,6 +70,7 @@ abstract class Overlay extends Evented {
         map.on('resize', this.update);
         map.on('remove', this.left);
         map.overlays.add(this.update);
+        map.overlaysChanged();
         this.update();
     }
     /** The host fires `_locale` when `locale` of the description changes (#748). */
@@ -80,6 +81,7 @@ abstract class Overlay extends Evented {
         this.map?.off('resize', this.update);
         this.map?.off('remove', this.left);
         this.map?.overlays.delete(this.update);
+        this.map?.overlaysChanged();
         this.el.remove();
         this.map = undefined;
     }

@@ -29,7 +29,7 @@ export {VARIANT} from './style/markers.ts';
 export {BASELINE, EM, RTL, RUNS, UPRIGHT, graphemes} from './labels/text.ts';
 
 /** One worker script, two roles: a tile parser, or the host of the whole rendering engine. */
-const scope = self as unknown as {onmessage: ((e: MessageEvent) => void) | null; postMessage(m: unknown): void; importScripts(url: string): void; MapJrPart?: {v?: string}};
+const scope = self as unknown as {onmessage: ((e: MessageEvent) => void) | null; postMessage(m: unknown, transfer?: Transferable[]): void; importScripts(url: string): void; MapJrPart?: {v?: string}};
 
 /**
  * Loads a part from the URL that the page gave (`partUrls` in loader.ts). The file is fetched and run from a blob,
@@ -174,13 +174,16 @@ scope.onmessage = e => {
         // (#4457, #4480). The `frame` of the new frame waits for the answer as usual (`frames`), so that the page never has
         // more than one `frame` without an answer. The messages that wait (`wait`) start with a `frame`, and a timer whose
         // list `ahead` has already posted posts nothing.
-        let engine: Engine, frames = 0, drawn = 0, wait: object[] = [], sent = 0, lag: number;
-        const flush = (q = wait) => q == wait && (wait = [], sent = Date.now(), q.map(ev => scope.postMessage(ev)));
-        const emit = (ev: {type: string}) => {
+        type Ev = {type: string; picture?: ImageBitmap};
+        let engine: Engine, frames = 0, drawn = 0, wait: Ev[] = [], sent = 0, lag: number;
+        // (The picture of a frame that the page shows itself goes with its event: #4960.)
+        const post = (ev: Ev) => scope.postMessage(ev, ev.picture ? [ev.picture] : []);
+        const flush = (q = wait) => q == wait && (wait = [], sent = Date.now(), q.map(post));
+        const emit = (ev: Ev) => {
             if (ev.type == 'idle') seen();
             if (ev.type == 'frame' && frames++) frames = 2;
             else if (wait.length || ev.type == 'frame' && drawn++) { if (wait.push(ev) < 2) setTimeout(flush, 0, wait); }
-            else { if (ev.type == 'frame') sent = Date.now(); scope.postMessage(ev); }
+            else { if (ev.type == 'frame') sent = Date.now(); post(ev); }
             // (The engine draws no frame until the page has answered this one, #4457.)
             if (ev.type == 'frame' && engine) engine.held = true;
         };
