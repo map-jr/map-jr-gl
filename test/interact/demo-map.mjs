@@ -123,6 +123,41 @@ export default async function demoMap({page, mode, workerCan}) {
     else if (!workerCan || browserName === 'firefox') console.log(`INFO  [worker] not tested in this browser: keeps animating while the main thread is blocked (${frames} frames vs ${shared.mainFrames})`);
     else check('[worker] keeps animating while the main thread is blocked', frames > shared.mainFrames, `${frames} frames vs ${shared.mainFrames} on the main thread`);
 
+    // #4931: a worker map that starts while another worker map eases gets its context and loads before the ease ends. In
+    // Firefox with software GL the engine of the demo map queued about 300 frames for the GPU in a 6 s ease, and a new map
+    // of the page got its context 14 to 23 s after its start, when the GPU had drawn them (#4350). The engine now waits for
+    // the GPU (`gpuBehind` in engine.ts).
+    if (mode === 'worker' && workerCan) {
+        const order = await page.evaluate(async () => {
+            const m = window.map, waitFor = (test, ms) => new Promise(r => { const t0 = performance.now(), poll = () => test() || performance.now() - t0 > ms ? r() : setTimeout(poll, 50); poll(); });
+            // (The ease of the check before can still run: its end must not count as the end of this one.)
+            if (m.isMoving()) await new Promise(r => { m.once('moveend', r); m.stop(); setTimeout(r, 5000); });
+            const before = {center: m.getCenter(), zoom: m.getZoom(), bearing: m.getBearing(), pitch: m.getPitch()};
+            // (The ease of the start view of the demo over Manhattan at zoom 14.3 is one that queued frames; at zoom 15 the
+            // new map loaded 2.4 s after its start without the fence, before the end of the ease.)
+            m.jumpTo({center: [-74.0065, 40.7085], zoom: 14.3, bearing: 0, pitch: 0});
+            await waitFor(() => m.areTilesLoaded() && !m.isMoving(), 15000);
+            const t0 = performance.now(), at = {};
+            m.easeTo({center: [-73.99, 40.72], duration: 6000});
+            // (The new map starts when the ease has drawn two frames.)
+            await new Promise(r => { let n = 0; const f = () => { if (++n >= 2) { m.off('render', f); r(); } }; m.on('render', f); setTimeout(r, 5000); });
+            const ended = new Promise(r => m.once('moveend', () => r(at.moveend = Math.round(performance.now() - t0))));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:10000'}));
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const n = new mod.Map({container: el, renderer: 'worker', attributionControl: false, center: [10, 50], zoom: 11,
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#08f'}}]}});
+            const loaded = new Promise(r => n.once('load', () => r(at.load = Math.round(performance.now() - t0))));
+            at.started = Math.round(performance.now() - t0);
+            await Promise.race([Promise.all([ended, loaded]), new Promise(r => setTimeout(r, 40000))]);
+            n.remove(); el.remove();
+            m.jumpTo(before);
+            return at;
+        });
+        // (The ease is the measure: its end came 2.9 s late in one run without the fence, as its frames waited for the GPU too.)
+        check('[worker] a worker map that starts while another worker map eases loads within the 6 s of the ease (#4931, #4350)',
+            order.load !== undefined && order.load < 6000, JSON.stringify(order));
+    }
+
     // #4063: on a slow page (a `render` listener that is busy for 40 ms, about 24 frames per second) the camera of the page
     // follows the drawn picture during a wheel zoom. In each `render` the red circle of the canvas is where `project()`
     // puts its point. With the worker renderer, the `frame` reports of the worker queued up behind the busy listener, so
