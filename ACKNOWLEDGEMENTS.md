@@ -161,6 +161,8 @@ BSD-3-Clause.
   `src/geo/projection/mercator_transform.ts`, `src/webgl/context.ts`, BSD-3-Clause): the values that `render` gets,
   the GL state before the code of the layer, and the names of the functions of the shader prelude for the Mercator
   projection. `MercatorCoordinate` follows `src/geo/mercator_coordinate.ts` and uses the same radius of the earth.
+  `renderTerrainHeightMap` follows `drawTerrainHeightMap` of MapLibre GL JS 6.21 (`src/webgl/draw/draw_terrain.ts`,
+  BSD-3-Clause): the place of each ground tile in `bounds`, and the heights times the exaggeration in red.
   The code is new.
 - The cut of fills and lines for the globe (`src/tiles/subdivide.ts`) follows the subdivision of MapLibre GL JS 6.17
   (`src/render/subdivision.ts`, BSD-3-Clause): the triangles of a polygon are clipped to the cells of a grid and share
@@ -202,6 +204,9 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
 - [Material Symbols](https://github.com/google/material-design-icons) (Apache-2.0, Google): the button of the
   compact attribution of the main API draws the icon "info i" (rounded). Its path is copied unchanged, in the form
   on a grid of 24 by 24 units. The license text is in `THIRD-PARTY-LICENSES.md`.
+- The [Unicode Character Database](https://www.unicode.org/ucd/) (Unicode License v3, Unicode, Inc.): the ranges of
+  the bidirectional classes in `src/labels/text.ts` (`bidiClass`) are derived from `DerivedBidiClass.txt` of Unicode 17
+  (#4834). The license text is in `THIRD-PARTY-LICENSES.md`.
 
 ## Methods from other projects
 

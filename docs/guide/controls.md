@@ -461,7 +461,8 @@ attribution, the scale bar and the popup.
 | `--map-control-radius` | The radius of the corners of a group of buttons | half of `--map-control-size` |
 | `--map-control-focus` | The color of the outline of the button that has the keyboard focus | `#2f7fd1` |
 | `--map-attribution-background` | The background of the attribution and the scale bar | as the controls |
-| `--map-popup-background` | The background of a popup | white at `.65`, dark `rgb(43 43 43)` at `.55` |
+| `--map-popup-opacity` | The opacity of the background of a popup, from 0 to 1 (main API only) | `.85`, dark `.8` |
+| `--map-popup-background` | The background of a popup | white at `.85`, dark `rgb(43 43 43)` at `.8` |
 | `--map-popup-color` | The text of a popup | `#222`, dark `#e6e6e6` |
 
 The defaults in the table are those of the main API. The dark values apply while the
