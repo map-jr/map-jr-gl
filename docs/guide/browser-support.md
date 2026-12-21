@@ -40,7 +40,7 @@ The worker renderer draws the map in a worker, and the main-thread renderer draw
 
 | Feature | What it needs | Without it |
 |---|---|---|
-| Worker renderer | `transferControlToOffscreen` on a canvas, and WebGL2 in a worker | The map draws on the main thread. |
+| Worker renderer | `transferControlToOffscreen` on a canvas, `OffscreenCanvas` on the page, and WebGL2 in a worker | The map draws on the main thread. |
 | Main-thread renderer | WebGL2 on the page | The container shows "This browser cannot show the map." (a bar over the first view, when the page has one). |
 | Tile workers | A page that is allowed to start workers | The map builds the tiles on the main thread and writes a warning. |
 | Elevation tiles (3D terrain, hillshade, color-relief, contours) | `OffscreenCanvas` in a worker | The tile workers load one more file, `map-jr-gl-worker-webp.js`, which decodes PNG and lossless WebP. An elevation tile in another format gives an `error` event, and the map draws no heights from it. |

@@ -1204,9 +1204,9 @@ See [Browser support](guide/browser-support.md) for what was seen in which brows
 - **The page file and the worker file must be of one version.** The build puts the version of `package.json` into
   both (`__VERSION__`). The worker sends its version with its first message, and the page warns once when the two
   differ (`workerReady` in `src/page/loader.ts`).
-- **Worker rendering** needs `transferControlToOffscreen` and WebGL2 in a worker. Where one is missing, the map
-  renders on the main thread. WebKit on Linux and Windows (the builds that Playwright uses) is such a case; Safari
-  on macOS and iOS can render in a worker.
+- **Worker rendering** needs `transferControlToOffscreen`, `OffscreenCanvas` on the page and WebGL2 in a worker.
+  Where one is missing, the map renders on the main thread. WebKit on Linux and Windows (the builds that Playwright
+  uses) is such a case; Safari on macOS and iOS can render in a worker.
 - **The worker is the default renderer in every browser, Safari included.** Measured on an iPhone and on an Apple
   M4 on 2026-11-12, the worker and the main thread draw the same frames (60 and 120 per second), and the worker
   keeps the page thread free. On virtual macOS machines WebKit drew 6 to 14% fewer frames in a worker with 3D
