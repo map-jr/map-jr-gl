@@ -1827,7 +1827,10 @@ export class GLRenderer {
                 for (const id of this.globe.tiles) {
                     const px = 512 * 2 ** (Z - id.z), uu = u ?? place!(one, [px / EXTENT, 0, 0, 0, px / EXTENT, 0, id.x * px, id.y * px, 1])!;
                     this.placeTile(uu, id, tr.tileMatrix4(id));
-                    gl.uniform4f(uu.u_clip, -EXTENT, 0, 2 * EXTENT, EXTENT);
+                    // (The clip is wider than the tile on each side: the grid ends at the edges of the tile, and v_tile there
+                    // can be a little outside it. A clip at 0 and EXTENT discarded such pixels on the seam between tiles in
+                    // Firefox and WebKit on Linux, #2873.)
+                    gl.uniform4f(uu.u_clip, -EXTENT, -EXTENT, 2 * EXTENT, 2 * EXTENT);
                     this.globeCode!.drawGrid.call(this, id, keys, true, !place && c[3] >= 1);
                 }
                 continue;
@@ -2018,7 +2021,7 @@ export class GLRenderer {
                 const m = moveTile(it, tx, ty), sh = shiftBy(it, tx, ty), ranges = inView(b, m, b.type === 'line' ? reachOf(L, b) / it.scale : 0, b.lift ? Math.max(hb[0], hb[1]) : undefined);
                 if (ranges && !ranges.length) { const of = (outside ??= new Map()).get(it); if (of) of.add(b); else outside.set(it, new Set([b])); continue; }
                 const pat = (b.type === 'line' || extrude) && !!(L.p.pattern.dd || L.p.pattern.eval(zoom));
-                const u = use(b.type === 'extrusion' ? pat ? 'extrusionPattern' : 'extrusion' : b.type !== 'line' ? b.type : L.steps ? 'lineStep' : pat ? 'linePattern' : 'line');
+                const u = use(b.type === 'extrusion' ? pat ? 'extrusionPattern' : 'extrusion' : b.type !== 'line' ? b.type : pat ? 'linePattern' : L.steps ? 'lineStep' : 'line');
                 if (extrude || b.type === 'circle' && s.terrain || raised === 'ground') this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
                 if (first) {
                     first = false;
@@ -2069,10 +2072,11 @@ export class GLRenderer {
                         gl.uniform1f(u.u_dashOffset, L.p.dashOffset.dd ? 0 : L.p.dashOffset.eval(zoom));
                         const cap = L.p.cap.dd ? 'butt' : L.p.cap.eval(zoom);
                         gl.uniform1i(u.u_cap, cap === 'round' ? 1 : 0);
-                        // (u_patSize.x is 1 for a pattern, whose images are in the table of each batch, and -1 for a gradient.)
+                        // (u_patSize.x is 1 for a pattern, whose images are in the table of each batch, and -1 for a gradient.
+                        // As in MapLibre GL JS, line-pattern wins over line-gradient, #4918.)
                         const name = L.p.pattern.dd ? '' : L.p.pattern.eval(zoom), img = name ? s.icon?.(name) : undefined;
-                        gl.uniform2f(u.u_patSize, L.ramp && !L.p.pattern.dd ? -1 : img || L.p.pattern.dd ? 1 : 0, 1);
-                        if (L.ramp) {
+                        gl.uniform2f(u.u_patSize, img || L.p.pattern.dd ? 1 : L.ramp ? -1 : 0, 1);
+                        if (L.ramp && !pat) {
                             if (L.steps) { gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.rampTexture(L.steps)); gl.uniform1i(u.u_stops, 3); }
                             gl.activeTexture(gl.TEXTURE0);
                             gl.bindTexture(gl.TEXTURE_2D, this.rampTexture(L.ramp));

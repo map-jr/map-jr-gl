@@ -3,6 +3,7 @@
 // docs/development.md).
 import {browser, check, skip, origin} from './setup.mjs';
 import {browserName, noWorkerRender} from '../launch.mjs';
+import {PNG} from 'pngjs';
 
 export default async function linesPatterns({page, mode, decodes, canWorker}) {
     // #1698: line-gradient on a GeoJSON source is drawn whether `lineMetrics` is true, false or missing (the library
@@ -55,6 +56,39 @@ export default async function linesPatterns({page, mode, decodes, canWorker}) {
         });
         check('[main] compat: line-gradient draws a line-opacity from a property, 0.2 and 1, for each line (#3242)',
             r.faint[0] > 240 && Math.abs(r.faint[1] - 204) < 20 && r.solid[0] > 240 && r.solid[1] < 20, JSON.stringify(r));
+    }
+    // #4918: a line with line-gradient and a constant line-pattern draws the pattern, as MapLibre GL JS does (its program
+    // `linePattern` wins whenever line-pattern is set), with an image of the sprite and with an added image, and also
+    // with a `step` gradient. The gradient is red, the image of the sprite green and the added image blue. Without the
+    // fix the sprite image and the step gradient drew red or white, and the added image white.
+    {
+        const sheet = new PNG({width: 16, height: 16});
+        for (let i = 0; i < 16 * 16 * 4; i += 4) sheet.data.set([0, 255, 0, 255], i);
+        const sheetPng = PNG.sync.write(sheet), sheetJson = JSON.stringify({g: {x: 0, y: 0, width: 16, height: 16, pixelRatio: 1}});
+        await page.route('**/sprite-4918*', r => r.fulfill(r.request().url().endsWith('.json') ? {status: 200, contentType: 'application/json', body: sheetJson} : {status: 200, contentType: 'image/png', body: sheetPng}));
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:100px'}));
+            const smooth = ['interpolate', ['linear'], ['line-progress'], 0, '#f00', 1, '#f00'], step = ['step', ['line-progress'], '#f00', 0.5, '#f00'];
+            for (const [key, image, gradient] of [['sprite', 'g', smooth], ['added', 'b', smooth], ['step', 'b', step]]) {
+                const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sprite: location.origin + '/sprite-4918',
+                    sources: {l: {type: 'geojson', lineMetrics: true, data: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-20, 0], [20, 0]]}}}}, layers: [
+                        {id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 'g', type: 'line', source: 'l', paint: {'line-width': 12, 'line-gradient': gradient, 'line-pattern': image}}]}});
+                const data = new Uint8Array(16 * 16 * 4);
+                for (let i = 0; i < data.length; i += 4) data.set([0, 0, 255, 255], i);
+                m.addImage('b', {width: 16, height: 16, data});
+                await new Promise(res => { m.once('idle', res); setTimeout(res, 10000); });
+                const cv = m.getCanvas(), c = Object.assign(document.createElement('canvas'), {width: cv.width, height: cv.height}).getContext('2d');
+                await new Promise(res => { m.once('render', () => { c.drawImage(cv, 0, 0); res(); }); m.triggerRepaint(); setTimeout(res, 5000); });
+                out[key] = [...c.getImageData(cv.width >> 1, cv.height >> 1, 1, 1).data.slice(0, 3)];
+                m.remove();
+            }
+            el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] compat: a line with line-gradient and a constant line-pattern draws the pattern, of the sprite and added (#4918)`,
+            r.sprite?.[1] > 200 && r.sprite[0] < 60 && r.added?.[2] > 200 && r.added[0] < 60 && r.step?.[2] > 200 && r.step[0] < 60, JSON.stringify(r));
     }
     // #1949: with line-gap-width and line-blur, the inner edge of the gap fades as the outer edge does, as in MapLibre
     // GL JS. A gap of 10 px, a width of 6 px and a blur of 4 px fade the inner edge from 0.5 px to 5.5 px from the middle.

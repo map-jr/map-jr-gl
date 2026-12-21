@@ -1241,7 +1241,7 @@ for (const renderer of renderers) {
         // the image in the `render` event of its own frame, with the main renderer and with the worker. The fill, the line and the
         // circle share a map; the hillshade has a map of its own, because it covers the world. The world is 512 px at zoom 0 in a
         // view of 600 by 400 px, so that the corners of the view are outside the world, where the background is not drawn (alpha 0), as in `identity` (#2796).
-        const flatName = `[${renderer}] flat projections: a fill, a line, a circle and a hillshade are drawn where project() puts them, in equal-earth and in equirectangular (#2978)`;
+        const flatName = `[${renderer}] flat projections: a fill, a line, a circle, an icon, a text label and a hillshade are drawn where project() puts them, in equal-earth and in equirectangular (#2978)`;
         if (!decodes || !drawsInWorker) skip(flatName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
         else {
         const flat = await page.evaluate(async renderer => {
@@ -1250,7 +1250,10 @@ for (const renderer of renderers) {
             const data = {type: 'FeatureCollection', features: [
                 feature({type: 'Polygon', coordinates: [[[-60, -20], [60, -20], [60, 20], [-60, 20], [-60, -20]]]}, {k: 'fill'}),
                 feature({type: 'LineString', coordinates: [[-80, 55], [-40, 55], [0, 55], [40, 55], [80, 55]]}, {k: 'line'}),
-                feature({type: 'Point', coordinates: [120, -45]}, {k: 'circle'})]};
+                feature({type: 'Point', coordinates: [120, -45]}, {k: 'circle'}),
+                feature({type: 'Point', coordinates: [-120, 30]}, {k: 'icon'}),
+                feature({type: 'Point', coordinates: [100, 30]}, {k: 'text'})]};
+            const square = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" fill="#ff8000"/></svg>';
             const bgColor = '#ffffff';
             const dem = document.createElement('canvas'); dem.width = dem.height = 256;
             const g = dem.getContext('2d');
@@ -1258,20 +1261,24 @@ for (const renderer of renderers) {
             const layers = {
                 shapes: [{id: 'f', type: 'fill', source: 'g', filter: ['==', ['get', 'k'], 'fill'], paint: {'fill-color': '#ff0000', 'fill-antialias': false}},
                     {id: 'l', type: 'line', source: 'g', filter: ['==', ['get', 'k'], 'line'], paint: {'line-color': '#0000ff', 'line-width': 10}},
-                    {id: 'c', type: 'circle', source: 'g', filter: ['==', ['get', 'k'], 'circle'], paint: {'circle-color': '#00c000', 'circle-radius': 12}}],
+                    {id: 'c', type: 'circle', source: 'g', filter: ['==', ['get', 'k'], 'circle'], paint: {'circle-color': '#00c000', 'circle-radius': 12}},
+                    {id: 'si', type: 'symbol', source: 'g', filter: ['==', ['get', 'k'], 'icon'], layout: {'icon-image': 'sq', 'icon-allow-overlap': true}},
+                    {id: 'st', type: 'symbol', source: 'g', filter: ['==', ['get', 'k'], 'text'], layout: {'text-field': 'MMMM', 'text-size': 24, 'text-allow-overlap': true}, paint: {'text-color': '#000000'}}],
                 relief: [{id: 'h', type: 'hillshade', source: 'dem', paint: {'hillshade-shadow-color': '#000000', 'hillshade-highlight-color': '#000000', 'hillshade-accent-color': '#000000', 'hillshade-exaggeration': 1}}]};
             for (const type of ['equal-earth', 'equirectangular']) for (const what of ['shapes', 'relief']) {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
                 const style = {version: 8, sources: what === 'shapes' ? {g: {type: 'geojson', data}} : {dem: {type: 'raster-dem', tiles: [dem.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 0}},
                     layers: [{id: 'bg', type: 'background', paint: {'background-color': bgColor}}, ...layers[what]]};
-                const host = t.lib.createMap(el, {style, projection: {type}, initialView: {center: [0, 0], zoom: 0}, renderer, attribution: false});
+                const host = t.lib.createMap(el, {style, projection: {type}, initialView: {center: [0, 0], zoom: 0}, renderer, attribution: false, ...what === 'shapes' ? {images: {sq: square}} : {}});
                 try {
                     await t.idle(host);
                     const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
                     c.drawImage(bmp, 0, 0);
+                    // The count of black pixels of the label in a window of 80 by 40 CSS px around its point.
+                    const ink = lngLat => { const p = host.project(lngLat), w = Math.round(80 * bmp.width / 600), h = Math.round(40 * bmp.width / 600), d = c.getImageData(Math.round(p.x * bmp.width / 600) - w / 2, Math.round(p.y * bmp.width / 600) - h / 2, w, h).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 80 && d[i + 1] < 80 && d[i + 2] < 80 && d[i + 3] > 200) n++; return n; };
                     const k = bmp.width / 600, px = lngLat => { const p = host.project(lngLat); return [...c.getImageData(Math.round(p.x * k), Math.round(p.y * k), 1, 1).data]; };
                     const corner = [...c.getImageData(2, 2, 1, 1).data];
-                    if (what === 'shapes') out[type + ' shapes'] = {fill: px([0, 0]), line: px([0, 55]), circle: px([120, -45]), between: px([0, 38]), corner};
+                    if (what === 'shapes') out[type + ' shapes'] = {fill: px([0, 0]), line: px([0, 55]), circle: px([120, -45]), icon: px([-120, 30]), ink: ink([100, 30]), between: px([0, 38]), corner};
                     else {
                         const d = c.getImageData(0, 0, bmp.width, bmp.height).data; let dark = 0;
                         for (let i = 0; i < d.length; i += 4) if (d[i] < 200) dark++;
@@ -1285,7 +1292,7 @@ for (const renderer of renderers) {
         const near = (px, want) => Array.isArray(px) && px.every((v, i) => Math.abs(v - want[i]) <= 40);
         const flatOk = ['equal-earth', 'equirectangular'].every(type => {
             const s = flat[type + ' shapes'], r = flat[type + ' relief'];
-            return s && near(s.fill, [255, 0, 0, 255]) && near(s.line, [0, 0, 255, 255]) && near(s.circle, [0, 192, 0, 255]) && near(s.between, [255, 255, 255, 255])
+            return s && near(s.fill, [255, 0, 0, 255]) && near(s.line, [0, 0, 255, 255]) && near(s.circle, [0, 192, 0, 255]) && near(s.icon, [255, 128, 0, 255]) && s.ink > 40 && near(s.between, [255, 255, 255, 255])
                 && r && r.darkShare > 0.02 && s.corner[3] === 0 && r.corner[3] === 0;
         });
         check(flatName, flatOk, JSON.stringify(flat));
@@ -2756,9 +2763,11 @@ for (const renderer of renderers) {
                 await wait(400);
                 out.jump = shift(a, await row(p));
                 await set({'line-dash-offset': 3, 'line-dash-offset-transition': {duration: 4000}});
-                await wait(800); out.mid1 = shift(a, await row(p));
+                // (At 1600 ms of 4000 the cubic ease has moved 0.256 of the 16 px, so `mid1` is 8 + 4.1 = 12 where the limit is 10; at 2400 ms
+                // it is 20. At 800 ms it was 8.5, half a pixel above the limit. Without a transition `mid1` is 24.)
+                await wait(1600); out.mid1 = shift(a, await row(p));
                 await wait(800); out.mid2 = shift(a, await row(p));
-                await wait(2800); out.end = shift(a, await row(p));
+                await wait(2000); out.end = shift(a, await row(p));
                 await set({}, {animations: [{layer: 'dash', paint: {'line-dash-offset': [0, 4]}, duration: 1000}]});
                 await wait(300); const l1 = shift(a, await row(p));
                 await wait(250); out.loop = [l1, shift(a, await row(p))];
@@ -2785,7 +2794,7 @@ for (const renderer of renderers) {
         })();
         const d = dashOffset;
         check(`[${renderer}] line-dash-offset moves the dashes toward the end of the line with no tile work, a transition moves them smoothly, animations loops them, and the compat entry moves them the same way with no error (#4362)`,
-            d.dashes > 80 && d.jump === 8 && d.mid1 > 8 && d.mid1 < d.mid2 && d.mid2 < 24 && d.end === 24 && d.loop?.[0] !== d.loop?.[1] && d.tiles?.length === 0 && d.warnings?.length === 0
+            d.dashes > 80 && d.jump === 8 && d.mid1 > 10 && d.mid1 < 20 && d.mid1 < d.mid2 && d.mid2 < 24 && d.end === 24 && d.loop?.[0] !== d.loop?.[1] && d.tiles?.length === 0 && d.warnings?.length === 0
             && d.compat === 8 && d.compatErrors === 0, JSON.stringify(d));
         // With a style of vector tiles and labels, a map that follows a live point fed once a second, with a loop, stays
         // idle once loaded: the moves of the follow, the placement of labels and the new positions do not clear `idle` (#1870).
@@ -11525,39 +11534,47 @@ if ((only ?? 'main') === 'main') {
 }
 // The globe at zoom 2 over [0, 70] mixes tiles of zoom 2 and zoom 3, which meet near 66.5° N (#2558). A side of a
 // tile next to a lower tile takes the points of that tile, so the background covers the seam. Before the fix, pixels
-// of the page (magenta) showed through inside the globe along the seam.
+// of the page (magenta) showed through inside the globe along the seam. A pixel on the edge of a tile also showed
+// through when its v_tile, interpolated with a small error, was a little outside the tile and the clip of the
+// background discarded it (#2873). Without that fix, Firefox and WebKit on Linux showed 2 such pixels in each of the
+// first two views, and Chromium showed 9 in the second view and 2 in the third (measured).
 if ((only ?? 'main') === 'main') {
     const page = await browser.newPage({viewport: {width: 800, height: 600}});
     try {
         await page.goto(`${origin}/bench`);
-        await page.evaluate(async () => {
-            const lib = await import('/dist/map-jr-gl.js');
-            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:99;background:#f0f'}));
-            const lines = {type: 'FeatureCollection', features: []};
-            for (let lng = -180; lng < 180; lng += 10) lines.features.push({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: Array.from({length: 171}, (_, i) => [lng, -85 + i])}});
-            const host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}]},
-                data: {lines}, layers: [{id: 'l', type: 'line', source: 'lines', paint: {'line-color': '#00f'}}],
-                projection: {type: 'globe'}, initialView: {center: [0, 70], zoom: 2}, renderer: 'main', attribution: false});
-            await new Promise(r => { const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); setTimeout(r, 15000); });
-        });
-        const b64 = (await page.screenshot({clip: {x: 0, y: 0, width: 800, height: 600}})).toString('base64');
-        const holes = await page.evaluate(async b64 => {
-            const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
-            const c = Object.assign(document.createElement('canvas'), {width: 800, height: 600}).getContext('2d'); c.drawImage(img, 0, 0);
-            const d = c.getImageData(0, 0, 800, 600).data, back = (x, y) => { const k = (y * 800 + x) * 4; return d[k] > 230 && d[k + 1] < 40 && d[k + 2] > 230; };
-            // A hole is a pixel of the page with a pixel of the globe within 4 px on each of its four sides.
-            const at = [];
-            for (let y = 5; y < 595; y++) for (let x = 5; x < 795; x++) {
-                if (!back(x, y)) continue;
-                const near = (dx, dy) => [1, 2, 3, 4].some(s => !back(x + dx * s, y + dy * s));
-                if (near(-1, 0) && near(1, 0) && near(0, -1) && near(0, 1)) at.push([x, y]);
-            }
-            let gray = 0;
-            for (let k = 0; k < d.length; k += 4) if (d[k] > 190 && d[k] < 220 && d[k + 1] > 190 && d[k + 1] < 220) gray++;
-            return {n: at.length, at: at.slice(0, 4), gray};
-        }, b64);
-        check('the globe shows no pinholes along the seam between tiles of zoom 2 and zoom 3 (#2558)', holes.n === 0 && holes.gray > 100000, JSON.stringify(holes));
-    } catch (e) { check('the seam between tiles of zoom 2 and zoom 3 on the globe was checked', false, String(e.message).split('\n')[0]); }
+        const views = [[[0, 70], 2], [[0, 75], 1.6], [[0, 50], 3.5]], all = [];
+        for (const [center, zoom] of views) {
+            await page.evaluate(async ([center, zoom]) => {
+                window.seamMap?.destroy(); document.getElementById('seam')?.remove();
+                const lib = await import('/dist/map-jr-gl.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'seam', style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:99;background:#f0f'}));
+                const lines = {type: 'FeatureCollection', features: []};
+                for (let lng = -180; lng < 180; lng += 10) lines.features.push({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: Array.from({length: 171}, (_, i) => [lng, -85 + i])}});
+                const host = window.seamMap = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}]},
+                    data: {lines}, layers: [{id: 'l', type: 'line', source: 'lines', paint: {'line-color': '#00f'}}],
+                    projection: {type: 'globe'}, initialView: {center, zoom}, renderer: 'main', attribution: false});
+                await new Promise(r => { const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); setTimeout(r, 15000); });
+            }, [center, zoom]);
+            const b64 = (await page.screenshot({clip: {x: 0, y: 0, width: 800, height: 600}})).toString('base64');
+            const holes = await page.evaluate(async b64 => {
+                const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+                const c = Object.assign(document.createElement('canvas'), {width: 800, height: 600}).getContext('2d'); c.drawImage(img, 0, 0);
+                const d = c.getImageData(0, 0, 800, 600).data, back = (x, y) => { const k = (y * 800 + x) * 4; return d[k] > 230 && d[k + 1] < 40 && d[k + 2] > 230; };
+                // A hole is a pixel of the page with a pixel of the globe within 4 px on each of its four sides.
+                const at = [];
+                for (let y = 5; y < 595; y++) for (let x = 5; x < 795; x++) {
+                    if (!back(x, y)) continue;
+                    const near = (dx, dy) => [1, 2, 3, 4].some(s => !back(x + dx * s, y + dy * s));
+                    if (near(-1, 0) && near(1, 0) && near(0, -1) && near(0, 1)) at.push([x, y]);
+                }
+                let gray = 0;
+                for (let k = 0; k < d.length; k += 4) if (d[k] > 190 && d[k] < 220 && d[k + 1] > 190 && d[k + 1] < 220) gray++;
+                return {n: at.length, at: at.slice(0, 4), gray};
+            }, b64);
+            all.push({center, zoom, ...holes});
+        }
+        check('the globe shows no pinholes along the seams between tiles (#2558, #2873)', all.every(h => h.n === 0 && h.gray > 100000), JSON.stringify(all));
+    } catch (e) { check('the seams between tiles on the globe were checked', false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
 // The cap of the north pole above 85.05° is drawn by each tile of the top row as a fan of long thin triangles to the
