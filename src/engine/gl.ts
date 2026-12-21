@@ -497,8 +497,9 @@ void main() {
   bool in_ = a > 0.5;
   int n = in_ ? r : R;
   for (int y = max(-n, lo.y - p.y); y <= min(n, hi.y - p.y); y++) {
+    // (Linux WebKit reads 0 for a uint that a bool selects, by ?: or by an index, so the choice is made between the floats: #4975.)
     uvec2 t = texelFetch(u_row, p + ivec2(0, y), 0).rg;
-    best = min(best, float(y * y) + uintBitsToFloat(in_ ? t.g : t.r));
+    best = min(best, float(y * y) + (in_ ? uintBitsToFloat(t.g) : uintBitsToFloat(t.r)));
   }
   float dist = in_ ? -sqrt(best) : sqrt(best);
   o = vec4(clamp(floor(255.5 - 255.0 * (dist / float(${SDF_RADIUS} * v_res) + 0.25)), 0.0, 255.0) / 255.0, 0.0, 0.0, 1.0);
