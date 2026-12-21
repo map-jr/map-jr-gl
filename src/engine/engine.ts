@@ -1879,15 +1879,17 @@ export class Engine {
     held = false;
     ahead?: (took: number) => unknown;
     /**
-     * In a worker, a frame waits until the GPU has done the frame before the last one (#4931). Firefox runs the animation
-     * frames of a worker at the rate of the screen and queues the work of each frame for the GPU without waiting, so that
-     * with software GL a 6 s ease of the demo map queued 275 to 302 frames (64 to 107 with the fence). A new map of the
-     * page got its context 15 to 23 s later, after the GPU had done them, and its engine missed the watch of the page
-     * (`watch` in map.ts). The main thread is paced by the browser (56 frames in the same ease) and needs no fence.
+     * In a worker in Firefox, a frame waits until the GPU has done the frame before the last one (#4931). Firefox runs the
+     * animation frames of a worker at the rate of the screen and queues the work of each frame for the GPU without
+     * waiting, so that with software GL a 6 s ease of the demo map queued 275 to 302 frames (51 to 107 with the fence). A
+     * new map of the page got its context 14 to 23 s later, after the GPU had done them, and its engine missed the watch of
+     * the page (`watch` in map.ts). The main thread is paced by the browser (56 frames in the same ease) and needs no
+     * fence. Chromium paces the frames of a worker too, and there the fence passed late: a worker map that got new data
+     * in each frame drew 6 to 10 frames in a second instead of 38 to 53.
      * The fence of `fenceUp` goes in at the start of a frame, so a frame waits for the frame two before it. A fence that
      * has not passed after 1 s is dropped, so that a fence that never passes does not stop the map.
      */
-    private fence?: WebGLSync | null = typeof document === 'undefined' ? null : undefined;
+    private fence?: WebGLSync | null = typeof document === 'undefined' && /Firefox\//.test(navigator.userAgent) ? null : undefined;
     private fenceAt = 0;
     private fenceUp() {
         const gl = this.fence === null && this.renderer.gl;

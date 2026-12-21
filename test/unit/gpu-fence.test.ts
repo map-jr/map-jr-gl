@@ -1,6 +1,6 @@
-// Unit test for #4931: in a worker, the engine draws a frame only when the GPU has done the frame two before it. Firefox
-// queued about 275 frames of a 6 s ease for software GL, and a new map of the page got its context 15 to 20 s after the
-// ease had ended. The test stubs the context and `frame()`, and records the frames that the animation frames draw.
+// Unit test for #4931: in a worker in Firefox, the engine draws a frame only when the GPU has done the frame two before it. Firefox
+// queued about 300 frames of a 6 s ease for software GL, and a new map of the page got its context 14 to 23 s after its
+// start. The test stubs the context and `frame()`, and records the frames that the animation frames draw.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Engine} from '../../src/engine/engine.ts';
@@ -11,7 +11,7 @@ const engine = () => {
     const gl = {SYNC_GPU_COMMANDS_COMPLETE: 37143, SYNC_STATUS: 37140, SIGNALED, isContextLost: () => false,
         fenceSync: () => (gpu.fences++, {}), getSyncParameter: () => gpu.status, deleteSync: () => { gpu.deleted++; }};
     let drawn = 0;
-    // (In Node `document` is missing, as in a worker, so the engine of the test uses the fence.)
+    // (`fence: null` is the state of an engine in a worker in Firefox, which uses the fence.)
     const e = Object.assign(Object.create(Engine.prototype), {scheduled: false, skipPreFrame: false, wants: 0, served: 0, fence: null, fenceAt: 0, renderer: {gl},
         frame(this: any) { this.served = this.wants; this.fenceUp(); drawn++; }});
     return {e, gpu, drawn: () => drawn};
@@ -38,7 +38,7 @@ test('gpu fence: a fence that has not passed after 1 s is dropped, and the map d
     assert.equal(drawn(), 2);
 });
 
-test('gpu fence: an engine on the main thread uses no fence', async () => {
+test('gpu fence: an engine on the main thread or outside Firefox uses no fence', async () => {
     const {e, gpu, drawn} = engine();
     e.fence = undefined;
     e.repaint(); await frames(2);
