@@ -26,7 +26,7 @@ export interface MapJrProps extends Omit<MapDescription, 'style' | 'onViewChange
     mapStyle: MapDescription['style'];
     /** Called with the first view once, before `load`, and then with the new view at each change of the view. To control the view, pass the value back to `view`. */
     onViewChange?: (view: View) => void;
-    /** Called when the features of `interactiveLayers` under the pointer change, with `{point, lngLat, features}` (the top feature first). The position is that of the pointer. After the pointer leaves the map, `features` is `[]` and the position is the last one over the map. */
+    /** Called at each move of the pointer while features of `interactiveLayers` are under it, and when those features change, with `{point, lngLat, features}` (the top feature first). The position is that of the pointer. When the pointer leaves the features, it is called once with `features: []`; after the pointer leaves the map, the position is the last one over the map. */
     onHover?: (event: MapPointer) => void;
     /** Called when the style and the first tiles have loaded. */
     onLoad?: () => void;
@@ -131,7 +131,7 @@ export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(p
             stops = [
                 map.state.subscribe(s => s.loaded, v => { if (v) last.current.onLoad?.(); }),
                 map.state.subscribe(s => s.idle, v => { if (v) last.current.onIdle?.(); }),
-                watchHover(map.state, e => last.current.onHover?.(e)),
+                watchHover(map.state, e => last.current.onHover?.(e), () => !!last.current.onHover),
             ];
         };
         const stopWaiting = startOnVisible ? whenVisible(el.current!, start) : (start(), () => {});
