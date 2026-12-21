@@ -931,9 +931,10 @@ owner: a line from `match`, a line to `error` or `skipped`, and a move of more t
 A change may follow a method of another project, or copy its code, texts or CSS, without the owner when all of the
 following are true. Otherwise leave the pull request open and ask the owner.
 
-- **The license is permissive:** MIT, ISC, BSD-2-Clause, BSD-3-Clause, 0BSD, Apache-2.0, or public domain (CC0,
-  Unlicense). Read the license file of the project at the version that you use. Do not copy from GPL, LGPL, AGPL,
-  MPL or CC BY-SA sources (CC BY-SA includes answers on Stack Overflow), or from code that has no license.
+- **The license is permissive:** MIT, ISC, BSD-2-Clause, BSD-3-Clause, 0BSD, Apache-2.0, Unicode-3.0 (the Unicode
+  License v3, for the data of the Unicode Character Database), or public domain (CC0, Unlicense). Read the license
+  file of the project at the version that you use. Do not copy from GPL, LGPL, AGPL, MPL or CC BY-SA sources (CC BY-SA
+  includes answers on Stack Overflow), or from code that has no license.
 - **A font for the test suite may be under the SIL Open Font License 1.1** (the owner allows it, decision on #3315,
   2026-12-06), when the suite downloads it with a checksum into `.cache` and it is neither committed nor part of the
   built files or of the package. `ACKNOWLEDGEMENTS.md` names it and says that the suite alone uses it.
@@ -1204,9 +1205,9 @@ See [Browser support](guide/browser-support.md) for what was seen in which brows
 - **The page file and the worker file must be of one version.** The build puts the version of `package.json` into
   both (`__VERSION__`). The worker sends its version with its first message, and the page warns once when the two
   differ (`workerReady` in `src/page/loader.ts`).
-- **Worker rendering** needs `transferControlToOffscreen` and WebGL2 in a worker. Where one is missing, the map
-  renders on the main thread. WebKit on Linux and Windows (the builds that Playwright uses) is such a case; Safari
-  on macOS and iOS can render in a worker.
+- **Worker rendering** needs `transferControlToOffscreen`, `OffscreenCanvas` on the page and WebGL2 in a worker.
+  Where one is missing, the map renders on the main thread. WebKit on Linux and Windows (the builds that Playwright
+  uses) is such a case; Safari on macOS and iOS can render in a worker.
 - **The worker is the default renderer in every browser, Safari included.** Measured on an iPhone and on an Apple
   M4 on 2026-11-12, the worker and the main thread draw the same frames (60 and 120 per second), and the worker
   keeps the page thread free. On virtual macOS machines WebKit drew 6 to 14% fewer frames in a worker with 3D
