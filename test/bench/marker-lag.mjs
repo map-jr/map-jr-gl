@@ -61,7 +61,7 @@ if (entry === 'main') {
   map.overlay(el, {lngLat: at, anchor: 'center', offset: [0, ${OFFSET}]});
   const there = (dx, dy) => map.unproject({x: W / 2 + dx, y: H / 2 + dy});
   api = {map, ease: () => map.moveTo({center: there(-0.45 * W, 0), duration: 2000}), fly: () => map.moveTo({center: there(400, 0), zoom: v.zoom - 1, duration: 2500, fly: true}),
-    renderer: () => map.state.get().renderer, onIdle: f => map.listen('idle', f)};
+    renderer: () => map.state.get().renderer, onIdle: f => map.listen('idle', f), onRender: f => map.listen('render', f)};
 } else {
   const {Map, Marker} = await import('/dist/map-jr-gl-maplibre-compat.js');
   const map = new Map({container: 'map', style, ...v, renderer});
@@ -69,11 +69,15 @@ if (entry === 'main') {
   new Marker({element: el, anchor: 'center', offset: [0, ${OFFSET}]}).setLngLat(at).addTo(map);
   const there = (dx, dy) => map.unproject([W / 2 + dx, H / 2 + dy]);
   api = {map, ease: () => map.easeTo({center: there(-0.45 * W, 0), duration: 2000, easing: t => t}), fly: () => map.flyTo({center: there(400, 0), zoom: v.zoom - 1, duration: 2500}),
-    renderer: () => map.renderer, onIdle: f => map.on('idle', f)};
+    renderer: () => map.renderer, onIdle: f => map.on('idle', f), onRender: f => { map.on('render', f); return () => map.off('render', f); }};
 }
 const idle = () => new Promise(r => { let t; const done = () => { clearTimeout(t); t = setTimeout(r, 400); }; api.onIdle(done); done(); });
 const frame = () => new Promise(r => { const d = []; let last = 0; const f = t => { if (last) d.push(t - last); last = t; if (d.length < 60) requestAnimationFrame(f); else r(d.sort((a, b) => a - b)[30]); }; requestAnimationFrame(f); });
-window.lag = {...api, idle, frame};
+// (The frames that the map draws during a motion: \`render\` events, from the first to the last.)
+let stamps = [], stop;
+const record = () => { stamps = []; stop = api.onRender(() => stamps.push(performance.now())); };
+const frames = () => { stop(); const gaps = stamps.slice(1).map((t, i) => t - stamps[i]).sort((a, b) => a - b); return {frames: stamps.length, fps: stamps.length > 1 ? (stamps.length - 1) / (stamps.at(-1) - stamps[0]) * 1000 : 0, worst: gaps.at(-1) ?? 0}; };
+window.lag = {...api, idle, frame, record, frames};
 window.lagReady = true;
 </script></body></html>`;
 
@@ -211,13 +215,15 @@ try {
             cdp.on('Page.screencastFrame', onFrame);
             await cdp.send('Page.startScreencast', {format: 'png', everyNthFrame: 1, maxWidth: W, maxHeight: H});
             await sleep(300);
+            await page.evaluate(() => lag.record());
             const win = await motionsDef[motion](cdp, page);
+            const drawn = await page.evaluate(() => lag.frames());
             await cdp.send('Page.stopScreencast');
             cdp.off('Page.screencastFrame', onFrame);
             if (process.env.LAG_SAVE) for (const [i, f] of frames.entries()) if (i % 20 == 0) await writeFile(`${process.env.LAG_SAVE}-${motion}-${i}.png`, Buffer.from(f.data, 'base64'));
-            const r = {entry, renderer: drew, scene, motion, frameMs: +frameMs.toFixed(2), ...analyse(frames, frameMs, win)};
+            const r = {entry, renderer: drew, scene, motion, frameMs: +frameMs.toFixed(2), ...analyse(frames, frameMs, win), fps: drawn.fps, worst: drawn.worst};
             results.push(r);
-            console.log(`${entry.padEnd(6)} ${String(drew).padEnd(6)} ${scene.padEnd(7)} ${motion.padEnd(8)} lag ${r.median.toFixed(2).padStart(5)} frames (p10 ${r.p10.toFixed(2)}, p90 ${r.p90.toFixed(2)}; ${r.n} of ${r.images} images; frame ${r.frameMs} ms)${r.input === undefined ? '' : `; map behind the pointer ${r.input.toFixed(2)} frames`}`);
+            console.log(`${entry.padEnd(6)} ${String(drew).padEnd(6)} ${scene.padEnd(7)} ${motion.padEnd(8)} lag ${r.median.toFixed(2).padStart(5)} frames (p10 ${r.p10.toFixed(2)}, p90 ${r.p90.toFixed(2)}; ${r.n} of ${r.images} images; frame ${r.frameMs} ms; ${r.fps.toFixed(0)} fps, worst gap ${r.worst.toFixed(0)} ms)${r.input === undefined ? '' : `; map behind the pointer ${r.input.toFixed(2)} frames`}`);
         }
         await context.close();
     }

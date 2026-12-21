@@ -21,11 +21,12 @@ export default async function workerFallback({page, mode, workerCan}) {
         });
         check('[worker] compat: CSS on .maplibregl-map gives the container its height before the first measurement', sized.first > 0 && Math.abs(sized.zoom - 8) < 0.01, JSON.stringify(sized));
     }
-    // An HTML marker follows a drag in the frame after each pointer move, as the worker draws it, and does not wait for
-    // the camera that the engine reports, which came one frame after the picture (#38). The worker here sends its
-    // camera 150 ms late, so that the marker can only be in place in time when the page places it. (The page learns the
-    // ground that the engine grabbed from the first report of the drag: the test waits for it after the first move.)
-    if (mode === 'worker' && !workerCan) for (const name of ['an HTML marker follows a drag in the second frame after each pointer move, without waiting for the camera of the engine (#38)', 'a drag that starts during an easeTo does not jump back (#38)']) skip(`[worker] compat: ${name}`, noWorkerRender);
+    // On a map without HTML markers, `project()` follows a drag in the frame after each pointer move, as the worker draws
+    // it, and does not wait for the camera that the engine reports, which came one frame after the picture (#38). The
+    // worker here sends its camera 150 ms late, so that the camera of the page can only be in place in time when the page
+    // moves it. (The page learns the ground that the engine grabbed from the first report of the drag: the test waits for
+    // it after the first move.) A map with an HTML marker shows each picture with its camera instead (#4960).
+    if (mode === 'worker' && !workerCan) for (const name of ['project() follows a drag in the second frame after each pointer move, without waiting for the camera of the engine (#38)', 'a drag that starts during an easeTo does not jump back (#38)']) skip(`[worker] compat: ${name}`, noWorkerRender);
     else if (mode === 'worker') {
         const followed = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
@@ -35,9 +36,7 @@ export default async function workerFallback({page, mode, workerCan}) {
             const m = new mod.Map({container: el, renderer: 'worker', center: [0, 0], zoom: 3, attributionControl: false, dragPan: {inertia: false}, createWorker: () => new Worker(url),
                 style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
             await new Promise(r => { m.once('load', r); setTimeout(r, 12000); });
-            const dot = Object.assign(document.createElement('div'), {style: 'width:4px;height:4px'});
-            new mod.Marker({element: dot}).setLngLat([0, 0]).addTo(m);
-            const x = () => +/translate\((-?\d+)px/.exec(dot.style.transform)[1];
+            const x = () => Math.round(m.project([0, 0]).x);
             const frame = () => new Promise(r => requestAnimationFrame(r));
             const c = m.getCanvas(), r = c.getBoundingClientRect();
             const ptr = (type, px) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, clientX: r.left + px, clientY: r.top + 150, pointerId: 1, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, isPrimary: true}));
@@ -50,12 +49,12 @@ export default async function workerFallback({page, mode, workerCan}) {
             ptr('pointerup', 170);
             // (The last camera of the engine comes 150 ms late.)
             await new Promise(res => setTimeout(res, 400));
-            const out = {renderer: m.renderer, moved, end: start - x(), project: Math.round(m.project([0, 0]).x) - x()};
+            const out = {renderer: m.renderer, moved, end: start - x()};
             m.remove(); el.remove();
             return out;
         });
-        check('[worker] compat: an HTML marker follows a drag in the second frame after each pointer move, without waiting for the camera of the engine (#38)',
-            followed.renderer === 'worker' && followed.moved.every((d, i) => d === (i + 1) * 10) && followed.end === 90 && followed.project === 0, JSON.stringify(followed));
+        check('[worker] compat: project() follows a drag in the second frame after each pointer move, without waiting for the camera of the engine (#38)',
+            followed.renderer === 'worker' && followed.moved.every((d, i) => d === (i + 1) * 10) && followed.end === 90, JSON.stringify(followed));
         // A drag that starts during an `easeTo` holds the ground where the engine stopped, not where the page last saw the
         // camera: the map does not jump back. The worker sends its camera 50 ms late, and the test logs each camera
         // in the worker, before the delay.

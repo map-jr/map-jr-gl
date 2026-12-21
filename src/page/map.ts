@@ -1083,13 +1083,13 @@ export class Map {
             c = this.picture = document.createElement('canvas');
             c.setAttribute('aria-hidden', 'true');
             this.canvas.after(c);
+            this.canvas.style.opacity = '0';
         }
         // (The canvas shows a picture in its own size, as the canvas of the worker shows a frame: see `object-fit` in the constructor.)
         if (c.width !== p.width || c.height !== p.height) Object.assign(c, {width: p.width, height: p.height});
         c.getContext('bitmaprenderer')!.transferFromImageBitmap(p);
         // It has the size, the place and the visibility of the canvas, and the input goes to the canvas below it. The canvas
         // below is transparent: where the map is transparent (around the globe), it showed an older frame through the picture.
-        this.canvas.style.opacity = '0';
         if (this.pictureCss !== this.canvas.style.cssText) c.style.cssText = (this.pictureCss = this.canvas.style.cssText) + ';opacity:1;pointer-events:none';
     }
     private dropPicture() {
