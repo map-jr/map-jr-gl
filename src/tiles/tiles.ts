@@ -10,7 +10,7 @@ import {fetchTile, newPMCache, PM_PREFIX, type TileFetchState} from './tile-fetc
 import type {GeoJSONOptions, PreparedSource} from './geojson.ts';
 import {decodeVectorTile} from './mvt.ts';
 import type {ContourConfig, DEM} from './contour.ts';
-import {decodePixels, type ImageDecoder} from './exact-pixels.ts';
+import {browserDecodes, decodePixels, type ImageDecoder} from './exact-pixels.ts';
 import {checkEncoded, checkImage, MAX_TILE_PIXELS} from './bounds.ts';
 import {part, type PartName, type Parts} from '../engine/parts.ts';
 
@@ -72,6 +72,14 @@ export class TileBuilder {
     private dems = new Map<string, {dem: Promise<DEM | null>; expires?: number}>();
     /** Image decoder for elevation tiles where there is no browser (server rendering). */
     decodeImage?: ImageDecoder;
+    /**
+     * The decoder of elevation tiles: `decodeImage`, or the decoder of PNG and lossless WebP of the server renderer where
+     * the browser cannot decode them, as in a tile worker without `OffscreenCanvas` (WebKit on Windows, #4982). MapLibre
+     * GL JS reads those pixels on the page instead.
+     */
+    private async decoder(): Promise<ImageDecoder | undefined> {
+        return this.decodeImage ?? (browserDecodes() ? undefined : (await part('webp')).decodeImage);
+    }
     /** Tells the builder how each contour source derives its lines. */
     /** `ids`: the `promoteId` of each vector source that has one. `mlt`: the vector sources of MapLibre Tiles (`encoding: 'mlt'`). `seeds`: the property of `geometrySeed` of each vector source that has one. */
     setContours(sources: Record<string, ContourConfig>, ids: Record<string, string | Record<string, string>> = {}, mlt: string[] = [], seeds: Record<string, string> = {}) { this.contours = new Map(Object.entries(sources)); this.ids = Object.setPrototypeOf(ids, null); this.mlt = new Set(mlt); this.seeds = Object.setPrototypeOf(seeds, null); this.asked.clear(); }
@@ -86,7 +94,7 @@ export class TileBuilder {
     private loadDEM = (url: string, encoding: DemEncoding, c: Parts['dem'], seen: (expires?: number) => void): Promise<DEM | null> => {
         let e = this.dems.get(url);
         if (!e || e.expires! <= Date.now()) {
-            const st: TileFetchState = {}, entry: {dem: Promise<DEM | null>; expires?: number} = {dem: fetchTile(url, this.fetchFn, undefined, st, true, undefined, this.pm).then(bytes => (entry.expires = st.expires, bytes ? c.decodeDEM(bytes, encoding, this.decodeImage, url) : null))};
+            const st: TileFetchState = {}, entry: {dem: Promise<DEM | null>; expires?: number} = {dem: fetchTile(url, this.fetchFn, undefined, st, true, undefined, this.pm).then(bytes => (entry.expires = st.expires, bytes ? this.decoder().then(d => c.decodeDEM(bytes, encoding, d, url)) : null))};
             e = entry;
             this.dems.delete(url);
             this.dems.set(url, e);
@@ -119,7 +127,7 @@ export class TileBuilder {
             checkEncoded(bytes, MAX_TILE_PIXELS, 'tile', req.url);
             // An image that cannot be decoded would fail again, so it is final, as for a raster tile (#2109).
             // (The error of a page without the means to decode stays as it is.)
-            const px = await decodePixels(bytes, this.decodeImage).catch((e: Error) => {
+            const px = await decodePixels(bytes, await this.decoder()).catch((e: Error) => {
                 if (e.message?.startsWith('Elevation tiles need')) throw e;
                 // (A limit of the server render, E4079, names itself and stays as it is.)
                 if (e.message?.startsWith('[map-jr-gl]')) throw Object.assign(e, {final: true});
