@@ -1827,7 +1827,10 @@ export class GLRenderer {
                 for (const id of this.globe.tiles) {
                     const px = 512 * 2 ** (Z - id.z), uu = u ?? place!(one, [px / EXTENT, 0, 0, 0, px / EXTENT, 0, id.x * px, id.y * px, 1])!;
                     this.placeTile(uu, id, tr.tileMatrix4(id));
-                    gl.uniform4f(uu.u_clip, -EXTENT, 0, 2 * EXTENT, EXTENT);
+                    // (The clip is wider than the tile on each side: the grid ends at the edges of the tile, and v_tile there
+                    // can be a little outside it. A clip at 0 and EXTENT discarded such pixels on the seam between tiles in
+                    // Firefox and WebKit on Linux, #2873.)
+                    gl.uniform4f(uu.u_clip, -EXTENT, -EXTENT, 2 * EXTENT, 2 * EXTENT);
                     this.globeCode!.drawGrid.call(this, id, keys, true, !place && c[3] >= 1);
                 }
                 continue;
