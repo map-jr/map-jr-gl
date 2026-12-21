@@ -273,6 +273,12 @@ export function globeStops(type: unknown): number[] | null {
 }
 
 /**
+ * A search between two clear points of the line of sight of `Transform.blocked` (`gap` of the shares `a` and `b` of the
+ * way are `ga` and `gb`, and `gap` falls at most `rise` along the whole way): the clear point and the hit, or nothing.
+ */
+export type DeepWalk = (gap: (t: number) => number, rise: number, a: number, ga: number, b: number, gb: number) => [number, number] | undefined;
+
+/**
  * Camera state plus the pure maths that turns it into screen positions.
  * No DOM access: the same class runs in the browser, a worker and on the server.
  */
@@ -621,11 +627,11 @@ export class Transform {
     /**
      * With 3D terrain: the share of the way from the camera to the point `h` m high at (mx, my) at which the ground first
      * rises above the line of sight, or 1 when it does not. The walk tests 40 points up to the share `end` of the way and
-     * lets the ground rise `slack` times the height of the camera above the line. With `deep`, it also looks between two
-     * points where the line of sight is so close to the ground that a ridge as steep as 2 in 1 can rise above it there,
-     * halving the step up to `deep` times, so that it finds a narrow ridge that the line of sight grazes (#4844).
+     * lets the ground rise `slack` times the height of the camera above the line. With `deep` (`deepWalk` of
+     * `engine-transform.ts`, which only the engine needs), it also looks between two clear points that are close to the
+     * ground, so that it finds a narrow ridge that the line of sight grazes (#4844).
      */
-    blocked(mx: number, my: number, h: number, slack: number, end: number, deep = 0): number {
+    blocked(mx: number, my: number, h: number, slack: number, end: number, deep?: DeepWalk): number {
         if (!this.heightAt || this.pitch < 1 || this.globeness) return 1;
         const p = this.pitch * Math.PI / 180, d = this.cameraDistance, ws = this.worldSize, ppm = this.pixelsPerMetre, a = this.angle;
         // The camera sits back from the map center along the view direction, above the ground there.
@@ -638,21 +644,14 @@ export class Transform {
         // (The line of sight is above the highest ground in view up to the share `from` of the way: the walk tests no point there.)
         const top = this.groundRange?.[1], from = top !== undefined && camH > h ? (camH + lift - top) / (camH - h) : 0;
         // (`lo`: the last point before the hit at which the line of sight is clear.)
-        let lo = 0;
-        const between = (a: number, ga: number, b: number, gb: number, k: number): number => {
-            if (!k || ga + gb >= rise * (b - a)) return 1;
-            const m = (a + b) / 2, gm = gap(m);
-            if (gm < 0) { lo = a; return m; }
-            const t = between(a, ga, m, gm, k - 1);
-            return t < 1 ? t : between(m, gm, b, gb, k - 1);
-        };
-        let prev = -1, gp = 0;
+        let lo = 0, prev = -1, gp = 0;
         for (let i = 1; i < 40; i++) {
             const t = i / 40 * end;
             if (t <= from) continue;
             const g = gap(t);
             let hi = g < 0 ? (lo = prev < 0 ? (i - 1) / 40 * end : prev, t) : 1;
-            if (hi === 1 && deep && prev >= 0) hi = between(prev, gp, t, g, deep);
+            const hit = hi === 1 && deep && prev >= 0 ? deep(gap, rise, prev, gp, t, g) : undefined;
+            if (hit) [lo, hi] = hit;
             if (hi === 1) { prev = t; gp = g; continue; }
             // (The place where the ground rises is found between the last clear point and the hit, to 1/32 of that step.)
             for (let j = 0; j < 5; j++) { const m = (lo + hi) / 2; if (gap(m) < 0) hi = m; else lo = m; }
