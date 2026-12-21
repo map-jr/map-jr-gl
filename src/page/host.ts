@@ -300,21 +300,31 @@ export interface MapPointer {
 }
 
 /**
+ * For each map, the functions that hear each query of `state.hover`, with the `state.pointer` that it was asked at (#5006).
+ * (A move sets `state.pointer` at once and `state.hover` a frame later, and a query that finds the same features sets nothing.)
+ */
+const hoverQueries = new WeakMap<Readable<MapState>, Set<(asked: PointerPosition | null) => void>>();
+
+/**
  * Calls `fn` with a `MapPointer` each time the features under the pointer change, and at each move of the pointer while
- * features are under it (#5006). The position is the one in `state.pointer`, and when the pointer has left the map it is
- * the last position over the map. `wanted` says whether anyone listens, so that a move without a listener makes no object.
+ * features are under it (#5006). Each call pairs the features with the position where they were found: a move waits for
+ * the query of its position. When the pointer has left the map, the position is the last one over the map. `wanted`
+ * says whether anyone listens, so that a move without a listener makes no object.
  */
 export const watchHover = (state: Readable<MapState>, fn: (event: MapPointer) => void, wanted = () => true) => {
-    let {hover, pointer} = state.get(), at: PointerPosition = pointer ?? {point: {x: 0, y: 0}, lngLat: [0, 0]};
-    return state.subscribe(s => {
-        // (A move counts while features are under the pointer; leaving the map is one event, when `hover` becomes `[]`.)
-        const moved = s.pointer !== pointer && !!s.pointer && s.hover.length > 0;
-        pointer = s.pointer;
-        if (s.hover === hover && !moved) return;
-        hover = s.hover;
-        at = s.pointer ?? at;
+    let {hover, pointer: last} = state.get(), at: PointerPosition = last ?? {point: {x: 0, y: 0}, lngLat: [0, 0]};
+    const heard = (asked: PointerPosition | null) => {
+        const now = state.get().hover;
+        // (A new position counts while features are under it; leaving the map is one event, when `hover` becomes `[]`.)
+        if (now === hover && (asked === last || !asked || !now.length)) return;
+        hover = now;
+        last = asked;
+        at = asked ?? at;
         if (wanted()) fn({features: hover, point: {...at.point}, lngLat: [...at.lngLat]});
-    });
+    };
+    const all = hoverQueries.get(state);
+    all?.add(heard);
+    return () => { all?.delete(heard); };
 };
 
 /** The fields of `MapDescription` that add to the parts of the style: `sources`, `layers` and `terrain`. */
@@ -1449,18 +1459,22 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     };
     // The features under the pointer: one query at a time and at most one in a frame (#694). The moves of a frame make
     // one query for the last of them, and the last position is asked again when it has changed during a query.
+    const heard = new Set<(asked: PointerPosition | null) => void>();
+    hoverQueries.set(state, heard);
     const hover = async () => {
         if (asking || !alive) return;
         asking = true;
         while (alive) {
             await new Promise(r => requestAnimationFrame(r));
             if (!alive) break;
-            const at = pointer, layers = layerIds();
+            const at = pointer, asked = state.get().pointer, layers = layerIds();
             // (A query is rejected when the map is removed or loses its WebGL context: nothing is under the pointer then.)
             const found = at && layers?.length ? await map.queryFeatures(at, {layers}).catch(() => []) : [];
             if (!alive) break;
             const before = state.get().hover;
             if (found.length !== before.length || found.some((f, i) => f.id !== before[i].id || (f.layer as any)?.id !== (before[i].layer as any)?.id || f.source !== before[i].source || f.id == null && !sameNoId(f, before[i]))) state.set({hover: found});
+            // (A function that throws does not stop the others, as in the store.)
+            for (const fn of [...heard]) try { fn(asked); } catch (e) { queueMicrotask(() => { throw e; }); }
             if (!now.cursor) map.setCursor(drag?.started ? 'grabbing' : found.some(f => draggable(f)) ? 'grab' : found.length ? 'pointer' : '');
             const top = now.hoverState ? found[0] : undefined;
             if (top && top.id == null) check(9, top.layer.id, top.source);

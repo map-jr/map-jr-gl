@@ -272,9 +272,9 @@ The event `tiles` has the values of `tiles` and `resources` of [`renderFirstView
 without Nuxt, write them as preload links with the head tool of the application, as
 [`FirstViewResource`](server.md#firstviewresource) shows. The browser never emits it.
 
-The component checks for a listener of `error`, of `hover` and of each of these events once, when it is created. A
-listener that is added later, for example in a `v-on` object that changes, is not called. To listen later, call
-`map.listen` on the map of the [template ref](#the-template-ref). `map.listen` also receives the events of the map named
+The component checks for a listener of `error` and of each of these events once, when it is created. A listener
+that is added later, for example in a `v-on` object that changes, is not called. To listen later, call `map.listen`
+on the map of the [template ref](#the-template-ref). `map.listen` also receives the events of the map named
 `click`, `load`, `idle` and `error`, whose values differ from those of the component events.
 
 The event `hover` comes at each move of the pointer while features of `interactiveLayers` are under it, with the new
@@ -282,6 +282,9 @@ The event `hover` comes at each move of the pointer while features of `interacti
 change. When the pointer leaves the features or the map, the event comes once with `features: []`, and then not
 again until the pointer is over a feature. After the pointer has left the map, the position is its last one over the
 map.
+
+Each event has the features that the map found at its position, so an event can come a frame after its move. A
+listener of `hover` that is added later is called too.
 
 ### The slot
 
