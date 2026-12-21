@@ -300,12 +300,21 @@ export interface MapPointer {
 }
 
 /**
- * Calls `fn` with a `MapPointer` each time the features under the pointer change. The position is the one in `state.pointer`,
- * and when the pointer has left the map it is the last position over the map.
+ * Calls `fn` with a `MapPointer` each time the features under the pointer change, and at each move of the pointer while
+ * features are under it (#5006). The position is the one in `state.pointer`, and when the pointer has left the map it is
+ * the last position over the map. `wanted` says whether anyone listens, so that a move without a listener makes no object.
  */
-export const watchHover = (state: Readable<MapState>, fn: (event: MapPointer) => void) => {
-    let at: PointerPosition = {point: {x: 0, y: 0}, lngLat: [0, 0]};
-    return state.subscribe(s => s.hover, (features, s) => { at = s.pointer ?? at; fn({features, point: {...at.point}, lngLat: [...at.lngLat]}); });
+export const watchHover = (state: Readable<MapState>, fn: (event: MapPointer) => void, wanted = () => true) => {
+    let {hover, pointer} = state.get(), at: PointerPosition = pointer ?? {point: {x: 0, y: 0}, lngLat: [0, 0]};
+    return state.subscribe(s => {
+        // (A move counts while features are under the pointer; leaving the map is one event, when `hover` becomes `[]`.)
+        const moved = s.pointer !== pointer && !!s.pointer && s.hover.length > 0;
+        pointer = s.pointer;
+        if (s.hover === hover && !moved) return;
+        hover = s.hover;
+        at = s.pointer ?? at;
+        if (wanted()) fn({features: hover, point: {...at.point}, lngLat: [...at.lngLat]});
+    });
 };
 
 /** The fields of `MapDescription` that add to the parts of the style: `sources`, `layers` and `terrain`. */

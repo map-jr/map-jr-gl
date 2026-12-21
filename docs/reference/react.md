@@ -55,7 +55,7 @@ lists.
 |---|---|---|---|
 | `mapStyle` **required** | [`MapDescription`](description.md#mapdescription)`['style']` | | The style: a style object, the URL of a style, or `{light, dark}`. |
 | `onViewChange` | `(view: `[`View`](state.md#view)`) => void` | | Called with the first view once, before `load`, and then with the new view at each change of the view. |
-| `onHover` | `(event: MapPointer) => void` | | Called when the features of `interactiveLayers` under the pointer change, with `{point, lngLat, features}` (the top feature first). |
+| `onHover` | `(event: MapPointer) => void` | | Called at each move of the pointer while features of `interactiveLayers` are under it, and when those features change, with `{point, lngLat, features}` (the top feature first). |
 | `onLoad` | `() => void` | | Called when the style and the first tiles have loaded. |
 | `onIdle` | `() => void` | | Called each time the camera is still and nothing loads. |
 | `onError` | `(error: Error, info: MapErrorInfo) => void` | | Called with each error of the map. |
@@ -172,8 +172,10 @@ events.
 event object of `listen`. `onFeatureDrag` receives a [`FeatureDrag`](description.md#onfeaturedrag) while the user
 drags a feature of a draggable entry of `interactiveLayers`.
 
-`onHover` receives `{point, lngLat, features}`, as `onClick` does. The position is that of the pointer. After the pointer
-leaves the map, `features` is `[]` and the position is the last one over the map.
+`onHover` receives `{point, lngLat, features}`, as `onClick` does. The position is that of the pointer, so a popup at
+`lngLat` follows the pointer. When the pointer leaves the features, `onHover` is called once with `features: []`, and
+then not again until the pointer is over a feature. After the pointer leaves the map, the position is the last one over
+the map.
 
 Without `onError`, the map writes each error to the console. With `onError`, the map calls it and writes nothing.
 `onError` receives the `Error` and a [`MapErrorInfo`](events.md#maperrorinfo) object, whose `sourceId` names the

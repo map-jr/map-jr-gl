@@ -744,6 +744,15 @@ try {
     await page.waitForFunction(() => window.seen.some(e => e.name === 'map-hover' && e.detail?.features?.length), null, {timeout: 10000}).catch(() => {});
     const hover = await page.evaluate(() => window.seen.find(e => e.name === 'map-hover' && e.detail?.features?.length));
     check('browser: map-hover has {point, lngLat, features}, with the position of the pointer', hover?.target === 'a' && !Array.isArray(hover.detail) && Math.abs(hover.detail.point.x - 300) < 1 && Math.abs(hover.detail.point.y - 200) < 1 && Math.abs(hover.detail.lngLat[0] + 74.0065) < 0.001 && hover.detail.features[0].layer?.id === 'dot', JSON.stringify(hover));
+    // map-hover comes at each move within the point, with the new position, and once with no features when the pointer leaves the map (#5006).
+    await page.evaluate(() => { window.seen.length = 0; });
+    for (const x of [308, 316]) { await page.mouse.move(x, 200); await page.waitForTimeout(400); }
+    await page.mouse.move(800, 600);
+    await page.waitForFunction(() => window.seen.filter(e => e.name === 'map-hover').at(-1)?.detail.features.length === 0, null, {timeout: 5000}).catch(() => {});
+    await page.waitForTimeout(400);
+    const follow = await page.evaluate(() => window.seen.filter(e => e.name === 'map-hover').map(e => ({x: Math.round(e.detail.point.x), n: e.detail.features.length})));
+    check('browser: map-hover comes at each move within one feature with the new point, and once with no features when the pointer leaves the map (#5006)',
+        follow.length === 3 && follow[0].x === 308 && follow[1].x === 316 && follow[0].n > 0 && follow[1].n > 0 && follow[2].n === 0, JSON.stringify(follow));
 
     // A click on the point of the layer `dot`, which is in `interactive-layers`.
     await page.evaluate(() => { window.seen.length = 0; });

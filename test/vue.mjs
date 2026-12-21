@@ -442,6 +442,27 @@ try {
     for (const [x, y] of [[450, 300], [300, 200], [600, 400], [200, 450], [700, 150]]) { await page.mouse.move(x, y); await page.waitForTimeout(400); }
     const hovered = await page.evaluate(() => { const h = window.t.hovers.find(e => e.features?.length); return {count: window.t.hovers.length, features: !!h, point: typeof h?.point?.x === 'number' && typeof h.point.y === 'number', lngLat: h?.lngLat?.length === 2, array: Array.isArray(window.t.hovers[0])}; });
     check('browser: the event hover has the features and the position of the pointer, not the array of features', hovered.features && hovered.point && hovered.lngLat && !hovered.array, JSON.stringify(hovered));
+    // At each move within one feature, the event has the new position, and leaving the map gives one event with no features (#5006).
+    const inside = await page.evaluate(async () => {
+        const m = window.t.map.value, layers = m.description.interactiveLayers.map(l => l.layer ?? l), key = f => f && [f.layer?.id, f.source, f.id, JSON.stringify(f.properties)].join('|');
+        for (let y = 60; y < 460; y += 40) for (let x = 60; x < 700; x += 40) {
+            const a = await m.queryFeatures({x, y}, {layers}), b = await m.queryFeatures({x: x + 16, y}, {layers});
+            if (a.length && a.length === b.length && a.every((f, i) => key(f) === key(b[i]))) return {x, y};
+        }
+        return null;
+    });
+    if (inside) {
+        await page.mouse.move(inside.x, inside.y);
+        await page.waitForFunction(() => window.t.hovers.at(-1)?.features?.length, null, {timeout: 5000}).catch(() => {});
+        await page.evaluate(() => { window.t.hovers.length = 0; });
+        for (const dx of [8, 16]) { await page.mouse.move(inside.x + dx, inside.y); await page.waitForTimeout(400); }
+        await page.mouse.move(850, 550);
+        await page.waitForFunction(() => window.t.hovers.at(-1)?.features?.length === 0, null, {timeout: 5000}).catch(() => {});
+        await page.waitForTimeout(400);
+    }
+    const followed = await page.evaluate(() => window.t.hovers.map(e => ({x: Math.round(e.point.x), lng: e.lngLat[0], n: e.features.length})));
+    check('browser: the event hover comes at each move within one feature with the new point and lngLat, and once with no features when the pointer leaves the map (#5006)',
+        !!inside && followed.length === 3 && followed[0].x === inside.x + 8 && followed[1].x === inside.x + 16 && followed[0].lng < followed[1].lng && followed[0].n > 0 && followed[1].n > 0 && followed[2].n === 0, JSON.stringify({inside, followed}));
     // `startOnVisible`: a map in the browser waits for the viewport, and starts when the page scrolls to it (#4743). The element
     // is 3000 px below the top, so it is out of the viewport at the mount.
     const lazy = await page.evaluate(async () => {
