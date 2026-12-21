@@ -10426,27 +10426,42 @@ for (const status of [404, 403, 503]) {
     } catch (e) { check('the test of a raster-dem tile that cannot be decoded was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
-// Without OffscreenCanvas, every elevation tile of a source fails the same way (#3014). The map reports it once for the
-// source, not once for each tile (#3784). Only a browser without OffscreenCanvas shows it (`NO_OFFSCREENCANVAS=1`).
+// A tile worker without OffscreenCanvas (WebKit on Windows) decodes PNG and lossless WebP elevation tiles itself (#4992), so
+// PNG tiles give no error there. A JPEG tile still cannot be decoded there (#4994): each tile gives one E2106 with its URL
+// and is requested once (#2109). (Before #4992 every tile failed with one message, which the map reported once for the
+// source, #3784; no browser gives that message now.) Only a browser without OffscreenCanvas shows it (`NO_OFFSCREENCANVAS=1`).
 {
+    const JPEG_1X1 = '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
+    const names = ['a tile worker without OffscreenCanvas decodes PNG elevation tiles with no error (#4992)', 'a tile worker without OffscreenCanvas gives one E2106 for each JPEG elevation tile, requested once (#4994)'];
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
     try {
         await page.goto(`${origin}/bench`);
-        const seen = new Set(), name = 'a source whose elevation tiles cannot be decoded in this browser gives one E2106 for all its tiles (#3784)';
-        await page.route(/\/dem-3784\//, route => { seen.add(route.request().url()); return route.fulfill({status: 200, contentType: 'image/png', body: solidPNG(256, [1, 134, 160])}); });
         const noDecoding = !await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"');
-        const errors = await page.evaluate(async () => {
-            const lib = await import('/dist/map-jr-gl.js'), errors = [];
-            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:500px'}));
-            const m = lib.createMap(el, {style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [`${location.origin}/dem-3784/{z}/{x}/{y}.png`], tileSize: 256}}, layers: [{id: 'h', type: 'hillshade', source: 'dem'}]},
-                view: {center: [0, 0], zoom: 4}, attribution: false, onError: (e, info) => errors.push({source: info.sourceId, message: e.message})});
-            await new Promise(r => setTimeout(r, 4000));
-            m.destroy();
-            return errors;
-        });
-        if (noDecoding) check(name, seen.size > 1 && errors.length === 1 && errors[0].source === 'dem', JSON.stringify({tiles: seen.size, errors}));
-        else skip(name, 'OffscreenCanvas exists in workers');
-    } catch (e) { check('the test of one E2106 for each source was completed', false, String(e.message).split('\n')[0]); }
+        if (noDecoding) {
+            for (const [i, jpeg] of [false, true].entries()) {
+                const seen = new Map(), prefix = `/dem-3784-${i}/`;
+                await page.route(`**${prefix}**`, route => {
+                    const u = route.request().url();
+                    seen.set(u, (seen.get(u) ?? 0) + 1);
+                    return route.fulfill(jpeg ? {status: 200, contentType: 'image/jpeg', body: Buffer.from(JPEG_1X1, 'base64')} : {status: 200, contentType: 'image/png', body: solidPNG(256, [1, 134, 160])});
+                });
+                const errors = await page.evaluate(async prefix => {
+                    const lib = await import('/dist/map-jr-gl.js'), errors = [];
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:500px'}));
+                    const m = lib.createMap(el, {style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [`${location.origin}${prefix}{z}/{x}/{y}.png`], tileSize: 256}}, layers: [{id: 'h', type: 'hillshade', source: 'dem'}]},
+                        view: {center: [0, 0], zoom: 4}, attribution: false, onError: (e, info) => errors.push({source: info.sourceId, message: e.message})});
+                    await new Promise(r => setTimeout(r, 4000));
+                    m.destroy();
+                    document.body.removeChild(el);
+                    return errors;
+                }, prefix);
+                const most = seen.size ? Math.max(...seen.values()) : 0;
+                check(names[i], jpeg
+                    ? seen.size > 1 && most === 1 && errors.length === seen.size && errors.every(e => e.source === 'dem' && e.message.startsWith('[map-jr-gl] E2106 https://map-jr.org/e/2106 source="dem"'))
+                    : seen.size > 1 && errors.length === 0, JSON.stringify({tiles: seen.size, most, errors: errors.slice(0, 2)}));
+            }
+        } else for (const name of names) skip(name, 'OffscreenCanvas exists in workers');
+    } catch (e) { check('the test of the elevation tiles of a worker without OffscreenCanvas was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 // The tile workers start from a blob: URL, and a request from such a worker sends no Referer unless it names one.
