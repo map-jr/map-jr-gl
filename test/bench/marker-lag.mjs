@@ -7,7 +7,7 @@
 // pointer event: this includes the time of the DevTools protocol, so it compares two builds or two renderers on one machine.
 // The motions are a mouse drag, a throw (only the frames after the release count), a pinch with two touch points, a mouse
 // wheel, a trackpad (small wheel steps), `easeTo` and `flyTo`; the scenes are a flat map, the globe, and 3D terrain at a
-// pitch of 55 degrees.
+// pitch of 55 degrees (`elevation.json`, whose terrain has the exaggeration 0.5).
 //
 //   node test/bench/marker-lag.mjs [--entry=main,compat] [--renderer=worker,main] [--scene=flat,globe,terrain]
 //       [--motion=drag,fling,pinch,wheel,trackpad,ease,fly] [--runs=1] [--dist=<folder>] [--headless] [--json=<file>]
@@ -44,7 +44,7 @@ const at = [v.center[0] + 150 / scale, v.center[1] - 80 / scale * Math.cos(lat0)
 const circle = {type: 'circle', source: 'lagpoint', paint: {'circle-color': '#ff00ff', 'circle-radius': 7}};
 let style;
 if (scene === 'terrain') {
-  style = await (await fetch('https://styles.map-jr.org/1/elevation-zero.json')).json();
+  style = await (await fetch('https://styles.map-jr.org/1/elevation.json')).json();
   style.layers = style.layers.filter(l => l.type !== 'symbol');
 } else style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#808080'}}]};
 if (scene === 'globe') style.projection = {type: 'globe'};
