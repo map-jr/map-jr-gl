@@ -48,11 +48,10 @@ This entry covers the changes after 0.15.0 (the tag `v0.15.0`).
 - `@map-jr/map-jr-gl/maplibre-compat`: while a layer `mousedown` listener of a vector layer waits for its features,
   the drag of the press waits too, for up to 300 ms (usually the time of one query of the engine). Without that wait
   the listener was not called for a press that came before the pointer had rested ([#4879]).
-
-- Vue (`hover`), React (`onHover`) and `<map-jr>` (`map-hover`): the event fires at each move of the pointer over features
-  of `interactiveLayers`, with the new `point` and `lngLat`, and once with `features: []` when the pointer leaves them. It
-  fired only when the features changed, so a popup at its `lngLat` did not follow the pointer. Code that does expensive
-  work in the listener can compare `features` with those of the last event ([#5011]).
+- Vue (`hover`), React (`onHover`) and `<map-jr>` (`map-hover`): the event fires at each move of the pointer over
+  features of `interactiveLayers`, with the new `point` and `lngLat`, and once with `features: []` when the pointer
+  leaves them. It fired only when the features changed, so a popup at its `lngLat` did not follow the pointer. Code
+  that does expensive work in the listener can compare `features` with those of the last event ([#5011]).
 - `@map-jr/map-jr-gl`: the background of a popup has the opacity 0.85 in light mode and 0.8 in dark mode, where it was
   0.65 in light mode and opaque in dark mode, and `--map-control-opacity` no longer changes it. Set the new variable
   `--map-popup-opacity` for another opacity of the popup ([#5013]).
@@ -100,8 +99,8 @@ This entry covers the changes after 0.15.0 (the tag `v0.15.0`).
   and fades as in MapLibre GL JS, and the line of sight finds a narrow ridge ([#4842], [#4847]).
   `queryTerrainElevation` of the compat entry reads the level that is drawn at the point ([#4887]). On a dense screen
   the ground pictures grow between whole zooms, so the edges of fills and lines are smoother ([#4893]).
-- `@map-jr/map-jr-gl`: on a map with rounded corners, the blur behind a popup no longer shows as a band beside its tip in
-  Chromium ([#5012]).
+- `@map-jr/map-jr-gl`: on a map with rounded corners, the blur behind a popup no longer shows as a band beside its tip
+  in Chromium ([#5012]).
 - Both entries, WebKit on Windows: 3D terrain, hillshade, color-relief and contours draw their heights. A tile worker
   without `OffscreenCanvas` loads `map-jr-gl-worker-webp.js`, which decodes PNG and lossless WebP ([#4992]).
 - Both entries, WebKit on Linux: text that the canvas draws is no longer faint or missing ([#4990]).
