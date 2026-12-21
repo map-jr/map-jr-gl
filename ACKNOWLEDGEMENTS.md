@@ -204,6 +204,9 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
 - [Material Symbols](https://github.com/google/material-design-icons) (Apache-2.0, Google): the button of the
   compact attribution of the main API draws the icon "info i" (rounded). Its path is copied unchanged, in the form
   on a grid of 24 by 24 units. The license text is in `THIRD-PARTY-LICENSES.md`.
+- The [Unicode Character Database](https://www.unicode.org/ucd/) (Unicode License v3, Unicode, Inc.): the ranges of
+  the bidirectional classes in `src/labels/text.ts` (`bidiClass`) are derived from `DerivedBidiClass.txt` of Unicode 17
+  (#4834). The license text is in `THIRD-PARTY-LICENSES.md`.
 
 ## Methods from other projects
 
