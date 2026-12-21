@@ -502,6 +502,8 @@ export class Map {
             c.appendChild(corner);
             this.cleanup.push(() => corner.remove());
         }
+        // (The input listens from the start, so that a press before the first frame starts a drag: its commands wait in the queue; #4912.)
+        this.bindInput();
         this.start().catch(this.sourceFailed);
     }
 
@@ -550,7 +552,7 @@ export class Map {
         // (A worker engine of this page that hung before means that this one would hang too: the map then draws here, #4196.)
         const hung = want !== 'main' && workerStalled(o);
         if (hung) this.fellBack('an engine worker of this page did not draw or answer within 5 seconds before');
-        const engine = want !== 'main' && !hung && 'transferControlToOffscreen' in this.canvas ? startWorker(o).catch(() => null) : null;
+        const engine = want !== 'main' && !hung && 'transferControlToOffscreen' in this.canvas && typeof OffscreenCanvas !== 'undefined' ? startWorker(o).catch(() => null) : null;
         if (engine) engine.then(w => w || (down = true, preload())); else preload();
         // (When the style fails, or the map is removed, the workers of this start are given back.)
         const giveBack = () => { pool.then(p => p?.release()); engine?.then(w => w?.terminate()); };
@@ -706,7 +708,6 @@ export class Map {
         let seen = false; // (each observer, also that of a restart, starts with a call for the size that the map has)
         this.observer = new ResizeObserver(() => { this.styles(); this.observed(!seen); seen = true; });
         this.observer.observe(this.container);
-        if (!this.restarting) this.bindInput();
         if (o.attributionControl !== false && !this.restarted) {
             // The attribution is the lowest control of its corner, as in MapLibre GL JS, also when the app added controls there before this point (#202).
             const a = new AttributionControl(o.attributionControl || {});
@@ -754,7 +755,7 @@ export class Map {
             const fresh = this.canvas.cloneNode() as HTMLCanvasElement, tr = this.tr;
             this.canvas.replaceWith(fresh);
             this.canvas = fresh;
-            // (The input listens again at once: a click while the new engine starts is not lost. `start` binds it only for a first start; #4721.)
+            // (The input listens again at once: a click while the new engine starts is not lost. The constructor binds it for the first start; #4721.)
             this.bindInput();
             this.options = {...this.options, style: this.rawStyle, center: [tr.lng, tr.lat], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, ...(main && {renderer: 'main' as const})};
             await this.start();
@@ -839,7 +840,10 @@ export class Map {
      * A second counts only while the page is visible and the map has a size, because an engine draws no frame without
      * them. Nor does a second in which a worker waits for the browser to give it its WebGL context (`context`), up to
      * `6 * limit` seconds: the browser gives it when the GPU has done the work that was queued before, which took 5 to 15 s
-     * after a map with 3D terrain in software GL (#4831). The clock is a timer and not the frames of the page.
+     * after a map with 3D terrain in software GL (#4831). A worker in a browser that does not link shader programs in the
+     * background (Firefox) sends `context` too before each wait for a link, and `linked` after it: on the macOS runner of
+     * CI one such wait took 4.2 to 5.3 s, before the first frame or after it, and the map moved although its worker was
+     * working (#4931). The clock is a timer and not the frames of the page.
      */
     private watch(limit = 0) {
         const turn = ++this.watchTurn;
@@ -889,13 +893,32 @@ export class Map {
         if (__DEV__) this.note('decision', drew || worker || !this.retried ? toMain ? 'restart on the main thread' : 'restart with the same renderer' : 'error, no restart');
         if (drew || worker || !this.retried) {
             if (toMain && !this.partFailed) this.fellBack(silent ? 'the worker did not draw or answer within 5 seconds' : 'the WebGL context was lost');
-            if (worker && silent && !this.partFailed) workerStalled(this.options, true);
+            if (worker && silent && !this.partFailed) this.stalled();
             this.partFailed = false;
             this.restart(toMain);
         } else {
             this.watchTurn++;
             this.fire('error', {error: new Error('[map-jr-gl] E110 The WebGL context was lost again. Call remove() and create the map again later.')});
         }
+    }
+
+    /**
+     * The engine worker did not draw or answer within its watch: the page marks its way of making workers as stalled, so
+     * that a later map does not wait for a worker that hangs (#4196). The worker is not ended at once. It gets a question
+     * that it answers from its message handler, and 10 seconds for it. A worker that answers or draws in that time was busy
+     * and not hung, and its mark is taken back: in Firefox on the macOS runner of CI, the links of the shaders kept an
+     * engine worker from answering for more than 4 s in one map of about 500, and the mark of that map moved each later
+     * worker map of the page to the main thread (#4931). The worker gets no other command: its engine is not destroyed,
+     * so that it can draw its first frame if it has none.
+     */
+    private stalled() {
+        const w = this.workers.pop(), o = this.options;
+        workerStalled(o, 1);
+        if (!w) return;
+        const end = setTimeout(() => w.terminate(), 10000);
+        w.onmessage = e => { if (e.data?.type === 'pong' || e.data?.type === 'frame') { w.onmessage = null; clearTimeout(end); w.terminate(); workerStalled(o, -1); } };
+        w.postMessage({type: 'ping', n: 1, now: true});
+        this.send = () => {};
     }
 
     /** Says that the engine goes to the main thread: a warning for `renderer: 'worker'`, and with `'auto'` only a note of the development build. */
@@ -2051,7 +2074,7 @@ export class Map {
     /** The last data of each live source, with the time that the page made it (`at`, `Date.now()`): a new engine gets that time too, so a point that moves on is not placed one interval behind (#4492). */
     private livePoints: Record<string, {data: unknown; glide: number; extrapolate?: number; trail?: number; at: number}> = {};
     private followed?: {source: string; id: string | number};
-    /** Whether the element of the map is out of view (an `IntersectionObserver`, made at the first animation). */
+    /** Whether the element of the map is out of view (an `IntersectionObserver`, made at the first animation). A hidden page (`visibilitychange`, #688) stops the loops in the same way. */
     private outOfView = false;
     private viewWatch?: IntersectionObserver;
     private motion?: MediaQueryList;
@@ -2064,7 +2087,7 @@ export class Map {
     // (The commands `live` and `animations` load nothing: they keep the map loaded and idle, see `post`.)
     private sendAnimations() {
         const still = !!this.motion?.matches;
-        this.post({type: 'animations', list: this.animations!.map(a => ({...a, still: still && !a.essential})), hidden: this.outOfView});
+        this.post({type: 'animations', list: this.animations!.map(a => ({...a, still: still && !a.essential})), hidden: this.outOfView || document.hidden});
     }
     /** The paint loops of `animations` (#1870), in place of the ones before. */
     _animations(list: LayerAnimation[]) {
@@ -2074,6 +2097,10 @@ export class Map {
             this.viewWatch.observe(this.container);
             this.motion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
             this.motion?.addEventListener('change', () => { if (this.animations && !this.removed) this.sendAnimations(); });
+            // (A page that is hidden draws no loop, and the first frame after it shows again is the next one of the engine: the same command ends the pause.)
+            const shown = () => { if (this.animations && !this.removed) this.sendAnimations(); };
+            document.addEventListener('visibilitychange', shown);
+            this.cleanup.push(() => document.removeEventListener('visibilitychange', shown));
         }
         this.sendAnimations();
     }

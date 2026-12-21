@@ -2,6 +2,8 @@
 // The plugins import `maplibre-gl`; the page gives them this library in its place.
 //   node test/conformance/plugins.mjs [--write] [name ...]      (--write puts the results in docs/ecosystem.md)
 //   node test/conformance/plugins.mjs --uncovered      (lists the entries of the catalog of Make with MapLibre that no tool covers)
+//   node test/conformance/plugins.mjs --main [name ...] (runs the scenarios of MAIN through `plugins` of the main API, in a map of
+//                                                         createMap and of the Vue component MapJr; #267)
 // The plugins are installed into .cache/plugins without their install scripts. Their code runs only in the browser.
 import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
@@ -17,7 +19,7 @@ const PACKAGES = {draw: '@mapbox/mapbox-gl-draw', 'terra-draw': 'terra-draw terr
     pmtiles: 'pmtiles', opacity: 'maplibre-gl-opacity', inspect: '@maplibre/maplibre-gl-inspect', export: '@watergis/maplibre-gl-export', react: '@vis.gl/react-maplibre react react-dom', 'react-controlled': '@vis.gl/react-maplibre react react-dom', vue: '@indoorequal/vue-maplibre-gl vue', deck: '@deck.gl/mapbox @deck.gl/layers @deck.gl/core', geocoder: '@maplibre/maplibre-gl-geocoder', directions: '@maplibre/maplibre-gl-directions', language: '@mapbox/mapbox-gl-language', geoman: '@geoman-io/maplibre-geoman-free', 'svelte-gl': 'svelte-maplibre-gl svelte esbuild-svelte',
     contour: 'maplibre-contour', dates: '@openhistoricalmap/maplibre-gl-dates', diplomat: '@americana/diplomat', legend: '@watergis/maplibre-gl-legend', 'layer-control': 'maplibre-gl-layer-control',
     measures: 'maplibre-gl-measures', 'terradraw-control': '@watergis/maplibre-gl-terradraw', spiderfy: '@nazka/map-gl-js-spiderfy', mask: 'maplibre-gl-mask-plugin', 'svg-export': '@versatiles/maplibre-svg-export',
-    transition: 'maplibre-transition', geogrid: 'geogrid-maplibre-gl'};
+    transition: 'maplibre-transition', geogrid: 'geogrid-maplibre-gl', 'maptiler-sdk': '@maptiler/sdk'};
 // The plugins of the catalog of Make with MapLibre (catalog.mjs) that no scenario runs, with the reason.
 // `--uncovered` prints the plugins of the catalog that are in neither list.
 const NOT_RUN = {
@@ -51,12 +53,15 @@ if (process.argv.includes('--uncovered')) {
     console.log(`Free basemaps that styles.mjs draws: all ${freeBasemaps(catalog).length} (it reads the catalog).`);
     process.exit(0);
 }
-const only = process.argv.slice(2).filter(a => !a.startsWith('--')), names = Object.keys(PACKAGES).filter(n => !only.length || only.includes(n));
+// The scenarios that take `add` and `remove`, which --main runs through `plugins` of the description.
+const MAIN = ['deck', 'draw', 'terra-draw'], main = process.argv.includes('--main');
+if (main && process.argv.includes('--write')) { console.log('--main does not write docs/ecosystem.md: run it without --write.'); process.exit(2); }
+const only = process.argv.slice(2).filter(a => !a.startsWith('--')), names = Object.keys(PACKAGES).filter(n => (!only.length || only.includes(n)) && (!main || MAIN.includes(n)));
 // (The folder also has shims/, which is not a scenario.)
 
 mkdirSync(dir, {recursive: true});
 if (!existsSync(path.join(dir, 'package.json'))) writeFileSync(path.join(dir, 'package.json'), '{"name":"plugins","private":true}');
-const wanted = names.flatMap(n => PACKAGES[n].split(' ')).filter(p => !existsSync(path.join(dir, 'node_modules', p)));
+const wanted = [...names.flatMap(n => PACKAGES[n].split(' ')), ...main ? ['vue'] : []].filter(p => !existsSync(path.join(dir, 'node_modules', p)));
 if (wanted.length) execFileSync('npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts', '--legacy-peer-deps', '--silent', ...wanted], {cwd: dir, stdio: 'inherit'});
 
 // Each scenario is made into one file with its plugin. `maplibre-gl` stays an import: the page maps it to this library.
@@ -75,7 +80,9 @@ for (const n of names) {
 }
 
 const STYLE = 'https://tiles.openfreemap.org/styles/liberty';
-const page = n => `<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><style>html,body{margin:0;height:100%}#stage{position:absolute;inset:0}#map{position:absolute;inset:0}</style>
+// The scenario gets `add` and `remove`: addControl and removeControl for an object, and for a function a call that returns
+// its cleanup. The pages of --main (`form` 'createMap' or 'MapJr') pass them as `plugins` of the description instead.
+const page = (n, form) => form ? mainPage(n, form) : `<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><style>html,body{margin:0;height:100%}#stage{position:absolute;inset:0}#map{position:absolute;inset:0}</style>
 <script type="importmap">{"imports": {"maplibre-gl": "/dist/map-jr-gl-maplibre-compat.js"}}</script>
 <div id="stage"><div id="map"></div></div>
 <script type="module">
@@ -88,13 +95,47 @@ map.on('error', e => window.errors.push('map: ' + (e.error?.message ?? '')));
 await new Promise(r => map.once('load', r));
 const {run} = await import('/scenario/${n}.js');
 const wait = ms => new Promise(r => setTimeout(r, ms));
-try { window.result = await run({lib, map, wait, style: ${JSON.stringify(STYLE)}, mouse: {click: window.mouseClick, drag: window.mouseDrag}}); }
+const offs = new Map(), add = p => { if (typeof p === 'function') offs.set(p, p(map)); else map.addControl(p); }, remove = p => { if (typeof p === 'function') offs.get(p)?.(); else map.removeControl(p); };
+try { window.result = await run({lib, map, wait, add, remove, style: ${JSON.stringify(STYLE)}, mouse: {click: window.mouseClick, drag: window.mouseDrag}}); }
+catch (e) { window.result = {ok: false, detail: 'threw: ' + e.message}; }
+</script>`;
+// A map of the main API whose first description has a plugin that hands over the map, so that the scenario gets the map
+// that each plugin receives. `add` and `remove` change `plugins` of the description, by `update` (createMap) or by the prop.
+const mainPage = (n, form) => `<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><style>html,body{margin:0;height:100%}#map,#map>div{position:absolute;inset:0}</style>
+<script type="importmap">{"imports": {"maplibre-gl": "/dist/map-jr-gl-maplibre-compat.js", "vue": "/vue/vue.esm-browser.prod.js"}}</script>
+<div id="map"></div>
+<script type="module">
+import * as lib from '/dist/map-jr-gl-maplibre-compat.js';
+import {createMap} from '/dist/map-jr-gl.js';
+window.errors = [];
+addEventListener('error', e => window.errors.push(e.message));
+addEventListener('unhandledrejection', e => window.errors.push(String(e.reason?.message ?? e.reason)));
+let given;
+const handed = new Promise(r => { given = m => { r(m); return () => {}; }; });
+const description = {style: ${JSON.stringify(STYLE)}, initialView: {center: [-74.0065, 40.7085], zoom: 13}, onError: e => window.errors.push('map: ' + e.message)};
+let list = [lib.plugin(given, {key: 'hand-over'})], set;
+if (${JSON.stringify(form)} === 'createMap') {
+    const host = window.host = createMap('map', {...description, plugins: list});
+    set = () => host.update({...description, plugins: list});
+} else {
+    const {createApp, h, shallowRef, nextTick} = await import('vue'), {MapJr} = await import('/dist/vue.js');
+    const plugins = shallowRef(list);
+    createApp({setup: () => () => h(MapJr, {...description, mapStyle: description.style, plugins: plugins.value})}).mount('#map');
+    set = () => { plugins.value = list; return nextTick(); };
+}
+const map = await handed;
+if (!map.loaded()) await new Promise(r => map.once('load', r));
+const add = p => { list = [...list, lib.plugin(p)]; return set(); }, remove = p => { list = list.filter(i => i.key !== p); return set(); };
+const {run} = await import('/scenario/${n}.js');
+const wait = ms => new Promise(r => setTimeout(r, ms));
+try { window.result = await run({lib, map, wait, add, remove, style: ${JSON.stringify(STYLE)}, mouse: {click: window.mouseClick, drag: window.mouseDrag}}); }
 catch (e) { window.result = {ok: false, detail: 'threw: ' + e.message}; }
 </script>`;
 
 const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x'), send = (type, body) => { res.writeHead(200, {'content-type': type}); res.end(body); };
-    if (url.pathname.startsWith('/run/')) return send('text/html', page(url.pathname.slice(5)));
+    if (url.pathname.startsWith('/run/')) return send('text/html', page(url.pathname.slice(5), url.searchParams.get('form')));
+    if (url.pathname === '/vue/vue.esm-browser.prod.js') return send('text/javascript', readFileSync(path.join(dir, 'node_modules/vue/dist/vue.esm-browser.prod.js')));
     if (url.pathname.startsWith('/scenario/')) return send('text/javascript', bundles[url.pathname.slice(10, -3)]);
     if (url.pathname.startsWith('/dist/') && readdirSync(path.join(root, 'dist')).includes(url.pathname.slice(6))) return send('text/javascript', readFileSync(path.join(root, url.pathname)));
     res.writeHead(404); res.end();
@@ -102,7 +143,7 @@ const server = http.createServer((req, res) => {
 const base = `http://localhost:${server.address().port}`;
 
 const browser = await launch(), results = [];
-for (const n of names) {
+for (const [n, form] of names.flatMap(n => main ? [[n, 'createMap'], [n, 'MapJr']] : [[n]])) {
     const version = PACKAGES[n].split(' ').map(p => p + ' ' + JSON.parse(readFileSync(path.join(dir, 'node_modules', p, 'package.json'), 'utf8')).version).join(', ');
     if (bundles[n].error) { results.push({n, version, ok: false, detail: 'the scenario could not be built: ' + bundles[n].error, errors: []}); console.log(`FAIL  ${n} (${version}): ${results.at(-1).detail}`); continue; }
     const p = await browser.newPage({viewport: {width: 900, height: 600}});
@@ -112,13 +153,13 @@ for (const n of names) {
     await p.exposeFunction('mouseDrag', async (x0, y0, x1, y1) => { await p.mouse.move(x0, y0); await p.mouse.down(); await p.mouse.move((x0 + x1) / 2, (y0 + y1) / 2, {steps: 4}); await p.mouse.move(x1, y1, {steps: 4}); await p.mouse.up(); });
     let r;
     try {
-        await p.goto(`${base}/run/${n}`);
+        await p.goto(`${base}/run/${n}${form ? '?form=' + form : ''}`);
         await p.waitForFunction(() => window.result, null, {timeout: 60000});
         r = await p.evaluate(() => ({...window.result, errors: window.errors}));
     } catch (e) { r = {ok: false, detail: 'the scenario did not finish: ' + String(e.message).split('\n')[0], errors: await p.evaluate(() => window.errors ?? []).catch(() => [])}; }
     r.errors = [...new Set([...r.errors, ...consoleErrors])].slice(0, 4);
     results.push({n, version, ...r, ok: r.ok && !r.errors.length});
-    console.log(`${r.ok && !r.errors.length ? 'PASS' : 'FAIL'}  ${n} (${version}): ${r.detail}${r.errors.length ? ' | errors: ' + r.errors.join(' | ') : ''}`);
+    console.log(`${r.ok && !r.errors.length ? 'PASS' : 'FAIL'}  ${n}${form ? ' in ' + form : ''} (${version}): ${r.detail}${r.errors.length ? ' | errors: ' + r.errors.join(' | ') : ''}`);
     await p.close();
 }
 await browser.close();

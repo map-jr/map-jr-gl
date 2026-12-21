@@ -173,6 +173,23 @@ const scenarios = [
             for (let i = 1; i <= 40; i++) { await page.mouse.move(500 - i * 12, 350 - i * 5); await page.waitForTimeout(16); }
             await page.mouse.up(); await page.waitForTimeout(800);
         })},
+    {id: 'earlydrag', name: 'Drag before idle', note: 'the mouse goes down when the map is made, before its first frame, and moves until the center moves; the time from that pointer event to the first frame that moved the center',
+        measures: [['first', 'Drag before idle: first pointer event to the first frame that moved', 'ms', 'low'], ['load', 'Drag before idle: map made to idle', 'ms', 'low']],
+        run: async page => {
+            await page.evaluate(async view => {
+                const style = await B.style(), out = window.early = {down: NaN, moved: NaN, idle: NaN, frame: NaN, t0: performance.now()};
+                addEventListener('pointerdown', () => { out.down = performance.now(); }, {capture: true, once: true});
+                const map = window.map = B.make(B.box(), style, view), c0 = view.center;
+                map.on('render', () => { const c = map.getCenter(); if (Number.isNaN(out.moved) && !Number.isNaN(out.down) && (Math.abs(c.lng - c0[0]) > 1e-7 || Math.abs(c.lat - c0[1]) > 1e-7)) out.moved = performance.now(); });
+                map.once('render', () => { out.frame = performance.now(); }); map.once('idle', () => { out.idle = performance.now(); });
+            }, CITY);
+            await page.mouse.move(500, 350); await page.mouse.down();
+            // (The mouse goes back and forth, so that a long wait for the gesture code stays on the canvas.)
+            for (let i = 1; i <= 400 && !await page.evaluate(() => window.early.moved > 0); i++) { const d = Math.abs((i % 60) - 30); await page.mouse.move(400 + d * 12, 300 + d * 5); await page.waitForTimeout(16); }
+            await page.mouse.up();
+            await page.waitForFunction(() => !Number.isNaN(window.early.idle), null, {timeout: 60000});
+            return page.evaluate(() => ({first: window.early.moved - window.early.down, load: window.early.idle - window.early.t0}));
+        }},
     {id: 'wheel', name: 'Zoom with the wheel', note: '12 steps of the wheel in 1.2 s', view: CITY, measures: MOVE('Wheel').slice(0, 5),
         run: input(async page => { await page.mouse.move(500, 350); for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, -120); await page.waitForTimeout(100); } await page.waitForTimeout(600); })},
     {id: 'points', name: 'A layer of 10,000 points', note: 'a GeoJSON source with a circle layer, then a pan', view: CITY, measures: [['add', 'addSource and addLayer to idle', 'ms', 'low'], ...MOVE('Pan with points')],

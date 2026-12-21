@@ -316,4 +316,30 @@ export default async function gestures({page, mode}) {
         });
         check(lostName, lost.every(o => Math.abs(o.zoomed) < 0.01 && Math.abs(o.x - 500) < 3 && Math.abs(o.y - 430) < 3), JSON.stringify(lost));
     }
+    // #4912: a mouse press at the creation of the map, before its first frame, starts a drag in both entries.
+    for (const entry of ['compat', 'main API']) {
+        const early = await browser.newPage({viewport: {width: 1000, height: 700}});
+        try {
+            await early.route('**/early-press.html', r => r.fulfill({contentType: 'text/html', body: '<!doctype html><div id="m" style="position:absolute;inset:0"></div>'}));
+            await early.goto(`${origin}/early-press.html`);
+            await early.mouse.move(500, 350);
+            await early.evaluate(async ({entry, mode}) => {
+                const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#9cf'}}]};
+                if (entry === 'compat') {
+                    const lib = await import('/dist/map-jr-gl-maplibre-compat.js');
+                    window.lng = () => window.early.getCenter().lng;
+                    window.early = new lib.Map({container: 'm', style, center: [0, 0], zoom: 3, renderer: mode, attributionControl: false});
+                } else {
+                    const lib = await import('/dist/map-jr-gl.js');
+                    window.lng = () => window.early.state.get().view.center[0];
+                    window.early = lib.createMap('m', {style, initialView: {center: [0, 0], zoom: 3}, renderer: mode, attribution: false});
+                }
+            }, {entry, mode});
+            await early.mouse.down();
+            for (let i = 1; i <= 60; i++) { await early.mouse.move(500 - i * 5, 350 - i * 2); await early.waitForTimeout(16); }
+            await early.mouse.up();
+            const lng = await early.evaluate(() => window.lng());
+            check(`[${mode}] ${entry}: a press before the first frame starts a drag`, lng > 1, `the longitude is ${lng}, from 0`);
+        } finally { await early.close(); }
+    }
 }

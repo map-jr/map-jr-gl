@@ -78,7 +78,7 @@ export const CLAIM = 'in progress';
 /** Labels that keep an issue from a worker of the coordinator. */
 export const HOLD = new Set(['parked', 'needs: owner', 'unverified', CLAIM, 'wontfix', 'duplicate', 'invalid', 'question']);
 /** Words of a title that name a device, a system or a browser that a worker cannot check on the cloud machine (it has Chromium only). */
-const DEVICE = /\b(iPhone|iPad|iOS|Safari|WebKit|Firefox|macOS|Windows|Android|Mac|M4|device)\b/i;
+const DEVICE = /\b(iPhone|iPad|iOS|Safari|WebKit|Firefox|macOS|Windows|Android|Mac|M4|Galaxy|Pixel(?= ?\d)|phones?|tablets?)\b/i;
 /** Files whose change is drawing, placement or a shader: their worker runs on Opus (the table of "The prompt of a worker"). */
 const DRAWING = /^src\/(?:[\w-]+\/)*(placement|shader|draw|terrain|layers|symbol|text|glyph|render|globe|sky|fill|line|raster|hillshade|heatmap)/;
 

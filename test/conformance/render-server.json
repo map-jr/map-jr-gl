@@ -392,7 +392,7 @@
 "icon-pitch-alignment/viewport-rotation-alignment-map": 0,
 "icon-pitch-scaling/rotation-alignment-map": 0.1,
 "icon-pitch-scaling/rotation-alignment-viewport": 0,
-"icon-pixelratio-mismatch/default": 1.5,
+"icon-pixelratio-mismatch/default": 0.4,
 "icon-roll-alignment/auto-rotation-alignment-map": 0,
 "icon-roll-alignment/auto-rotation-alignment-viewport": 0,
 "icon-roll-alignment/map-rotation-alignment-viewport": 0,

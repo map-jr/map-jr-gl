@@ -10,7 +10,7 @@ import {renderToImage} from '../dist/server.js';
 import makeStyle from '../demo/style.mjs';
 import {markers, images, view, asSpec} from '../demo/markers.mjs';
 import {shield} from '../demo/shields.mjs';
-import {alias, examplesAsFunctions, svelteExamples, vueReactExamples} from './examples-plugins.mjs';
+import {alias, examplePlugins, examplesAsFunctions, svelteExamples, vueReactExamples} from './examples-plugins.mjs';
 import {survive} from './undici-assert.mjs';
 import {makeFetchRetry} from './fetch-retry.mjs';
 
@@ -40,7 +40,7 @@ console.log(`server picture: JPEG ${(image.length / 1024).toFixed(0)} KB`);
 
 // The harness page (examples/run.html?id=&form=) runs one form of one example, into site-dist/examples/.
 // (fileURLToPath: a URL's pathname is not a path on Windows.)
-await build({configFile: false, root: fileURLToPath(new URL('../examples', import.meta.url)), base: './', resolve: {alias}, plugins: [examplesAsFunctions, svelteExamples, vueReactExamples], logLevel: 'warn', esbuild: {jsx: 'automatic'}, define: {__VUE_OPTIONS_API__: false, __VUE_PROD_DEVTOOLS__: false, __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: false},
+await build({configFile: false, root: fileURLToPath(new URL('../examples', import.meta.url)), base: './', resolve: {alias}, plugins: [examplePlugins, examplesAsFunctions, svelteExamples, vueReactExamples], logLevel: 'warn', esbuild: {jsx: 'automatic'}, define: {__VUE_OPTIONS_API__: false, __VUE_PROD_DEVTOOLS__: false, __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: false},
     build: {outDir: fileURLToPath(new URL('../site-dist/examples', import.meta.url)), emptyOutDir: true, target: 'es2022', rollupOptions: {input: fileURLToPath(new URL('../examples/run.html', import.meta.url)),
         // dist/react.js starts with 'use client' for Next.js, and the bundle of the harness page drops it on purpose (#3793). Every other warning goes on.
         onwarn(warning, warn) { if (warning.code === 'MODULE_LEVEL_DIRECTIVE' && warning.id?.endsWith('dist/react.js')) return; warn(warning); }}}});

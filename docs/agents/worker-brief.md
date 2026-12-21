@@ -126,7 +126,7 @@ writing); this brief has the steps.
 - A check that navigates uses its own page, so that it does not break the checks after it. A check waits for the
   value that it measures, not for a proxy of it (a label, "non-empty", an earlier state; #1366 took three rounds this
   way). `pnpm test:consistency` warns when a new check compares a measured time with a fixed upper bound
-  (`scripts/timing-lint.mjs`, #1930), because a loaded CI runner takes longer than this machine. For a fix of a check that fails in some runs, give in the pull request the local runs of the check alone under load (for example two CPU burners on 4 cores): the number of runs and the failures before and after the fix. A pull request cannot run its CI job on demand until #4417 (the labels `run: interact`, `run: host` and so on) lands; then the rule changes.
+  (`scripts/timing-lint.mjs`, #1930), because a loaded CI runner takes longer than this machine. For a fix of a check that fails in some runs, give in the pull request the local runs of the check alone under load (for example two CPU burners on 4 cores): the number of runs and the failures before and after the fix. Add the label `run: interact` or `run: host` to the pull request to run the job of the check on demand (#4417), three times, and give the results in the pull request.
 - A new check that runs in a browser must survive a loaded runner:
   - Judge each report of the worker renderer at the time of its own frame (`cameraAt`, or a `render` listener), not at
     the time of reading. A loaded runner delivers a report up to about 1.6 s after its frame (#4713, #4707).

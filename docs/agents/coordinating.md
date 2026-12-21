@@ -319,8 +319,9 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
     Use the same number of runs and the same load for both sides, and enough runs that the failure rate before the
     fix is clearly above zero.
   - The run of the merge queue passes. Read it after the merge, and reopen the issue when the check fails again.
-  - Issue #4417 (the labels `run: interact`, `run: host` and so on) would let a pull request run the browser job on
-    demand. When it lands, this rule changes: ask for three runs of the job of the check on the pull request.
+  - The labels `run: interact` and `run: host` (#4417) run the browser jobs of the check on the pull request. Ask for
+    three runs of the job of the check: add the label, wait for the run (the label is removed when it starts), and add it
+    again.
 - **`Fixes #N` closes the issue at the merge, also when a part is left.** After each merge, check the state of the
   issue, and reopen it with a body that says what is left (#532, #555 and #637 on 2026-11-17).
 - **Turn on auto-merge for one pull request in each command.** A loop that merged two pull requests in one command
@@ -362,7 +363,8 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
   Start it with `safari` only when you want the results of Safari in `bench-results`, after the last merge of a series.
 - **Before a pull request enters the queue, start what the queue would find late** with a label (#4416): `run: render`
   for a change of what a map draws, of text or of `src/server/`, and `run: safari` for a change of the choice of the
-  renderer, the workers or the canvas. Each label starts one run and is removed; "Jobs started by a label" in
+  renderer, the workers or the canvas. `run: interact`, `run: host`, `run: firefox` and `run: webkit` (#4417) start the
+  browser jobs of a changed or fixed check. Each label starts one run and is removed; "Jobs started by a label" in
   `docs/development.md` has the details.
 - **When a merged pull request did only a part of its issue,** edit the title and the body of the issue to what is
   left (the line "Left of the issue" of the report), or close it and file what is left, before the next worker starts.

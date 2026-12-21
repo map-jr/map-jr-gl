@@ -31,10 +31,10 @@ function place(text = true): {layer: any; label: any} {
 }
 
 /** The x of the first corner of the icon and of the first glyph, and the tint of the icon, as the renderer writes them. */
-async function corners(layer: any, label: any, dpr: number, moving = true) {
+async function corners(layer: any, label: any, dpr: number, moving = true, ratio = dpr) {
     const {GLRenderer} = await import('../../src/engine/gl.ts');
     const self = Object.assign(Object.create(GLRenderer.prototype), {iconData: new Float32Array(0), textData: new ArrayBuffer(0), textF: new Float32Array(0), textB: new Uint8Array(0), glyphArgs: new Float64Array(13), paint: new Map(), dpr, turning: false});
-    const icon: Float32Array = self.iconQuads([label], false, () => ({x: 0, y: 0, width: 20 * dpr, height: 20 * dpr, pixelRatio: dpr}), {layers: [layer], tr, moving, glide: moving});
+    const icon: Float32Array = self.iconQuads([label], false, () => ({x: 0, y: 0, width: 20 * ratio, height: 20 * ratio, pixelRatio: ratio}), {layers: [layer], tr, moving, glide: moving});
     const text: Uint8Array = label.shaped ? self.textQuads([label], tr, [0, 1], []) : new Uint8Array(4);
     return {icon: icon[0], tint: icon[8], text: new Float32Array(text.buffer, text.byteOffset, 1)[0]};
 }
@@ -73,4 +73,16 @@ test('while the map moves, an icon without text stays on whole device pixels', a
     const {icon, tint} = await corners(layer, moved(p, 0.33), 1);
     assert.ok(Math.abs(icon - Math.round(icon)) < 1e-3, `the icon is at ${icon} pixels`);
     assert.equal(tint, -2);
+});
+
+// #3968: an icon that the filter reads is drawn where it falls at rest too, as MapLibre GL JS draws it. Before, an image at
+// pixel ratio 1 on a map at 1.1 (the render test `regressions/mapbox-gl-js#4928`) had its corner moved onto a whole device
+// pixel, up to half a device pixel from MapLibre GL JS's place (0.3 there).
+test('at rest, an icon whose image is not at the pixel ratio of the map is drawn where it falls (#3968)', async () => {
+    const {layer, label: p} = place(false);
+    for (const d of [0.03, 0.33, 0.73]) {
+        const q = moved(p, d), {icon, tint} = await corners(layer, q, 1.1, false, 1);
+        assert.ok(Math.abs(icon - (q.icon.x - q.icon.w / 2)) < 1e-3, `the corner of the icon is at ${icon} pixels, and its place is ${q.icon.x - q.icon.w / 2}`);
+        assert.equal(tint, -1, 'the icon is filtered');
+    }
 });

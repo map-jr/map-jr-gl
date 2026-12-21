@@ -4,8 +4,9 @@
 # push would repeat the browser and render jobs on the same tree. A pull request runs "checks" and "nuxt" (#3558);
 # the merge queue is the evidence for the browser jobs and "render".
 # (The workflow "Browsers" measures and tests in three browsers on three systems after a merge; it does not gate.)
-# The workflow "On demand" calls this workflow with `on_demand: render` when a pull request gets the label `run: render`
-# (#4416). Such a run has only the jobs "changes" and "render", it has a concurrency group of its own, and its checks are
+# The workflow "On demand" calls this workflow with `on_demand: render`, `interact` or `host` when a pull request gets the
+# label `run: render`, `run: interact` or `run: host` (#4416, #4417). Such a run has only the jobs "changes" and "render", or
+# "changes" and the parts "browser-interact-*" or "browser-host-*", it has a concurrency group of its own, and its checks are
 # named "<the job of On demand> / <the job here>", so it never cancels a run of CI and never stands in for a required check.
 # A called workflow sees the event of its caller (`pull_request`), so every job here tests `inputs.on_demand` first.
 name: CI
@@ -17,7 +18,7 @@ on:
   workflow_call:
     inputs:
       on_demand:
-        description: The job to run alone ("render"); the workflow "On demand" sets it
+        description: The jobs to run alone ("render", "interact" or "host"); the workflow "On demand" sets it
         type: string
         required: true
 permissions:
@@ -38,6 +39,7 @@ jobs:
     outputs:
       browser: ${{ steps.files.outputs.browser }}
       render: ${{ steps.files.outputs.render }}
+      matrix: ${{ steps.files.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -48,8 +50,25 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           ON_DEMAND: ${{ inputs.on_demand }}
         run: |
-          if [ "$ON_DEMAND" = render ]; then echo "browser=false" >> "$GITHUB_OUTPUT"; echo "render=true" >> "$GITHUB_OUTPUT"; echo "render: true (the label run: render)" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
-          if [ -n "$ON_DEMAND" ]; then echo "::error::on_demand \"$ON_DEMAND\" is not a job of CI that runs alone; use \"render\""; exit 1; fi
+          # The parts of the job "browser-part". The merge queue runs all of them; "interact" and "host" (the labels
+          # run: interact and run: host) run the parts whose name starts with it.
+          cat > parts.json <<'EOF'
+          [
+            {"part": "interact-main", "renderer": "main", "suites": "\"test/interact.mjs .cache/shots --except=compat-camera,camera-events,style-and-errors --floor=61\"", "timeout": 30},
+            {"part": "interact-main-slow", "renderer": "main", "suites": "\"test/interact.mjs .cache/shots --area=compat-camera,camera-events,style-and-errors --floor=138\"", "timeout": 22},
+            {"part": "interact-worker", "renderer": "worker", "suites": "\"test/interact.mjs .cache/shots\"", "timeout": 30},
+            {"part": "host-main", "renderer": "main", "suites": "test/host.mjs", "timeout": 74},
+            {"part": "host-worker", "renderer": "worker", "suites": "test/host.mjs test/vue.mjs test/element.mjs test/react.mjs test/loading.mjs", "timeout": 38}
+          ]
+          EOF
+          if [ "$ON_DEMAND" = render ]; then echo "matrix=$(jq -c . parts.json)" >> "$GITHUB_OUTPUT"; echo "browser=false" >> "$GITHUB_OUTPUT"; echo "render=true" >> "$GITHUB_OUTPUT"; echo "render: true (the label run: render)" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          if [ "$ON_DEMAND" = interact ] || [ "$ON_DEMAND" = host ]; then
+            echo "browser=true" >> "$GITHUB_OUTPUT"; echo "render=false" >> "$GITHUB_OUTPUT"
+            echo "matrix=$(jq -c --arg p "$ON_DEMAND" '[.[] | select(.part | startswith($p))]' parts.json)" >> "$GITHUB_OUTPUT"
+            echo "browser: true (the label run: $ON_DEMAND)" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          if [ -n "$ON_DEMAND" ]; then echo "::error::on_demand \"$ON_DEMAND\" is not a job of CI that runs alone; use \"render\", \"interact\" or \"host\""; exit 1; fi
+          echo "matrix=$(jq -c . parts.json)" >> "$GITHUB_OUTPUT"
           if [ "$EVENT" = push ]; then echo "browser=false" >> "$GITHUB_OUTPUT"; echo "render=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "$EVENT" != pull_request ]; then echo "browser=true" >> "$GITHUB_OUTPUT"; echo "render=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           files="$(git diff --name-only "$BASE"...HEAD)"
@@ -132,28 +151,9 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
+      # The list is in the job "changes" (parts.json); a run for a label has only the parts of that label.
       matrix:
-        include:
-          - part: interact-main
-            renderer: main
-            suites: '"test/interact.mjs .cache/shots --except=compat-camera,camera-events,style-and-errors --floor=61"'
-            timeout: 30
-          - part: interact-main-slow
-            renderer: main
-            suites: '"test/interact.mjs .cache/shots --area=compat-camera,camera-events,style-and-errors --floor=138"'
-            timeout: 22
-          - part: interact-worker
-            renderer: worker
-            suites: '"test/interact.mjs .cache/shots"'
-            timeout: 30
-          - part: host-main
-            renderer: main
-            suites: 'test/host.mjs'
-            timeout: 74
-          - part: host-worker
-            renderer: worker
-            suites: 'test/host.mjs test/vue.mjs test/element.mjs test/react.mjs test/loading.mjs'
-            timeout: 38
+        include: ${{ fromJSON(needs.changes.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6

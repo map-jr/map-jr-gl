@@ -165,8 +165,10 @@ export type EngineEvent =
     | {type: 'geojsonDone'; source: string}
     /** The engine still takes commands and runs its animation frames, and has its context, after the `ping` command with this number. */
     | {type: 'pong'; n: number; hold?: true}
-    /** The worker asks the browser for its WebGL context (worker.ts). Its next message comes when the browser has given it (#4831). */
+    /** The worker asks the browser for its WebGL context (worker.ts), or waits for the link of a shader program (`waiting`). Its next message comes when the browser has given it (#4831, #4931). */
     | {type: 'context'}
+    /** The wait for the link of a shader program that `context` began has ended (`waiting`). */
+    | {type: 'linked'}
     /** The browser took the WebGL context away (for example, a phone that needs the memory). The page starts the map again. */
     | {type: 'contextlost'}
     /** A question to the page about one request. */
@@ -348,9 +350,10 @@ function pose(tr: Transform, e: Ease, k: number) {
     let part = k;
     if (e.fly) {
         // flyTo (van Wijk and Nuij, as in MapLibre GL JS): w is the width of the view relative to the start, u the
-        // part of the way that the center has gone.
+        // part of the way that the center has gone. (A flight of the zoom alone has no way; a follow that has one by the time its
+        // point arrives goes along it with the progress, #4598.)
         const [r0, rho, S, c, sign] = e.fly, s = k * S;
-        const u = sign ? 0 : c * (Math.cosh(r0) * Math.tanh(r0 + rho * s) - Math.sinh(r0));
+        const u = sign ? +!!e.chase * k : c * (Math.cosh(r0) * Math.tanh(r0 + rho * s) - Math.sinh(r0));
         v[0] = e.from[0] + (e.to[0] - e.from[0]) * u; v[1] = e.from[1] + (e.to[1] - e.from[1]) * u; part = u;
         v[2] = k < 1 ? e.from[2] - Math.log2(sign ? Math.exp(sign * rho * s) : Math.cosh(r0) / Math.cosh(r0 + rho * s)) : e.to[2];
     }
@@ -545,8 +548,19 @@ export class Engine {
     private placeJob: PlaceJob | null = null;
     /** Whether the map has warned that the text of a view does not fit in the glyph atlas (#3046). */
     private toldGlyphsFull = false;
-    /** The camera of the last placement from an empty atlas that did not fit (see `placeAgain`). */
+    /**
+     * The `resets` of the atlas and the camera of the last placement from an empty atlas that did not fit (see `placeAgain`).
+     * An atlas that has been emptied since does not hold the glyphs of that view, also when a placement while the camera
+     * moves to that view fills it again and sets `keep` (#4954).
+     */
     private fittedCamera = '';
+    /**
+     * The camera and the layers of the placements that put the glyphs into the atlas since it was last emptied (`at` is
+     * `resets` of the atlas then), or no camera when placements of more than one view did, and the labels of the last of
+     * these placements in their order. A placement of that view after more of its tiles have come does not empty a full
+     * atlas, and one after a change of its text does (see `frame`).
+     */
+    private filler = {camera: '', layers: [] as CompiledLayer[], at: -1, labels: [] as Placed[]};
     /** The opacity of each label (by key) when the glyph atlas was emptied, until the next placement shows it again. */
     private shownBeforeReset = new Map<string, number>();
     private placeAngle = 0;
@@ -597,6 +611,7 @@ export class Engine {
         this.noSkirt = o.noSkirt;
         this.renderer = new GLRenderer(canvas, o.antialias);
         this.renderer.iconOf = this.icon;
+        this.renderer.onWait = on => this.waiting?.(on);
         this.renderer.loadGrid = gridColor(o.grid);
         (canvas as EventTarget).addEventListener('webglcontextlost', () => { if (!this.lost) { this.lost = true; this.emit({type: 'contextlost'}); } }); // (not when the map itself freed the context)
         this.atlas = new GlyphAtlas(o.fontFamily);
@@ -737,7 +752,13 @@ export class Engine {
         // Until the camera stops at another view, the atlas keeps these glyphs and is not emptied when it is full: the
         // text that needs more waits. Otherwise each placement of a zoom would place three times and draw every glyph
         // again (#3096).
-        atlas.keep = true; this.fittedCamera = job.camera;
+        this.fitted(job);
+        return placed;
+    }
+
+    /** The atlas keeps the glyphs of the view of `job`, and the text that needs more waits (see `keep` of the atlas). */
+    private fitted(job: PlaceJob) {
+        this.atlas.keep = true; this.fittedCamera = this.atlas.resets + '|' + job.camera;
         if (!this.toldGlyphsFull) {
             this.toldGlyphsFull = true;
             // E3046: The text of every label that the map places at one time must fit in one glyph atlas of 2048 × 2048
@@ -746,7 +767,6 @@ export class Engine {
             // placement, and leaves out the labels after them, also their icons.
             console.warn('[map-jr-gl] E3046 The text of the labels in this view needs more glyphs than the glyph atlas holds (2048 × 2048 pixels), so some labels are not shown. Show fewer labels at this zoom, with "minzoom" or a "filter" on the symbol layers, or zoom in.');
         }
-        return placed;
     }
 
     /** The deepest loaded elevation tile at or above a position, and its zoom. */
@@ -1324,7 +1344,7 @@ export class Engine {
             if (t.used !== frameNo || !t.gl) continue;
             for (const list of Object.values(t.gl.labels)) for (const l of list) add(l.icon?.name);
             for (const b of Object.values(t.gl.icons ?? {})) b.src.names.forEach(add);
-            for (const b of Object.values(t.gl.batches)) add(b.pat);
+            for (const b of Object.values(t.gl.batches)) b.pats?.forEach(add);
         }
         for (const L of this.layers) if (L.visible && L.p.pattern && !L.p.pattern.dd) add(L.p.pattern.eval(this.tr.zoom));
         return [...names];
@@ -1858,6 +1878,13 @@ export class Engine {
      */
     held = false;
     ahead?: (took: number) => unknown;
+    /**
+     * The engine starts (`on`) or ends a wait for the link of a shader program, in a browser that does not link in the
+     * background. The worker tells the page with `context` and `linked`, because the worker takes no message until the link
+     * has ended (see `watch` in map.ts). On the macOS runner of CI, Firefox kept an engine worker in one such wait for 4.2 to
+     * 5.3 s (#4931). The end is a message of its own: a worker that hangs after a wait must not keep the page waiting.
+     */
+    waiting?: (on: boolean) => unknown;
     private took = 0;
     private owed = 0;
     private rafAt = 0;
@@ -1937,6 +1964,7 @@ export class Engine {
                     done = t >= 1;
                 }
                 // Trackpads report fine-grained deltas, so they are applied directly: any smoothing would feel like lag.
+                this.unadjust();
                 this.zoomAround(zoom, w.x, w.y);
                 if (done) w.doneAt = now;
             }
@@ -2900,7 +2928,18 @@ export class Engine {
         if (job) {
             const start = performance.now();
             job.until = sliced ? start + PLACE_SLICE : Infinity;
-            this.atlas.hold = sliced;
+            // A placement to the end of the view whose placements alone filled the atlas since it was emptied (the camera of a
+            // jump, when more of its tiles have come) keeps the glyphs of the atlas when it is full, as a later placement of
+            // a view that does not fit does. When its labels start with those of the last placement, in the same order, the
+            // atlas holds the glyphs that a placement from an empty atlas would draw first, at the same places, and the
+            // result is the same. Otherwise the labels are placed again from an empty atlas. (Before, the atlas was always
+            // emptied and filled again for the same view, which drew about twice the glyphs of the view on a first visit, #4904.)
+            const f = this.filler, atlas = this.atlas;
+            if (f.at !== atlas.resets) { f.camera = job.camera; f.layers = job.layers; f.at = atlas.resets; f.labels = []; }
+            // (The labels of the last placement of that view come first in `placed`, in the same order and with the same text.)
+            const starts = (placed: Placed[]) => f.labels.every((p, i) => placed[i]?.key === p.key && placed[i].shaped === p.shaped);
+            const extend = !sliced && !atlas.keep && f.camera === job.camera && f.layers === job.layers;
+            atlas.hold = sliced || extend;
             // (A placement to the end draws its glyphs when it is kept: one that `placeAgain` drops does not draw them.)
             if (!sliced) this.atlas.defer();
             let placed;
@@ -2908,13 +2947,21 @@ export class Engine {
                 let step;
                 try { step = job.run.next(); } finally { this.atlas.hold = false; }
                 placed = step.done ? step.value : undefined;
+                // (Otherwise `placeAgain` below places them from an empty atlas.)
+                if (extend && atlas.keep && placed && starts(placed)) this.fitted(job);
                 // The glyph atlas filled up and was emptied part-way through: earlier labels now point at stale glyphs. Place
                 // again, to the end; the fresh atlas only has to hold this view's text.
                 if (this.atlas.resets !== job.glyphGen) placed = this.placeAgain(job);
                 // (When the camera has stopped at another view while the atlas keeps the glyphs of an earlier one, the atlas is
                 // filled again for this view. A placement in slices that ends there before the camera counts as stopped is
-                // placed again after the stop, or the labels whose glyphs did not fit would wait until the next movement; #3919.)
-                else if (placed && this.atlas.keep && job.camera !== this.fittedCamera) { if (!sliced) placed = this.placeAgain(job); else this.placeDirty = true; }
+                // placed again after the stop, or the labels whose glyphs did not fit would wait until the next movement; #3919.
+                // So is the atlas of the same view when its text has changed, by a new style, new data or new tiles: the atlas
+                // holds the glyphs of the old text, and the new text would wait until the camera moves, #4907.)
+                else if (placed && atlas.keep && (atlas.resets + '|' + job.camera !== this.fittedCamera || f.camera === job.camera && !starts(placed))) { if (!sliced) placed = this.placeAgain(job); else this.placeDirty = true; }
+                // (An atlas that this placement emptied holds the glyphs of its view. A placement of another view, or of other
+                // text, adds its own.)
+                if (atlas.resets !== f.at) { f.camera = job.camera; f.layers = job.layers; f.at = atlas.resets; } else if (f.camera !== job.camera || f.layers !== job.layers && !(placed && starts(placed))) f.camera = '';
+                if (placed && f.camera === job.camera) { f.layers = job.layers; f.labels = placed; }
             } finally { this.atlas.drawDeferred(); }
             job.cost += performance.now() - start;
             if (placed) {

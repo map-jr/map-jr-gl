@@ -1,5 +1,5 @@
-// renderToSVG puts an upright icon on whole pixels where the map does, and a rotated icon where it falls (#3224). A
-// distance-field icon is drawn where it falls, as the map and MapLibre GL JS draw it (#3327, #4148).
+// renderToSVG puts an upright icon on whole pixels where the map does, and a rotated icon or one that the map filters where it
+// falls (#3224, #3968). A distance-field icon is drawn where it falls, as the map and MapLibre GL JS draw it (#3327, #4148).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EngineTransform as Transform} from '../../src/geo/engine-transform.ts';
@@ -20,7 +20,14 @@ const draw = (angle: number, color?: number[], layout?: Record<string, unknown>,
 };
 
 test('an upright icon has its corner on a whole pixel', () => {
-    assert.deepEqual(draw(0), [95, 45]);
+    assert.deepEqual(draw(0, undefined, {}), [95, 45]);
+});
+
+test('an upright icon that the map filters is not moved, as the map and MapLibre GL JS draw it (#3968)', () => {
+    for (const layout of [{'icon-size': ['interpolate', ['linear'], ['zoom'], 0, 1, 22, 1]}, {'icon-rotate': ['get', 'r']}]) {
+        const [x, y] = draw(0, undefined, layout);
+        assert.ok(Math.abs(x - 94.8) < 0.01 && Math.abs(y - 45.2) < 0.01, `${JSON.stringify(layout)}: ${x}, ${y}`);
+    }
 });
 
 test('a rotated icon is not moved', () => {

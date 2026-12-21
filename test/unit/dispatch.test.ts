@@ -116,6 +116,18 @@ test('single issues: priority first, then oldest; held labels, devices, clusters
     assert.deepEqual(readyIssues(issues, clusters, []).map(i => i.number), [2, 1]);
 });
 
+test('single issues: a title with a device name (Galaxy, Pixel 8, phone, tablet) waits, the plain word "device" does not', () => {
+    const issues = [
+        issue(1, 'Galaxy S21: slow frames', '`src/a.ts:1`', ['P2']),
+        issue(2, 'Pixel 8 shows no labels', '`src/b.ts:1`', ['P2']),
+        issue(3, 'Frames drop on a phone', '`src/c.ts:1`', ['P2']),
+        issue(4, 'Tablet layout breaks', '`src/d.ts:1`', ['P2']),
+        issue(5, 'A fractional device size fails', '`src/e.ts:1`', ['P2']),
+        issue(6, 'Icon is 0.3 device px off at a pixel ratio of 1.1', '`src/f.ts:1`', ['P2']),
+    ];
+    assert.deepEqual(readyIssues(issues, [], []).map(i => i.number), [5, 6]);
+});
+
 test('single issues: one named by an open pull request, or sharing a file with one or with a better issue, waits', () => {
     const issues = [issue(1, 'a', '`src/a.ts:1`', ['P2']), issue(2, 'b', '`src/a.ts:9`'), issue(3, 'c', '`src/b.ts:1`'), issue(4, 'd', '`src/d.ts:1`')];
     const prs = [{number: 50, title: 'fix', body: 'Fixes #4', files: []}, {number: 51, title: 'x', body: '', files: ['src/b.ts']}];

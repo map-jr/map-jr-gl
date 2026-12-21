@@ -4,6 +4,8 @@
 # The workflow "On demand" calls this workflow with `safari_only: true` when a pull request gets the label `run: safari`
 # (#4416): only the Safari job runs, on the commit of the pull request, and the branch bench-results is not written. A
 # called workflow sees the event of its caller, so such a run has the event `pull_request`, which no trigger here has.
+# It calls it with `only_browser: firefox` or `webkit` for the labels `run: firefox` and `run: webkit` (#4417): only the
+# behavior tests of that browser run, on the three systems, and the branch bench-results is not written.
 name: Browsers
 on:
   push:
@@ -33,13 +35,17 @@ on:
         type: choice
         options: [all, chromium, firefox, webkit]
         default: all
-  # Only safari_only: the other inputs are empty in a call, as they are for a push.
+  # Only safari_only and only_browser: the other inputs are empty in a call, as they are for a push.
   workflow_call:
     inputs:
       safari_only:
         description: Run only the Safari job, and do not write the branch bench-results
         type: boolean
         default: false
+      only_browser:
+        description: Run only the behavior tests in this browser (chromium, firefox or webkit), and do not write the branch bench-results
+        type: string
+        default: all
 # Only the job "publish" writes (the branch bench-results); it runs no code of the commit (#4072).
 permissions:
   contents: read
@@ -48,11 +54,11 @@ permissions:
 # branch bench-results, so it has a group of its own: a push neither cancels it nor is cancelled by it (#1929). Every
 # run that writes bench-results (a push, a start by hand without safari_only) stays in the group "browsers", so two of
 # them never write the branch at the same time. For a push, "inputs" is empty and the group is "browsers". A run with
-# only_os or only_browser (other than "all") runs only those behavior tests and writes nothing, so it has a group for its ref.
+# only_os or only_browser (other than "all") runs only those behavior tests and writes nothing, so it has a group for its ref, system and browser.
 # A call from "On demand" (event pull_request) has a group for the pull request, so that it neither waits for nor
 # replaces a start by hand with safari_only.
 concurrency:
-  group: ${{ inputs.safari_only && github.event_name == 'pull_request' && format('browsers-safari-only-{0}', github.ref) || inputs.safari_only && 'browsers-safari-only' || (inputs.only_os && inputs.only_os != 'all' || inputs.only_browser && inputs.only_browser != 'all') && format('browsers-only-{0}', github.ref) || 'browsers' }}
+  group: ${{ inputs.safari_only && github.event_name == 'pull_request' && format('browsers-safari-only-{0}', github.ref) || inputs.safari_only && 'browsers-safari-only' || (inputs.only_os && inputs.only_os != 'all' || inputs.only_browser && inputs.only_browser != 'all') && format('browsers-only-{0}-{1}-{2}', github.ref, inputs.only_os, inputs.only_browser) || 'browsers' }}
   cancel-in-progress: false
 jobs:
   # The benchmark and the behavior tests are separate jobs, so that a slow benchmark cannot leave the tests without time
@@ -121,7 +127,8 @@ jobs:
     # The Windows Chromium jobs ran 43 to 45 minutes (interact 42) and the rest job was cancelled at 45 in two of the last six runs (#4550): they get 60 too.
     # The Linux Chromium rest job ran 43 to 45 minutes and was cancelled at 45 with 762 of about 930 checks done (#4675): it gets 60 too.
     # Both macOS Chromium parts were cancelled at 45 in each of the last five runs (#4782): Chromium gets 60 on every system.
-    timeout-minutes: ${{ ((matrix.os == 'macos-latest' && matrix.browser == 'firefox') || matrix.browser == 'chromium') && 60 || 45 }}
+    # The macOS Firefox rest job then ran 55 to 59 minutes and was cancelled at 60 on 986ea19a (#4958): macOS Firefox gets 75.
+    timeout-minutes: ${{ (matrix.os == 'macos-latest' && matrix.browser == 'firefox') && 75 || matrix.browser == 'chromium' && 60 || 45 }}
     defaults:
       run:
         shell: bash

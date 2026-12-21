@@ -826,15 +826,16 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (!id) { filters.set(look, id = 'f' + filters.size); defs.push(`<filter id="${id}" color-interpolation-filters="sRGB">${look}</filter>`); }
                 fx += ` filter="url(#${id})"`;
             }
-            // (An upright image has its corner on a whole device pixel, as the map puts it there (`up` in gl.ts and the shader
-            // `icon`), #3224. A distance field is drawn where it falls, as in the map and MapLibre GL JS, #3327 and #4148. A
-            // device pixel is half a pixel of the SVG at the density 2 of `highDensity`, #3771. An axis that `icon-text-fit`
-            // stretches is not snapped, as in the map, #3958.)
-            const d = s.density ?? 1, snap = (v: number) => Math.round(v * d) / d;
-            const up = i.angle === 0 && !i.color, x = up && !i.gx ? snap(i.x - i.w / 2) + i.w / 2 : i.x, y = up && !i.gy ? snap(i.y - i.h / 2) + i.h / 2 : i.y;
+            // (An upright image that the map reads in single texels has its corner on a whole device pixel, as the map puts it
+            // there (`up` in gl.ts and the shader `icon`), #3224. An image that the map filters (the layer scales, turns or tilts
+            // it, or the image of the sheet is not at the density) and a distance field are drawn where they fall, as in the map
+            // and MapLibre GL JS, #3327, #4148 and #3968. A device pixel is half a pixel of the SVG at the density 2 of
+            // `highDensity`, #3771. An axis that `icon-text-fit` stretches is not snapped, as in the map, #3958.)
             // (The map reads single texels only for an image at its own pixel ratio; the SVG is for the density of its sheet,
             // which is `density`, 2 for the @2x sheet of `highDensity`. Every upright icon of the sheet is cut at whole device pixels.)
             const r = [i.img.x, i.img.y, i.img.width, i.img.height] as [number, number, number, number], si = s.sprite?.icons[i.name], pr = si?.pixelRatio || 1;
+            const d = s.density ?? 1, snap = (v: number) => Math.round(v * d) / d;
+            const up = i.angle === 0 && !i.color && still && (i.custom || pr === d), x = up && !i.gx ? snap(i.x - i.w / 2) + i.w / 2 : i.x, y = up && !i.gy ? snap(i.y - i.h / 2) + i.h / 2 : i.y;
             const near = still && !i.custom && !i.color && !!r && pr === (s.density ?? 1) && (Math.abs(i.w - r[2] / pr) > 0.01 || Math.abs(i.h - r[3] / pr) > 0.01), rot = turn(x, y, i.angle, i.frame);
             const outer = edge && i.color ? fx : '';
             put(i.name, !i.custom, i.custom ? undefined : r, x, y, i.w, i.h, rot, outer ? '' : near ? fx + ' style="image-rendering:pixelated"' : fx, i.gx, i.gy, rot ? 0 : s.density ?? 1, edge, outer);
@@ -1365,8 +1366,9 @@ export function svgParts(s: SVGScene): SVGParts {
                 }
                 continue;
             }
-            // A layer has a batch for each image or dasharray when its pattern or its line-dasharray has a value for each
-            // feature (see `patternKey` of tile.ts, whose keys these are).
+            // A layer has a batch for each dasharray when its line-dasharray has a value for each feature, and more than one
+            // batch when its pattern has a value for each feature and more images than one batch holds (see `patternKey` of
+            // tile.ts, whose keys these are).
             for (let k = 0, b: Batch; (b = it.tile.layers[k ? L.id + '\0' + k : L.id]); k++) {
                 const n = b.geom.featEnds.length;
                 // Features that end up looking identical share one <path>.
@@ -1426,10 +1428,10 @@ export function svgParts(s: SVGScene): SVGParts {
                     continue;
                 }
                 const fill = b.type === 'fill';
-                // A batch of a pattern fills its features with the image (`patternOf`), which ignores the color, at the opacity of each
-                // feature. A batch whose image is missing draws nothing, as in the map.
-                const pu = unit(it, r), pf = patterned ? patternOf(b.pat ?? p.pattern.eval(zoom), it.id, tilt ? (x, y) => tr.projectTile(it.id, x, y).slice(0, 2).map(v => v * r) : (x, y) => [x * pu, y * pu], L.type === 'fill' ? uniform ?? undefined : undefined) : '';
-                if (patterned && !pf) continue;
+                // A batch of a pattern fills each feature with its image (`patternOf`; `Batch.pats`), which ignores the color, at the
+                // opacity of each feature. A feature whose image is missing draws nothing, as in the map.
+                const pu = unit(it, r), pfs = patterned ? (b.pats ?? [p.pattern.eval(zoom)]).map(v => patternOf(v, it.id, tilt ? (x, y) => tr.projectTile(it.id, x, y).slice(0, 2).map(v => v * r) : (x, y) => [x * pu, y * pu], L.type === 'fill' ? uniform ?? undefined : undefined)) : null;
+                if (pfs && !pfs.some(v => v)) continue;
                 const gap = fill || p.gap.dd ? 0 : p.gap.eval(zoom), dash = fill ? null : b.dash ? (b.dash.length ? b.dash : null) : p.dash.eval(zoom) as number[] | null;
                 const oc = fill && p.outline ? p.outline.eval(zoom) as RGBA : null;
                 // The outline of a feature: its own color and opacity in `Batch.edge` when either depends on the feature (as the map draws it).
@@ -1473,6 +1475,8 @@ export function svgParts(s: SVGScene): SVGParts {
                     if (vals.some(v => v !== blur) && !blurred.has(L.id)) { blurred.add(L.id); console.warn(`[map-jr-gl] E3306 server render: the layer "${L.id}" has a line-blur that differs between features, and the SVG draws every line of a tile with the blur of its first feature. The map draws each feature with its own blur. To draw the same in both, use a blur that depends on the zoom only.`); }
                 }
                 for (let f = 0; f < n; f++) {
+                    const pf = pfs?.[b.pi ? b.pi[f] : 0];
+                    if (pfs && !pf) continue;
                     const [col, a] = pf ? [pf, (b.opacity ? b.opacity[f] / 255 : 1) * opacity] : styleOf(f), w = fill ? 0 : b.width ? mix(b.width[f], b.width1?.[f], tw) : p.width.eval(zoom), outline = fill ? outlineOf(f) : '';
                     if (fill ? a <= 0 && !outline : a <= 0 && !L.ramp || w <= 0) continue;
                     // A line-cap of each feature goes on the path of the feature, and a cap of the layer on its group. The

@@ -9,12 +9,13 @@ chromium|maplibre-compat: cooperativeGestures: two fingers that move in paralle 
 chromium|maplibre-compat: fitBounds flies with a duration from speed, and eases | #3017
 chromium|maplibre-compat: the inertia of a fast and of a slow pan goes as far a | #3018
 firefox|a color and an opacity that read the zoom and the feature blend each a | #3009
+firefox|a line-color of the zoom and the feature blends toward the next zoom b | #3009
 firefox|a lost WebGL context during an easeTo and a restart slower than the ea | #3012
 firefox|compat: at the idle after setData of another source, getCanvas().toBlo | #3009
-firefox|compat: on a pitched map a line across a tile edge has each pixel draw | #4505
-firefox|compat: on a pitched map the soft edge of a line is as wide on the scr | #4506
+firefox|compat: on a pitched map a line across a tile edge has each pixel draw | #4923
+firefox|compat: on a pitched map the soft edge of a line is as wide on the scr | #4923
 firefox|maplibre-compat and createMap: renderWorldCopies: false keeps the view | #3009
-firefox|maplibre-compat: a custom layer between two style layers draws in its | #4507
+firefox|maplibre-compat: a custom layer between two style layers draws in its | #4923
 firefox|maplibre-compat: the inertia of a fast and of a slow pan goes as far a | #3018
 firefox|the globe shows no pinholes along the seam between tiles of zoom 2 and | #2873
 firefox|the globe: a line north of 85.05° N or south of 85.05° S has the width | #4508

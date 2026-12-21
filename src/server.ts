@@ -1183,9 +1183,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         if (l.icon) l.icon.name = picked.get(l.icon.name) ?? l.icon.name;
         if (l.follow && l.shaped?.column) { const d = {...l, curve: undefined, ground: undefined}; moveLabel(tr, l, d, l.ax, l.ay, l.depth, 0, false, [], F); if (d.shaped) l.shaped = d.shaped; }
     }
-    // The images of the patterns of fill, fill-extrusion and background layers, of the layer and of each batch (`Batch.pat`):
+    // The images of the patterns of fill, fill-extrusion and background layers, of the layer and of each batch (`Batch.pats`):
     // `find` puts an image of `images` or of `resolveImage` into `images`, where the SVG takes it (#3191).
-    for (const L of patterned) for (const v of [L.p.pattern.dd ? '' : L.p.pattern.eval(tr.zoom), ...all.flatMap(it => Object.entries(it.tile.layers).map(([k, b]) => k.split('\0')[0] === L.id ? b.pat : ''))]) if (v) pickImage(v, find);
+    for (const L of patterned) for (const v of [L.p.pattern.dd ? '' : L.p.pattern.eval(tr.zoom), ...all.flatMap(it => Object.entries(it.tile.layers).flatMap(([k, b]) => k.split('\0')[0] === L.id ? b.pats ?? [] : []))]) if (v) pickImage(v, find);
     // The cosine of the sharpest turn at which each line layer joins the pieces of its lines (#3660). Round caps with round
     // joins draw the same at any turn, and other caps and joins where the outline moves by at most half a pixel: a butt or
     // square cap leaves a notch `w * sin(turn / 2)` wide, and another join on round caps moves the outline by
@@ -1563,7 +1563,7 @@ export interface ImageOptionsBase extends Omit<RenderOptionsBase, 'inlineImages'
      */
     format?: 'jpeg' | 'webp' | 'png';
     /**
-     * The quality of a `'jpeg'` or `'webp'` image, as the rasterizer reads it.
+     * The quality of a `'jpeg'` or `'webp'` image, as the rasterizer reads it: a number from 0 to 100 (E4261), rounded to a whole number.
      * @default 75
      */
     quality?: number;
@@ -1601,6 +1601,7 @@ export async function renderToImage(o: ImageOptions): Promise<ImageResult> {
     }
     // The rasteriser gets the size in device pixels, so the limit applies to the size times `pixelRatio`.
     if (o.pixelRatio !== undefined && !(typeof o.pixelRatio == 'number' && o.pixelRatio > 0 && o.pixelRatio < Infinity)) throw new Error(`[map-jr-gl] E13500 renderToImage(): "pixelRatio" is ${typeof o.pixelRatio == 'string' ? JSON.stringify(o.pixelRatio) : String(o.pixelRatio)}. Pass a number greater than 0, for example pixelRatio: 2.`);
+    if (o.quality !== undefined && !(typeof o.quality == 'number' && o.quality >= 0 && o.quality <= 100)) throw new Error(`[map-jr-gl] E4261 renderToImage(): "quality" is ${typeof o.quality == 'string' ? JSON.stringify(o.quality) : String(o.quality)}. Pass a number from 0 to 100, for example quality: 75.`);
     for (const option of ['width', 'height'] as const) {
         const side = o[option], pixels = side * (o.pixelRatio ?? 1), ratio = o.pixelRatio;
         if (pixels > MAX_SIZE && side <= MAX_SIZE) throw new Error(`[map-jr-gl] E23500 renderToImage(): "${option}" ${side} times "pixelRatio" ${ratio} is ${pixels} pixels, which is above the limit of ${MAX_SIZE}. Pass a smaller "${option}" or "pixelRatio".`);
@@ -1613,8 +1614,8 @@ export async function renderToImage(o: ImageOptions): Promise<ImageResult> {
     // tiles stay `data:` URLs (#3354).)
     const plain = svg.replace(/ data-map-jr-ssr="" style="[^"]*"/, '');
     const image = await o.rasteriser.render(`<div style="display:flex;width:${o.width}px;height:${o.height}px">${plain}</div>`, {
-        width: o.width * ratio, height: o.height * ratio, format, devicePixelRatio: ratio, // output size is in device pixels
-        ...(format === 'png' ? {} : {quality: o.quality ?? 75}),
+        width: Math.max(1, Math.round(o.width * ratio)), height: Math.max(1, Math.round(o.height * ratio)), format, devicePixelRatio: ratio, // output size is in device pixels
+        ...(format === 'png' ? {} : {quality: Math.round(o.quality ?? 75)}),
     });
     return {image, contentType: 'image/' + format, tiles, attribution};
 }
