@@ -6281,6 +6281,13 @@ for (const renderer of renderers) {
             host.style.setProperty('--map-control-opacity', '.3'); host.style.setProperty('--map-control-radius', '8px');
             const popupSet = look();
             host.style.removeProperty('--map-control-opacity'); host.style.removeProperty('--map-control-radius');
+            // #5008: the popup has its own opacity (.85 light, .8 dark), which --map-popup-opacity sets and --map-control-opacity does not.
+            host.style.setProperty('--map-popup-opacity', '.4');
+            const popupOwn = look();
+            host.style.removeProperty('--map-popup-opacity');
+            host.classList.add('map-jr-dark');
+            const popupDark = look();
+            host.classList.remove('map-jr-dark');
             popup.remove();
             // The compass shows the direction that the map faces.
             const letter = () => document.querySelector('#host .map-jr-ctrl-compass text')?.textContent;
@@ -6288,11 +6295,11 @@ for (const renderer of renderers) {
             // (The compass follows the event move, which can come a few frames later with the worker renderer.)
             for (const [bearing, face] of [[90, 'E'], [-135, 'W'], [0, 'N']]) { map.jumpTo({bearing}); for (let i = 0; i < 40 && letter() !== face; i++) await new Promise(r => setTimeout(r, 25)); faces.push(letter() + (map.getBearing() === bearing ? '' : '@' + map.getBearing()) + document.querySelectorAll('#host .map-jr-ctrl-compass').length); }
             t.host.update(t.spec);
-            return {main: host.classList.contains('map-jr-glass'), blur: group.backdropFilter, radius: group.borderTopLeftRadius, pageRadius: group.pageRadius, compat, compatClass: el.classList.contains('map-jr-glass'), popupDefault, popupSet, faces: faces.join(' ')};
+            return {main: host.classList.contains('map-jr-glass'), blur: group.backdropFilter, radius: group.borderTopLeftRadius, pageRadius: group.pageRadius, compat, compatClass: el.classList.contains('map-jr-glass'), popupDefault, popupSet, popupOwn, popupDark, faces: faces.join(' ')};
         });
-        check(`[${renderer}] the controls of the main API have a blur, a rule of the page still wins, --map-control-opacity and --map-control-radius reach the popup, the compass names the nearest of N, E, S and W, and a map of the compat entry keeps the look of MapLibre GL JS`,
+        check(`[${renderer}] the controls of the main API have a blur, a rule of the page still wins, --map-control-radius reaches the popup, --map-popup-opacity sets its opacity (.85 light, .8 dark) apart from --map-control-opacity, the compass names the nearest of N, E, S and W, and a map of the compat entry keeps the look of MapLibre GL JS`,
             glass.main && glass.blur === 'blur(5px)' && glass.radius !== '4px' && glass.pageRadius === '4px' && glass.compat === 'none' && !glass.compatClass
-            && glass.popupDefault === 'rgba(255, 255, 255, 0.65) 12px' && glass.popupSet === 'rgba(255, 255, 255, 0.4) 6px' && glass.faces === 'N E1 W1 N1', JSON.stringify(glass));
+            && glass.popupDefault === 'rgba(255, 255, 255, 0.85) 12px' && glass.popupSet === 'rgba(255, 255, 255, 0.85) 6px' && glass.popupOwn === 'rgba(255, 255, 255, 0.4) 12px' && glass.popupDark === 'rgba(43, 43, 43, 0.8) 12px' && glass.faces === 'N E1 W1 N1', JSON.stringify(glass));
         // #709: Escape closes a popup of overlay() that has `onClose` and holds the focus. A popup without `onClose` stays open.
         const escape = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
